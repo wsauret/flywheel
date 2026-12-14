@@ -35,8 +35,7 @@ function rowIdentity(row: ToolRenderEntry): string {
   return row.disclosureId ?? blockIdentity(row)
 }
 
-/** A run keeps its frame and keyed calls while its preview rolls forward and
- *  when a single completed call takes the place of its counting heading. */
+/** The heading stays mounted as the preview grows and settles. */
 export function ToolRunBlock(props: ToolRunBlockProps) {
   const { theme } = useTheme()
   const disclosure = useBlockDisclosure()
@@ -48,23 +47,16 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
     processStatus: props.processControls?.status(),
     choice: disclosure.disclosure(key()),
   }))
-  const single = () => view().mode === "single"
   const rows = createMemo(() => view().rows)
   const visibleTools = createMemo(() => rows().map(toolRunRow))
-  const headerToggle = useHeaderToggle(() => !single() && props.block.children.length > 0, () => disclosure.setDisclosure(key(), !view().full))
+  const headerToggle = useHeaderToggle(() => props.block.children.length > 0, () => disclosure.setDisclosure(key(), !view().full))
   const tally = createMemo(() => view().tally)
   const scriptInterrupted = () => props.block.status === "paused" && tally().interrupted === 0
   const headerContent = createMemo(() => {
-    const { heading, failed, interrupted } = tally()
-    if (scriptInterrupted() && (single() || !heading)) return new StyledText([stFg(theme.error)("Interrupted")])
+    const { heading, outcome } = tally()
+    if (scriptInterrupted() && !heading) return new StyledText([stFg(theme.error)("Interrupted")])
     const chunks: TextChunk[] = [stFg(view().active ? theme.text : theme.textMuted)(heading)]
-    if (failed > 0 || interrupted > 0) {
-      chunks.push(stFg(theme.text)(" ("))
-      if (failed > 0) chunks.push(stFg(theme.error)(`${failed} failed`))
-      if (failed > 0 && interrupted > 0) chunks.push(stFg(theme.text)(", "))
-      if (interrupted > 0) chunks.push(stFg(theme.text)(`${interrupted} interrupted`))
-      chunks.push(stFg(theme.text)(")"))
-    }
+    if (outcome) chunks.push(stFg(theme.textMuted)(` ${outcome}`))
     if (scriptInterrupted()) chunks.push(stFg(theme.error)(" Interrupted"))
     chunks.push(stFg(theme.textMuted)(` ${view().full ? "▾" : "▸"}`))
     return new StyledText(chunks)
@@ -79,11 +71,9 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
   return (
     <BlockFrame active={() => view().active}>
       <box flexDirection="column" ref={measured.ref}>
-        <Show when={!single() || scriptInterrupted()}>
-          <box selectable={false} {...headerToggle.handlers} backgroundColor={headerToggle.background()}>
-            <text ref={bindStyledTextContent(headerContent)} overflow="hidden" wrapMode="none" />
-          </box>
-        </Show>
+        <box selectable={false} {...headerToggle.handlers} backgroundColor={headerToggle.background()}>
+          <text ref={bindStyledTextContent(headerContent)} overflow="hidden" wrapMode="none" />
+        </box>
         <Key each={visibleTools()} by={rowIdentity}>
           {(child, index) => {
             const isLast = () => index() === visibleTools().length - 1
@@ -100,6 +90,7 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
                 </Show>
                 <ToolRow
                   tool={child()}
+                  onOpenOutput={() => disclosure.setDisclosure(key(), true)}
                   streamingToolText={props.streamingToolText}
                   onHydrateBody={props.onHydrateBody}
                   rowControls={props.processControls}
@@ -107,7 +98,7 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
                   interrupted={props.block.status === "paused"}
                   hideStatusIcon
                   padLeft={0}
-                  connector={single() ? undefined : isLast() ? "└ " : "├ "}
+                  connector={isLast() ? "└ " : "├ "}
                   continuationConnector={isLast() ? undefined : "│"}
                 />
               </FindBlockScope>

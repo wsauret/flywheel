@@ -471,7 +471,7 @@ test("message times use absolute earlier-day dates, next-block durations and run
 /** The words a rendered fragment shows, without its markup. */
 const textOf = (html: string) => html.replace(/<!--[\s\S]*?-->|<[^>]*>/g, "")
 
-test("a folded turn shows its absolute start, duration and failed count in error colour", () => {
+test("a folded turn shows its absolute start, duration and failed count in the same quiet summary", () => {
   const start = new Date(2025, 0, 2, 16, 32).getTime()
   const html = renderTurnFold([
     { kind: "userMessage", id: "person", content: "Do it", timestamp: start, pending: false, injected: false },
@@ -480,7 +480,7 @@ test("a folded turn shows its absolute start, duration and failed count in error
   ])
   assert.match(textOf(html.slice(html.indexOf("<button"), html.indexOf("</button>"))), /2025 · .* · Worked 8m 1s · ran 1 command · 1 failed/)
   assert.doesNotMatch(html, /row-meta/)
-  assert.match(html, /class="tool-group-failed">1 failed<\/span>/)
+  assert.doesNotMatch(html, /tool-group-failed/)
 })
 
 test("a sent message the runtime has not shown back reads as the person's message, queued or not delivered", () => {

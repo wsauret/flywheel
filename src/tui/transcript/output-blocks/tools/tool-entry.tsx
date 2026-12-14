@@ -30,7 +30,6 @@ import { useRowWidth } from "@tui/context/transcript/row-width.js"
 import { DiffPreview, MutationEvidencePreview, parseDiffs, type DiffSource } from "./diff-preview.js"
 import {
   getToolContentPreview,
-  nextToolEntryToggleState,
   LIVE_EXECUTION_OUTPUT_TAIL_LIMIT,
   tailExecutionOutputLines,
 } from "../tool-entry-helpers.js"
@@ -278,20 +277,11 @@ export function ToolEntry(props: ToolEntryProps) {
     if (showsBody() && imageCount > 0 && props.images === undefined) props.onHydrateBody?.(identity())
   })
 
-  const toggleHeader = () => {
-    if (fileRow()) {
-      setBodyExpanded(!bodyExpanded())
-      return
-    }
-    const next = nextToolEntryToggleState(
-      { bodyExpanded: bodyExpanded(), previewExpanded: contentExpanded() },
-      { keepsPreviewVisible: keepsPreviewVisible(), previewExpandable: previewExpandable() },
-    )
-    // One notification for both disclosure writes: the hydration effect must
-    // observe only the settled toggle state, never the intermediate one.
+  const togglePreview = () => {
     batch(() => {
-      setBodyExpanded(next.bodyExpanded)
-      setContentExpanded(next.previewExpanded)
+      // Keep an explicitly inspected live preview open when the result settles.
+      if (keepsPreviewVisible()) setBodyExpanded(true)
+      setContentExpanded(!contentExpanded())
     })
   }
 
@@ -300,7 +290,8 @@ export function ToolEntry(props: ToolEntryProps) {
 
   const handleHeaderClick = () => {
     if (canToggleHeader()) {
-      toggleHeader()
+      if (keepsPreviewVisible()) togglePreview()
+      else setBodyExpanded(!bodyExpanded())
       return
     }
     const uri = navigableLinkUri()
@@ -312,18 +303,16 @@ export function ToolEntry(props: ToolEntryProps) {
   // The header opens the row, not the whole patch. The file under the pointer
   // owns expansion; a lone file also takes clicks on the surrounding padding.
   const toggle = useUnifiedToggle(headerClickable, handleHeaderClick, () => hasExpandable() && showsBody(),
-    (event) => controlAt(event) !== undefined || ((!fileRow() || event.target === headerText) && hitsDrawnContent(event)))
-  const fileBodyToggle = useBodyToggle(
+    (event) => controlAt(event) !== undefined || (event.target === headerText && hitsDrawnContent(event)))
+  const bodyToggle = useBodyToggle(
     () => hasFileDiffDisclosure() ? fileCount() === 1 && (fileDiffTruncated(0) || fileDiffExpanded(0)) : previewExpandable(),
     () => {
       if (hasFileDiffDisclosure()) setFileDiffExpanded(0, !fileDiffExpanded(0))
-      else setContentExpanded(!contentExpanded())
+      else togglePreview()
     },
   )
 
   const headerChunks = createMemo(() => {
-    // The gutter dot is the only run marker; a failure still surfaces as red
-    // error text after the call.
     const hovered = toggle.hovered()
     const active = activeProcessControl() !== undefined
     const presentation = activeRowPresentation()
@@ -360,11 +349,11 @@ export function ToolEntry(props: ToolEntryProps) {
 
     const suffix: TextChunk[] = []
     if (props.block.exitCode != null && props.block.exitCode !== 0) {
-      suffix.push(stFg(theme.error)(` (exit ${props.block.exitCode})`))
+      suffix.push(stFg(theme.textMuted)(` (exit ${props.block.exitCode})`))
     }
 
     if (props.block.status === "error" && !messageOutcome()) {
-      suffix.push(stFg(theme.text)(" "), stFg(theme.error)(props.block.errorMessage))
+      suffix.push(stFg(theme.text)(" "), stFg(theme.textMuted)(props.block.errorMessage))
     }
 
     if (props.block.status === "blocked" && !messageOutcome()) {
@@ -417,7 +406,7 @@ export function ToolEntry(props: ToolEntryProps) {
   }
 
   const header = () => (
-    <box selectable={false}>
+    <box selectable={false} backgroundColor={toggle.background()}>
       <text
         ref={(el) => { headerText = el; bindStyledTextContent(headerContent)(el) }}
         overflow="hidden"
@@ -467,12 +456,12 @@ export function ToolEntry(props: ToolEntryProps) {
       </For>
       <Show when={hasExpandable()}>
         <CollapsibleBox
-          ref={fileRow() ? fileBodyToggle.body : toggle.body}
-          handlers={fileRow() ? fileBodyToggle.handlers : undefined}
+          ref={bodyToggle.body}
+          handlers={bodyToggle.handlers}
           expanded={showsBody()}
           border={["left"]}
           borderColor={theme.primary}
-          customBorderChars={toggle.hovered() || fileBodyToggle.hovered() ? VerticalBarBorder : BlankVerticalBarBorder}
+          customBorderChars={toggle.hovered() || bodyToggle.hovered() ? VerticalBarBorder : BlankVerticalBarBorder}
           paddingTop={1}
           paddingBottom={1}
           paddingLeft={1}
@@ -483,7 +472,7 @@ export function ToolEntry(props: ToolEntryProps) {
           </Show>
           <MessageImages images={props.images} />
           <Show when={messageOutcome() && props.block.status === "error" ? props.block.errorMessage : undefined}>
-            {(message) => <text fg={theme.error} wrapMode="word">{message()}</text>}
+            {(message) => <text fg={theme.textMuted} wrapMode="word">{message()}</text>}
           </Show>
           <Show when={messageOutcome() && props.block.status === "blocked" ? props.block.statusMessage : undefined}>
             {(message) => <text fg={theme.warning} wrapMode="word">{message()}</text>}

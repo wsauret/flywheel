@@ -205,6 +205,9 @@ describe("SessionPreviewPane", () => {
       other.resolve(await range(held.filter(block => block.kind === "tool" && block.id === "visible-tool"), other.request))
       await Promise.resolve()
       await rendered.renderOnce()
+      expect(rendered.captureCharFrame()).toContain("Ran a command ▸")
+      expect(rendered.captureCharFrame()).not.toContain("resident-tool")
+      await openGroup("Ran a command")
       expect(rendered.captureCharFrame()).toContain("resident-tool ▸")
       expect(descendants(rendered.renderer.root).includes(tool)).toBe(false)
     } finally {

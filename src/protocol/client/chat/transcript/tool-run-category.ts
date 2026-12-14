@@ -13,44 +13,29 @@ import { isReviewNoticeEntry, isStretchNoticeEntry } from "../../../transcript/n
 
 type ToolRunCategory = "explore" | "exec" | "execute"
 
-/** The group of one call, decided by the display action on its row (each
- *  tool's `action` in the tool display registry), in this order:
- *
- *  | Row                                       | Group   |
- *  |-------------------------------------------|---------|
- *  | edit, write, or declared shell mutation   | none    |
- *  | inside a `code` script, or `code` itself  | execute |
- *  | `shell_exec`, `ui_meta` (bookkeeping),    | exec    |
- *  | `benchmark_run`, `handoff_write`          |         |
- *  | `file_read`, `list`, `search`             | explore |
- *  | any other action                          | none    |
- *
- *  Consecutive calls with a group form one run under one counting heading
- *  (`toolGroupSummaryParts`); a call with no group is a row of its own. The
- *  group decides only membership and the heading, not spacing: the terminal
- *  keeps every row of a run compact and spaces apart only a row that shows a
- *  body, such as disclosed output, an inline script, or a diff.
- *
- *  Any other action is Ask User, or a subagent steer or
- *  resume. A subagent dispatch and a workflow call
- *  never reach here: they project as agent blocks first. A row with no
- *  action, from a runtime older than its client, is a row of its own. */
-export function toolRunCategoryFor(tool: {
-  readonly name: string
+type GroupTool = Pick<FrontendToolEntry, "name" | "declaresMutation" | "mutationEvidence" | "background" | "endedAt" | "watchCommand" | "fileChangeKind"> & {
+  readonly status?: FrontendToolEntry["status"]
   readonly action?: ToolAction | undefined
   readonly runCategoryOverride?: "execute" | undefined
-  readonly declaresMutation?: FrontendToolEntry["declaresMutation"]
-}): ToolRunCategory | null {
-  if (isShellMutationEntry(tool) || tool.action === "file_edit" || tool.action === "file_write") return null
+}
+
+// A background launch completes before its command. Settlement records the
+// end of that work, or the watch outcome, separately from the launch.
+function shellEdit(tool: GroupTool): boolean {
+  if (!isShellMutationEntry(tool)) return false
+  if (tool.mutationEvidence || tool.status === "pending" || tool.status === "streaming") return true
+  return tool.watchCommand ? tool.watchCommand.outcome === undefined : tool.background === true && tool.endedAt === undefined
+}
+
+/** Only file changes and provisional questions sit outside routine calls.
+ * Agent cards and the actual questions are separate block kinds. */
+export function toolRunCategoryFor(tool: GroupTool): ToolRunCategory | null {
+  if (shellEdit(tool) || tool.fileChangeKind || tool.action === "file_edit" || tool.action === "file_write") return null
+  if (tool.action === "ask_user" && (tool.status === "pending" || tool.status === "streaming")) return null
   if (tool.runCategoryOverride) return tool.runCategoryOverride
-  // A lookup explores whatever its tool is, so a read of the code tool's
-  // contract is a compact read, not a script call (PI-AGENT-131).
-  if (tool.action === "file_read" || tool.action === "list" || tool.action === "search") return "explore"
-  // The code tool folds as an execute carrier in every path, including one
-  // that passes the raw block without an override.
-  if (tool.name === "code") return "execute"
-  if (tool.action === "shell_exec" || tool.action === "ui_meta" || tool.action === "benchmark_run" || tool.action === "handoff_write") return "exec"
-  return null
+  // A lookup of the code tool's contract explores rather than runs a script.
+  if (tool.action === "file_read" || tool.action === "list" || tool.action === "search" || tool.action === "web_search") return "explore"
+  return tool.name === "code" ? "execute" : "exec"
 }
 
 /** A read that names something can merge with its neighbours. An eager read
@@ -147,7 +132,7 @@ function count(n: number, one: string, many: string): string {
  *  and not a stretch notice's row, which is no call of the agent. */
 export function toolWorkCounts(rows: readonly FrontendToolEntry[], metadata: ReadonlyMap<string, MutationFilesView> = new Map()) {
   const children = rows.filter((row) => !isStretchNoticeEntry(row))
-  const commands = children.filter((child) => child.action === "shell_exec" && !isShellMutationEntry(child)).length
+  const commands = children.filter((child) => child.action === "shell_exec" && !shellEdit(child)).length
   const tools = children.length - commands
   const failed = children.filter((child) => child.status === "error" || (child.exitCode !== undefined && child.exitCode !== 0)).length
   const interrupted = children.filter((child) => child.status === "interrupted").length
@@ -161,7 +146,7 @@ export function toolWorkCounts(rows: readonly FrontendToolEntry[], metadata: Rea
 
 /** The counting heading of a run, such as "Ran 2 commands, used 3 tools",
  *  with the counts a client shows after it as "(1 failed, 1 interrupted)".
- *  A shell mutation counts as a tool. Nonzero command exits count as
+ *  A shell edit counts as a tool. Nonzero command exits count as
  *  failures; blocked calls do not, since their own rows state why they wait. */
 export function toolGroupSummaryParts(members: readonly StretchMember[]) {
   const children = members.filter(member => member.kind === "tool")
@@ -170,7 +155,7 @@ export function toolGroupSummaryParts(members: readonly StretchMember[]) {
   const tools = counts.tools + members.filter(member => member.kind === "userMessage").length
   const parts: string[] = []
   if (commands > 0) parts.push(`ran ${count(commands, "a command", "commands")}`)
-  if (tools > 0) parts.push(`used ${count(tools, "a tool", "tools")}`)
+  if (tools > 0) parts.push(`used ${count(tools, "1 tool", "tools")}`)
   if (parts.length === 0) {
     const updates = members.filter(member => member.kind === "system" ? member.watch !== undefined : member.kind === "tool" && !isReviewNoticeEntry(member)).length
     if (updates > 0) parts.push(count(updates, "1 watch update", "watch updates"))

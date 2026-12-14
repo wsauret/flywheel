@@ -186,7 +186,7 @@ describe("OutputWindow", () => {
   it.each([
     { placement: "in the middle", total: 150, target: 100, opened: [140, 149], read: [0, 149], command: "bun run target", height: 24, row: 12 },
     { placement: "in the middle of the window that holds it", total: 150, target: 100, opened: [0, 149], read: undefined, command: "bun run target", height: 24, row: 12 },
-    { placement: "from its top when it is taller than the view", total: 150, target: 100, opened: [140, 149], read: [0, 149], command: wide, height: 8, row: 1 },
+    { placement: "from its top when it is taller than the view", total: 150, target: 100, opened: [140, 149], read: [0, 149], command: wide, height: 8, row: 2 },
     // One blank row and five lines of narration follow the command at the tail.
     { placement: "as near the middle as the end allows", total: 150, target: 148, opened: [140, 149], read: [0, 149], command: "bun run target", height: 24, row: 17 },
     { placement: "in the middle of a long session's window that holds it", total: 1500, target: 1000, opened: [900, 1100], read: undefined, command: "bun run target", height: 24, row: 12 },
@@ -224,7 +224,8 @@ describe("OutputWindow", () => {
       for (let frame = 0; frame < 12; frame++) {
         await result.renderOnce()
         const lines = result.captureCharFrame().split("\n")
-        expect(lines[row]).toContain("• Bash bun run target")
+        expect(lines[row - 1]).toContain("Ran a command ▾")
+        expect(lines[row]).toContain("└ Bash bun run target")
         // The person asked to be at the card, so a land that reaches the end
         // does not resume following the live end.
         expect(lines.join("\n")).toContain("Latest ↓")

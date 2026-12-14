@@ -122,7 +122,7 @@ describe("foldTranscript: stretches of tool work", () => {
   })
 
   it("ends the group at a visible thought, a standalone edit, or a write, even inside a script", () => {
-    for (const split of [thinking("th", 2), tool("edit", "edit", "file_edit", 2), { ...tool("write", "write", "file_write", 2), runCategoryOverride: "execute" as const }, { ...bash("change", 2), declaresMutation: true as const }]) {
+    for (const split of [thinking("th", 2), tool("edit", "edit", "file_edit", 2), { ...tool("write", "write", "file_write", 2), runCategoryOverride: "execute" as const }, { ...bash("change", 2, "pending"), declaresMutation: true as const }]) {
       const model = foldTranscript([read("r1", 1), split, search("s1", 3)], true)
       expect(model.rows).toMatchObject([{ kind: "toolStretch", endTimestamp: 2 }, split, { kind: "toolStretch", id: "tool:s1" }])
       expect(model.sourceBlockIndices).toEqual([0, 1, 2])
@@ -141,11 +141,13 @@ describe("foldTranscript: stretches of tool work", () => {
       expect(model.pendingBlocks).toEqual([])
       expect(model.pendingQuestion).toBe(true)
     }
-    for (const settled of [{ ...question, answers: { "Which?": "Main" } }, { ...question, cancelled: true }, tool("q", "ask_user", "ask_user", 2, "error")]) {
+    for (const settled of [{ ...question, answers: { "Which?": "Main" } }, { ...question, cancelled: true }]) {
       const model = foldTranscript([context, settled], false)
       expect(model.rows).toEqual([context, settled])
       expect(model.pendingQuestion).toBe(false)
     }
+    const rejected = tool("q", "ask_user", "ask_user", 2, "error")
+    expect(foldTranscript([context, rejected], false)).toMatchObject({ rows: [context, { kind: "toolStretch", members: [rejected] }], pendingQuestion: false })
   })
 
   it("skips linked watch deliveries even when the command is on an earlier page", () => {
@@ -216,6 +218,16 @@ describe("foldTranscript: stretches of tool work", () => {
       const visible = shown.filter((row) => row !== undefined)
       expect(visible.length).toBeGreaterThan(0)
       expect(visible.every((row) => rowPresentation(row).name === "Edit" && rowHeadline(rowPresentation(row)) === summary)).toBe(true)
+    }
+  })
+
+  it("groups a declared mutation as a command only after it ends without file changes", () => {
+    const command = { ...bash("change", 1), declaresMutation: true as const, content: "nothing changed" }
+    const managed = { ...command, background: true }
+    expect(listing(foldTranscript([managed], false))).toEqual(["tool:change"])
+    for (const settled of [command, { ...managed, endedAt: 5 }]) {
+      expect(foldTranscript([settled], false).rows).toMatchObject([{ kind: "toolStretch", members: [settled] }])
+      expect(toolGroupSummaryParts([settled]).heading).toBe("Ran a command")
     }
   })
 
@@ -307,7 +319,7 @@ describe("toolGroupView", () => {
     expect(select({ ...growing, tailCanGrow: false }).mode).toBe("collapsed")
   })
 
-  it("keeps managed commands live past a boundary, even when manually collapsed, and exposes a settled single failure", () => {
+  it("keeps managed commands live past a boundary, even when manually collapsed, and counts a settled failure before disclosure", () => {
     const members = [bash("build", 1, "error")]
     const closed = { closed: true, tailCanGrow: false }
     const processStatus = { activeBackgroundCommands: [{ id: "process", toolUseId: "build", description: "Shell", startedAtMs: 100 }], activeForegroundBashToolCallIds: [] }
@@ -315,7 +327,8 @@ describe("toolGroupView", () => {
     const select = toolGroupView(running)
     expect(select({ ...closed, processStatus })).toMatchObject({ active: true, mode: "preview", full: true, rows: running, tally: { commands: 1 } })
     expect(select({ ...closed, processStatus, choice: false })).toMatchObject({ active: true, mode: "collapsed", full: false, rows: [], tally: { commands: 1 } })
-    expect(toolGroupView(members)(closed)).toMatchObject({ active: false, mode: "single", full: true, rows: members, tally: { failed: 1 } })
+    expect(toolGroupView(members)(closed)).toMatchObject({ active: false, mode: "collapsed", full: false, rows: [], tally: { heading: "Ran a command", failed: 1 } })
+    expect(toolGroupView(members)({ ...closed, choice: true })).toMatchObject({ mode: "expanded", rows: members })
     expect(toolGroupView(members)({ closed: false, tailCanGrow: true }).mode).toBe("preview")
     expect(toolGroupView([read("a", 1), read("b", 2)])(closed).mode).toBe("collapsed")
   })
@@ -328,7 +341,8 @@ describe("toolGroupView", () => {
     const closed = { closed: true, tailCanGrow: false }
     const command = bash("b", 3, "error")
     for (const pair of [[watch, command], [command, entry]]) {
-      expect(toolGroupView(pair)(closed)).toMatchObject({ mode: "single", rows: pair })
+      expect(toolGroupView(pair)(closed)).toMatchObject({ mode: "collapsed", rows: [] })
+      expect(toolGroupView(pair)({ ...closed, choice: true }).rows).toEqual(pair)
     }
     expect(toolGroupSummaryParts([entry]).heading).toBe("1 watch update")
     expect(toolGroupSummaryParts([entry, bash("b", 3)]).heading).toBe("Ran a command")

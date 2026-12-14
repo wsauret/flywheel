@@ -56,7 +56,7 @@ export function UserMessageBlock(props: UserMessageBlockProps) {
   }, expanded)
   return <Show when={initial && initial.id() === props.block.id} fallback={<UserMessageContent {...props} />}>
     <box flexDirection="column" flexShrink={0} {...toggle.handlers}>
-      <box height={1}>
+      <box height={1} backgroundColor={toggle.background()}>
         <text fg={toggle.hovered() ? theme.text : theme.textMuted} wrapMode="none" overflow="hidden">{`${expanded() ? "▾" : "▸"} ${initial?.label(props.block) ?? ""}`}</text>
       </box>
       <Show when={expanded()}><box ref={toggle.body} flexDirection="column" flexShrink={0}><UserMessageContent {...props} /></box></Show>
@@ -149,6 +149,7 @@ function UserMessageContent(props: UserMessageBlockProps) {
       <box flexDirection="column">
         <box
           selectable={false}
+          backgroundColor={headerToggle.background()}
           {...headerToggle.handlers}
         >
           <text

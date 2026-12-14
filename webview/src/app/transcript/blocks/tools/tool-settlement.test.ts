@@ -169,6 +169,24 @@ test("a command that never declares mutations stays a command with its output", 
   try {
     row.open()
     assert.match(row.text(), /^▾Bashreshapecommand output line/)
+    const body = row.output()
+    assert.ok(body)
+    row.clickBody(body)
+    const content = `${"line\n".repeat(20)}last line`
+    row.settle({ ...command, content })
+    assert.doesNotMatch(row.text(), /last line/)
+    row.clickBody(body, true)
+    assert.doesNotMatch(row.text(), /last line/)
+    row.clickBody(body)
+    assert.equal(row.output(), body)
+    assert.equal(body.innerHTML, content)
+    assert.match(row.text(), /Show less/)
+    row.clickBody(body)
+    assert.equal(row.output(), body)
+    assert.doesNotMatch(row.text(), /last line/)
+    row.click("Show all")
+    assert.equal(body.innerHTML, content)
+    assert.equal(row.hydrationRequests(), 0)
   } finally {
     row.dispose()
   }

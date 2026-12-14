@@ -260,7 +260,7 @@ test("disclosed web edits page metadata with collapsed previews and read bytes o
     disconnect() { if (this.observed) observers.delete(this.observed) }
   } })
   const flush = async () => { await new Promise<void>(resolve => { setImmediate(resolve) }) }
-  const longPatch = `@@ -1 +1 @@\n-${"x".repeat(2400)}é${"y".repeat(6000)}\n+new\n`
+  const longPatch = `@@ -1 +1,21 @@\n-${"x".repeat(2400)}é${"y".repeat(6000)}\n${"+new\n".repeat(20)}+last line\n`
   const writePatch = "@@ -0,0 +1 @@\n+const answer = '<tag>'\n"
   const patchBytes = [longPatch, writePatch].map(text => new TextEncoder().encode(text))
   const references = patchBytes.map((bytes, index) => ({
@@ -270,8 +270,8 @@ test("disclosed web edits page metadata with collapsed previews and read bytes o
   const entries: Extract<MutationFilesView["files"][number], { kind: "applied" }>[] = references.map((reference, index) => ({ kind: "applied", file: {
     version: 1, mutationId: `mutation-${index}`, path: `/project/${index}.ts`, displayPath: `src/${index}.ts`,
     change: index === 0 ? "modified" : "added", before: null, after: null,
-    retainedLines: index === 0 ? 2 : 1, renderedLines: index === 0 ? 2 : 1,
-    omittedLines: 0, addedLines: 1, removedLines: index === 0 ? 1 : 0,
+    retainedLines: index === 0 ? 22 : 1, renderedLines: index === 0 ? 22 : 1,
+    omittedLines: 0, addedLines: index === 0 ? 21 : 1, removedLines: index === 0 ? 1 : 0,
     patch: { kind: "retained", reference }, conflictMarkers: false,
   } }))
   const omitted: MutationFilesView["files"][number] = { kind: "applied", file: {
@@ -283,7 +283,7 @@ test("disclosed web edits page metadata with collapsed previews and read bytes o
   const evidence: NonNullable<FrontendToolEntry["mutationEvidence"]> = {
     version: 2, manifest: { version: 1, root: "a".repeat(64), bytes: 2048, entries: 3 },
     applied: 3, retainedFiles: 2, omissions: 1, notApplied: 0, added: 1, modified: 2, removed: 0,
-    addedLines: 2, removedLines: 1, conflictMarkers: 0, samples: [{ kind: "applied", path: "src/0.ts" }],
+    addedLines: 22, removedLines: 1, conflictMarkers: 0, samples: [{ kind: "applied", path: "src/0.ts" }],
   }
   const requests: { type: string; offset: number }[] = []
   let unavailable = false
@@ -383,7 +383,12 @@ test("disclosed web edits page metadata with collapsed previews and read bytes o
     await flush()
     assert.equal(requests.length, before)
     assert.equal(requests.filter(request => request.type === "mutationPatchWindow").length, 0)
-    row.click("Expand diff")
+    const [first, second] = row.files()
+    assert.ok(first?.body && second?.body)
+    assert.doesNotMatch(first.html, /last line/)
+    row.clickBody(first.body, true)
+    assert.equal(requests.length, before)
+    row.clickBody(first.body)
     await flush()
     await patchSettled(0)
     assert.match(row.text(), /Collapse diff/)
@@ -400,7 +405,16 @@ test("disclosed web edits page metadata with collapsed previews and read bytes o
       await patchSettled(0)
     }
     assert.equal(reader.open("edit", evidence.manifest).patch(entries[0]!)!.view.text, longPatch)
+    assert.match(row.files()[0]!.html, /last line/)
     assert.match(row.files()[0]!.html, /é/)
+    assert.equal(row.files()[0]!.body, first.body)
+    row.clickBody(first.body)
+    assert.equal(row.files()[0]!.body, first.body)
+    assert.equal(row.files()[0]!.html, first.html)
+    assert.equal(row.files()[1]!.body, second.body)
+    assert.doesNotMatch(row.text(), /Collapse diff/)
+    row.click("Expand diff")
+    assert.match(row.text(), /Collapse diff/)
     assert.equal(reader.open("edit", evidence.manifest).patch(entries[1]!)!.view.text, "")
     assert.equal(requests.filter(request => request.type === "mutationFiles").length, 1)
     ;[...observers].filter(observer => observer.tag === "div").at(-1)!.show()

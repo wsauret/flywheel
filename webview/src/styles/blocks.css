@@ -318,7 +318,7 @@
 .tool-detail.tool-summary { font-family: var(--fw-font); }
 /* The command that an opened row shows above its output keeps its lines and wraps inside the row. */
 pre.code.tool-command { white-space: pre-wrap; overflow-wrap: anywhere; }
-.exit-code { color: var(--fw-error); font-size: var(--fw-text-xs); margin-left: auto; flex: 0 0 auto; }
+.exit-code { font-size: var(--fw-text-xs); margin-left: auto; flex: 0 0 auto; }
 /* Tight children reserve their metadata slot so reveal never shifts a detail. */
 .tool.compact .disclosure { align-items: flex-start; }
 .tool.compact .chevron { height: 1lh; }
@@ -390,7 +390,7 @@ pre.code.tool-command { white-space: pre-wrap; overflow-wrap: anywhere; }
 .diff-marker { color: var(--fw-fg-muted); text-align: center; user-select: none; }
 .diff-partial::after { content: "▏"; color: var(--fw-fg-muted); }
 .tool-error, .tool-advisory, .tool-notice { font-size: var(--fw-text-sm); padding: 2px 0 2px var(--fw-gutter); }
-.tool-error { color: var(--fw-error); }
+.tool-error, .tool .tool-detail-error, .exit-code, .tool-group-outcome { color: var(--fw-fg-muted); }
 .tool-body > .tool-error, .tool-body > .tool-notice { padding-left: 0; }
 .tool-advisory { color: var(--fw-warning); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Files a mutating command landed with conflict markers, or could not land, stay visible on the row, open or folded. */
@@ -464,7 +464,7 @@ pre.code.tool-command { white-space: pre-wrap; overflow-wrap: anywhere; }
 .question-record-text .tool-detail { white-space: pre-wrap; }
 .question-record-images { display: flex; flex-direction: column; align-items: flex-start; gap: var(--fw-s2); padding: var(--fw-s1) 0 var(--fw-s1) var(--fw-gutter); }
 .question-record-images > .question-image-frame { align-self: stretch; }
-.tool-detail-error { color: var(--fw-error); }
+.question-record .tool-detail-error { color: var(--fw-error); }
 
 .group-body { padding-left: var(--fw-gutter); }
 .group-loading { padding: 3px var(--fw-s2); font-size: var(--fw-text-xs); color: var(--fw-fg-muted); }
@@ -476,7 +476,6 @@ pre.code.tool-command { white-space: pre-wrap; overflow-wrap: anywhere; }
 .tool-group-summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--fw-s1); }
 .disclosure:has(.marker-dot.live) :is(.tool-group-summary, .tool-detail:not(.tool-detail-error)) { color: var(--fw-fg); }
 .disclosure:has(.marker-dot.live) .tool-title { color: var(--fw-tool-name); }
-.tool-group-failed { color: var(--fw-error); }
 .turn-fold { align-items: flex-start; }
 .turn-fold .chevron { height: 1lh; }
 

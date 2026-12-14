@@ -11,9 +11,13 @@
 .initial-message-row {
   display: flex;
   gap: var(--fw-s2);
+  background: transparent;
   color: var(--fw-fg-muted);
   font-size: var(--fw-text-sm);
   text-align: left;
+}
+@media (hover: hover) {
+  .initial-message-row:hover { background: var(--fw-list-hover); }
 }
 .workflow-profile {
   color: var(--fw-fg-muted);

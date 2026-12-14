@@ -168,16 +168,15 @@ describe("message from another session", () => {
     try {
       set(transcriptOf([...prefix, { ...message, pending: true }]).visibleRange())
       await result.renderOnce()
-      const heading = prefix.length ? "Ran a command, used a tool" : "Message from"
-      if (prefix.length) {
-        const header = result.captureCharFrame().split("\n").findIndex(line => line.includes(`${heading} ▸`))
-        expect(header).toBeGreaterThanOrEqual(0)
-        await result.mockMouse.click(8, header)
-        await result.renderOnce()
-      }
+      const heading = prefix.length ? "Ran a command, used 1 tool" : "Used 1 tool"
+      const group = result.captureCharFrame().split("\n").findIndex(line => line.includes(`${heading} ▸`))
+      expect(group).toBeGreaterThanOrEqual(0)
+      expect(result.captureCharFrame()).not.toContain("Message from")
+      await result.mockMouse.click(8, group)
+      await result.renderOnce()
       const lines = result.captureCharFrame().split("\n")
       const row = lines.findIndex(line => line.includes("Message from"))
-      expect(lines[row]).toContain(`${prefix.length ? "└" : "•"} Message from ${relation === "other" ? "chat" : "Explorer · chat"}`)
+      expect(lines[row]).toContain(`└ Message from ${relation === "other" ? "chat" : "Explorer · chat"}`)
       const header = result.captureSpans().lines.flatMap(line => line.spans).find(span => span.text.includes(heading))
       expect(header!.attributes & TextAttributes.BOLD).toBe(0)
       expect(result.captureCharFrame()).not.toContain("Use main.ts")

@@ -227,7 +227,7 @@ export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
     <BlockFrame active={isActive}>
       <box
         flexDirection="column"
-        backgroundColor={landingBackground()}
+        backgroundColor={landingBackground() ?? groupAction.background()}
         {...groupAction.handlers}
         onMouseUp={handleMouseUp}
       >

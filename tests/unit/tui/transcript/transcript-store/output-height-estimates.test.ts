@@ -36,16 +36,14 @@ describe("TUI output height estimates", () => {
     expect(estimateFrontendOutputBlockRows({ ...queued, from, pending: false }, true)).toBe(DEFAULT_ESTIMATE)
   })
 
-  it("estimates standalone tool content from the mounted preview only when tool outputs render", () => {
+  it("keeps historical calls without an action at the grouped estimate even when they have output", () => {
     const large = Array.from({ length: 200 }, (_, i) => `row ${i}`).join("\n")
     const subagent: FrontendOutputBlock = { kind: "tool", id: "tool-1", name: "subagent", presentation: { name: "Subagent", detail: "explorer" }, status: "completed", timestamp: 1, content: large }
     const withDiff: FrontendOutputBlock = { kind: "tool", id: "tool-7", name: "subagent", presentation: { name: "Subagent", detail: "explorer" }, status: "completed", timestamp: 1, content: "a\nb", diff: "@@ -1 +1 @@\n-a\n+b" }
 
     expect(estimateFrontendOutputBlockRows(subagent, false)).toBe(DEFAULT_ESTIMATE)
-    // 20-line preview clamp + header/padding chrome.
-    expect(estimateFrontendOutputBlockRows(subagent, true)).toBe(23)
-    // Diff and content previews both mount, so they sum: 3 diff + 2 content + chrome.
-    expect(estimateFrontendOutputBlockRows(withDiff, true)).toBe(8)
+    expect(estimateFrontendOutputBlockRows(subagent, true)).toBe(DEFAULT_ESTIMATE)
+    expect(estimateFrontendOutputBlockRows(withDiff, true)).toBe(DEFAULT_ESTIMATE)
   })
 
   it("does not reserve rows for the closed content and diff of a file change", () => {

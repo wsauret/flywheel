@@ -176,17 +176,20 @@ describe("web presentation preserves the shared model", () => {
 
 describe("tool group summary", () => {
   test("counts commands and tools the way the examples read", async () => {
-    assert.equal(toolGroupSummaryParts([bash("b1", 1), read("r1", 2, "/p/a.ts")]).heading, "Ran a command, used a tool")
+    assert.equal(toolGroupSummaryParts([read("r1", 1, "/p/a.ts")]).heading, "Used 1 tool")
+    assert.equal(toolGroupSummaryParts([bash("b1", 1), read("r1", 2, "/p/a.ts")]).heading, "Ran a command, used 1 tool")
     assert.equal(toolGroupSummaryParts([bash("b1", 1), bash("b2", 2), read("r1", 3, "/p/a.ts"), search("s1", 4)]).heading, "Ran 2 commands, used 2 tools")
     assert.equal(toolGroupSummaryParts([bash("b1", 1), bash("b2", 2), bash("b3", 3), bash("b4", 4)]).heading, "Ran 4 commands")
-    // A shell mutation reads as an edit, so it counts as a tool.
-    const shellMutation = { ...bash("b2", 2), declaresMutation: true as const }
-    assert.equal(toolGroupSummaryParts([bash("b1", 1), shellMutation]).heading, "Ran a command, used a tool")
+    const shellMutation = { ...bash("b2", 2, "pending"), declaresMutation: true as const }
+    assert.equal(toolGroupSummaryParts([bash("b1", 1), shellMutation]).heading, "Ran a command, used 1 tool")
     const fixture = await mutationEvidenceFixture({ version: 1, files: [{ path: "a.ts", change: "modified", unifiedDiff: "" }], omissions: [{ path: "b.ts", reason: "sensitive" }] })
     const handle = fixture.reader.open("summary", fixture.evidence.manifest)
     try {
       await handle.loadFiles()
       const mutationEvidence = fixture.evidence
+      const landed = { ...bash("b2", 2), declaresMutation: true as const, mutationEvidence }
+      assert.equal(toolGroupSummaryParts([landed]).heading, "Used 1 tool")
+      assert.equal(present([landed]).rows[0]?.kind, "tool")
       const metadata = new Map([["b2", handle.files], ["again", handle.files], ["r", handle.files]])
       assert.equal(toolWorkCounts([{ ...shellMutation, mutationEvidence }, { ...shellMutation, id: "again", mutationEvidence }], metadata).editedFiles, 2)
       assert.equal(toolWorkCounts([{ ...read("r", 2, "notes"), mutationEvidence }], metadata).editedFiles, 0)
@@ -197,7 +200,7 @@ describe("tool group summary", () => {
   test("counts failures and interruptions after the tally", () => {
     assert.equal(toolGroupSummaryParts([read("r1", 1, "/p/a.ts", "error"), read("r2", 2, "/p/b.ts"), search("s1", 3)]).failed, 1)
     // A call whose work waits, such as a held message, did not fail.
-    assert.deepEqual(toolGroupSummaryParts([bash("b1", 1, "error"), bash("b2", 2, "interrupted"), tool("k1", "mcp", "MCP", 3, "blocked")]), { heading: "Ran 2 commands, used a tool", commands: 2, tools: 1, failed: 1, interrupted: 1 })
+    assert.deepEqual(toolGroupSummaryParts([bash("b1", 1, "error"), bash("b2", 2, "interrupted"), tool("k1", "mcp", "MCP", 3, "blocked")]), { heading: "Ran 2 commands, used 1 tool", commands: 2, tools: 1, failed: 1, interrupted: 1 })
     assert.equal(toolWorkCounts([{ ...bash("b1", 1), exitCode: 1 }, bash("b2", 2)]).failed, 1)
   })
 })

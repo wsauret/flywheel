@@ -3,6 +3,7 @@ import { createEffect, createMemo, createRenderEffect, createSignal, For, Index,
 import { fileDiffFiles, OMISSION_REASON_TEXT, removedDirectoryGroups, type FileChangeBody, type FileDiffFile, type FileWritePolicy } from "../../../../../../src/protocol/client/chat/transcript/file-change-body.js"
 import { renderCode } from "./markdown.js"
 import { patchMarkdownChildren } from "./markdown-dom.js"
+import { previewClick } from "./tool-output.js"
 import { writeSyntaxPresentation } from "./write-syntax.js"
 import type { WriteSyntaxThemeId } from "../../../../../../src/protocol/settings/write-syntax-theme.js"
 import type { MutationEvidenceHandle, MutationEvidenceReader, MutationFilesView, MutationPatchView } from "../../../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
@@ -246,6 +247,11 @@ function DiffFile(props: FileDiffProps & {
   const canExpand = () => props.onToggleFile !== undefined && !unavailable() && file().evidenceStatus !== "error"
     && (file().renderedLines > file().rows.length || file().expanded || (props.patch !== undefined && !props.patch.complete))
     && (file().evidence === undefined || file().evidence?.patch.kind === "retained")
+  const toggle = () => {
+    const current = file()
+    props.onToggleFile?.(current)
+    if (!current.expanded) props.onContinue?.()
+  }
   return (
     <section ref={props.sectionRef} class="diff-file" classList={{ "write-syntax": writeSyntax().class !== undefined }} style={writeSyntax().style}>
       <Show when={!props.hidden}>
@@ -260,7 +266,7 @@ function DiffFile(props: FileDiffProps & {
           </Show>
           <Show when={file().movePath}>{(movePath) => <><span class="diff-file-move">to</span><span class="diff-file-path">{movePath()}</span></>}</Show>
         </header></Show>
-        <div class="diff" ref={element => {
+        <div class="diff" onClick={previewClick(canExpand, toggle)} ref={element => {
           const template = element.ownerDocument.createElement("template")
           createRenderEffect(() => {
             template.innerHTML = html()
@@ -271,11 +277,7 @@ function DiffFile(props: FileDiffProps & {
           <div class="omitted">{file().omittedLines} more diff lines</div>
         </Show>
         <Show when={canExpand()}>
-          <button aria-expanded={file().expanded} onClick={() => {
-            const expanded = file().expanded
-            props.onToggleFile?.(file())
-            if (!expanded) props.onContinue?.()
-          }}>
+          <button aria-expanded={file().expanded} onClick={toggle}>
             {file().expanded ? "Collapse diff" : "Expand diff"}
           </button>
         </Show>

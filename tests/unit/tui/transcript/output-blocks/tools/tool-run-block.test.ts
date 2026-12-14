@@ -7,8 +7,7 @@ import { TextAttributes, type CapturedFrame } from "@opentui/core"
 import type { ToolEntry } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import { FrontendOutputBlockSchema } from "../../../../../../src/protocol/transcript/transcript-protocol-schemas.js"
 import { getToolDisplay, resolveToolRowPresentation } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry.js"
-import type { ToolRun, ToolRunStatus } from "../../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
-import { terminalTranscript, toolRunDisclosureKey } from "../../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
+import { terminalTranscript, toolRunDisclosureKey, type ToolRun, type ToolRunStatus } from "../../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
 import { toolRowBody } from "../../../../../../src/tui/transcript/output-blocks/tools/tool-row-body.js"
 import { reviewNoticeId } from "../../../../../../src/protocol/transcript/review-notice.js"
 import { mutationEvidenceFixture } from "../../../../../fixtures/mutation-evidence-fixture.js"
@@ -60,14 +59,7 @@ const readResource = (skillId: string, path: string): ToolEntry =>
   row("skill", { action: "resource", skill_id: skillId, path })
 
 function toolRun(children: ToolEntry[], status: ToolRunStatus): ToolRun {
-  return {
-    kind: "toolRun",
-    id: "tools:run:0:0",
-    status,
-    children,
-    timestamp: 0,
-    closed: false,
-  }
+  return { kind: "toolRun", id: "tools:run:0:0", status, children, timestamp: 0, closed: false }
 }
 
 function toolRunOf(blocks: Parameters<typeof terminalTranscript>[0]): ToolRun {
@@ -108,9 +100,7 @@ describe("ToolRunBlock", () => {
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("Watch Follow log · 1 line ▸")
       expect(result.captureCharFrame()).toContain("stop")
-      const pulse = spanContaining(result.captureSpans(), "●")
-      expect(pulse?.fg.equals(theme.success)).toBe(true)
-      expect((pulse?.attributes ?? 0) & TextAttributes.BLINK).toBe(TextAttributes.BLINK)
+      expect(spanContaining(result.captureSpans(), "┗")?.fg.equals(theme.success)).toBe(true)
       const header = result.renderer.root.findDescendantById("watch-row:call")
       expect(header?.y).toBe(1)
       await result.mockMouse.click(8, 1)
@@ -129,31 +119,31 @@ describe("ToolRunBlock", () => {
       expect(done).toContain("Watch Follow log · 3 lines · 2 dropped · Stopped")
       expect(done).not.toContain("stop")
       expect(done).not.toContain("●")
+      expect(spanContaining(result.captureSpans(), "└")?.fg.equals(theme.textMuted)).toBe(true)
       expect(done).toMatch(/1 line omitted\s+second\s+third/)
-    } finally {
-      result.renderer.destroy()
-    }
+    } finally { result.renderer.destroy() }
   })
 
   it("shows a live watch in a closed group by default and on a standalone mutating call", async () => {
     const watch = { ...exec("tail log", { id: "call" }), watchCommand: { processId: "process-call", lineCount: 1 } }
     const opts = { managed: () => new Set(["call"]), streamingToolText: { call: { content: "new output" } } }
-    for (const mount of [
-      () => mountToolRun({ ...toolRunOf([watch]), closed: true }, opts),
-      () => renderToolEntry({ ...watch, declaresMutation: true }, opts),
-    ]) {
+    for (const [marker, mount] of [
+      ["┗", () => mountToolRun({ ...toolRunOf([watch]), closed: true }, opts)],
+      ["●", () => renderToolEntry({ ...watch, declaresMutation: true }, opts)],
+    ] as const) {
       const result = await mount()
       try {
         await result.renderOnce()
-        expect(result.captureCharFrame()).toContain("Watch tail log · 1 line ▸")
+        expect(result.captureCharFrame()).toContain(`${marker} Watch tail log · 1 line ▸`)
+        const status = spanContaining(result.captureSpans(), marker)!
+        expect(status.fg.equals(theme.success)).toBe(true)
+        expect(status.attributes & (TextAttributes.BLINK | TextAttributes.BOLD)).toBe(marker === "●" ? TextAttributes.BLINK : TextAttributes.BOLD)
         const header = result.renderer.root.findDescendantById("watch-row:call")
         if (!header) throw new Error("Missing watch header")
         await result.mockMouse.click(8, header.y)
         await result.renderOnce()
         expect(result.captureCharFrame()).toContain("new output")
-      } finally {
-        result.renderer.destroy()
-      }
+      } finally { result.renderer.destroy() }
     }
   })
 
@@ -303,13 +293,18 @@ describe("ToolRunBlock", () => {
   })
   it("marks an unfinished run active", async () => {
     let spans: CapturedFrame | undefined
-    const frame = await renderToolRun(toolRun([row("read", { path: "missing" }, "error", { errorMessage: "Missing file" }), exec("bun run build", { status: "pending" })], "active"), undefined, 100, undefined, captured => { spans = captured })
+    const failed = row("read", { path: "missing" }, "error", { errorMessage: "Missing file" })
+    const run = toolRun([failed, exec("bun run build", { status: "pending" }), read("notes.md")], "active")
+    const frame = await renderToolRun(run, undefined, 100, undefined, captured => { spans = captured })
     expect(frame).toMatch(new RegExp(`^${spinnerPattern.source}`))
     expect(spanContaining(spans!, frame[0]!)?.fg.equals(theme.success)).toBe(true)
-    expect(frame).toContain("● Bash bun run build")
+    expect(spanContaining(spans!, "Missing file")?.fg.equals(theme.textMuted)).toBe(true)
+    expect(frame).toContain("┣ Bash bun run build")
     expect(spanContaining(spans!, "Ran a command")?.fg.equals(theme.text)).toBe(true)
     expect(spanContaining(spans!, "(1 failed)")?.fg.equals(theme.textMuted)).toBe(true)
-    expect(spanContaining(spans!, "●")!.attributes & TextAttributes.BLINK).toBe(TextAttributes.BLINK)
+    const branch = spanContaining(spans!, "┣")!
+    expect(branch.fg.equals(theme.success)).toBe(true)
+    expect(branch.attributes & (TextAttributes.BLINK | TextAttributes.BOLD)).toBe(TextAttributes.BOLD)
     for (const label of ["Ran a command", "Bash"]) {
       expect(spanContaining(spans!, label)!.attributes & (TextAttributes.DIM | TextAttributes.BOLD)).toBe(0)
     }
@@ -361,7 +356,7 @@ describe("ToolRunBlock", () => {
     } finally { result.renderer.destroy() }
   })
 
-  it("keeps a settled command under its count and emphasizes only the disclosed failure", async () => {
+  it("keeps a settled command under its count and mutes the disclosed exit code", async () => {
     const failed = exec("false", { exitCode: 1, content: "failure output", declaresMutation: true })
     const result = await mountToolRun(toolRun([failed], "completed"), { tailCanGrow: false })
     try {
@@ -371,7 +366,7 @@ describe("ToolRunBlock", () => {
       await result.mockMouse.click(8, 0)
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("└ Bash false (exit 1) ▸")
-      expect(spanContaining(result.captureSpans(), "exit 1")?.fg.equals(theme.error)).toBe(true)
+      expect(spanContaining(result.captureSpans(), "exit 1")?.fg.equals(theme.textMuted)).toBe(true)
       await result.mockMouse.click(8, 1)
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("failure output")
@@ -452,8 +447,10 @@ describe("ToolRunBlock", () => {
   })
 
   it("keeps a failed skill load on its canonical name and appends the error", async () => {
-    const frame = await renderToolRun(toolRun([loadSkill("missing-skill", "error", { errorMessage: "Skill not found" })], "completed"))
-
+    const run = toolRun([loadSkill("missing-skill", "error", { errorMessage: "Skill not found" })], "completed")
+    const frame = await renderToolRun(run, undefined, 100, undefined, spans => {
+      expect(spanContaining(spans, "Skill not found")?.fg.equals(theme.textMuted)).toBe(true)
+    })
     expect(frame).toContain("└ Load Skill missing-skill Skill not found")
     expect(frame).not.toContain("Failed to load")
   })
@@ -507,11 +504,11 @@ describe("ToolRunBlock", () => {
       expect(await frame()).toContain("└ Bash echo first")
       setRun(toolRunOf([first, pending]))
       const active = (await frame()).split("\n")[2]!
-      expect(active).toContain("● Bash bun run test:perf")
+      expect(active).toContain("┗ Bash bun run test:perf")
       await result.mockMouse.click(8, 0)
       expect(await frame()).toMatch(new RegExp(`^${spinnerPattern.source} Ran 2 commands ▸$`))
       await result.mockMouse.click(8, 0)
-      expect(await frame()).toContain("● Bash bun run test:perf")
+      expect(await frame()).toContain("┗ Bash bun run test:perf")
       setRun(toolRunOf([first, pending, reply]))
       expect(await frame()).toMatch(new RegExp(`^${spinnerPattern.source} Ran 2 commands ▾`))
       setManaged(new Set([second.id]))
@@ -534,9 +531,7 @@ describe("ToolRunBlock", () => {
       expect(await frame()).not.toContain("Bash echo next")
       setRun(toolRunOf([next, reply]))
       expect(await frame()).toMatch(new RegExp(`^${spinnerPattern.source} Ran a command ▸$`))
-    } finally {
-      result.renderer.destroy()
-    }
+    } finally { result.renderer.destroy() }
   })
 
   it("renders execute children with labels, primitive summaries, rails, and expandable results", async () => {
@@ -632,7 +627,7 @@ describe("ToolRunBlock", () => {
     expect(lines[afterLine - 1]).toMatch(/^\s*│\s*$/)
   })
 
-  it("keeps standalone exec rows expandable: bash output shows a disclosure chevron", async () => {
+  it("shows a disclosure chevron on a command with output", async () => {
     const frame = await renderToolRun(toolRun([exec("echo hi", { content: "captured output line" })], "completed"))
 
     expect(frame).toContain("└ Bash echo hi ▸")

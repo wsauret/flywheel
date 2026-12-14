@@ -22,6 +22,9 @@
 }
 .workflow-card.opens { cursor: pointer; }
 .workflow-card.opens:hover { border-color: var(--fw-hover-border); }
+@media (hover: hover) {
+  .workflow-card.opens:hover:not(:has(button:not([aria-disabled="true"]):hover)) { background: var(--fw-bg-raised-strong); }
+}
 
 .workflow-card > * { grid-column: 1 / -1; }
 .workflow-card-phase, .workflow-card-agent {

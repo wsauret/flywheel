@@ -20,16 +20,6 @@ export type ToolRenderEntry = FrontendToolEntry & {
   rawCount?: number
 }
 
-type ToolEntryToggleState = {
-  bodyExpanded: boolean
-  previewExpanded: boolean
-}
-
-type ToolEntryToggleOptions = {
-  keepsPreviewVisible: boolean
-  previewExpandable: boolean
-}
-
 type ToolContentPreview = {
   content: string
   truncated: boolean
@@ -56,26 +46,6 @@ export function tailExecutionOutputLines(content: string | undefined, limit = EX
   return lines.length > limit ? lines.slice(-limit) : lines
 }
 
-
-// Single-target click cycle. Preview-backed entries (body always visible)
-// toggle the truncated preview. Hidden-body entries cycle: expand the body,
-// then expand truncated preview content, then collapse everything - the
-// whole entry is one click target, so preview expansion must be reachable
-// from the same click that expands the body.
-export function nextToolEntryToggleState(
-  state: ToolEntryToggleState,
-  options: ToolEntryToggleOptions,
- ): ToolEntryToggleState {
-  if (!options.keepsPreviewVisible) {
-    if (!state.bodyExpanded) return { bodyExpanded: true, previewExpanded: false }
-    if (options.previewExpandable && !state.previewExpanded) return { bodyExpanded: true, previewExpanded: true }
-    return { bodyExpanded: false, previewExpanded: false }
-  }
-  if (!options.previewExpandable) {
-    return { ...state, bodyExpanded: true }
-  }
-  return { bodyExpanded: true, previewExpanded: !state.previewExpanded }
-}
 
 export function getToolContentPreview(
   content: string | undefined,
@@ -117,7 +87,7 @@ export function getToolContentPreview(
 // client applies); this adapter only spells the merged row for the terminal.
 // Each argument detail is kept, so a repeated file with different line ranges
 // shows each range and the row explains why the agent read it twice. A failed
-// read keeps its own error message inline (red), so later labels append after
+// read keeps its own error message inline, so later labels append after
 // it normally.
 export function toolRunRow(row: RunRow): ToolRenderEntry {
   if (row.kind === "readRun") return readRunRenderEntry(row.members, row.status, row.errorMessage)

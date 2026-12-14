@@ -119,7 +119,7 @@ describe("tool entry proposed diff", () => {
       const frame = result.captureCharFrame()
       expect(frame).toContain("Write src/failed.ts write failed")
       const error = result.captureSpans().lines[0]?.spans.find(span => span.text.includes("write failed"))
-      expect(error?.fg.equals(theme.error)).toBe(true)
+      expect(error?.fg.equals(theme.textMuted)).toBe(true)
       expect(frame).not.toContain("Proposed changes")
       expect(frame).not.toContain("const value0 = 0")
       expect(frame).not.toContain("const value21 = 21")

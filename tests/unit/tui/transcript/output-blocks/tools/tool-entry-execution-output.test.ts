@@ -41,7 +41,7 @@ describe("tool entry execution output", () => {
       await result.renderOnce()
       expect(result.captureCharFrame()).not.toContain("last line")
       expect(result.captureCharFrame()).toContain("click to expand")
-      await result.mockMouse.click(4, 0)
+      await result.mockMouse.click(8, 2)
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("last line")
     } finally {
@@ -171,6 +171,9 @@ describe("tool entry execution output", () => {
       expect(frame).toContain("1  input line")
       expect(frame).not.toContain("▸")
       expect(frame).not.toContain("▾")
+      await result.mockMouse.click(8, 2)
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("1  input line")
     } finally {
       result.renderer.destroy()
     }

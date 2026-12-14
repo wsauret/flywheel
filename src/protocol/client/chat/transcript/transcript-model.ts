@@ -77,7 +77,11 @@ interface GroupOptions {
  *  selector follows live process and disclosure changes without merging
  *  reads again. A full preview collapses on click, a clipped one expands. */
 export function toolGroupView<Member extends StretchMember>(members: readonly Member[]) {
-  const tally = toolGroupSummaryParts(members)
+  const summary = toolGroupSummaryParts(members)
+  const outcomes: string[] = []
+  if (summary.failed) outcomes.push(`${summary.failed} failed`)
+  if (summary.interrupted) outcomes.push(`${summary.interrupted} interrupted`)
+  const tally = { ...summary, outcome: outcomes.length ? `(${outcomes.join(", ")})` : "" }
   const ids = new Set<string>()
   let running = false
   for (const member of members) {
@@ -91,7 +95,6 @@ export function toolGroupView<Member extends StretchMember>(members: readonly Me
     const active = running || processStatus?.activeForegroundBashToolCallIds.some(id => ids.has(id)) === true
       || processStatus?.activeBackgroundCommands.some(command => ids.has(command.toolUseId)) === true
     const preview = active || (!closed && tailCanGrow)
-    if (!preview && tally.commands + tally.tools === 1) return { tally, active, mode: "single", full: true, rows: members } as const
     if (choice === false || (!preview && choice === undefined)) {
       return { tally, active, mode: "collapsed", full: false, rows: [] } as const
     }

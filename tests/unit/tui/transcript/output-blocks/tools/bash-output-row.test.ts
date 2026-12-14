@@ -167,6 +167,7 @@ describe("bash output rows", () => {
       await result.mockMouse.moveTo(1, 1)
       await result.renderOnce()
       const hovered = result.captureCharFrame()
+      expect(spanContaining(result.captureSpans(), "┣")?.fg.equals(theme.primary)).toBe(true)
       expect(hovered).toMatch(/\n┃ line one/)
       expect(hovered).toMatch(/\n┃ line two/)
       await result.mockMouse.moveTo(79, 7)
@@ -176,13 +177,18 @@ describe("bash output rows", () => {
       expect(spanContaining(spans, "line one")?.fg.equals(theme.textMuted)).toBe(true)
       expect(spanContaining(spans, "line two")?.fg.equals(theme.textMuted)).toBe(true)
 
-      // The blank space after the command is header space and does nothing;
-      // the space after a short output line is body space and collapses it.
+      // Neither trailing header space nor a short body closes the row.
       await result.mockMouse.click(40, 0)
       await result.mockMouse.moveTo(79, 7)
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("line one")
       await result.mockMouse.click(40, 1)
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("line one")
+      await result.mockMouse.click(5, 1)
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("line one")
+      await result.mockMouse.click(1, 0)
       await result.mockMouse.moveTo(79, 7)
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("└ Bash bun run test ▸")
@@ -201,24 +207,36 @@ describe("bash output rows", () => {
       await result.renderOnce()
       const collapsed = result.captureCharFrame()
 
-      expect(collapsed).toMatch(/^● Bash bun run test ▸/)
+      expect(collapsed).toMatch(/^┗ Bash bun run test ▸/)
       expect(collapsed).not.toContain("live line one")
       expect(collapsed).not.toContain("live line two")
+
+      await result.mockMouse.moveTo(3, 0)
+      await result.renderOnce()
+      const corner = spanContaining(result.captureSpans(), "┗")!
+      expect(corner.fg.equals(theme.success)).toBe(true)
+      expect(corner.attributes & (TextAttributes.BLINK | TextAttributes.BOLD)).toBe(TextAttributes.BOLD)
 
       await result.mockMouse.click(1, 0)
       await result.mockMouse.moveTo(79, 7)
       await result.renderOnce()
       const expanded = result.captureCharFrame()
-      expect(expanded).toMatch(/^● Bash bun run test ▾/)
+      expect(expanded).toMatch(/^┗ Bash bun run test ▾/)
       expect(expanded).toMatch(/\n {2}live line one/)
       expect(expanded).toMatch(/\n {2}live line two/)
       expect(expanded).not.toContain("1  live line one")
+
+      await result.mockMouse.moveTo(3, 1)
+      await result.renderOnce()
+      const hovered = result.captureSpans()
+      expect(spanContaining(hovered, "┣")?.fg.equals(theme.success)).toBe(true)
+      expect(spanContaining(hovered, "┃")?.fg.equals(theme.primary)).toBe(true)
 
       await result.mockMouse.click(1, 0)
       await result.mockMouse.moveTo(79, 7)
       await result.renderOnce()
       const collapsedAgain = result.captureCharFrame()
-      expect(collapsedAgain).toMatch(/^● Bash bun run test ▸/)
+      expect(collapsedAgain).toMatch(/^┗ Bash bun run test ▸/)
       expect(collapsedAgain).not.toContain("live line one")
       expect(collapsedAgain).not.toContain("live line two")
     } finally {
@@ -268,6 +286,11 @@ describe("bash output rows", () => {
       expect(preview).toContain("grouped-exec-0020")
       expect(preview).not.toContain("grouped-exec-0021")
       expect(preview).toContain("click to expand")
+      await result.mockMouse.drag(2, 1, 15, 1)
+      await result.renderOnce()
+      expect(result.renderer.getSelection()?.getSelectedText() ?? "").toContain("grouped")
+      expect(result.captureCharFrame()).toContain("click to expand")
+      result.renderer.clearSelection()
       await result.mockMouse.click(4, 21)
       await result.renderOnce()
       const expanded = result.captureCharFrame()
@@ -275,6 +298,11 @@ describe("bash output rows", () => {
       expect(expanded).toContain("grouped-exec-1001")
       expect(expanded).not.toContain("more lines")
       expect(expanded).not.toContain("click to expand")
+      expect(expanded).toContain("click to collapse")
+      await result.mockMouse.click(40, 1)
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("click to expand")
+      expect(result.captureCharFrame()).not.toContain("grouped-exec-0021")
       await result.mockMouse.click(1, 0)
       await result.renderOnce()
       expect(result.captureCharFrame()).not.toContain("grouped-exec-0001")
@@ -293,7 +321,7 @@ describe("bash output rows", () => {
     try {
       await Promise.all([result.renderOnce(), pending.renderOnce()])
       expect(result.captureCharFrame()).toContain("└ Bash Run the unit tests ▸")
-      expect(pending.captureCharFrame()).toMatch(/^● Bash Run the unit tests ▸/)
+      expect(pending.captureCharFrame()).toMatch(/^┗ Bash Run the unit tests ▸/)
       expect(result.captureCharFrame()).not.toContain("bun run test")
       expect(spanContaining(result.captureSpans(), "Run the unit tests")?.fg.equals(theme.text)).toBe(true)
       await result.mockMouse.click(1, 0)
@@ -542,11 +570,13 @@ describe("bash output rows", () => {
     const result = await renderBashBlock()
     try {
       await result.renderOnce()
-
-      await result.mockMouse.drag(4, 1, 20, 1)
+      await result.mockMouse.click(4, 1)
+      await result.renderOnce()
+      await result.renderOnce()
+      await result.mockMouse.drag(6, 2, 20, 2)
       expect(result.renderer.getSelection()?.getSelectedText() ?? "").toBe("")
 
-      await result.mockMouse.drag(0, 0, 20, 1)
+      await result.mockMouse.drag(0, 0, 24, 2)
       const selected = result.renderer.getSelection()?.getSelectedText() ?? ""
       expect(selected).toContain("bun run test")
     } finally {

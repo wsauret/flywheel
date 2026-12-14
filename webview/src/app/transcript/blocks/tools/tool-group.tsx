@@ -1,12 +1,12 @@
 import { Key } from "@solid-primitives/keyed"
-import { type Accessor, batch, createMemo, type JSX, Match, on, Show, Switch } from "solid-js"
+import { type Accessor, batch, createMemo, type JSX, Match, Show, Switch } from "solid-js"
 
 import type { FrontendToolEntry } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import { blockIdentity } from "../../../../../../src/protocol/transcript/block-identity.js"
 import { messageDisclosureEntry } from "../../../../../../src/protocol/client/chat/message-sender.js"
 import type { ReadRun } from "../../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
 import { toolGroupView } from "../../../../../../src/protocol/client/chat/transcript/transcript-model.js"
-import { rowIdentity, toolGroupKeys, type ToolGroup, type PresentedWebBlock } from "../../../../client/session/residents/tool-runs.js"
+import { rowBlockIdentities, rowIdentity, toolGroupKeys, type ToolGroup, type PresentedWebBlock } from "../../../../client/session/residents/tool-runs.js"
 import { type BlockProps, type createToolPresentation, ToolRow } from "../blocks.js"
 import { CompactToolRow } from "../compact-tool-row.js"
 import { Icon, ICONS } from "../../../controls/icons.js"
@@ -35,45 +35,30 @@ export function ToolGroupBlock(props: {
   // The key a group renders under changes when a window keys its stretch
   // afresh, so the person's choice is found under any key the group answers to.
   const choiceKey = createMemo(() => props.disclosure.chosenKey(props.sessionId, toolGroupKeys(props.group)) ?? props.group.id)
-  const choice = () => props.disclosure.state(props.sessionId, choiceKey())()
+  const choice = createMemo(() => {
+    const saved = props.disclosure.state(props.sessionId, choiceKey())()
+    if (saved.chosen) return saved.open
+    // Restored calls can have a choice from before their group had a heading.
+    return props.disclosure.chosenKey(props.sessionId, rowBlockIdentities(props.group)) !== undefined ? true : undefined
+  })
   const group = createMemo(() => toolGroupView(props.group.members))
   const view = createMemo(() => group()({
     closed: props.group.endTimestamp !== undefined,
     tailCanGrow: props.tailCanGrow,
     processStatus: props.processStatus,
-    choice: choice().chosen ? choice().open : undefined,
+    choice: choice(),
   }))
-  const single = () => view().mode === "single"
   const preview = () => view().mode === "preview"
   // Even a preview that fits can hide individual read disclosures.
   const full = createMemo(() => view().full && !(preview() && view().rows.some(compactRead)))
-  const oneCall = createMemo(() => props.group.children.length === 1 && props.group.members.length === 1)
-  // With companion notices the native rows supply all headings, in order.
-  const solo = () => single() && oneCall()
   const tally = createMemo(() => view().tally)
   const scriptInterrupted = () => props.group.status === "interrupted" && !tally().interrupted
-  const first = createMemo(() => props.group.children[0])
-  const watch = () => solo() ? first()?.watchCommand : undefined
-  const tool = createMemo(on(oneCall, only => {
-    if (!only) return undefined
-    // SAFETY: oneCall requires exactly one child.
-    const entry = () => first()!
-    // SAFETY: oneCall has exactly one native member, including a received message.
-    return props.presentation(entry, () => blockIdentity(props.group.members[0]!))
-  }))
+  const collapsedCommand = () => {
+    const entry = props.group.members.length === 1 ? props.group.members[0] : undefined
+    return entry?.kind === "tool" && view().active && view().mode === "collapsed" ? entry : undefined
+  }
   const empty = () => props.group.members.length === 0
   const toggle = () => {
-    if (solo()) {
-      const item = tool()
-      item?.activate()
-      // A prepend can turn this heading back into a group. Keep the reader's
-      // open call visible unless they explicitly closed that group.
-      const open = item?.expanded()
-      if (open && !choice().chosen) props.disclosure.setOpen(props.sessionId, choiceKey(), true)
-      // Closing a watch after a jump reverses the reveal of both levels.
-      if (watch() && open === false && choice().open) props.disclosure.setOpen(props.sessionId, choiceKey(), false)
-      return
-    }
     if (empty()) return
     const open = !full()
     batch(() => {
@@ -86,65 +71,49 @@ export function ToolGroupBlock(props: {
     })
   }
   return (
-      <div class="block chain" data-tool-stretch={props.group.id} classList={{ open: solo() ? tool()?.open() ?? false : full(), "tool-group": !single(), tool: solo(), "timed-block": solo(), [`status-${first()?.status}`]: solo(), "execute-summary": solo() && first()?.runCategoryOverride === "execute" }}>
-        <Show when={!single() || solo()}>
-        <RowTime timestamp={props.group.timestamp} end={props.group.endTimestamp} running={view().active} always={view().active}
-          text={solo() && props.group.members[0]?.kind === "userMessage" ? props.group.members[0].content : undefined} />
-        <div class="tool-head">
-        <button class={single() ? "disclosure" : "disclosure tool-group-head"}
-          classList={{ static: single() ? tool()?.static() ?? false : empty() }}
-          aria-expanded={single() ? tool()?.expanded() : empty() ? undefined : full()}
-          data-expansion-pending={single() && tool()?.expansionPending() || undefined}
-          data-watch-tool={watch() && first()?.id} data-watch-lines={watch()?.lineCount}
-          title={single() ? tool()?.hint() : undefined}
-          onClick={toggle}>
-        <Show when={single()} fallback={<>
+    <div class="block chain tool-group" data-tool-stretch={props.group.id} classList={{ open: full() }}>
+      <RowTime timestamp={props.group.timestamp} end={props.group.endTimestamp} running={view().active} always={view().active} />
+      <div class="tool-head">
+        <button class="disclosure tool-group-head" classList={{ static: empty() }}
+          aria-expanded={empty() ? undefined : full()} onClick={toggle}>
           <span class="chevron">{view().active ? <span class="marker-dot live" /> : empty() ? <span class="marker-dot" /> : full() ? "▾" : "▸"}</span>
           <span class="tool-group-summary">
             <Icon path={tally().commands >= tally().tools ? ICONS.terminal : ICONS.list} />
             <span>{tally().heading}</span>
-            <Show when={tally().failed || tally().interrupted}>
-              {" "}
-              <span>(<Show when={tally().failed > 0}><span class="tool-group-failed">{tally().failed} failed</span></Show>
-                {tally().failed && tally().interrupted ? ", " : ""}
-                <Show when={tally().interrupted > 0}>{tally().interrupted} interrupted</Show>)</span>
-            </Show>
+            <Show when={tally().outcome}>{" "}<span class="tool-group-outcome">{tally().outcome}</span></Show>
           </span>
-        </>}>
-          {tool()?.marker}{tool()?.label}
-        </Show>
-        <Show when={scriptInterrupted()}><span>Interrupted</span></Show>
+          <Show when={scriptInterrupted()}><span>Interrupted</span></Show>
         </button>
-        <Show when={oneCall() && view().mode === "collapsed"}>{tool()?.actions}</Show>
-        </div>
-        </Show>
-        <div class={preview() ? "group-body live-preview" : single() ? "" : "group-body"}>
-          <Key<GroupRow> each={view().rows} by={rowIdentity}>
-            {row => {
-              const call = createMemo((): FrontendToolEntry | undefined => {
-                const current = row()
-                if (current.kind === "tool") return current
-                return current.kind === "userMessage" ? messageDisclosureEntry(current, current.from) : undefined
-              })
-              const native = (): PresentedWebBlock | undefined => {
-                const current = row()
-                return current.kind === "readRun" ? undefined : current
-              }
-              return <Switch>
-                <Match when={preview() && compactRead(row())}>{entry => <CompactToolRow row={entry()} onOpenFile={props.onOpenFile} inPreview hideTime />}</Match>
-                <Match when={call()}>{entry => {
-                  const item = props.presentation(entry, () => rowIdentity(row()))
-                  return <ToolRow entry={entry()} tool={item} hideHead={solo()}
-                    meta={<Show when={!preview() && !oneCall() && native()}>{block => <>
-                      <Show when={single() && scriptInterrupted()}><span>Interrupted</span></Show>
-                      <BlockTime block={block()} processStatus={props.processStatus} inline />
-                    </>}</Show>} />
-                }}</Match>
-                <Match when={native()}>{entry => props.row(entry, true)}</Match>
-              </Switch>
-            }}
-          </Key>
-        </div>
+        <Show when={collapsedCommand()}>{entry => props.presentation(entry, () => blockIdentity(entry())).actions}</Show>
       </div>
+      <div class={preview() ? "group-body live-preview" : "group-body"}>
+        <Key<GroupRow> each={view().rows} by={rowIdentity}>
+          {row => {
+            const call = createMemo((): FrontendToolEntry | undefined => {
+              const current = row()
+              if (current.kind === "tool") return current
+              return current.kind === "userMessage" ? messageDisclosureEntry(current, current.from) : undefined
+            })
+            const native = (): PresentedWebBlock | undefined => {
+              const current = row()
+              return current.kind === "readRun" ? undefined : current
+            }
+            return <Switch>
+              <Match when={preview() && compactRead(row())}>{entry => <CompactToolRow row={entry()} onOpenFile={props.onOpenFile} inPreview hideTime />}</Match>
+              <Match when={call()}>{entry => {
+                const item = props.presentation(entry, () => rowIdentity(row()))
+                return <ToolRow entry={entry()} tool={item} onOpenOutput={() => {
+                  if (preview()) props.disclosure.setOpen(props.sessionId, choiceKey(), true)
+                }}
+                  meta={<Show when={!preview() && native()}>{block =>
+                    <BlockTime block={block()} processStatus={props.processStatus} inline />
+                  }</Show>} />
+              }}</Match>
+              <Match when={native()}>{entry => props.row(entry, true)}</Match>
+            </Switch>
+          }}
+        </Key>
+      </div>
+    </div>
   )
 }

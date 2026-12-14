@@ -44,6 +44,18 @@ it.each(["grouped", "standalone"])("opens only the selected %s checkpoint and pr
     expect(requests).toEqual(["tool:update"])
     await result.mockMouse.click(8, row)
     expect(await frame()).not.toContain("wrapped")
+    await result.mockMouse.click(8, row)
+    const reopened = await frame()
+    expect(reopened).toContain("tail-end")
+    expect(reopened).toContain("click to collapse")
+    await result.mockMouse.click(8, reopened.split("\n").findIndex(line => line.includes("wrapped")))
+    const restored = await frame()
+    expect(restored.split("\n").filter(line => line.includes("wrapped"))).toHaveLength(20)
+    expect(restored).not.toContain("tail-end")
+    expect(restored).toContain("click to expand")
+    await result.mockMouse.click(8, row)
+    expect(await frame()).not.toContain("wrapped")
+    expect(requests).toEqual(["tool:update"])
   } finally { result.renderer.destroy() }
 })
 

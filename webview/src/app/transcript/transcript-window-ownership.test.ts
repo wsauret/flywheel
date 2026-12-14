@@ -104,7 +104,9 @@ describe("a window that opened inside a turn", () => {
       { ...tool(`watch${i}`), watchCommand: { processId: `p${i}`, lineCount: 1, outcome: "Stopped" } },
       { ...answer, id: `answer${i}` },
     ]).flat()
-    const mounted = mountToolGroup(history)
+    const mounted = mountToolGroup(history, {
+      sessionId: "render-ownership", following: true, open: Array.from({ length: settled + 1 }, (_, i) => `toolGroup:tool:watch${i}`),
+    })
     try {
       mounted.publish(rest)
       const viewport = mounted.viewport()
@@ -144,6 +146,7 @@ describe("a window that opened inside a turn", () => {
     const watch = { ...tool("watch"), watchCommand: { processId: "p", lineCount: 1, outcome: "Stopped" } }
     const mounted = mountToolGroup([watch, answer])
     try {
+      mounted.toggle()
       const viewport = mounted.viewport()
       const heading = mounted.elements().find(node => node.properties["data-watch-tool"] === "watch")
       assert.ok(viewport && heading)

@@ -133,8 +133,11 @@ describe("system block", () => {
     const result = await renderSystemBlock({ kind: "system", id: "sys-2", message: "Updated skill: `provider-quirks`.", timestamp: Date.now() })
     try {
       expect(await restingFrameLines(result, 4)).toEqual(["• Updated skill: provider-quirks."])
+      await result.mockMouse.moveTo(2, 0)
+      await result.renderOnce()
       const span = result.captureSpans().lines.flatMap(line => line.spans).find(candidate => candidate.text.includes("Updated skill:"))
       expect(span?.fg.equals(theme.secondary)).toBe(true)
+      expect(span?.bg.equals(theme.backgroundElement)).toBe(false)
     } finally {
       result.renderer.destroy()
     }
@@ -236,6 +239,7 @@ describe("system block", () => {
 
       await result.mockMouse.moveTo(2, 0)
       await result.renderOnce()
+      expect(result.captureSpans().lines[0]?.spans.find(span => span.text.includes("Updated skill:"))?.bg.equals(theme.backgroundElement)).toBe(true)
       await result.mockMouse.click(2, 0)
       for (let frame = 0; frame < 3; frame++) { await result.renderOnce(); await fixture.settle() }
       expect(await restingFrameLines(result, 32)).toEqual([

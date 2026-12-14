@@ -21,9 +21,11 @@ it.each(["standalone", "grouped"] as const)("keeps %s background Stop live throu
     presentation: { name: "Bash", detail: "dbt build --target sandbox" },
     status: "completed",
     background: true,
+    action: "shell_exec",
+    ...(kind === "standalone" ? { declaresMutation: true } : {}),
     timestamp: Date.now(),
   }
-  const block = terminalTranscript([{ ...tool, action: "shell_exec", ...(kind === "standalone" ? { declaresMutation: true, background: true } : {}) }], false).timelineBlocks[0]!
+  const block = terminalTranscript([tool], false).timelineBlocks[0]!
   const [historical, setHistorical] = createSignal(false)
   const [active, setActive] = createSignal<ReadonlySet<string>>(new Set([id]))
   const stop = mock((_toolUseId: string) => {})

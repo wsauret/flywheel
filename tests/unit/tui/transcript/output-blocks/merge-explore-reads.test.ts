@@ -57,6 +57,27 @@ function runOf(...entries: ToolEntry[]) {
 }
 
 describe("terminal read rows", () => {
+  it("keeps a skill opened from the preview visible after another call and the reply arrive", async () => {
+    const skill = { ...loadSkill("example"), content: `${"step\n".repeat(20)}last step` }
+    const [run, setRun] = createSignal(runOf(skill))
+    const result = await renderToolRun(run)
+    try {
+      await result.renderOnce()
+      await result.mockMouse.click(8, 1)
+      await result.renderOnce()
+      await result.mockMouse.click(8, 2)
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("last step")
+      setRun({ ...runOf(skill, loadSkill("another")), closed: true })
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("last step")
+      await result.mockMouse.click(8, 5)
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("click to expand")
+      expect(result.captureCharFrame()).not.toContain("last step")
+    } finally { result.renderer.destroy() }
+  })
+
   it("counts calls in a live preview and fetches only the individual reads opened after expansion", async () => {
     const first = { ...read("src/a.ts"), content: "first snapshot" }
     const second = read("src/b.ts", "error")
@@ -96,13 +117,24 @@ describe("terminal read rows", () => {
       await result.renderOnce()
       await result.mockMouse.click(4, 0)
       await result.renderOnce()
+      await result.mockMouse.click(4, 1)
+      await result.renderOnce()
       const preview = result.captureCharFrame()
       expect(preview.split("\n").filter(line => line.includes("xxxx"))).toHaveLength(20)
       expect(preview).not.toContain("END")
       expect(preview).toContain("click to expand")
-      await result.mockMouse.click(4, 1)
+      await result.mockMouse.click(4, 2)
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("END")
+      await result.mockMouse.click(4, 0)
+      await result.renderOnce()
+      expect(result.captureCharFrame()).not.toContain("xxxx")
+      await result.mockMouse.click(4, 0)
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("END")
+      await result.mockMouse.click(4, 2)
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("click to expand")
     } finally {
       result.renderer.destroy()
     }

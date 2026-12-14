@@ -148,7 +148,7 @@ export function renderGroup(children: readonly FrontendOutputBlock[], options: R
   if (options.reopened) disclosure.setOpen("session-1", group.id, true)
   if (!options.collapsed) {
     for (const member of group.members) {
-      if (member.kind === "userMessage" || (member.kind === "tool" && group.children.length === 1 && group.status !== "active" && !options.tailCanGrow)) {
+      if (options.reopened && (member.kind === "userMessage" || member.kind === "tool")) {
         disclosure.setOpen("session-1", `${member.kind}:${member.id}`, true)
       }
     }

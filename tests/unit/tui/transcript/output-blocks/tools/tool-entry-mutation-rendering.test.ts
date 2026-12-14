@@ -311,6 +311,13 @@ describe("tool entry mutation rendering", () => {
       const verb = result.captureSpans().lines[0]?.spans.find(span => span.text.includes(label))
       expect(verb?.fg.equals(theme.chatCodeType)).toBe(true)
       expect(verb!.attributes & (TextAttributes.BOLD | TextAttributes.DIM | TextAttributes.BLINK)).toBe(0)
+      const highlighted = () => result.captureSpans().lines[0]?.spans.find(span => span.text.includes(label))?.bg.equals(theme.backgroundElement)
+      await result.mockMouse.moveTo(4, 0)
+      await result.renderOnce()
+      expect(highlighted()).toBe(true)
+      await result.mockMouse.moveTo(70, 0)
+      await result.renderOnce()
+      expect(highlighted()).toBe(false)
       await result.mockMouse.click(70, 0)
       expect(await restingFrameLines(result)).toEqual([`${header} ▸`])
       await result.mockMouse.click(4, 0)
@@ -455,6 +462,9 @@ describe("tool entry mutation rendering", () => {
       expect(await restingFrameLines(result)).toEqual([
         "• Edit sanitized-example.ts",
       ])
+      await result.mockMouse.moveTo(4, 0)
+      await result.renderOnce()
+      expect(result.captureSpans().lines[0]?.spans.find(span => span.text.includes("Edit"))?.bg.equals(theme.backgroundElement)).toBe(false)
     } finally {
       result.renderer.destroy()
     }

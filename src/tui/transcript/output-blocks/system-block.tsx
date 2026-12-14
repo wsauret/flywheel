@@ -84,6 +84,7 @@ export function SystemBlock(props: SystemBlockProps) {
     <BlockFrame>
       <box
         flexDirection="column"
+        backgroundColor={toggle.background()}
         {...toggle.handlers}
       >
         <box flexDirection="column" selectable={false}>

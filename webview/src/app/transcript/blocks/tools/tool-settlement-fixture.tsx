@@ -51,12 +51,18 @@ export function mountToolRow(entry: FrontendToolEntry, evidenceReader?: Mutation
     text: () => textContent(withoutRowMeta(root)),
     openedPaths,
     hydrationRequests: () => hydrationRequests,
+    output: () => nodes(root).find(node => node.tag === "pre" && node.properties.class === "code"),
+    clickBody: (body: HostNode, selected = false) => {
+      const click = body.properties.onClick
+      if (typeof click === "function") click({ target: body, currentTarget: { ownerDocument: { getSelection: () => ({ isCollapsed: !selected }) } } })
+    },
     click: (label: string) => {
       const button = nodes(root).find(node => node.tag === "button" && textContent(node) === label)
       if (!button || typeof button.properties.onClick !== "function") throw new Error(`Button not found: ${label}`)
       button.properties.onClick()
     },
     files: () => nodes(root).filter((node) => node.tag === "section" && String(node.properties.class).includes("diff-file")).map((node) => ({
+      body: nodes(node).find(child => child.properties.class === "diff"),
       classList: node.properties.classList,
       style: node.properties.style,
       html: nodes(node).map((child) => child.properties.innerHTML ?? "").join(""),

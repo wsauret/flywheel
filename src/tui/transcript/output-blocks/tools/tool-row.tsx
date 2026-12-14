@@ -17,7 +17,7 @@ import { bindSelectableStyledTextContent, bindStyledTextContent } from "@tui/con
 import { hitsDrawnContent, hitsLabel } from "@tui/terminal/content-hit.js"
 import { hasSelectedCells } from "@tui/terminal/selection.js"
 import { stStrike } from "@tui/terminal/text-attributes.js"
-import { useUnifiedToggle } from "@tui/transcript/output-blocks/use-body-toggle.js"
+import { useBodyToggle, useUnifiedToggle } from "@tui/transcript/output-blocks/use-body-toggle.js"
 import { useBlockDisclosure } from "@tui/context/transcript/block-disclosure.js"
 import { WatchFindContext, WatchVisibilityContext } from "@tui/context/transcript/transcript-viewport.js"
 import { useLandingBackground } from "@tui/context/transcript/landing-highlight.js"
@@ -25,7 +25,7 @@ import { useRenderer } from "@opentui/solid"
 import { batch, createEffect, createMemo, Show, useContext } from "solid-js"
 import { chunkDisplayWidth, wrapToolRowChunks } from "./tool-row-wrap.js"
 import { processControlChunks, processorWaitChunks, rowProcessControl, rowWaitsForProcessor, type RowProcessControl, type RowProcessControls } from "../stop-affordance.js"
-import { LIVE_EXECUTION_OUTPUT_TAIL_LIMIT, nextToolEntryToggleState, tailExecutionOutputLines, type ToolRenderEntry } from "../tool-entry-helpers.js"
+import { LIVE_EXECUTION_OUTPUT_TAIL_LIMIT, tailExecutionOutputLines, type ToolRenderEntry } from "../tool-entry-helpers.js"
 import { syntaxBodyStyledText } from "@tui/components/syntax-code.js"
 import { disclosedCommand, fileChangeDetail, isShellMutationRunning, rowPresentation } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { splitLines } from "../markdown/format-token.js"
@@ -61,6 +61,8 @@ interface ToolRowProps {
    *  withheld (contentOmittedLines > 0): invoked with the row's durable block
    *  identity while the row is expanded. */
   onHydrateBody?: (blockId: string) => void
+  /** Keep the containing run open when a reader opens a live preview row. */
+  onOpenOutput?: () => void
   rowControls?: RowProcessControls
   /** The call's process runs where this row offers no control of it, as in a
    *  subagent card that reads its child session's processes. */
@@ -140,15 +142,12 @@ export function ToolRow(props: ToolRowProps) {
     if (outputExpanded() && (props.tool.imageCount ?? 0) > 0 && props.tool.images === undefined) props.onHydrateBody?.(identity())
   })
 
-  const handleClick = () => {
+  const handleHeaderClick = () => {
     if (hasExpandableOutput()) {
-      const next = nextToolEntryToggleState(
-        { bodyExpanded: outputExpanded(), previewExpanded: contentExpanded() },
-        { keepsPreviewVisible: false, previewExpandable: outputPreview().truncated },
-      )
+      const open = !outputExpanded()
       batch(() => {
-        disclosure.setDisclosure(outputKey(), next.bodyExpanded)
-        disclosure.setDisclosure(contentKey(), next.previewExpanded)
+        if (open) props.onOpenOutput?.()
+        disclosure.setDisclosure(outputKey(), open)
       })
       return
     }
@@ -157,17 +156,17 @@ export function ToolRow(props: ToolRowProps) {
   }
 
   const isClickable = () => hasExpandableOutput() || navigableLinkUri() != null
-  // One toggle target for the row and its expanded output, so the whole block
-  // hovers and clicks as a single box. The hover cue is the rail, not a
-  // background: the row's left edge becomes a bold accent bracket exactly
-  // spanning the clickable unit.
-  const toggle = useUnifiedToggle(isClickable, handleClick, () => hasExpandableOutput() && outputExpanded(), (event) => controlAt(event) !== undefined || hitsDrawnContent(event))
-  // Hover swaps the light rail glyphs for their heavy twins: bold rarely
-  // thickens box-drawing characters, so the weight change is a char swap.
-  const railChunk = (text: string) =>
-    toggle.hovered()
-      ? stBold(stFg(theme.primary)(text.replace("│", "┃").replace("├", "┣").replace("└", "┗")))
-      : stFg(theme.textMuted)(text)
+  // Nested rows light their connector. A standalone Watch has no connector
+  // and uses the same background as the other top-level entries.
+  const toggle = useUnifiedToggle(isClickable, handleHeaderClick, () => hasExpandableOutput() && outputExpanded(), (event) => controlAt(event) !== undefined || hitsDrawnContent(event))
+  // Bold alone rarely thickens box-drawing characters.
+  const railChunk = (text: string, running = false) => {
+    const hovered = toggle.hovered()
+    const color = running ? theme.success : hovered ? theme.primary : theme.textMuted
+    return running || hovered
+      ? stBold(stFg(color)(text.replace("│", "┃").replace("├", "┣").replace("└", "┗")))
+      : stFg(color)(text)
+  }
 
   const compactMutationDetail = createMemo(() => {
     if (!props.hideOutput || props.tool.presentation.detail !== "") return undefined
@@ -188,7 +187,7 @@ export function ToolRow(props: ToolRowProps) {
       linkUri: navigableLinkUri(),
     }, compactMutationDetail())
     // Hover lights the plain-text chunks alongside the rail and chevron;
-    // accent-colored chunks (errors, shell highlights) keep their meaning.
+    // warnings, muted errors and shell highlights keep their colors.
     const light = (parts: TextChunk[]) => toggle.hovered()
       ? parts.map((c) => c.fg === theme.text ? { ...c, fg: theme.textBright } : c)
       : parts
@@ -202,10 +201,9 @@ export function ToolRow(props: ToolRowProps) {
     const displayName = watch ? "Watch" : presentation().name
     const chunks: TextChunk[] = []
     const live = !isInterrupted() && active()
-    // The pulse takes the connector's column so settlement never moves the label.
-    if (props.connector && !live) chunks.push(railChunk(props.connector))
     const head: TextChunk[] = []
-    if (live) head.push(blink(stFg(theme.success)("●")))
+    if (props.connector) chunks.push(railChunk(props.connector, live))
+    else if (live) head.push(blink(stFg(theme.success)("●")))
     else if (!props.hideStatusIcon) head.push(stFg(theme.warning)(BULLET))
     if (displayName) {
       const nameChunk = stFg(theme.chatCodeType)(displayName)
@@ -304,6 +302,8 @@ export function ToolRow(props: ToolRowProps) {
     return new StyledText(chunks)
   }
   const outputContent = createMemo(() => styledLines([...commandLines(), ...outputPreview().lines]))
+  const canTogglePreview = () => contentExpanded() || outputPreview().truncated
+  const bodyToggle = useBodyToggle(canTogglePreview, () => disclosure.setDisclosure(contentKey(), !contentExpanded()))
   // An invocation body (a code script) folds into the row itself: the first
   // source line follows the label on the header line, continuation lines
   // carry the tree rail with a hanging indent so the run's rail never breaks,
@@ -362,7 +362,7 @@ export function ToolRow(props: ToolRowProps) {
   return (
     <box
       flexDirection="column"
-      backgroundColor={landingBackground()}
+      backgroundColor={landingBackground() ?? (props.connector ? undefined : toggle.background())}
       {...toggle.handlers}
       onMouseUp={handleMouseUp}
     >
@@ -390,13 +390,15 @@ export function ToolRow(props: ToolRowProps) {
         </box>
       </Show>
       <Show when={hasExpandableOutput() && outputExpanded()}>
-        <box ref={toggle.body} paddingLeft={props.padLeft ?? 1} flexDirection="column">
+        {/* Hover lights the whole rail, but the inner toggle owns every body click. */}
+        <box ref={(box: BoxRenderable) => { toggle.body(box); bodyToggle.body(box) }}
+          {...bodyToggle.handlers} paddingLeft={props.padLeft ?? 1} flexDirection="column">
           <Show when={rowBody().disclosesEvidence ? props.tool.mutationEvidence : undefined} fallback={<>
             <Show when={!outputLines().match || outputContent().chunks.length}>
-              <text ref={bindStyledTextContent(outputContent)} wrapMode="word" />
+              <text ref={bindSelectableStyledTextContent(outputContent)} wrapMode="word" />
             </Show>
-            <Show when={outputPreview().truncated}>
-              <text selectable={false} ref={bindStyledTextContent(() => styledLines(wrapOutput(["... more content (click to expand)"])))} />
+            <Show when={canTogglePreview()}>
+              <text selectable={false} ref={bindStyledTextContent(() => styledLines(wrapOutput([contentExpanded() ? "(click to collapse)" : "... more content (click to expand)"])))} />
             </Show>
             <Show when={outputLines().match}>{hit => <>
               <FindBlockScope value={() => hit().id}>
@@ -451,7 +453,7 @@ function toolBodyChunks(
 function toolDetailChunks(tool: ToolRenderEntry, theme: TuiTheme, linkUri: string | undefined, detailFallback: string | undefined): TextChunk[] {
   if (tool.detailSegments) {
     return tool.detailSegments.map((segment) =>
-      stFg(segment.tone === "error" ? theme.error : theme.text)(segment.text)
+      stFg(segment.tone === "error" ? theme.textMuted : theme.text)(segment.text)
     )
   }
   const detail = tool.presentation.detail || detailFallback
@@ -466,10 +468,10 @@ function toolDetailChunks(tool: ToolRenderEntry, theme: TuiTheme, linkUri: strin
 }
 
 function appendToolExitAndError(chunks: TextChunk[], tool: ToolRenderEntry, theme: TuiTheme): void {
-  if (tool.exitCode != null && tool.exitCode !== 0) chunks.push(stFg(theme.error)(` (exit ${tool.exitCode})`))
+  if (tool.exitCode != null && tool.exitCode !== 0) chunks.push(stFg(theme.textMuted)(` (exit ${tool.exitCode})`))
   if (tool.status === "error" && !tool.detailSegments) {
     if (chunks.length > 0) chunks.push(stFg(theme.text)(" "))
-    chunks.push(stFg(theme.error)(tool.errorMessage))
+    chunks.push(stFg(theme.textMuted)(tool.errorMessage))
   }
   if (tool.status === "blocked") {
     if (chunks.length > 0) chunks.push(stFg(theme.text)(" "))

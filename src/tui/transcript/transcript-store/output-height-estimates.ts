@@ -1,8 +1,4 @@
-import { TOOL_PREVIEW_LINE_LIMIT } from "../../../infra/substrate/events/output-blocks.js"
-import { getToolDisplay } from "../../../infra/substrate/output/tools/tool-display-registry.js"
-import { toolRunCategoryFor } from "../../../protocol/client/chat/transcript/tool-run-category.js"
 import { isCommandMessage } from "../../../protocol/client/chat/transcript/transcript-model.js"
-import { presentsAsFileChange } from "../../../protocol/client/chat/transcript/file-change-body.js"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../protocol/runtime/app-service-types.js"
 
 export interface OutputHeightEstimate {
@@ -21,12 +17,10 @@ const TEXT_BYTES_PER_ROW = 800
 const THINKING_ESTIMATE = 4
 const TOOL_ESTIMATE = 3
 const METADATA_ESTIMATE = 3
-// Header row plus the CollapsibleBox's vertical padding around an open tool body.
-const TOOL_BODY_CHROME_ROWS = 3
 
 const estimatedRowsByBlock = new WeakMap<FrontendOutputBlock, { readonly text: string; readonly lineBreaks: number; readonly rows: number }>()
 
-export function estimateFrontendOutputBlockRows(block: FrontendOutputBlock, toolContentVisible: boolean): number {
+export function estimateFrontendOutputBlockRows(block: FrontendOutputBlock, _toolContentVisible: boolean): number {
   switch (block.kind) {
     case "text":
       return estimateContentRows(block, block.content).rows
@@ -36,7 +30,7 @@ export function estimateFrontendOutputBlockRows(block: FrontendOutputBlock, tool
     case "thinking":
       return THINKING_ESTIMATE
     case "tool":
-      return estimateToolEntryRows(block, toolContentVisible)
+      return estimateToolEntryRows(block)
     case "system":
     case "degraded":
     case "divider":
@@ -52,11 +46,7 @@ export function estimateFrontendOutputBlockRows(block: FrontendOutputBlock, tool
 export function estimateAppendedBlockRows(prior: FrontendOutputBlock, next: FrontendOutputBlock, appendedText: string, toolContentVisible: boolean): number {
   if (prior.kind !== "text" || next.kind !== "text" || next.content !== prior.content + appendedText) return estimateFrontendOutputBlockRows(next, toolContentVisible)
   const priorEstimate = estimateContentRows(prior, prior.content)
-  let lineBreaks = priorEstimate.lineBreaks
-  for (let i = 0; i < appendedText.length; i += 1) if (appendedText.charCodeAt(i) === 10) lineBreaks += 1
-  const rows = textRows(next.content.length, lineBreaks)
-  estimatedRowsByBlock.set(next, { text: next.content, lineBreaks, rows })
-  return rows
+  return rememberContentRows(next, next.content, priorEstimate.lineBreaks + countLineBreaks(appendedText)).rows
 }
 
 export function heightEstimatesFromBlocks(blocks: readonly FrontendOutputBlock[], startBlockIndex: number, toolContentVisible: boolean): OutputHeightEstimate[] {
@@ -69,8 +59,10 @@ export function heightEstimatesFromBlocks(blocks: readonly FrontendOutputBlock[]
 function estimateContentRows(block: FrontendOutputBlock, text: string) {
   const cached = estimatedRowsByBlock.get(block)
   if (cached && cached.text === text) return cached
-  let lineBreaks = 0
-  for (let i = 0; i < text.length; i += 1) if (text.charCodeAt(i) === 10) lineBreaks += 1
+  return rememberContentRows(block, text, countLineBreaks(text))
+}
+
+function rememberContentRows(block: FrontendOutputBlock, text: string, lineBreaks: number) {
   const rows = textRows(text.length, lineBreaks)
   const estimate = { text, lineBreaks, rows }
   estimatedRowsByBlock.set(block, estimate)
@@ -81,36 +73,14 @@ function textRows(byteLikeLength: number, lineBreaks: number): number {
   return Math.max(DEFAULT_ESTIMATE, Math.ceil(byteLikeLength / TEXT_BYTES_PER_ROW), lineBreaks + 1)
 }
 
-// Mirrors the visible projection and ToolEntry's collapsed rendering. Tools in
-// a run category (exec/explore) fold into a "Tools" group as one-line children
-// whose bodies mount only on user expand, so their content never counts.
-// File changes, mutation artifacts and handoffs mount only on user expansion.
-function estimateToolEntryRows(block: FrontendToolEntry, toolContentVisible: boolean): number {
-  // Inline source shares the header row. A hydrated disclosure can be closed.
-  const invocationRows = block.invocationBody && block.invocationBody.presentation !== "disclosure" ? countLines(block.invocationBody.content) : 0
-  if (block.status === "error") return Math.max(TOOL_ESTIMATE, invocationRows)
-  if (toolRunCategoryFor(block) !== null) return Math.max(TOOL_ESTIMATE, invocationRows)
-  if (block.mutationEvidence !== undefined || presentsAsFileChange(block)) return TOOL_ESTIMATE
-  const action = getToolDisplay(block.name).action
-  if (action === "file_edit" || action === "file_write") return TOOL_ESTIMATE
-  const diffLines = block.diff ? previewLines(block.diff) : 0
-  const showsContent = toolContentVisible && action !== "handoff_write"
-  const contentLines = showsContent && block.content ? previewLines(block.content) : 0
-  const bodyLines = diffLines + contentLines
-  return Math.max(invocationRows, 1, bodyLines === 0 ? TOOL_ESTIMATE : bodyLines + TOOL_BODY_CHROME_ROWS)
+// Tool output and file changes start closed. Only inline invocations add rows.
+function estimateToolEntryRows(block: FrontendToolEntry): number {
+  const body = block.invocationBody
+  return body && body.presentation !== "disclosure" ? Math.max(TOOL_ESTIMATE, countLineBreaks(body.content) + 1) : TOOL_ESTIMATE
 }
 
-
-function previewLines(text: string): number {
-  if (text.length === 0) return 0
-  let lines = 1
-  for (let i = 0; i < text.length && lines < TOOL_PREVIEW_LINE_LIMIT; i += 1) if (text.charCodeAt(i) === 10) lines += 1
-  return lines
-}
-
-function countLines(text: string): number {
-  if (text.length === 0) return 0
-  let lines = 1
-  for (let i = 0; i < text.length; i += 1) if (text.charCodeAt(i) === 10) lines += 1
-  return lines
+function countLineBreaks(text: string): number {
+  let breaks = 0
+  for (let i = 0; i < text.length; i += 1) if (text.charCodeAt(i) === 10) breaks += 1
+  return breaks
 }

@@ -265,8 +265,7 @@ interface FrontendToolEntryBase {
   readonly name: string
   readonly presentation: ToolPresentation
   /** What the tool does, as the runtime read it from the tool's display
-   *  contract. Absent from a runtime older than this client, whose rows then
-   *  fold into no run. */
+   *  contract. Older runtimes can omit the action. */
   readonly action?: ToolAction
   readonly timestamp: number
   /** Display-only run category assigned once from the invocation's parent relationship. */

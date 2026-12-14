@@ -243,7 +243,7 @@ export function TurnFoldBlock(props: { readonly fold: TurnFold; readonly metadat
       <span class="chevron">{props.fold.open ? "▾" : "▸"}</span>
       <span>
         {formatClock(props.fold.timestamp)}{" · "}{summary().label}
-        <Show when={summary().failed > 0}>{" · "}<span class="tool-group-failed">{summary().failed} failed</span></Show>
+        <Show when={summary().failed > 0}>{` · ${summary().failed} failed`}</Show>
       </span>
     </button>
   )
@@ -369,34 +369,35 @@ function Tool(props: ToolProps) {
   return <ToolRow entry={props.entry} tool={tool} meta={props.meta} />
 }
 
-/** A singleton keeps its body here when its heading moves up to the group button. */
 export function ToolRow(props: {
   entry: FrontendToolEntry
   tool: ReturnType<typeof createToolPresentation>
   meta?: JSX.Element
-  hideHead?: boolean
+  onOpenOutput?: () => void
 }) {
+  const activate = () => {
+    props.tool.activate()
+    if (props.tool.open()) props.onOpenOutput?.()
+  }
   return (
     <div class="block tool chain" data-find-block={blockIdentity(props.entry)} classList={{ open: props.tool.open(), [`status-${props.entry.status}`]: true, "execute-summary": props.entry.runCategoryOverride === "execute" }}>
-      <Show when={!props.hideHead}><div class="tool-head">
-        <button class="disclosure" classList={{ static: props.tool.static() }} aria-expanded={props.tool.expanded()} title={props.tool.hint()} onClick={() => props.tool.activate()}
+      <div class="tool-head">
+        <button class="disclosure" classList={{ static: props.tool.static() }} aria-expanded={props.tool.expanded()} title={props.tool.hint()} onClick={activate}
           data-expansion-pending={props.tool.expansionPending() || undefined}
           data-watch-tool={props.entry.watchCommand && props.entry.id} data-watch-lines={props.entry.watchCommand?.lineCount}>
           {props.tool.marker}{props.tool.label}
         </button>
         {props.meta}
         {props.tool.actions}
-      </div></Show>
+      </div>
       {props.tool.notices}
       {props.tool.body}
     </div>
   )
 }
 
-/** Ordinary tool capabilities without a wrapper or disclosure header. The caller
- * supplies the disclosure identity, so a stretch can keep its existing owner.
- * Each slot creates its own nodes. Read the body in its persistent owner;
- * header slots can mount separately as the stretch presentation changes. */
+/** Tool rows share their presentation with a collapsed command's controls.
+ * The body owns hydration, so showing the controls never fetches output. */
 export function createToolPresentation(props: ToolProps) {
   const extensions = useClientExtensions()
   const client = useContext(ClientContext)
@@ -582,7 +583,6 @@ export function createToolPresentation(props: ToolProps) {
       </For>
     </> },
     get body() {
-      // A growing singleton also mounts a heading, but only its body requests bytes.
       const pending = createMemo(() => open() && expansionPending() ? props.entry : undefined, undefined, { equals: sameToolBody })
       createEffect(on(pending, owner => { if (owner) requestHydration() }))
       onCleanup(() => clearTimeout(retryTimer))

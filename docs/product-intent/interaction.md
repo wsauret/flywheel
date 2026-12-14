@@ -54,6 +54,10 @@ An open file edit shows proposed changes as a diff while input arrives, includin
 
 On every client, edits and writes start as closed rows outside routine tool groups. Each row names the files beside the tool name as they become known. Opening it shows the proposed or actual changes. Warnings and failures stay visible when it is closed. Other web tool rows also start closed and show their details only when opened.
 
+## PI-INTERACTION-211: Tool headers control visibility and bodies control preview length
+
+On every client, the tool header opens or closes its details. Clicking a shortened body expands it. Clicking it again restores the preview. A body click never closes the tool or its group. Each file in a change expands independently. Selecting text does not toggle a preview.
+
 ## PI-INTERACTION-143: Terminal previews show a bounded first part
 
 In the terminal, an unexpanded output preview, diffs included, shows at most its first 20 displayed rows after wrapping, with a separate limit for each file and headings and expansion controls outside it. A diff preview appears at its final height, so nothing below it moves as its content loads. A file with hidden rows shows an expansion control that shows every line in full, and wrapped diff lines continue under the code beside the line number. Further content streams out of sight until expanded, subject to displayed retention limits.
@@ -136,7 +140,7 @@ When narration resumes after tool work, every client uses ordinary message spaci
 
 ## PI-INTERACTION-159: Running work never looks disabled
 
-Messages take priority over routine tool headers. Completed counts and tool failure counts use muted, regular text. Tool names use regular weight. Running work uses normal contrast, and a running tool call, run, or subagent shows a pulsing marker where its row's marker sits. Individual failures, warnings and requests for input retain their emphasis. A row with nothing to open reads as a plain row, not a disabled one.
+Messages take priority over routine tool headers. Completed counts, tool failure counts, tool error messages and exit codes use muted, regular text. Tool names use regular weight. Running work uses normal contrast. A running call in a terminal tool group has a bold green tree branch instead of a dot, with or without hover. Other running rows and the group heading keep their animated markers. System errors, warnings and requests for input retain their emphasis. A row with nothing to open reads as a plain row, not a disabled one.
 
 ## PI-INTERACTION-160: A launched workflow appears in its chat as a named row
 

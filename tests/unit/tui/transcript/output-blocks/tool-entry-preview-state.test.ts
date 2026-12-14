@@ -3,10 +3,7 @@ import { spinnerPattern } from "../../../../helpers/tui-render.js"
 import { TextAttributes } from "@opentui/core"
 import { TOOL_PREVIEW_LINE_LIMIT } from "../../../../../src/infra/substrate/events/output-blocks.js"
 import { resolveToolRowPresentation } from "../../../../../src/infra/substrate/output/tools/tool-display-registry.js"
-import {
-  getToolContentPreview,
-  nextToolEntryToggleState,
-} from "../../../../../src/tui/transcript/output-blocks/tool-entry-helpers.js"
+import { getToolContentPreview } from "../../../../../src/tui/transcript/output-blocks/tool-entry-helpers.js"
 import { renderToolEntry } from "./tools/_tool-entry-render.js"
 
 const CWD = "/workspace"
@@ -117,41 +114,25 @@ describe("tool entry preview state", () => {
     })
   })
 
-  it("expands preview-backed entries instead of hiding them", () => {
-    expect(nextToolEntryToggleState(
-      { bodyExpanded: true, previewExpanded: false },
-      { keepsPreviewVisible: true, previewExpandable: true },
-    )).toEqual({ bodyExpanded: true, previewExpanded: true })
+  it("keeps streaming input visible when its preview is expanded and restored", async () => {
+    const result = await renderToolEntry({
+      kind: "tool", id: "input", name: "bash", status: "streaming", timestamp: 1,
+      presentation: { name: "Bash", detail: "bun run test" },
+    }, { streamingToolText: { input: { content: `${"input line\n".repeat(20)}last line` } } })
+    try {
+      await result.renderOnce()
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("click to expand")
+      await result.mockMouse.click(4, 0)
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("last line")
+      await result.mockMouse.click(8, 2)
+      await result.renderOnce()
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("input line")
+      expect(result.captureCharFrame()).not.toContain("last line")
+    } finally {
+      result.renderer.destroy()
+    }
   })
-
-  it("collapses expanded previews back to the truncated preview", () => {
-    expect(nextToolEntryToggleState(
-      { bodyExpanded: true, previewExpanded: true },
-      { keepsPreviewVisible: true, previewExpandable: true },
-    )).toEqual({ bodyExpanded: true, previewExpanded: false })
-  })
-
-  it("keeps non-truncated previews visible", () => {
-    expect(nextToolEntryToggleState(
-      { bodyExpanded: false, previewExpanded: false },
-      { keepsPreviewVisible: true, previewExpandable: false },
-    )).toEqual({ bodyExpanded: true, previewExpanded: false })
-  })
-
-  it("still fully toggles non-preview bodies", () => {
-    expect(nextToolEntryToggleState(
-      { bodyExpanded: true, previewExpanded: false },
-      { keepsPreviewVisible: false, previewExpandable: false },
-    )).toEqual({ bodyExpanded: false, previewExpanded: false })
-  })
-
-  it("cycles hidden-body entries: expand body, expand preview, collapse", () => {
-    const options = { keepsPreviewVisible: false, previewExpandable: true }
-    const opened = nextToolEntryToggleState({ bodyExpanded: false, previewExpanded: false }, options)
-    expect(opened).toEqual({ bodyExpanded: true, previewExpanded: false })
-    const fullContent = nextToolEntryToggleState(opened, options)
-    expect(fullContent).toEqual({ bodyExpanded: true, previewExpanded: true })
-    expect(nextToolEntryToggleState(fullContent, options)).toEqual({ bodyExpanded: false, previewExpanded: false })
-  })
-
 })
