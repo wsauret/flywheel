@@ -1,0 +1,20 @@
+src/tui/transcript/output-blocks/tools/tool-run-block.tsx
+  s_a6057e53d6d55d::t_d7e09726c368f9 54
+  s_a6057e53d6d55d::t_9d4abe2acdab32 55-57
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "db73371ec7c9e6d54dcefeacacfbb02bc53d5f0d",
+  "prompts": {},
+  "sessions": {
+    "s_a6057e53d6d55d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2712f-e6c2-7130-bbb9-1b91784b8bb9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
