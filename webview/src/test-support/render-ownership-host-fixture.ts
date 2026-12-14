@@ -48,6 +48,7 @@ interface Node {
   offsetHeight: number
   style: { height: string; setProperty(name: string, value: string): void; removeProperty(name: string): string }
   focus(): void
+  click(): void
   /** Selects a field's text, as an input that opens for editing asks; records the request under `properties.textSelected`. */
   select(): void
   /** The one DOM method components call on a ref; records the request under `properties.scrolledIntoView`. */
@@ -245,6 +246,10 @@ function createNode(tag: string | undefined, text?: string): Node {
       },
     },
     focus() { document.activeElement = created; created.properties.focused = true },
+    click() {
+      const handler = created.properties.onClick
+      if (typeof handler === "function") handler({ target: created, currentTarget: created })
+    },
     select() { created.properties.textSelected = true },
     scrollIntoView(options) { created.properties.scrolledIntoView = options },
     showModal() { created.properties.modal = true },

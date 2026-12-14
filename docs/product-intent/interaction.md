@@ -22,6 +22,14 @@ While a user extends a mouse selection beyond the visible transcript, the transc
 
 Flywheel shows an interactive prompt and makes chat ready promptly after launch in empty and populated workspaces. While the terminal waits for its first chat, it names what it is starting now over one progress bar for the whole start. A startup failure of the background service or the project appears there with its reason.
 
+## PI-INTERACTION-212: The terminal opens a chat by ID
+
+With the session option, the terminal opens the chat with that full ID in the selected project as its first tab. If no such chat exists, the terminal explains why and exits unsuccessfully without creating a chat.
+
+## PI-INTERACTION-213: The terminal title identifies the foreground chat
+
+The terminal title ends with the full ID of the foreground chat in square brackets. It follows the selected chat as the person switches tabs or renames a chat. Flywheel's tab labels omit this suffix.
+
 ## PI-INTERACTION-004: Ask User options can require text
 
 Ask User options can require text. Every text entry starts immediately after its option title and wraps when needed, and Flywheel submits the selected option and its text as one answer.
@@ -120,7 +128,7 @@ On every client, consecutive reads, listings, searches, shell commands, benchmar
 
 ## PI-INTERACTION-200: Tool groups collapse from their heading
 
-On every client, a click on the counting heading opens the full tool group or collapses it. By default, a group collapses only after it ends and its spinner stops. A manual choice survives updates. A manual collapse keeps the live marker while work continues. A search match or jump to a call opens its group. On the web, each call starts closed. Opening or closing its details leaves the group and other calls as they were. Manually closing the group closes its calls.
+On every client, the group heading opens a preview of the newest four compact rows or closes the group. Clicking the group body switches between the preview and all calls when they differ. Nested controls act independently. Manual choices survive updates. Untouched groups close only after work ends and the spinner stops. Closed groups keep their live marker while work continues. Searches and jumps reveal the target call. On the web, calls start closed. Closing the group closes its calls.
 
 ## PI-INTERACTION-201: Terminal tool rows stay compact
 

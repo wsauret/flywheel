@@ -1,6 +1,7 @@
-import { type Accessor, createSignal } from "solid-js"
+import { type Accessor, batch, createSignal } from "solid-js"
 
 import type { FileDiffFile } from "../../../../../src/protocol/client/chat/transcript/file-change-body.js"
+import type { ToolGroupChoice } from "../../../../../src/protocol/client/chat/transcript/transcript-model.js"
 import { blockIdentity } from "../../../../../src/protocol/transcript/block-identity.js"
 import { toolGroupKeys, type TranscriptViewRow } from "../../../client/session/residents/tool-runs.js"
 
@@ -27,6 +28,17 @@ export interface BlockDisclosure {
 
 const initialState: BlockDisclosureState = { open: false, chosen: false }
 
+/** Older open choices have no preview facet and still reveal every call. */
+export function setGroupChoice(disclosure: BlockDisclosure, session: string, key: string, choice: ToolGroupChoice): void {
+  batch(() => {
+    const saved = disclosure.state(session, key)()
+    const open = choice !== false
+    if (!saved.chosen || saved.open !== open) disclosure.setOpen(session, key, open)
+    const preview = choice === "preview"
+    if (disclosure.state(session, `${key}#preview`)().open !== preview) disclosure.setOpen(session, `${key}#preview`, preview)
+  })
+}
+
 /** Reveal a landing one enclosing row at a time. Watch output has its own
  *  key even when the command currently occupies a group by itself. */
 export function revealBlock(disclosure: BlockDisclosure, session: string, row: TranscriptViewRow, blockId: string): void {
@@ -34,7 +46,7 @@ export function revealBlock(disclosure: BlockDisclosure, session: string, row: T
     if (!disclosure.state(session, id)().open) disclosure.setOpen(session, id, true)
   }
   if (row.kind === "turnFold") return open(row.id)
-  if (row.kind === "toolGroup") open(disclosure.chosenKey(session, toolGroupKeys(row)) ?? row.id)
+  if (row.kind === "toolGroup") setGroupChoice(disclosure, session, disclosure.chosenKey(session, toolGroupKeys(row)) ?? row.id, true)
   const block = row.kind === "toolGroup" ? row.members.find(member => blockIdentity(member) === blockId) : row
   if (block?.kind === "tool" && block.watchCommand) open(blockId)
   if (block?.kind === "system" && block.watch) open(`watch:${block.id}`)

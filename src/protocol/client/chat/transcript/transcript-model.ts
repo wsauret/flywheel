@@ -66,16 +66,21 @@ type CommandMessage = FrontendUserMessageBlock & { readonly from: FrontendMessag
 /** A call, compact session message or notice under a counting heading. */
 export type StretchMember = FrontendToolEntry | CommandMessage | StretchNotice
 
+/** Saved booleans keep their original meaning: all calls or closed. */
+export type ToolGroupChoice = boolean | "preview"
+
+const PREVIEW_ROWS = 4
+
 interface GroupOptions {
   readonly closed: boolean
   readonly tailCanGrow: boolean
   readonly processStatus?: Parameters<typeof toolProcess>[0]
-  readonly choice?: boolean | undefined
+  readonly choice?: ToolGroupChoice | undefined
 }
 
 /** Bind a group's native members or tool-row adapters once. The returned
  *  selector follows live process and disclosure changes without merging
- *  reads again. A full preview collapses on click, a clipped one expands. */
+ *  reads again. Only untouched groups follow the automatic live preview. */
 export function toolGroupView<Member extends StretchMember>(members: readonly Member[]) {
   const summary = toolGroupSummaryParts(members)
   const outcomes: string[] = []
@@ -89,19 +94,21 @@ export function toolGroupView<Member extends StretchMember>(members: readonly Me
     ids.add(member.id)
     running ||= member.status === "pending" || member.status === "streaming"
   }
-  let compact: ReturnType<typeof foldReadRuns<Member>> | undefined
-  let recent: typeof compact
+  let recent: ReturnType<typeof foldReadRuns<Member>> | undefined
+  const previewRows = () => {
+    recent ??= foldReadRuns(members).slice(-PREVIEW_ROWS)
+    return recent
+  }
   return ({ closed, tailCanGrow, processStatus, choice }: GroupOptions) => {
     const active = running || processStatus?.activeForegroundBashToolCallIds.some(id => ids.has(id)) === true
       || processStatus?.activeBackgroundCommands.some(command => ids.has(command.toolUseId)) === true
     const preview = active || (!closed && tailCanGrow)
     if (choice === false || (!preview && choice === undefined)) {
-      return { tally, active, mode: "collapsed", full: false, rows: [] } as const
+      return { tally, active, mode: "collapsed", full: false, canToggle: false, rows: [] } as const
     }
-    if (choice === true) return { tally, active, mode: "expanded", full: true, rows: members } as const
-    compact ??= foldReadRuns(members)
-    recent ??= compact.length > 4 ? compact.slice(-4) : compact
-    return { tally, active, mode: "preview", full: recent.length === members.length, rows: recent } as const
+    const canToggle = members.length > PREVIEW_ROWS || previewRows().length !== members.length
+    if (choice === true) return { tally, active, mode: "expanded", full: true, canToggle, rows: members } as const
+    return { tally, active, mode: "preview", full: !canToggle, canToggle, rows: previewRows() } as const
   }
 }
 

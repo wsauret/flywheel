@@ -1,6 +1,7 @@
-import { createContext, useContext } from "solid-js"
+import { batch, createContext, useContext } from "solid-js"
 import { createStore } from "solid-js/store"
 import type { FileDiffFile } from "../../../protocol/client/chat/transcript/file-change-body.js"
+import type { ToolGroupChoice } from "../../../protocol/client/chat/transcript/transcript-model.js"
 
 // Disclosure state for collapsible transcript blocks, keyed by durable block
 // identity (blockIdentity, suffixed `#<facet>` when one block has more than
@@ -14,6 +15,14 @@ export interface BlockDisclosureChannel {
   /** The stored disclosure override, or undefined when never written. */
   readonly disclosure: (key: string) => boolean | undefined
   readonly setDisclosure: (key: string, expanded: boolean) => void
+}
+
+/** The existing run key controls visibility. Without a preview facet, a saved open means all calls. */
+export function setToolRunChoice(channel: BlockDisclosureChannel, key: string, choice: ToolGroupChoice): void {
+  batch(() => {
+    channel.setDisclosure(key, choice !== false)
+    channel.setDisclosure(`${key}#preview`, choice === "preview")
+  })
 }
 
 /** A self-contained reactive channel for renders that have no transcript cache

@@ -467,6 +467,8 @@ pre.code.tool-command { white-space: pre-wrap; overflow-wrap: anywhere; }
 .question-record .tool-detail-error { color: var(--fw-error); }
 
 .group-body { padding-left: var(--fw-gutter); }
+/* Leave the space beside each tool title for the group's length toggle. */
+.tool-group > .group-body:has(> .hydrate) > .tool > .tool-head > .disclosure { flex-grow: 0; width: fit-content; }
 .group-loading { padding: 3px var(--fw-s2); font-size: var(--fw-text-xs); color: var(--fw-fg-muted); }
 /* A workflow card with no plan names, in its place, why the run waits and
    what the person can do. */

@@ -7,11 +7,11 @@ import { useTheme } from "@tui/context/theme"
 import { createMeasuredWidth } from "@tui/components/layout/create-measured-width.js"
 import { bindStyledTextContent } from "@tui/context/find/reactive-text.js"
 import { useRowWidth } from "@tui/context/transcript/row-width.js"
-import { useBlockDisclosure } from "@tui/context/transcript/block-disclosure.js"
+import { setToolRunChoice, useBlockDisclosure } from "@tui/context/transcript/block-disclosure.js"
 import { Key } from "@solid-primitives/keyed"
 import { createMemo, Show } from "solid-js"
 import { BlockFrame, BLOCK_GUTTER_WIDTH } from "../block-frame.js"
-import { useHeaderToggle } from "../use-body-toggle.js"
+import { useBodyToggle, useHeaderToggle } from "../use-body-toggle.js"
 import { toolRunRow, type ToolRenderEntry } from "../tool-entry-helpers.js"
 import { ToolRow } from "./tool-row.js"
 import { toolRowBody } from "./tool-row-body.js"
@@ -45,11 +45,14 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
     closed: props.block.closed,
     tailCanGrow: !props.block.closed && props.tailCanGrow,
     processStatus: props.processControls?.status(),
-    choice: disclosure.disclosure(key()),
+    choice: disclosure.disclosure(`${key()}#preview`) ? "preview" : disclosure.disclosure(key()),
   }))
   const rows = createMemo(() => view().rows)
   const visibleTools = createMemo(() => rows().map(toolRunRow))
-  const headerToggle = useHeaderToggle(() => props.block.children.length > 0, () => disclosure.setDisclosure(key(), !view().full))
+  const open = () => view().mode !== "collapsed"
+  const preview = () => view().mode === "preview"
+  const headerToggle = useHeaderToggle(() => props.block.children.length > 0, () => setToolRunChoice(disclosure, key(), open() ? false : "preview"))
+  const bodyToggle = useBodyToggle(() => view().canToggle, () => setToolRunChoice(disclosure, key(), preview() ? true : "preview"))
   const tally = createMemo(() => view().tally)
   const scriptInterrupted = () => props.block.status === "paused" && tally().interrupted === 0
   const headerContent = createMemo(() => {
@@ -58,7 +61,7 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
     const chunks: TextChunk[] = [stFg(view().active ? theme.text : theme.textMuted)(heading)]
     if (outcome) chunks.push(stFg(theme.textMuted)(` ${outcome}`))
     if (scriptInterrupted()) chunks.push(stFg(theme.error)(" Interrupted"))
-    chunks.push(stFg(theme.textMuted)(` ${view().full ? "▾" : "▸"}`))
+    chunks.push(stFg(theme.textMuted)(` ${open() ? "▾" : "▸"}`))
     return new StyledText(chunks)
   })
 
@@ -74,37 +77,44 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
         <box selectable={false} {...headerToggle.handlers} backgroundColor={headerToggle.background()}>
           <text ref={bindStyledTextContent(headerContent)} overflow="hidden" wrapMode="none" />
         </box>
-        <Key each={visibleTools()} by={rowIdentity}>
-          {(child, index) => {
-            const isLast = () => index() === visibleTools().length - 1
-            const previousShowsBody = () => {
-              const previous = visibleTools()[index() - 1]
-              if (previous === undefined) return false
-              const body = toolRowBody(previous, { streamingToolText: props.streamingToolText })
-              return body.inline || (body.expandable && disclosure.disclosure(body.key) === true)
-            }
-            return (
-              <FindBlockScope value={() => rowIdentity(child())}>
-                <Show when={previousShowsBody()}>
-                  <text fg={theme.textMuted} overflow="hidden" wrapMode="none">│</text>
-                </Show>
-                <ToolRow
-                  tool={child()}
-                  onOpenOutput={() => disclosure.setDisclosure(key(), true)}
-                  streamingToolText={props.streamingToolText}
-                  onHydrateBody={props.onHydrateBody}
-                  rowControls={props.processControls}
-                  availWidth={measured.width()}
-                  interrupted={props.block.status === "paused"}
-                  hideStatusIcon
-                  padLeft={0}
-                  connector={isLast() ? "└ " : "├ "}
-                  continuationConnector={isLast() ? undefined : "│"}
-                />
-              </FindBlockScope>
-            )
-          }}
-        </Key>
+        <box flexDirection="column" ref={bodyToggle.body} {...bodyToggle.handlers}>
+          <Show when={view().canToggle}>
+            <text fg={bodyToggle.hovered() ? theme.primaryBright : theme.primary} wrapMode="none" overflow="hidden">
+              {preview() ? "Show all" : "Show preview"}
+            </text>
+          </Show>
+          <Key each={visibleTools()} by={rowIdentity}>
+            {(child, index) => {
+              const isLast = () => index() === visibleTools().length - 1
+              const previousShowsBody = () => {
+                const previous = visibleTools()[index() - 1]
+                if (previous === undefined) return false
+                const body = toolRowBody(previous, { streamingToolText: props.streamingToolText })
+                return body.inline || (body.expandable && disclosure.disclosure(body.key) === true)
+              }
+              return (
+                <FindBlockScope value={() => rowIdentity(child())}>
+                  <Show when={previousShowsBody()}>
+                    <text fg={theme.textMuted} overflow="hidden" wrapMode="none">│</text>
+                  </Show>
+                  <ToolRow
+                    tool={child()}
+                    onOpenOutput={() => { if (preview()) setToolRunChoice(disclosure, key(), "preview") }}
+                    streamingToolText={props.streamingToolText}
+                    onHydrateBody={props.onHydrateBody}
+                    rowControls={props.processControls}
+                    availWidth={measured.width()}
+                    interrupted={props.block.status === "paused"}
+                    hideStatusIcon
+                    padLeft={0}
+                    connector={isLast() ? "└ " : "├ "}
+                    continuationConnector={isLast() ? undefined : "│"}
+                  />
+                </FindBlockScope>
+              )
+            }}
+          </Key>
+        </box>
       </box>
     </BlockFrame>
   )

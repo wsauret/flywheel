@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
+import type { FrontendOutputBlock } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import { rendered } from "../blocks-render-loader-fixture.js"
 import { mountToolGroup } from "../../render-ownership-loader-fixture.js"
 import { reviewNoticeId } from "../../../../../../src/protocol/transcript/review-notice.js"
@@ -151,6 +152,51 @@ describe("tool groups", () => {
     assert.equal(textOf(html.slice(html.indexOf("<button"), html.indexOf("</button>"))), "▸Ran 2 commands (1 failed)")
   })
 
+  const boundary = { kind: "text", id: "boundary", timestamp: 2000, content: "Next step" } as const
+  const groupBoundaries = {
+    message: boundary,
+    "provisional Ask User": { kind: "tool", id: "q", name: "ask_user", action: "ask_user", status: "streaming", timestamp: 2000, presentation: { name: "Ask User", detail: "Which?" } },
+    "pending question": { kind: "question", toolUseId: "q", timestamp: 2000, questions: [{ question: "Which?", choices: [{ kind: "option", label: "Main" }], multiSelect: false }] },
+    edit: { kind: "tool", id: "edit", name: "edit", action: "file_edit", status: "completed", timestamp: 2000, presentation: { name: "Edit", detail: "a.ts" } },
+    write: { kind: "tool", id: "write", name: "write", action: "file_write", status: "completed", timestamp: 2000, presentation: { name: "Write", detail: "b.ts" } },
+    subagent: { kind: "agentGroup", containerKind: "subagent", id: "agent", toolUseId: "spawn", label: "Explorer", description: "Inspect files", status: "active", children: [], totalToolCount: 0, timestamp: 2000 },
+  } satisfies { [name: string]: FrontendOutputBlock }
+
+  for (const [name, next] of Object.entries(groupBoundaries)) {
+    test(`an untouched preview closes after the last command finishes at this boundary: ${name}`, () => {
+      const calls = ["a", "b", "c", "d", "e"].map(id => bash(id))
+      const mounted = mountToolGroup(calls.slice(0, 4))
+      try {
+        mounted.publish({ blocks: calls, activity: "thinking" })
+        assert.equal(mounted.details().length, 4)
+        assert.match(mounted.text(), /Show all/)
+        mounted.publish({ blocks: [...calls, next] })
+        assert.equal(mounted.groupOpen(), false)
+        assert.equal(mounted.preview(), undefined)
+        assert.doesNotMatch(mounted.text(), /Show all|Show preview/)
+      } finally { mounted.dispose() }
+    })
+  }
+
+  test("a background command outside the preview delays automatic closure until it stops", () => {
+    const launch = { ...bash("build"), background: true }
+    const rest = ["a", "b", "c", "d", "e"].map(id => bash(id))
+    const running = { activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], activeBackgroundCommands: [{ id: "process", toolUseId: launch.id, description: "Build", startedAtMs: 0 }] }
+    const mounted = mountToolGroup([launch])
+    try {
+      mounted.publish({ processStatus: running, blocks: [launch, ...rest] })
+      const button = mounted.elements().find(node => node.tag === "button" && node.textContent === "Show all")
+      assert.ok(button)
+      mounted.publish({ blocks: [launch, ...rest, boundary] })
+      assert.ok(mounted.elements().includes(button))
+      mounted.publish({ blocks: [{ ...launch, endedAt: 3000 }, ...rest, boundary] })
+      assert.ok(mounted.elements().includes(button))
+      mounted.publish({ processStatus: { ...running, activeBackgroundCommands: [] } })
+      assert.equal(mounted.groupOpen(), false)
+      assert.doesNotMatch(mounted.text(), /Show all|Show preview/)
+    } finally { mounted.dispose() }
+  })
+
   test("a group with a running member pulses its marker", () => {
     const html = renderGroup([bash("one"), bash("two", "pending")])
     assert.match(html, /marker-dot live/)
@@ -172,6 +218,8 @@ test("running stretches preview exactly their newest four calls, then hide all c
     status: i === 5 ? "pending" : "completed",
   }))
   const live = renderGroup(calls, { now: 8000 })
+  assert.match(live, /tool-group-head[^>]*aria-expanded="true"/)
+  assert.match(live, /Show all/)
   assert.doesNotMatch(live, /unique-call-[01]/)
   for (let i = 2; i < 6; i++) assert.ok(live.includes(`unique-call-${i}`))
   assert.match(textOf(live), / · 7s/)
@@ -181,9 +229,11 @@ test("running stretches preview exactly their newest four calls, then hide all c
   assert.doesNotMatch(gap, /unique-call-[01]|marker-dot live| · 7s/)
   for (let i = 2; i < 6; i++) assert.ok(gap.includes(`unique-call-${i}`))
   const settled = renderGroup(settledCalls, { end: 9000 })
+  assert.doesNotMatch(settled, /Show all|Show preview/)
   assert.doesNotMatch(settled, /unique-call-/)
   assert.equal((settled.match(/<time/g) ?? []).length, 1)
   const open = renderGroup(settledCalls, { end: 9000, reopened: true })
+  assert.match(open, /Show preview/)
   assert.ok(open.includes("unique-call-0"))
   assert.equal((open.match(/<time/g) ?? []).length, 7)
   const empty = renderGroup([tool({ name: "code", status: "interrupted", fileChangeKind: undefined })], { end: 5000 })

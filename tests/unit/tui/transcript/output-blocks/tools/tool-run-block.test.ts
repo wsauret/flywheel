@@ -55,8 +55,6 @@ const exec = (command: string, extra: Partial<ToolEntry> = {}): ToolEntry => row
 const execute = (name: string, detail: string, content = ""): ToolEntry => row(name, {}, "completed", { presentation: { name, detail }, runCategoryOverride: "execute", content })
 const loadSkill = (skillId: string, status: ToolEntry["status"] = "completed", extra: Partial<ToolEntry> = {}): ToolEntry =>
   row("skill", { action: "load", skill_id: skillId }, status, extra)
-const readResource = (skillId: string, path: string): ToolEntry =>
-  row("skill", { action: "resource", skill_id: skillId, path })
 
 function toolRun(children: ToolEntry[], status: ToolRunStatus): ToolRun {
   return { kind: "toolRun", id: "tools:run:0:0", status, children, timestamp: 0, closed: false }
@@ -328,31 +326,45 @@ describe("ToolRunBlock", () => {
     try {
       await result.renderOnce()
       const lines = () => result.captureCharFrame().trimEnd().split("\n").map(line => line.trim())
-      expect(lines().slice(1)).toEqual(["├ Bash echo one", "├ Read a.ts, b.ts", "├ Bash echo two", "└ Bash echo three"])
-      expect(lines()[0]).toContain("Ran 4 commands, used 2 tools ▸")
-      await result.mockMouse.click(8, 0)
+      const preview = ["Show all", "├ Bash echo one", "├ Read a.ts, b.ts", "├ Bash echo two", "└ Bash echo three"]
+      expect(lines().slice(1)).toEqual(preview)
+      expect(lines()[0]).toContain("Ran 4 commands, used 2 tools ▾")
+      await result.mockMouse.drag(2, 1, 9, 1)
+      await result.renderOnce()
+      expect(result.renderer.getSelection()?.getSelectedText() ?? "").toContain("Show")
+      result.renderer.clearSelection()
+      await result.renderOnce()
+      expect(lines()[1]).toBe("Show all")
+      await result.mockMouse.click(8, 1)
       await result.renderOnce()
       labelReads = 0
       setProcessorHeld(new Set(["watch"]))
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("Waiting for CPU")
       expect(labelReads).toBe(0)
-      const stop = result.captureCharFrame().split("\n")[1]!.indexOf("stop")
+      expect(lines()[1]).toBe("Show preview")
+      const stop = result.captureCharFrame().split("\n")[2]!.indexOf("stop")
       expect(stop).toBeGreaterThan(0)
-      await result.mockMouse.click(stop, 1)
+      await result.mockMouse.click(stop, 2)
       expect(stopped).toEqual(["watch"])
       setRunning(false)
       setRun({ ...run(), closed: true })
       await result.renderOnce()
       expect(lines()[0]).toBe("• Ran 4 commands, used 2 tools ▾")
-      expect(lines()[1]).toContain("Watch watch tests")
-      expect(lines()[1]).not.toContain("stop")
+      expect(lines()[2]).toContain("Watch watch tests")
+      expect(lines()[2]).not.toContain("stop")
       const count = spanContaining(result.captureSpans(), "Ran 4 commands")
       expect(count?.fg.equals(theme.textMuted)).toBe(true)
       expect(count!.attributes & (TextAttributes.DIM | TextAttributes.BOLD | TextAttributes.BLINK)).toBe(0)
+      await result.mockMouse.click(65, 3)
+      await result.renderOnce()
+      expect(lines().slice(1)).toEqual(preview)
       await result.mockMouse.click(8, 0)
       await result.renderOnce()
       expect(lines()).toEqual(["• Ran 4 commands, used 2 tools ▸"])
+      await result.mockMouse.click(8, 0)
+      await result.renderOnce()
+      expect(lines().slice(1)).toEqual(preview)
     } finally { result.renderer.destroy() }
   })
 
@@ -453,25 +465,6 @@ describe("ToolRunBlock", () => {
     })
     expect(frame).toContain("└ Load Skill missing-skill Skill not found")
     expect(frame).not.toContain("Failed to load")
-  })
-
-  it("keeps full identifiers for grouped skill resources", async () => {
-    const frame = await renderToolRun(toolRun([
-      readResource("alpha", "references/config.md"),
-      readResource("beta", "templates/config.md"),
-    ], "completed"))
-
-    expect(frame).toContain("└ Read Skill Resource alpha/references/config.md, beta/templates/config.md")
-  })
-
-  it("never merges a skill load into an adjacent resource read", async () => {
-    const frame = await renderToolRun(toolRun([
-      loadSkill("implementation"),
-      readResource("implementation", "references/guide.md"),
-    ], "completed"))
-
-    expect(frame).toContain("├ Load Skill implementation")
-    expect(frame).toContain("└ Read Skill Resource implementation/references/guide.md")
   })
 
   it("marks every row of a multi-row explore run with tree connectors", async () => {

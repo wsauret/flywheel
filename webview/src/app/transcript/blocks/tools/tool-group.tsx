@@ -10,7 +10,8 @@ import { rowBlockIdentities, rowIdentity, toolGroupKeys, type ToolGroup, type Pr
 import { type BlockProps, type createToolPresentation, ToolRow } from "../blocks.js"
 import { CompactToolRow } from "../compact-tool-row.js"
 import { Icon, ICONS } from "../../../controls/icons.js"
-import type { BlockDisclosure } from "../block-disclosure.js"
+import { type BlockDisclosure, setGroupChoice } from "../block-disclosure.js"
+import { previewClick } from "../text/tool-output.js"
 import { BlockTime, RowTime } from "../../reading/row-time.js"
 
 type GroupRow = ToolGroup["members"][number] | ReadRun
@@ -37,7 +38,7 @@ export function ToolGroupBlock(props: {
   const choiceKey = createMemo(() => props.disclosure.chosenKey(props.sessionId, toolGroupKeys(props.group)) ?? props.group.id)
   const choice = createMemo(() => {
     const saved = props.disclosure.state(props.sessionId, choiceKey())()
-    if (saved.chosen) return saved.open
+    if (saved.chosen) return saved.open && props.disclosure.state(props.sessionId, `${choiceKey()}#preview`)().open ? "preview" : saved.open
     // Restored calls can have a choice from before their group had a heading.
     return props.disclosure.chosenKey(props.sessionId, rowBlockIdentities(props.group)) !== undefined ? true : undefined
   })
@@ -49,8 +50,13 @@ export function ToolGroupBlock(props: {
     choice: choice(),
   }))
   const preview = () => view().mode === "preview"
+  const open = () => view().mode !== "collapsed"
   // Even a preview that fits can hide individual read disclosures.
-  const full = createMemo(() => view().full && !(preview() && view().rows.some(compactRead)))
+  const canToggle = createMemo(() => view().canToggle || view().rows.some(compactRead))
+  const toggleLength = () => setGroupChoice(props.disclosure, props.sessionId, choiceKey(), preview() ? true : "preview")
+  // The transcript anchors the reader on clicks of a disclosure control.
+  let lengthButton!: HTMLButtonElement
+  const bodyClick = previewClick(canToggle, () => lengthButton.click())
   const tally = createMemo(() => view().tally)
   const scriptInterrupted = () => props.group.status === "interrupted" && !tally().interrupted
   const collapsedCommand = () => {
@@ -60,10 +66,9 @@ export function ToolGroupBlock(props: {
   const empty = () => props.group.members.length === 0
   const toggle = () => {
     if (empty()) return
-    const open = !full()
     batch(() => {
-      props.disclosure.setOpen(props.sessionId, choiceKey(), open)
-      if (open) return
+      if (!open()) return setGroupChoice(props.disclosure, props.sessionId, choiceKey(), "preview")
+      setGroupChoice(props.disclosure, props.sessionId, choiceKey(), false)
       for (const member of props.group.members) {
         const key = member.kind === "system" && member.watch ? `watch:${member.id}` : blockIdentity(member)
         if (props.disclosure.state(props.sessionId, key)().open) props.disclosure.setOpen(props.sessionId, key, false)
@@ -71,12 +76,12 @@ export function ToolGroupBlock(props: {
     })
   }
   return (
-    <div class="block chain tool-group" data-tool-stretch={props.group.id} classList={{ open: full() }}>
+    <div class="block chain tool-group" data-tool-stretch={props.group.id} classList={{ open: open() }}>
       <RowTime timestamp={props.group.timestamp} end={props.group.endTimestamp} running={view().active} always={view().active} />
       <div class="tool-head">
         <button class="disclosure tool-group-head" classList={{ static: empty() }}
-          aria-expanded={empty() ? undefined : full()} onClick={toggle}>
-          <span class="chevron">{view().active ? <span class="marker-dot live" /> : empty() ? <span class="marker-dot" /> : full() ? "▾" : "▸"}</span>
+          aria-expanded={empty() ? undefined : open()} onClick={toggle}>
+          <span class="chevron">{view().active ? <span class="marker-dot live" /> : empty() ? <span class="marker-dot" /> : open() ? "▾" : "▸"}</span>
           <span class="tool-group-summary">
             <Icon path={tally().commands >= tally().tools ? ICONS.terminal : ICONS.list} />
             <span>{tally().heading}</span>
@@ -86,7 +91,14 @@ export function ToolGroupBlock(props: {
         </button>
         <Show when={collapsedCommand()}>{entry => props.presentation(entry, () => blockIdentity(entry())).actions}</Show>
       </div>
-      <div class={preview() ? "group-body live-preview" : "group-body"}>
+      <div class={preview() ? "group-body live-preview" : "group-body"} onClick={event => {
+        if (!event.target.closest(".tool-body, .watch-text, .file-diff")) bodyClick(event)
+      }}>
+        <Show when={canToggle()}>
+          <button ref={button => { lengthButton = button }} class="hydrate" aria-expanded={!preview()} onClick={toggleLength}>
+            {preview() ? "Show all" : "Show preview"}
+          </button>
+        </Show>
         <Key<GroupRow> each={view().rows} by={rowIdentity}>
           {row => {
             const call = createMemo((): FrontendToolEntry | undefined => {
@@ -103,9 +115,9 @@ export function ToolGroupBlock(props: {
               <Match when={call()}>{entry => {
                 const item = props.presentation(entry, () => rowIdentity(row()))
                 return <ToolRow entry={entry()} tool={item} onOpenOutput={() => {
-                  if (preview()) props.disclosure.setOpen(props.sessionId, choiceKey(), true)
+                  if (preview()) setGroupChoice(props.disclosure, props.sessionId, choiceKey(), "preview")
                 }}
-                  meta={<Show when={!preview() && native()}>{block =>
+                  meta={<Show when={(!preview() || item.open()) && native()}>{block =>
                     <BlockTime block={block()} processStatus={props.processStatus} inline />
                   }</Show>} />
               }}</Match>

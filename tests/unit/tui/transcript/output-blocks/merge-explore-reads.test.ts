@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { createSignal } from "solid-js"
 import { terminalTranscript } from "@tui/transcript/output-blocks/visible-output-blocks.js"
-import { renderToolRun } from "./tools/_tool-entry-render.js"
+import { captureToolRun, renderToolRun } from "./tools/_tool-entry-render.js"
 import type { ToolEntry } from "@infra/substrate/events/output-blocks"
 import { getToolDisplay, resolveToolRowPresentation } from "@infra/substrate/output/tools/tool-display-registry.js"
 import { toolRunRow } from "@tui/transcript/output-blocks/tool-entry-helpers.js"
@@ -44,6 +44,8 @@ const list = (path: string): ToolEntry => entry("list", { path: `${CWD}/${path}`
 const search = (pattern: string): ToolEntry => entry("search", { pattern })
 const loadSkill = (skillId: string, status: FixtureStatus = "completed"): ToolEntry =>
   entry("skill", { action: "load", skill_id: skillId }, status)
+const readResource = (skillId: string, path: string): ToolEntry =>
+  entry("skill", { action: "resource", skill_id: skillId, path })
 
 const rows = (entries: readonly ToolEntry[]): string[] =>
   entries.map((row) => `${row.presentation.name}|${row.presentation.detail}`)
@@ -57,7 +59,7 @@ function runOf(...entries: ToolEntry[]) {
 }
 
 describe("terminal read rows", () => {
-  it("keeps a skill opened from the preview visible after another call and the reply arrive", async () => {
+  it("keeps the preview and restores the opened skill output when merged calls separate again", async () => {
     const skill = { ...loadSkill("example"), content: `${"step\n".repeat(20)}last step` }
     const [run, setRun] = createSignal(runOf(skill))
     const result = await renderToolRun(run)
@@ -70,11 +72,15 @@ describe("terminal read rows", () => {
       expect(result.captureCharFrame()).toContain("last step")
       setRun({ ...runOf(skill, loadSkill("another")), closed: true })
       await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("Load Skill example, another")
+      await result.mockMouse.click(8, 1)
+      await result.renderOnce()
       expect(result.captureCharFrame()).toContain("last step")
       await result.mockMouse.click(8, 5)
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("click to expand")
       expect(result.captureCharFrame()).not.toContain("last step")
+      expect(result.captureCharFrame()).toContain("Show preview")
     } finally { result.renderer.destroy() }
   })
 
@@ -93,18 +99,18 @@ describe("terminal read rows", () => {
     try {
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("└ Read a.ts, b.ts")
-      const expanded = await click(0)
+      const expanded = await click(1)
       expect(expanded).toContain("Used 2 tools (1 failed) ▾")
       expect(expanded).toContain("├ Read a.ts ▸")
       expect(expanded).toContain(`└ Read b.ts ${READ_ERROR} ▸`)
-      expect(await click(1)).toContain("first snapshot")
+      expect(await click(2)).toContain("first snapshot")
       expect(fetched).toEqual([])
-      await click(4)
+      await click(5)
       expect(fetched).toEqual([`tool:${second.id}`])
       setRun(runOf(first, { ...second, content: "second snapshot" }))
       await result.renderOnce()
       expect(result.captureCharFrame()).toMatch(/first snapshot[\s\S]*second snapshot/)
-      expect(await click(1)).toContain("second snapshot")
+      expect(await click(2)).toContain("second snapshot")
     } finally {
       result.renderer.destroy()
     }
@@ -191,6 +197,23 @@ describe("terminal read rows", () => {
       "Read|a.ts, b.ts",
       "Load Skill|flywheel-uat",
     ])
+  })
+
+  it("keeps full identifiers for grouped skill resources", async () => {
+    const frame = await captureToolRun(runOf(
+      readResource("alpha", "references/config.md"),
+      readResource("beta", "templates/config.md"),
+    ))
+    expect(frame).toContain("└ Read Skill Resource alpha/references/config.md, beta/templates/config.md")
+  })
+
+  it("never merges a skill load into an adjacent resource read", async () => {
+    const frame = await captureToolRun(runOf(
+      loadSkill("implementation"),
+      readResource("implementation", "references/guide.md"),
+    ))
+    expect(frame).toContain("├ Load Skill implementation")
+    expect(frame).toContain("└ Read Skill Resource implementation/references/guide.md")
   })
 
   it("merges consecutive load rows across every non-error outcome and keeps one name", () => {
