@@ -11,23 +11,26 @@ import {
 } from "../../../../../src/tui/components/activity/spinner-status-animation.js"
 import type { AnimationState } from "../../../../../src/tui/components/activity/spinner-status-model.js"
 
-it("rotates three dots in the middle two Braille rows within one cell every 400 ms", async () => {
+it("holds each centered spinner frame for 125 ms and completes a rotation in 500 ms", async () => {
   jest.useFakeTimers()
   try {
     const result = await testRender(() => createComponent(TickPoolProvider, {
       get children() { return createComponent(Spinner, {}) },
     }), { width: 2, height: 1 })
     try {
-      const frames = []
-      for (let elapsed = 0; elapsed <= 400; elapsed += 100) {
-        if (elapsed) jest.advanceTimersByTime(100)
+      // Braille dots 2, 3, 5 and 6 occupy the middle two rows.
+      for (const expected of ["⠖", "⠲", "⠴", "⠦"]) {
         await result.renderOnce()
         const frame = result.captureCharFrame().trim()
+        expect(frame).toBe(expected)
         expect(Bun.stringWidth(frame)).toBe(1)
-        frames.push(frame)
+        jest.advanceTimersByTime(124)
+        await result.renderOnce()
+        expect(result.captureCharFrame().trim()).toBe(expected)
+        jest.advanceTimersByTime(1)
       }
-      // Braille dots 2, 3, 5 and 6 occupy the middle two rows.
-      expect(frames).toEqual(["⠖", "⠲", "⠴", "⠦", "⠖"])
+      await result.renderOnce()
+      expect(result.captureCharFrame().trim()).toBe("⠖")
     } finally {
       result.renderer.destroy()
     }
