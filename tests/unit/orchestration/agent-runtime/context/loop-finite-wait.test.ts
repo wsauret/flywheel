@@ -475,15 +475,18 @@ describe("an open wait outlives every request that only re-drives the turn", () 
   });
 
   test("a nudge that lands past the automatic compaction threshold saves, compacts, and still parks on the wait", async () => {
+    // Report usage just below the 85% trigger. Padding the first request instead makes the test depend on tool descriptions.
+    const usage: ProviderStreamEvent = { kind: "usage", final: true, inputTokens: 8_499, outputTokens: 50, cacheReadTokens: 0, cacheCreateTokens: 0, reasoningTokens: 0 };
     const r = await openWaitRun({
       humanFacing: true, contextLimit: 10_000,
-      // The seed keeps the first request under the proactive trigger and puts the nudged request over it, so a change in the tool text moves both.
-      seed: { kind: "user", content: `Watch CI.${"y".repeat(28_700)}`, origin: "human" },
-      responses: [LAUNCH_WAIT, SAVE, said("Watching CI.")],
+      responses: [LAUNCH_WAIT.toSpliced(-1, 0, usage), SAVE, said("Watching CI.")],
       atParks: [],
     });
+    expect(r.requests[0]?.includes("Save the checkpoint now:")).toBe(false);
+    expect(nudged(r.requests[1])).toBe(true);
     expect(r.requests[1]).toContain("Save the checkpoint now:");
-    expect(r.parks[0]).toMatchObject({ ...WAITING, afterRequest: 3 });
+    expect(r.requests[2]).toContain("A fresh context window has started");
+    expect(r.parks[0]).toMatchObject({ ...WAITING, active: 2, afterRequest: 3 });
     expect(r.expiries).toHaveLength(1);
     expect(r.expiries[0]).toBeCloseTo(3600, 0);
   });

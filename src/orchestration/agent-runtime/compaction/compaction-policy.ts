@@ -31,8 +31,8 @@ export function effectiveProactiveTrigger(contextLimit: number, configuredTokens
 const CHARS_PER_TOKEN = 4;
 /** The context that a planned save round needs after the request that
  *  triggers it: one read of the intent part, and one read and one rewrite of
- *  the working part. Decisions are appended, never rewritten, so the intent
- *  part counts once. */
+ *  the working part. The agent appends decisions or removes them by ID
+ *  without sending the full list back, so the intent part counts once. */
 const SAVE_ROUND_RESERVE_TOKENS = (CHECKPOINT_PART_LIMIT_BYTES.intent + 2 * CHECKPOINT_PART_LIMIT_BYTES.working) / CHARS_PER_TOKEN;
 
 const DEFAULT_TURN_BUDGET_CHARS = 200_000;

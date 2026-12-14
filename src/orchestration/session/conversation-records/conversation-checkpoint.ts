@@ -9,17 +9,15 @@ import { heldProjection } from "../../../infra/substrate/projection/projection-r
 import { ConversationCheckpointSchema, parseConversationCheckpointFact, parseSessionIntentInheritedFact, type CheckpointDecision, type ConversationCheckpoint } from "../persistence/conversation-checkpoint-facts.js";
 import type { SessionFactWriter } from "../persistence/session-fact-writer.js";
 
-/** The sections that a replacement writes. Decisions are append-only, so no write removes one (PI-AGENT-162). */
-export type ReplaceableCheckpointSection = Exclude<CheckpointSection, "decisions">;
-export const REPLACEABLE_CHECKPOINT_SECTIONS = CHECKPOINT_SECTIONS.filter((section): section is ReplaceableCheckpointSection => section !== "decisions");
+const DecisionRemovalSchema = Schema.Struct({ remove: Schema.NonEmptyArray(Schema.NonEmptyString) });
 
 /** A design intent as a writer may send it: `{text, approved}`, `{text}`, or the text alone. Only an explicit
  *  `approved: true` approves it; the other forms save an unapproved draft, which no child inherits (PI-AGENT-092). */
 const DesignIntentInputSchema = Schema.Union([Schema.String, Schema.Struct({ text: Schema.String, approved: Schema.optionalKey(Schema.Boolean) })]);
 
-/** The shape that `checkpoint_replace` accepts for `section`: its stored shape, or for the design intent every
- *  form of `DesignIntentInputSchema`. */
-export function checkpointSectionInputSchema(section: ReplaceableCheckpointSection): Schema.Schema<unknown> {
+/** A replacement accepts the stored shape except for design intent drafts and decision removals. */
+export function checkpointSectionInputSchema(section: CheckpointSection): Schema.Schema<unknown> {
+  if (section === "decisions") return DecisionRemovalSchema;
   return section === "designIntent" ? DesignIntentInputSchema : ConversationCheckpointSchema.fields[section];
 }
 
@@ -87,7 +85,24 @@ export async function readInheritedCheckpointIntent(reader: AsyncEventReadSurfac
   ].join("\n\n");
 }
 
-const renderDecision = (decision: CheckpointDecision): string => `## ${decision.date}\n\n${decision.words}\n\nReplaces: ${decision.replaces ?? "None"}`;
+// An id from an earlier read still identifies the same words after another write, regardless of field order.
+const decisionId = ({ date, words, replaces }: CheckpointDecision): string =>
+  contentEvidence(JSON.stringify([date, words, replaces])).sha256.slice(0, 16);
+
+function remainingDecisions(decisions: readonly CheckpointDecision[], remove: readonly string[]): readonly CheckpointDecision[] {
+  const removed = new Set(remove);
+  const found = new Set<string>();
+  const remaining = decisions.filter(decision => {
+    const id = decisionId(decision);
+    if (!removed.has(id)) return true;
+    found.add(id);
+    return false;
+  });
+  if (found.size !== removed.size) throw new Error("Unknown decision ID. Read decisions with checkpoint_read and retry with current IDs. Nothing was changed.");
+  return remaining;
+}
+
+const renderDecision = (decision: CheckpointDecision): string => `## ${decision.date}\n\n${decision.words}\n\nReplaces: ${decision.replaces ?? "None"}\n\nDecision ID: ${decisionId(decision)}`;
 /** The decisions as the agent reads them, oldest first, without their section heading: the text that `checkpoint_read`
  *  pages (PI-AGENT-162). */
 export const renderCheckpointDecisionEntries = (decisions: readonly CheckpointDecision[]): string => decisions.map(renderDecision).join("\n\n");
@@ -127,19 +142,20 @@ function olderDecisionsLine(count: number): string {
 /** Every decision when they fit `budget` bytes; otherwise one line that counts the older decisions and names how to
  *  page them, then the newest decisions that fit (PI-AGENT-162). The count line can be longer than a few short
  *  decisions, so the result is never longer than every decision whole. */
-function renderNewestDecisions(decisions: readonly CheckpointDecision[], budget: number): string {
-  const all = renderDecisions(decisions);
-  if (decisions.length === 0 || byteLength(all) <= budget) return all;
+function renderNewestDecisions(entries: readonly string[], budget: number): string {
   const heading = `# ${TITLES.decisions}`;
+  const all = `${heading}\n\n${entries.join("\n\n")}`;
+  if (entries.length === 0 || byteLength(all) <= budget) return all;
   // The count line is measured at its widest, so the decisions it admits stay within the budget.
-  let used = byteLength(heading) + 2 + byteLength(olderDecisionsLine(decisions.length));
-  let first = decisions.length;
-  for (const bytes of decisions.map((decision) => 2 + byteLength(renderDecision(decision))).toReversed()) {
+  let used = byteLength(heading) + 2 + byteLength(olderDecisionsLine(entries.length));
+  const shown: string[] = [];
+  for (const entry of entries.toReversed()) {
+    const bytes = 2 + byteLength(entry);
     if (used + bytes > budget) break;
     used += bytes;
-    first -= 1;
+    shown.push(entry);
   }
-  const newest = [heading, olderDecisionsLine(first), ...decisions.slice(first).map(renderDecision)].join("\n\n");
+  const newest = [heading, olderDecisionsLine(entries.length - shown.length), ...shown].join("\n\n");
   return byteLength(newest) < byteLength(all) ? newest : all;
 }
 
@@ -167,7 +183,8 @@ const shownTo = (checkpoint: ConversationCheckpoint, has: CapabilityCheck) => (s
  *  first, each only when its pointer is shorter. */
 export function renderConversationCheckpoint(checkpoint: ConversationCheckpoint, has: CapabilityCheck, maxBytes = Number.POSITIVE_INFINITY): string {
   const designIntent = SECTION_RENDERERS.designIntent(checkpoint);
-  const leastIntentBytes = byteLength(designIntent) + 2 + byteLength(renderNewestDecisions(checkpoint.decisions, 0));
+  const entries = checkpoint.decisions.map(renderDecision);
+  const leastIntentBytes = byteLength(designIntent) + 2 + byteLength(renderNewestDecisions(entries, 0));
   const sections = CHECKPOINT_PARTS.working.filter(shownTo(checkpoint, has)).map((section) => ({ section, text: SECTION_RENDERERS[section](checkpoint) }));
   let workingBytes = byteLength(sections.map(({ text }) => text).join("\n\n"));
   for (const entry of sections.toSorted((a, b) => byteLength(b.text) - byteLength(a.text))) {
@@ -179,7 +196,7 @@ export function renderConversationCheckpoint(checkpoint: ConversationCheckpoint,
   }
   const working = sections.map(({ text }) => text).join("\n\n");
   const decisionsBudget = Math.min(LIMITS.intent, maxBytes - byteLength(working) - 2) - byteLength(designIntent) - 2;
-  return [designIntent, renderNewestDecisions(checkpoint.decisions, decisionsBudget), working].join("\n\n");
+  return [designIntent, renderNewestDecisions(entries, decisionsBudget), working].join("\n\n");
 }
 
 /** Renders every section whole for a reader whose checkpoint tools reach another conversation, such as the agent
@@ -192,34 +209,39 @@ export function renderWholeConversationCheckpoint(checkpoint: ConversationCheckp
  *  is already over its limit, such as an imported legacy note, a fork, or decisions that outgrew the intent limit,
  *  accepts every write that does not grow it, and the other part stays writable. The bytes to cut are the smallest cut
  *  that lets the write succeed. */
-function refuseGrowthOverLimit(before: ConversationCheckpoint, checkpoint: ConversationCheckpoint, section: ReplaceableCheckpointSection): void {
+function refuseGrowthOverLimit(before: ConversationCheckpoint, checkpoint: ConversationCheckpoint, section: CheckpointSection): void {
   // The sections are the intent part's followed by the working part's, so a section outside one is in the other.
   const part: CheckpointPart = CHECKPOINT_PARTS.intent.some((candidate) => candidate === section) ? "intent" : "working";
   const bytes = partBytes(checkpoint, part);
-  const growth = bytes - partBytes(before, part);
-  if (bytes <= LIMITS[part] || growth <= 0) return;
-  const excess = Math.min(bytes - LIMITS[part], growth);
+  if (bytes <= LIMITS[part]) return;
+  const savedBytes = partBytes(before, part);
+  if (bytes <= savedBytes) return;
+  const growth = bytes - savedBytes;
+  const excess = bytes - LIMITS[part];
+  const reason = savedBytes > LIMITS[part] ? " The saved total is already over the limit, so it cannot grow." : "";
+  const amount = (n: number) => `${formatBytes(n)} byte${n === 1 ? "" : "s"}`;
   const sizes = CHECKPOINT_PARTS[part]
     .map((candidate) => ({ section: candidate, bytes: byteLength(SECTION_RENDERERS[candidate](checkpoint)) }))
     .toSorted((a, b) => b.bytes - a.bytes)
     .map((size) => `${size.section} ${formatBytes(size.bytes)}`)
     .join(", ");
   const [name, sections, advice] = part === "intent"
-    ? ["Intent and decisions", "the design intent and decisions", "Shorten the design intent text; decisions cannot be removed."]
+    ? ["Intent and decisions", "the design intent and decisions", "Remove decisions that no longer apply with checkpoint_replace or shorten the design intent by removing obsolete material."]
     : ["Working state", "the working state", "Shorten the largest sections with checkpoint_replace, then try again."];
-  throw new Error(`${name} would be ${formatBytes(bytes)} bytes; the limit is ${formatBytes(LIMITS[part])} bytes. Cut at least ${formatBytes(excess)} byte${excess === 1 ? "" : "s"}. Sections of ${sections}, largest first: ${sizes}. ${advice} Nothing was changed.`);
+  throw new Error(`${name} would be ${amount(bytes)}, ${amount(excess)} over the limit of ${amount(LIMITS[part])}. This write adds ${amount(growth)}.${reason} Cut at least ${amount(Math.min(excess, growth))} from this write. Sections of ${sections}, largest first: ${sizes}. ${advice} Nothing was changed.`);
 }
 
 export interface ConversationCheckpointOwner {
   read(): Promise<ConversationCheckpoint | undefined>;
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: the section value of the checkpoint tool's model input, which `replace` decodes with the checkpoint schema
-  replace(section: ReplaceableCheckpointSection, value: unknown): Promise<ConversationCheckpoint>;
+  replace(section: CheckpointSection, value: unknown): Promise<ConversationCheckpoint>;
   decide(decision: CheckpointDecision): Promise<ConversationCheckpoint>;
 }
 
 /** Binds writes to one owning conversation. Tools accept no session or conversation target. Each write validates the
  * complete resulting checkpoint. A replacement that grows its part over that part's limit is refused without
- * publishing it; a decision append is never refused for size. */
+ * publishing it; a decision append is never refused for size. A decision replacement takes only `{remove: [ids]}`
+ * and removes all copies of each decision or fails without saving if any id is unknown. */
 export function createConversationCheckpointOwner(reader: AsyncEventReadSurface, writer: SessionFactWriter, owner: DurableOwner, conversationId: string): ConversationCheckpointOwner {
   const read = () => readConversationCheckpoint(reader, owner, conversationId);
   const decode = Schema.decodeUnknownSync(ConversationCheckpointSchema, { onExcessProperty: "error" });
@@ -232,6 +254,10 @@ export function createConversationCheckpointOwner(reader: AsyncEventReadSurface,
     read,
     async replace(section, value) {
       const current = await read() ?? emptyConversationCheckpoint();
+      if (section === "decisions") {
+        const { remove } = Schema.decodeUnknownSync(DecisionRemovalSchema, { onExcessProperty: "error" })(value);
+        return save(decode({ ...current, decisions: remainingDecisions(current.decisions, remove) }));
+      }
       const checkpoint = decode({ ...current, [section]: section === "designIntent" ? storedDesignIntent(value) : value });
       refuseGrowthOverLimit(current, checkpoint, section);
       return save(checkpoint);

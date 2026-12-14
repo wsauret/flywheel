@@ -2,7 +2,7 @@ import { Schema } from "effect";
 import { readJsonValue } from "../../../../infra/providers/llm/json-parse.js";
 import { CheckpointDecisionSchema, ConversationCheckpointSchema, type ConversationCheckpoint } from "../../../session/persistence/conversation-checkpoint-facts.js";
 import { CHECKPOINT_SECTIONS } from "../../../../infra/definitions/checkpoint-sections.js";
-import { checkpointSectionInputSchema, describeCheckpointSize, renderCheckpointDecisionEntries, renderConversationCheckpoint, REPLACEABLE_CHECKPOINT_SECTIONS, type ConversationCheckpointOwner } from "../../../session/conversation-records/conversation-checkpoint.js";
+import { checkpointSectionInputSchema, describeCheckpointSize, renderCheckpointDecisionEntries, renderConversationCheckpoint, type ConversationCheckpointOwner } from "../../../session/conversation-records/conversation-checkpoint.js";
 import { TOOL_RESULT_MAX_BYTES } from "../results/truncation.js";
 import { coerceToolInput, describeInputRepair } from "../input/coerce-input.js";
 import type { ToolInputRepair } from "../../llm/types.js";
@@ -46,11 +46,12 @@ export function checkpointToolDefinition(kind: CheckpointToolKind): AdvertisedTo
         words: { type: "string", description: "The user's exact words." },
         replaces: { anyOf: [{ type: "string" }, { type: "null" }], description: "The earlier decision this replaces, or null." },
       } : {
-        section: { type: "string", enum: [...REPLACEABLE_CHECKPOINT_SECTIONS], description: "Decisions are append-only: add one with checkpoint_decide, and name a decision it changes in its replaces field." },
+        section: { type: "string", enum: [...CHECKPOINT_SECTIONS], description: "For decisions, only remove those that no longer apply. Never edit the user's words. Add a decision with checkpoint_decide." },
         value: {
-          description: "designIntent: {text, approved} or text alone; relevantSkills: [{id, reason}]; references: [entry id]; other sections: a string.",
+          description: "designIntent: {text, approved} or text alone; decisions: {remove: [IDs from checkpoint_read]} (identical copies go together; an unknown ID cancels the write); relevantSkills: [{id, reason}]; references: [entry id]; other sections: a string.",
           anyOf: [
             { type: "string" },
+            { type: "object", properties: { remove: { type: "array", minItems: 1, items: { type: "string" } } }, required: ["remove"], additionalProperties: false },
             { type: "object", properties: { text: { type: "string" }, approved: { type: "boolean", description: "True only after the person approved this design intent. Omitted means a draft." } }, required: ["text"], additionalProperties: false },
             { type: "array", items: { anyOf: [
               { type: "string" },
@@ -83,7 +84,7 @@ export function createCheckpointTool(kind: CheckpointToolKind, owner: Conversati
           if (!checkpoint) return { content: "No checkpoint has been saved.", outcome: "ok" };
           const budget = context.outputByteBudget ?? TOOL_RESULT_MAX_BYTES;
           if (section === "workingNotes") return { content: textPage(checkpoint.workingNotes, offset, budget), outcome: "ok" };
-          // Decisions only grow, so their text pages oldest first, and a decision longer than a page continues on the next.
+          // Start with the oldest decisions, which a bounded overview omits.
           if (section === "decisions") return { content: textPage(renderCheckpointDecisionEntries(checkpoint.decisions), offset, budget), outcome: "ok" };
           if (section) return { content: JSON.stringify(checkpoint[section]), outcome: "ok" };
           // Every agent loop sets the agent check; only a context built without a request surface lacks it.
@@ -93,8 +94,8 @@ export function createCheckpointTool(kind: CheckpointToolKind, owner: Conversati
         }
         const saved = (checkpoint: ConversationCheckpoint) => ({ content: `Checkpoint saved. ${describeCheckpointSize(checkpoint)}`, outcome: "ok" as const });
         if (kind === "decide") return saved(await owner.decide(Schema.decodeUnknownSync(CheckpointDecisionSchema, { onExcessProperty: "error" })(input)));
-        const section = REPLACEABLE_CHECKPOINT_SECTIONS.find((candidate) => candidate === input.section);
-        if (!section) return { content: `section must be one of: ${REPLACEABLE_CHECKPOINT_SECTIONS.join(", ")}.`, outcome: "error" };
+        const section = CHECKPOINT_SECTIONS.find((candidate) => candidate === input.section);
+        if (!section) return { content: `section must be one of: ${CHECKPOINT_SECTIONS.join(", ")}.`, outcome: "error" };
         return saved(await owner.replace(section, input.value));
       } catch (error) {
         return { content: error instanceof Error ? error.message : String(error), outcome: "error" };
@@ -107,9 +108,9 @@ export function createCheckpointTool(kind: CheckpointToolKind, owner: Conversati
  *  shape stay as written, so JSON-looking working notes never change. A design intent sent as JSON text is read
  *  as its object, not saved as draft text. */
 async function prepareSectionValue(input: Readonly<RuntimeToolInput>): Promise<{ readonly repair?: { readonly input: RuntimeToolInput; readonly notice: string } }> {
-  const section = REPLACEABLE_CHECKPOINT_SECTIONS.find((candidate) => candidate === input.section);
+  const section = CHECKPOINT_SECTIONS.find((candidate) => candidate === input.section);
   if (!section) return {};
-  const sectionSchema: Schema.Schema<unknown> = ConversationCheckpointSchema.fields[section];
+  const sectionSchema = section === "designIntent" ? ConversationCheckpointSchema.fields.designIntent : checkpointSectionInputSchema(section);
   if (Schema.is(sectionSchema)(input.value)) return {};
   const repairs: ToolInputRepair[] = [];
   let value: unknown = input.value;

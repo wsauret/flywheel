@@ -26,7 +26,7 @@ const ModelSchema = Schema.Struct({
 
 const REPLACEMENTS = {
   guidance_message: [
-    ["use `notes` to maintain a concise checkpoint of the goal, decisions, progress, learnings and next steps.", "keep your working context across compaction with the checkpoint tools. {checkpoint_origin_guidance} The design intent with the user's decisions is limited to 16,384 UTF-8 bytes of the text you read, and the working state to 16,384; each save reports the size of both. When a write is refused, curate the part it names, and never discard intent to save tokens. {design_intent_guidance} Write working state, such as the current state, the next step, references, and working notes, only in the save round that the runtime asks for before a compaction, not while you work. {skill_checkpoint_guidance}"],
+    ["use `notes` to maintain a concise checkpoint of the goal, decisions, progress, learnings and next steps.", "keep your working context across compaction with the checkpoint tools. {checkpoint_origin_guidance} The design intent with the user's decisions is limited to 16,384 UTF-8 bytes of the text you read, and the working state to 16,384; each save reports the size of both. When a write is refused, curate the part it names. {design_intent_guidance} Write working state, such as the current state, the next step, references, and working notes, only in the save round that the runtime asks for before a compaction, not while you work. {skill_checkpoint_guidance}"],
     ["Include the window ID and item ID for every relevant user request you are currently solving as well as important actions/tool calls.", "{request_reference_guidance}"],
     [" You can use `history` tool to look up details with the references later.", ""],
     [" Note that every non-assistant item, such as user, developer, tool response, has an item id `[id: ...]` that is immediately after its item content.", ""],
@@ -41,7 +41,7 @@ const REPLACEMENTS = {
   auto_compact_fallback_prompt: [
     ["The next window will not automatically include this conversation.", "Compaction starts a fresh context without a generated summary; prior conversation messages are not carried into it."],
     ["Make exactly one write or append call to `notes` now", "Save the checkpoint now: optionally use only `checkpoint_read` in the first response to recover saved context, then use `checkpoint_replace` or `checkpoint_decide` to save the current state, the next step, and the other sections that changed"],
-    [" with the goal, decisions, progress, learnings, next steps, and the window ID and item ID of every relevant user request still being solved, as well as important actions/tool calls for future reference.", "{request_reference_clause}, as well as important actions/tool calls for future reference. Read existing content before replacing it. Preserve saved user intent; if you cannot recover it, leave the existing checkpoint intact rather than replace it with empty recovery prose. {skill_checkpoint_guidance} {design_intent_guidance}"],
+    [" with the goal, decisions, progress, learnings, next steps, and the window ID and item ID of every relevant user request still being solved, as well as important actions/tool calls for future reference.", "{request_reference_clause}, as well as important actions/tool calls for future reference. Read existing content before replacing it. If you cannot recover saved user intent, leave the existing checkpoint intact rather than replace it with empty recovery prose. {skill_checkpoint_guidance} {design_intent_guidance}"],
     ["Note that every non-assistant item, such as user, developer, tool response, has an item id `[id: ...]` that is immediately after its item content.", "{recall_guidance}"],
     ["After the notes result returns, call `functions.new_context`; do not use any tools other than `notes` and `functions.new_context`.", "After saving, continue in the next context; do not use other tools in this exhausted context."],
     [" to save a concise checkpoint", ""],
@@ -96,7 +96,9 @@ describe("session notes prompt adaptations", () => {
         expect(rendered).toContain("Do not copy skill bodies into the checkpoint");
         expect(rendered).toContain('Keep a clearly labeled "Design intent" section and keep it first');
         expect(rendered).toContain("each rejected alternative with its reason");
-        expect(rendered).toContain("A rejected alternative and a replaced decision are never obsolete");
+        expect(rendered).toContain("When the task changes, remove intent and decisions that no longer apply");
+        expect(rendered).toContain("Keep what still applies, including rejected alternatives and replaced decisions");
+        expect(rendered).toContain("Never shorten what still applies just to save space");
         expect(rendered).toContain("update it as discussion, inspection, and experiments change the understood intent, and mark the version the user approved as approved");
         expect(rendered).toContain("this section is the exact design intent you revise drafts against");
       }

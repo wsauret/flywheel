@@ -134,9 +134,9 @@ Each conversation has one checkpoint with named sections for the design intent, 
 
 The design intent with the user's decisions and the working state each have their own size limit, measured in the text the agent reads. A change that would put one of them over its limit is refused with the bytes to cut, never cut short. Each save and each overview states the size and the room left.
 
-## PI-AGENT-162: User decisions are never lost
+## PI-AGENT-162: User decisions stay in history
 
-Recording a user decision always succeeds, and no change removes a recorded decision. When the decisions outgrow their limit, the agent sees the newest ones and reads the older ones on request.
+Recording a user decision always succeeds. The agent removes a decision from the checkpoint when it no longer applies to the current work, and never edits the user's words. Every earlier checkpoint version and the user's messages stay in history, so a removed decision can still be found. When the decisions outgrow their limit, the agent sees the newest ones and reads the older ones on request.
 
 ## PI-AGENT-088: Agents keep intent, decisions, and skills current
 

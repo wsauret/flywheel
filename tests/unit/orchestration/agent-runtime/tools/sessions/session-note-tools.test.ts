@@ -102,13 +102,13 @@ describe("conversation checkpoint tools", () => {
     // A quote and a line break cost two bytes each in JSON but one in the rendered text.
     const text = "\"\né".repeat(Math.floor(room / 4)) + "a".repeat(room % 4);
     expect(await run({ section: "workingNotes", value: text })).toEqual({ outcome: "ok", content: "Checkpoint saved. Working state 16,384 of 16,384 bytes; intent and decisions 40 of 16,384 bytes." });
-    expect(await run({ section: "workingNotes", value: `${text}xy` })).toEqual({ outcome: "error", content: `Working state would be 16,386 bytes; the limit is 16,384 bytes. Cut at least 2 bytes. Sections of the working state, largest first: workingNotes ${(16_386 - Buffer.byteLength(emptyWorkingState) + 17).toLocaleString("en-US")}, relevantSkills 19, openQuestions 18, currentState 17, references 14, nextStep 13. Shorten the largest sections with checkpoint_replace, then try again. Nothing was changed.` });
+    expect(await run({ section: "workingNotes", value: `${text}xy` })).toEqual({ outcome: "error", content: `Working state would be 16,386 bytes, 2 bytes over the limit of 16,384 bytes. This write adds 2 bytes. Cut at least 2 bytes from this write. Sections of the working state, largest first: workingNotes ${(16_386 - Buffer.byteLength(emptyWorkingState) + 17).toLocaleString("en-US")}, relevantSkills 19, openQuestions 18, currentState 17, references 14, nextStep 13. Shorten the largest sections with checkpoint_replace, then try again. Nothing was changed.` });
     expect((await owner.read())?.workingNotes).toBe(text);
     expect(store.read({ aggregateId: "session:session", types: ["conversation.checkpoint.updated"] })).toHaveLength(1);
     // When the write crosses the limit, the smallest cut is the excess over the limit, not the whole growth.
     expect((await run({ section: "workingNotes", value: "a".repeat(10_000) })).outcome).toBe("ok");
     const crossing = await run({ section: "workingNotes", value: "a".repeat(17_000) });
-    expect(crossing.content).toStartWith(`Working state would be ${(Buffer.byteLength(emptyWorkingState) + 17_000).toLocaleString("en-US")} bytes; the limit is 16,384 bytes. Cut at least ${(Buffer.byteLength(emptyWorkingState) + 17_000 - 16_384).toLocaleString("en-US")} bytes.`);
+    expect(crossing.content).toContain(`This write adds 7,000 bytes. Cut at least ${(Buffer.byteLength(emptyWorkingState) + 17_000 - 16_384).toLocaleString("en-US")} bytes from this write.`);
   });
   it("fits the overview within the output cap by replacing the largest working sections with read pointers", async () => {
     const { root, owner, plan } = fixture();
@@ -136,7 +136,33 @@ describe("conversation checkpoint tools", () => {
     expect(inline).toContain(`# Working notes\n\n${"n".repeat(14_900)}`);
     expect(inline).not.toContain("too large to include");
   });
-  it("never loses a decision: appends above the intent limit, refuses replacing decisions, shows the newest, and pages every one", async () => {
+  it("removes exact decisions by id across writes and rejects stale or mixed edits atomically", async () => {
+    const { root, owner, store, plan } = fixture();
+    const tools = (await plan()).tools;
+    const run = (name: string, input: { [key: string]: unknown }) => executePreparedTool(prepareToolCall({ id: name, name, input }, tools, admitEveryTool), makeContext({ executionCwd: root, capabilities: promptCapabilities([]) }));
+    const first = { date: "2026-12-12", words: "Use blue.", replaces: null };
+    const second = { ...first, date: "2026-12-13" };
+    const current = { ...second, replaces: "Use red." };
+    for (const decision of [first, second, current, first]) await owner.decide(decision);
+    const overview = await run("checkpoint_read", {});
+    const ids = Array.from(String(overview.content).matchAll(/^Decision ID: ([a-f0-9]+)$/gm), match => match[1]);
+    expect(ids).toHaveLength(4);
+    expect(new Set(ids).size).toBe(3);
+    expect(ids[0]).toBe(ids[3]);
+    await owner.decide({ ...first, words: "Use green." });
+    const replace = (value: { [key: string]: unknown } | readonly unknown[] | string) => run("checkpoint_replace", { section: "decisions", value });
+    expect((await replace({ remove: [ids[0]] })).outcome).toBe("ok");
+    const stale = await replace({ remove: [ids[1], ids[0]] });
+    expect(stale.outcome).toBe("error");
+    expect(stale.content).toContain("Unknown decision ID");
+    for (const value of [[first], { remove: [] }, { remove: [ids[1]], add: first }, { remove: [ids[1]], words: "Changed." }]) {
+      expect((await replace(value)).outcome).toBe("error");
+    }
+    expect(store.read({ aggregateId: "session:session", types: ["conversation.checkpoint.updated"] })).toHaveLength(6);
+    expect((await replace(JSON.stringify({ remove: [ids[1]] }))).outcome).toBe("ok");
+    expect((await owner.read())?.decisions).toEqual([current, { ...first, words: "Use green." }]);
+  });
+  it("appends above the intent limit, shows the newest decisions, and pages every one for removal", async () => {
     const { root, owner, reader, plan } = fixture();
     const tools = (await plan()).tools;
     const run = (name: string, input: { [key: string]: unknown }) => executePreparedTool(prepareToolCall({ id: name, name, input }, tools, admitEveryTool), makeContext({ executionCwd: root, capabilities: promptCapabilities([{ name: "skill" }]) }));
@@ -150,9 +176,8 @@ describe("conversation checkpoint tools", () => {
     expect(await run("checkpoint_replace", { section: "workingNotes", value: "n".repeat(15_000) })).toMatchObject({ outcome: "ok", content: expect.stringMatching(SAVED) });
     const longer = await run("checkpoint_replace", { section: "designIntent", value: { text: "Keep every decision, and more.", approved: true } });
     expect(longer.outcome).toBe("error");
-    // Decisions alone are over the limit and cannot be removed, so the smallest cut is the growth of the design intent.
-    expect(longer.content).toStartWith(`Intent and decisions would be ${(intentBytes + 10).toLocaleString("en-US")} bytes; the limit is 16,384 bytes. Cut at least 10 bytes. Sections of the design intent and decisions, largest first: decisions `);
-    expect(longer.content).toContain("Shorten the design intent text; decisions cannot be removed.");
+    expect(longer.content).toStartWith(`Intent and decisions would be ${(intentBytes + 10).toLocaleString("en-US")} bytes, ${(intentBytes + 10 - 16_384).toLocaleString("en-US")} bytes over the limit of 16,384 bytes. This write adds 10 bytes. The saved total is already over the limit, so it cannot grow. Cut at least 10 bytes from this write. Sections of the design intent and decisions, largest first: decisions `);
+    expect(longer.content).toContain("Remove decisions that no longer apply with checkpoint_replace or shorten the design intent");
     expect(await run("checkpoint_replace", { section: "designIntent", value: { text: "Keep decisions.", approved: true } })).toMatchObject({ outcome: "ok", content: expect.stringContaining(`intent and decisions ${(intentBytes - 5).toLocaleString("en-US")} of 16,384 bytes.`) });
     expect((await run("checkpoint_replace", { section: "decisions", value: [] })).outcome).toBe("error");
     expect((await owner.read())?.decisions).toEqual([...decisions, last]);
@@ -166,6 +191,8 @@ describe("conversation checkpoint tools", () => {
     expect(overview.content).not.toContain(`[d${older - 1}] `);
     expect(overview.content).toContain(`[d${older}] `);
     expect(overview.content).toContain("[d109] ");
+    expect(overview.content).toContain(last.words);
+    expect(overview.content.indexOf(last.words)).toBeLessThan(overview.content.indexOf("[d109] "));
     // The opening after a reset has no output cap, and it still shows only the newest decisions within the intent limit.
     const stored = await owner.read();
     if (!stored) throw new Error("expected a saved checkpoint");
@@ -174,6 +201,7 @@ describe("conversation checkpoint tools", () => {
     expect(opening).toMatch(/\d+ older decisions are not shown\./);
     // Every page fits the route's output cap, also one smaller than a decision, and the pages join to every decision.
     const allDecisions = [...decisions, last].map((decision) => `## ${decision.date}\n\n${decision.words}\n\nReplaces: ${decision.replaces ?? "None"}`).join("\n\n");
+    let ids: string[] = [];
     for (const toolResultWireBytes of [9_922, 200]) {
       const context = makeContext({ executionCwd: root, toolResultWireBytes });
       let paged = "";
@@ -190,12 +218,17 @@ describe("conversation checkpoint tools", () => {
         offset = page.nextOffset;
       }
       expect(pages).toBeGreaterThan(1);
-      expect(paged).toBe(allDecisions);
+      ids = Array.from(paged.matchAll(/^Decision ID: ([a-f0-9]+)$/gm), match => match[1]!);
+      expect(ids).toHaveLength(decisions.length + 1);
+      expect(paged.replace(/\n\nDecision ID: [a-f0-9]+/g, "")).toBe(allDecisions);
     }
     // A subagent cannot page its parent's checkpoint, so it inherits every decision.
     const inherited = await readInheritedCheckpointIntent(reader, "session", "conversation");
     for (const decision of decisions) expect(inherited).toContain(decision.words);
     expect(inherited).toContain("# Design intent (approved)\n\nKeep decisions.");
+    expect((await run("checkpoint_replace", { section: "decisions", value: { remove: ids.slice(0, -1) } })).outcome).toBe("ok");
+    expect((await run("checkpoint_replace", { section: "designIntent", value: "Keep every decision, and more." })).outcome).toBe("ok");
+    expect((await owner.read())?.decisions).toEqual([last]);
   });
   it("keeps every version inspectable and the latest checkpoint current across rewind", async () => {
     const { owner, store, reader } = fixture();
@@ -255,7 +288,7 @@ describe("conversation checkpoint tools", () => {
     await importLegacyCheckpointNotes(reader, writer, { kind: "session", sessionId: "session" }, "conversation", notes);
     expect((await owner.read())?.workingNotes).toContain(first);
     // A write that grows the oversized part is refused, one that shrinks it succeeds, and the other part stays writable.
-    await expect(owner.replace("nextStep", "too large until curated")).rejects.toThrow(/^Working state would be [\d,]+ bytes; the limit is 16,384 bytes\. Cut at least 23 bytes\. Sections of the working state, largest first: workingNotes [\d,]+, nextStep 36, /);
+    await expect(owner.replace("nextStep", "too large until curated")).rejects.toThrow(/Cut at least 23 bytes from this write\. Sections of the working state, largest first: workingNotes [\d,]+, nextStep 36, /);
     await owner.replace("workingNotes", imported.replace("unique middle", ""));
     await owner.replace("designIntent", "Writable while the working state is over its limit.");
     await owner.replace("workingNotes", first);

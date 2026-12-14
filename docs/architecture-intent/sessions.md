@@ -36,7 +36,7 @@ Because: A recorded deletion whose directory survives leaves artifacts that no l
 
 ## ARCH-SESSIONS-008: Each conversation owns one versioned checkpoint
 
-Each conversation owns one typed checkpoint whose every version is a durable fact in its session's history, and the current checkpoint is the latest version regardless of branch or rewind. Each write validates the complete checkpoint. It refuses, without changing anything, a write that grows the part it changes, the design intent with the decisions or the working state, and leaves it above that part's limit in rendered bytes. A decision append is never refused. A learning review keys its checkpoint by its review run.
+Each conversation owns one typed checkpoint whose every version is a durable fact in its session's history, and the current checkpoint is the latest version regardless of branch or rewind. Each write validates the complete checkpoint. It refuses, without changing anything, a write that grows the part it changes, the design intent with the decisions or the working state, and leaves it above that part's limit in rendered bytes. A decision append is never refused. A replacement of the decisions only removes decisions; it never adds or edits one. A learning review keys its checkpoint by its review run.
 Not: Silently truncating a checkpoint to fit its limit.
 
 ## ARCH-SESSIONS-009: Every started child has a durable child session before it runs

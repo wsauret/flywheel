@@ -45,8 +45,12 @@ function checkpointText(value: ToolInput["value"]): string | undefined {
 
 function replacementBody(input: ToolInput) {
   let value = input.value;
-  if (input.section === "designIntent" || input.section === "references" || input.section === "relevantSkills") {
+  if (input.section === "designIntent" || input.section === "decisions" || input.section === "references" || input.section === "relevantSkills") {
     const parsed = typeof value === "string" ? readJsonValue(value)?.value : value;
+    if (input.section === "decisions") {
+      const ids = isRecord(parsed) && Array.isArray(parsed.remove) ? checkpointText(parsed.remove) : undefined;
+      return authoredText(ids ? `Remove decisions:\n${ids}` : undefined);
+    }
     if (input.section === "designIntent") {
       if (isRecord(parsed) && typeof parsed.text === "string") value = parsed;
     } else if (Array.isArray(parsed)) value = parsed;

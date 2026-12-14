@@ -1,5 +1,5 @@
 /** The two parts of a checkpoint, each with its own size limit (PI-AGENT-161): the design intent with the user's
- *  decisions, which only grow, and the working state, which each save round rewrites. Every section belongs to
+ *  decisions that still apply, and the working state, which each save round rewrites. Every section belongs to
  *  exactly one part. */
 export const CHECKPOINT_PARTS = {
   intent: ["designIntent", "decisions"],

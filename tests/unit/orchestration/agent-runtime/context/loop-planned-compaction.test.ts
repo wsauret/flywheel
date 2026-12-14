@@ -276,6 +276,7 @@ describe("planned agent-loop compaction", () => {
     { id: "save-skills", name: "checkpoint_replace", input: { section: "relevantSkills", value: [{ id: "implementation", reason: "Code remains." }] } },
   ];
   const decide = { id: "decide", name: "checkpoint_decide", input: { date: "2026-12-04", words: "Keep it.", replaces: null } };
+  const remove = { id: "remove", name: "checkpoint_replace", input: { section: "decisions", value: { remove: ["abcd1234"] } } };
   const SAVED = "Continue the task from the checkpoint above.";
   const UNSAVED = "This reset came before a checkpoint save, so the checkpoint above may not include the latest work. Then continue the task.";
   const TAIL_UNSAVED = "Still not saved: currentState, nextStep, relevantSkills.";
@@ -284,8 +285,8 @@ describe("planned agent-loop compaction", () => {
     ["reads twice, then saves", [[read], [read], [save]], [""], SAVED],
     ["has its write refused, then saves", [[refusedSave], [save]], ["Still not saved: currentState."], SAVED],
     ["saves one write beside a refused one of the same section, then saves", [[save, refusedSave], [save]], ["Still not saved: currentState."], SAVED],
-    // Decisions are append-only, so a replacement of them writes no section and leaves none unsaved.
-    ["saves beside a replacement of the decisions", [[{ id: "replace-decisions", name: "checkpoint_replace", input: { section: "decisions", value: [] } }, save]], [], SAVED],
+    ["appends after a refused removal", [[{ ...remove, id: "stale", input: { section: "decisions", value: { remove: [REFUSED] } } }, decide], [remove]], ["Still not saved: decision removal."], SAVED],
+    ["removes after a refused append", [[{ ...decide, id: "bad-date", input: { ...decide.input, date: "invalid" } }, remove], [decide]], ["Still not saved: decision append."], SAVED],
     ["has three writes refused, saves another section, then resends them", [refusedTail, [decide], savedTail], [TAIL_UNSAVED, TAIL_UNSAVED], SAVED],
     ["has three writes refused and only saves another section", [refusedTail, [decide], [decide], [decide]], [TAIL_UNSAVED, TAIL_UNSAVED, TAIL_UNSAVED], UNSAVED],
     ["answers in text only, then saves", [[], [save]], [""], SAVED],
@@ -302,6 +303,7 @@ describe("planned agent-loop compaction", () => {
       read: async () => stored,
       replace: async (section, value) => {
         if (JSON.stringify(value).includes(REFUSED)) throw new Error("The checkpoint is over its limit.");
+        if (section === "decisions") return stored ?? emptyConversationCheckpoint();
         stored = { ...stored ?? emptyConversationCheckpoint(), [section]: value };
         return stored;
       },

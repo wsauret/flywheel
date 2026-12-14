@@ -37,6 +37,8 @@ describe("RuntimeEventProjector — tool rendering", () => {
     it.each([
       ["checkpoint_replace", { section: "nextStep", value: "" }, "Empty section: Next step"],
       ["checkpoint_replace", { section: "references", value: [] }, "Empty section: References"],
+      ["checkpoint_replace", { section: "decisions", value: { remove: ["5c121993ec02d322", "efa6d9c098eb429d"] } }, "Remove decisions:\n- 5c121993ec02d322\n- efa6d9c098eb429d"],
+      ["checkpoint_replace", { section: "decisions", value: '{"remove":["5c121993ec02d322"]}' }, "Remove decisions:\n- 5c121993ec02d322"],
       ["checkpoint_replace", { section: "workingNotes", value: '["literal"]' }, '["literal"]'],
       ["checkpoint_replace", { section: "relevantSkills", value: '[{"id":"review","reason":"Check it"}]' }, "- review: Check it"],
       ["note_write", { path: "test.md", content: "Note" }, "Note"],
