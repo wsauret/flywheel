@@ -1,0 +1,28 @@
+src/protocol/client/chat/transcript/file-change-body.ts
+  h_4b47e9e4a8b456 10,154,156-157
+src/protocol/client/chat/transcript/tool-run-category.ts
+  h_4b47e9e4a8b456 8-9,132,134,155
+src/protocol/transcript/notice-rows.ts
+  h_4b47e9e4a8b456 3,53,87-92,96,105,107,109-110,132-135,137,141
+src/protocol/transcript/review-notice.ts
+  h_4b47e9e4a8b456 1,4-5,9,18-39
+src/tui/transcript/output-blocks/tools/tool-row.tsx
+  h_4b47e9e4a8b456 30,416
+webview/src/client/session/residents/tool-runs.ts
+  h_4b47e9e4a8b456 3,156,160-164
+webview/src/client/session/residents/turn-folds.test.ts
+  h_4b47e9e4a8b456 18-19,56-61,100-108,117,126-127,189
+webview/src/client/session/residents/turn-folds.ts
+  h_4b47e9e4a8b456 10,16,43
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5f2b691f2a27a68c615407ab8d699f26dbf11727",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
