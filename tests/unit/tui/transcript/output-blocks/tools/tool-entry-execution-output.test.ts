@@ -19,6 +19,35 @@ function pendingBashEntry(id = "bash-1"): ToolEntryType {
 }
 
 describe("tool entry execution output", () => {
+  it("lets a reader close an omitted standalone result before the fetch completes", async () => {
+    const { createSignal } = await import("solid-js")
+    const [block, setBlock] = createSignal<ToolEntryType>({
+      ...pendingBashEntry(), name: "custom", presentation: { name: "Custom", detail: "" },
+      status: "completed", contentOmittedLines: 21,
+    })
+    const result = await renderToolEntry(block)
+    try {
+      await result.renderOnce()
+      await result.mockMouse.click(4, 0)
+      await result.renderOnce()
+      await result.mockMouse.click(4, 0)
+      await result.renderOnce()
+      const { contentOmittedLines: _omitted, ...hydrated } = block()
+      setBlock({ ...hydrated, content: `${"result\n".repeat(20)}last line` })
+      await result.renderOnce()
+      expect(result.captureCharFrame()).not.toContain("result")
+      await result.mockMouse.click(4, 0)
+      await result.renderOnce()
+      expect(result.captureCharFrame()).not.toContain("last line")
+      expect(result.captureCharFrame()).toContain("click to expand")
+      await result.mockMouse.click(4, 0)
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("last line")
+    } finally {
+      result.renderer.destroy()
+    }
+  })
+
   it("toggles pending execution output from the header", async () => {
     const block = pendingBashEntry()
     const result = await renderToolEntry(block, {

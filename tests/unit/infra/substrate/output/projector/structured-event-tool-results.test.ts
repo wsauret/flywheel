@@ -331,6 +331,20 @@ describe("resolveTrackedToolResult", () => {
     expect(block.totalTokens).toBe(48200);
   });
 
+  it.each([
+    ["read", { displayContent: { text: "source text", startLine: 3 } }, "source text"],
+    ["search", { displayContent: "search match" }, "search match"],
+    ["list", undefined, "result"],
+    ["skill", undefined, "result"],
+    ["list_sessions", undefined, "result"],
+    ["external_tool", undefined, "result"],
+  ] as const)("shows the recorded display text for %s", (toolName, details, expected) => {
+    const builder = new StructuredOutputBuilder();
+    builder.pushStandaloneToolEntry({ kind: "tool", id: "call", name: toolName, presentation: { name: toolName, detail: "" }, timestamp: Date.now(), status: "pending" });
+    resolveTrackedToolResult(builder, { kind: "standalone", toolName, streamsInput: false }, "call", "ok", textContent("result"), details);
+    expect(toolBlock(builder).content).toBe(expected);
+  });
+
   it("drops the delivery receipt from display content: it is turn metadata, not tool output", () => {
     const builder = new StructuredOutputBuilder();
     builder.pushStandaloneToolEntry({ kind: "tool", id: "toolu_bash", name: "bash", presentation: { name: "Bash", detail: "bun run lint" }, timestamp: Date.now(), status: "pending" });
@@ -434,14 +448,14 @@ describe("resolveTrackedToolResult", () => {
     expect(notice.content).toBe(message);
   });
 
-  it("preserves Code result content before settling every ordinary terminal outcome", () => {
+  it.each(["code", "recall"])("preserves %s result content before settling every ordinary terminal outcome", (toolName) => {
     for (const outcome of ["error", "blocked", "interrupted", "cancelled"] as const) {
       const builder = new StructuredOutputBuilder();
-      const toolUseId = `toolu_code_${outcome}`;
-      builder.pushStandaloneToolEntry({ kind: "tool", id: toolUseId, name: "code", presentation: { name: "Code", detail: "" }, timestamp: Date.now(), status: "pending" });
+      const toolUseId = `toolu_${toolName}_${outcome}`;
+      builder.pushStandaloneToolEntry({ kind: "tool", id: toolUseId, name: toolName, presentation: { name: toolName, detail: "" }, timestamp: Date.now(), status: "pending" });
       resolveTrackedToolResult(
         builder,
-        { kind: "standalone", toolName: "code", streamsInput: false },
+        { kind: "standalone", toolName, streamsInput: false },
         toolUseId,
         outcome,
         textContent(`exact ${outcome} result`),

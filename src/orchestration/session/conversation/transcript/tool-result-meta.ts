@@ -3,11 +3,10 @@ import { CorruptEventRowError, type AsyncEventStateReadSurface, type StoredFact 
 import { heldProjection } from "../../../../infra/substrate/projection/projection-registry.js"
 import type { ToolEntry, WatchCommand } from "../../../../infra/substrate/events/output-blocks.js"
 import { recordedWatchCommand } from "../../../../infra/substrate/output/projector/structured-output-state.js"
-import { extractDisplayMeta, resultReadContract, resultStatusMessage, resultTargetName, type ToolResultIdentity } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js"
+import { extractDisplayMeta, resultDisplayText, resultReadContract, resultStatusMessage, resultTargetName, type ToolResultIdentity } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js"
 import { hydrateToolContentFact } from "../../../../infra/substrate/store/tool-content-hydration.js"
 import { NO_CONTENT, type ContentResolver } from "../../../../infra/substrate/runtime-facts/tool-content.js"
 import { sanitizeExternalText } from "../../../../infra/substrate/output/control-characters.js"
-import { asRecord } from "../../../../infra/guards/record.js"
 import { canonicalize } from "../../../../infra/providers/canonical-name.js"
 import { installedRuntimeInvocationTool } from "../../../module-contract/module-catalog.js"
 import { getToolDisplay, isHiddenFromTranscript } from "../../../../infra/substrate/output/tools/tool-display-registry.js"
@@ -229,9 +228,9 @@ function createToolSourceIndex(reader: AsyncEventStateReadSurface, sessionId: st
       if (!workflowInput) return meta
       const result = events.findLast((event) => event.type === "tool.result.recorded")
       const fact = result ? salvageToolResultDisplayFact(result) : undefined
-      return fact?.type === "tool.result.recorded"
-        ? { ...meta, terminalOutcome: fact.payload.outcome, ...canonicalDisplayContent(fact.payload.details) }
-        : meta
+      if (fact?.type !== "tool.result.recorded") return meta
+      const displayContent = resultDisplayText(fact.payload.details)
+      return { ...meta, terminalOutcome: fact.payload.outcome, ...(displayContent !== undefined ? { displayContent: sanitizeExternalText(displayContent) } : {}) }
     },
     async readChild(source: ToolDisplaySource) {
       const events = await readEvents(source)
@@ -485,11 +484,12 @@ function applyToolResultMetaEvents(
     const identity = { source: fact.type, toolUseId: fact.payload.toolUseId }
     const targetName = resultTargetName(fact.payload.details)
     const statusMessage = resultStatusMessage(fact.payload.details)
+    const displayContent = resultDisplayText(fact.payload.details)
     const generic: ToolResultDisplayMeta = {
       ...(fact.payload.outcome === "ok"
         ? {
             ...extractDisplayMeta(fact.payload.details, identity),
-            ...canonicalDisplayContent(fact.payload.details),
+            ...(displayContent !== undefined ? { displayContent } : {}),
             ...(statusMessage !== undefined ? { statusMessage } : {}),
             ...(resultReadContract(fact.payload.details) ? { contractRead: true as const } : {}),
           }
@@ -512,18 +512,6 @@ function failedResultEvidence(details: unknown, identity: ToolResultIdentity): T
     ...(agentFailure !== undefined ? { agentFailure } : {}),
     ...(mutationEvidence !== undefined ? { mutationEvidence } : {}),
   }
-}
-
-function canonicalDisplayContent(details: unknown): Pick<ToolResultDisplayMeta, "displayContent"> {
-  const displayContent = asRecord(details)?.displayContent
-  const structured = asRecord(displayContent)
-  const raw = typeof displayContent === "string"
-    ? displayContent
-    : typeof structured?.text === "string"
-      ? structured.text
-      : undefined
-  if (typeof raw !== "string" || raw.trim().length === 0) return {}
-  return { displayContent: sanitizeExternalText(raw) }
 }
 
 function salvageToolResultDisplayFact(event: StoredFact): ReturnType<typeof parseSessionRuntimeFact> | undefined {

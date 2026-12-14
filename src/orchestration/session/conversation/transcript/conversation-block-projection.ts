@@ -648,7 +648,7 @@ function settleToolEntry(call: ToolEntry, result: ToolResultMessage, meta: ToolR
   const rawResult = resultText(result);
   const display = getToolDisplay(tool.name);
   const content = selectToolResultContent(display, meta?.displayContent ?? rawResult, meta?.executionOutput, meta?.background);
-  const preserved = display.preservesResultContent === true && content !== undefined ? { content } : {};
+  const preserved = content !== undefined ? { content } : {};
   let settled: ToolEntry;
   if (run && (run.ownsSettlement || tool.name === "subagent")) {
     switch (run.status) {
@@ -684,7 +684,7 @@ function settleToolEntry(call: ToolEntry, result: ToolResultMessage, meta: ToolR
   else if (result.isError === true) settled = { ...tool, ...preserved, status: "error", errorMessage: launderToolError(rawResult) };
   else if (meta?.statusMessage !== undefined) settled = { ...tool, ...preserved, status: "blocked", statusMessage: meta.statusMessage };
   else settled = { ...tool, ...preserved, status: "completed" };
-  if (display.preservesResultContent === true && content === undefined) {
+  if (display.resultContentFromExecutionOutput && content === undefined) {
     const { content: _content, ...row } = settled;
     settled = row;
   }

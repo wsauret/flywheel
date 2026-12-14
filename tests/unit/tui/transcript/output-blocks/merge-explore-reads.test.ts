@@ -1,4 +1,7 @@
 import { describe, expect, it } from "bun:test"
+import { createSignal } from "solid-js"
+import { terminalTranscript } from "@tui/transcript/output-blocks/visible-output-blocks.js"
+import { renderToolRun } from "./tools/_tool-entry-render.js"
 import type { ToolEntry } from "@infra/substrate/events/output-blocks"
 import { getToolDisplay, resolveToolRowPresentation } from "@infra/substrate/output/tools/tool-display-registry.js"
 import { toolRunRow } from "@tui/transcript/output-blocks/tool-entry-helpers.js"
@@ -47,7 +50,64 @@ const rows = (entries: readonly ToolEntry[]): string[] =>
 
 const mergeExploreReadRuns = (entries: ToolEntry[]) => foldReadRuns(entries).map(toolRunRow)
 
+function runOf(...entries: ToolEntry[]) {
+  const run = terminalTranscript(entries, false).timelineBlocks[0]
+  if (run?.kind !== "toolRun") throw new Error("expected a tool run")
+  return run
+}
+
 describe("terminal read rows", () => {
+  it("counts calls in a live preview and fetches only the individual reads opened after expansion", async () => {
+    const first = { ...read("src/a.ts"), content: "first snapshot" }
+    const second = read("src/b.ts", "error")
+    const [run, setRun] = createSignal(runOf(first, { ...second, contentOmittedLines: 1 }))
+    const fetched: string[] = []
+    const result = await renderToolRun(run, { onHydrateBody: id => fetched.push(id) })
+    const click = async (y: number) => {
+      await result.mockMouse.click(8, y)
+      await result.mockMouse.moveTo(79, 31)
+      await result.renderOnce()
+      return result.captureCharFrame()
+    }
+    try {
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("└ Read a.ts, b.ts")
+      const expanded = await click(0)
+      expect(expanded).toContain("Used 2 tools (1 failed) ▾")
+      expect(expanded).toContain("├ Read a.ts ▸")
+      expect(expanded).toContain(`└ Read b.ts ${READ_ERROR} ▸`)
+      expect(await click(1)).toContain("first snapshot")
+      expect(fetched).toEqual([])
+      await click(4)
+      expect(fetched).toEqual([`tool:${second.id}`])
+      setRun(runOf(first, { ...second, content: "second snapshot" }))
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toMatch(/first snapshot[\s\S]*second snapshot/)
+      expect(await click(1)).toContain("second snapshot")
+    } finally {
+      result.renderer.destroy()
+    }
+  })
+
+  it.each(["search", "list", "custom_tool"])("reveals wrapped %s output beyond the first 20 displayed rows", async name => {
+    const call = entry(name, { path: "src", pattern: "match" })
+    const result = await renderToolRun(runOf({ ...call, content: `${"x".repeat(1700)}END` }), { tailCanGrow: false })
+    try {
+      await result.renderOnce()
+      await result.mockMouse.click(4, 0)
+      await result.renderOnce()
+      const preview = result.captureCharFrame()
+      expect(preview.split("\n").filter(line => line.includes("xxxx"))).toHaveLength(20)
+      expect(preview).not.toContain("END")
+      expect(preview).toContain("click to expand")
+      await result.mockMouse.click(4, 1)
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("END")
+    } finally {
+      result.renderer.destroy()
+    }
+  })
+
   it("merges a run of consecutive reads while preserving every basename and range", () => {
     const out = mergeExploreReadRuns([
       read("src/tui/components/composer.tsx:261-380"),

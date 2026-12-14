@@ -27,6 +27,7 @@ import type { PresentedWebBlock, TurnFold } from "../../../client/session/reside
 import { turnFoldSummary } from "../../../client/session/residents/turn-folds.js"
 import type { SessionReadingSource } from "./agents/session-reading.js"
 import { renderCode, renderDiff } from "./text/markdown.js"
+import { ToolOutput } from "./text/tool-output.js"
 import { Markdown } from "./text/markdown-view.js"
 import { MessageImagePreviews, UserMessage } from "./message/message.js"
 import { formatClock } from "../../../client/format/format-time.js"
@@ -378,6 +379,7 @@ export function ToolRow(props: {
     <div class="block tool chain" classList={{ open: props.tool.open(), [`status-${props.entry.status}`]: true, "execute-summary": props.entry.runCategoryOverride === "execute" }}>
       <Show when={!props.hideHead}><div class="tool-head">
         <button class="disclosure" classList={{ static: props.tool.static() }} aria-expanded={props.tool.expanded()} title={props.tool.hint()} onClick={() => props.tool.activate()}
+          data-expansion-pending={props.tool.expansionPending() || undefined}
           data-watch-tool={props.entry.watchCommand && props.entry.id} data-watch-lines={props.entry.watchCommand?.lineCount}>
           {props.tool.marker}{props.tool.label}
         </button>
@@ -405,6 +407,7 @@ export function createToolPresentation(props: ToolProps) {
   // The command a summary stands in for, which the open row shows above its output (PI-INTERACTION-198).
   const command = () => disclosedCommand(props.entry)
   const linkedSession = () => parseSessionLink(props.entry.linkUri)?.sessionId
+  const readPath = () => props.canOpenFiles ? readRowPath(props.entry) : undefined
   // A file tool's presentation carries no detail; its paths sit in the diff,
   // which every row here keeps folded. So the row names the files itself, the
   // way a subagent's compact rows do in the terminal, and a three-file patch
@@ -471,10 +474,8 @@ export function createToolPresentation(props: ToolProps) {
   const activity = createMemo(() => toolActivity(props.entry, toolProcess(props.processStatus, props.entry.id)))
   const waitingForProcessor = createMemo(() => waitsForProcessor(activity(), props.processStatus?.processorHeldToolCallIds.includes(props.entry.id) ?? false))
 
-  // A row arrives collapsed and stays that way until the person opens it, an
-  // edit or a write included. Live output and a streaming diff render only
-  // inside a row they have opened, so a turn never unfolds the transcript
-  // under a reader's thumb, and the resting state of every row is the same.
+  // The reader checks the button before the click opens the row and requests its body.
+  const expansionPending = () => needsBody() && (anyOmitted() || imageCount() > 0) && hasBody()
 
   // While the expansion's own hydration request is in flight, the omission
   // notice stays hidden: rendering "Load the rest" for the beat before the
@@ -490,27 +491,28 @@ export function createToolPresentation(props: ToolProps) {
     setTimeout(() => setAwaitingHydration(false), 4000)
   }
 
-  const expand = () => {
-    props.disclosure.setOpen(props.sessionId, disclosureKey(), true)
-  }
-
   // A row with nothing to open is static, never disabled: a disabled button
   // dims, and a dimmed row reads as work that failed or was skipped. Running
   // work is the one thing the marker column signals: a pulsing dot while the
   // call is in flight, then the chevron or the resting dot the row settles to.
   return {
     open,
-    static: () => !hasBody() && linkedSession() === undefined,
+    expansionPending,
+    static: () => !hasBody() && linkedSession() === undefined && readPath() === undefined,
     expanded: () => linkedSession() === undefined && hasBody() ? open() : undefined,
-    hint: () => linkedSession() !== undefined ? "Open this run's own session" : undefined,
+    hint: () => linkedSession() !== undefined ? "Open this run's own session"
+      : !hasBody() && readPath() !== undefined ? "Open this file in the editor" : undefined,
     activate: () => {
       const uri = props.entry.linkUri
       if (uri !== undefined && extensions.some(extension => extension.openUri(uri))) return
       const target = linkedSession()
       if (target !== undefined) { props.onSelectSession(target, title()); return }
-      if (!hasBody()) return
-      if (open()) props.disclosure.setOpen(props.sessionId, disclosureKey(), false)
-      else expand()
+      if (!hasBody()) {
+        const path = readPath()
+        if (path !== undefined) props.onOpenFile(path, props.entry.executionCwd)
+        return
+      }
+      props.disclosure.setOpen(props.sessionId, disclosureKey(), !open())
     },
     get marker() {
       return <span class="chevron">{activity().active ? <span class="marker-dot live" /> : linkedSession() !== undefined ? "\u2197" : open() ? "▾" : <Show when={hasBody()} fallback={<span class="marker-dot" />}>▸</Show>}</span>
@@ -582,7 +584,7 @@ export function createToolPresentation(props: ToolProps) {
     get body() {
       // A growing singleton also mounts a heading, but only its body requests bytes.
       createEffect(() => {
-        if (open() && hasBody() && needsBody() && (anyOmitted() || imageCount() > 0) && !hydrationRequested) requestHydration()
+        if (open() && expansionPending() && !hydrationRequested) requestHydration()
       })
       return <Show when={open() && hasBody()}>
         <div class="tool-body" classList={{ "write-syntax": writeSyntax().class !== undefined }} style={writeSyntax().style}>
@@ -628,7 +630,7 @@ export function createToolPresentation(props: ToolProps) {
           </Show>
           {/* A read's file opens from the path above what it read, as a
               diff's file opens from its own header. */}
-          <Show when={props.canOpenFiles ? readRowPath(props.entry) : undefined}>
+          <Show when={readPath()}>
             {(path) => <button class="tool-file-path" title="Open this file in the editor" onClick={() => props.onOpenFile(path(), props.entry.executionCwd)}>{props.entry.presentation.detail}</button>}
           </Show>
           <Show when={watch()}>{current => {
@@ -653,12 +655,7 @@ export function createToolPresentation(props: ToolProps) {
             </>
           }}</Show>
           <Show when={watch() || suppressesShellOutput() || hasEvidenceReference() ? undefined : contentBody()}>
-            {(content) => {
-              const source = createMemo(content)
-              const language = createMemo(filetype)
-              const html = createMemo(() => renderCode(source(), language()))
-              return <pre class="code" innerHTML={html()} />
-            }}
+            {content => <ToolOutput content={content()} filetype={filetype()} />}
           </Show>
           {/* What is missing is stated where the reader is looking, not left to
               be inferred from a body that simply stops. */}

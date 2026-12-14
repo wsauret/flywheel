@@ -1,10 +1,10 @@
 import { Key } from "@solid-primitives/keyed"
-import { type Accessor, createMemo, type JSX, Match, on, Show, Switch } from "solid-js"
+import { type Accessor, batch, createMemo, type JSX, Match, on, Show, Switch } from "solid-js"
 
 import type { FrontendToolEntry } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import { blockIdentity } from "../../../../../../src/protocol/transcript/block-identity.js"
 import { messageDisclosureEntry } from "../../../../../../src/protocol/client/chat/message-sender.js"
-import type { ReadRun, RunRow } from "../../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
+import type { ReadRun } from "../../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
 import { toolGroupView } from "../../../../../../src/protocol/client/chat/transcript/transcript-model.js"
 import { rowIdentity, toolGroupKeys, type ToolGroup, type PresentedWebBlock } from "../../../../client/session/residents/tool-runs.js"
 import { type BlockProps, type createToolPresentation, ToolRow } from "../blocks.js"
@@ -12,6 +12,12 @@ import { CompactToolRow } from "../compact-tool-row.js"
 import { Icon, ICONS } from "../../../controls/icons.js"
 import type { BlockDisclosure } from "../block-disclosure.js"
 import { BlockTime, RowTime } from "../../reading/row-time.js"
+
+type GroupRow = ToolGroup["members"][number] | ReadRun
+
+function compactRead(row: GroupRow) {
+  return row.kind === "readRun" || (row.kind === "tool" && row.action === "file_read") ? row : undefined
+}
 
 /** The heading and the keyed children stay mounted through changes of mode. */
 export function ToolGroupBlock(props: {
@@ -39,6 +45,8 @@ export function ToolGroupBlock(props: {
   }))
   const single = () => view().mode === "single"
   const preview = () => view().mode === "preview"
+  // Even a preview that fits can hide individual read disclosures.
+  const full = createMemo(() => view().full && !(preview() && view().rows.some(compactRead)))
   const oneCall = createMemo(() => props.group.children.length === 1 && props.group.members.length === 1)
   // With companion notices the native rows supply all headings, in order.
   const solo = () => single() && oneCall()
@@ -66,22 +74,32 @@ export function ToolGroupBlock(props: {
       if (watch() && open === false && choice().open) props.disclosure.setOpen(props.sessionId, choiceKey(), false)
       return
     }
-    if (!empty()) props.disclosure.setOpen(props.sessionId, choiceKey(), !view().full)
+    if (empty()) return
+    const open = !full()
+    batch(() => {
+      props.disclosure.setOpen(props.sessionId, choiceKey(), open)
+      if (open) return
+      for (const member of props.group.members) {
+        const key = member.kind === "system" && member.watch ? `watch:${member.id}` : blockIdentity(member)
+        if (props.disclosure.state(props.sessionId, key)().open) props.disclosure.setOpen(props.sessionId, key, false)
+      }
+    })
   }
   return (
-      <div class="block chain" data-tool-stretch={props.group.id} classList={{ open: solo() ? tool()?.open() ?? false : view().full, "tool-group": !single(), tool: solo(), "timed-block": solo(), [`status-${first()?.status}`]: solo(), "execute-summary": solo() && first()?.runCategoryOverride === "execute" }}>
+      <div class="block chain" data-tool-stretch={props.group.id} classList={{ open: solo() ? tool()?.open() ?? false : full(), "tool-group": !single(), tool: solo(), "timed-block": solo(), [`status-${first()?.status}`]: solo(), "execute-summary": solo() && first()?.runCategoryOverride === "execute" }}>
         <Show when={!single() || solo()}>
         <RowTime timestamp={props.group.timestamp} end={props.group.endTimestamp} running={view().active} always={view().active}
           text={solo() && props.group.members[0]?.kind === "userMessage" ? props.group.members[0].content : undefined} />
         <div class="tool-head">
         <button class={single() ? "disclosure" : "disclosure tool-group-head"}
           classList={{ static: single() ? tool()?.static() ?? false : empty() }}
-          aria-expanded={single() ? tool()?.expanded() : empty() ? undefined : view().full}
+          aria-expanded={single() ? tool()?.expanded() : empty() ? undefined : full()}
+          data-expansion-pending={single() && tool()?.expansionPending() || undefined}
           data-watch-tool={watch() && first()?.id} data-watch-lines={watch()?.lineCount}
           title={single() ? tool()?.hint() : undefined}
           onClick={toggle}>
         <Show when={single()} fallback={<>
-          <span class="chevron">{view().active ? <span class="marker-dot live" /> : empty() ? <span class="marker-dot" /> : view().full ? "▾" : "▸"}</span>
+          <span class="chevron">{view().active ? <span class="marker-dot live" /> : empty() ? <span class="marker-dot" /> : full() ? "▾" : "▸"}</span>
           <span class="tool-group-summary">
             <Icon path={tally().commands >= tally().tools ? ICONS.terminal : ICONS.list} />
             <span>{tally().heading}</span>
@@ -101,13 +119,8 @@ export function ToolGroupBlock(props: {
         </div>
         </Show>
         <div class={preview() ? "group-body live-preview" : single() ? "" : "group-body"}>
-          <Key<ToolGroup["members"][number] | ReadRun> each={view().rows} by={rowIdentity}>
+          <Key<GroupRow> each={view().rows} by={rowIdentity}>
             {row => {
-              const read = (): RunRow | undefined => {
-                const current = row()
-                if (current.kind === "readRun") return current
-                return current.kind === "tool" && current.action === "file_read" && !single() && (preview() || !oneCall()) ? current : undefined
-              }
               const call = createMemo((): FrontendToolEntry | undefined => {
                 const current = row()
                 if (current.kind === "tool") return current
@@ -118,7 +131,7 @@ export function ToolGroupBlock(props: {
                 return current.kind === "readRun" ? undefined : current
               }
               return <Switch>
-                <Match when={read()}>{entry => <CompactToolRow row={entry()} onOpenFile={props.onOpenFile} inPreview={preview()} hideTime={preview()} />}</Match>
+                <Match when={preview() && compactRead(row())}>{entry => <CompactToolRow row={entry()} onOpenFile={props.onOpenFile} inPreview hideTime />}</Match>
                 <Match when={call()}>{entry => {
                   const item = props.presentation(entry, () => rowIdentity(row()))
                   return <ToolRow entry={entry()} tool={item} hideHead={solo()}

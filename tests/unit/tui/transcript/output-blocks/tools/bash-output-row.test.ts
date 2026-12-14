@@ -248,7 +248,7 @@ describe("bash output rows", () => {
     }
   })
 
-  it("silently renders only the final 1000 grouped execution-output lines", async () => {
+  it("previews settled output and reveals every retained line on demand", async () => {
     const lines = Array.from({ length: 1001 }, (_, i) => `grouped-exec-${String(i + 1).padStart(4, "0")}`)
     const result = await renderBashRow({
       kind: "tool",
@@ -263,13 +263,21 @@ describe("bash output rows", () => {
       await result.renderOnce()
       await result.mockMouse.click(1, 0)
       await result.renderOnce()
+      const preview = result.captureCharFrame()
+      expect(preview).toContain("grouped-exec-0001")
+      expect(preview).toContain("grouped-exec-0020")
+      expect(preview).not.toContain("grouped-exec-0021")
+      expect(preview).toContain("click to expand")
+      await result.mockMouse.click(4, 21)
+      await result.renderOnce()
       const expanded = result.captureCharFrame()
-
-      expect(expanded).not.toContain("grouped-exec-0001")
-      expect(expanded).toContain("grouped-exec-0002")
+      expect(expanded).toContain("grouped-exec-0001")
       expect(expanded).toContain("grouped-exec-1001")
       expect(expanded).not.toContain("more lines")
       expect(expanded).not.toContain("click to expand")
+      await result.mockMouse.click(1, 0)
+      await result.renderOnce()
+      expect(result.captureCharFrame()).not.toContain("grouped-exec-0001")
     } finally {
       result.renderer.destroy()
     }

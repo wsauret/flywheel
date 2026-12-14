@@ -7,7 +7,6 @@ import { extractFilePath } from "../../../../infra/substrate/output/projector/st
 import { nestedExecutePresentation } from "../../../../infra/substrate/output/projector/execute-presentation.js"
 import { childRowDisplayFields, selectToolResultContent } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js"
 import { blockedStatusLine, launderToolError } from "../../../../infra/substrate/output/output-formatter.js"
-import { sanitizeExternalText } from "../../../../infra/substrate/output/control-characters.js"
 import { toFileUri } from "../../../../infra/platform/files/paths.js"
 import { contractReadRow, declaredMutationField, getToolDisplay, resolveToolRowPresentation, targetSessionField } from "../../../../infra/substrate/output/tools/tool-display-registry.js"
 import type { ToolResultDisplayMeta } from "./tool-result-display-meta.js"
@@ -38,11 +37,10 @@ function resultFields(meta: ToolResultDisplayMeta | undefined, executionCwd: str
  *  body: `resultContent` is the full text its result fact recorded. */
 export function projectHistoricalExecuteChild(tool: ToolExecutionEntry, executionCwd: string, meta: ToolResultDisplayMeta | undefined, resultContent: string | undefined): ToolEntry {
   const name = canonicalize(tool.toolName)
-  const rawContent = selectToolResultContent(getToolDisplay(name),
+  const content = selectToolResultContent(getToolDisplay(name),
     meta?.displayContent ?? resultContent ?? (tool.contentPreview !== undefined
       ? `${tool.contentPreview}\n${LEGACY_RESULT_TRUNCATION_MARKER}` : undefined),
     meta?.executionOutput, meta?.background)
-  const content = rawContent !== undefined ? sanitizeExternalText(rawContent) : undefined
   const base = {
     kind: "tool" as const, id: tool.toolUseId, name,
     ...childHeader(tool, name, executionCwd, meta, true),

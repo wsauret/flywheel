@@ -43,6 +43,7 @@ describe("tree -> output blocks re-projection", () => {
     const [block] = project([assistant, result])
     if (block?.kind !== "tool" || block.status !== "error") throw new Error("expected failed memory tool")
     expect(block.errorMessage).toBe("Memory update exceeds the limit by 68 characters")
+    expect(block.content).toBeUndefined()
   })
 
   it("reopens public thinking as text without changing signed history", () => {
@@ -238,6 +239,8 @@ describe("tree -> output blocks re-projection", () => {
     const tool = blocks.find((block) => block.kind === "tool")
     if (tool?.kind !== "tool") throw new Error("expected tool block")
     expect(tool.content).toBe("lint passed")
+    const receipt = entry({ kind: "toolResult", toolUseId: "toolu_r", content: [{ type: "text", text: DELIVERY_CONFIRMATION }] })
+    expect(project([assistant, receipt]).find((block) => block.kind === "tool")?.content).toBeUndefined()
   })
 
   it("keeps background management calls in history but out of the transcript", () => {

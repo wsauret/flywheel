@@ -170,36 +170,30 @@ function extractResultText(content: LlmToolOutputPart[] | undefined): string | u
   return lines.length > 0 ? lines.join("\n") : undefined;
 }
 
-/** The result text a contract keeps as the row body, before sanitizing. */
-function preservedResultText(contract: ToolDisplay, rawContent: LlmToolOutputPart[] | undefined): string | undefined {
-  if (!contract.preservesResultContent) return undefined;
-  const text = extractResultText(rawContent);
-  return text && text.trim().length > 0 ? text : undefined;
+/** Read and search supply display text separately from the model's numbered or budgeted result. */
+export function resultDisplayText(details: unknown): string | undefined {
+  const display = asRecord(details)?.displayContent;
+  const text = typeof display === "string" ? display : asRecord(display)?.text;
+  return typeof text === "string" && text.trim().length > 0 ? text : undefined;
 }
 
-/** The one sanitized body a resolved row shows. A result can be megabytes of
- *  text, so it is sanitized once here and every later patch of the row reuses it. */
-function displayedResultContent(
-  contract: ToolDisplay,
-  resultContent: string | undefined,
-  executionOutput: string | undefined,
-  background: boolean | undefined,
-): string | undefined {
-  const selected = selectToolResultContent(contract, resultContent, executionOutput, background);
-  return selected === undefined ? undefined : sanitizeExternalText(selected);
-}
-
-/** Selects a transcript body without exposing shell management acknowledgements.
- * Background shell results have no body until execution output is available. */
+/** Live, reopened, and nested calls use the same sanitized result. File changes,
+ * handoffs, questions, and child controls have their own bodies or status. */
 export function selectToolResultContent(
   contract: ToolDisplay,
   resultContent: string | undefined,
   executionOutput: string | undefined,
   background: boolean | undefined,
 ): string | undefined {
-  return contract.resultContentFromExecutionOutput && (background === true || executionOutput !== undefined)
+  const ordinary = !contract.extractDiff && !contract.standaloneHandler && !contract.rendersAsAgentBlock && !contract.targetSession;
+  if (!(contract.preservesResultContent ?? ordinary)) return undefined;
+  // Background shell management acknowledgements are not execution output.
+  const selected = contract.resultContentFromExecutionOutput && (background === true || executionOutput !== undefined)
     ? executionOutput
     : resultContent;
+  if (!selected || isDeliveryConfirmationText(selected)) return undefined;
+  const text = sanitizeExternalText(selected);
+  return text.trim().length > 0 ? text : undefined;
 }
 
 /** The display name of the session a call addressed, which its result states
@@ -262,7 +256,7 @@ export function resolveTrackedToolResult(
         if (index !== undefined) builder.blockTool(index, "Partial");
         break;
       }
-      resolveStandaloneResult(builder, tracked, toolUseId, outcome, rawContent, displayMeta, executionOutputTail, waiting);
+      resolveStandaloneResult(builder, tracked, toolUseId, outcome, rawContent, displayMeta, executionOutputTail, waiting, outcome === "ok" ? resultDisplayText(details) : undefined);
       break;
   }
   const targetName = resultTargetName(details);
@@ -315,19 +309,16 @@ function resolveStandaloneResult(
   displayMeta: ToolResultDisplayFields,
   executionOutputTail: string | undefined,
   waiting: string | undefined,
+  displayText: string | undefined,
 ): void {
   const index = builder.toolBlockIndex(toolUseId);
   if (index === undefined) return;
-  if (getToolDisplay(tracked.toolName).fileChangeKind || displayMeta.mutationEvidence !== undefined) {
+  const contract = getToolDisplay(tracked.toolName);
+  if (contract.fileChangeKind || displayMeta.mutationEvidence !== undefined) {
     builder.patchTool(index, { proposedDiff: undefined, diff: undefined, invocationBody: undefined,
       ...(displayMeta.mutationEvidence !== undefined ? { mutationEvidence: displayMeta.mutationEvidence } : {}) });
   }
-  const block = builder.getBlocks()[index];
-  const executeContent = block?.kind === "tool" && block.runCategoryOverride === "execute"
-    ? extractResultText(rawContent)
-    : undefined;
-  const contract = getToolDisplay(tracked.toolName);
-  const content = displayedResultContent(contract, executeContent ?? preservedResultText(contract, rawContent), executionOutputTail, displayMeta.background);
+  const content = selectToolResultContent(contract, displayText ?? extractResultText(rawContent), executionOutputTail, displayMeta.background);
   if (content !== undefined) builder.finalizeStandaloneTool(index, { content });
   if (outcome === "interrupted") {
     builder.interruptTool(index);

@@ -1,35 +1,11 @@
 import type { FrontendOutputBlock } from "../../../protocol/runtime/app-service-types.js"
 import { blockEntryKeys, blockIdentity } from "../../../protocol/transcript/block-identity.js"
 import { closesToolStretch } from "../../../protocol/client/chat/transcript/transcript-model.js"
-import { foldReadRuns, readRowLabel } from "../../../protocol/client/chat/transcript/tool-run-category.js"
-import type { FindMatcher } from "../../../protocol/transcript/transcript-find.js"
-import type { FindTarget } from "../../context/find/find-highlight.js"
 import type { TranscriptSnapshot } from "../transcript-store/output-transcript-cache-types.js"
 import { terminalTranscript, type PresentedTerminalRow, type TerminalTranscript } from "../output-blocks/visible-output-blocks.js"
 
 /** The shared projection already carries every index the viewport needs. */
 export type TranscriptWindowProjection = TerminalTranscript
-
-/** The runtime counts matches per call. A merged read has one tool name and
- *  one mounted text, so a hit in a later file follows the earlier labels. */
-export function visibleFindTarget(row: PresentedTerminalRow, target: FindTarget, match: FindMatcher | undefined): FindTarget {
-  if (row.kind !== "toolRun" || !match) return target
-  for (const compact of foldReadRuns(row.children)) {
-    if (compact.kind !== "readRun") continue
-    let preceding = 0
-    for (const member of compact.members) {
-      const label = readRowLabel(member)
-      if (blockIdentity(member) === target.blockId) {
-        const names = match(compact.presentation.name).length
-        const occurrence = target.occurrence < names ? target.occurrence : target.occurrence + preceding
-        return { blockId: compact.id, occurrence }
-      }
-      preceding += match(label).length
-      if (member.status === "error") preceding += match(member.errorMessage).length
-    }
-  }
-  return target
-}
 
 /** Resolve an entry (a chat entry or a tool use) to the first mounted row that
  * it produced, by the shared entry rule of `blockEntryKeys`, and that row's

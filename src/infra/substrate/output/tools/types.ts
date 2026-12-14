@@ -104,6 +104,7 @@ interface ToolDisplayBase {
   /** Invocation input rendered either inline or only after row disclosure. */
   invocationBody?: (input: ToolInput) => { content: string; filetype: string; presentation?: "disclosure" } | undefined;
   streamingInput?: ToolStreamingInput;
+  /** Override the ordinary result body for a specialized presentation. */
   preservesResultContent?: boolean;
   resultLinkUri?: (content: LlmToolOutputPart[] | undefined) => string | undefined;
   standaloneHandler?: StandaloneHandler;

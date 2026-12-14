@@ -32,7 +32,7 @@ import type { RowProcessControls } from "../output-blocks/stop-affordance.js"
 import { toolRunDisclosureKey } from "../output-blocks/visible-output-blocks.js"
 import { toolRowBody } from "../output-blocks/tools/tool-row-body.js"
 import { createOutputWindowRenderDiagnostics } from "./output-window-diagnostics.js"
-import { createTranscriptWindowProjector, targetTimelineRow, visibleFindTarget, type TranscriptWindowProjection } from "./output-window-projection.js"
+import { createTranscriptWindowProjector, targetTimelineRow, type TranscriptWindowProjection } from "./output-window-projection.js"
 import { TranscriptViewport } from "./output-window-viewport.js"
 import { createMountedRowRegistry, createSlotSignal, type EdgeDirection, type TranscriptLayoutSlot } from "./output-window-scroll.js"
 import { SessionIntroBlock, type SessionIntroProps } from "../welcome-notice.js"
@@ -295,7 +295,7 @@ export function OutputWindow(props: OutputWindowProps) {
       if (!target) return
       const { blockIndex, focus } = target
       const match = props.find?.matcher()
-      let visible = visibleFindTarget(target.row, landing, match)
+      let visible = { blockId: landing.blockId, occurrence: landing.occurrence }
       if (delivery?.watch && match) {
         // Find indexes the notice's header before its lines. Only the lines
         // keep their own text scope inside the disclosed command.

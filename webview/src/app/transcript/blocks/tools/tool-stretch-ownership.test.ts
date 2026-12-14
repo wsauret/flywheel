@@ -10,8 +10,12 @@ const call = (id: string, status: "streaming" | "completed"): FrontendToolEntry 
 })
 const boundary: FrontendOutputBlock = { kind: "text", id: "boundary", timestamp: 2000, content: "Next step" }
 
-function toggleChild(mounted: ReturnType<typeof mountToolGroup>) {
-  const click = mounted.elements().find(node => node.tag === "button" && node !== mounted.header() && node.properties["aria-expanded"] !== undefined)?.properties.onClick
+function childButtons(mounted: ReturnType<typeof mountToolGroup>) {
+  return mounted.elements().filter(node => node.tag === "button" && node.parent?.properties.class === "tool-head" && node !== mounted.header() && node.properties["aria-expanded"] !== undefined)
+}
+
+function toggleChild(mounted: ReturnType<typeof mountToolGroup>, index = 0) {
+  const click = childButtons(mounted)[index]?.properties.onClick
   if (typeof click !== "function") throw new Error("Missing child disclosure")
   click()
 }
@@ -120,7 +124,10 @@ test("only a visible watch heading reports delivered lines, and its open output 
       processStatus: { ...processStatus, activeBackgroundCommands: [] } })
     assert.equal(headings().length, 0)
     mounted.toggle()
-    assert.match(mounted.text(), /Stopped.*alpha\nbeta/s)
+    assert.match(mounted.text(), /Stopped/)
+    assert.doesNotMatch(mounted.text(), /alpha/)
+    toggleChild(mounted, 1)
+    assert.match(mounted.text(), /alpha\nbeta/)
     assert.equal(mounted.liveMarkers(), 0)
   } finally { mounted.dispose() }
 })
@@ -143,8 +150,7 @@ test("an explicitly opened first call keeps its body when the stretch grows", ()
     mounted.toggle()
     assert.equal(mounted.elements().includes(body), false)
     mounted.toggle()
-    assert.ok(mounted.elements().some(node => node.properties.class === "tool-body"))
-    toggleChild(mounted)
+    assert.equal(mounted.elements().some(node => node.properties.class === "tool-body"), false)
     assert.equal(mounted.groupOpen(), true)
     assert.deepEqual(mounted.reading()?.closed, ["tool:first"])
     assert.match(mounted.text(), /first.*second/)
@@ -166,8 +172,7 @@ test("a direct settled opening survives an older call unless the reader explicit
     assert.ok(mounted.elements().includes(body))
     mounted.toggle()
     mounted.publish({ blocks: [second, boundary], startBlockIndex: 1, hasBefore: true })
-    assert.equal(mounted.groupOpen(), true, "the group close did not change the child")
-    mounted.toggle()
+    assert.equal(mounted.groupOpen(), false, "collapsing the group also closes its child")
     mounted.toggle()
     mounted.publish({ blocks: [first, second, boundary], startBlockIndex: 0, hasBefore: false })
     mounted.frame()
@@ -273,6 +278,51 @@ test("the first click on a clipped preview reveals all calls", () => {
   } finally { mounted.dispose() }
 })
 
+test("a merged preview opens separate calls whose details survive updates and close independently", () => {
+  const reads = ["one", "two"].map(id => ({
+    ...call(id, "completed"), name: "read", action: "file_read" as const,
+    presentation: { name: "Read", detail: `src/${id}.ts` }, linkUri: `file:///repo/src/${id}.ts`, content: `source_${id}`,
+  }))
+  const mounted = mountToolGroup(reads, undefined, false, true)
+  try {
+    assert.equal(mounted.details().length, 1)
+    assert.equal(mounted.groupOpen(), false)
+    mounted.toggle()
+    const buttons = childButtons(mounted)
+    assert.deepEqual(buttons.map(node => node.properties["aria-expanded"]), [false, false])
+    toggleChild(mounted)
+    toggleChild(mounted, 1)
+    const bodies = mounted.elements().filter(node => node.properties.class === "tool-body")
+    assert.equal(bodies.length, 2)
+    const open = mounted.elements().find(node => node.properties.class === "tool-file-path")?.properties.onClick
+    if (typeof open !== "function") throw new Error("Missing read file action")
+    open()
+    assert.deepEqual(mounted.openedFiles(), ["/repo/src/one.ts"])
+    mounted.publish({ blocks: structuredClone(reads) })
+    const next = [
+      { ...call("list", "completed"), name: "list", action: "list" as const },
+      { ...call("search", "completed"), name: "search", action: "search" as const },
+      call("command", "streaming"),
+    ]
+    mounted.publish({ blocks: [...structuredClone(reads), ...next] })
+    assert.ok([...buttons, ...bodies].every(node => mounted.elements().includes(node)))
+    assert.deepEqual(childButtons(mounted).map(node => node.properties["aria-expanded"]), [true, true, false, false, false])
+    toggleChild(mounted)
+    assert.equal(mounted.groupOpen(), true)
+    assert.deepEqual(childButtons(mounted).map(node => node.properties["aria-expanded"]), [false, true, false, false, false])
+    mounted.markBlock("tool:one")
+    assert.match(mounted.text(), /source_two/)
+    assert.doesNotMatch(mounted.text(), /source_one/)
+    const reloaded = mountToolGroup([...reads, ...next], mounted.reading())
+    try {
+      assert.deepEqual(childButtons(reloaded).map(node => node.properties["aria-expanded"]), [false, true, false, false, false])
+    } finally { reloaded.dispose() }
+    mounted.toggle()
+    mounted.toggle()
+    assert.deepEqual(childButtons(mounted).map(node => node.properties["aria-expanded"]), [false, false, false, false, false])
+  } finally { mounted.dispose() }
+})
+
 for (const choice of ["open", "closed", "untouched"] as const) {
   test(`a one-call stretch retains its header and ${choice} choice when it settles`, () => {
     const running = call("bun run check", "streaming")
@@ -314,6 +364,22 @@ for (const choice of ["open", "closed", "untouched"] as const) {
   })
 }
 
+test("a read without output can still open its file in the editor without a disclosure", () => {
+  const read: FrontendToolEntry = {
+    ...call("empty", "completed"), name: "read", action: "file_read", content: undefined,
+    presentation: { name: "Read", detail: "src/empty.ts" }, linkUri: "file:///repo/src/empty.ts",
+  }
+  const mounted = mountToolGroup([read, call("next", "completed"), boundary], undefined, false, true)
+  try {
+    mounted.toggle()
+    assert.equal(childButtons(mounted).length, 1)
+    const open = mounted.elements().find(node => node.properties.title === "Open this file in the editor")?.properties.onClick
+    if (typeof open !== "function") throw new Error("Missing empty file action")
+    open()
+    assert.deepEqual(mounted.openedFiles(), ["/repo/src/empty.ts"])
+  } finally { mounted.dispose() }
+})
+
 test("a settled read keeps its stretch header and ordinary file navigation", () => {
   const read: FrontendToolEntry = {
     ...call("read-one", "streaming"), name: "read", action: "file_read",
@@ -334,6 +400,48 @@ test("a settled read keeps its stretch header and ordinary file navigation", () 
     if (typeof open !== "function") throw new Error("Missing ordinary read file action")
     open()
     assert.deepEqual(mounted.openedFiles(), ["/repo/src/agent.ts"])
+  } finally { mounted.dispose() }
+})
+
+test("opening a saved read hydrates only its call and previews the first 20 lines", () => {
+  const calls = ["first", "second"].map((id): FrontendToolEntry => ({
+    ...call(id, "completed"), action: "file_read", name: "read",
+    presentation: { name: "Read", detail: "file.ts" },
+    content: undefined, contentOmittedLines: id === "first" ? 21 : 1,
+  }))
+  const mounted = mountToolGroup([...calls, boundary])
+  const outputs = () => mounted.elements().filter(node => node.tag === "pre" && node.properties.class === "code")
+  try {
+    mounted.toggle()
+    assert.deepEqual(mounted.hydrationRequests, [])
+    assert.equal(mounted.header()?.properties["data-expansion-pending"], undefined)
+    const read = childButtons(mounted)[0]
+    assert.equal(read?.properties["data-expansion-pending"], true)
+    toggleChild(mounted)
+    assert.deepEqual(mounted.hydrationRequests, ["first"])
+    assert.equal(read?.properties["data-expansion-pending"], true)
+    const lines = Array.from({ length: 21 }, (_, i) => `old-${i}`)
+    const content = lines.join("\n")
+    mounted.publish({ bodies: { first: { blockId: "first", content } } })
+    assert.equal(childButtons(mounted)[0], read)
+    assert.equal(read?.properties["data-expansion-pending"], undefined)
+    const first = outputs()[0]
+    assert.equal(first?.innerHTML, lines.slice(0, 20).join("\n"))
+    toggleChild(mounted, 1)
+    const longLine = "x".repeat(100_000)
+    mounted.publish({ bodies: { first: { blockId: "first", content }, second: { blockId: "second", content: longLine } } })
+    const second = outputs()[1]
+    assert.ok(second && second.innerHTML.length > 0 && second.innerHTML.length < longLine.length)
+    const show = mounted.elements().find(node => node.properties.class === "hydrate")?.properties.onClick
+    assert.ok(typeof show === "function")
+    show()
+    assert.equal(outputs()[0], first)
+    assert.equal(first?.innerHTML, content)
+    assert.ok(second.innerHTML.length < longLine.length)
+    assert.deepEqual(mounted.hydrationRequests, ["first", "second"])
+    mounted.toggle()
+    mounted.toggle()
+    assert.equal(outputs().length, 0)
   } finally { mounted.dispose() }
 })
 

@@ -104,7 +104,7 @@ On a phone-width web client, a subagent's or workflow's card header stays on one
 
 ## PI-INTERACTION-156: Every client shows the same transcript
 
-Every client shows the same messages, calls, results, subagents, and the thoughts the reader chose to see, in the same order. Each client shows each watch's events in delivery order (PI-INTERACTION-203). On every client, consecutive reads by one tool fold into one row that names each file by its basename and shows what was read, never its contents.
+Every client shows the same messages, calls, results, subagents, and the thoughts the reader chose to see, in the same order. Each client shows each watch's events in delivery order (PI-INTERACTION-203). Live previews combine consecutive reads by one tool into one row that names each file by its basename. An expanded group lists each read separately. Each tool row with recorded output opens beneath its header to show a bounded preview and gives access to the rest on demand. A read shows the text returned at the time of the call.
 
 ## PI-INTERACTION-157: Tool calls gather under headings
 
@@ -112,7 +112,7 @@ On every client, consecutive reads, listings, searches, shell commands, benchmar
 
 ## PI-INTERACTION-200: Tool groups collapse from their heading
 
-On every client, a click on the counting heading opens the full tool group or collapses it. By default, a group collapses only after it ends and its spinner stops. A manual choice survives updates. A manual collapse keeps the live marker while work continues. A search match or jump to a call opens its group.
+On every client, a click on the counting heading opens the full tool group or collapses it. By default, a group collapses only after it ends and its spinner stops. A manual choice survives updates. A manual collapse keeps the live marker while work continues. A search match or jump to a call opens its group. On the web, each call starts closed. Opening or closing its details leaves the group and other calls as they were. Manually closing the group closes its calls.
 
 ## PI-INTERACTION-201: Terminal tool rows stay compact
 

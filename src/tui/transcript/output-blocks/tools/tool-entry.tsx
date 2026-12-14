@@ -43,7 +43,6 @@ import { ToolRow } from "./tool-row.js"
 import { toolRowBody } from "./tool-row-body.js"
 
 
-type ContentPresentation = "preview" | "collapsed-full"
 
 interface StreamingToolTextById { readonly [toolUseId: string]: ToolStreamingText }
 interface ToolEntryProps {
@@ -113,7 +112,6 @@ export function ToolEntry(props: ToolEntryProps) {
   const isMutationArtifact = () => presentsDiff()
     && !previewsMutation()
     && (props.block.mutationEvidence !== undefined || (isLearningMutationTool() && props.block.diff !== undefined))
-  const contentPresentation = (): ContentPresentation => toolAction() === "handoff_write" ? "collapsed-full" : "preview"
   const isAtomicInvocation = () => props.block.invocationBody !== undefined || (props.block.invocationBodyOmittedBytes ?? 0) > 0
   const disclosedInvocation = () => props.block.invocationBody?.presentation === "disclosure"
   const messageOutcome = () => props.block.name === "message_session"
@@ -217,14 +215,13 @@ export function ToolEntry(props: ToolEntryProps) {
   const diffTruncated = () => diffTruncation().some(Boolean)
   const anyFileDiffExpanded = () => diffSources().some((_, index) => fileDiffExpanded(index))
 
-  const contentPreview = createMemo(() =>
-    getToolContentPreview(props.block.content, TOOL_PREVIEW_LINE_LIMIT)
-  )
+  const keepsPreviewVisible = () => !fileRow() && !messageOutcome() && !isAtomicInvocation() && !isMutationArtifact() && (hasDiff() || hasStreamingContent())
+  const showsBody = () => keepsPreviewVisible() || bodyExpanded()
+  const contentPreview = createMemo(() => getToolContentPreview(showsBody() ? props.block.content : undefined, TOOL_PREVIEW_LINE_LIMIT))
   const contentLineNumberDigits = createMemo(() => Math.max(1, String(contentPreview().totalLines).length))
-  const rendersFullContent = () => contentExpanded() || contentPresentation() === "collapsed-full"
 
   const renderedContent = createMemo(() =>
-    isAtomicInvocation() ? props.block.content ?? "" : rendersFullContent() ? props.block.content ?? "" : contentPreview().content
+    contentExpanded() ? props.block.content ?? "" : contentPreview().content
   )
 
   const executionOutputLines = createMemo(() => tailExecutionOutputLines(executionOutput()?.content, LIVE_EXECUTION_OUTPUT_TAIL_LIMIT))
@@ -236,6 +233,7 @@ export function ToolEntry(props: ToolEntryProps) {
   const showsPlainContent = () => hasContent() && !hasExecutionOutput()
   const outputBodyVisible = () => hasExecutionOutput() || showsPlainContent()
   const outputBodyContent = createMemo<StyledText>(() => {
+    if (!showsBody()) return new StyledText([])
     if (hasExecutionOutput()) return new StyledText([stFg(theme.textMuted)(executionOutputLines().join("\n"))])
     if (isAtomicInvocation()) return new StyledText([stFg(theme.textMuted)(renderedContent())])
     return syntaxBodyStyledText({
@@ -254,14 +252,12 @@ export function ToolEntry(props: ToolEntryProps) {
     colors: isWrite() ? themeCtx.writeSyntaxColors : undefined,
   }))
 
-  const keepsPreviewVisible = () => !fileRow() && !messageOutcome() && !isAtomicInvocation() && !isMutationArtifact() && (hasDiff() || hasStreamingContent())
-  const contentTruncated = () => !isAtomicInvocation() && (contentPreview().truncated || remoteContentOmitted() > 0 || contentOverflow())
+  const contentTruncated = () => contentPreview().truncated || (hasContent() && remoteContentOmitted() > 0) || contentOverflow()
   // Mutation artifacts use one body toggle: hidden, then complete. Other preview
   // content keeps the existing truncated-preview expansion behavior.
   const previewExpandable = () => !isMutationArtifact()
     && !hasFileDiffDisclosure()
-    && (contentExpanded() || diffTruncated() || (contentTruncated() && contentPresentation() === "preview"))
-  const showsBody = () => keepsPreviewVisible() || bodyExpanded()
+    && (contentExpanded() || diffTruncated() || contentTruncated())
 
   const headerChevron = createMemo(() => {
     if (keepsPreviewVisible() && previewExpandable()) return contentExpanded() ? "▾" : "▸"
@@ -528,7 +524,7 @@ export function ToolEntry(props: ToolEntryProps) {
             />}
           </Show>
           <PreviewViewport
-            expanded={rendersFullContent() || isAtomicInvocation() || hasExecutionOutput()}
+            expanded={contentExpanded() || hasExecutionOutput()}
             onOverflow={setContentOverflow}
           >
             <Show when={hasStreamingContent() && !hasContent()}>
@@ -545,7 +541,7 @@ export function ToolEntry(props: ToolEntryProps) {
             </Show>
           </PreviewViewport>
           <Show when={(hasContent() || hasStreamingContent()) && !hasExecutionOutput()}>
-            <Show when={(contentExpanded() || contentTruncated()) && contentPresentation() === "preview"}>
+            <Show when={contentExpanded() || contentTruncated()}>
               <text selectable={false} ref={bindStyledTextContent(contentTruncationNote)} />
             </Show>
           </Show>

@@ -85,7 +85,7 @@ describe("OutputWindow find landing", () => {
       const line = result.captureSpans().lines.find(row => row.spans.some(span => span.text.includes("r2")))
       expect(line?.spans.filter(span => span.bg.equals(theme.warning)).map(span => span.text)).toEqual(["needle"])
       const before = line?.spans.slice(0, line.spans.findIndex(span => span.bg.equals(theme.warning))).map(span => span.text).join("")
-      expect(before).toContain("r1 needle, r2 ")
+      expect(before).toEndWith("Read r2 ")
     } finally { result.renderer.destroy() }
   })
 

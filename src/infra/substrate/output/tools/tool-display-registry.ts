@@ -179,7 +179,6 @@ function synthesizeFallback(cn: string, originalName: string): ToolDisplay {
   const display = buildDisplay({
     name: cn,
     action: "shell_exec",
-    preservesResultContent: true,
     displayName,
     getDetail: defaultDetailFromInput,
   });

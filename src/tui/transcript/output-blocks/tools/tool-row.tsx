@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import { MessageImages } from "../message-images.js"
-import type { ToolStreamingText } from "@infra/substrate/events/output-blocks"
+import { TOOL_PREVIEW_LINE_LIMIT, type ToolStreamingText } from "@infra/substrate/events/output-blocks"
 import { getToolDisplay } from "@infra/substrate/output/tools/tool-display-registry.js"
 import { StyledText, blink, bold as stBold, fg as stFg, type BoxRenderable, type MouseEvent, type TextChunk, type TextRenderable } from "@opentui/core"
 import { displayWidth } from "@tui/terminal/text.js"
@@ -22,10 +22,10 @@ import { useBlockDisclosure } from "@tui/context/transcript/block-disclosure.js"
 import { WatchFindContext, WatchVisibilityContext } from "@tui/context/transcript/transcript-viewport.js"
 import { useLandingBackground } from "@tui/context/transcript/landing-highlight.js"
 import { useRenderer } from "@opentui/solid"
-import { createEffect, createMemo, Show, useContext } from "solid-js"
+import { batch, createEffect, createMemo, Show, useContext } from "solid-js"
 import { chunkDisplayWidth, wrapToolRowChunks } from "./tool-row-wrap.js"
 import { processControlChunks, processorWaitChunks, rowProcessControl, rowWaitsForProcessor, type RowProcessControl, type RowProcessControls } from "../stop-affordance.js"
-import { LIVE_EXECUTION_OUTPUT_TAIL_LIMIT, tailExecutionOutputLines, type ToolRenderEntry } from "../tool-entry-helpers.js"
+import { LIVE_EXECUTION_OUTPUT_TAIL_LIMIT, nextToolEntryToggleState, tailExecutionOutputLines, type ToolRenderEntry } from "../tool-entry-helpers.js"
 import { syntaxBodyStyledText } from "@tui/components/syntax-code.js"
 import { disclosedCommand, fileChangeDetail, isShellMutationRunning, rowPresentation } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { splitLines } from "../markdown/format-token.js"
@@ -57,7 +57,7 @@ interface ToolRowProps {
   // Never expandable: subagent-group children stay compact one-line rows, so
   // command output (live or final) is not disclosed.
   hideOutput?: boolean
-  /** Lazy full-body fetch for an exec row whose output the derived wire edge
+  /** Lazy full-body fetch for a row whose output the derived wire edge
    *  withheld (contentOmittedLines > 0): invoked with the row's durable block
    *  identity while the row is expanded. */
   onHydrateBody?: (blockId: string) => void
@@ -74,33 +74,17 @@ export function ToolRow(props: ToolRowProps) {
   const renderer = useRenderer()
   const isInterrupted = () => props.tool.status === "interrupted" || (props.interrupted === true && props.tool.status !== "completed" && props.tool.status !== "error" && props.tool.status !== "blocked")
 
-  const navigableLinkUri = () => props.tool.linkUri?.startsWith("flywheel://") ? props.tool.linkUri : undefined
+  const navigableLinkUri = createMemo(() => props.tool.linkUri?.startsWith("flywheel://") ? props.tool.linkUri : undefined)
   const action = createMemo(() => getToolDisplay(props.tool.name).action)
   const isWrite = () => props.tool.fileChangeKind === "create" || action() === "file_write"
   const activeProcessControl = () => rowProcessControl(props.rowControls, props.tool.id)
-  const active = () => props.live === true || toolActivity(props.tool, toolProcess(props.rowControls?.status(), props.tool.id)).active
+  const active = createMemo(() => props.live === true || toolActivity(props.tool, toolProcess(props.rowControls?.status(), props.tool.id)).active)
   const presentation = createMemo(() => props.tool.watchCommand ? props.tool.presentation : rowPresentation(props.tool, active()))
   const runningLine = () => isShellMutationRunning(props.tool, active())
   // A row that shows its call's summary shows the command it hides when it opens (PI-INTERACTION-198).
   const command = createMemo(() => props.hideOutput ? undefined : disclosedCommand(props.tool))
   const liveOutput = createMemo(() => liveExecutionOutput(props.tool, props.streamingToolText))
   const watchHit = useContext(WatchFindContext)
-  const outputLines = createMemo(() => {
-    const liveContent = liveOutput()
-    const content = liveContent ?? props.tool.content
-    const lines = tailExecutionOutputLines(content, liveContent !== undefined ? LIVE_EXECUTION_OUTPUT_TAIL_LIMIT : undefined)
-    const watch = props.tool.watchCommand
-    const hit = watch && watchHit?.()
-    if (watch && hit?.watch?.toolUseId === props.tool.id) {
-      const parts = watchDeliveryWindow(watch.lineCount, lines, hit)
-      if (parts) return { before: parts.before, match: { delivery: parts.delivery, after: parts.after, id: blockIdentity(hit) } }
-    }
-    const omitted = (watch?.lineCount ?? 0) - lines.length
-    if (omitted > 0 && (content !== undefined || !props.tool.contentOmittedLines)) {
-      lines.unshift(`${omitted} ${omitted === 1 ? "line" : "lines"} omitted`)
-    }
-    return { before: lines, match: undefined }
-  })
   const remoteContentOmitted = () => props.tool.contentOmittedLines ?? 0
   const remoteInvocationOmitted = () => props.tool.invocationBodyOmittedBytes ?? 0
   // The body changes with every streamed chunk; the primitive memos below stop
@@ -118,6 +102,30 @@ export function ToolRow(props: ToolRowProps) {
   const reportWatch = useContext(WatchVisibilityContext)
   const landingBackground = useLandingBackground(() => [props.tool.id])
   const outputExpanded = () => disclosure.disclosure(outputKey()) === true
+  const contentKey = () => `${identity()}#content`
+  const contentExpanded = () => disclosure.disclosure(contentKey()) === true
+  const outputLines = createMemo(() => {
+    if (!hasExpandableOutput() || !outputExpanded() || hasDisclosureInvocationBody()) return { before: [], match: undefined }
+    const liveContent = liveOutput()
+    const content = liveContent ?? props.tool.content
+    const watch = props.tool.watchCommand
+    if (!watch && liveContent === undefined) {
+      const text = content?.endsWith("\n") ? content.slice(0, -1) : content
+      const before = text ? text.split("\n", contentExpanded() ? undefined : TOOL_PREVIEW_LINE_LIMIT + 1) : []
+      return { before, match: undefined }
+    }
+    const lines = tailExecutionOutputLines(content, liveContent !== undefined ? LIVE_EXECUTION_OUTPUT_TAIL_LIMIT : undefined)
+    const hit = watch && watchHit?.()
+    if (watch && hit?.watch?.toolUseId === props.tool.id) {
+      const parts = watchDeliveryWindow(watch.lineCount, lines, hit)
+      if (parts) return { before: parts.before, match: { delivery: parts.delivery, after: parts.after, id: blockIdentity(hit) } }
+    }
+    const omitted = (watch?.lineCount ?? 0) - lines.length
+    if (omitted > 0 && (content !== undefined || !props.tool.contentOmittedLines)) {
+      lines.unshift(`${omitted} ${omitted === 1 ? "line" : "lines"} omitted`)
+    }
+    return { before: lines, match: undefined }
+  })
 
   // Hydration keys off the disclosed state, not the expanding click: a repave
   // can strip an already-expanded row's body down to a wire-omitted count
@@ -134,7 +142,14 @@ export function ToolRow(props: ToolRowProps) {
 
   const handleClick = () => {
     if (hasExpandableOutput()) {
-      disclosure.setDisclosure(outputKey(), !outputExpanded())
+      const next = nextToolEntryToggleState(
+        { bodyExpanded: outputExpanded(), previewExpanded: contentExpanded() },
+        { keepsPreviewVisible: false, previewExpandable: outputPreview().truncated },
+      )
+      batch(() => {
+        disclosure.setDisclosure(outputKey(), next.bodyExpanded)
+        disclosure.setDisclosure(contentKey(), next.previewExpanded)
+      })
       return
     }
     const uri = navigableLinkUri()
@@ -268,6 +283,14 @@ export function ToolRow(props: ToolRowProps) {
     return shown === undefined || !outputExpanded() ? [] : wrapBodyLines(splitLines(toolDetailChunks({ ...props.tool, presentation: { name: "", detail: shown } }, theme, undefined, undefined)))
   })
   const wrapOutput = (lines: readonly string[]) => wrapBodyLines(lines.map(line => line ? [stFg(theme.textMuted)(line)] : []))
+  const outputPreview = createMemo(() => {
+    const lines = outputLines().before
+    if (lines.length === 0 || contentExpanded() || props.tool.watchCommand || liveOutput() !== undefined) {
+      return { lines: wrapOutput(lines), truncated: false }
+    }
+    const rows = wrapOutput(lines.slice(0, TOOL_PREVIEW_LINE_LIMIT)).flatMap(splitLines)
+    return { lines: rows.slice(0, TOOL_PREVIEW_LINE_LIMIT), truncated: Math.max(rows.length, lines.length) > TOOL_PREVIEW_LINE_LIMIT }
+  })
   const styledLines = (lines: TextChunk[][]) => {
     const chunks: TextChunk[] = []
     for (const line of lines) {
@@ -277,10 +300,11 @@ export function ToolRow(props: ToolRowProps) {
     return new StyledText(chunks)
   }
   const outputContent = createMemo(() => {
+    if (!outputExpanded()) return new StyledText([])
     const disclosedInvocation = hasDisclosureInvocationBody() ? props.tool.invocationBody : undefined
     return styledLines(disclosedInvocation
       ? wrapBodyLines(splitLines(syntaxBodyStyledText({ content: disclosedInvocation.content, filetype: disclosedInvocation.filetype, theme, colors: isWrite() ? themeCtx.writeSyntaxColors : undefined }).chunks))
-      : [...commandLines(), ...wrapOutput(outputLines().before)])
+      : [...commandLines(), ...outputPreview().lines])
   })
   // An invocation body (a code script) folds into the row itself: the first
   // source line follows the label on the header line, continuation lines
@@ -372,6 +396,9 @@ export function ToolRow(props: ToolRowProps) {
           <Show when={rowBody().disclosesEvidence ? props.tool.mutationEvidence : undefined} fallback={<>
             <Show when={!outputLines().match || outputContent().chunks.length}>
               <text ref={bindStyledTextContent(outputContent)} wrapMode="word" />
+            </Show>
+            <Show when={outputPreview().truncated}>
+              <text selectable={false} ref={bindStyledTextContent(() => styledLines(wrapOutput(["... more content (click to expand)"])))} />
             </Show>
             <Show when={outputLines().match}>{hit => <>
               <FindBlockScope value={() => hit().id}>

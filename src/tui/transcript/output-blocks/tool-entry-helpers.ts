@@ -122,7 +122,7 @@ export function getToolContentPreview(
 export function toolRunRow(row: RunRow): ToolRenderEntry {
   if (row.kind === "readRun") return readRunRenderEntry(row.members, row.status, row.errorMessage)
   // A lone failed read uses the same concise label and inline error.
-  if (row.status === "error" && mergeableRead(row)) return readRunRenderEntry([row], "error", row.errorMessage)
+  if (row.status === "error" && mergeableRead(row)) return { ...row, ...readRunRenderEntry([row], "error", row.errorMessage) }
   return row
 }
 

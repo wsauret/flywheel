@@ -95,10 +95,10 @@ export function toolGroupView<Member extends StretchMember>(members: readonly Me
     if (choice === false || (!preview && choice === undefined)) {
       return { tally, active, mode: "collapsed", full: false, rows: [] } as const
     }
+    if (choice === true) return { tally, active, mode: "expanded", full: true, rows: members } as const
     compact ??= foldReadRuns(members)
-    if (choice === true) return { tally, active, mode: "expanded", full: true, rows: compact } as const
     recent ??= compact.length > 4 ? compact.slice(-4) : compact
-    return { tally, active, mode: "preview", full: recent === compact, rows: recent } as const
+    return { tally, active, mode: "preview", full: recent.length === members.length, rows: recent } as const
   }
 }
 

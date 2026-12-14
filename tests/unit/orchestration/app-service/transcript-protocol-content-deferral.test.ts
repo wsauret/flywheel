@@ -39,7 +39,7 @@ describe("bounded output history content deferral", () => {
         store.append({
           aggregateId: "session:session-1", sessionId: "session-1", actor: "flywheel",
           type: "tool.result.recorded", version: 2, timestamp: index,
-          payload: { toolUseId: `child-${index}`, parentToolUseId: `code-${index}`, outcome: "ok", content: { sha256: `missing-${index}`, bytes: 10, preview: "off-page" } },
+          payload: { toolUseId: `child-${index}`, parentToolUseId: `code-${index}`, outcome: "ok", content: index === 1 ? "recorded child" : { sha256: `missing-${index}`, bytes: 10, preview: "off-page" } },
         })
       }
       const request = { anchor: { kind: "tail" as const }, maxBlocks: 1, maxBytes: 1000 }
@@ -49,6 +49,7 @@ describe("bounded output history content deferral", () => {
       expect(cached).toEqual(cold)
       expect(cold.range.kind === "ok" && cold.range.blocks).toEqual([expect.objectContaining({ kind: "text", content: "tail" })])
       await expect(projection.outputBlockBody("session-1", { blockId: "tool:child-0" })).rejects.toThrow("missing")
+      expect(await projection.outputBlockBody("session-1", { blockId: "tool:child-1" })).toMatchObject({ content: "recorded child" })
     })
   })
 
@@ -107,21 +108,28 @@ describe("bounded output history content deferral", () => {
   it("strips collapsed-by-default tool result content and reports the omitted line count", async () => {
     await withDerivedChatHistory([
       { kind: "user", content: "read the file" },
-      { kind: "assistant", content: [{ type: "tool_use", id: "call-1", name: "read", input: { path: "src/app.ts" } }] },
+      { kind: "assistant", content: [
+        { type: "tool_use", id: "call-1", name: "read", input: { path: "src/app.ts" } },
+        { type: "tool_use", id: "call-2", name: "recall", input: { query: "earlier" } },
+      ] },
       { kind: "toolResult", toolUseId: "call-1", content: [{ type: "text", text: "large output\n".repeat(200) }] },
+      { kind: "toolResult", toolUseId: "call-2", isError: true, content: [{ type: "text", text: "failure\n\u001b[31mdetails\u001b[0m" }] },
     ], async (projection) => {
       const shown = await projection.outputRange("session-1", { anchor: { kind: "tail" }, maxBlocks: 3, maxBytes: 1024 * 1024 })
       expect(shown.kind).toBe("ok")
       if (shown.kind !== "ok") throw new Error("expected hydrated range")
-      expect(shown.blocks.map((block) => block.kind)).toEqual(["userMessage", "tool"])
+      expect(shown.blocks.map((block) => block.kind)).toEqual(["userMessage", "tool", "tool"])
       const visibleTool = shown.blocks.find((block) => block.kind === "tool")
       expect(visibleTool?.kind).toBe("tool")
       if (visibleTool?.kind !== "tool") throw new Error("expected tool block")
       expect(visibleTool.presentation.detail).toBe("src/app.ts")
       expect(visibleTool.content).toBeUndefined()
       expect(visibleTool.contentOmittedLines).toBe(201)
+      expect(await projection.outputBlockBody("session-1", { blockId: "tool:call-1" })).toMatchObject({ content: "large output\n".repeat(200) })
+      expect(shown.blocks[2]).toMatchObject({ status: "error", contentOmittedLines: 2 })
+      expect(await projection.outputBlockBody("session-1", { blockId: "tool:call-2" })).toMatchObject({ content: "failure\ndetails" })
       expect(shown.window.startBlockIndex).toBe(0)
-      expect(shown.window.endBlockIndex).toBe(1)
+      expect(shown.window.endBlockIndex).toBe(2)
     })
   })
 

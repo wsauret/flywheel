@@ -1,6 +1,4 @@
 import type { ToolStreamingText } from "@infra/substrate/events/output-blocks"
-import { getToolDisplay } from "@infra/substrate/output/tools/tool-display-registry.js"
-import type { ToolAction } from "@infra/definitions/workflow/workflow-types.js"
 import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
 import { disclosedCommand } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { isReviewNoticeEntry, isStretchNoticeEntry } from "../../../../protocol/transcript/notice-rows.js"
@@ -11,10 +9,6 @@ interface ToolRowBodyOptions {
   readonly hideOutput?: boolean | undefined
   readonly streamingToolText?: { readonly [toolUseId: string]: ToolStreamingText } | undefined
 }
-
-/** The actions whose output is the row's body: a command's output, a
- *  benchmark's progress, and the handoff the agent wrote. */
-const OUTPUT_ACTIONS: ReadonlySet<ToolAction> = new Set(["shell_exec", "benchmark_run", "handoff_write"])
 
 /** What a tool row can show below its header line. ToolRow renders by it,
  *  and a tool run reads it to space a row that shows a body apart from its
@@ -45,16 +39,13 @@ export function liveExecutionOutput(tool: ToolRenderEntry, streamingToolText: To
 export function toolRowBody(tool: ToolRenderEntry, options: ToolRowBodyOptions): ToolRowBody {
   const hideOutput = options.hideOutput === true
   const disclosesInvocation = tool.invocationBody?.presentation === "disclosure"
-    || (tool.name === "message_session" && (tool.invocationBodyOmittedBytes ?? 0) > 0)
+    || (tool.invocationBodyOmittedBytes ?? 0) > 0
   const inline = !hideOutput && tool.invocationBody !== undefined && !disclosesInvocation
-  // Historical rows arrive without content: the derived wire edge strips
-  // collapsed-by-default exec output and ships only its omitted-line count,
-  // so the affordance keys off either the inline content or that count.
+  // Historical rows may carry only the omitted-line count until opened.
   const hasOutput = Boolean(liveExecutionOutput(tool, options.streamingToolText) ?? tool.content) || (tool.contentOmittedLines ?? 0) > 0
-  const outputIsBody = OUTPUT_ACTIONS.has(getToolDisplay(tool.name).action) || tool.runCategoryOverride === "execute" || isStretchNoticeEntry(tool)
   const evidence = tool.mutationEvidence
   const disclosesEvidence = !hideOutput && isReviewNoticeEntry(tool) && evidence !== undefined && (evidence.applied > 0 || evidence.omissions > 0)
-  const expandable = !hideOutput && (disclosesInvocation || disclosesEvidence || disclosedCommand(tool) !== undefined || (outputIsBody && hasOutput) || (tool.watchCommand?.lineCount ?? 0) > 0)
+  const expandable = !hideOutput && (disclosesInvocation || disclosesEvidence || disclosedCommand(tool) !== undefined || hasOutput || (tool.watchCommand?.lineCount ?? 0) > 0)
   const identity = tool.disclosureId ?? blockIdentity(tool)
   // A notice's body keeps the key of the notice's own row (system-block.tsx),
   // so the disclosure survives a fold that moves the notice into or out of a run.

@@ -427,13 +427,6 @@ describe("ToolRunBlock", () => {
     expect(shown(await renderToolRun(block, 0))).toEqual(closed)
   })
 
-  it("counts the raw calls of merged read rows", async () => {
-    const frame = await renderToolRun(toolRun([read("src/a.ts"), read("src/b.ts")], "completed"))
-
-    expect(frame).toContain("Used 2 tools")
-    expect(frame).toContain("└ Read a.ts, b.ts")
-  })
-
   it("renders consecutive skill loads as one comma-separated explore row under one canonical name", async () => {
     const frame = await renderToolRun(toolRun([
       loadSkill("implementation"),
