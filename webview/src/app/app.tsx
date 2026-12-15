@@ -151,6 +151,11 @@ export function App(props: AppProps) {
   const projectFrame = createViewProjection()
   const [state, setState] = createSignal(projectFrame(props.session))
   const themeStyle = createThemeStyle(() => state().settings?.theme)
+  const onThemeBackground = props.host.onThemeBackground
+  if (onThemeBackground) {
+    const background = createMemo(() => themeStyle()?.["--fw-bg"])
+    createEffect(on(background, (value) => onThemeBackground(value)))
+  }
   // Coalesces bursts into one paint. A streaming turn publishes a delta per
   // token, and rebuilding the frame for each one spends more time in the
   // projection than in the renderer.
@@ -485,15 +490,25 @@ export function App(props: AppProps) {
    *  connection's fault notice: a presence report alone, such as during a
    *  short freeze of the machine, leaves the chat as it is. */
   const shownHostStage = () => hasProject() && state().health.kind === "healthy" ? undefined : hostStage()
-  /** The cold loading screen, for a page with nothing to show yet. A reload
-   *  or a reopened tab that took over waiting messages shows their chat with
-   *  them queued instead, however long its project takes to answer. */
-  const coldStart = () => state().stage === "starting" && state().localSubmissions.length === 0
-  const staged = () => shownHostStage() !== undefined || coldStart() || state().stage === "needs_provider"
+  /** Restored waiting messages show their chat even before the first project snapshot. */
+  const showConversation = () => hasProject() || (!shownHostStage() && state().localSubmissions.length > 0)
+
+  // Do not replace an open sheet, or reopen setup after the person dismissed it.
+  let offeredSetup = false
+  createEffect(() => {
+    if (offeredSetup || !hasProject() || state().stage !== "needs_provider") return
+    if (moduleSheet() || (sheet() && sheet() !== "providers")) return
+    offeredSetup = true
+    if (!sheet()) openSheet("providers")
+  })
   const viewError = () => {
     const module: WebModule | undefined = props.modules.find((entry: WebModule) => entry.viewError && webModuleEnabled(entry.id, state().settings?.moduleIds))
     return module?.viewError?.component
   }
+  const HostStage = () => <ErrorBoundary fallback={(error: unknown) => {
+    report("warning", `A module could not show its host: ${describeFailure(error)}`)
+    return <Show when={viewError()} fallback={<div class="sheet-problem">This view is unavailable.</div>}>{(Fallback) => <Dynamic component={Fallback()} error={error} />}</Show>
+  }}><Dynamic component={shownHostStage()} /></ErrorBoundary>
   const stacked = () => stack() !== undefined && !wide() && hasProject()
   // The phone's list in front hides the chat it last showed, and a full
   // workflow card hides the transcript of the chat under it.
@@ -578,17 +593,13 @@ export function App(props: AppProps) {
         <div class="workspace-fit" ref={element => { workspaceFit = element }} aria-hidden="true" />
         <div class="pane" ref={element => { pane = element }} inert={stacked() && stack()?.screen() === "sessions" && stack()?.dragX() === undefined}>
           <PersistentPane
-            active={!staged()}
-            advisory={hasProject()}
+            active={showConversation()}
             takeover={
-              <>
-                <Show when={shownHostStage()}>{(Stage) => <ErrorBoundary fallback={(error: unknown) => {
-                  report("warning", `A module could not show its host: ${describeFailure(error)}`)
-                  return <Show when={viewError()} fallback={<div class="sheet-problem">This view is unavailable.</div>}>{(Fallback) => <Dynamic component={Fallback()} error={error} />}</Show>
-                }}><Dynamic component={Stage()} /></ErrorBoundary>}</Show>
-                <Show when={!shownHostStage() && coldStart()}><StartingStage placement={placement()} /></Show>
-                <Show when={!shownHostStage() && state().stage === "needs_provider"}><NeedsProviderStage /></Show>
-              </>
+              <Show when={shownHostStage()} fallback={
+                <Show when={state().stage === "needs_provider"} fallback={<StartingStage placement={placement()} />}>
+                  <NeedsProviderStage />
+                </Show>
+              }><HostStage /></Show>
             }
           >
             <FindProvider>
@@ -602,6 +613,9 @@ export function App(props: AppProps) {
                   <Toolbar wide={wide() && !rail().collapsed} rail={wide() ? { collapsed: rail().collapsed, toggle: toggleRail } : undefined} modules={props.modules}
                     />
                   <RuntimeFaultNotice reach={reach()} modules={props.modules} />
+                  <Show when={hasProject() && shownHostStage()}>
+                    <div class="pane-advisory"><HostStage /></div>
+                  </Show>
 
                   {/* What the runtime wants the user to know about this session.
                       Above the transcript because it is about the session as a whole. */}

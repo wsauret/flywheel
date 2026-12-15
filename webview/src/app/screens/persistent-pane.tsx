@@ -1,23 +1,21 @@
 import { createMemo, Show, type JSX } from "solid-js"
 
-/** Cold stages fill the pane. A known subject keeps its interactive content
- *  while the stage supplies advisory recovery or setup actions beside it. */
+/** Cold stages fill the pane without disposing an existing conversation. */
 export function PersistentPane(props: {
   readonly active: boolean
-  readonly advisory?: boolean
   readonly children: JSX.Element
   readonly takeover: JSX.Element
 }) {
-  const mounted = createMemo((wasMounted) => wasMounted || props.active || props.advisory, false)
+  const mounted = createMemo((wasMounted) => wasMounted || props.active, false)
   return (
     <>
       <Show when={mounted()}>
-        <div class="pane-resident" inert={!props.active && !props.advisory}>
+        <div class="pane-resident" inert={!props.active}>
           {props.children}
         </div>
       </Show>
       <Show when={!props.active}>
-        <div class={props.advisory ? "pane-advisory" : "pane-takeover"}>{props.takeover}</div>
+        <div class="pane-takeover">{props.takeover}</div>
       </Show>
     </>
   )

@@ -1,13 +1,13 @@
 import { Redacted } from "effect"
 import { Key } from "@solid-primitives/keyed"
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type Accessor } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack, type Accessor } from "solid-js"
 
 import type { RuntimeAuthLoginResult } from "../../../../../src/protocol/auth/auth-login-protocol-types.js"
 import type { AuthProviderAccountStatus, AuthProviderStatus, RuntimeAuthLoginQuestion, RuntimeAuthProfileView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import { awaitsSettlement, initialLoginStep, keptFreePlanMessage, loginConfirmation, loginOutcome, loginSettlement, REPLACING_FREE_PLAN, type LoginStep, type LoginTarget } from "../../../../../src/protocol/client/auth-login.js"
 import { actionKey } from "../../../client/action-key.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
-import { buildProviderViewState, createProviderConsentMutation, providerSheetSource } from "./provider-view-model.js"
+import { buildProviderViewState, createProviderConsentMutation, firstProviderSetup, providerSheetSource } from "./provider-view-model.js"
 import { BROWSER_LOGIN_COPY, LOGIN_QUESTION_COPY, PAID_USE_SETTINGS_LOAD_FAILURE, providerModelChoices } from "../../../../../src/protocol/client/auth/provider-account-copy.js"
 import { useClient, type WebSheetFocus } from "../../client-context.js"
 import { Sheet, SheetEmpty, SheetLoading, SheetRow } from "../sheet.js"
@@ -69,6 +69,7 @@ export function observeProviderSheetFocus(
 
 export function ProvidersSheet() {
   const client = useClient()
+  const explain = untrack(client.state).stage === "needs_provider" && firstProviderSetup()
   const source = () => providerSheetSource(client)
   const snapshot = createMemo(() => source().snapshot)
   const auth = () => snapshot()?.auth
@@ -389,6 +390,9 @@ export function ProvidersSheet() {
         </Show>
       }
     >
+      <Show when={explain && !step() && !addingLocal()}>
+        <div class="login-panel"><p class="login-lead">Flywheel needs a model provider to answer your messages. Sign in with a subscription or paste an API key.</p></div>
+      </Show>
       <Show when={view()} fallback={<Show when={source().changed} fallback={<SheetLoading />}><SheetEmpty>The profile changed. Reopen Authentication.</SheetEmpty></Show>}>
         {(state) => (
           <Show when={step()} fallback={<Show when={!addingLocal()} fallback={<LocalServerPanel onChecking={setCheckingLocal} onDone={() => setAddingLocal(false)} />}>
@@ -403,7 +407,9 @@ export function ProvidersSheet() {
                 </div>
               </Show>
               <Show when={consentUnavailable()}>{(message) => <div class="sheet-problem">{message()}</div>}</Show>
-              <Show when={state().providers.length > 0} fallback={<SheetEmpty>No model providers are configured.</SheetEmpty>}>
+              <Show when={state().providers.length > 0} fallback={
+                <SheetRow label="Capabilities" detail="No model providers are configured. Turn one on here." onClick={() => client.openSheet("capabilities")} />
+              }>
                 {/* Each auth snapshot builds a new view. Keyed rows update in
                     place, so a card or box the sheet focused, and the scroll
                     that shows it, outlive the next snapshot. */}

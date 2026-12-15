@@ -288,13 +288,14 @@ export function Composer(props: {
   }
 
   const submit = () => {
+    const text = draft().trim()
+    const attached = attachments.items().length > 0
     if (submissionHeld()) {
       if (attachments.preparing()) client.report("info", heldReason())
+      else if (state().stage === "needs_provider" && (attached || (text && !text.startsWith("/")))) client.openSheet("providers")
       return
     }
     if (child() && !controls().message) return
-    const text = draft().trim()
-    const attached = attachments.items().length > 0
     // A message with files is a message, even when its words start with a
     // slash, as in the terminal. Any other leading token is a command in
     // every view, so an agent view refuses an unknown one too (PI-INTERACTION-081).

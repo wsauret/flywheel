@@ -6,6 +6,17 @@ import { mountProviderBrowserLogin } from "./providers-sheet-loader-fixture.js"
 
 const recoveryQuestion = { questionId: "episode-background", providerId: "claude_agent_sdk", instanceId: "account-background", profileId: "background", profileDisplayName: "Background", providerDisplayName: "Anthropic Subscription", accountDisplayName: "person@example.invalid" }
 
+test("Authentication offers Capabilities when no model provider is listed", () => {
+  const mounted = mountProviderBrowserLogin(undefined, [])
+  try {
+    const row = mounted.elements().find(node => node.tag === "button" && node.textContent.includes("Capabilities"))
+    const click = row?.properties.onClick
+    assert.ok(typeof click === "function")
+    click()
+    assert.deepEqual(mounted.sheets(), [["capabilities"]])
+  } finally { mounted.dispose() }
+})
+
 test("closing automatic browser login cancels only its captured question and operation", async () => {
   const mounted = mountProviderBrowserLogin(undefined, [], { question: recoveryQuestion })
   await mounted.ready()

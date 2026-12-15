@@ -285,7 +285,8 @@ test("without a provider Send admits only exact, offered navigation and reports 
     expectHeld("/Auth")
     assert.equal(mounted.attachmentCount(), 1)
     mounted.remove("draft.txt")
-    assert.deepEqual(mounted.opened, [])
+    // Plain text and the attachment are messages. Held commands are not.
+    assert.deepEqual(mounted.opened, ["providers", "providers"])
     for (const [text, surface] of [
       ["/Auth", "providers"], ["/LOGIN", "providers"], ["/AvAiLabLe", "provider-models"],
       ["/Search Src/README.md", "find:Src/README.md"], ["/Profile Personal", "profiles:Personal"],

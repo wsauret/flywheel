@@ -4,6 +4,18 @@ import { authStatusState } from "../../../../../src/protocol/client/auth/auth-st
 import { accountReading, disconnectConsequence, paidUseEvidence } from "../../../../../src/protocol/client/auth/provider-account-copy.js"
 import { paidModeAwaitsAnswer, subscriptionSpendConsentEnvelopeIds, type SubscriptionSpendConsentMutation } from "../../../../../src/protocol/auth/subscription-spend-consent-protocol-types.js"
 
+/** Record the setup explanation on this device and return whether to show it. */
+export function firstProviderSetup(): boolean {
+  const key = "flywheel.provider-setup.explained"
+  try {
+    if (localStorage.getItem(key)) return false
+    localStorage.setItem(key, "1")
+  } catch {
+    // A device that denies storage cannot remember the explanation.
+  }
+  return true
+}
+
 /** Models can open either sheet on the defaults while another profile owns the chat. Never carry an account id across profiles. */
 export function providerSheetSource(client: ClientContextValue) {
   const focus = client.sheetFocus()

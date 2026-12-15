@@ -11,7 +11,7 @@ import { fakeRuntimeConnection } from "../test-support/runtime-connection-fixtur
 import { fakeClientHost, fakePanelSettings, fakeRuntimeSession, fakeViewState } from "./client-context-fixture.js"
 import type { ClientCommand } from "../../../src/protocol/client/host/host-contract.js"
 import { createClientActions } from "../client/actions.js"
-import type { RemoteHostSnapshot, RemoteHostCapability } from "../host.js"
+import type { PushHostCapability, RemoteHostSnapshot, RemoteHostCapability } from "../host.js"
 import type { WebModule } from "../web-module.js"
 import type { HistoryEntryState } from "./screens/screen-stack.js"
 import { App, type AppProps } from "./app.js"
@@ -28,10 +28,11 @@ interface HeldProject {
   localSubmissions: readonly LocalChatSubmission[]
 }
 
-export function createAppReadiness(options: { readonly phone?: boolean; readonly cold?: boolean; readonly noProvider?: boolean; readonly chat?: boolean; readonly child?: boolean; readonly sessionCount?: number; readonly waiting?: readonly string[]; readonly moduleIds?: readonly ModuleId[]; readonly modules?: readonly WebModule[]; readonly catalog?: RuntimeCommandCatalog; readonly connection?: RuntimeConnection } = {}) {
+export function createAppReadiness(options: { readonly phone?: boolean; readonly push?: PushHostCapability; readonly cold?: boolean; readonly noProvider?: boolean; readonly chat?: boolean; readonly child?: boolean; readonly sessionCount?: number; readonly waiting?: readonly string[]; readonly moduleIds?: readonly ModuleId[]; readonly modules?: readonly WebModule[]; readonly catalog?: RuntimeCommandCatalog; readonly connection?: RuntimeConnection } = {}) {
   const changes = new Set<() => void>()
   const sent: string[] = []
   const uses: string[] = []
+  const themeBackgrounds: (string | undefined)[] = []
   let reconnects = 0
   let appearances = 0
   const remoteChanges = new Set<(snapshot: RemoteHostSnapshot) => void>()
@@ -42,7 +43,7 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
   const live = { id: "project", projectLabel: "Project", version: "test", protocolVersion: 2, state: "live" } as const
   let remoteSnapshot: RemoteHostSnapshot = {
     deviceLabel: "Phone", selected, pairing: { status: "idle" },
-    install: { browser: "Safari", place: "home-screen", steps: [{ glyph: "share", label: "Share" }, { glyph: "add-home", label: "Add to Home Screen" }], canPrompt: false },
+    ...(options.push ? {} : { install: { browser: "Safari", place: "home-screen", steps: [{ glyph: "share", label: "Share" }, { glyph: "add-home", label: "Add to Home Screen" }], canPrompt: false } }),
     runtimes: [{ runtimeId: "machine", label: "Machine", relay: "wss://example.invalid", placements: [live], presence: "online" }],
   }
   const remote: RemoteHostCapability = {
@@ -94,7 +95,10 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
   const props: AppProps = {
     exit: () => {},
     session, connection, actions, readingPlace: { restored: undefined, track: () => () => {} },
-    host: fakeClientHost({ capabilities: options.phone ? { remote, push: { state: () => "default", current: async () => undefined, subscribe: async () => undefined, unsubscribe: async () => {} } } : {} }),
+    host: fakeClientHost({
+      capabilities: options.phone ? { remote, push: options.push ?? { state: () => "default", current: async () => undefined, subscribe: async () => undefined, unsubscribe: async () => {} } } : {},
+      onThemeBackground: background => { themeBackgrounds.push(background) },
+    }),
     onCommand: listener => { command = listener; return () => {} },
     onReport: () => () => {}, onCaptureSurfaceOpener: listener => { capture = listener; return () => {} },
     modules: options.modules ?? WEB_MODULES,
@@ -102,6 +106,7 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
   return {
     props,
     uses,
+    themeBackgrounds,
     theme(name: string) {
       theme = name
       for (const listener of changes) listener()
@@ -140,7 +145,7 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
 }
 
 /** Runs the real App and its navigation surfaces without a layout engine. */
-export function mountAppReadiness(options: Parameters<typeof createAppReadiness>[0] & { readonly chat?: boolean; readonly historyState?: unknown; readonly wide?: boolean } = {}) {
+export function mountAppReadiness(options: Parameters<typeof createAppReadiness>[0] & { readonly chat?: boolean; readonly historyState?: unknown; readonly wide?: boolean; readonly storage?: Map<string, string> } = {}) {
   const app = createAppReadiness(options)
   const resizes = new Set<() => void>()
   const root = createElement("root")
@@ -151,10 +156,11 @@ export function mountAppReadiness(options: Parameters<typeof createAppReadiness>
   const entries: unknown[] = [options.historyState ?? (options.chat ? { flywheelScreen: "chat" } : undefined)]
   let entryIndex = 0
   const popListeners = new Set<(event: { readonly state: unknown }) => void>()
+  const storage = options.storage ?? new Map<string, string>()
   const shims = {
     HTMLElement: MemoryElement,
     document: root.ownerDocument,
-    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    localStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) },
     history: {
       get state() { return entries[entryIndex] },
       replaceState(state: HistoryEntryState) { entries[entryIndex] = state },

@@ -54,7 +54,6 @@
   flex-direction: column;
 }
 .pane-advisory {
-  order: -1;
   flex: 0 1 auto;
   min-height: 0;
   max-height: 40%;
@@ -93,8 +92,11 @@
   display: flex;
   padding: var(--fw-s2) var(--fw-s2) 0 var(--fw-s1);
 }
-.rail-place .toolbar-sessions {
+.rail-place .toolbar-sessions,
+.screen-sessions .toolbar-sessions {
   height: auto;
+}
+.rail-place .toolbar-sessions {
   padding: var(--fw-s1) var(--fw-s2);
   border-radius: var(--fw-radius);
 }
@@ -370,7 +372,7 @@
 .toolbar-update { display: inline-flex; align-items: center; max-width: 100%; }
 .connection-update { flex-shrink: 1; color: var(--fw-warning); cursor: pointer; overflow-wrap: anywhere; }
 /* The runtime's notice: a row under the toolbar that wraps at any width. */
-.runtime-fault {
+.runtime-fault, .action-notice {
   margin: 0;
   padding: var(--fw-s2) var(--fw-s3);
   font-size: var(--fw-text-xs);

@@ -123,6 +123,7 @@ test("a phone without a provider keeps one restart notice through a fast success
   const catalog = { revision: 1, builtInCommands: publishedCommands(), offCommands: [] }
   const mounted = fixture.mountAppReadiness({ phone: true, noProvider: true, chat: true, connection, catalog })
   try {
+    closeSetup(mounted)
     const input = mounted.elements().find(node => node.tag === "textarea")?.properties.onInput
     const send = find(mounted, "composer-send")?.properties.onClick
     assert.ok(typeof input === "function" && typeof send === "function")
@@ -208,8 +209,13 @@ test("a theme publication updates the mounted client and System returns it to ho
     await Bun.sleep(25)
     assert.equal(root.properties["data-theme"], "named")
     assert.match(JSON.stringify(root.properties.style), /--fw-bg/)
+    mounted.theme("twilight") // Same background as dracula.
+    await Bun.sleep(25)
+    mounted.theme("flywheel")
+    await Bun.sleep(25)
     mounted.theme("system")
     await Bun.sleep(25)
+    assert.deepEqual(mounted.themeBackgrounds, [undefined, "light-dark(#f8f8f2, #282a36)", "#282c35", undefined])
     assert.equal(root.properties["data-theme"], undefined)
     assert.doesNotMatch(JSON.stringify(root.properties.style), /--fw-bg/)
     assert.equal(find(mounted, "client"), root)
@@ -367,6 +373,7 @@ test("App keeps the wide navigation and selected workspace through expiry of the
     for (const setup of ["none", "usable"] as const) {
       mounted.publish(setup)
       await settle()
+      if (setup === "none") closeSetup(mounted)
       assert.equal(find(mounted, "rail"), rail)
       assert.equal(find(mounted, "rail-resizer"), resizer)
       assert.equal(find(mounted, "workspace-panel"), panel)
@@ -453,6 +460,14 @@ test("App keeps the phone list, screen transform, filter and focus through offli
   } finally { mounted.dispose() }
 })
 
+function closeSetup(mounted: Mounted) {
+  const sheet = find(mounted, "sheet")
+  assert.ok(sheet && mounted.textOf(sheet).includes("Authentication"))
+  const close = mounted.elements().find(node => node.properties["aria-label"] === "Close" && sheet.contains(node))?.properties.onClick
+  assert.ok(typeof close === "function")
+  close()
+}
+
 test("The phone can submit to a loaded chat without presence, but holds the draft without a provider", async () => {
   const mounted = fixture.mountAppReadiness({ phone: true, chat: true })
   try {
@@ -480,12 +495,15 @@ test("The phone can submit to a loaded chat without presence, but holds the draf
     mounted.publish("none")
     await settle()
     assert.equal(send.properties["aria-disabled"], true)
+    closeSetup(mounted)
     const click = send.properties.onClick
     if (typeof click === "function") click()
+    closeSetup(mounted)
     const keydown = editor.properties.onKeyDown
     if (typeof keydown === "function") keydown({ key: "Enter", preventDefault() {}, isComposing: false })
     assert.equal(editor.properties.value, "Keep this draft")
     assert.deepEqual(mounted.sent(), [])
+    closeSetup(mounted)
     mounted.publish("usable")
     await settle()
     assert.notEqual(send.properties["aria-disabled"], true)
@@ -527,7 +545,11 @@ test("App shows a known project's machine list only with the connection's fault,
     assert.doesNotMatch(mounted.text(), /Choose a project/)
     mounted.health({ kind: "faulted", since: 1 })
     await settle()
-    assert.ok(find(mounted, "pane-advisory"))
+    const advisory = find(mounted, "pane-advisory")
+    const toolbar = find(mounted, "toolbar-chat")
+    assert.ok(advisory && toolbar)
+    assert.ok(advisory.parent === resident)
+    assert.ok(mounted.elements().indexOf(toolbar) < mounted.elements().indexOf(advisory))
     assert.match(mounted.text(), /Choose a project/)
     mounted.presence("live")
     mounted.health({ kind: "healthy" })
@@ -554,15 +576,35 @@ test("App shows the chat of restored waiting messages before the project's first
   } finally { mounted.dispose() }
 })
 
-test("App keeps cold loading without a project but mounts navigation for a known project without a provider", async () => {
-  for (const cold of [true, false]) {
-    const mounted = fixture.mountAppReadiness({ cold, noProvider: true })
+test("Provider setup opens once per load over an open project and explains the first visit on this device", async () => {
+  const storage = new Map<string, string>()
+  for (const first of [true, false]) {
+    const mounted = fixture.mountAppReadiness({ cold: true, noProvider: true, chat: true, storage })
     try {
       await settle()
       mounted.layout()
-      assert.equal(find(mounted, "rail") !== undefined, !cold)
-      assert.equal(find(mounted, "pane-resident") !== undefined, !cold)
-      assert.match(mounted.text(), cold ? /Opening this project/ : /Connect a model provider/)
+      assert.match(mounted.text(), /Opening this project/)
+      assert.equal(find(mounted, "sheet"), undefined)
+      mounted.publish("none", "/workspace")
+      await settle()
+      mounted.layout()
+      const transcript = find(mounted, "transcript-slot")
+      const sheet = find(mounted, "sheet")
+      assert.ok(transcript && sheet && find(mounted, "rail"))
+      assert.match(mounted.textOf(sheet), /Authentication/)
+      assert.equal(mounted.textOf(sheet).includes("Flywheel needs a model provider"), first)
+      mounted.publish("none")
+      await settle()
+      assert.equal(find(mounted, "sheet"), sheet)
+      closeSetup(mounted)
+      for (const setup of ["none", "usable", "none"] as const) {
+        mounted.publish(setup)
+        await settle()
+        assert.equal(find(mounted, "sheet"), undefined)
+        assert.equal(find(mounted, "pane-advisory"), undefined)
+        assert.equal(find(mounted, "pane-takeover"), undefined)
+        assert.equal(find(mounted, "transcript-slot"), transcript)
+      }
     } finally { mounted.dispose() }
   }
 })
