@@ -1,30 +1,31 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { buildMemoryHostFixture } from "../../../test-support/budget-render-test-loader.js"
-import { THEME_NAMES } from "../../../../../src/protocol/settings/themes.js"
+import { RENAMED_THEME_IDS, THEME_NAMES } from "../../../../../src/protocol/settings/themes.js"
 import { rgbContrastRatio, type RgbColor } from "../../../../../src/protocol/settings/color-contrast.js"
 
 const { mountAppearance }: typeof import("./appearance-fixture.js") = await buildMemoryHostFixture(new URL("appearance-fixture.tsx", import.meta.url))
 const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve() }
 
 test("Theme keeps the same buttons on publication and checks the saved id, including absence and old names", async () => {
+  const [oldId, renamed] = [...RENAMED_THEME_IDS][0]!
   const ui = mountAppearance()
   try {
     ui.open("theme")
-    const azure = ui.row("azure")
-    assert.ok(azure, "Theme must open its picker")
+    const current = ui.row(renamed)
+    assert.ok(current, "Theme must open its picker")
     for (const name of THEME_NAMES) assert.ok(ui.row(name), name)
     ui.click("github")
     await settle()
     assert.match(ui.reports.join(" "), /configuration changed/)
-    ui.publish("amp")
-    assert.equal(ui.row("azure"), azure)
-    assert.match(ui.text(), /azureCurrent/)
+    ui.publish(oldId)
+    assert.equal(ui.row(renamed), current)
+    assert.match(ui.text(), new RegExp(`${renamed}Current`))
     ui.click("system")
     await settle()
     assert.deepEqual(ui.mutations, [
       { type: "config.mutate", setting: { id: "theme", expected: { kind: "absent" }, desired: "github" } },
-      { type: "config.mutate", setting: { id: "theme", expected: { kind: "value", value: "amp" }, desired: "system" } },
+      { type: "config.mutate", setting: { id: "theme", expected: { kind: "value", value: oldId }, desired: "system" } },
     ])
   } finally { ui.dispose() }
 })
