@@ -1,7 +1,7 @@
 /* The phone host's own layer over the browser hosts' theme (local/theme.css,
    which main.tsx imports first): the phone's type scale and its installed-app
-   geometry. The scanner overlay is the one host-owned surface, and it uses the
-   same tokens. */
+   geometry. The host mirrors the client's theme background on the document
+   root for the status edge, keyboard surround and scanner overlay. */
 
 /* The touch type scale: one step larger than the editor's, because a phone is
    read at arm's length. A device whose main pointer is a mouse or trackpad is

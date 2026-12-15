@@ -133,9 +133,9 @@ function revealInScroller(field: HTMLElement, shell: HTMLElement, keyboardTop: n
 /** Adds the top-edge strip that host-theme.css describes. The client ships
  *  with the runtime and the hosted page does not, so the host owns it. iOS
  *  keeps the status bar colour it sampled from the strip while the same
- *  element holds the edge, so a change of colour scheme puts a new element
- *  in its place, which makes iOS sample the new colour. */
-function installStatusEdge(): void {
+ *  element holds the edge. Replace it when the system scheme or the
+ *  client's background changes so iOS samples the new colour. */
+function installStatusEdge(): (background: string | undefined) => void {
   const create = () => {
     const edge = document.createElement("div")
     edge.className = "status-edge"
@@ -144,11 +144,19 @@ function installStatusEdge(): void {
   }
   let edge = create()
   document.body.append(edge)
-  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+  const replace = () => {
     const fresh = create()
     edge.replaceWith(fresh)
     edge = fresh
-  })
+  }
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", replace)
+  const { style } = document.documentElement
+  return background => {
+    if (style.getPropertyValue("--fw-bg") === (background ?? "")) return
+    if (background === undefined) style.removeProperty("--fw-bg")
+    else style.setProperty("--fw-bg", background)
+    replace()
+  }
 }
 
 /** A pairing link opened from the camera app lands here with the code in the
@@ -180,7 +188,7 @@ async function main(): Promise<void> {
   // The stylesheet sizes the shell differently in an installed iOS app, and
   // no media query tells it so; see isIosInstalledApp.
   document.documentElement.classList.toggle("ios-installed", isIosInstalledApp("standalone" in navigator ? navigator : {}))
-  installStatusEdge()
+  const onThemeBackground = installStatusEdge()
   const store = bootstrapStore()
   const relay = await createRelayHost(store, {
     ...(navigator.mediaDevices ? { scan: scanPairingCode } : {}),
@@ -232,6 +240,7 @@ async function main(): Promise<void> {
           },
         },
       },
+      onThemeBackground,
       onSummary: (summary) => {
         if (summary.ready) pendingAddress = undefined
         document.title = needsYouTitle(summary.needsYou ?? 0, pageTitle)

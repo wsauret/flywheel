@@ -166,6 +166,10 @@ export interface ClientHost {
   readonly hostContract?: number
   readonly capabilities: HostCapabilities
   readonly onSummary?: (summary: ClientSummary) => void
+  /** Reports the named theme's `--fw-bg` at mount and whenever it changes.
+   *  Hosts can apply this CSS value (hex or `light-dark(light, dark)`) outside
+   *  the client root. Undefined restores the host's own background. */
+  readonly onThemeBackground?: (background: string | undefined) => void
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- diagnostic sink: callers pass any caught value or context record for logging
   readonly onDiagnostic?: (message: string, detail?: unknown) => void
 }
