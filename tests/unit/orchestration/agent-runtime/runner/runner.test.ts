@@ -424,7 +424,7 @@ describe("ordinary runtime request", () => {
       expect(systemPrompt).toContain("# Durable Memory");
       expect(systemPrompt).toContain("CANDIDATE MEMORY");
       // gpt-6-luna has a guidance entry, so its chat body renders its progress block.
-      expect(systemPrompt).toContain("Give short updates while you work");
+      expect(systemPrompt).toContain("When you give a progress update, state any assumption or decision");
       expect((JSON.stringify(request?.messages).match(new RegExp(task, "g")) ?? []).length).toBe(1);
     } finally {
       await background.close();

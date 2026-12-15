@@ -268,7 +268,7 @@ describe("buildSystemPrompt — per-tool guidance composition", () => {
   test("keeps chat communication guidance out of headless prompts", () => {
     const chat = buildSystemPrompt(promptOptions({ promptKind: "chat", chatHost: { communication: true }, corePrompt, tools: [] }));
     const headless = buildSystemPrompt(promptOptions({ promptKind: "headless", corePrompt, tools: [] }));
-    const concise = "Give a one-line update before your first tool call";
+    const concise = "Consecutive tool calls stay in one group";
     const evidence = "Ground each claim about code, tests, or tools in what you observed";
 
     expect(chat.split(concise)).toHaveLength(2);

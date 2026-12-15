@@ -52,7 +52,7 @@ Flywheel agents do what the request asks and do not expand its scope. Without th
 
 ## PI-AGENT-095: Designs are spiked before the user sees them
 
-Before Flywheel shows a design, it tests its diagnosis and design as hypotheses with throwaway probes of feasibility and mechanism against real code and systems. When inspection cannot tell viable approaches apart, it prototypes and compares them and says what it tests while the tests run. The design backs each claim about what code does with a code citation and every other claim with a spike observation, and labels an unsupported claim as untested theory. A disproving spike changes the approach before the user sees a design. A spike showing the request is infeasible returns that finding with its evidence.
+Before Flywheel shows a design, it tests its diagnosis and design as hypotheses with throwaway probes of feasibility and mechanism against real code and systems. When inspection cannot tell viable approaches apart, it prototypes and compares them, with each probe's summary stating what it tests. The design backs each claim about what code does with a code citation and every other claim with a spike observation, and labels an unsupported claim as untested theory. A disproving spike changes the approach before the user sees a design. A spike showing the request is infeasible returns that finding with its evidence.
 
 ## PI-AGENT-096: Uncovered work gets a complete design to approve
 
@@ -80,7 +80,7 @@ Flywheel verifies each change, including a revised draft, with fresh proof of it
 
 ## PI-AGENT-164: Persistent mode follows the task
 
-Each chat starts in Auto. The Persistent command reports the choice on request or sets Auto, On, or Off from the next model request. Neither the terminal prompt bar nor the web header shows the choice. On requires deeper verification and pursuit of material improvements within scope. Off uses ordinary completion. Auto reassesses as work progresses. Interacting requirements, an alternative after failure, sustained monitoring, or a weakness in an open-ended result trigger deeper work. Auto names the gap in a progress update. The choice never changes model, effort, approvals, or interruption.
+Each chat, subagent, and workflow agent starts independently in Auto. In an editable conversation, Persistent reports its choice or sets Auto, On, or Off from the next model request. Neither prompt bar nor web header shows it. On requires deeper verification and material improvements within scope. Off uses ordinary completion. Auto reassesses for interacting requirements, alternatives after failure, sustained monitoring, or weaknesses in open-ended work. Only chats announce the gap in a progress update. Agents respect their assignment, budget, and handoff. The choice never changes model, effort, approvals, or interruption.
 
 ## PI-AGENT-102: Exhaustive QA observes every surface in every pass
 
@@ -125,6 +125,10 @@ After verification and review, the working agent sends Ship its changed files an
 ## PI-AGENT-009: Runtime steering stays private
 
 Flywheel agents keep runtime steering private and give users only task-relevant progress, results, or blockers.
+
+## PI-AGENT-167: Chat updates mark shifts, not routine tool calls
+
+In chat, visible tool rows and shell summaries carry step-by-step progress, so consecutive reads, searches, and checks run without assistant prose between them and stay in one tool group. The agent sends a progress message only before a long run or wait, before its first edit with cause and plan, when failure changes the plan, or on a blocker. Any progress message goes in the same turn as the next tool calls, never in a text-only turn.
 
 ## PI-AGENT-010: Agents preserve session working context
 

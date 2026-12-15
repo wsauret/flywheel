@@ -242,20 +242,16 @@ describe("bundled skill packages", () => {
     const design = bundled.get("design");
     const research = bundled.get("research");
 
-    expect(design?.body).toContain("Prefer observed behavior over educated guesses");
-    expect(design?.body).toContain("analyze representative data");
-    expect(design?.body).toContain("disposable proof-of-concept tests");
-    expect(design?.body).toContain("remaining inference");
     // The spike precedes every design: code claims cite code, every other load-bearing claim rests on a spike.
-    expect(design?.body).toContain("Spike before you design");
-    expect(design?.body).toContain("Prove a claim about what code does by citing the code");
-    expect(design?.body).toContain("rests on what a spike observed");
-    expect(design?.body).toContain("Prototype competing shapes only when inspection cannot tell the viable shapes apart");
-    expect(design?.body).toContain("Your confidence after a code survey is never proof");
-    expect(design?.body).toContain("changes the approach before you show any design");
-    expect(design?.body).toContain("returns that finding with its evidence, and only evidence-supported alternatives, instead of a design");
-    expect(design?.body).toContain("labeled untested theory");
-    expect(design?.body).toContain("A decisive no-change conclusion completes the request without approval or delivery");
+    for (const phrase of ["Prefer observed behavior over educated guesses", "analyze representative data", "disposable proof-of-concept tests", "remaining inference", "Prove a claim about what code does by citing the code", "rests on what a spike observed", "Prototype competing shapes only when inspection cannot tell the viable shapes apart", "Your confidence after a code survey is never proof", "changes the approach before you show any design", "returns that finding with its evidence, and only evidence-supported alternatives, instead of a design", "labeled untested theory", "A decisive no-change conclusion completes the request without approval or delivery"]) {
+      expect(design?.body).toContain(phrase);
+    }
+    for (const shell of [true, false]) {
+      const prompt = renderSkillClosure(["design"], revision, "Design", (term) => shell && term === "bash").join("\n");
+      expect(prompt).toContain("Spike before you design");
+      expect(prompt).not.toContain("say what each test checks while it runs");
+      expect(prompt.includes("command summary")).toBe(shell);
+    }
     expect(research?.body).toContain("Prefer empirical evidence over static reasoning");
     expect(research?.body).toContain("run actual code paths");
     expect(research?.body).toContain("focused experiments in scratch");

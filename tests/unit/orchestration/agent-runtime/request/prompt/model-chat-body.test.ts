@@ -54,7 +54,7 @@ const CHALLENGE = "When the user questions a claim, says that they are confused,
 
 /** One phrase that marks each guidance block in a rendered body. */
 const BLOCK_MARKERS = {
-  progress: "Give short updates while you work",
+  progress: "When you give a progress update, state any assumption or decision",
   scope: "# Scope",
   "final-message": "# The final message",
   authorization: "# Authorization",
@@ -93,11 +93,11 @@ interface CodexLedger {
 const SHARED_FINISHING_RULE = "Do not treat a precaution you chose, an example you followed, or a rule from an earlier task as mandatory unless the user's instructions, an applicable policy, or a genuine technical dependency independently requires the rule to proceed. If a requirement you introduced or misapplied gets in the way, correct it at the source and continue the authorized work.";
 
 const GPT_6_3_ASTRA_LEDGER: CodexLedger = {
-  chat: [[21, 23], [27, 39], [57, 57], [61, 61], [65, 65], [71, 71], [75, 75]],
+  chat: [[23, 23], [27, 39], [57, 57], [61, 61], [65, 65], [71, 71], [75, 75]],
   agent: [[57, 57], [61, 61], [65, 65], [71, 71]],
   edits: new Map([
-    // The shared progress and first-call rules already cover tool use. Flywheel waits for events instead of sleeping.
-    [21, [["commentary update", "progress update"]]],
+    // Omit line 21: a timer splits tool groups with lasting messages (PI-AGENT-167, PI-INTERACTION-053).
+    // The base decides when to update. Flywheel waits for events instead of sleeping.
     [23, [["If the user's request requires calling tools, start with a message in the `commentary` channel. Prefer sending consistent, frequent communication to the user during your turn. When the user asks you to wait or monitor through completion or if it's needed for a longer horizon task, you can sleep for as long as is required (even if longer than 60s) between checks. ", ""]]],
     [27, [["## ", "# "]]],
     [29, [["Disclosure in commentary alone", "Disclosure in progress updates alone"]]],
@@ -194,6 +194,9 @@ const GPT_6_SOL_LEDGER: CodexLedger = {
  *  (ARCH-CONTEXT-033). The reader of a pull request description is the same person. */
 const PR_READER_EDITS: CodexEdits = [["for a reviewer who", "for a reader who"], ["help reviewers assess", "help readers assess"]];
 
+// A fixed report for each finding conflicts with updates only at shifts (PI-AGENT-167).
+const PROGRESS_EDITS: CodexEdits = [[" In progress updates, focus on what you have learned, what remains uncertain, and what the next step will resolve.", ""]];
+
 const GPT_6_ASTRA_FINAL_ANSWER_EDITS = finalAnswerEdits("Do NOT send user facing questions in intermediate commentary messages.", "Do NOT put a final response in the commentary channel. ");
 
 /** The ledger of `gpt-6-astra` and `gpt-6.1-terra`, whose templates are the same. */
@@ -207,6 +210,7 @@ const GPT_6_ASTRA_LEDGER: CodexLedger = {
     [33, [["be useful. ", "be useful."]]],
     [45, [["## ", "# "]]],
     [49, [["practical limits. ", "practical limits."]]],
+    [51, PROGRESS_EDITS],
     [53, [["### ", "## "]]],
     [57, PR_READER_EDITS],
     [73, INTERMEDIATE_HEADING_EDITS],
@@ -226,6 +230,7 @@ const GPT_6_1_SOL_LEDGER: CodexLedger = {
     [33, [["be useful. ", "be useful."]]],
     [47, [["## ", "# "]]],
     [51, [["practical limits. ", "practical limits."]]],
+    [53, PROGRESS_EDITS],
     [55, [["### ", "## "]]],
     [59, PR_READER_EDITS],
     [75, INTERMEDIATE_HEADING_EDITS],
@@ -363,6 +368,9 @@ describe("chat body", () => {
     const noShell = build("claude-sonnet-5.5", { tools: [spec("read")] });
     expect(noShell).toContain("settle that with the tools you have, or report it as an unverified assumption");
     expect(noShell).not.toContain("probe");
+    expect(tuned).toContain("visible tool calls and shell summaries");
+    expect(noShell).not.toContain("shell summaries");
+    expect(noShell).toContain("Consecutive tool calls stay in one group");
     // Workflows alone: the orchestration commitment names only the workflow route.
     const workflows = build("claude-sonnet-5.5", { tools: [...TOOLS, spec("workflow"), spec("ask_user")] });
     expect(workflows).toContain("**Orchestration pays for itself.** Add a reviewer or start a workflow only on a named trigger");
@@ -412,7 +420,8 @@ describe("chat body", () => {
       expect(sections.every((index, at) => index >= 0 && (at === 0 || index > sections[at - 1]!))).toBe(true);
       for (const shared of ["they/them", "Use no name that you made up during the work"]) expect(body).toContain(shared);
       // Each base rule renders once: an add-in block keeps only the conditions that it adds to the base.
-      for (const rule of [...BASE_MARKERS, ...FOLDED_MARKERS, ...BASE_SECTIONS, "closing offers", "one idea per sentence", "one-line update before your first tool call", "A long session is", "If one part is truly blocked"]) expect(occurrences(body, rule)).toBe(1);
+      for (const rule of [...BASE_MARKERS, ...FOLDED_MARKERS, ...BASE_SECTIONS, "closing offers", "one idea per sentence", "Consecutive tool calls stay in one group", "A long session is", "If one part is truly blocked"]) expect(occurrences(body, rule)).toBe(1);
+      for (const obsolete of ["Name the step that you take", "before your first tool call", "what is still uncertain", "roughly every 60 seconds", "what the next step will resolve"]) expect(body).not.toContain(obsolete);
       expect(body).not.toContain("\u2014");
     }
     // Every GPT entry but luna's takes an authorized next step without ending the turn.

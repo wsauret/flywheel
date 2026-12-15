@@ -184,7 +184,7 @@ describe("buildSystemPrompt -- chat", () => {
   });
 
   it("takes communication guidance only from a typed chat-host contribution", () => {
-    const concise = "Give a one-line update before your first tool call";
+    const concise = "Consecutive tool calls stay in one group";
     const evidence = "Ground each claim about code, tests, or tools in what you observed";
     const chat = build();
     expect(chat.split(concise)).toHaveLength(2);
@@ -441,14 +441,14 @@ describe("cross-tool batching guideline", () => {
     expect(result).toContain("such as a database that a client rewrites when it opens it");
     expect(result).toContain("Never send the same call twice in a turn");
     expect(result).toContain("repeat a call only when a failure, a state change, or a verification needs a fresh result");
-    expect(result).toContain("Put a progress update first in the same turn as its calls.");
+    expect(result).toContain("When you send a progress update, include it with the next tool calls instead of a text-only turn.");
     expect(result).toContain("Use a tool only when the task needs it.");
     expect(result).not.toContain("code script");
   });
 
   it("directs predictable steps into one code script when the tree has the code tool, keeping the repeat and progress rules", () => {
     const result = buildSystemPrompt(promptOptions({ corePrompt, tools: [...TOOLS, spec("code")], envBlock: undefined, promptKind: "chat", chatHost: { communication: true } }));
-    expect(result).toContain("- When a task takes several predictable steps, start one code script with the first lookup. Use each result to compute the next calls inside that script. Return only the answer or what you need to decide next. For tools unavailable through code, issue independent calls together in one response. Only parallelize calls when none can change state that another reads. Never send the same call twice in a turn; repeat a call only when a failure, a state change, or a verification needs a fresh result. Put a progress update first in the same turn as its calls.\n");
+    expect(result).toContain("- When a task takes several predictable steps, start one code script with the first lookup. Use each result to compute the next calls inside that script. Return only the answer or what you need to decide next. For tools unavailable through code, issue independent calls together in one response. Only parallelize calls when none can change state that another reads. Never send the same call twice in a turn; repeat a call only when a failure, a state change, or a verification needs a fresh result. When you send a progress update, include it with the next tool calls instead of a text-only turn.\n");
     expect(result).not.toContain(BATCHING);
   });
 
@@ -479,7 +479,7 @@ describe("global guideline selection", () => {
 
     expect(result).toContain("Calls in one turn run concurrently");
     expect(result).not.toContain("saved-output file");
-    expect(result).not.toContain("Give a one-line update before your first tool call");
+    expect(result).not.toContain("Consecutive tool calls stay in one group");
     expect(result).not.toContain("Ground each claim about code, tests, or tools in what you observed");
     expect(result).toContain("Always quote paths");
     expect(result).toContain("# Examples");
