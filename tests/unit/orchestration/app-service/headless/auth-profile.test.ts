@@ -95,6 +95,7 @@ describe("headless auth profile", () => {
       expect(copilotInstanceId).toBe("copilot-work")
       expect(existsSync(authFile)).toBe(false)
       expect(readFileSync(preferencePath, "utf8")).toBe(preferenceBytes)
+      expect(existsSync(join(profileDirectory, "model-preferences-v5.json"))).toBe(false)
     } finally {
       for (const [name, value] of [["FLYWHEEL_AUTH_PROFILE", previous.profile], ["FLYWHEEL_BENCHMARK_AUTH_FILE", previous.file]] as const) {
         if (value === undefined) Reflect.deleteProperty(process.env, name)

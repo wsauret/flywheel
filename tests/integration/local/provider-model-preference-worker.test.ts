@@ -55,7 +55,9 @@ describe("provider-model preferences through the account service runtime", () =>
         rejection = error
       }
       expect(String(rejection)).toContain("stale")
-      expect(fs.existsSync(path.join(userDataRoot, "auth", "profiles", "default", "model-preferences.json"))).toBe(false)
+      const directory = path.join(userDataRoot, "auth", "profiles", "default")
+      expect(fs.existsSync(path.join(directory, "model-preferences.json"))).toBe(false)
+      expect(fs.existsSync(path.join(directory, "model-preferences-v5.json"))).toBe(false)
     })
   }, 60_000)
   test("alternates profile-keyed snapshots and keeps eligibility updates local to each profile", async () => {
