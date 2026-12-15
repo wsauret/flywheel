@@ -1,0 +1,18 @@
+webview/phone/host-theme.css
+  h_4b47e9e4a8b456 3-4
+webview/phone/main.tsx
+  h_4b47e9e4a8b456 136-138,147,151-159,191,243
+webview/src/host.ts
+  h_4b47e9e4a8b456 169-172
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "f1f6aa0c6fdc3bbf8bd2243c6680a60845aab934",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
