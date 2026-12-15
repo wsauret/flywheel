@@ -1,0 +1,50 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 123,131,629,631
+src/orchestration/modules/development/definitions/skills/webview-rendering/references/rules.md
+  h_4b47e9e4a8b456 70,237
+src/protocol/client/chat/transcript/tool-run-category.ts
+  h_4b47e9e4a8b456 11-12,70
+src/protocol/client/chat/transcript/transcript-model.ts
+  h_4b47e9e4a8b456 4,73,76-77,94-95
+src/tui/context/transcript/block-disclosure.ts
+  h_4b47e9e4a8b456 1
+src/tui/transcript/output-blocks/tools/tool-row.tsx
+  h_4b47e9e4a8b456 49,64,467
+src/tui/transcript/output-blocks/tools/tool-run-block.tsx
+  h_4b47e9e4a8b456 10,12,14-15,38,46,48-59,85-115
+src/tui/transcript/output-window/output-window.tsx
+  h_4b47e9e4a8b456 15,263
+tests/unit/protocol/client/chat/transcript/transcript-model.test.ts
+  h_4b47e9e4a8b456 325,329-333,343-348,359
+tests/unit/tui/transcript/output-blocks/merge-explore-reads.test.ts
+  h_4b47e9e4a8b456 38-39,50,65,68,77,91,130-132,142-145,153-154
+tests/unit/tui/transcript/output-blocks/tools/tool-run-block.test.ts
+  h_4b47e9e4a8b456 308,328-334,344,347,365,437,445-447,473,500
+webview/src/app/transcript/blocks/block-disclosure.ts
+  h_4b47e9e4a8b456 1,14,38
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 476
+webview/src/app/transcript/blocks/compact-tool-row.tsx
+  h_4b47e9e4a8b456 11-12,22-23,26-27,46,66
+webview/src/app/transcript/blocks/tools/tool-group-render.test.ts
+  h_4b47e9e4a8b456 14,67-69,218,222,224-225,234-235,239-240,243,247,254-255,257,259,282,284,290-291,293,296-297,311,318-320
+webview/src/app/transcript/blocks/tools/tool-group.tsx
+  h_4b47e9e4a8b456 2,8,11,14,30,41,46,52-54,56,77-78,85-90
+webview/src/app/transcript/blocks/tools/tool-stretch-ownership.test.ts
+  h_4b47e9e4a8b456 56,64,226,248,251,256,258,262,266,270-273,275,277-279,284,291,397
+webview/src/app/transcript/render-ownership-fixture.ts
+  h_4b47e9e4a8b456 177
+webview/src/app/transcript/transcript.tsx
+  h_4b47e9e4a8b456 670
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "81745e748187a0680d07ebcfdc44ecfb39b90d13",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
