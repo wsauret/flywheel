@@ -1,0 +1,20 @@
+webview/phone/push.ts
+  h_4b47e9e4a8b456 46
+webview/src/modules/remote/install-guide.css
+  h_4b47e9e4a8b456 17-35
+webview/src/modules/remote/push-guide.tsx
+  h_4b47e9e4a8b456 1,11-19,21-35
+webview/src/modules/remote/push-registration.test.ts
+  h_4b47e9e4a8b456 1-2,82-106
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "27e59bc5d4d0ac11cf3d901a0d3050b7af2d90e5",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
