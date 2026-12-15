@@ -1,4 +1,4 @@
-const controls = 'button, a[href], summary, label, input[type="button"], input[type="submit"], input[type="reset"], input[type="checkbox"], input[type="radio"], input[type="file"], [role="button"], [role="option"], [role="menuitem"], [role="radio"], [role="checkbox"], .changes-file-header'
+const controls = 'button, a[href], summary, label, input[type="button"], input[type="submit"], input[type="reset"], input[type="checkbox"], input[type="radio"], input[type="file"], [role="button"], [role="option"], [role="menuitem"], [role="radio"], [role="checkbox"]'
 const nativeGestures = 'textarea, select, [contenteditable], input:not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]), [role="slider"], .selection-grip'
 
 /** The document members touch activation listens on and reads. */
