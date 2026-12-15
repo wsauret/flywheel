@@ -1,0 +1,16 @@
+.claude-plugin/marketplace.json
+  h_4b47e9e4a8b456 13-14
+package.json
+  h_4b47e9e4a8b456 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "6643a41ba843450294e88f59d0bb72b7de7ea377",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
