@@ -1,0 +1,32 @@
+webview/src/app/app-readiness-fixture.tsx
+  h_4b47e9e4a8b456 14,31,35,46,98-101,109,148,159,163
+webview/src/app/app-readiness.test.ts
+  h_4b47e9e4a8b456 126,212-215,218,376,463-470,498,501,506,548-552,579-582,586-607
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 154-158,493-503,508-511,596,598-602,616-618
+webview/src/app/composer/composer-commands.test.ts
+  h_4b47e9e4a8b456 288-289
+webview/src/app/composer/composer.tsx
+  h_4b47e9e4a8b456 291-292,295
+webview/src/app/screens/persistent-pane.tsx
+  h_4b47e9e4a8b456 3,9,13,18
+webview/src/app/sheets/providers/provider-view-model.ts
+  h_4b47e9e4a8b456 7-18
+webview/src/app/sheets/providers/providers-sheet-interaction.test.ts
+  h_4b47e9e4a8b456 9-19
+webview/src/app/sheets/providers/providers-sheet.tsx
+  h_4b47e9e4a8b456 3,10,72,393-395,410-412
+webview/src/styles/app.css
+  h_4b47e9e4a8b456 95-96,98-99,375
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "709b715fb83ceec7e3cdfe0f26247e454694974e",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
