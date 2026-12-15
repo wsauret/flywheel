@@ -272,9 +272,11 @@ describe("one artifact engine run", () => {
 
   test("a login at its plan's usage limit is held until the reset that the engine reports, and the run says so", async () => {
     const config = engineConfig();
-    const owner = createProviderAvailability();
     const login = { accountId: "uuid-a", config };
     const limit = fixtures.weeklyLimit;
+    const resetsAtMs = limit.rateLimitInfo.resetsAt * 1000;
+    let nowMs = resetsAtMs - 1;
+    const owner = createProviderAvailability({ now: () => nowMs });
     const engine = fakeEngine([
       { report: limit.rateLimitInfo },
       { message: { type: "assistant", error: limit.assistant.error, message: { content: [{ type: "text", text: limit.assistant.text }] }, parent_tool_use_id: null } },
@@ -285,7 +287,9 @@ describe("one artifact engine run", () => {
 
     expect(failure).toBeInstanceOf(ArtifactLoginHeld);
     expect(failure).toMatchObject({ message: expect.stringContaining("You've hit your weekly limit \u00b7 resets Dec 15") });
-    expect(artifactUsage("default", login, owner).heldUntilMs).toBe(limit.rateLimitInfo.resetsAt * 1000);
+    expect(artifactUsage("default", login, owner).heldUntilMs).toBe(resetsAtMs);
+    nowMs = resetsAtMs;
+    expect(artifactUsage("default", login, owner).heldUntilMs).toBeUndefined();
   });
 
   test("an abort ends the run while its engine still waits for the login's token refresh before it stops", async () => {
