@@ -1,0 +1,34 @@
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 55,83,129-132
+src/agent-skills/design/SKILL.md
+  h_4b47e9e4a8b456 22-26
+src/orchestration/agent-runtime/request/prompt/global-guidelines.ts
+  h_4b47e9e4a8b456 19
+src/orchestration/agent-runtime/request/prompt/model-chat-body.ts
+  h_4b47e9e4a8b456 55,101,288,390,413
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 1372,1658,1670
+tests/unit/orchestration/agent-runtime/golden/three-hop-requests.json
+  h_4b47e9e4a8b456 10,156,331,538,676,849
+tests/unit/orchestration/agent-runtime/request/prompt/agent-prompt.test.ts
+  h_4b47e9e4a8b456 271
+tests/unit/orchestration/agent-runtime/request/prompt/model-chat-body.test.ts
+  h_4b47e9e4a8b456 57,96,99-100,197-199,213,233,371-373,423-424
+tests/unit/orchestration/agent-runtime/request/prompt/system-prompt-assembler.test.ts
+  h_4b47e9e4a8b456 187,444,451,482
+tests/unit/orchestration/agent-runtime/runner/runner.test.ts
+  h_4b47e9e4a8b456 427
+tests/unit/workflows/built-in-skills.test.ts
+  h_4b47e9e4a8b456 246-254
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "1f65c540b8cf1409220491cc6e39b825e4656d29",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
