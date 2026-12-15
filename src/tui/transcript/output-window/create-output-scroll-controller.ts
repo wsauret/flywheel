@@ -13,7 +13,6 @@ import {
   frameEdgeSignals,
   maxScrollTop,
   patchScrollBoxHooks,
-  recordKnownBlockHeights,
   recordZeroHeightBlocks,
   seedRevealedBlockEstimates,
   type MountedRowRegistry,
@@ -99,7 +98,7 @@ export interface TranscriptSelectionAutoScroll {
 export interface OutputScrollController {
   readonly heightIndex: Accessor<HeightIndex>
   readonly heightIndexRecord: Accessor<import("./output-window-scroll.js").TranscriptHeightIndexRecord>
-  readonly viewport: Accessor<{ readonly scrollTop: number; readonly viewportRows: number }>
+  readonly viewport: Accessor<{ readonly scrollTop: number; readonly viewportRows: number; readonly dragging: boolean }>
   readonly attach: (el: ScrollBoxRenderable) => void
   readonly page: (action: "page-up" | "page-down" | "half-page-up" | "half-page-down") => void
   readonly toTop: () => void
@@ -207,7 +206,8 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
 
   // scrollTop seeded at the restored offset so the virtualized window mounts the
   // right neighborhood on the first render pass, before the first frame syncs.
-  const [viewport, setViewport] = createSignal({ scrollTop: state.offset, viewportRows: 0 })
+  let dragging = false
+  const [viewport, setViewport] = createSignal({ scrollTop: state.offset, viewportRows: 0, dragging })
   const telemetry = createOutputWindowScrollTelemetry({
     snapshot: () => untrack(snapshot),
     anchor: () => state.anchor,
@@ -231,9 +231,9 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
   onCleanup(() => fights.close())
 
   const syncViewport = (e: ScrollBoxRenderable) => setViewport((v) => (
-    v.scrollTop === e.scrollTop && v.viewportRows === e.viewport.height
+    v.scrollTop === e.scrollTop && v.viewportRows === e.viewport.height && v.dragging === dragging
       ? v
-      : { scrollTop: e.scrollTop, viewportRows: e.viewport.height }
+      : { scrollTop: e.scrollTop, viewportRows: e.viewport.height, dragging }
   ))
   const leadingRows = () => deps.leadingRows?.() ?? 0
 
@@ -254,11 +254,12 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
     telemetry.changed(source, e, beforeTop)
   }
 
-  /** Explicit navigation (page, top, bottom, scrollbar, selection): it
+  /** Explicit navigation (page, top, bottom, selection): it
    *  replaces the wheel rows that still wait, then moves like any input. */
   function captureUserOffset(e: ScrollBoxRenderable, target: number, source: string): void {
     pendingWheelRows = 0
     adoptUserOffset(e, target, source)
+    syncViewport(e)
   }
 
   /** Every user move funnels here: adopt the new offset (clamped at input
@@ -273,7 +274,6 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
     if (direction === -1 || direction === 1) inputDirection = direction
     state.offset = Math.max(0, Math.min(target, maxScrollTop(e)))
     writeScroll(e, state.offset, source)
-    syncViewport(e)
     const snap = untrack(snapshot)
     captureAnchor(snap)
     pendingToggle = undefined
@@ -358,13 +358,8 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
     return true
   }
 
-  // Seed effect: full local estimates once per estimate-array identity (seed
-  // paths replace the array; the 16ms delta path never touches it), point
-  // updates from the incremental delta path per flush, zero-height blocks from
-  // the projection. Reads snapshot/index but NOT extentVersion, so it never
-  // self-triggers off its own index writes; measured-wins keeps a re-seed of a
-  // measured block a no-op.
-  let lastSeededEstimates: TranscriptSnapshot["heightEstimates"] | undefined
+  // Page estimates arrive with the index. A streaming flush supplies only
+  // changed blocks, and the projection supplies the hidden rows.
   let priorZeroHeightBlocks = new Set<number>()
   let lastZeroHeightBlockIndices: readonly number[] | undefined
   createEffect(() => {
@@ -372,7 +367,6 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
     const index = heightIndex()
     const zeroHeightBlockIndices = projection().zeroHeightBlockIndices
     if (!snap) return
-    const estimates = snap.heightEstimates
     // Tracked on purpose: the incremental delta path moves estimatedRows in
     // place per flush, making this effect the drain point for point updates.
     void snap.window.estimatedRows
@@ -385,11 +379,6 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
         const currentZeroHeightBlocks = new Set(zeroHeightBlockIndices)
         seedRevealedBlockEstimates(index, priorZeroHeightBlocks, currentZeroHeightBlocks)
         priorZeroHeightBlocks = currentZeroHeightBlocks
-      }
-      if (estimates !== lastSeededEstimates) {
-        lastSeededEstimates = estimates
-        recordKnownBlockHeights(index, snap, zeroHeightBlockIndices)
-        return
       }
       // The delta path's point updates, seeded instead of re-reading a
       // whole-window estimate array per flush.
@@ -697,13 +686,6 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
     if (el) onWheel(el, event)
   }
 
-  /** Scrollbar press or drag: the base handler already applied it to
-   *  scrollTop; a drag is EXPLICIT input, so adopting the applied position is
-   *  intent, not inference. */
-  function onScrollbarDrag(e: ScrollBoxRenderable): void {
-    captureUserOffset(e, e.scrollTop, "user.scrollbar")
-  }
-
   function updateSelectionFocus(e: ScrollBoxRenderable): void {
     if (!selectionPointer) return
     const right = e.viewport.x + Math.max(0, e.viewport.width - 1)
@@ -835,11 +817,26 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
       const bar = e.verticalScrollBar
       return !bar.visible || x < bar.x || x >= bar.x + bar.width || y < bar.y || y >= bar.y + bar.height
     }
+    // OpenTUI applies each scrollbar report to scrollTop. Adopt that intent
+    // immediately, but mount only the last position before the first layout.
+    // Waiting until onFrame would paint once before those rows can measure.
+    let dragFrame: number | undefined
+    const onScrollbarDrag = (event: MouseEvent) => {
+      pendingWheelRows = 0
+      dragging = event.type === "drag"
+      // Drag-end and release can report the same position after paint. Its
+      // text anchor already accounts for rows the index has yet to measure.
+      if (e.scrollTop !== state.offset) adoptUserOffset(e, e.scrollTop, "user.scrollbar")
+      dragFrame ??= e.ctx.requestAnimationFrame(() => {
+        dragFrame = undefined
+        syncViewport(e)
+      })
+    }
     const restore = patchScrollBoxHooks(e, {
       onFrameStart: () => untrack(onFrame),
       onFrame: () => untrack(() => batch(onRowsMeasured)),
       onWheel: (event) => untrack(() => wheel(event)),
-      onScrollbarDrag: () => untrack(() => onScrollbarDrag(e)),
+      onScrollbarDrag: (event) => untrack(() => onScrollbarDrag(event)),
       onSelectionDrag: (event) => untrack(() => updateSelectionDrag(event.x, event.y)),
       onSelectionEnd: () => untrack(stopSelectionDrag),
       // Later native layout rounds can move reactive spacers and re-clamp the
@@ -860,7 +857,12 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
         writeScroll(e, state.offset, "resize.reassert")
       }),
     })
-    onCleanup(() => { stopSelectionDrag(); restore(); el = undefined })
+    onCleanup(() => {
+      if (dragFrame !== undefined) e.ctx.cancelAnimationFrame(dragFrame)
+      stopSelectionDrag()
+      restore()
+      el = undefined
+    })
   }
 
   return {

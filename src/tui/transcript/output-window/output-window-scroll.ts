@@ -84,12 +84,8 @@ export function projectedTotalRows(index: HeightIndex, zeroHeightBlockIndices: r
 }
 
 
-function heightIndexConfig(snapshot: TranscriptSnapshot | undefined): HeightIndexConfig {
-  return {
-    itemCount: snapshot?.totalBlocks ?? 0,
-    estimatedRows: DEFAULT_ESTIMATE,
-    initialEstimates: snapshot?.heightEstimates.map((estimate) => [estimate.blockIndex, estimate.rows] as const) ?? [],
-  }
+function snapshotEstimates(snapshot: TranscriptSnapshot): NonNullable<HeightIndexConfig["initialEstimates"]> {
+  return snapshot.heightEstimates.map(({ blockIndex, rows }) => [blockIndex, rows] as const)
 }
 
 /** The transcript's long-lived height index survives live growth and OutputWindow
@@ -111,21 +107,30 @@ export function createSnapshotHeightIndex(deps: {
     const totalBlocks = snap?.totalBlocks ?? 0
     const cached = slot.heightIndex
     if (cached && cached.generation === generation) {
-      // Same reference out: downstream consumers are not re-notified through the
-      // memo, re-run via their own snapshot/extentVersion tracking, and read the
-      // resized index synchronously. resize makes no reactive writes.
       cached.index.resize(totalBlocks)
       if (cached.toggles !== nextToggles) {
         cached.toggles = nextToggles
         cached.index.demoteAllToEstimates()
         untrack(() => deps.onDemote?.(cached.index))
       }
+      // Solid reconciles a page into the existing estimates array. Seed by
+      // epoch before the viewport selects its synchronous cover, or it mounts
+      // multiline blocks at the default height and replaces them after layout.
+      if (snap && cached.seedEpoch !== snap.seedEpoch) {
+        cached.seedEpoch = snap.seedEpoch
+        cached.index.seedEstimatedBatch(untrack(() => snapshotEstimates(snap)))
+      }
       return cached
     }
-    const created = createHeightIndex(untrack(() => heightIndexConfig(snap)))
+    const created = createHeightIndex({
+      itemCount: totalBlocks,
+      estimatedRows: DEFAULT_ESTIMATE,
+      initialEstimates: snap && untrack(() => snapshotEstimates(snap)),
+    })
     slot.heightIndex = {
       index: created,
       generation,
+      seedEpoch: snap?.seedEpoch,
       toggles: nextToggles,
       eagerCompleted: false,
       eagerStartedAt: undefined,
@@ -138,6 +143,7 @@ export function createSnapshotHeightIndex(deps: {
 export interface TranscriptHeightIndexRecord {
   readonly index: HeightIndex
   readonly generation: number
+  seedEpoch?: number
   toggles: string
   eagerCompleted: boolean
   eagerStartedAt: number | undefined
@@ -259,7 +265,7 @@ interface ScrollBoxHookHandlers {
   /** Wheel input, routed to the controller INSTEAD of OpenTUI's base handler. */
   readonly onWheel: (event: MouseEvent) => void
   /** Scrollbar press or drag (after the base handler applied it). */
-  readonly onScrollbarDrag: () => void
+  readonly onScrollbarDrag: (event: MouseEvent) => void
   /** Native selection dragging, observed after OpenTUI updates its auto-scroll target. */
   readonly onSelectionDrag: (event: MouseEvent) => void
   readonly onSelectionEnd: () => void
@@ -297,7 +303,7 @@ export function patchScrollBoxHooks(e: ScrollBoxRenderable, handlers: ScrollBoxH
     baseMouseEvent?.(event)
     // The base handler stops the propagation of each press, drag, and release
     // that it applies to a scrollbar.
-    if (event.propagationStopped) handlers.onScrollbarDrag()
+    if (event.propagationStopped) handlers.onScrollbarDrag(event)
     else if (event.type === "drag" && event.isDragging) handlers.onSelectionDrag(event)
     else if (event.type === "up" || event.type === "drag-end") handlers.onSelectionEnd()
   })
@@ -318,12 +324,6 @@ export function recordZeroHeightBlocks(index: HeightIndex, zeroHeightBlockIndice
 export function seedRevealedBlockEstimates(index: HeightIndex, prior: ReadonlySet<number>, current: ReadonlySet<number>): void {
   const revealed = [...prior].filter((blockIndex) => !current.has(blockIndex))
   if (revealed.length > 0) index.seedEstimatedBatch(revealed.map((blockIndex) => [blockIndex, DEFAULT_ESTIMATE] as const))
-}
-
-export function recordKnownBlockHeights(index: HeightIndex, snapshot: TranscriptSnapshot, zeroHeightBlockIndices: readonly number[]): void {
-  const estimates = snapshot.heightEstimates.map((estimate) => [estimate.blockIndex, estimate.rows] as const)
-  if (estimates.length > 0) index.seedEstimatedBatch(estimates)
-  recordZeroHeightBlocks(index, zeroHeightBlockIndices)
 }
 
 /** Live mounted transcript rows, keyed by renderable: the source positions

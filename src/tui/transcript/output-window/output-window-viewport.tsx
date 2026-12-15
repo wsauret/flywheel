@@ -8,6 +8,7 @@ import { Key } from "@solid-primitives/keyed"
 import { type Accessor, createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js"
 import type { DiffColorMode } from "../../../orchestration/config/schema/schema.js"
 import type { HeightIndex } from "./create-height-index.js"
+import type { OutputScrollController } from "./create-output-scroll-controller.js"
 import { OVERSCAN_ROWS, type PresentedTerminalRow, visibleBlockIdentity } from "../output-blocks/visible-output-blocks.js"
 import type { OutputTranscriptView, TranscriptSnapshot } from "../transcript-store/output-transcript-cache-types.js"
 import { BlockRenderer } from "../output-blocks/block-renderer.js"
@@ -30,7 +31,7 @@ interface TranscriptViewportProps {
   snapshot: Accessor<TranscriptSnapshot | undefined>
   projection: Accessor<TranscriptWindowProjection>
   heightIndexRecord: Accessor<TranscriptHeightIndexRecord>
-  viewport: Accessor<{ readonly scrollTop: number; readonly viewportRows: number }>
+  viewport: OutputScrollController["viewport"]
   transcript: OutputTranscriptView
   tailCanGrow: boolean
   showThinking?: boolean
@@ -197,7 +198,10 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       // virtualize) - big sessions must slice from the first frame.
       const fitsBudget = snap !== undefined && snap.totalBlocks <= RESIDENT_BLOCK_BUDGET
       const eagerMeasuring = fitsBudget && !fullyMeasured(record, indices, hydratedToHead)
-      const goal = eagerMeasuring ? { start: 0, end: indices.length } : mountedProjectionRange(indices, index, viewport)
+      // A thumb step can skip the entire overscan. Keep the synchronous
+      // cover and its safety margin, then backfill after release.
+      const must = viewportRange(indices, index, viewport)
+      const goal = viewport.dragging ? must : eagerMeasuring ? { start: 0, end: indices.length } : mountedProjectionRange(indices, index, viewport)
       const scrollingUp = viewport.scrollTop < lastScrollTop
       lastScrollTop = viewport.scrollTop
       const prev = emittedAbs === undefined
@@ -206,7 +210,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       const next = widenTowards({
         prev,
         goal,
-        must: viewportRange(indices, index, viewport),
+        must,
         budget: MOUNT_BUDGET_BLOCKS,
         upFirst: scrollingUp,
       })

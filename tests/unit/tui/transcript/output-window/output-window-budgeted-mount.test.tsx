@@ -22,7 +22,7 @@ import { buildMutationDiff } from "../../../../../src/infra/substrate/file-mutat
 import { getToolDisplay, resolveToolRowPresentation } from "../../../../../src/infra/substrate/output/tools/tool-display-registry.js"
 import { createBlockDisclosureChannel } from "../../../../../src/tui/context/transcript/block-disclosure.js"
 import { mutationEvidenceFixture } from "../../../../fixtures/mutation-evidence-fixture.js"
-import { makeView, renderScheduledFrame, renderWindow as renderScheduledWindow, snapshot, transcriptOf } from "./_output-window-transcript.js"
+import { makeView, renderScheduledFrame, renderWindow as renderScheduledWindow, snapshot, transcriptOf, windowOf } from "./_output-window-transcript.js"
 
 type TranscriptWindow = TranscriptSnapshot["window"]
 
@@ -155,6 +155,40 @@ function frameTicker(scrollbox: ScrollBoxRenderable, result: { flush: () => Prom
 }
 
 describe("OutputWindow budgeted mounting", () => {
+  it("mounts only the last scrollbar position of a burst before paint", async () => {
+    const blocks = Array.from({ length: 1000 }, (_, i) => textBlock(i + 1))
+    const clock = new ManualClock()
+    const { view } = makeView(snapshot({
+      blocks, totalBlocks: 1001,
+      window: windowOf({ startBlockIndex: 1, endBlockIndex: 1000, hasBefore: true }),
+    }))
+    const { result, scrollbox } = await renderScheduledWindow(view, 20, 80, "workflow-agent", false, clock)
+    try {
+      const bar = scrollbox.verticalScrollBar
+      const track = bar.x + bar.width - 1
+      const bottom = bar.y + bar.height - 1
+      const mounted = new Set(scrollbox.getChildren())
+      await result.mockMouse.pressDown(track, bottom)
+      for (const y of [bottom - 4, bottom - 8, bottom - 12, bottom - 16]) {
+        await result.mockMouse.moveTo(track, y)
+        expect(scrollbox.getChildren().every(row => mounted.has(row))).toBe(true)
+      }
+      await renderScheduledFrame(result, clock)
+      const firstRow = () => /row \d+/u.exec(result.captureCharFrame())?.[0]
+      const painted = firstRow()
+      expect(painted).toMatch(/^row 1\d\d$/u)
+      while (result.renderer.getSchedulerState().hasScheduledRender) await renderScheduledFrame(result, clock)
+      expect(firstRow()).toBe(painted)
+      const duringDrag = scrollbox.getChildren().length
+      await result.mockMouse.release(track, bottom - 16)
+      await renderScheduledFrame(result, clock)
+      expect(firstRow()).toBe(painted)
+      expect(scrollbox.getChildren().length).toBeGreaterThan(duringDrag)
+    } finally {
+      result.renderer.destroy()
+    }
+  })
+
   it("grows the eager measure pass a bounded batch per frame instead of mounting the whole session", async () => {
     // 601 head-hydrated blocks fit the resident budget, so the old eager path
     // mounted all of them before the first paint. Budgeted growth must paint

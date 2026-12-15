@@ -2,7 +2,7 @@
 
 import type { ScrollBoxRenderable } from "@opentui/core"
 import { testRender } from "@opentui/solid"
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import { createComponent } from "solid-js/web"
@@ -14,7 +14,7 @@ import type { TranscriptFollow } from "../../../../../src/tui/transcript/output-
 import type { TranscriptLayoutSlot } from "../../../../../src/tui/transcript/output-window/output-window-scroll.js"
 import { wheelProfileFor } from "../../../../../src/tui/transcript/output-window/output-window-wheel.js"
 import { DEFAULT_ESTIMATE, heightEstimatesFromBlocks } from "../../../../../src/tui/transcript/transcript-store/output-height-estimates.js"
-import { fakeRuntimeClient, liveView } from "../../hooks/_output-transcript-cache-fixtures.js"
+import { fakeRuntimeClient, liveView, rangeOk } from "../../hooks/_output-transcript-cache-fixtures.js"
 import { scrollFrameHook } from "../../../../helpers/scroll-frame-hook.js"
 
 type TranscriptWindow = TranscriptSnapshot["window"]
@@ -95,6 +95,42 @@ async function renderWindow(
 
 
 describe("OutputWindow near-edge paging", () => {
+  it("uses a loaded page's multiline heights for the first viewport cover", async () => {
+    const fake = fakeRuntimeClient()
+    const { dispose, output } = createRoot(cleanup => ({ dispose: cleanup, output: createOutputTranscriptCache({ appService: fake.client }) }))
+    output.retain("chat")
+    const tail = Array.from({ length: 100 }, (_, i) => textBlock(`tail-${i}`, `tail ${i}`))
+    const opening = output.open("chat")
+    fake.settleTotal(0, 1100)
+    fake.settleRange(0, rangeOk(tail, { startBlockIndex: 1000, endBlockIndex: 1099, hasBefore: true }))
+    await opening
+    const [command, setCommand] = createSignal<OutputWindowCommand>()
+    const slot: TranscriptLayoutSlot = {}
+    const { result, scrollbox } = await renderWindow(output.bindSession(() => "chat"), () => {}, command, slot)
+    const mounts = spyOn(scrollbox, "add")
+    try {
+      setCommand({ id: 1, type: "top" })
+      await result.flush()
+      mounts.mockClear()
+      const older = Array.from({ length: 1000 }, (_, i) => textBlock(`older-${i}`, `answer ${i}\n${"line\n".repeat(23)}last`))
+      const paging = output.loadPage("chat", "older")
+      fake.settleRange(1, rangeOk(older, { startBlockIndex: 0, endBlockIndex: 999, hasAfter: true }))
+      expect(await paging).toBe("loaded")
+
+      // A page is reconciled into the same store. Even its unmounted blocks
+      // must occupy their multiline extent before the first layout measures them.
+      const index = slot.heightIndex!.index
+      expect(index.hasMeasured(500)).toBe(false)
+      expect(index.blockIndexToRowOffset(501) - index.blockIndexToRowOffset(500)).toBe(25)
+      expect(mounts.mock.calls.length).toBeGreaterThan(0)
+      expect(mounts.mock.calls.length).toBeLessThan(25)
+    } finally {
+      mounts.mockRestore()
+      result.renderer.destroy()
+      dispose()
+    }
+  })
+
   it("repairs an underfilled resident window by paging older, not by re-hydrating the anchor", async () => {
     // The collapsed-window failure shape: a recovery repave left 2 resident
     // blocks at the tail of a long transcript (hasBefore=true), shorter than
