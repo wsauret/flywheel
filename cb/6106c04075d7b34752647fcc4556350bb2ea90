@@ -1,0 +1,14 @@
+webview/src/app/sheets/settings/appearance.test.ts
+  h_4b47e9e4a8b456 4,11,15-16,21-23,28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "cb6106c04075d7b34752647fcc4556350bb2ea90",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
