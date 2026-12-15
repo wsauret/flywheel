@@ -1,9 +1,12 @@
+import type { createChildViewerOpener } from "../../../../src/tui/child-viewer/create-child-viewer-opener.js"
+import { createChatSubmissions } from "../../../../src/protocol/client/chat/chat-submissions.js"
 import type { SessionSurface } from "../../../../src/tui/hooks/state/sessions/create-session-surface.js"
 import type { WorkflowCards } from "../../../../src/tui/modules/workflows/cards.js"
 import { transcriptOf } from "../transcript/output-window/_output-window-transcript.js"
 import type { ChildSessionBodyProps } from "../../../../src/tui/child-viewer/child-session-body.js"
 import type { ViewerComposerHost } from "../../../../src/tui/child-viewer/child-session-viewer.js"
 import { createComposerAttachSlot } from "../../../../src/tui/components/composer/attachments/create-composer-attach-slot.js"
+import { createKeymap } from "../../../../src/tui/terminal/keymap/keymap.js"
 
 /** Workflow cards for viewers that show no workflow card. */
 export const noWorkflowCards: WorkflowCards = {
@@ -48,8 +51,32 @@ export function childBodyProps(): Pick<ChildSessionBodyProps, "layoutSlot" | "cr
   }
 }
 
+/** The props the shell's viewer factory supplies to every viewer the opener pushes. */
+export function openerViewerProps(overrides: Partial<ReturnType<Parameters<typeof createChildViewerOpener>[0]["viewer"]>> = {}): ReturnType<Parameters<typeof createChildViewerOpener>[0]["viewer"]> {
+  return {
+    ...childBodyProps(),
+    createSurface: () => viewerSurface("subagent"),
+    appService: { dispatch: async () => { throw new Error("unexpected dispatch") }, query: async () => { throw new Error("unexpected query") } },
+    submissions: createChatSubmissions({ lanes: { onLane: () => () => {} }, dispatch: async () => { throw new Error("unexpected send") } }),
+    compactionThreshold: () => undefined,
+    ...overrides,
+  }
+}
+
 /** A viewer composer's host with an empty clipboard and a slot of its own,
  *  and nowhere to say an attachment refusal. */
 export function viewerComposer(overrides: Partial<ViewerComposerHost> = {}): ViewerComposerHost & { report: (message: string) => void } {
-  return { clipboard: { copy: async () => {}, readImage: async () => null }, attachSlot: createComposerAttachSlot(), report: () => {}, ...overrides }
+  return {
+    keymap: createKeymap().keymap,
+    slashCatalog: () => [
+      { id: "effort", value: "/effort", title: "Model and effort" },
+      { id: "settings", value: "/settings", title: "Settings", aliases: ["config"], footer: "/settings /config" },
+      { id: "help", value: "/help", title: "Commands" },
+    ],
+    dispatchableNames: () => ["effort", "settings", "config", "set", "help", "resume"],
+    commandFrequency: () => new Map([["settings", 3]]),
+    history: { entries: () => ["earlier message"], add: () => {} },
+    projectFiles: async () => [],
+    clipboard: { copy: async () => {}, readImage: async () => null }, attachSlot: createComposerAttachSlot(), report: () => {}, ...overrides,
+  }
 }

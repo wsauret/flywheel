@@ -4,12 +4,12 @@ import type { TuiModule } from "../../tui-module.js"
 export const subscriptionUsageTui = {
   id: "subscription-usage",
   surfaces: [
-    { id: USAGE_SURFACE, loadController: async () => (await import("./surface.js")).createUsageSurface },
-    { id: USAGE_SPEND_SURFACE, loadController: async () => {
+    { id: USAGE_SURFACE, foregroundChat: true, loadController: async () => (await import("./surface.js")).createUsageSurface },
+    { id: USAGE_SPEND_SURFACE, foregroundChat: true, loadController: async () => {
       const { createUsageSurface } = await import("./surface.js")
       return (host) => createUsageSurface(host, "spend")
     } },
-    { id: USAGE_STATS_SURFACE, loadController: async () => (await import("./stats-surface.js")).createStatsSurface },
+    { id: USAGE_STATS_SURFACE, foregroundChat: true, loadController: async () => (await import("./stats-surface.js")).createStatsSurface },
   ],
   status: async ({ client, foregroundId }) => {
     const sessionId = foregroundId()

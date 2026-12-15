@@ -1,5 +1,16 @@
-import type { BuiltInCommandDescriptor, CommandSurfaceTarget, OffCommandDescriptor, RuntimeCommandCatalog } from "../../../../src/protocol/commands/command-catalog-protocol-types.js"
-import type { CommandCatalogReadiness } from "../../../../src/protocol/client/commands/slash-route.js"
+import type { BuiltInCommandDescriptor, OffCommandDescriptor, RuntimeCommandCatalog } from "../../../../src/protocol/commands/command-catalog-protocol-types.js"
+import { chatOnlyCommandNotice, type CommandCatalogReadiness } from "../../../../src/protocol/client/commands/slash-route.js"
+import { sessionControls } from "../../../../src/protocol/client/work/session-controls.js"
+import type { SessionRow } from "../../../../src/protocol/runtime/app-service-types.js"
+
+export type CommandRoute = Pick<BuiltInCommandDescriptor, "id" | "opens" | "target">
+
+/** The panel, typed commands and runtime dispatch use the same agent admission rule. */
+export function handlerRefusal(command: CommandRoute, row: Pick<SessionRow, "kind" | "admittedActions"> | undefined): string | undefined {
+  if (row?.kind !== "subagent" && row?.kind !== "workflow-agent") return undefined
+  if (command.opens !== undefined || command.target?.kind !== "transcript-in-view") return chatOnlyCommandNotice(command.id, row.kind)
+  return sessionControls(row).message ? undefined : "This session is read-only"
+}
 
 /** This client's copy of the runtime's command catalog. */
 export interface CommandRoster extends CommandCatalogReadiness {
@@ -11,7 +22,7 @@ export interface CommandRoster extends CommandCatalogReadiness {
   /** The built-in a slash token names, by id or alias, with the catalog
    *  revision an invocation of it echoes, and the surface it opens, at its
    *  target, when the runtime publishes that as its whole effect. */
-  builtIn(name: string): { readonly id: string; readonly revision: number; readonly opens?: string; readonly target?: CommandSurfaceTarget } | undefined
+  builtIn(name: string): (CommandRoute & { readonly revision: number }) | undefined
   accept(published: RuntimeCommandCatalog): void
 }
 

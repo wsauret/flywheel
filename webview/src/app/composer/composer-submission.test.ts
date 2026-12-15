@@ -344,8 +344,12 @@ test("a member view sends ordinary session input and takes no file", async () =>
   } finally { mounted.dispose() }
 })
 
-test("an agent view and a subagent view refuse an unknown token and a chat command, and open a surface, never sending any", () => {
-  const mounted = mountComposerSubmission()
+test("agent views run transcript commands and open surfaces but refuse unknown and chat-only commands", () => {
+  const mounted = mountComposerSubmission({ catalog: { revision: 1, offCommands: [], builtInCommands: [
+    { id: "compact", title: "Compact conversation", description: "", aliases: [] },
+    { id: "status", title: "Status", description: "", aliases: [], opens: "status" },
+    { id: "persistent", title: "Persistent", description: "", aliases: [], target: { kind: "transcript-in-view" } },
+  ] } })
   try {
     for (const [open, view] of [[() => { mounted.openWorkflow(true); mounted.openAgent("t2") }, "workflow agent"], [() => { mounted.closeAgent(); mounted.closeWorkflow(); mounted.openSubagent() }, "subagent"]] as const) {
       open()
@@ -370,6 +374,22 @@ test("an agent view and a subagent view refuse an unknown token and a chat comma
       mounted.send()
       assert.equal(mounted.opened.at(-1), "status")
       assert.equal(mounted.text(), "")
+      const before = mounted.commands.length
+      mounted.type("/pers")
+      assert.deepEqual(mounted.selected(), ["Persistent"])
+      mounted.enter()
+      assert.equal(mounted.text(), "")
+      mounted.type("/persistent on")
+      assert.deepEqual(mounted.labels(), [])
+      mounted.enter()
+      mounted.type("/persistent off")
+      mounted.send()
+      assert.equal(mounted.text(), "")
+      assert.deepEqual(mounted.commands.slice(before), [
+        { name: "persistent", args: undefined },
+        { name: "persistent", args: "on" },
+        { name: "persistent", args: "off" },
+      ])
     }
     assert.deepEqual(mounted.sent, [])
     assert.deepEqual(mounted.commands.filter((command) => command.name === "compact"), [])

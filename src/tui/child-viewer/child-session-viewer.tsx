@@ -2,7 +2,7 @@
 
 import { useTerminalSize } from "@tui/context/terminal-size.js"
 import { KeyEvent as NativeKeyEvent, RenderableEvents, StyledText, fg as stFg, type PasteEvent, type TextareaRenderable } from "@opentui/core"
-import { createEffect, createMemo, createSignal, untrack, type Accessor } from "solid-js"
+import { createEffect, createMemo, createSignal, onCleanup, untrack, type Accessor } from "solid-js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import type { RuntimeClient } from "../../protocol/runtime/app-service-types.js"
 import type { OutputWindowCommandType } from "../transcript/output-window/output-window.js"
@@ -21,7 +21,9 @@ import type { ChatSubmissions } from "../../protocol/client/chat/chat-submission
 import { createPromptAttachments } from "../components/composer/attachments/composer-attachments.js"
 import type { ComposerAttachSlot } from "../components/composer/attachments/create-composer-attach-slot.js"
 import { mergeComposerDrafts } from "../components/composer/composer-draft.js"
+import { createComposerEditor, type ComposerEditor, type ComposerSuggestions } from "../components/composer/suggestions/composer-editor.js"
 import type { Clipboard } from "../terminal/clipboard.js"
+import type { Keymap } from "../terminal/keymap/keymap.js"
 
 type KeyEvent = TextEntryKeyEvent
 
@@ -50,9 +52,9 @@ export interface ChildSessionViewerInput extends ChildSessionBodyInput {
   bindAgentMove(move: (direction: 1 | -1) => boolean): void
 }
 
-/** What a viewer's composer shares with the chat composer: the clipboard
- *  that ctrl+v reads an image from, and the slot that `/attach` writes to. */
-export interface ViewerComposerHost {
+/** The shell supplies the agent catalog and shares history, files and clipboard with chat. */
+export interface ViewerComposerHost extends ComposerSuggestions {
+  readonly keymap: Pick<Keymap, "resolve">
   readonly clipboard: Clipboard
   readonly attachSlot: ComposerAttachSlot
 }
@@ -76,6 +78,7 @@ export function createChildSessionViewerInput(deps: ViewerComposerHost & {
   const [text, setText] = createSignal("")
   const [lines, setLines] = createSignal(1)
   let prompt: TextareaRenderable | undefined
+  let editor: ComposerEditor | undefined
   let dispatchOutput: ((command: OutputWindowCommandType) => void) | undefined
   let messaging = NO_MESSAGING
   let back: () => "close" | "none" = () => "none"
@@ -102,6 +105,7 @@ export function createChildSessionViewerInput(deps: ViewerComposerHost & {
   }
   function edited(): void {
     if (rewriting) return
+    editor?.historyPopup.close()
     attachments.reconcilePendingMarkers()
     measure()
     attachments.syncExtmarks()
@@ -145,18 +149,29 @@ export function createChildSessionViewerInput(deps: ViewerComposerHost & {
     submitting = true
     // A command keeps the attachment state: `/attach` captured this draft and
     // adds its files once the chooser closes.
-    const submission = value.startsWith("/")
-      ? deps.dispatchCommand(value).then((accepted) => { if (accepted) removeSubmitted(raw) })
-      : sendMessage(raw, value).then((accepted) => {
-        if (accepted && removeSubmitted(raw)) attachments.restore(attachments.serialize(draftText()))
-      })
-    void submission.finally(() => { submitting = false; returnDraft() })
+    const command = value.startsWith("/")
+    const submission = command ? deps.dispatchCommand(value) : sendMessage(raw, value)
+    void submission.then((accepted) => {
+      if (!accepted) return
+      deps.history.add(raw)
+      if (removeSubmitted(raw) && !command) attachments.restore(attachments.serialize(draftText()))
+    }).finally(() => { submitting = false; returnDraft() })
   }
   return {
     text,
     lines,
     finish() { finished = true; returnDraft() },
-    attach(value, syntax) {
+    mountEditor() {
+      const slashCatalog = createMemo(deps.slashCatalog)
+      const mounted = createComposerEditor({
+        ...deps, slashCatalog, inputText: text, replaceContent: writeDraft, edited, submit,
+        completableNames: () => slashCatalog().flatMap(row => [row.id, ...(row.aliases ?? [])]),
+      })
+      editor = mounted
+      onCleanup(() => { if (editor === mounted) editor = undefined })
+      return mounted
+    },
+    attach(value) {
       prompt = value
       // The draft outlives the textarea: a composer that hides and shows
       // again takes the draft back.
@@ -164,18 +179,15 @@ export function createChildSessionViewerInput(deps: ViewerComposerHost & {
       const draft = untrack(text)
       if (draft.length > 0 && value.plainText.length === 0) value.insertText(draft)
       value.onContentChange = edited
-      value.onCursorChange = measure
       attachments.attach(value)
       value.once(RenderableEvents.DESTROYED, deps.attachSlot.register(attachments.captureAppender))
-      createEffect(() => {
-        value.syntaxStyle = syntax()
-        attachments.syncExtmarks()
-      })
+      editor?.attach(value, attachments.syncExtmarks, measure)
       measure()
     },
     focus() { prompt?.focus() },
     onKey(event) {
       event.preventDefault?.()
+      if (messaging.shown() && prompt && editor?.handleKey(event, prompt)) return
       if (event.name === "escape") { deps.onClose(); return }
       if (event.name === "left" && (!messaging.shown() || untrack(text) === "") && back() === "close") {
         deps.onClose()
@@ -188,6 +200,11 @@ export function createChildSessionViewerInput(deps: ViewerComposerHost & {
       }
       if (!messaging.shown()) return
       finished = false
+      const shortcut = deps.keymap.resolve(event)
+      if (shortcut && deps.slashCatalog().some(command => command.id === shortcut)) {
+        void deps.dispatchCommand(`/${shortcut}`)
+        return
+      }
       if (event.name === "v" && (event.ctrl || event.super)) {
         void attachments.pasteFromClipboard(undefined).then((pasted) => { if (pasted) edited() })
         return
@@ -204,9 +221,14 @@ export function createChildSessionViewerInput(deps: ViewerComposerHost & {
           }) ?? null
         },
         restore: () => {},
+        history: () => editor?.historyPopup.open(),
         settle: (pending) => {
+          const owner = editor
           void Promise.resolve(pending).then((recalled) => {
-            if (!recalled) return
+            if (!recalled) {
+              if (!finished && owner === editor && messaging.shown() && !draftText()) owner?.historyPopup.open()
+              return
+            }
             const input = normalizeChatInput(recalled)
             const current = draftText()
             const merged = mergeComposerDrafts(

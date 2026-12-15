@@ -25,7 +25,7 @@ import type { WebSearchProvider, WebSearchProviderId } from "../agent-runtime/we
 import type { CommandMenuPosition, CommandOutcome, CommandReading, CommandSurfaceTarget } from "../../protocol/commands/command-catalog-protocol-types.js"
 import type { ModuleHealthCheck } from "../app-service/definitions/commands/module-health.js"
 import type { CliNounContribution } from "./cli-contribution.js"
-import type { CommandHost } from "../app-service/definitions/commands/command-host.js"
+import type { CommandHost, TranscriptCommandHost } from "../app-service/definitions/commands/command-host.js"
 import type { AccountModuleProtocolServices, ModuleProtocolContribution } from "../app-service/module-protocol-host.js"
 import type { ModuleProcessServices, ModuleServiceInstance, PortableModuleServices } from "../app-service/executor/execution/module-service-host.js"
 import type { AccountModuleService, AccountModuleServiceInputs, AccountModuleServiceOptions, AccountProjectModuleServices, ControlModuleServices } from "../app-service/account/projects/account-module-services.js"
@@ -535,10 +535,16 @@ export type FirstPartyModule = ModuleDescriptor<FirstPartyContributionMap, First
  *  effect is opening the client surface `opens`, which the catalog publishes
  *  so that every client opens it without asking the runtime, and so also
  *  while the runtime does not answer, at `target` inside it. */
-export type ModuleCommandMetadata = ModuleCommandIdentity & (
-  | { readonly execute: (host: CommandHost, argument: string | undefined) => Promise<CommandOutcome> }
-  | { readonly opens: string; readonly target?: CommandSurfaceTarget }
-)
+export type ModuleCommandMetadata =
+  | ModuleCommandIdentity & { readonly target?: never; readonly execute: (host: CommandHost, argument: string | undefined) => Promise<CommandOutcome> }
+  | TranscriptCommand
+  | ModuleCommandIdentity & { readonly opens: string; readonly target?: CommandSurfaceTarget }
+
+/** Only this handler admits an editable agent as well as a chat (ARCH-PROTOCOL-037). */
+export interface TranscriptCommand extends ModuleCommandIdentity {
+  readonly target: Extract<CommandSurfaceTarget, { kind: "transcript-in-view" }>
+  readonly execute: (host: TranscriptCommandHost, argument: string | undefined) => Promise<CommandOutcome>
+}
 
 export interface ModuleCommandIdentity {
   readonly id: string

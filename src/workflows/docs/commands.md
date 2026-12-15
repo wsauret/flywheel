@@ -2,7 +2,7 @@
 
 This file is generated from the command definitions. Run `bun run docs:generate` to update it.
 
-Type a command at the start of the prompt, or choose it in the command palette (`ctrl+p`). Installed skills add commands of their own, which this page does not list.
+Type a command at the start of the prompt, or choose it in the command palette (`ctrl+p`). In the terminal, chat and agent prompts suggest commands available in that view. Tab completes a command. Enter runs it.
 
 | Command | Aliases | Key | Description |
 | --- | --- | --- | --- |
@@ -29,7 +29,7 @@ Type a command at the start of the prompt, or choose it in the command palette (
 | `/new` |  | `ctrl+n` | Start a new chat session |
 | `/notifications` |  |  | View project notifications |
 | `/papercuts` |  |  | Drain project papercuts in the foreground chat, with any words that follow the command as direction |
-| `/persistent` |  |  | Show or set how deeply this chat verifies its work: auto, on, or off |
+| `/persistent` |  |  | Show or set how deeply this chat or agent verifies its work: auto, on, or off |
 | `/profile` |  |  | Pick or name an auth profile for this chat, new chats or both |
 | `/reclaim-storage` | `/vacuum` |  | Show how much space this project's Flywheel store can give back, and reclaim it |
 | `/remote` | `/pair`, `/phone` |  | Pair a phone or a browser and manage remote access |

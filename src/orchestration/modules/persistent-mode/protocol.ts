@@ -26,7 +26,7 @@ export function createPersistentProtocol(services: PersistentServices): ModulePr
       persistentSnapshot: async ({ sessionId }) => {
         const snapshotPosition = services.snapshotPosition({ kind: "cursor", cursor: sessionDomainCursor("persistent-mode", sessionId) })
         const kind = services.sessionStore.get(sessionId)?.kind ?? (await services.manager.read(sessionId))?.kind
-        const mode = kind === "chat" ? await createPersistentProjection(services.projectionReader, sessionId).replay() : null
+        const mode = kind === undefined || kind === "workflow" ? null : await createPersistentProjection(services.projectionReader, sessionId).replay()
         return { mode, snapshotPosition }
       },
     },

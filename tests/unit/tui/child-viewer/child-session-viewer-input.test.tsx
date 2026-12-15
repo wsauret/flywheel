@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, mock } from "bun:test"
 import * as fs from "node:fs"
 import * as path from "node:path"
 import { PasteEvent } from "@opentui/core"
-import { createSignal } from "solid-js"
+import { createSignal, For } from "solid-js"
 import { useKeyboard } from "@opentui/solid"
 import { testRender } from "../../../helpers/tui-render.js"
 import { ChildSessionViewer, createChildSessionViewerInput as createInput } from "../../../../src/tui/child-viewer/child-session-viewer.js"
@@ -11,11 +11,12 @@ import { createTerminalChatSubmissions } from "../../../../src/tui/hooks/create-
 import { createComposerReturns } from "../../../../src/protocol/client/chat/composer-returns.js"
 import type { FrontendMutation } from "../../../../src/protocol/runtime/app-service-types.js"
 import { normalizeChatInput, type ChatInput, type ChatInputLike } from "../../../../src/infra/substrate/events/chat-input.js"
-import { childBodyProps, viewerComposer, viewerSurface } from "./_child-session-viewer-fixtures.js"
+import { childBodyProps, openerViewerProps, viewerComposer, viewerSurface } from "./_child-session-viewer-fixtures.js"
 import { transcriptOf } from "../transcript/output-window/_output-window-transcript.js"
 import { ComposerBody, ComposerFrame, composerBodyGeometry } from "../../../../src/tui/components/composer/frame/composer-frame.js"
 import { ThemeProvider, useTheme } from "../../../../src/tui/context/theme.js"
-import { createModalStack } from "../../../../src/tui/components/modal-stack.js"
+import { createChildViewerOpener } from "../../../../src/tui/child-viewer/create-child-viewer-opener.js"
+import { createModalStack, createOverlayLayers } from "../../../../src/tui/components/modal-stack.js"
 import { createPromptBorderChunks } from "../../../../src/tui/components/composer/frame/composer-border-labels.js"
 import { TickPoolProvider } from "../../../../src/tui/context/tick-pool-context.js"
 import flywheelTheme from "../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
@@ -32,15 +33,15 @@ async function createChildSessionViewerInput(deps: { onClose: () => void; onSubm
   const input = createInput({ ...deps.composer ?? viewerComposer(), onClose: deps.onClose, dispatchCommand: deps.dispatchCommand ?? (async () => false) })
   input.bindMessaging({ admits: () => true, shown: () => true, send: deps.onSubmit })
   function Prompt() {
-    const themeContext = useTheme()
-    const { theme } = themeContext
+    const { theme } = useTheme()
+    const editor = input.mountEditor()
     useKeyboard(input.onKey)
     const border = createPromptBorderChunks({ theme, lineWidth: () => 80, idle: () => false, status: () => null,
       layout: () => ({ modelLabel: "Child model high", hints: [], update: undefined, sessionsClickHint: null }) })
-    return <ComposerFrame theme={theme} width={80} bodyHeight={composerBodyGeometry(80, input.lines()).height}
+    return <ComposerFrame theme={theme} width={80} popupHeight={editor.popupHeight()} popup={<editor.Popup width={76} />} bodyHeight={composerBodyGeometry(80, input.lines()).height}
       topRightChunks={border.topRightChunks} bottomLeftChunks={border.bottomLeftChunks} bottomRightChunks={border.bottomRightChunks} controls={border.controls} actions={{ model: openModel }}>
       <ComposerBody theme={theme} width={80} lines={input.lines()} text={input.text()} placeholder="Message this subagent"
-        attach={(prompt) => { input.attach(prompt, () => themeContext.syntax); prompt.focus() }} onSubmit={input.submit} />
+        attach={(prompt) => { input.attach(prompt); prompt.focus() }} onSubmit={input.submit} />
     </ComposerFrame>
   }
   const render = await testRender(() => <ThemeProvider mode="dark"><TickPoolProvider><Prompt /></TickPoolProvider></ThemeProvider>, { width: 80, height: 12 })
@@ -50,6 +51,80 @@ async function createChildSessionViewerInput(deps: { onClose: () => void; onSubm
 }
 
 describe("child session viewer input owner", () => {
+  it("routes completion through the viewer overlay before navigation and submits only the chosen command", async () => {
+    const overlay = createOverlayLayers()
+    const dispatched: string[] = []
+    const history: string[] = []
+    const query = Promise.withResolvers<string>()
+    const places = createChildViewerOpener({
+      viewerLayer: overlay.viewer, navigateUri: () => {}, showToast: () => {}, openModuleSession: async () => false,
+      client: { query: async () => { throw new Error("unexpected query") } },
+      dispatchCommand: async (text) => { dispatched.push(text); return text !== "/set" },
+      composer: viewerComposer({
+        history: { entries: () => history, add: (text) => { history.push(text) } },
+        projectFiles: async (token) => { query.resolve(token); return [{ path: "src/view.ts", directory: false }] },
+      }),
+      viewer: () => openerViewerProps(),
+    })
+    places.openChild({ id: "child", kind: "subagent" })
+    await Bun.sleep(0)
+    const render = await testRender(() => <ThemeProvider mode="dark"><TickPoolProvider>
+      <For each={overlay.viewer.stack}>{(entry) => <box position="absolute">{typeof entry.element === "function" ? entry.element() : entry.element}</box>}</For>
+    </TickPoolProvider></ThemeProvider>, { width: 100, height: 32 })
+    renders.push(render)
+    await render.flush()
+    overlay.viewer.paste("/")
+    await render.flush()
+    const menu = render.captureCharFrame()
+    expect(menu).toContain("/settings /config")
+    expect(menu.indexOf("/settings")).toBeLessThan(menu.indexOf("/effort"))
+    overlay.input({ name: "down" })
+    overlay.input({ name: "tab" })
+    await render.flush()
+    expect(render.captureCharFrame()).toContain("> /effort")
+    expect(dispatched).toEqual([])
+    overlay.input({ name: "return" })
+    await render.flush()
+    expect(dispatched).toEqual(["/effort"])
+    expect(history).toEqual(["/effort "])
+    overlay.viewer.paste("/con")
+    await render.flush()
+    overlay.input({ name: "escape" })
+    await render.flush()
+    expect(render.captureCharFrame()).toContain("> /con")
+    expect(render.captureCharFrame()).not.toContain("/settings /config")
+    overlay.viewer.paste("f")
+    await render.flush()
+    const rows = render.captureCharFrame().split("\n")
+    const y = rows.findIndex(row => row.includes("/settings /config"))
+    expect(y).toBeGreaterThan(0)
+    await render.mockMouse.click(rows[y]!.indexOf("/settings") + 1, y)
+    await render.flush()
+    expect(dispatched).toEqual(["/effort", "/settings"])
+    overlay.viewer.paste("see @vie")
+    expect(await query.promise).toBe("vie")
+    await render.flush()
+    expect(render.captureCharFrame()).toContain("@view.ts")
+    overlay.input({ name: "return" })
+    await render.flush()
+    expect(render.captureCharFrame()).toContain("> see @src/view.ts ")
+    overlay.input({ name: "p", ctrl: true })
+    overlay.input({ name: "r", ctrl: true })
+    await render.flush()
+    expect(dispatched).toEqual(["/effort", "/settings", "/help"])
+    expect(render.captureCharFrame()).toContain("> see @src/view.ts ")
+    overlay.input({ name: "a", ctrl: true, shift: true })
+    overlay.input({ name: "backspace" })
+    overlay.viewer.paste("/set")
+    await render.flush()
+    overlay.input({ name: "return" })
+    await render.flush()
+    expect(dispatched.at(-1)).toBe("/set")
+    expect(render.captureCharFrame()).toContain("> /set")
+    overlay.input({ name: "escape" })
+    expect(overlay.viewer.stack).toHaveLength(0)
+  })
+
   it("sends through the terminal owner and claims its unread return without a duplicate queued row", async () => {
     const sent: FrontendMutation[] = []
     const lanes = { onLane: () => () => {} }
@@ -264,6 +339,22 @@ describe("child session viewer input owner", () => {
     expect(input.text()).toBe("new draft\n\nqueued words")
     input.onKey({ name: "up" })
     expect(recall).toHaveBeenCalledTimes(1)
+  })
+  it("opens history only after an empty unread recall and inserts without sending", async () => {
+    const send = mock(async () => true)
+    const input = await createChildSessionViewerInput({ onClose: () => {}, onSubmit: send })
+    const pending = Promise.withResolvers<null>()
+    input.bindMessaging({ admits: () => true, shown: () => true, send, recall: () => pending.promise })
+    input.onKey({ name: "up" })
+    const render = renders.at(-1)!
+    await render.flush()
+    expect(render.captureCharFrame()).not.toContain("earlier message")
+    pending.resolve(null)
+    await render.flush()
+    expect(render.captureCharFrame()).toContain("earlier message")
+    input.onKey({ name: "return" })
+    expect(input.text()).toBe("earlier message")
+    expect(send).not.toHaveBeenCalled()
   })
   it("returns a recall that settles after finish to the parent draft", async () => {
     const recalled = Promise.withResolvers<{ text: string } | null>()

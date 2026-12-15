@@ -6,6 +6,7 @@ import { isClientSheetId, type ClientSheetId } from "../../../../../src/protocol
 import { describeUpdateStatus } from "../../../../../src/protocol/client/runtime/copy/update-status-copy.js"
 import { chatOnlyCommandNotice, UNKNOWN_COMMAND_NOTICE } from "../../../../../src/protocol/client/commands/slash-route.js"
 import { summaryOf } from "../../../client/session/view-state.js"
+import { handlerRefusal, type CommandRoute } from "../../../client/commands/command-choices.js"
 import type { ClientContextValue } from "../../client-context.js"
 import { openFont, openTheme } from "../settings/appearance.js"
 import { requestServiceRestart } from "../workspace/service-restart.js"
@@ -132,15 +133,13 @@ export function offeredCommandGroups(client: ClientContextValue) {
  *  here. In an agent's view, a command opens its surface for that agent, and
  *  one that acts on a chat is refused under the command's own token, as the
  *  terminal names it. */
-export function commandRefusal(client: ClientContextValue, command: Pick<BuiltInCommandDescriptor, "id" | "opens">, argument?: string): string | undefined {
+export function commandRefusal(client: ClientContextValue, command: CommandRoute, argument?: string): string | undefined {
   if (command.opens !== undefined) {
     const surface = client.surface(command.opens)
     return surface === undefined ? UNKNOWN_COMMAND_NOTICE : surface.refusal?.(argument)
   }
   const state = client.state()
-  const agent = summaryOf(state, state.sessionId)?.kind
-  if (agent !== "subagent" && agent !== "workflow-agent") return undefined
-  return chatOnlyCommandNotice(command.id, agent)
+  return handlerRefusal(command, summaryOf(state, state.sessionId))
 }
 
 /** Resolves a surface id to this client's place for it: a kernel surface,

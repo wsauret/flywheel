@@ -19,7 +19,7 @@ import type { TranscriptLayoutSlot } from "../../../../src/tui/transcript/output
 import type { StatusView } from "../../../../src/protocol/session/status-protocol-types.js"
 import { sessionServingLabel, type RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
 import type { FrontendMutation, SubagentSessionAction } from "../../../../src/protocol/runtime/app-service-types.js"
-import { viewerSurface, viewerComposer } from "./_child-session-viewer-fixtures.js"
+import { openerViewerProps, viewerSurface, viewerComposer } from "./_child-session-viewer-fixtures.js"
 import flywheelTheme from "../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../src/tui/context/theme/resolve.js"
 import { ChildSessionBody } from "../../../../src/tui/child-viewer/child-session-body.js"
@@ -64,24 +64,6 @@ async function renderViewer(surface: SessionSurface, input: ReturnType<typeof cr
   renders.push(render)
   await render.renderOnce()
   return render
-}
-
-/** The props the shell's viewer factory supplies to every viewer the opener pushes. */
-function openerViewerProps(overrides: Partial<ReturnType<Parameters<typeof createChildViewerOpener>[0]["viewer"]>> = {}): ReturnType<Parameters<typeof createChildViewerOpener>[0]["viewer"]> {
-  return {
-    createSurface: () => viewerSurface("subagent"),
-    appService: { dispatch: async () => { throw new Error("unexpected dispatch") }, query: unexpectedQuery },
-    submissions: createChatSubmissions({ lanes: { onLane: () => () => {} }, dispatch: async () => { throw new Error("unexpected send") } }),
-    layoutSlot: {},
-    createProcessControls: () => ({ status: () => undefined, onDetach: () => {}, onStop: () => {} }),
-    sessionIntro: { runtimeIdentity: () => ({ version: "test", buildId: null }), showBuild: () => false, projectRoot: () => "/repo", accountHome: "/home", userDataRoot: "/home/.flywheel",
-      branchName: () => undefined, modelLabel: () => "Child model", profileName: () => undefined,
-      fontTipDismissed: () => true, tabsHintDismissed: () => true, onDismissTabsHint: () => {}, moduleRows: () => [] },
-    showThinking: () => false, diffColors: () => "theme",
-    roleView: () => undefined, childStatus: () => ({ waitingOn: undefined }), ensureChildViews: () => {},
-    modelLabel: () => "Child model", onOpenModel: () => {}, transcriptInView: { show: () => {} }, onOpenBackground: () => {}, followBackground: () => () => {}, compactionThreshold: () => undefined,
-    ...overrides,
-  }
 }
 
 describe("child session viewer", () => {
@@ -149,6 +131,7 @@ describe("child session viewer", () => {
     expect(onOpenModel.mock.calls).toEqual([[surface.summary()!.title]])
     expect(openChatModel).not.toHaveBeenCalled()
     expect(transcriptInView.agentInView()).toBe("subagent")
+    expect(transcriptInView.editableAgentId()).toBe("child")
     setActive(false)
     expect(transcriptInView.agentInView()).toBeUndefined()
     transcriptInView.openModel()

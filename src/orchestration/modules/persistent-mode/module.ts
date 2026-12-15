@@ -16,14 +16,15 @@ interface PersistentRuntime {
 const persistentRuntime = moduleRuntimeHandle<PersistentRuntime>("persistent-mode")
 
 function createPersistentRuntime({ purpose, sessionId, projectionReader }: ModuleRuntimeServices): PersistentRuntime | undefined {
-  if (purpose.kind !== "interactive-chat" || !sessionId || !projectionReader) return undefined
+  const agent = purpose.kind === "subagent" || purpose.kind === "workflow-agent"
+  if ((!agent && purpose.kind !== "interactive-chat") || !sessionId || !projectionReader) return undefined
   const projection = createPersistentProjection(projectionReader, sessionId)
   // Request preparation renders the prompt before reading the reminder. A choice
   // committed between those steps belongs to the next request, not this one.
   let holds = false
   return {
     async render() {
-      const guidance = persistentGuidance(await projection.replay())
+      const guidance = persistentGuidance(await projection.replay(), agent ? "agent" : "chat")
       holds = guidance !== undefined
       return guidance
     },
@@ -42,7 +43,7 @@ export const persistentModule = {
     { domain: "commands", id: "persistent", value: persistentCommand },
     { domain: "settings", id: "persistent-mode", value: {
       control: "binary", topic: "Agents & workflows", shortcutRank: 160, label: "Persistent mode",
-      description: "Use /persistent to choose how deeply each chat verifies its work",
+      description: "Use /persistent to choose how deeply each chat or agent verifies its work",
     } },
     { domain: "promptFragments", id: "persistent", value: {
       order: 3,

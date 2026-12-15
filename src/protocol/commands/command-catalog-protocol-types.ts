@@ -36,7 +36,7 @@ export type KernelSurface =
 /** A place inside a surface that a command opens at. */
 export type SurfacePlace = "authentication"
 
-/** Where inside its surface a command lands. `place` is a nested target: the
+/** Where a command acts. `place` is a nested target: the
  *  named place inside the surface, which a client without that place maps to
  *  its own home for it. `transcript-in-view` is a contextual target: the
  *  session whose transcript the person sees when the command runs, whether a
@@ -77,7 +77,8 @@ export interface BuiltInCommandDescriptor {
    *  need the runtime, also while the runtime does not answer. Absent for a
    *  command the runtime executes. */
   readonly opens?: string
-  /** Where inside `opens` the command lands. */
+  /** Where inside `opens` the command lands, or `transcript-in-view` for
+   *  a runtime handler that also admits editable agent sessions. */
   readonly target?: CommandSurfaceTarget
   readonly menu?: CommandMenuPosition
   readonly reading?: CommandReading
@@ -122,7 +123,7 @@ export interface RuntimeCommandInvocation {
   readonly id: string
   /** The catalog revision the client rendered. A mismatch answers `stale`. */
   readonly revision: number
-  /** The chat session the command acts in, when the client has one in front. */
+  /** The chat in front, or the agent in view for a transcript-targeted command. */
   readonly sessionId?: string
   /** The user's raw argument text, verbatim. */
   readonly argument?: string

@@ -152,7 +152,8 @@ export function builtInCommandDescriptor(command: ModuleCommandMetadata): BuiltI
   const { id, title, description, aliases, menu, reading } = command
   return {
     id, title, description, aliases,
-    ...("opens" in command ? { opens: command.opens, ...(command.target === undefined ? {} : { target: command.target }) } : {}),
+    ...("opens" in command ? { opens: command.opens } : {}),
+    ...(command.target === undefined ? {} : { target: command.target }),
     ...(menu === undefined ? {} : { menu }),
     ...(reading === undefined ? {} : { reading }),
   }

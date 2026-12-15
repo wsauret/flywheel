@@ -2,6 +2,8 @@ import type { AsyncEventStateReadSurface } from "../../../infra/substrate/store/
 import type { ChildRunStatus, ChildSessionRow, StoppedBy, SubagentSessionAction } from "../../../protocol/runtime/app-service-types.js"
 import { installedChildSessionHistory } from "./module-session-operations.js"
 import type { ChildSessionRun } from "../../module-contract/module-seams.js"
+import { workflowRunReader } from "../../module-contract/module-catalog.js"
+import type { ReplayedSession } from "../metadata/schemas.js"
 import { readPlannedSessionContinuationAsync } from "./planned-session-continuation.js"
 import type { SessionLifecycleState } from "../metadata/types.js"
 import { isFinalSubagentRun } from "./child-continuation.js"
@@ -23,6 +25,14 @@ export async function readChildSessionRunEvidence(reader: AsyncEventStateReadSur
     ...(run ? { run: { status: run.status, ...(run.interruptionReason ? { interruptionReason: run.interruptionReason } : {}) } } : {}),
     continuationAuthorized: await readPlannedSessionContinuationAsync(reader, sessionId) !== null,
   }
+}
+
+/** A workflow agent accepts input only for the running attempt it serves now. */
+export async function workflowMemberActive(reader: AsyncEventStateReadSurface, session: Extract<ReplayedSession, { kind: "workflow-agent" }>): Promise<boolean> {
+  const member = session.workflowMembership
+  if (member.kind !== "attempt") return false
+  const attempt = await workflowRunReader(reader).readMemberAttempt(member.workflowId, { attemptId: member.attemptId, conversationId: session.conversationId })
+  return attempt?.state._tag === "running" && attempt.conversationId === session.conversationId
 }
 
 /** Why a Resume of a final subagent refuses, or nothing for a child that is

@@ -4,6 +4,7 @@ import { createSignal } from "solid-js"
 import { testRender } from "../../../helpers/tui-render.js"
 import { TextAttributes, TextRenderable, type Renderable } from "@opentui/core"
 import { WorkflowAgentViewer, type WorkflowAgentViewerProps } from "../../../../src/tui/modules/workflows/agent-viewer.js"
+import { createTranscriptInView } from "../../../../src/tui/hooks/transcript/transcript-in-view.js"
 import { createChildSessionViewerInput } from "../../../../src/tui/child-viewer/child-session-viewer.js"
 import { ThemeProvider } from "../../../../src/tui/context/theme.js"
 import { TickPoolProvider } from "../../../../src/tui/context/tick-pool-context.js"
@@ -270,7 +271,12 @@ describe("workflow agent viewer", () => {
   })
 
   it("moves with Tab through the agents that started, opens a settled agent pinned, and shows no composer for a finished agent", async () => {
-    const { frame, input, render } = await renderAgent({ target: { kind: "agent", agentNodeId: stage(1, 1) } }, mapRun)
+    const transcriptInView = createTranscriptInView(() => {})
+    const { frame, input, render } = await renderAgent({
+      target: { kind: "agent", agentNodeId: stage(1, 1) },
+      body: () => ({ ...childBodyProps(), transcriptInView }),
+    }, mapRun)
+    expect(transcriptInView.editableAgentId()).toBeUndefined()
     // Item a failed in implement: the view stays on that agent and takes no
     // message.
     expect(frame()).toMatch(/implement › a +failed/)
@@ -281,6 +287,21 @@ describe("workflow agent viewer", () => {
     expect(frame()).toMatch(/implement › b +running/)
     expect(frame()).toContain("Next agent 2/3 tab")
     expect(frame()).toContain("Message item b")
+    expect(transcriptInView.editableAgentId()).toBe(`member-${attemptOf(stage(2, 1))}`)
+    input.onPaste("/eff")
+    await render.flush()
+    expect(frame()).toContain("Model and effort")
+    input.onKey({ name: "tab", shift: true })
+    await render.flush()
+    expect(transcriptInView.editableAgentId()).toBeUndefined()
+    input.onKey({ name: "tab" })
+    await render.flush()
+    expect(frame()).toContain("> /eff")
+    expect(frame()).toContain("Model and effort")
+    input.onKey({ name: "tab" })
+    await render.flush()
+    expect(input.text()).toBe("/effort ")
+    expect(frame()).toContain("Next agent 2/3 tab")
     input.onKey({ name: "tab", shift: true })
     input.onKey({ name: "tab", shift: true })
     await render.flush()

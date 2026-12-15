@@ -20,6 +20,12 @@ import type { JSX } from "solid-js"
  *  its home under `modules/<id>/` plus this one line. */
 export const TUI_MODULES = [remoteTui, experimentsTui, mcpTui, sideQuestionTui, projectNotificationsTui, subscriptionUsageTui, workflowsTui, bugReportsTui, reclaimStorageTui] as const satisfies readonly TuiModule[]
 
+/** Module surfaces that read the foreground chat rather than the open agent. */
+export const foregroundModuleSurfaces: ReadonlySet<string> = new Set(
+  TUI_MODULES.flatMap((module: TuiModule) => (module.surfaces ?? []).flatMap(surface =>
+    "foregroundChat" in surface && surface.foregroundChat ? [surface.id] : [])),
+)
+
 /** Composes the installed client contributions once, independent of admission to new work. */
 export function createTuiModuleClients(host: TuiModuleClientHost): readonly TuiModuleClient[] {
   return TUI_MODULES.flatMap((module: TuiModule) => module.createClient ? [module.createClient(host)] : [])

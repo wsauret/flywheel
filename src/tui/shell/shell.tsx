@@ -169,11 +169,12 @@ function ShellLayout(props: FlywheelShellProps) {
     tabsHintDismissed: tabsHint.dismissed,
     onDismissTabsHint: () => { void tabsHint.dismiss() },
   }
-  const navigation = createShellNavigation({ appService, stateRoot, launchState, composer, places, overlays, processControls, transcriptLayout, sessionIntro, clipboard, dispatchCommand: dispatchCommand.call })
-  openSession.bind(navigation.activateSessionById)
-  openTarget.bind(navigation.openTarget)
   const commands = createShellCommands({ appService, composer, places, overlays, providerSetup: setup, dispatchOutputCommand, findBar })
   dispatchCommand.bind(commands.dispatch.dispatch)
+  const navigation = createShellNavigation({ appService, stateRoot, launchState, composer, places, overlays, processControls, transcriptLayout, sessionIntro, clipboard,
+    dispatchCommand: commands.dispatch.dispatch, dispatchableNames: commands.dispatch.dispatchableNames })
+  openSession.bind(navigation.activateSessionById)
+  openTarget.bind(navigation.openTarget)
 
   onMount(() => {
     traceShellMount(renderer)

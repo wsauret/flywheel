@@ -1,4 +1,5 @@
 import { useOverlay } from "@tui/components/modal/modal"
+import { useKeymap } from "@tui/context/keymap"
 import type { LaunchState } from "../../infra/update/distribution/launch-state.js"
 import { effectiveSessionShortTitle, type AttachedRuntimeClient, type SessionRow } from "../../protocol/runtime/app-service-types.js"
 import type { BackgroundWorkTarget } from "../../protocol/session/background-index-protocol-types.js"
@@ -25,7 +26,8 @@ interface ShellNavigationDeps {
   readonly appService: AttachedRuntimeClient
   readonly stateRoot: string
   readonly launchState: LaunchState | undefined
-  readonly composer: Pick<ShellComposerCore, "draftCache" | "submissions" | "composerReturns" | "handle" | "attachSlot">
+  readonly composer: Pick<ShellComposerCore, "draftCache" | "submissions" | "composerReturns" | "handle" | "attachSlot" | "promptHistory" | "commandUses" | "agentSlashCatalog" | "projectFiles">
+  readonly dispatchableNames: () => string[]
   readonly clipboard: Clipboard
   readonly places: ShellPlaces
   readonly overlays: Pick<ShellOverlays, "modals" | "transcriptInView">
@@ -41,8 +43,13 @@ interface ShellNavigationDeps {
 export function createShellNavigation(deps: ShellNavigationDeps) {
   const { signals, services } = useShellState()
   const overlay = useOverlay()
+  const { keymap } = useKeymap()
   const { places, composer } = deps
-  const viewerComposer = { clipboard: deps.clipboard, attachSlot: composer.attachSlot }
+  const viewerComposer = {
+    keymap, clipboard: deps.clipboard, attachSlot: composer.attachSlot, history: composer.promptHistory,
+    commandFrequency: composer.commandUses, slashCatalog: composer.agentSlashCatalog,
+    dispatchableNames: deps.dispatchableNames, projectFiles: composer.projectFiles,
+  }
   const { openActiveModelPicker, openWorkflowModels, openBackgroundModal, openSessionsModal, openThemeModal } = deps.overlays.modals
   const viewer: Parameters<typeof createChildViewerOpener>[0]["viewer"] = (sessionId) => ({
     createSurface: services.createSessionSurface,

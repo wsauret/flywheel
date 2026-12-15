@@ -41,7 +41,7 @@ interface ShellOverlaysDeps {
   readonly launcher: LauncherScope
   readonly clipboard: Clipboard
   readonly settingsOperations: SettingsOperations
-  readonly composer: Pick<ShellComposerCore, "sessionControls" | "attachSlot" | "commandCatalog">
+  readonly composer: Pick<ShellComposerCore, "sessionControls" | "attachSlot" | "commandCatalog" | "agentCatalog">
   readonly places: ShellPlaces
   readonly navigateToProcess: (toolUseId: string) => void
   /** Opens the find bar over the transcript, with the command's argument as the pattern. */
@@ -92,7 +92,7 @@ export function createShellOverlays(deps: ShellOverlaysDeps) {
     settings: services.settings, runtimeConfig: deps.runtimeConfig, settingsOperations: deps.settingsOperations,
     signInPage: signInPage(deps.attach),
     onPaletteActivate: (text) => { void deps.dispatchCommand(text) },
-    commands: composer.commandCatalog,
+    commands: () => transcriptInView.agentInView() ? composer.agentCatalog() : composer.commandCatalog(),
     moduleStatusRows: slots.statusRows,
     moduleSettingsRows: slots.settingsRows,
     refreshModuleStatus: slots.refreshStatus,
@@ -125,7 +125,7 @@ export function createShellOverlays(deps: ShellOverlaysDeps) {
     missing: (surface) => services.showToast({ message: `This client has no "${surface}" surface`, variant: "warning" }) })
   openSurface.bind(router)
   const captureSurfaceOpener = createSurfaceOpener({
-    sessionId: signals.foregroundId,
+    sessionId: () => transcriptInView.currentAgent()?.sessionId ?? signals.foregroundId(),
     placement: signals.foregroundRevision,
     surfaces: () => [modal.stack, overlay.viewer.stack],
     openSurface: (surface, isCurrent, opening) => router(surface, { ...opening, isCurrent }),

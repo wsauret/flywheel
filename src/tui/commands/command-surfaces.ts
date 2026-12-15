@@ -3,6 +3,11 @@ import type { SurfaceOpening } from "../../protocol/client/commands/surface-pres
 import type { ModuleRowAction } from "../../protocol/protocol-module.js"
 import type { ModalContext, ModalHandle } from "../components/modal-stack.js"
 
+/** These kernel surfaces use the foreground tab, not the transcript in the viewer. */
+export const foregroundChatSurfaces: ReadonlySet<string> = new Set([
+  "background", "auth-profiles", "resume", "status", "find", "close-chat",
+] satisfies KernelSurface[])
+
 /** A nested row keeps its parent open and must not outlive it during lazy loading. */
 export type TerminalRowAction = ModuleRowAction & { readonly parent?: ModalHandle }
 

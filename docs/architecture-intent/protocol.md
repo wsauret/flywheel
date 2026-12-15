@@ -199,7 +199,7 @@ The runtime publishes the selected modules, the derived Workflows mode, catalog 
 
 ## ARCH-PROTOCOL-037: Commands cross as published descriptors that the runtime executes
 
-The runtime publishes every built-in command, kernel or module, as a descriptor under a catalog revision. A descriptor carries the command's one name, aliases, menu position, and any surface it opens. Clients copy no command name or order. A client invokes one with the descriptor id, argument text, and rendered revision. The runtime refuses a stale revision, runs the publishing composition's handler, and answers one closed outcome. Clients never run module handlers or special-case command ids. A command that only opens a surface opens it without a round trip.
+The runtime publishes each command's name, aliases, menu position, target, and any surface it opens under a catalog revision. Clients copy no command name or order. A client invokes a handler with the descriptor id, argument, rendered revision, and applicable session id. Only a handler targeting the transcript in view can act on an editable agent session. The runtime checks the target and revision, runs the publishing composition's handler, and answers one closed outcome. Clients never run module handlers or special-case command ids. A command that only opens a surface opens it without a round trip.
 
 ## ARCH-PROTOCOL-038: Skills never cross the protocol as commands
 

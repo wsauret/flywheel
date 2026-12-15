@@ -8,10 +8,10 @@ import type { GitView } from "../../../../src/protocol/git/git-protocol-types.js
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
 import { isLaneBreak } from "../../../../src/protocol/client/runtime/cursor-intake.js"
 import { runtimeHealth } from "../../../../src/protocol/client/runtime/runtime-health.js"
-import { chatOnlyCommandNotice, UNKNOWN_COMMAND_NOTICE } from "../../../../src/protocol/client/commands/slash-route.js"
+import { UNKNOWN_COMMAND_NOTICE } from "../../../../src/protocol/client/commands/slash-route.js"
 import { offCommandRefusal } from "../../../../src/protocol/client/commands/off-command.js"
 import { isGlobalRuntimeInvalidation } from "../../../../src/protocol/rpc/runtime-invalidation.js"
-import { createCommandRoster } from "../commands/command-choices.js"
+import { createCommandRoster, handlerRefusal } from "../commands/command-choices.js"
 import { readWorkspaceSettings, type PanelSettings, type WorkspaceReading } from "../session-settings.js"
 import type { RuntimeAuthProfileWriteScope } from "../../../../src/protocol/auth/auth-profile-selection-protocol-types.js"
 import { browserDesktopNotifier, type DesktopNotifier } from "../notifications/desktop-notifier.js"
@@ -644,8 +644,8 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
       const argument = args === undefined || args.length === 0 ? undefined : args
       const builtIn = commands.builtIn(name)
       if (!builtIn) return { kind: "unavailable", message: offCommandRefusal(commands.offCommands, name) ?? UNKNOWN_COMMAND_NOTICE }
-      const kind = target === undefined ? undefined : rowOf(target)?.kind
-      if (kind === "subagent" || kind === "workflow-agent") return { kind: "unavailable", message: chatOnlyCommandNotice(builtIn.id, kind) }
+      const refusal = handlerRefusal(builtIn, target === undefined ? undefined : rowOf(target))
+      if (refusal !== undefined) return { kind: "unavailable", message: refusal }
       const placement = navigation.version
       const outcome = await connection.dispatch({
         type: "command.invoke", id: builtIn.id, revision: builtIn.revision,

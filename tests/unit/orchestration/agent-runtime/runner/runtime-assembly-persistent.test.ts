@@ -9,7 +9,7 @@ import { assembledRuntime, providerRuntime } from "../_runtime-assembly-harness.
 const checkpointTestPersistence = checkpointTestPersistences()
 
 describe("Persistent request assembly", () => {
-  it("samples Persistent once per chat request and rebuilds its guidance after a context reset or model switch", async () => {
+  it("samples Persistent per session and request, restoring its own guidance after a fork, reset or model switch", async () => {
     const persistence = checkpointTestPersistence()
     const conversation: AgentOptions["conversation"] = {
       kind: "durable-tree",
@@ -26,18 +26,19 @@ describe("Persistent request assembly", () => {
     const choose = (mode: "auto" | "on" | "off") =>
       persistence.sessionEventWriter.record({ type: "persistent.mode.changed", version: 1, actor: "flywheel", payload: { mode } })
     const history: ConversationMessage[] = [{ kind: "user", content: "start", origin: "human" }]
-    const request = async (run: AgentLoopOptions, afterPrompt?: () => ReturnType<typeof choose>) => {
+    const request = async (run: AgentLoopOptions, messages = history, afterPrompt?: () => ReturnType<typeof choose>) => {
       const runtime = providerRuntime(await run.tools.resolve())
       if (typeof run.systemPrompt !== "function") throw new Error("expected assembled prompt")
-      const prompt = renderSystemPrompt(await run.systemPrompt(runtime.plannedAttempt, runtime.interactionProfile, history))
+      const tiers = await run.systemPrompt(runtime.plannedAttempt, runtime.interactionProfile, messages)
+      const prompt = renderSystemPrompt(tiers)
       await afterPrompt?.()
-      const entries = await run.turnReminders?.(history) ?? []
-      history.push(...entries)
-      return { prompt, updates: entries.map(entry => entry.content).join("\n") }
+      const entries = await run.turnReminders?.(messages) ?? []
+      messages.push(...entries)
+      return { prompt, tiers, updates: entries.map(entry => entry.content).join("\n") }
     }
 
     const chat = await assembledRuntime("chat", options)
-    const opening = await request(chat, () => choose("off"))
+    const opening = await request(chat, history, () => choose("off"))
     expect(opening.updates).toContain('mode="persistent" state="on"')
     expect(opening.prompt).toContain("Persistent: Auto")
     const hop = await request(chat)
@@ -52,6 +53,31 @@ describe("Persistent request assembly", () => {
     expect(changed.prompt).toBe(opening.prompt)
     expect(changed.updates).toContain("Persistent: On")
     expect(changed.updates).toContain('mode="persistent" state="on"')
+    const purposes = [
+      { kind: "subagent", renderAs: "chat", parentToolUseId: "call" },
+      { kind: "workflow-agent", briefScope: { briefId: "implement" }, workflowAttemptId: "step" },
+    ] as const
+    for (const purpose of purposes) {
+      const sessionId = purpose.kind
+      const child = checkpointTestPersistence({ kind: "session", sessionId })
+      const messages = purpose.kind === "subagent" ? [...history] : []
+      messages.push({ kind: "user", content: "assignment" })
+      const run = await assembledRuntime("chat", {
+        ...child, purpose, sessionDir: `/${sessionId}`,
+        conversation: { ...conversation, sessionId, conversationId: sessionId, priorMessages: messages },
+      })
+      const initial = await request(run, messages)
+      expect(initial.tiers.stable).not.toContain("Persistent:")
+      expect(initial.tiers.session).toContain("Persistent: Auto")
+      expect(initial.tiers.session).not.toContain("progress update")
+      if (purpose.kind === "subagent") expect(initial.updates).toContain('The "persistent" part of your system prompt is current again')
+      await child.sessionEventWriter.record({ type: "persistent.mode.changed", version: 1, actor: "flywheel", payload: { mode: "on" } })
+      const next = await request(run, messages)
+      expect(next.prompt).toBe(initial.prompt)
+      expect(next.updates).toContain("Persistent: On")
+      expect(next.updates).toContain("budget")
+      expect((await request(run, messages)).updates).not.toContain("persistent")
+    }
     const resumed = await request(await assembledRuntime("chat", options))
     expect(resumed.prompt).toBe(opening.prompt)
     expect(resumed.updates).not.toContain("persistent")

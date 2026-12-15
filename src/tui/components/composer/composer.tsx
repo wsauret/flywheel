@@ -1,6 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import type { TextareaRenderable, TextRenderable } from "@opentui/core"
-import { StyledText, fg as stFg } from "@opentui/core"
+import type { TextareaRenderable } from "@opentui/core"
 import { useTheme } from "@tui/context/theme"
 import { useKeymap } from "@tui/context/keymap"
 import { useTickPool } from "@tui/context/tick-pool-context"
@@ -10,11 +9,7 @@ import { base64ByteLength } from "../../../protocol/client/chat/attachments.js"
 import { createComposerFocus } from "./create-composer-focus.js"
 import { createComposerQuestionHandoff } from "./create-composer-question-handoff.js"
 import { createSpinnerStatus, spinnerAnimates } from "../activity/create-spinner-status.js"
-import { createGhostText } from "./suggestions/create-ghost-text.js"
-import { createMentionSuggestions } from "./suggestions/create-mention-suggestions.js"
-import { createSlashSuggestions } from "./suggestions/create-slash-suggestions.js"
-import { createComposerHistoryPopup } from "./suggestions/create-composer-history-popup.js"
-import { classifyComposerPopupKey } from "./suggestions/create-composer-popup-key-slot.js"
+import { createComposerEditor } from "./suggestions/composer-editor.js"
 import { createPasteBurstController } from "./paste-burst.js"
 import { createPasteCollapse } from "./paste-collapse.js"
 import { createPromptAttachments } from "./attachments/composer-attachments.js"
@@ -22,15 +17,10 @@ import { createLiveRenderableRef } from "./create-live-renderable-ref.js"
 import { adoptDraftAttachments, mergeInputIntoDraft, UNBOUND_COMPOSER_DRAFT } from "./create-draft-cache.js"
 import { replaceDraftMarker, type ComposerDraftPaste } from "./composer-draft.js"
 import { normalizedPrintableText } from "../../terminal/keymap/text-entry.js"
-import { ComposerBody, ComposerFrame, composerBodyGeometry, PROMPT_LEFT_INSET } from "./frame/composer-frame.js"
-import { SlashSuggestions } from "./suggestions/slash-suggestions.js"
-import { ComposerHistoryPopup } from "./suggestions/composer-history-popup.js"
-import { PROMPT_POPUP_MAX_VISIBLE_ROWS } from "./suggestions/composer-popup-list.js"
+import { ComposerBody, ComposerFrame, composerBodyGeometry } from "./frame/composer-frame.js"
 import { createPromptBorderChunks } from "./frame/composer-border-labels.js"
 import type { ComposerProps } from "./composer-types.js"
 import { handleComposerDown, handleComposerUp } from "./composer-recall.js"
-
-
 
 export function Composer(props: ComposerProps) {
   const themeCtx = useTheme()
@@ -41,9 +31,7 @@ export function Composer(props: ComposerProps) {
   // The lifecycle-bound ref is the imperative OpenTUI state; inputText is its
   // reactive projection, synced only in widget callbacks.
   const [inputText, setInputText] = createSignal("")
-  const [cursorOffset, setCursorOffset] = createSignal(0)
-  const [cursorRow, setCursorRow] = createSignal(0)
-  const [cursorCol, setCursorCol] = createSignal(0)
+
   const promptRef = createLiveRenderableRef<TextareaRenderable>()
   let pasteCollapse: ReturnType<typeof createPasteCollapse> | null = null
   // Advances on every buffer replacement, user edit, submit clear, and draft
@@ -115,85 +103,20 @@ export function Composer(props: ComposerProps) {
   // dock has measured itself, but it must not take a key in that frame.
   const attachComposerFocus = createComposerFocus(() => props.captureFocus() && !pendingQuestionOwner(), () => props.foregroundId())
 
-  const rankedNames = createMemo(() => {
-    const names = props.completableNames()
-    const frequency = props.commandFrequency()
-    return names.slice().sort((a, b) => (frequency.get(b) ?? 0) - (frequency.get(a) ?? 0))
-  })
-  const textBeforeCursor = createMemo(() => inputText().slice(0, cursorOffset()))
-  const completableNameSet = createMemo(() => new Set(props.completableNames().map(n => n.toLowerCase())))
-  const dispatchableNameSet = createMemo(() => new Set(props.dispatchableNames().map(n => n.toLowerCase())))
-  const suggestions = createSlashSuggestions({
-    textBeforeCursor,
-    inputText,
-    catalog: () => props.slashCatalog,
-    frequency: () => props.commandFrequency(),
-    dispatchableTokens: dispatchableNameSet,
-  })
-  const mentions = createMentionSuggestions({
-    textBeforeCursor,
-    inputText,
-    cursorOffset,
+  const editor = createComposerEditor({
+    inputText, replaceContent, edited: syncComposerText, submit: handleSubmit,
+    slashCatalog: () => props.slashCatalog,
+    completableNames: () => props.completableNames(),
+    dispatchableNames: () => props.dispatchableNames(),
+    commandFrequency: () => props.commandFrequency(),
     projectFiles: (query) => props.projectFiles(query),
+    history: untrack(() => props.history),
   })
-  // The slash popup and the @ picker are the same kind of thing to the keys
-  // and the frame: whichever is open is the popup. A leading slash token
-  // wins, since it owns the whole input.
-  const popup = () => suggestions.visible() ? suggestions : mentions.visible() ? mentions : undefined
-  const historyPopup = createComposerHistoryPopup({ entries: () => props.history.entries() })
-  const rawGhostText = createGhostText(() => textBeforeCursor(), () => rankedNames())
-  // A popup replaces the inline ghost hint while open. Escape cancels the
-  // completion too, so the hint stays hidden until the token changes.
-  const ghostText = createMemo(() => (popup() !== undefined || historyPopup.visible() || suggestions.dismissedHere() ? "" : rawGhostText()))
-  // While a popup is open, escape must dismiss it (not interrupt the agent),
-  // plain tab must complete (not cycle sessions), and the history popup's
-  // navigation/activation keys must stay local: claim exactly the keys the
-  // popup key handlers act on; the acting branches live in handleKeyDown.
-  // Slash ownership wins: any leading slash token routes keys to the slash
-  // popup even when the history popup would otherwise claim them.
+  const { historyPopup } = editor
   onMount(() => {
-    // eslint-disable-next-line solid/reactivity -- register stores this keyboard event handler; its reactive reads must happen when the key arrives
-    props.promptPopupKeySlot.register((key) => {
-      if (props.pendingQuestion()) return false
-      if (popup() !== undefined) return classifyComposerPopupKey(key, { acceptsTab: true }) !== undefined
-      return historyPopup.visible() && classifyComposerPopupKey(key, { acceptsTab: false }) !== undefined
-    })
+    // eslint-disable-next-line solid/reactivity -- the shell probes ownership when the key arrives
+    props.promptPopupKeySlot.register((key) => !props.pendingQuestion() && editor.claimsPopupKey(key))
   })
-
-  const commandSpans = createMemo((): { start: number; end: number }[] => {
-    const text = inputText()
-    if (!text.includes("/")) return []
-    const names = completableNameSet()
-    const spans: { start: number; end: number }[] = []
-    // Match the leading whitespace/start as a non-captured boundary, then a
-    // single capture for the command token. The whole match starts at the
-    // boundary; the command starts at the "/" inside it, so cmdStart is the
-    // match index plus the offset of "/" within match[0].
-    const re = /(?:^|[\s])(\/[a-zA-Z][\w-]*(?::[\w-]*)?)/g
-    for (const match of text.matchAll(re)) {
-      const whole = match[0]
-      const slash = whole.indexOf("/")
-      const cmdText = whole.slice(slash)
-      const cmdStart = match.index + slash
-      const cmdName = cmdText.slice(1).toLowerCase()
-      if (names.has(cmdName)) spans.push({ start: cmdStart, end: cmdStart + cmdText.length })
-    }
-    return spans
-  })
-  let commandTypeId: number | undefined
-
-  function syncCommandExtmarks(): void {
-    const prompt = promptRef.current()
-    if (!prompt || commandTypeId === undefined) return
-    for (const extmark of prompt.extmarks.getAllForTypeId(commandTypeId)) {
-      prompt.extmarks.delete(extmark.id)
-    }
-    const styleId = themeCtx.syntax.resolveStyleId("prompt")
-    if (styleId === null) return
-    for (const span of commandSpans()) {
-      prompt.extmarks.create({ start: span.start, end: span.end, styleId, typeId: commandTypeId })
-    }
-  }
 
   function replaceContent(text: string, options: { persist?: boolean } = {}): void {
     const prompt = promptRef.current()
@@ -415,72 +338,6 @@ export function Composer(props: ComposerProps) {
     if (draftOwnerId() === originSessionId) loadDraftIntoPrompt(originSessionId)
   }
 
-  /** Non-destructive activation: the selected entry's original exact text is
-   *  inserted (replacing and persisting the draft) but never submitted. The
-   *  single path for both Enter and row clicks. */
-  function activateHistoryEntry(index: number): void {
-    const entry = historyPopup.rows()[index]
-    historyPopup.close()
-    if (entry !== undefined) replaceContent(entry)
-  }
-
-  /** History popup browsing is non-destructive: opening, moving, Escape, and
-   *  Down past the newest (bottom) row never touch the prompt input. Closing
-   *  past the newest row is a keyboard-only affordance; the wheel clamps. */
-  function handleHistoryPopupKey(key: { name: string; ctrl?: boolean; meta?: boolean; shift?: boolean; preventDefault?: () => void }): boolean {
-    if (!historyPopup.visible()) return false
-    switch (classifyComposerPopupKey(key, { acceptsTab: false })) {
-      case "up": historyPopup.moveSelection(-1); break
-      case "down":
-        if (historyPopup.selectedIndex() === historyPopup.rows().length - 1) historyPopup.close()
-        else historyPopup.moveSelection(1)
-        break
-      case "return": activateHistoryEntry(historyPopup.selectedIndex()); break
-      case "escape": historyPopup.close(); break
-      default: return false
-    }
-    key.preventDefault?.()
-    return true
-  }
-
-  function handleGhostAccept(key: { preventDefault?: () => void }): void {
-    const prompt = promptRef.current()
-    if (!prompt) return
-    const gt = ghostText()
-    if (!gt) return
-    promptRevision += 1
-    prompt.insertText(gt)
-    setInputText(prompt.plainText ?? "")
-    persistCurrentDraft()
-    recalcComposerHeight()
-    key.preventDefault?.()
-  }
-
-  function acceptSuggestion(submit: boolean): void {
-    const active = popup()
-    const text = active?.completedText()
-    if (text === undefined) return
-    replaceContent(text)
-    // A picked command is a message ready to go; a picked file is a word in
-    // one still being written.
-    if (submit && active === suggestions) handleSubmit()
-  }
-
-  function handleSuggestionKey(key: { name: string; ctrl?: boolean; meta?: boolean; shift?: boolean; preventDefault?: () => void }): boolean {
-    const active = popup()
-    if (active === undefined) return false
-    switch (classifyComposerPopupKey(key, { acceptsTab: true })) {
-      case "up": active.moveSelection(-1); break
-      case "down": active.moveSelection(1); break
-      case "tab": acceptSuggestion(false); break
-      case "return": acceptSuggestion(true); break
-      case "escape": active.dismiss(); break
-      default: return false
-    }
-    key.preventDefault?.()
-    return true
-  }
-
   function handleKeyDown(key: { name: string; ctrl?: boolean; meta?: boolean; shift?: boolean; super?: boolean; preventDefault?: () => void }): void {
     const prompt = promptRef.current()
     if (!prompt) return
@@ -506,8 +363,7 @@ export function Composer(props: ComposerProps) {
       }
     }
     pasteBurst.flushBeforeModifiedInput()
-    if (handleSuggestionKey(key)) return
-    if (handleHistoryPopupKey(key)) return
+    if (editor.handleKey(key, prompt)) { key.preventDefault?.(); return }
     if (key.name === "v" && (key.ctrl || key.super)) {
       key.preventDefault?.()
       const owner = draftOwnerId()
@@ -521,7 +377,6 @@ export function Composer(props: ComposerProps) {
       history: () => historyPopup.open(),
     })) key.preventDefault?.()
     if (key.name === "down" && handleComposerDown(prompt, key)) key.preventDefault?.()
-    if (key.name === "right" && !key.ctrl && !key.meta && !key.shift) handleGhostAccept(key)
   }
 
   const placeholder = createMemo(() => {
@@ -534,22 +389,7 @@ export function Composer(props: ComposerProps) {
     return props.interruptible() ? `${text} · esc to interrupt` : text
   })
 
-  const ghostContent = createMemo(() => {
-    const gt = ghostText()
-    if (!gt) return null
-    return new StyledText([stFg(theme.textMuted)(gt)])
-  })
-
   const geometry = createMemo(() => composerBodyGeometry(props.lineWidth(), promptHeight()))
-  const promptBodyWidth = () => geometry().width
-  const promptBodyHeight = () => geometry().height
-  const promptTopOffset = () => geometry().top
-  const popupHeight = createMemo(() => {
-    const active = popup()
-    if (active !== undefined) return Math.min(active.matches().length, PROMPT_POPUP_MAX_VISIBLE_ROWS)
-    if (historyPopup.visible()) return Math.min(historyPopup.rows().length, PROMPT_POPUP_MAX_VISIBLE_ROWS)
-    return 0
-  })
   // The composer owns its status line's fold, so no visibility gate can come
   // between them: the frame stays on screen under an overlay, such as a child
   // viewer, and must show the foreground session's current state there.
@@ -573,7 +413,7 @@ export function Composer(props: ComposerProps) {
           <ComposerFrame
             theme={theme}
             width={props.lineWidth()}
-            bodyHeight={promptBodyHeight()}
+            bodyHeight={geometry().height}
             onMouseDown={() => promptRef.current()?.focus?.()}
             topRightChunks={borderChunks.topRightChunks}
             bottomLeftChunks={borderChunks.bottomLeftChunks}
@@ -591,28 +431,8 @@ export function Composer(props: ComposerProps) {
               watch: () => props.onRevealWatch?.(),
               resume: props.onResume,
             }}
-            popupHeight={popupHeight()}
-            popup={
-              // Indented by the input's left inset so the option slashes align
-              // with the typed slash below the divider.
-              <box paddingLeft={PROMPT_LEFT_INSET}>
-                <Show when={popup()} fallback={
-                  <ComposerHistoryPopup
-                    history={historyPopup}
-                    width={() => Math.max(0, promptBodyWidth() - PROMPT_LEFT_INSET)}
-                    onActivate={activateHistoryEntry}
-                  />
-                }>
-                  {(active) => (
-                    <SlashSuggestions
-                      suggestions={active()}
-                      width={() => Math.max(0, promptBodyWidth() - PROMPT_LEFT_INSET)}
-                      onActivate={(index) => { active().select(index); acceptSuggestion(true) }}
-                    />
-                  )}
-                </Show>
-              </box>
-            }
+            popupHeight={editor.popupHeight()}
+            popup={<editor.Popup width={geometry().width} />}
           >
             <ComposerBody theme={theme} width={props.lineWidth()} lines={promptHeight()} text={inputText()} placeholder={placeholder()} onSubmit={handleSubmit}
                 attach={(r: TextareaRenderable) => {
@@ -623,12 +443,7 @@ export function Composer(props: ComposerProps) {
                   // `/attach` lands here: the picked files become markers in this
                   // textarea, the same way a pasted image does.
                   props.promptAttachSlot.register(promptAttachments.captureAppender)
-                  commandTypeId = r.extmarks.registerType("command")
-                  createEffect(() => {
-                    r.syntaxStyle = themeCtx.syntax
-                    syncCommandExtmarks()
-                    promptAttachments.syncExtmarks()
-                  })
+                  editor.attach(r, promptAttachments.syncExtmarks)
                   r.onPaste = (event) => {
                     pasteBurst.flushBeforeModifiedInput()
                     if (event.metadata?.mimeType?.startsWith("image/") && promptAttachments.handlePaste(event)) {
@@ -643,25 +458,11 @@ export function Composer(props: ComposerProps) {
                     syncComposerText()
                   }
                   r.onKeyDown = handleKeyDown
-                  r.onCursorChange = (ev) => {
-                    setCursorOffset(r.cursorOffset)
-                    setCursorRow(ev.line)
-                    setCursorCol(ev.visualColumn)
-                  }
                   loadDraftIntoPrompt(draftOwnerId())
                   attachComposerFocus(r)
                 }}
               >
-              <Show when={ghostContent()}>
-                <text
-                  ref={(el: TextRenderable) => {
-                    createEffect(() => { el.content = ghostContent() ?? new StyledText([]) })
-                  }}
-                  selectable={false}
-                  position="absolute" top={cursorRow() + promptTopOffset()} left={cursorCol() + PROMPT_LEFT_INSET}
-                  overflow="hidden" wrapMode="none"
-                />
-              </Show>
+              <editor.Ghost top={geometry().top} />
             </ComposerBody>
           </ComposerFrame>
         </box>

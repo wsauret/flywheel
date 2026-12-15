@@ -410,8 +410,10 @@ test("a person's addressed hand-back that starts its turn before the cut is clea
     // The park takes a Resume left in its queue before the person's next
     // message, so the request after the park shows whether one was left.
     expect(await f.message(member.sessionId)).toMatchObject({ status: "delivered", startsTurn: true })
-    const next: readonly { kind: string; content: unknown }[] = JSON.parse(await f.resumed.get(first)!.promise)
-    expect(next.findLast(({ kind }) => kind === "user")?.content).toBe("Continue this agent only.")
+    const next: readonly { kind: string; origin?: string; content: unknown }[] = JSON.parse(await f.resumed.get(first)!.promise)
+    // A mode reminder can follow either input. A queued Resume must not win.
+    const input = next.findLast(({ kind, origin, content }) => kind === "user" && (origin !== "system" || content === CONTINUATION_MESSAGES.resumed))
+    expect(input).toMatchObject({ origin: "human", content: "Continue this agent only." })
   } finally { await f.dispose() }
 })
 

@@ -59,7 +59,8 @@ export async function restartTerminal(attach: TerminalAttach, showToast: BuiltIn
 export function buildCommandDefinitions(
   chordFor: Keymap["chordFor"],
   builtInCommands: readonly BuiltInCommandDescriptor[] = [],
+  foregroundModuleSurfaces?: ReadonlySet<string>,
 ): readonly BuiltInCommandDefinition<BuiltInCommandContext>[] {
   const { top, chat, more, rest } = commandMenuGroups(builtInCommands.length ? builtInCommands : STARTUP_COMMANDS)
-  return bindRuntimeCommandDefinitions([...top, ...chat, ...more, ...rest], chordFor)
+  return bindRuntimeCommandDefinitions([...top, ...chat, ...more, ...rest], chordFor, foregroundModuleSurfaces)
 }

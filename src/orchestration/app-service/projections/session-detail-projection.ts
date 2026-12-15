@@ -29,7 +29,7 @@ import type {
 } from "../../../protocol/transcript/transcript-protocol-types.js"
 import type { SessionSummaryIndex } from "../../session/metadata/catalog/session-summary-index.js"
 import { durableCatalogRowFromSession, parentIdentity, projectSessionCatalogRow, replaceCatalogTotals, type SessionActionEvidence } from "../../session/control/session-catalog-row.js"
-import { readChildSessionRunEvidence } from "../../session/control/child-session-run-evidence.js"
+import { readChildSessionRunEvidence, workflowMemberActive } from "../../session/control/child-session-run-evidence.js"
 import { readChatTurnEnd } from "../../session/control/chat-session-run-evidence.js"
 import { awaitsPlannedContinuation, capacityContinuations } from "../../session/control/planned-session-continuation.js"
 import { capacityWaitNotice } from "../../session/control/capacity-wait.js"
@@ -41,7 +41,6 @@ import { displayedReplyWait } from "../../../protocol/client/work/session-contro
 import type { RuntimeSummaryProjection } from "./catalog/runtime-summary-projection.js"
 import { budgetViewFromRuntimeSummary, type RuntimeSummaryView } from "./catalog/runtime-summary-read.js"
 import type { SessionRow } from "../../../protocol/runtime/app-service-types.js"
-import { workflowRunReader } from "../../module-contract/module-catalog.js"
 
 export interface SessionDetailProjection {
   sessionDetail(sessionId: string): Promise<RuntimeSessionDetailResult>
@@ -280,8 +279,7 @@ async function sessionActionEvidence({ reader, projectionReader }: EvidenceReads
   const owed = { ...(continuationOwed ? { continuationOwed } : {}), ...(capacityNotice ? { capacityNotice } : {}) }
   if (kind === "subagent") return { childRun: await readChildSessionRunEvidence(projectionReader, sessionId), ...owed }
   if (metadata.kind === "workflow-agent") {
-    const member = metadata.workflowMembership
-    const memberActive = member.kind === "attempt" && (await workflowRunReader(reader).readMemberAttempt(member.workflowId, { attemptId: member.attemptId, conversationId: metadata.conversationId }))?.state._tag === "running"
+    const memberActive = await workflowMemberActive(reader, metadata)
     return { memberActive, ...(conversationId ? { chatTurnEnd: await readChatTurnEnd(projectionReader, conversationId) } : {}), ...owed }
   }
   if (kind === "chat" && conversationId !== undefined) {

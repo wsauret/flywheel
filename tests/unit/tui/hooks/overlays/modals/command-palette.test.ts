@@ -4,6 +4,7 @@ import { useCommandPalette } from "../../../../../../src/tui/hooks/overlays/moda
 import { createModalStack } from "../../../../../../src/tui/components/modal-stack.js"
 import { commandSpecs } from "../../../../../../src/tui/commands/command-catalog.js"
 import { buildCommandDefinitions } from "../../../../../../src/tui/commands/command-definitions.js"
+import { foregroundModuleSurfaces } from "../../../../../../src/tui/modules.js"
 import { buildCommandCatalog, publishedCommands } from "../../../../../helpers/command-catalog.js"
 
 const TEST_COMMANDS = commandSpecs(buildCommandDefinitions(
@@ -38,6 +39,18 @@ describe("useCommandPalette", () => {
       }
       dispose()
     })
+  })
+
+  it("offers agent commands and aliases without foreground-chat actions", () => {
+    const definitions = buildCommandDefinitions(() => "", publishedCommands(), foregroundModuleSurfaces)
+    const { palette, modals } = createPalette(undefined, commandSpecs(definitions, true))
+    palette.openCommandPalette()
+    const ids = palette.commandPaletteState().result.rows.flatMap(row => row.kind === "option" ? [row.option.id] : [])
+    expect(ids).toEqual(expect.arrayContaining(["effort", "settings", "theme", "auth", "attach", "persistent"]))
+    for (const id of ["close", "bg", "profile", "resume", "compact", "find", "status", "stats", "report", "usage"]) expect(ids).not.toContain(id)
+    modals.paste("/login")
+    const first = palette.commandPaletteState().result.rows[0]
+    expect(first?.kind === "option" && first.option.id).toBe("auth")
   })
 
   it("searching narrows results and closing/reopening restores full list", () => {

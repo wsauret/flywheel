@@ -6,6 +6,13 @@ import type { OwnedCommandRunner } from "../../../../infra/owned-command.js"
 import type { CommandOutcome } from "../../../../protocol/commands/command-catalog-protocol-types.js"
 import type { SessionFactWriter } from "../../../session/persistence/session-fact-writer.js"
 
+/** A command on the transcript in view can read and record facts, but cannot
+ *  attach a runner, start a turn, or control the session. */
+export interface TranscriptCommandHost {
+  readonly session: Pick<CommandSession, "id" | "facts">
+  readonly projectionReader: AsyncEventStateReadSurface
+}
+
 /** What a built-in command handler may reach while it executes in the runtime
  *  (ARCH-STRUCTURE-017). Every member is a kernel primitive: the host names no module, so
  *  adding a command adds a contribution and no host member. */

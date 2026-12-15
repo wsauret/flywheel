@@ -23,6 +23,11 @@ async function publishedBuiltIns(modules: FirstPartyModuleComposition) {
 }
 
 describe("built-in command availability", () => {
+  test("only Persistent can execute on the transcript in view", async () => {
+    const commands = await publishedBuiltIns(composeModules(repoModules, { disabledModuleIds: [] }))
+    expect(commands.filter(({ opens, target }) => opens === undefined && target?.kind === "transcript-in-view").map(({ id }) => id)).toEqual(["persistent"])
+  })
+
   test("publishes each client command and alias once, even without optional modules", async () => {
     for (const modules of [composeRealmModuleSnapshot({ moduleIds: [] }), composeModules(repoModules, { disabledModuleIds: [] })]) {
       const commands = await publishedBuiltIns(modules)

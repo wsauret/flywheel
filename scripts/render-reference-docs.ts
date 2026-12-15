@@ -73,7 +73,7 @@ export function renderCommandReference(modules: readonly FirstPartyModule[] = SH
     .map(({ spec }) => spec)
     .toSorted((left, right) => compareCodePoints(left.id, right.id));
   return page("Flywheel slash commands", "the command definitions", [
-    `Type a command at the start of the prompt, or choose it in the command palette (${code(keymap.chordFor("help"))}). Installed skills add commands of their own, which this page does not list.`,
+    `Type a command at the start of the prompt, or choose it in the command palette (${code(keymap.chordFor("help"))}). In the terminal, chat and agent prompts suggest commands available in that view. Tab completes a command. Enter runs it.`,
     table(["Command", "Aliases", "Key", "Description"], specs.map((spec) => [
       code(`/${spec.id}`),
       (spec.aliases ?? []).map((alias) => code(`/${alias}`)).join(", "),

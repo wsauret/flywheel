@@ -23,6 +23,8 @@ export interface CommandDispatchDeps<Context = unknown> {
   /** Whether the runtime's catalog has arrived: a token no command owns
    *  before then waits for it (`routeSlashToken`). */
   catalog: CommandCatalogReadiness
+  /** Identity of the agent view, if any, that owns this input. */
+  agentInView?: Accessor<object | undefined>
   /** Called with the resolved token after a command path consumed the input;
    *  feeds the account-global usage ranking. */
   recordUsage?: (token: string) => void
@@ -82,7 +84,14 @@ export function createCommandDispatch<Context>(deps: CommandDispatchDeps<Context
       return false
     }
     const { name: token, args } = command
-    const routing = routeSlashToken(deps.catalog, () => routeToken(token, args) ?? undefined)
+    const origin = deps.agentInView?.()
+    const routing = routeSlashToken(deps.catalog, () => {
+      if (deps.agentInView?.() !== origin) {
+        deps.showToast({ message: "The conversation changed. Try the command again.", variant: "warning" })
+        return false
+      }
+      return routeToken(token, args) ?? undefined
+    })
     const settled = routing.kind === "waiting" ? await routing.settled : routing
     if (settled.kind === "routed") return await settled.route
     const refusal = settled.kind === "loading" ? settled.notice : offCommandRefusal(deps.offCommands(), token) ?? retiredWorkflowCommandRefusal(token) ?? UNKNOWN_COMMAND_NOTICE

@@ -225,7 +225,7 @@ describe("dispatch usage recording", () => {
 })
 
 describe("dispatch before the command catalog arrives", () => {
-  function makeEarlyDispatch() {
+  function makeEarlyDispatch(agentInView?: () => object | undefined) {
     const context = Object.freeze({ marker: Symbol("early context") })
     const ran: string[] = []
     const published = { spec: { id: "doctor", title: "Doctor", description: "Check this machine" }, execute: () => { ran.push("doctor"); return true } }
@@ -238,7 +238,7 @@ describe("dispatch before the command catalog arrives", () => {
       context,
       showToast: (toast) => { toasts.push(toast.message) },
       offCommands: () => [],
-      catalog: { known: () => known, arrived: arrival.promise },
+      catalog: { known: () => known, arrived: arrival.promise }, agentInView,
     })
     return {
       dispatch,
@@ -257,6 +257,17 @@ describe("dispatch before the command catalog arrives", () => {
     expect(await settling).toBe(true)
     expect(early.ran).toEqual(["doctor"])
     expect(early.toasts).toEqual([])
+  })
+
+  it("does not run a waiting agent command in the parent when the viewer has closed", async () => {
+    let agent: object | undefined = {}
+    const early = makeEarlyDispatch(() => agent)
+    const settling = early.dispatch.dispatch("/doctor")
+    agent = undefined
+    early.arrive()
+    expect(await settling).toBe(false)
+    expect(early.ran).toEqual([])
+    expect(early.toasts).toEqual(["The conversation changed. Try the command again."])
   })
 
   it("calls a token unknown only once the catalog is known", async () => {

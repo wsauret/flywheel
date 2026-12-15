@@ -3,12 +3,16 @@ import { EventStoreWriterService } from "../../../../../src/infra/substrate/stor
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { createCommandInvokeService } from "../../../../../src/orchestration/app-service/definitions/commands/command-invoke-service.js"
 import { createPersistentProjection } from "../../../../../src/orchestration/modules/persistent-mode/state.js"
+import { buildSubagentCompleted, buildSubagentPaused } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
 import { ConversationTreeStorage } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-storage.js"
 import { parseSessionFact } from "../../../../../src/orchestration/session/persistence/session-fact-registry.js"
+import { prepareSessionFactAppend } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { createSupervisorTestContext, disposeSupervisorTestContext, mockRunner, supervisorWithRunner, type SupervisorTestContext } from "../../../../fixtures/runtime-supervisor-fixtures.js"
 import { testDirectories } from "../../../../helpers/directories.js"
 import { testCapabilityModules } from "../../../../helpers/request-tool-surface.js"
 import { countStateRequests, factsRead } from "../../../../helpers/state-requests.js"
+import { workflowParentBinding } from "../../../../helpers/workflow-parent.js"
+import { publishTestSubagent, publishTestWorkflow, startTestWorkflowMember, succeedTestWorkflowMember } from "../../session/_session-manager-fixtures.js"
 
 let ctx: SupervisorTestContext
 beforeEach(() => { ctx = createSupervisorTestContext() })
@@ -32,6 +36,7 @@ function commands(eventWriter = ctx.runtime.runSync(EventStoreWriterService)) {
     authDirectory: () => ctx.baseDir,
   })
   return {
+    invoke,
     requests,
     supervisor,
     run: (sessionId?: string, argument?: string) => invoke({
@@ -73,6 +78,40 @@ test("/persistent reports and changes only this chat without starting a turn", a
     expect(await run(chat, "off")).toMatchObject({ kind: "message", message: expect.stringContaining("Off") })
     expect(await run(chat, "auto")).toMatchObject({ kind: "message", message: expect.stringContaining("Auto") })
     expect(changes()).toEqual([{ mode: "on" }, { mode: "off" }, { mode: "auto" }])
+    expect(requests).toEqual([])
+  } finally {
+    await supervisor.disposeAll()
+  }
+})
+
+test("/persistent targets only the editable agent, including a paused subagent, without attaching it", async () => {
+  const { invoke, run, requests, supervisor } = commands()
+  try {
+    const parent = await ctx.manager.createChat({ id: "parent", conversationId: "parent-conversation" })
+    await run(parent, "on")
+    const child = await publishTestSubagent(ctx.manager, ctx.baseDir, "child", parent)
+    const launchedFrom = await workflowParentBinding(ctx.manager, { parentSessionId: parent, workflowDefinitionId: "fixture-workflow" })
+    const workflow = await publishTestWorkflow(ctx.manager, { launchedFrom })
+    const member = await startTestWorkflowMember(ctx.manager, ctx.store, workflow)
+    for (const sessionId of [child, member]) {
+      expect(await invoke({ type: "command.invoke", revision: 1, sessionId, id: "fork" })).toMatchObject({ kind: "unavailable" })
+      expect(await run(sessionId)).toMatchObject({ kind: "message", message: expect.stringContaining("Auto") })
+    }
+    await ctx.store.append(prepareSessionFactAppend(child, buildSubagentPaused({ childRunId: "child-run", pausedBy: "person" })))
+    await ctx.manager.updateLifecycleState(child, "inactive")
+    const changes = await Promise.all([run(child, "off"), run(child, "off"), run(member, "on")])
+    expect(changes.map(({ kind }) => kind)).toEqual(["message", "message", "message"])
+    expect(await run(child)).toMatchObject({ message: expect.stringContaining("Off") })
+    expect(await run(member)).toMatchObject({ message: expect.stringContaining("On") })
+    expect(await run(parent)).toMatchObject({ message: expect.stringContaining("On") })
+    expect((await ctx.manager.read(child))?.lifecycleState).toBe("inactive")
+    await ctx.store.append(prepareSessionFactAppend(child, buildSubagentCompleted({ childRunId: "child-run", status: "stopped", isError: true, content: "Stopped", durationMs: 0 })))
+    await succeedTestWorkflowMember(ctx.manager, ctx.store, workflow)
+    for (const sessionId of [child, member]) {
+      expect(await run(sessionId, "auto")).toMatchObject({ kind: "unavailable" })
+      expect(ctx.sessionStore.get(sessionId)).toBeUndefined()
+      expect(ctx.store.read({ aggregateId: `session:${sessionId}`, types: ["persistent.mode.changed"] })).toHaveLength(1)
+    }
     expect(requests).toEqual([])
   } finally {
     await supervisor.disposeAll()

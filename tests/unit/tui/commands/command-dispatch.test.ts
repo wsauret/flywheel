@@ -26,6 +26,7 @@ interface HarnessOverrides {
   openSurface?: OpenSurface
   builtInCommands?: readonly BuiltInCommandDescriptor[]
   agentInView?: BuiltInCommandContext["agentInView"]
+  editableAgentId?: () => string | undefined
 }
 
 /** Builds command routing with the same immutable context used by definitions. */
@@ -48,6 +49,7 @@ function createHarness(overrides: HarnessOverrides = {}) {
     focusSession: mock(() => {}),
     refreshCommandCatalog: mock(async () => {}),
     agentInView: overrides.agentInView ?? (() => undefined),
+    editableAgentId: overrides.editableAgentId,
   }
   const commandDefinitions = buildCommandDefinitions(() => "ctrl+x", overrides.builtInCommands ?? [BG_COMMAND, REFLECT_COMMAND, NEW_COMMAND])
   const dispatch = createCommandDispatch({
@@ -112,21 +114,46 @@ describe("slash dispatch", () => {
     for (const token of ["design", "learned.deploy-check", "plan"]) expect(completableNames()).not.toContain(token)
   })
 
+  it.each(["subagent", "workflow-agent"] as const)("executes a transcript command only for the editable %s in view", async (kind) => {
+    const invoked: FrontendMutation[] = []
+    let sessionId: string | undefined = "shown-agent"
+    const { submit } = createHarness({
+      agentInView: () => kind,
+      editableAgentId: () => sessionId,
+      builtInCommands: [{ id: "inspect", title: "Inspect", description: "Inspect the shown transcript", aliases: ["inspect-view"], target: { kind: "transcript-in-view" } }],
+      answers: { "command.invoke": async command => { invoked.push(command); return { kind: "none" } } },
+    })
+    const run = async () => {
+      const result = submit("/inspect-view KeepCase")
+      return typeof result === "object" ? await result.accepted : result
+    }
+    expect(await run()).toBe(true)
+    sessionId = undefined
+    expect(await run()).toBe(false)
+    expect(invoked).toEqual([{ type: "command.invoke", id: "inspect", revision: 1, sessionId: "shown-agent", argument: "KeepCase" }])
+  })
+
   it.each(["subagent", "workflow-agent"] as const)("in a %s view, refuses a chat command before dispatch, opens a surface, and calls a stray token unknown", async (view) => {
     const invoked: FrontendMutation[] = []
     const answers: DispatchAnswers = {
       "command.invoke": async (command) => { invoked.push(command); return { kind: "open", surface: "background" } },
     }
-    const openSurface = mock(() => true)
+    const openSurface = mock<OpenSurface>(() => true)
     const showToast = mock((_toast: { message: string; variant: string }) => {})
-    const { dispatchSlashCommand } = createHarness({ answers, openSurface, showToast, agentInView: () => view })
+    const { dispatchSlashCommand } = createHarness({ answers, openSurface, showToast, agentInView: () => view, builtInCommands: publishedCommands() })
     const named = view === "subagent" ? "subagent" : "workflow agent"
 
-    for (const typed of ["/bg", "/new", "/xyzzy"]) dispatchSlashCommand(typed)
+    for (const typed of ["/tasks", "/close", "/resume", "/profile", "/compact", "/new", "/effort", "/login", "/xyzzy"]) dispatchSlashCommand(typed)
     await flush()
 
-    expect(showToast.mock.calls.map(([toast]) => toast.message)).toEqual([`/bg works in a chat, not in this ${named}`, UNKNOWN_COMMAND_NOTICE])
-    expect(openSurface).toHaveBeenCalledWith("new-chat", {})
+    expect(showToast.mock.calls.map(([toast]) => toast.message)).toEqual([
+      ...["bg", "close", "resume", "profile", "compact"].map(id => `/${id} works in a chat, not in this ${named}`),
+      UNKNOWN_COMMAND_NOTICE,
+    ])
+    expect(openSurface.mock.calls).toEqual([
+      ["new-chat", {}], ["models", { target: { kind: "transcript-in-view" } }],
+      ["settings", { target: { kind: "place", place: "authentication" } }],
+    ])
     expect(invoked).toEqual([])
   })
 })

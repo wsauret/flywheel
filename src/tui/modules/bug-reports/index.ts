@@ -8,5 +8,5 @@ export const bugReportsTui = {
   errorReport: createCrashReport,
   faultNotice: reportFaultNotice,
   present: (props) => presentDoNotTrack(props),
-  surfaces: [{ id: BUG_REPORT_SURFACE, loadController: async () => (await import("./send-report.js")).createSendReport }],
+  surfaces: [{ id: BUG_REPORT_SURFACE, foregroundChat: true, loadController: async () => (await import("./send-report.js")).createSendReport }],
 } as const satisfies TuiModule

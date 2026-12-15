@@ -10,9 +10,9 @@ On every surface, Flywheel shows only what helps a person understand what is hap
 
 Flywheel text fields provide consistent, discoverable terminal editing controls while allowing the active surface to reserve keys for its own navigation and actions. The chat prompt and Ask User text inputs use the same editing behavior. In the terminal prompt, Up opens history only at column one, after pending input in empty prompts. Otherwise, Up and Down move vertically across displayed lines. Up on the first moves to its start; Down on the last moves to its end. Hotkey help is compact and groups the keys relevant to the active control. The Usage view presents its navigation vertically.
 
-## PI-INTERACTION-097: Terminal slash popup keys complete or execute
+## PI-INTERACTION-097: Terminal prompts share completion and editing controls
 
-In the terminal slash popup, Enter completes and executes the currently highlighted suggestion. Tab completes a suggestion without executing it. When no suggestion is available, Enter submits the command text as typed.
+In the terminal, every editable chat, subagent, and workflow agent prompt offers the same editing controls, history, command completion, and file mentions. A leading slash lists only commands available in that view. Enter completes and executes the highlighted command. Tab completes it without executing it. When no suggestion is available, Enter submits the command text as typed. An open list handles its keys before the surrounding view, so Escape dismisses the list and keeps the draft.
 
 ## PI-INTERACTION-002: Transcript selection follows edge dragging
 
@@ -552,7 +552,7 @@ The agent's transcript opens with one closed line for the brief that it received
 
 ## PI-INTERACTION-174: Workflow surfaces answer the keyboard
 
-In the terminal, the full-size card selects with Up and Down, opens an agent with Enter, expands and folds a phase with Enter, Right, and Left, and scrolls by page. With an empty composer, Left leaves an agent view. Tab and Shift+Tab move between agents in run order. On the web client, the full-size card's list answers the arrow keys, Home, End, and Enter. Outside a text field, the bracket keys open the previous and next agent. The back control looks and acts as a button with hover and keyboard-focus feedback. The keyboard shortcuts sheet lists them all.
+In the terminal, the full-size card selects with Up and Down, opens agents with Enter, expands and folds phases with Enter, Right, and Left, and scrolls by page. With an empty composer, Left leaves an agent view. Tab and Shift+Tab cycle agents in run order unless Tab completes a suggestion. On the web client, the full-size card's list answers the arrow keys, Home, End, and Enter. Outside a text field, brackets open the previous and next agent. The back control looks and acts as a button with hover and keyboard-focus feedback. The keyboard shortcuts sheet lists them all.
 
 ## PI-INTERACTION-045: A running workflow agent keeps its own model seat
 

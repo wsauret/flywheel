@@ -25,6 +25,7 @@ type CommandExecute<Context> = (context: Context, arg: string | undefined) => bo
 /** One immutable built-in command definition owns presentation and execution. */
 export interface BuiltInCommandDefinition<Context = unknown> {
   readonly spec: CommandSpec
+  readonly chatOnly?: boolean
   readonly execute: CommandExecute<Context>
 }
 
@@ -64,4 +65,6 @@ export interface BuiltInCommandContext {
   refreshCommandCatalog: () => Promise<void>
   /** The kind of agent whose view is in front, or undefined in a chat. */
   agentInView: () => AgentViewKind | undefined
+  /** A read-only or departed viewer offers no runtime command target. */
+  editableAgentId?: () => string | undefined
 }

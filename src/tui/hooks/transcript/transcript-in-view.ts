@@ -5,6 +5,8 @@ import type { AgentViewKind } from "../../../protocol/client/commands/slash-rout
 interface ShownTranscript {
   /** True while this view is the one in front of the viewer stack. */
   readonly active: Accessor<boolean>
+  readonly sessionId: string
+  readonly editable: Accessor<boolean>
   /** Opens the model and effort of the shown session's own serving seat. */
   readonly openModel: () => void
   /** The kind of agent the view shows. */
@@ -20,22 +22,32 @@ export interface TranscriptInView {
   show(view: ShownTranscript): void
   /** Opens the model and effort of the transcript in view. */
   openModel(): void
+  /** The mounted view identifies the origin of a command that waits for the catalog. */
+  currentAgent(): ShownTranscript | undefined
+  /** A runtime command needs a live, editable composer for its target. */
+  editableAgentId(): string | undefined
   /** The kind of agent in view, or undefined while the chat itself is. */
   agentInView(): AgentViewKind | undefined
 }
 
 export function createTranscriptInView(openChatModel: () => void): TranscriptInView {
   const shown: ShownTranscript[] = []
+  const currentAgent = () => shown.find((view) => view.active())
   return {
+    currentAgent,
+    editableAgentId() {
+      const agent = currentAgent()
+      return agent?.editable() ? agent.sessionId : undefined
+    },
     show(view) {
       shown.push(view)
       onCleanup(() => { shown.splice(shown.indexOf(view), 1) })
     },
     openModel() {
-      const agent = shown.find((view) => view.active())
+      const agent = currentAgent()
       if (agent) agent.openModel()
       else openChatModel()
     },
-    agentInView: () => shown.find((view) => view.active())?.kind,
+    agentInView: () => currentAgent()?.kind,
   }
 }

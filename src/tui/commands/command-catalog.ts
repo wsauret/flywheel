@@ -9,8 +9,8 @@ export interface CommandOption extends Pick<CommandSpec, "id" | "title" | "alias
 }
 
 /** Derives presentation data from the built-in definitions. */
-export function commandSpecs(definitions: readonly BuiltInCommandDefinition<BuiltInCommandContext>[]): readonly CommandSpec[] {
-  return definitions.map((definition) => definition.spec)
+export function commandSpecs(definitions: readonly BuiltInCommandDefinition<BuiltInCommandContext>[], inAgent = false): readonly CommandSpec[] {
+  return (inAgent ? definitions.filter(definition => !definition.chatOnly) : definitions).map(definition => definition.spec)
 }
 
 /** The slash-command menu as select options. Every entry is a built-in

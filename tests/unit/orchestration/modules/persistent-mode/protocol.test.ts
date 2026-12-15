@@ -13,8 +13,17 @@ test("Persistent snapshots leave concurrent commits visible on the changed chat'
   const patches: RuntimeUiPatch[] = []
   const pending = Promise.withResolvers<{ kind: "chat" }>()
   const protocol = createPersistentProtocol({
-    sessionStore: { get: (id) => id === "first" ? undefined : { kind: id === "child" ? "subagent" : "chat" } },
-    manager: { read: () => pending.promise },
+    sessionStore: { get: (id) => {
+      if (id === "child") return { kind: "subagent" }
+      if (id === "second") return { kind: "chat" }
+      return undefined
+    } },
+    manager: { read: async (id) => {
+      if (id === "first") return pending.promise
+      if (id === "step") return { kind: "workflow-agent" }
+      if (id === "workflow") return { kind: "workflow" }
+      return null
+    } },
     projectionReader: asAsyncEventReadSurface(store),
     onStored: store.onStored,
     snapshotPosition: sequencer.snapshotPosition,
@@ -26,12 +35,13 @@ test("Persistent snapshots leave concurrent commits visible on the changed chat'
   })
   const binding = MODULE_DOMAIN_BINDINGS["persistent-mode"]
   const client = { query: runtimeQuery(protocol.serve) }
-  const change = (mode: string) => store.append({
-    sessionId: "first", aggregateId: "session:first", timestamp: 1, actor: "flywheel",
+  const change = (mode: string, sessionId = "first") => store.append({
+    sessionId, aggregateId: `session:${sessionId}`, timestamp: 1, actor: "flywheel",
     type: "persistent.mode.changed", version: 1, payload: { mode },
   })
   try {
-    expect((await binding.read(client, "child")).view).toBeNull()
+    expect((await binding.read(client, "missing")).view).toBeNull()
+    expect((await binding.read(client, "workflow")).view).toBeNull()
     expect((await binding.read(client, "second")).view).toBe("auto")
     const snapshot = binding.read(client, "first")
     change("on")
@@ -44,10 +54,13 @@ test("Persistent snapshots leave concurrent commits visible on the changed chat'
     const payload = patches[0]?.payload
     if (!binding.isPayload(payload)) throw new Error("The client rejected the published choice")
     expect(binding.payloadView(payload, "off")).toBe("on")
+    expect((await binding.read(client, "child")).view).toBe("auto")
+    change("off", "step")
+    expect((await binding.read(client, "step")).view).toBe("off")
     expect(await binding.read(client, "second")).toEqual({ snapshotPosition: 0, view: "auto" })
     protocol.dispose()
     change("off")
-    expect(patches).toHaveLength(1)
+    expect(patches).toHaveLength(2)
   } finally {
     protocol.dispose()
     store.close()

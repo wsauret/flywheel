@@ -1,6 +1,8 @@
 import { describe, it, expect } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
+import { createDraftCache } from "../../../../../src/tui/components/composer/create-draft-cache.js"
+import { mountPrompt } from "./prompt-area-fixture.js"
 
 const shellSource = readFileSync(join(import.meta.dir, "../../../../../src/tui/components/composer/composer.tsx"), "utf8")
 const bodySource = readFileSync(join(import.meta.dir, "../../../../../src/tui/components/composer/frame/composer-frame.tsx"), "utf8")
@@ -25,11 +27,26 @@ describe("prompt bar cursor", () => {
     expect(shellSource).not.toContain("esc interrupt")
   })
 
-  it("insets the prompt cursor, placeholder, and ghost text together", () => {
-    expect(bodySource).toMatch(/const PROMPT_LEFT_INSET = 3/)
-    expect(bodySource).toMatch(/<textarea[\s\S]*position="absolute" top=\{geometry\(\)\.top\} left=\{PROMPT_LEFT_INSET\}/)
-    expect(bodySource).toMatch(/width=\{Math\.max\(0, geometry\(\)\.width - PROMPT_LEFT_INSET\)\}/)
-    expect(shellSource).toMatch(/top=\{cursorRow\(\) \+ promptTopOffset\(\)\} left=\{cursorCol\(\) \+ PROMPT_LEFT_INSET\}/)
+  it("insets the prompt cursor, placeholder, and ghost text together", async () => {
+    const draftCache = createDraftCache()
+    const prompt = await mountPrompt({
+      draftCache, foregroundId: () => "chat",
+      slashCatalog: () => [{ id: "settings", value: "/settings", title: "Settings" }],
+    })
+    try {
+      await prompt.renderOnce()
+      const cursor = prompt.renderer.getCursorState()
+      const row = () => prompt.captureCharFrame().split("\n")[cursor.y - 1]!
+      expect(cursor.visible).toBe(true)
+      expect(row().slice(0, cursor.x - 1)).toBe("│  > ")
+      expect(row().slice(cursor.x - 1)).toStartWith("  Send a message")
+      await prompt.mockInput.pasteBracketedText("see /set")
+      await prompt.renderOnce()
+      expect(row().slice(cursor.x - 1)).toStartWith("see /settings")
+      expect(prompt.renderer.getCursorState().x).toBe(cursor.x + "see /set".length)
+      prompt.mockInput.pressArrow("right")
+      expect(draftCache.get("chat").text).toBe("see /settings")
+    } finally { prompt.renderer.destroy() }
   })
 
   it("keeps prompt text inside the frame padding", () => {

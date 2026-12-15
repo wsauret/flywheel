@@ -3,7 +3,7 @@ import { test } from "node:test"
 
 import { createRuntimeSession } from "../session/session.js"
 import { createClientActions } from "../actions.js"
-import { navigationConnection } from "../session/navigation/session-navigation-fixture.js"
+import { selectionConnection } from "../session/session-selection-fixture.js"
 import type { FrontendMutation, SessionCatalogRow } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
 import type { CommandOutcome } from "../../../../src/protocol/commands/command-catalog-protocol-types.js"
@@ -130,15 +130,39 @@ test("a runtime command without a chat keeps the argument, joins aliases and ret
   } finally { actions.dispose(); session.dispose() }
 })
 
-test("runtime commands refuse an agent target before dispatch", async () => {
-  const runtime = navigationConnection({})
-  const session = createRuntimeSession({ connection: runtime.connection })
+test("only a transcript handler reaches the selected editable agent, never its parent", async () => {
+  const connection = selectionConnection()
+  const session = createRuntimeSession({ connection })
+  const reports: string[] = []
+  const actions = createClientActions({ connection, session, capabilities: {}, report: (_, message) => reports.push(message), captureSurfaceOpener: () => () => {} })
   try {
     await settle()
-    await session.select("child")
-    assert.deepEqual(await session.invokeCommand("child", "review"), { kind: "unavailable", message: "/review works in a chat, not in this subagent" })
-    assert.equal(runtime.dispatched.some(command => command.type === "command.invoke"), false)
-  } finally { session.dispose() }
+    await session.select("cold-workflow")
+    actions.invokeCommand("mode", "off")
+    await session.select("cold-chat")
+    session.commands.accept({ revision: 7, offCommands: [], builtInCommands: [
+      { id: "review", title: "Review", description: "", aliases: [] },
+      { id: "mode", title: "Mode", description: "", aliases: [], target: { kind: "transcript-in-view" } },
+    ] })
+    await settle()
+    assert.deepEqual(reports, ["The selected chat changed. Try again."])
+    assert.equal(connection.dispatched.some(command => command.type === "command.invoke"), false)
+    for (const [sessionId, view] of [["cold-workflow", "workflow agent"], ["cold-subagent", "subagent"]] as const) {
+      await session.select(sessionId)
+      connection.clearDispatched()
+      assert.deepEqual(await session.invokeCommand(sessionId, "review"), { kind: "unavailable", message: `/review works in a chat, not in this ${view}` })
+      actions.invokeCommand("mode", "on")
+      await settle()
+      assert.deepEqual(connection.dispatched.filter(command => command.type === "command.invoke"), [
+        { type: "command.invoke", id: "mode", revision: 7, sessionId, argument: "on" },
+      ])
+      connection.clearDispatched()
+      connection.publishStatus(sessionId, "idle")
+      await settle()
+      assert.deepEqual(await session.invokeCommand(sessionId, "mode"), { kind: "unavailable", message: "This session is read-only" })
+      assert.equal(connection.dispatched.some(command => command.type === "command.invoke"), false)
+    }
+  } finally { actions.dispose(); session.dispose() }
 })
 
 test("a refused outcome retains the source and opens no destination", async () => {

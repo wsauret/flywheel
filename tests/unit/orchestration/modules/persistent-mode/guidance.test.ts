@@ -38,6 +38,14 @@ describe("Persistent guidance", () => {
       expect(text).toContain("within the authorized scope");
       expect(text.split("\n\n")).toContain(verification);
       expect(createHash("sha256").update(goalParagraph(text) ?? "").digest("hex")).toBe("77b428508d1aa6db5a369ac49dc2013872a0d1b38847ec9a97f129397c8ab7dd");
+      const child = persistentGuidance(mode, "agent") ?? "";
+      expect(goalParagraph(child)).toBe(goalParagraph(text));
+      expect(child).not.toContain("progress update");
+      expect(child).toContain("assignment");
+      expect(child).toContain("budget");
+      expect(child).toContain("handoff");
+      expect(child).toContain("parent");
+      expect(child).not.toContain(verification);
     }
   });
 
@@ -59,6 +67,7 @@ describe("Persistent guidance", () => {
     const repeated = turnReminders(third, [mode], () => false);
     for (const statement of [opening, repeated]) {
       expect(statement[0]?.content).toContain("Use the current Persistent instructions");
+      expect(statement[0]?.content).toContain("both Auto and On");
       expect(statement[0]?.content).not.toContain("mode is on");
     }
     const ended = turnReminders(third, [{ ...mode, holds: false }], () => false);

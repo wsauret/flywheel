@@ -37,8 +37,7 @@ interface ShellCommandsDeps {
 }
 
 /** The composer's command line and the shell's keys: slash command dispatch,
- *  composer submission, and the key handler. Built last, because a command
- *  reaches every surface the other owners build. */
+ *  composer submission, and the key handler. */
 export function createShellCommands(deps: ShellCommandsDeps) {
   const { signals, services } = useShellState()
   const { keymap } = useKeymap()
@@ -54,11 +53,14 @@ export function createShellCommands(deps: ShellCommandsDeps) {
       openSurface: overlays.openSurface,
       captureSurfaceOpener: overlays.captureSurfaceOpener,
       focusSession: places.focusSession,
-      refreshCommandCatalog: services.refreshCommandCatalog, agentInView: overlays.transcriptInView.agentInView,
+      refreshCommandCatalog: services.refreshCommandCatalog,
+      agentInView: overlays.transcriptInView.agentInView,
+      editableAgentId: overlays.transcriptInView.editableAgentId,
     }),
     showToast: services.showToast,
     offCommands: signals.offCommands,
     catalog: services.commandCatalogReadiness,
+    agentInView: overlays.transcriptInView.currentAgent,
     // The dispatcher knows a command ran; the runtime keeps the count so
     // every client ranks by the same one.
     recordUsage: createCommandUsageRecorder(deps.appService),
@@ -153,7 +155,7 @@ export function ShellComposer(props: {
         completableNames={commands.dispatch.completableNames}
         dispatchableNames={commands.dispatch.dispatchableNames}
         slashCatalog={composer.slashCatalog()}
-        projectFiles={(query) => services.appService.query({ type: "projectFiles", request: { query, limit: 10 } }).then((result) => result.entries)}
+        projectFiles={composer.projectFiles}
         promptPopupKeySlot={composer.popupKeySlot}
         promptAttachSlot={composer.attachSlot}
         spinnerSource={signals.spinnerStatusSource}

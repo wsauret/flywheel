@@ -109,6 +109,8 @@ export interface TuiControllerHost {
  *  surface, the operation that keeps the calling modal below it. */
 export type TuiSurface = TuiComponentSurface | {
   readonly id: string
+  /** The controller acts on the foreground chat, not the transcript in a viewer. */
+  readonly foregroundChat?: true
   /** An opener that settles false refused the opening, such as for an
    *  invalid argument, and gives the prompt its command back. */
   readonly loadController: () => Promise<(host: TuiControllerHost) => (argument?: string, push?: ModalContext["push"]) => void | Promise<boolean>>

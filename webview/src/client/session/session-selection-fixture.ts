@@ -93,6 +93,8 @@ export function selectionConnection(errors: readonly SessionCatalogError[] = [],
 
   const acknowledge = async () => ({ ok: true as const })
   const dispatch = recordedDispatch((command) => { dispatched.push(command) }, runtimeDispatch({
+    "command.invoke": async () => ({ kind: "none" as const }),
+    "command_usage.record": acknowledge,
     "session.send": async (command) => command.sessionId === "cold-workflow" && sendError ? { ok: false, error: sendError } : { ok: true },
     "session.delete": async (command) => {
       const index = rows.findIndex((row) => row.id === command.sessionId)

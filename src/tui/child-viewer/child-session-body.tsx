@@ -2,7 +2,7 @@
 
 import type { AgentViewKind } from "../../protocol/client/commands/slash-route.js"
 import { createEffect, createSignal, onCleanup, Show, untrack, type Accessor, type JSX } from "solid-js"
-import type { SyntaxStyle, TextareaRenderable } from "@opentui/core"
+import type { TextareaRenderable } from "@opentui/core"
 import { selectPrimarySessionNotice, sessionNoticeChannel } from "../../infra/substrate/events/session-notice.js"
 import type { DiffColorMode } from "../../orchestration/config/schema/schema.js"
 import type { RoleAssignmentView } from "../../protocol/auth/role-protocol-types.js"
@@ -18,6 +18,7 @@ import { useTheme } from "../context/theme.js"
 import { useTickPool } from "../context/tick-pool-context.js"
 import { createSpinnerStatus, spinnerAnimates } from "../components/activity/create-spinner-status.js"
 import { Button } from "../components/controls/button.js"
+import type { ComposerEditor } from "../components/composer/suggestions/composer-editor.js"
 import { ComposerBody, ComposerFrame, composerBodyGeometry } from "../components/composer/frame/composer-frame.js"
 import { createPromptBorderChunks } from "../components/composer/frame/composer-border-labels.js"
 import { InitialMessageProvider } from "../transcript/output-blocks/messages/user-message-block.js"
@@ -40,9 +41,8 @@ export interface ChildMessaging {
 export interface ChildSessionBodyInput {
   readonly text: Accessor<string>
   readonly lines: Accessor<number>
-  /** Takes the mounted textarea and the theme's syntax style, which styles
-   *  its attachment markers. */
-  attach(prompt: TextareaRenderable, syntax: Accessor<SyntaxStyle>): void
+  mountEditor(): ComposerEditor
+  attach(prompt: TextareaRenderable): void
   focus(): void
   submit(): void
   bindOutput(dispatch: (command: OutputWindowCommandType) => void): void
@@ -95,8 +95,9 @@ export interface ChildSessionBodyProps {
  * The caller owns the surface lifetime and supplies admitted messaging and controls. */
 export function ChildSessionBody(props: ChildSessionBodyProps) {
   const wrappedLineCount = useWrappedLineCount()
-  const themeContext = useTheme()
-  const { theme } = themeContext
+  const { theme } = useTheme()
+  const editor = untrack(() => props.input.mountEditor())
+  const geometry = () => composerBodyGeometry(props.width, props.input.lines())
   const surface = untrack(() => props.surface)
   const processControls = untrack(() => props.createProcessControls(props.sessionId))
   const [outputCommand, setOutputCommand] = createSignal<OutputWindowCommand>()
@@ -108,7 +109,10 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
   untrack(() => {
     props.input.bindOutput((type) => { setOutputCommand({ id: ++outputCommandId, type }) })
     props.input.bindMessaging(props.messaging)
-    props.transcriptInView.show({ active: props.active, openModel, kind: props.agentKind })
+    props.transcriptInView.show({
+      active: props.active, openModel, kind: props.agentKind, sessionId: props.sessionId,
+      editable: () => props.messaging.shown() && props.messaging.admits(),
+    })
     onCleanup(props.followBackground(props.sessionId))
   })
   const statusNotice = () => selectPrimarySessionNotice((surface.summary()?.notices ?? []).filter((notice) => sessionNoticeChannel(notice) === "status"))
@@ -161,7 +165,9 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
           /></InitialMessageProvider>
         }</Show>
       </box>
-      <ComposerFrame theme={theme} width={props.width} bodyHeight={props.messaging.shown() ? composerBodyGeometry(props.width, props.input.lines()).height : outcomeNoticeLines()}
+      <ComposerFrame theme={theme} width={props.width} bodyHeight={props.messaging.shown() ? geometry().height : outcomeNoticeLines()}
+        popupHeight={props.messaging.shown() ? editor.popupHeight() : 0}
+        popup={<editor.Popup width={geometry().width} />}
         topRightChunks={border.topRightChunks} bottomLeftChunks={border.bottomLeftChunks} bottomRightChunks={border.bottomRightChunks}
         controls={border.controls} onMouseDown={() => { if (props.messaging.shown()) props.input.focus() }}
         actions={{
@@ -180,10 +186,12 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
           <ComposerBody theme={theme} width={props.width} lines={props.input.lines()} text={props.input.text()}
             placeholder={props.placeholder} onSubmit={props.input.submit}
             attach={(prompt) => {
-              props.input.attach(prompt, () => themeContext.syntax)
+              props.input.attach(prompt)
               createEffect(() => { if (props.focused()) prompt.focus(); else prompt.blur() })
               onCleanup(() => prompt.blur())
-            }} />
+            }}>
+            <editor.Ghost top={geometry().top} />
+          </ComposerBody>
         </Show>
       </ComposerFrame>
       <box flexDirection="row" justifyContent="space-between" flexShrink={0}>

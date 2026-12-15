@@ -25,6 +25,7 @@ import { experimentToolOmissions } from "../../../../../../src/orchestration/mod
 import { testDirectories } from "../../../../../helpers/directories.js"
 import { repoDefinitions, repoModules, sourceRunDefinitions } from "../../../../../helpers/project-definitions.js"
 import { workflowParentBinding } from "../../../../../helpers/workflow-parent.js"
+import { publishTestWorkflow, startTestWorkflowMember } from "../../../session/_session-manager-fixtures.js"
 import { createSupervisorTestContext, disposeSupervisorTestContext, mockRunner, supervisorBaseDeps, supervisorConversationFixture, type SupervisorTestContext } from "../../../../../fixtures/runtime-supervisor-fixtures.js"
 import { EXPERIMENT_OPERATION_KIND, experimentInterruptionMessage } from "../../../agent-runtime/tools/_fixtures.js"
 
@@ -193,8 +194,24 @@ describe("command invocation", () => {
     const workflow = await ctx.manager.publishWorkflow({ id: ctx.manager.allocateId(), description: "QA", workflowDefinitionId: "qa", initialRoles: {}, facts: [], launchedFrom: await workflowParentBinding(ctx.manager, { workflowDefinitionId: "qa" }) })
     for (const sessionId of ["never-existed", deleted, workflow]) {
       expect(await invoke(invocation({ id: "echo", sessionId }))).toEqual({ kind: "unavailable", message: `"/echo" needs a chat session, and ${sessionId} is not one` })
+      expect(await invoke(invocation({ id: "persistent", sessionId, argument: "on" }))).toMatchObject({ kind: "unavailable" })
     }
     expect(invocations).toEqual([])
+  })
+
+  test("a running attempt cannot authorize its historical session, a stale invocation, or a disabled command", async () => {
+    const workflow = await publishTestWorkflow(ctx.manager)
+    const sessionId = await startTestWorkflowMember(ctx.manager, ctx.store, workflow)
+    const member = await ctx.manager.read(sessionId)
+    if (member?.kind !== "workflow-agent" || member.workflowMembership.kind !== "attempt") throw new Error("Expected a current member")
+    const historical = { ...member, workflowMembership: { ...member.workflowMembership, kind: "historical-generation" as const, generation: 0 } }
+    const command = invocation({ id: "persistent", sessionId, argument: "on" })
+    const earlier = service({ manager: { read: async () => historical } })
+    expect(await earlier.invoke(command)).toMatchObject({ kind: "unavailable" })
+    expect(await service().invoke({ ...command, revision: REVISION - 1 })).toEqual({ kind: "stale" })
+    const disabled = service({ moduleSelection: () => catalog(SHIPPED_MODULES, ["persistent-mode"]) })
+    expect(await disabled.invoke(command)).toMatchObject({ kind: "unavailable", message: expect.stringContaining("which is off") })
+    expect(ctx.store.read({ aggregateId: `session:${sessionId}`, types: ["persistent.mode.changed"] })).toEqual([])
   })
 
   test("a chat session reaches the handler as kernel primitives bound to it", async () => {

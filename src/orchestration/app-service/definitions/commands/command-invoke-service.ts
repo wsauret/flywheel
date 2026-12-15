@@ -4,13 +4,15 @@ import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../../i
 import { Log } from "../../../../infra/diagnostics/log.js"
 import type { OwnedCommandRunner } from "../../../../infra/owned-command.js"
 import type { CommandOutcome, RuntimeCommandInvocation } from "../../../../protocol/commands/command-catalog-protocol-types.js"
-import type { ModuleCommandMetadata, FirstPartyModuleSnapshot } from "../../../module-contract/module-catalog.js"
+import type { FirstPartyModuleSnapshot } from "../../../module-contract/module-catalog.js"
 import type { SessionManager } from "../../../session/manager.js"
 import { readCurrentExecutionCwd } from "../../../session/metadata/session-execution-directory.js"
 import { createSessionFactWriter, type SessionFactWriter } from "../../../session/persistence/session-fact-writer.js"
 import type { SessionStore } from "../../../session-store/types.js"
 import type { CommandCatalogProjection } from "./command-catalog-projection.js"
-import type { CommandHost, CommandSession } from "./command-host.js"
+import { readChildSessionRunEvidence, subagentSessionActions, workflowMemberActive } from "../../../session/control/child-session-run-evidence.js"
+import type { ReplayedSession } from "../../../session/metadata/schemas.js"
+import type { CommandSession } from "./command-host.js"
 import type { DefinitionAvailabilityOwner } from "../../../config/policy/definition-availability.js"
 import { skillMethod } from "./skill-method.js"
 import { offCommandRefusal } from "../../../../protocol/client/commands/off-command.js"
@@ -39,12 +41,6 @@ export interface CommandInvokeService {
   invoke(mutation: RuntimeCommandInvocation): Promise<CommandOutcome>
 }
 
-interface ResolvedSession {
-  readonly session: CommandSession
-  /** Releases what the session lent the handler, after the outcome settles. */
-  dispose(): void
-}
-
 /** Executes built-in commands in the runtime (ARCH-PROTOCOL-037, ARCH-STRUCTURE-017). A command is
  *  found by id in the same enabled composition that published its descriptor,
  *  so enabling a module is the whole registration and no id is switched on
@@ -63,83 +59,97 @@ export function createCommandInvokeService(deps: CommandInvokeDeps): CommandInvo
     return next
   }
 
-  async function resolveSession(sessionId: string): Promise<ResolvedSession | undefined> {
-    const durable = await deps.manager.read(sessionId)
-    if (durable?.kind !== "chat") return undefined
-    const executionCwd = await readCurrentExecutionCwd(durable, deps.directories.projectRoot, deps.projectionReader)
-    let facts: SessionFactWriter | undefined
+  function chatSession(sessionId: string, executionCwd: string, facts: CommandSession["facts"]): CommandSession {
     const resident = async (): Promise<boolean> => deps.sessionStore.get(sessionId)?.kind === "chat" || await deps.supervisor.activateSession(sessionId)
     const capabilities = async () => (await deps.supervisor.ensureChatRunner(sessionId)).capabilities()
     return {
-      session: {
-        id: sessionId,
-        executionCwd,
-        prompt: ({ text, label, args, context }) => deps.supervisor.requestChatContext(sessionId, { text, invocation: { label, ...(args === undefined ? {} : { args }) } }, context),
-        async startMethod({ skill, label, args, context }) {
-          const method = await skillMethod(skill, args, deps.availability.snapshot(), capabilities)
-          if (method.kind === "unavailable") return { kind: "warning", message: `${label} cannot start the ${skill} skill: ${method.reason}.` }
-          // Committed like a person's message, not as request-only context: the
-          // method governs every later turn of the conversation it starts.
-          const text = context === undefined ? method.text : `${method.text}\n\n${context}`
-          const sent = await deps.supervisor.sendChat(sessionId, { text, invocation: { label, ...(args === undefined ? {} : { args }) } })
-          return sent.ok ? { kind: "none" } : { kind: "warning", message: sent.reason }
-        },
-        capabilities,
-        async systemLine(message, level = "info") {
-          if (await resident()) deps.sessionStore.appendSystemLine(sessionId, message, level)
-        },
-        review: () => deps.supervisor.reviewChat(sessionId),
-        interrupt: () => {
-          void deps.supervisor.interruptSession(sessionId, "person").catch((error: unknown) => { log.warn("command interrupt failed", { sessionId, error: errorMessage(error) }) })
-        },
-        compact: () => deps.supervisor.compactChat(sessionId),
-        fork: () => deps.supervisor.forkSession(sessionId),
-        runtime(handle) {
-          const entry = deps.sessionStore.get(sessionId)
-          return entry?.kind === "chat" ? entry.runner?.moduleRuntimes?.get(handle) : undefined
-        },
-        async host(handle) {
-          if (!await resident()) return undefined
-          const runner = await deps.supervisor.ensureChatRunner(sessionId)
-          return runner.chatModuleHosts.get(handle)
-        },
-        facts: () => (facts ??= createSessionFactWriter({ sessionId, writer: deps.eventWriter })),
-        readInFlight: (kinds) => deps.projectionReader.readInFlight(sessionId, kinds),
+      id: sessionId,
+      executionCwd,
+      prompt: ({ text, label, args, context }) => deps.supervisor.requestChatContext(sessionId, { text, invocation: { label, ...(args === undefined ? {} : { args }) } }, context),
+      async startMethod({ skill, label, args, context }) {
+        const method = await skillMethod(skill, args, deps.availability.snapshot(), capabilities)
+        if (method.kind === "unavailable") return { kind: "warning", message: `${label} cannot start the ${skill} skill: ${method.reason}.` }
+        // Committed like a person's message, not as request-only context: the
+        // method governs every later turn of the conversation it starts.
+        const text = context === undefined ? method.text : `${method.text}\n\n${context}`
+        const sent = await deps.supervisor.sendChat(sessionId, { text, invocation: { label, ...(args === undefined ? {} : { args }) } })
+        return sent.ok ? { kind: "none" } : { kind: "warning", message: sent.reason }
       },
-      dispose: () => { facts?.dispose() },
+      capabilities,
+      async systemLine(message, level = "info") {
+        if (await resident()) deps.sessionStore.appendSystemLine(sessionId, message, level)
+      },
+      review: () => deps.supervisor.reviewChat(sessionId),
+      interrupt: () => {
+        void deps.supervisor.interruptSession(sessionId, "person").catch((error: unknown) => { log.warn("command interrupt failed", { sessionId, error: errorMessage(error) }) })
+      },
+      compact: () => deps.supervisor.compactChat(sessionId),
+      fork: () => deps.supervisor.forkSession(sessionId),
+      runtime(handle) {
+        const entry = deps.sessionStore.get(sessionId)
+        return entry?.kind === "chat" ? entry.runner?.moduleRuntimes?.get(handle) : undefined
+      },
+      async host(handle) {
+        if (!await resident()) return undefined
+        const runner = await deps.supervisor.ensureChatRunner(sessionId)
+        return runner.chatModuleHosts.get(handle)
+      },
+      facts,
+      readInFlight: (kinds) => deps.projectionReader.readInFlight(sessionId, kinds),
     }
   }
 
-  async function execute(command: ModuleCommandMetadata, resolved: ResolvedSession | undefined, argument: string | undefined): Promise<CommandOutcome> {
-    const host: CommandHost = {
-      session: resolved?.session,
-      directories: deps.directories,
-      authDirectory: deps.authDirectory,
-      projectionReader: deps.projectionReader,
-      runOwnedCommand: deps.runOwnedCommand,
+  async function editable(sessionId: string, session: ReplayedSession): Promise<boolean> {
+    switch (session.kind) {
+      case "chat": return true
+      case "workflow": return false
+      case "workflow-agent": return workflowMemberActive(deps.projectionReader, session)
+      case "subagent": {
+        const evidence = await readChildSessionRunEvidence(deps.projectionReader, sessionId)
+        return subagentSessionActions(session.lifecycleState, evidence).includes("session.send")
+      }
     }
+  }
+
+  async function execute({ id, revision, sessionId, argument }: RuntimeCommandInvocation): Promise<CommandOutcome> {
+    let writer: SessionFactWriter | undefined
     try {
-      // A client of an earlier release asks even for a command that only
-      // opens a surface, since it does not read `opens` from the catalog.
-      return "opens" in command ? { kind: "open", surface: command.opens } : await command.execute(host, argument)
+      if (revision !== deps.catalog.snapshot().revision) return { kind: "stale" }
+      const modules = deps.moduleSelection()
+      const command = builtInCommandDeclarations(modules).find((candidate) => candidate.id === id)
+      if (!command) return { kind: "unavailable", message: offCommandRefusal(offCommandDescriptors(modules), id) ?? `"/${id}" is not available to invoke` }
+
+      const durable = sessionId === undefined ? undefined : await deps.manager.read(sessionId)
+      const transcript = sessionId === undefined ? undefined : {
+        id: sessionId,
+        facts: () => (writer ??= createSessionFactWriter({ sessionId, writer: deps.eventWriter })),
+      }
+      if ("execute" in command && command.target) {
+        if (!transcript || !durable || !await editable(transcript.id, durable)) return { kind: "unavailable", message: `"/${id}" needs an editable chat or agent.` }
+        return await command.execute({ session: transcript, projectionReader: deps.projectionReader }, argument)
+      }
+      if (transcript && durable?.kind !== "chat") return { kind: "unavailable", message: `"/${id}" needs a chat session, and ${sessionId} is not one` }
+      // Older clients invoke commands that now open a surface locally.
+      if ("opens" in command) return { kind: "open", surface: command.opens }
+      const session = transcript && durable
+        ? chatSession(transcript.id, await readCurrentExecutionCwd(durable, deps.directories.projectRoot, deps.projectionReader), transcript.facts)
+        : undefined
+      return await command.execute({
+        session,
+        directories: deps.directories,
+        authDirectory: deps.authDirectory,
+        projectionReader: deps.projectionReader,
+        runOwnedCommand: deps.runOwnedCommand,
+      }, argument)
     } catch (error) {
-      log.warn("command failed", { command: command.id, sessionId: resolved?.session.id, error: errorMessage(error) })
+      log.warn("command failed", { command: id, sessionId, error: errorMessage(error) })
       return { kind: "warning", message: errorMessage(error) }
     } finally {
-      resolved?.dispose()
+      writer?.dispose()
     }
   }
 
   return {
-    async invoke(mutation) {
-      if (mutation.revision !== deps.catalog.snapshot().revision) return { kind: "stale" }
-      const modules = deps.moduleSelection()
-      const command = builtInCommandDeclarations(modules).find((candidate) => candidate.id === mutation.id)
-      if (!command) return { kind: "unavailable", message: offCommandRefusal(offCommandDescriptors(modules), mutation.id) ?? `"/${mutation.id}" is not available to invoke` }
-      if (mutation.sessionId === undefined) return execute(command, undefined, mutation.argument)
-      const resolved = await resolveSession(mutation.sessionId)
-      if (!resolved) return { kind: "unavailable", message: `"/${mutation.id}" needs a chat session, and ${mutation.sessionId} is not one` }
-      return serialized(mutation.sessionId, () => execute(command, resolved, mutation.argument))
-    },
+    invoke: (mutation) => mutation.sessionId === undefined ? execute(mutation) : serialized(mutation.sessionId, () => execute(mutation)),
   }
 }

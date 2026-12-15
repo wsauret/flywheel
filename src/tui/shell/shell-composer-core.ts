@@ -6,6 +6,7 @@ import { launchOutbox, type LaunchState } from "../../infra/update/distribution/
 import type { AttachedRuntimeClient } from "../../protocol/runtime/app-service-types.js"
 import { commandSpecs, commandsToOptions } from "../commands/command-catalog.js"
 import { buildCommandDefinitions } from "../commands/command-definitions.js"
+import { foregroundModuleSurfaces } from "../modules.js"
 import type { ComposerHandle } from "../components/composer/composer-types.js"
 import { createComposerAttachSlot } from "../components/composer/attachments/create-composer-attach-slot.js"
 import { createComposerPopupKeySlot } from "../components/composer/suggestions/create-composer-popup-key-slot.js"
@@ -49,8 +50,9 @@ export function createShellComposer(deps: { readonly appService: AttachedRuntime
     renderer.off("frame", submissions.frame)
     submissions.dispose()
   })
-  const commandDefinitions = createMemo(() => buildCommandDefinitions(keymap.chordFor, signals.builtInCommands()))
+  const commandDefinitions = createMemo(() => buildCommandDefinitions(keymap.chordFor, signals.builtInCommands(), foregroundModuleSurfaces))
   const commandCatalog = createMemo(() => commandSpecs(commandDefinitions()))
+  const agentCatalog = () => commandSpecs(commandDefinitions(), true)
   const slashCatalog = createMemo(() => commandsToOptions(commandCatalog()))
   // The popup ranks one row per command, so an alias's uses count toward it.
   const commandUses = createMemo(() => usesPerCommand(signals.commandUsage(), commandCatalog().map((spec) => ({ id: spec.id, aliases: spec.aliases ?? [] }))))
@@ -69,7 +71,10 @@ export function createShellComposer(deps: { readonly appService: AttachedRuntime
     sessionControls: useSessionControls({ row: signals.foregroundSummary, status: signals.foregroundStatus, appService: deps.appService, showToast: services.showToast }),
     commandDefinitions,
     commandCatalog,
+    agentCatalog,
     slashCatalog,
+    agentSlashCatalog: () => commandsToOptions(agentCatalog()),
+    projectFiles: (query: string) => services.appService.query({ type: "projectFiles", request: { query, limit: 10 } }).then((result) => result.entries),
     commandUses,
   }
 }

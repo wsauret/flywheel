@@ -3,7 +3,8 @@ import { createRoot, createSelector, createSignal } from "solid-js"
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
 import type { AgentInputAnswer } from "../../../src/protocol/session/question-protocol-types.js"
 import type { ChatSearchRequest, ChatSearchResult, ProjectFileEntry, TranscriptSearchRequest, TranscriptSearchResult } from "../../../src/protocol/transcript/transcript-protocol-types.js"
-import type { BuiltInCommandDescriptor, CommandOutcome } from "../../../src/protocol/commands/command-catalog-protocol-types.js"
+import type { CommandOutcome } from "../../../src/protocol/commands/command-catalog-protocol-types.js"
+import type { CommandRoute } from "./commands/command-choices.js"
 import type { CaptureSurfaceOpener } from "../../../src/protocol/client/commands/surface-presentation.js"
 import type { FrontendMutation, ProtocolChatAttachment, SessionTitlePatch } from "../../../src/protocol/runtime/app-service-types.js"
 import type { LocalRecall } from "../../../src/protocol/client/chat/chat-submissions.js"
@@ -23,7 +24,7 @@ import type { MutationEvidenceReader } from "../../../src/protocol/client/chat/t
 /** What owns a typed slash token: a command the catalog lists, or a refusal
  *  for a command that only a turned-off module provides or that is retired. */
 export type SlashOwner =
-  | { readonly kind: "command"; readonly command: Pick<BuiltInCommandDescriptor, "id" | "opens"> }
+  | { readonly kind: "command"; readonly command: CommandRoute }
   | { readonly kind: "refused"; readonly refusal: string }
 
 /** Everything the components can do, as one object.
