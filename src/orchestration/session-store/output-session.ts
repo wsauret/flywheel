@@ -84,7 +84,10 @@ export function createOutputSession(options: OutputSessionOptions): OutputSessio
   // subscriber, and at frame rate that was a second patch per token for every
   // streaming session. A phase change or a reset publishes the count at once,
   // so the figure a phase ends on is exact.
-  const CHARS_SYNC_INTERVAL_MS = 250
+  const GLANCE_INTERVAL_MS = 250
+  let publishedStep: OutputProjector["liveStep"]
+  let stepTimer: ReturnType<typeof setTimeout> | undefined
+  let stepPublishedAt = 0
   let publishedChars = 0
   let publishedPhase: OutputSessionView["streamPhase"] = null
   let charsPublishedAt = 0
@@ -107,8 +110,26 @@ export function createOutputSession(options: OutputSessionOptions): OutputSessio
     probe("sync")
     lastSyncAt = performance.now()
     const view = currentView()
+    const step = projector.liveStep
+    // A new row or retraction takes effect at once. While one row streams,
+    // pace its changing prefix like the count and settle it on a phase change.
+    const remaining = GLANCE_INTERVAL_MS - (lastSyncAt - stepPublishedAt)
+    if (step?.key !== publishedStep?.key || view.streamPhase !== publishedPhase || remaining <= 0 || step?.line === publishedStep?.line) {
+      clearTimeout(stepTimer)
+      stepTimer = undefined
+      if (step?.line !== publishedStep?.line) stepPublishedAt = lastSyncAt
+      publishedStep = step
+    } else if (stepTimer === undefined) {
+      // A quiet stream has no next frame to deliver its last prefix.
+      stepTimer = setTimeout(() => {
+        stepTimer = undefined
+        publishedStep = projector.liveStep
+        stepPublishedAt = performance.now()
+        updateEntry({ step: publishedStep?.line })
+      }, remaining)
+    }
     const charsDue = view.streamingOutputChars !== publishedChars
-      && (view.streamPhase !== publishedPhase || view.streamingOutputChars < publishedChars || lastSyncAt - charsPublishedAt >= CHARS_SYNC_INTERVAL_MS)
+      && (view.streamPhase !== publishedPhase || view.streamingOutputChars < publishedChars || lastSyncAt - charsPublishedAt >= GLANCE_INTERVAL_MS)
     if (charsDue) {
       publishedChars = view.streamingOutputChars
       charsPublishedAt = lastSyncAt
@@ -120,6 +141,7 @@ export function createOutputSession(options: OutputSessionOptions): OutputSessio
     // instead of reconstructing an `output.delta` by diffing snapshots.
     updateEntry({
       outputBlocks: view.blocks,
+      step: publishedStep?.line,
       visibleMessageCountSuffix: view.visibleMessageCountSuffix,
       streamPhase: view.streamPhase,
       ...(charsDue ? { streamingOutputChars: view.streamingOutputChars } : {}),
@@ -173,6 +195,7 @@ export function createOutputSession(options: OutputSessionOptions): OutputSessio
 
   function beginTurn(): void {
     projector.apply({ type: "begin-turn" })
+    if (publishedStep && syncPending) flushNow()
   }
   function pushUserMessage(message: string, timestamp: number, opts?: { entryId?: string; queued?: boolean; injected?: boolean; submissionIds?: readonly string[]; dispatchIds?: readonly string[]; images?: readonly UserMessageImage[]; from?: MessageSender }): void {
     projector.apply({ type: "push-user-message", text: message, timestamp, entryId: opts?.entryId, pending: opts?.queued ?? false, injected: opts?.injected ?? false, ...(opts?.submissionIds?.length ? { submissionIds: opts.submissionIds } : {}), ...(opts?.dispatchIds?.length ? { dispatchIds: opts.dispatchIds } : {}), ...(opts?.images?.length ? { images: opts.images } : {}), ...(opts?.from ? { from: opts.from } : {}) })
@@ -224,6 +247,7 @@ export function createOutputSession(options: OutputSessionOptions): OutputSessio
     dispose(): void {
       if (disposed) return
       disposed = true
+      clearTimeout(stepTimer)
       if (syncTimer !== undefined) { clearTimeout(syncTimer); syncTimer = undefined }
       resultSyncs.clear()
       projector.dispose()

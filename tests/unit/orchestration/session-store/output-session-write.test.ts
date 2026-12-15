@@ -1,4 +1,8 @@
-import { describe, it, expect, afterEach } from "bun:test"
+import { describe, it, expect, afterEach, jest, spyOn } from "bun:test"
+import { EventReaderService } from "../../../../src/infra/substrate/store/event-store-effect"
+import { createSessionStore } from "../../../../src/orchestration/session-store/store"
+import { countStateRequests } from "../../../helpers/state-requests"
+import { createSessionStoreTestContext } from "./_session-store-fixtures"
 import { createOutputSession, type OutputSession } from "../../../../src/orchestration/session-store/output-session"
 import type { AnyBlock } from "../../../../src/infra/substrate/events/output-blocks"
 import { createMocks, flushMicrotasks, makeAssistantEvent, makeAssistantTextEvent, makeAssistantThinkingEvent } from "./_output-session-fixtures"
@@ -18,6 +22,123 @@ describe("createOutputSession — write/push behaviors", () => {
   afterEach(() => {
     session?.dispose()
     session = null
+  })
+
+  it("shows only the newest live intent, restoring the prior step when a draft or preview disappears", () => {
+    const { updateEntry } = createMocks()
+    const output = createOutputSession({ updateEntry, executionCwd: "/workspace" })
+    session = output
+    function step() {
+      output.flush()
+      return updateEntry.mock.calls.findLast(([patch]) => "step" in patch)?.[0].step
+    }
+    output.beginTurn()
+    output.dispatchRuntimeEvent(makeAssistantEvent([
+      { type: "tool_use", id: "shell", name: "bash", input: { summary: "Check   result", command: "printf private" } },
+    ]))
+    expect(step()).toBe("Check result")
+    output.applyProjectionEvent({ type: "push-thinking", text: "private", timestamp: 1, blockKey: "thinking" })
+    expect(step()).toBe("Check result")
+    output.applyProjectionEvent({ type: "push-text", text: "  ", timestamp: 2, blockKey: "draft" })
+    expect(step()).toBe("Check result")
+    output.applyProjectionEvent({ type: "push-text", text: "Next\n  action  ", timestamp: 2, blockKey: "draft" })
+    expect(step()).toBe("Next action")
+    for (const [name, input, intent] of [
+      ["subagent", { persona: "advisor", description: "Check launch" }, "Check launch"],
+      ["workflow", { summary: "Check workflow", source: "review" }, "Check workflow"],
+    ] as const) {
+      output.applyProjectionEvent({ type: "tool-use", name, input: {}, toolUseId: name, timestamp: 3 })
+      output.dispatchRuntimeEvent({ type: "tool.input.delta", data: { tool_use_id: name, partial_json: JSON.stringify(input) } })
+      expect(step()).toBe(intent)
+      output.applyProjectionEvent({ type: "abandon-tool-inputs" })
+      expect(step()).toBe("Next action")
+    }
+    for (let i = 0; i < 36; i++) {
+      output.applyProjectionEvent({ type: "tool-use", name: "bash", input: {}, toolUseId: `preview-${i}`, timestamp: 3 })
+    }
+    expect(step()).toBe("Bash")
+    output.applyProjectionEvent({ type: "abandon-tool-inputs" })
+    expect(step()).toBe("Next action")
+    output.applyProjectionEvent({ type: "retract-draft", kind: "text", blockKeys: ["draft"], timestamp: 4 })
+    expect(step()).toBe("Check result")
+    output.dispatchRuntimeEvent(makeAssistantEvent([
+      { type: "tool_use", id: "unsummarized", name: "bash", input: { command: "printf private" } },
+    ]))
+    expect(step()).toBe("Bash")
+    output.endTurn()
+    expect(step()).toBeUndefined()
+    output.beginTurn()
+    output.dispatchRuntimeEvent({ type: "tool.result.available", data: { tool_use_id: "shell", outcome: "ok", content: [] } })
+    expect(step()).toBeUndefined()
+  })
+
+  it("publishes the final prefix during silence and cancels a pending publication on disposal", () => {
+    jest.useFakeTimers()
+    const { updateEntry } = createMocks()
+    const output = createOutputSession({ updateEntry, executionCwd: "/workspace" })
+    session = output
+    const append = (text: string) => {
+      output.applyProjectionEvent({ type: "push-text", blockKey: "live", timestamp: 1, text })
+      output.flush()
+    }
+    try {
+      append("Check")
+      append(" the")
+      append(" results")
+      expect(updateEntry.mock.calls.at(-1)?.[0].step).toBe("Check")
+      jest.advanceTimersByTime(260)
+      expect(updateEntry.mock.calls.at(-1)?.[0].step).toBe("Check the results")
+      append(" now")
+      output.dispose()
+      const writes = updateEntry.mock.calls.length
+      jest.advanceTimersByTime(260)
+      expect(updateEntry.mock.calls).toHaveLength(writes)
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  it.each([3, 100])("paces and caps prose without reading history across %i sessions", async size => {
+    const { runtime, cleanup } = createSessionStoreTestContext()
+    let now = 1_000
+    const clock = spyOn(performance, "now").mockImplementation(() => now)
+    try {
+      const store = createSessionStore(runtime, runtime.runSync(EventReaderService))
+      for (let i = 0; i < size; i++) store.openSessionRuntime({ sessionId: `${i}`, conversationId: `conv-${i}` })
+      const requests = countStateRequests({
+        ...store,
+        historyKind: (): "text" => "text",
+      })
+      const blocks = Array.from({ length: size }, (_, i) => ({
+        get kind() { return requests.reader.historyKind() },
+        id: `old-${i}`, timestamp: i, content: "prior turn",
+      }))
+      const output = createOutputSession({
+        updateEntry: patch => requests.reader.updateEntry("0", patch),
+        executionCwd: "/workspace",
+        prior: { blocks, sequenceStart: 100 },
+      })
+      session = output
+      output.pushUserMessage("New request", size)
+      expect(store.get("0")?.step).toBeUndefined()
+      requests.take()
+      const delta = (text: string) => {
+        now += 20
+        output.applyProjectionEvent({ type: "push-text", text, timestamp: now, blockKey: "live" })
+        expect(requests.take().map(request => request.method)).toEqual(["updateEntry"])
+        return store.get("0")?.step
+      }
+      expect(delta("Start")).toBe("Start")
+      for (let i = 0; i < 10; i++) expect(delta("x")).toBe("Start")
+      now += 250
+      expect(delta("y".repeat(200))).toBe(`Start${"x".repeat(10)}${"y".repeat(145)}`)
+      output.beginTurn()
+      output.flush()
+      expect(store.get("0")?.step).toBeUndefined()
+    } finally {
+      clock.mockRestore()
+      await cleanup()
+    }
   })
 
   it("assistant thinking runtime event alone creates standalone thinking block", async () => {

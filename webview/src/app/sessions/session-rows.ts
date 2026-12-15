@@ -3,6 +3,17 @@ import { groupSessionList, type ListedTurns, type SessionListGroup } from "../..
 import type { StoppedChat } from "../../../../src/protocol/session/unread-protocol-types.js"
 import type { SessionSummary } from "../../client/session/view-state.js"
 
+/** The operations shared by the row's action tray and its preview. */
+export interface SessionRowActions {
+  readonly onSelect: (sessionId: string) => void
+  readonly onCopy?: (sessionId: string) => void
+  readonly onClose?: (sessionId: string) => void
+  readonly onDelete?: (sessionId: string) => void
+  readonly onRename?: (sessionId: string) => void
+  readonly onMarkRead?: (sessionId: string) => void
+  readonly onMarkUnread?: (sessionId: string) => void
+}
+
 /** One drawn row of the session list. */
 export interface SessionRow {
   readonly session: SessionSummary

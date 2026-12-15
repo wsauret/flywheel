@@ -802,6 +802,10 @@ When the account service exits before it listens and wrote no failure record, th
 
 In a project under Git, the project's Flywheel state folder is not offered for commit. Flywheel never edits the project's tracked files to achieve this, the rule does not reach a clone, and a project where it cannot be applied still starts normally.
 
+## PI-INTERACTION-215: A web client opens provider setup on its own and lets the person cancel it
+
+When an open project has no model provider set up, a web client opens provider setup on its own once each time it loads, over the chat. The first time a device shows it, it also explains why Flywheel needs a provider. The person can cancel it, and the chat then keeps its full screen. A message sent while no provider is set up waits, and provider setup opens again.
+
 ## PI-INTERACTION-210: Clickable transcript entries highlight on hover
 
 On every client with a pointer, each clickable top-level transcript entry changes its background on hover. The highlight follows the click target and clears when the pointer leaves it. A noninteractive entry has no hover highlight.

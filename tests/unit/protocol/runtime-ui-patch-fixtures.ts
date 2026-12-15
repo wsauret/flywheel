@@ -86,7 +86,7 @@ export const RUNTIME_UI_PATCH_FIXTURES = {
   "gitAiAttribution.changed": workspacePatch({ kind: "gitAiAttribution.changed", status: { kind: "checking" } }, "gitAiAttribution"),
   "git.changed": workspacePatch({ kind: "git.changed", git: { directories: { "/project": { branch: "main" } } } }, "git"),
   "commandUsage.changed": workspacePatch({ kind: "commandUsage.changed", usage: { uses: [{ name: "ship", count: 1 }] } }, "commandUsage"),
-  "waitingSessions.changed": workspacePatch({ kind: "waitingSessions.changed", sessions: [{ sessionId: "session-1", openedAt: 1 }] }, "waitingSessions"),
+  "waitingSessions.changed": workspacePatch({ kind: "waitingSessions.changed", sessions: [{ sessionId: "session-1", openedAt: 1, question: "Continue?" }, { sessionId: "session-2", openedAt: 2 }] }, "waitingSessions"),
   "unreadChats.changed": workspacePatch({ kind: "unreadChats.changed", places: { stopped: [{ sessionId: "session-1", ending: { kind: "completed" }, firstLine: "Done.", stoppedAt: 1, stopKey: "entry-1" }], unread: ["session-2"] }, turns: {}, newStops: [{ sessionId: "session-1", ending: { kind: "completed" }, firstLine: "Done.", stoppedAt: 1, stopKey: "entry-1" }] }, "unreadChats"),
   "definitionStaleness.changed": workspacePatch({ kind: "definitionStaleness.changed", definitionStaleness: { overrides: [], diagnostics: [], reviewCount: 0 } }, "definitionStaleness"),
   "experiment_view.updated": sessionPatch({ kind: "experiment_view.updated", experimentView }, "experiment_view"),

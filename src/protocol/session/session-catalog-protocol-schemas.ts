@@ -50,6 +50,7 @@ const SessionCatalogReadyRowSchema = SessionCatalogRowMetadataSchema.pipe(Schema
 }))
 const chatFields = {
   kind: Schema.Literal("chat"),
+  step: Schema.optionalKey(Schema.String),
   inputMode: Schema.Struct({ kind: Schema.Literal("chat") }),
   admittedActions: Schema.optionalKey(Schema.Array(Schema.Literals(["chat.interrupt", "chat.resume", "session.delete"]))),
 }

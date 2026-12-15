@@ -2,7 +2,7 @@ import { isSessionHistoryFailure, type AsyncEventReadSurface, type StoredFact } 
 import { Log } from "../../../infra/diagnostics/log.js"
 import { createBackgroundLane } from "../../../infra/diagnostics/operation-log.js"
 import { AGENT_INPUT_FACT_TYPES } from "../../session/agent-input/agent-input-facts.js"
-import { loadPendingInputOpenedAt, loadSessionsWithPendingInput } from "../../session/agent-input/agent-input-projection.js"
+import { loadSessionsWithPendingInput, loadWaitingSession } from "../../session/agent-input/agent-input-projection.js"
 import { waitingSessionsCursor, type RuntimeWaitingSessionsSnapshotResult, type WaitingSession } from "../../../protocol/session/question-protocol-types.js"
 import type { RuntimePosition, RuntimeUiPatchInput } from "../../../protocol/runtime/runtime-ui-protocol-types.js"
 import type { RuntimeReadAnchor } from "./runtime-ui-patch-sequencer.js"
@@ -42,8 +42,8 @@ const EVENT_TYPES = new Set<string>(AGENT_INPUT_FACT_TYPES)
  *  session joined or left it, or its docked question changed. A session whose question history cannot be
  *  folded stays out of the set and is recorded once. */
 export function createWaitingSessionsProjection(deps: WaitingSessionsProjectionDeps): WaitingSessionsProjection {
-  let waiting: Map<string, number> | undefined
-  let baseline: Promise<Map<string, number>> | undefined
+  let waiting: Map<string, WaitingSession> | undefined
+  let baseline: Promise<Map<string, WaitingSession>> | undefined
   // Sessions whose question facts were committed while the baseline read
   // ran. Each is read again once the baseline lands, so a fact on either
   // side of the baseline's ceiling reaches the set exactly once.
@@ -61,9 +61,9 @@ export function createWaitingSessionsProjection(deps: WaitingSessionsProjectionD
     log.warn("question history unreadable; sessions left out of the waiting set", { count: fresh.length, sessionIds: fresh, cause })
   }
 
-  async function openedAt(sessionId: string): Promise<number | undefined> {
+  async function readSession(sessionId: string): Promise<WaitingSession | undefined> {
     try {
-      return await loadPendingInputOpenedAt(deps.reader, sessionId)
+      return await loadWaitingSession(deps.reader, sessionId)
     } catch (error) {
       // A read that the store did not serve says nothing about the session.
       if (!isSessionHistoryFailure(error)) throw error
@@ -74,13 +74,13 @@ export function createWaitingSessionsProjection(deps: WaitingSessionsProjectionD
 
   // An advance that failed left the set behind the stored facts. The next
   // request reads the baseline again, which covers every fact it missed.
-  function forget(held: Map<string, number>): void {
+  function forget(held: Map<string, WaitingSession>): void {
     if (waiting !== held) return
     waiting = undefined
     baseline = undefined
   }
 
-  async function advanceOrForget(held: Map<string, number>, sessionIds: Iterable<string>): Promise<void> {
+  async function advanceOrForget(held: Map<string, WaitingSession>, sessionIds: Iterable<string>): Promise<void> {
     try {
       await advance(held, sessionIds)
     } catch (error) {
@@ -89,19 +89,20 @@ export function createWaitingSessionsProjection(deps: WaitingSessionsProjectionD
     }
   }
 
-  async function advance(held: Map<string, number>, sessionIds: Iterable<string>): Promise<void> {
+  async function advance(held: Map<string, WaitingSession>, sessionIds: Iterable<string>): Promise<void> {
     let changed = false
     for (const sessionId of sessionIds) {
-      const now = await openedAt(sessionId)
-      if (now === held.get(sessionId)) continue
+      const now = await readSession(sessionId)
+      const previous = held.get(sessionId)
+      if (now?.openedAt === previous?.openedAt && now?.question === previous?.question) continue
       if (now === undefined) held.delete(sessionId)
       else held.set(sessionId, now)
       changed = true
     }
-    if (changed && !disposed) deps.bus.publish({ cursor: waitingSessionsCursor(), payload: { kind: "waitingSessions.changed", sessions: listed(held) } })
+    if (changed && !disposed) deps.bus.publish({ cursor: waitingSessionsCursor(), payload: { kind: "waitingSessions.changed", sessions: [...held.values()] } })
   }
 
-  function load(): Promise<Map<string, number>> {
+  function load(): Promise<Map<string, WaitingSession>> {
     baseline ??= (async () => {
       const result = await loadSessionsWithPendingInput(deps.reader)
       if (result.unreadable.size > 0) reportUnreadable(result.unreadable, "baseline read")
@@ -142,7 +143,7 @@ export function createWaitingSessionsProjection(deps: WaitingSessionsProjectionD
         const held = await load()
         await lane.settled()
         // A failed advance forgot the set while this read waited: read again.
-        if (waiting === held) return { sessions: listed(held), snapshotPosition }
+        if (waiting === held) return { sessions: [...held.values()], snapshotPosition }
       }
     },
     dispose() {
@@ -150,8 +151,4 @@ export function createWaitingSessionsProjection(deps: WaitingSessionsProjectionD
       unsubscribeStored()
     },
   }
-}
-
-function listed(held: ReadonlyMap<string, number>): WaitingSession[] {
-  return [...held].map(([sessionId, openedAt]) => ({ sessionId, openedAt }))
 }

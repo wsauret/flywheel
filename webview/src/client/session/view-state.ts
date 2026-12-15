@@ -175,6 +175,8 @@ interface PaneOpening {
 }
 
 export interface SessionSummary {
+  /** The pending question, otherwise the latest step while working. */
+  readonly step?: string
   /** True when this chat is blocked on a question. */
   readonly awaitingAnswer?: boolean
   readonly notices?: SessionRow["notices"]
@@ -232,6 +234,7 @@ interface SessionSummaryLists {
 interface SessionReading {
   readonly awaitingAnswer: boolean
   readonly working: boolean
+  readonly question: string | undefined
 }
 
 /** One client's frame projection.
@@ -256,10 +259,10 @@ export function offeredControls(state: Pick<ClientViewState, "interruptible" | "
   return offered.primary === "resume" && !state.windowCurrent ? { ...offered, primary: null } : offered
 }
 
-/** The waiting set's ids, kept while the set keeps its identity. */
-interface HeldWaitingIds {
+/** Index the waiting set once per publication, including older entries without text. */
+interface HeldWaiting {
   readonly view: WaitingSessionsView | undefined
-  readonly ids: ReadonlySet<string>
+  readonly byId: ReadonlyMap<string, WaitingSessionsView["sessions"][number]>
 }
 
 /** The Needs you selection and the inputs it was selected from. */
@@ -274,13 +277,8 @@ export function createViewProjection(): (session: SessionState) => ClientViewSta
   const held = new Map<string, { readonly row: SessionRow; readonly reading: SessionReading; readonly summary: SessionSummary }>()
   let sessions: readonly SessionSummary[] = []
   let children: readonly SessionSummary[] = []
-  let waiting: HeldWaitingIds = { view: undefined, ids: new Set() }
+  let waiting: HeldWaiting = { view: undefined, byId: new Map() }
   let needsYou: HeldNeedsYou | undefined
-
-  function waitingIds(session: SessionState): ReadonlySet<string> {
-    if (waiting.view !== session.waitingSessions) waiting = { view: session.waitingSessions, ids: new Set(session.waitingSessions?.sessions.map((entry) => entry.sessionId)) }
-    return waiting.ids
-  }
 
   // Selected again only when one of its inputs changed identity, so a frame
   // per token neither walks the list nor hands the list a new value.
@@ -293,6 +291,9 @@ export function createViewProjection(): (session: SessionState) => ClientViewSta
   }
 
   function summarize(session: SessionState): SessionSummaryLists {
+    if (waiting.view !== session.waitingSessions) {
+      waiting = { view: session.waitingSessions, byId: new Map(session.waitingSessions?.sessions.map(entry => [entry.sessionId, entry])) }
+    }
     const seen = new Set<string>()
     const listed = summarizeRows(session, session.sessions, seen)
     const opened = summarizeRows(session, session.children, seen)
@@ -308,10 +309,9 @@ export function createViewProjection(): (session: SessionState) => ClientViewSta
     let changed = false
     const next = rows.map((row) => {
       seen.add(row.id)
-      const reading: SessionReading = {
-        awaitingAnswer: waitingIds(session).has(row.id),
-        working: isWorkingStatus(session.statuses.get(row.id)),
-      }
+      const pending = waiting.byId.get(row.id)
+      const working = isWorkingStatus(session.statuses.get(row.id))
+      const reading: SessionReading = { awaitingAnswer: pending !== undefined, working, question: pending?.question }
       const current = held.get(row.id)
       if (current !== undefined && current.row === row && sameReading(current.reading, reading)) return current.summary
       const summary = toSummary(row, reading)
@@ -473,7 +473,7 @@ function paneOpening(session: SessionState): PaneOpening | undefined {
 }
 
 function sameReading(left: SessionReading, right: SessionReading): boolean {
-  return left.awaitingAnswer === right.awaitingAnswer && left.working === right.working
+  return left.awaitingAnswer === right.awaitingAnswer && left.working === right.working && left.question === right.question
 }
 
 /** Field-equal summaries draw the same row. Every field is a primitive or a
@@ -487,6 +487,7 @@ function sameSummary(left: SessionSummary, right: SessionSummary): boolean {
     && left.lifecycleState === right.lifecycleState
     && left.active === right.active
     && left.working === right.working
+    && left.step === right.step
     && left.awaitingAnswer === right.awaitingAnswer
     && left.notices === right.notices
     && left.lastUpdated === right.lastUpdated
@@ -514,6 +515,7 @@ function toSummary(row: SessionRow, detail: SessionReading): SessionSummary {
   const title = row.kind === "chat" ? effectiveSessionShortTitle(row.title, row.shortTitle) : row.shortTitle || row.title
   return {
     ...(detail.awaitingAnswer ? { awaitingAnswer: true } : {}),
+    get step() { return detail.awaitingAnswer ? detail.question : detail.working && row.kind === "chat" ? row.step : undefined },
     ...(row.notices === undefined ? {} : { notices: row.notices }),
     id: row.id,
     title,

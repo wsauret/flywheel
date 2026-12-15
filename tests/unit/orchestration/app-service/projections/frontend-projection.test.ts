@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, test } from "bun:test"
 import { Schema } from "effect"
-import { SubagentSessionRowSchema } from "../../../../../src/protocol/session/session-catalog-protocol-schemas.js"
+import { countStateRequests } from "../../../../helpers/state-requests.js"
+import { SessionCatalogRowSchema, SubagentSessionRowSchema } from "../../../../../src/protocol/session/session-catalog-protocol-schemas.js"
 import {
   createFrontendProjection,
   projectSessionView,
@@ -408,20 +409,15 @@ describe("frontend projection", () => {
     unsubscribe()
   })
 
-  test.each([1, 50])("output deltas over %i streaming sessions project and publish no catalog row; a title change publishes one", async (sessionCount) => {
+  test.each([1, 50])("only a visible title or step change publishes a row over %i streaming sessions", async (sessionCount) => {
     const ids = Array.from({ length: sessionCount }, (_, index) => `chat-${index}`)
     const store = fakeSessionStore(new Map<string, SessionEntry>(ids.map((id) => [id, chatEntry({ runnerState: "streaming", streamPhase: "generating" })])))
-    let metadataReads = 0
+    const manager = countStateRequests(managerWithSessions(ids.map(id => durableRow(id))))
     const projected: string[] = []
     const projection = createFrontendProjection({
       projectRoot: tmpdir(),
       sessionStore: store,
-      manager: fakeManager({
-        listForIds: async (requested) => {
-          metadataReads += 1
-          return { sessions: requested.map((id) => durableRow(id)), errors: [] }
-        },
-      }),
+      manager: manager.reader,
       summaries: countingSummaries(projected),
       maxSnapshotHz: 1_000,
     })
@@ -429,7 +425,7 @@ describe("frontend projection", () => {
     const unsubscribe = projection.subscribe((changes) => { batches.push([...changes]) })
     await awaitProjectionFlush()
     projected.length = 0
-    metadataReads = 0
+    manager.take()
 
     for (let delta = 1; delta <= 5; delta += 1) {
       for (const id of ids) {
@@ -438,13 +434,22 @@ describe("frontend projection", () => {
       }
       await awaitProjectionFlush()
     }
-    expect({ batches: batches.length, projected: projected.length, metadataReads }).toEqual({ batches: 0, projected: 0, metadataReads: 0 })
+    expect({ batches: batches.length, projected: projected.length, metadataReads: manager.take().length }).toEqual({ batches: 0, projected: 0, metadataReads: 0 })
 
     store.updateEntry("chat-0", { description: "Renamed" })
     store.emitChange("chat-0")
     await awaitProjectionFlush()
     expect(batches).toEqual([[{ kind: "updated", row: expect.objectContaining({ id: "chat-0", title: "Renamed" }) }]])
     expect(projected).toEqual(["chat-0"])
+    projected.length = 0
+    store.updateEntry("chat-0", { step: "Check the build" })
+    store.emitChange("chat-0")
+    await awaitProjectionFlush()
+    expect(batches[1]).toEqual([{ kind: "updated", row: expect.objectContaining({ id: "chat-0", step: "Check the build" }) }])
+    expect(projected).toEqual(["chat-0"])
+    expect(manager.take()).toEqual([])
+    const snapshot = await projection.snapshot()
+    expect(Schema.decodeUnknownSync(SessionCatalogRowSchema)(snapshot.rows.find(row => row.id === "chat-0")).step).toBe("Check the build")
     unsubscribe()
   })
 

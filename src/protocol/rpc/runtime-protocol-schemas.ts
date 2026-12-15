@@ -254,7 +254,7 @@ const QuestionPatchPayloadSchema: Schema.Codec<QuestionPatchPayload> = Schema.Un
   Schema.Struct({ kind: Schema.Literal("question.removed") }),
 ])
 const RuntimeQuestionSnapshotResultSchema: Schema.Codec<RuntimeQuestionSnapshotResult> = sessionViewsResultSchema(QuestionBlockSchema)
-const WaitingSessionsSchema = Schema.Array(Schema.Struct({ sessionId: Schema.String, openedAt: Schema.Number }))
+const WaitingSessionsSchema = Schema.Array(Schema.Struct({ sessionId: Schema.String, openedAt: Schema.Number, question: Schema.optionalKey(Schema.String) }))
 const WaitingSessionsPatchPayloadSchema: Schema.Codec<WaitingSessionsPatchPayload> = Schema.Struct({ kind: Schema.Literal("waitingSessions.changed"), sessions: WaitingSessionsSchema })
 const RuntimeWaitingSessionsSnapshotResultSchema: Schema.Codec<RuntimeWaitingSessionsSnapshotResult> = Schema.Struct({ snapshotPosition: RuntimePositionSchema, sessions: WaitingSessionsSchema })
 export const RoleAssignmentViewSchema: Schema.Codec<RoleAssignmentView> = Schema.Struct({

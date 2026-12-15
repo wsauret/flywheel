@@ -1,11 +1,12 @@
-import { createSignal } from "solid-js"
+import { createSignal, Show } from "solid-js"
 
 import { actionKey } from "../../client/action-key.js"
 import { useClient } from "../client-context.js"
 import { Icon, ICONS } from "../controls/icons.js"
 import { SessionList } from "./session-list.js"
 import { useSessionActions } from "./session-actions.js"
-import { Sheet } from "../sheets/sheet.js"
+import { Sheet, SheetOrigin } from "../sheets/sheet.js"
+import { PreviewSheet } from "./preview/session-preview.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../src/protocol/commands/command-names.js"
 
 /** The session list as a sheet, for a container too narrow to hold the rail.
@@ -13,7 +14,9 @@ import { KERNEL_COMMAND_NAMES } from "../../../../src/protocol/commands/command-
 export function SessionsSheet() {
   const client = useClient()
   const [filter, setFilter] = createSignal("")
-  const actions = useSessionActions()
+  const [preview, setPreview] = createSignal<string>()
+  const dismiss = () => setPreview(undefined)
+  const actions = { ...useSessionActions(), onPreview: setPreview }
   // Focus opens on the search field under a fine pointer, where the sheet is
   // a keyboard switcher: Mod+K, type, Enter. Under a coarse pointer a focused
   // field raises the phone keyboard over the very list the sheet exists to
@@ -21,7 +24,7 @@ export function SessionsSheet() {
   // the field.
   const searchFirst = matchMedia("(pointer: fine)").matches
   return (
-    <Sheet
+    <><Sheet
       title={KERNEL_COMMAND_NAMES.sessions}
       fill
       onClose={client.closeSheet}
@@ -53,5 +56,10 @@ export function SessionsSheet() {
         />
       </div>
     </Sheet>
+    <Show when={preview()} keyed>{id =>
+      <SheetOrigin.Provider value={{ label: KERNEL_COMMAND_NAMES.sessions, back: dismiss }}>
+        <PreviewSheet id={id} actions={actions} dismiss={dismiss} />
+      </SheetOrigin.Provider>
+    }</Show></>
   )
 }

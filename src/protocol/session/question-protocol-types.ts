@@ -82,12 +82,12 @@ export function isQuestionPayload(payload: RuntimeUiPatchPayload): payload is Qu
   return payload.kind === "question.updated" || payload.kind === "question.removed"
 }
 
-/** A session that waits on a question, and when the question that its dock
- *  shows opened. No question text: a client that lists a session reads no
- *  question for it. */
+/** A session that waits on a question, with the opening time and a single
+ *  line of up to 300 characters from the first question in its dock. */
 export interface WaitingSession {
   readonly sessionId: string
   readonly openedAt: number
+  readonly question?: string
 }
 
 /** The sessions of the project that wait on a question, closed ones included

@@ -4,7 +4,7 @@ import { CorruptEventRowError, type AsyncEventReadSurface, type StoredFact } fro
 import { yieldToNextTask } from "../../../infra/process/task-scheduling.js"
 import { InvariantViolation } from "../../../infra/guards/invariant.js"
 import type { DegradedBlock, QuestionEntry, QuestionImage } from "../../../infra/substrate/events/output-blocks.js"
-import type { AgentInputAnswer } from "../../../protocol/session/question-protocol-types.js"
+import type { AgentInputAnswer, WaitingSession } from "../../../protocol/session/question-protocol-types.js"
 import type { AgentInputDecision, AgentInputFact, AgentInputQuestion, QuestionImageReference } from "./agent-input-facts.js"
 import { AGENT_INPUT_FACT_TYPES, parseAgentInputFact } from "./agent-input-facts.js"
 
@@ -150,12 +150,13 @@ export async function loadAgentInputProjection(reader: AsyncEventReadSurface, se
 }
 
 const SESSION_AGGREGATE_PREFIX = "session:"
+const QUESTION_LINE_LIMIT = 300
 
 /** The project's sessions with a pending question, closed ones included,
  *  each with the time its question opened, and the sessions whose question
  *  history could not be folded. */
 export interface PendingInputBaseline {
-  readonly waiting: ReadonlyMap<string, number>
+  readonly waiting: ReadonlyMap<string, WaitingSession>
   readonly unreadable: ReadonlySet<string>
 }
 
@@ -190,26 +191,32 @@ export async function loadSessionsWithPendingInput(reader: AsyncEventReadSurface
     position = page.continuationPosition
     await yieldToNextTask()
   }
-  const waiting = new Map<string, number>()
+  const waiting = new Map<string, WaitingSession>()
   for (const [sessionId, state] of states) {
-    const openedAt = unreadable.has(sessionId) ? undefined : pendingInputOpenedAt(state.entries)
-    if (openedAt !== undefined) waiting.set(sessionId, openedAt)
+    if (unreadable.has(sessionId)) continue
+    const session = waitingSession(sessionId, state.entries)
+    if (session) waiting.set(sessionId, session)
   }
   return { waiting, unreadable }
 }
 
-/** When the question that a session's dock shows opened, or undefined when
- *  no question waits. The dock serves pending questions in the order the
- *  agent asked them, and the entries keep that order. */
-function pendingInputOpenedAt(entries: ReadonlyMap<string, AgentInputEntry>): number | undefined {
-  for (const entry of entries.values()) if (entry.kind === "pending") return entry.openedAt
+/** The entries keep the request order that the dock serves. */
+function waitingSession(sessionId: string, entries: ReadonlyMap<string, AgentInputEntry>): WaitingSession | undefined {
+  for (const entry of entries.values()) {
+    if (entry.kind !== "pending") continue
+    const line = entry.request[0]?.question.trim().replace(/\s+/gu, " ")
+    const session = { sessionId, openedAt: entry.openedAt }
+    if (!line) return session
+    const characters = Array.from(line)
+    const question = characters.length <= QUESTION_LINE_LIMIT ? line : `${characters.slice(0, QUESTION_LINE_LIMIT - 1).join("")}…`
+    return { ...session, question }
+  }
   return undefined
 }
 
-/** One session's answer to `loadSessionsWithPendingInput`, from its held fold:
- *  when its docked question opened, or undefined when no question waits. */
-export async function loadPendingInputOpenedAt(reader: AsyncEventReadSurface, sessionId: string): Promise<number | undefined> {
-  return pendingInputOpenedAt(await loadAgentInputProjection(reader, sessionId))
+/** Read one session's dock from its held fold, or undefined when no question waits. */
+export async function loadWaitingSession(reader: AsyncEventReadSurface, sessionId: string): Promise<WaitingSession | undefined> {
+  return waitingSession(sessionId, await loadAgentInputProjection(reader, sessionId))
 }
 
 /** Incrementally folds one session's question facts for transcript projection. */

@@ -301,7 +301,7 @@ describe("project control client history routing", () => {
     // The executor never answers: a paused project with no restart scheduled.
     const client = createProjectControlClient({ ...f.options, executionPaused: () => true })
 
-    expect((await client.query({ type: "waitingSessionsSnapshot" })).sessions).toEqual([{ sessionId: "closed", openedAt: 1 }])
+    expect((await client.query({ type: "waitingSessionsSnapshot" })).sessions).toEqual([{ sessionId: "closed", openedAt: 1, question: "Continue?" }])
     const answer = question(2, "closed", "agent_input.answered")
     f.facts.push(answer)
     f.stored.emit([answer])

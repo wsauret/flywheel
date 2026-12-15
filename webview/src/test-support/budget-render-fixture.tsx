@@ -4,7 +4,10 @@ import type { MutationResult, RuntimeHealth, RuntimeRestartReadiness } from "../
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
 import type { BudgetSummary } from "../../../src/protocol/client/host/host-contract.js"
 import type { UpdateStatus, UpdateStatusView } from "../../../src/protocol/runtime/update-protocol-types.js"
-import type { ClientViewState, SessionSummary } from "../client/session/view-state.js"
+import { createViewProjection, type ClientViewState, type SessionSummary } from "../client/session/view-state.js"
+import { createRuntimeSession } from "../client/session/session.js"
+import { settle } from "./session-connection-fixture.js"
+import { countStateRequests } from "../../../tests/helpers/state-requests.js"
 import { createModuleDomainMonitors, type ModuleDomainViews } from "../client/domains/module-domain-views.js"
 import { fakeLanes } from "../../../tests/helpers/fake-lanes.js"
 import { fakeRuntimeConnection, type FakeConnectionScript } from "./runtime-connection-fixture.js"
@@ -294,6 +297,21 @@ export function mountCommandPanelBudget() {
       },
     }
   })
+}
+
+/** Keep the catalog and rendered list in the same Solid bundle. */
+export async function mountLiveSessionList(connection: RuntimeConnection) {
+  const session = createRuntimeSession({ connection })
+  await settle()
+  const project = createViewProjection()
+  const list = mountSessionListUnread(project(session).sessions)
+  const frames = countStateRequests({ project })
+  const release = session.onChange(() => list.setListed(frames.reader.project(session).sessions))
+  return {
+    ...list,
+    frames: frames.take,
+    dispose() { release(); list.dispose(); session.dispose() },
+  }
 }
 
 export function mountSessionListBudget() {

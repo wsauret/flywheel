@@ -105,7 +105,7 @@ const row = (id: string): Extract<SessionCatalogRow, { readonly totalsLoading: f
 
 describe("view state sessions", () => {
   test("replaces only the row whose reading changed", () => {
-    const rows = [row("a"), row("b")]
+    const rows = [row("a"), { ...row("b"), step: "Build" }]
     const project = createViewProjection()
     const first = project(session({ sessions: rows }))
     const working = new Map<string, StatusView>([["b", statusView({ activity: "generating" })]])
@@ -114,6 +114,19 @@ describe("view state sessions", () => {
     assert.equal(second.sessions[0], first.sessions[0])
     assert.notEqual(second.sessions[1], first.sessions[1])
     assert.equal(second.sessions[1]?.working, true)
+    assert.equal(first.sessions[1]?.step, undefined)
+    assert.equal(second.sessions[1]?.step, "Build")
+    const sessions = [rows[0]!, { ...row("b"), step: "Test" }]
+    assert.equal(project(session({ sessions, statuses: working })).sessions[1]?.step, "Test")
+    const waiting = (question: string) => ({ sessions: [{ sessionId: "b", openedAt: 1, question }] })
+    const asked = project(session({ sessions, statuses: working, waitingSessions: waiting("Continue?") }))
+    assert.equal(asked.sessions[1]?.step, "Continue?")
+    const paused = project(session({ sessions, waitingSessions: waiting("Continue?") }))
+    assert.equal(paused.sessions[1]?.step, "Continue?")
+    const next = project(session({ sessions, waitingSessions: waiting("Which file?") }))
+    assert.equal(next.sessions[1]?.step, "Which file?")
+    assert.equal(next.sessions[0], first.sessions[0])
+    assert.equal(project(session({ sessions })).sessions[1]?.step, undefined)
   })
   test("keeps a parent session working while it waits on background work", () => {
     const statuses = new Map<string, StatusView>([[

@@ -240,7 +240,10 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
   const listedRows = (): readonly SessionCatalogRow[] => {
     if (listedSource === catalog.rows) return listed
     listedSource = catalog.rows
-    listed = catalog.rows.map((row) => withDetailEvidence(row, children.detail(row.id)))
+    listed = catalog.rows.map(row => ({
+      ...withDetailEvidence(row, children.detail(row.id)),
+      get step() { return catalog.step(row.id) },
+    }))
     return listed
   }
   // A held detail counts for any session, a chat the catalog has not listed

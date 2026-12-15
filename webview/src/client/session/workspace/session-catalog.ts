@@ -1,3 +1,5 @@
+import { equals } from "effect/Equal"
+import { createStore, reconcile } from "solid-js/store"
 import type { RuntimeExecutorState, RuntimeServiceState, SessionCatalogError, SessionCatalogRow } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeConnection } from "../../../../../src/protocol/client/runtime/connection.js"
 import { createFamilyIntake } from "../../../../../src/protocol/client/runtime/family-intake.js"
@@ -19,7 +21,10 @@ import { sessionCursor, workspaceDomainCursor, type RuntimeUiPatch } from "../..
  *  a session created after a read anchors at, and recovery are the shared
  *  family intake's; this file owns the fold only. */
 export interface SessionCatalog {
+  /** Membership and metadata publish together. Only the line that shows a
+   *  streaming prefix subscribes to that chat's text. */
   readonly rows: readonly SessionCatalogRow[]
+  step(sessionId: string): string | undefined
   /** Sessions whose metadata cannot be read. Never rows: no kind or lifecycle
    *  is known for them. */
   readonly errors: readonly SessionCatalogError[]
@@ -56,6 +61,7 @@ const SCOPE = "sessions"
 export function createSessionCatalog(options: SessionCatalogOptions): SessionCatalog {
   const listeners = new Set<() => void>()
   let byId = new Map<string, SessionCatalogRow>()
+  const [steps, setSteps] = createStore<{ [id: string]: string | undefined }>({})
   let rows: readonly SessionCatalogRow[] = []
   let errors: readonly SessionCatalogError[] = []
   let projectRoot: string | undefined
@@ -85,8 +91,13 @@ export function createSessionCatalog(options: SessionCatalogOptions): SessionCat
     loadSnapshot: () => readSnapshot(),
     applySnapshot(snapshot) {
       const next = new Map<string, SessionCatalogRow>()
-      for (const row of snapshot.rows) next.set(row.id, mergeCatalogRow(byId.get(row.id), row))
+      const lines: { [id: string]: string } = {}
+      for (const { step, ...row } of snapshot.rows) {
+        if (step !== undefined) lines[row.id] = step
+        next.set(row.id, mergeCatalogRow(byId.get(row.id), row))
+      }
       byId = next
+      setSteps(reconcile(lines))
       errors = snapshot.errors.filter((error) => error.scope === "metadata")
       projectRoot = snapshot.projectRoot
       runtimeVersion = snapshot.runtimeVersion
@@ -111,12 +122,18 @@ export function createSessionCatalog(options: SessionCatalogOptions): SessionCat
       const sessionId = patch.cursor.sessionId
       if (patch.payload.kind === "session.removed") {
         byId.delete(sessionId)
+        setSteps(sessionId, undefined)
         forget(sessionId)
         publish()
         return
       }
       if (patch.payload.kind !== "session.added" && patch.payload.kind !== "session.updated") return
-      byId.set(sessionId, mergeCatalogRow(byId.get(sessionId), patch.payload.row))
+      const { step, ...metadata } = patch.payload.row
+      const prior = byId.get(sessionId)
+      const row = mergeCatalogRow(prior, metadata)
+      setSteps(sessionId, step)
+      if (equals(prior, row)) return
+      byId.set(sessionId, row)
       forget(sessionId)
       publish()
     },
@@ -128,6 +145,7 @@ export function createSessionCatalog(options: SessionCatalogOptions): SessionCat
 
   return {
     get rows() { return rows },
+    step: id => steps[id],
     get errors() { return errors },
     records: (sessionId) => byId.has(sessionId) || errors.some((error) => error.sessionId === sessionId),
     get projectRoot() { return projectRoot },

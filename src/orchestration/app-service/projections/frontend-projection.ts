@@ -489,7 +489,7 @@ function projectEntrySummary(id: string, entry: SessionEntry, metadata: DurableS
 /** The entry values `entrySummary` reads. Notices are replaced, never
  *  mutated, so identity tells a change. */
 function catalogRowInputs(entry: SessionEntry): readonly unknown[] {
-  return [entry.description, entry.shortDescription, entry.notices, entryActivity(entry), entry.startedAt, entry.executionCwd]
+  return [entry.description, entry.shortDescription, entry.notices, entryActivity(entry), entry.startedAt, entry.executionCwd, entry.step]
 }
 
 function sameInputs(a: readonly unknown[] | undefined, b: readonly unknown[] | undefined): boolean {
@@ -516,7 +516,10 @@ function entrySummary(id: string, entry: SessionEntry, metadata?: DurableSession
       ? { ...common, kind: "subagent", inputMode: { kind: "message" }, admittedActions: subagentSessionActions(common.lifecycleState) }
       // Listed without turn-end evidence: an active chat admits Interrupt
       // here, and the detail read adds Resume once the turn has ended.
-      : { ...common, kind: "chat", inputMode: { kind: "chat" }, admittedActions: chatSessionActions("chat", common.lifecycleState) }
+      : {
+        ...common, kind: "chat", inputMode: { kind: "chat" }, admittedActions: chatSessionActions("chat", common.lifecycleState),
+        ...(entry.step === undefined ? {} : { step: entry.step }),
+      }
 }
 
 async function metadataForIds(deps: FrontendProjectionDeps, sessionIds: readonly string[]): Promise<Map<string, DurableSessionCatalogRow>> {

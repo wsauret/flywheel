@@ -17,6 +17,47 @@ function listedRow(metadata: DurableSessionCatalogRow): SessionCatalogRow {
 }
 
 describe("account project control catalog", () => {
+  test("metadata keeps the executor's step until it clears or the generation ends", async () => {
+    const executor = privateExecutor()
+    const f = fixture(executor.client)
+    const metadata = durableRow("one", { lifecycleState: "active" })
+    f.metadata.set("one", metadata)
+    let reset!: () => void
+    let paused = false
+    const client = createProjectControlClient({
+      ...f.options,
+      executionPaused: () => paused,
+      onExecutionReset(listener) { reset = listener; return () => {} },
+    })
+    const snapshot = async () => (await client.query({ type: "snapshot" })).rows[0]
+    const publish = async (row: SessionCatalogRow) => {
+      executor.bus.publish({ cursor: sessionCursor("one"), payload: { kind: "session.updated", row } })
+      await executor.bus.drain()
+    }
+    try {
+      await snapshot()
+      const running = { ...listedRow(metadata), activity: "generating", step: "Run tests" } as const
+      await publish(running)
+      expect((await snapshot())?.step).toBe("Run tests")
+      f.metadata.set("one", { ...metadata, label: "Renamed" })
+      f.notify({ kind: "changed", sessionIds: ["one"] })
+      expect(await snapshot()).toMatchObject({ title: "Renamed", step: "Run tests" })
+      await publish(listedRow(metadata))
+      expect(await snapshot()).not.toHaveProperty("step")
+      await publish(running)
+      expect((await snapshot())?.step).toBe("Run tests")
+      paused = true
+      reset()
+      expect(await snapshot()).not.toHaveProperty("step")
+      paused = false
+      f.notify({ kind: "changed", sessionIds: ["one"] })
+      expect(await snapshot()).not.toHaveProperty("step")
+    } finally {
+      await client.close()
+      await executor.bus.clear()
+    }
+  })
+
   test("targeted refresh replaces only requested metadata errors and invalidates only on change", async () => {
     const f = fixture()
     const bus = createRuntimeUiBus()

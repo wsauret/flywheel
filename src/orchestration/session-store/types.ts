@@ -74,6 +74,8 @@ export interface SessionEntryBase {
    *  This includes qualifying retained seed blocks and is updated with the
    *  block array in the same patch. */
   visibleMessageCountSuffix: number
+  /** Bounded intent of the latest live tool or prose row in this turn. */
+  step?: string
   /** Live partial tool-input text keyed by toolUseId (`ToolEntry.id`), delivered
    *  by the output sync alongside blocks. Per-token deltas land here; the block
    *  tree changes only on structural events. Empty when nothing streams. */

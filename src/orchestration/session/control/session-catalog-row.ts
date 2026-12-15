@@ -1,4 +1,5 @@
 import type { ChildSessionRow, SessionCatalogRow, SessionRow, SessionDiffStats, WorkflowDefinitionDrift } from "../../../protocol/runtime/app-service-types.js"
+import { mergeCatalogRow } from "../../../protocol/client/session/known-totals.js"
 import type { DurableSessionCatalogRow, SessionLaunchedFrom } from "../metadata/catalog/session-catalog-types.js"
 import type { ReplayedSession } from "../metadata/schemas.js"
 import { subagentRunOutcome, subagentSessionActions, subagentStoppedBy, type ChildSessionRunEvidence } from "./child-session-run-evidence.js"
@@ -160,6 +161,22 @@ export function replaceCatalogTotals<Row extends SessionRow>(
   return readyCatalogRow(row, summary.row)
 }
 
+/** Durable refreshes own metadata, not the executor's newer presentation. */
+export function mergeDurableRow(prior: SessionCatalogRow | undefined, next: SessionCatalogRow, paused = false): SessionCatalogRow {
+  if (!prior) return next
+  return {
+    ...mergeCatalogRow(prior, next),
+    activity: paused ? "absent" : prior.activity,
+    notices: prior.notices,
+    ...(!paused && prior.step !== undefined ? { step: prior.step } : {}),
+  }
+}
+
+/** Drop the last turn's intent when its executor clears or replaces it. */
+export function withoutStep({ step: _step, ...row }: SessionCatalogRow): SessionCatalogRow {
+  return row
+}
+
 /** The account's row of a session after the executor answers with its own:
  *  the executor's row carries the live presentation (notices, activity, the
  *  actions its runner admits, and the totals) and the directory a live chat
@@ -167,7 +184,8 @@ export function replaceCatalogTotals<Row extends SessionRow>(
  *  `prior` keeps the rest of the durable metadata. */
 export function mergeExecutionRow(prior: SessionCatalogRow, execution: SessionCatalogRow): SessionCatalogRow {
   const presentation = {
-    ...prior,
+    ...withoutStep(prior),
+    ...(execution.step === undefined ? {} : { step: execution.step }),
     executionCwd: execution.executionCwd,
     notices: execution.notices,
     ...(execution.activity === undefined ? {} : { activity: execution.activity }),

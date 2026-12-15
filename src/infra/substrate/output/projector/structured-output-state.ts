@@ -1,7 +1,9 @@
 import type { AnyBlock, QuestionAnswerRecord, QuestionBlock, QuestionEntry, SystemWatch, ToolEntry, UserMessageBlock, WatchCommand, WatchCommandSeed } from "../../events/output-blocks.js";
 import { watchEventLineCount } from "../../events/output-blocks.js";
 import type { BackgroundCommandRecord } from "../../runtime-facts/runtime-fact-types.js";
-import { insertBlockBeforePinnedTail, rebuildBlockIndexes } from "./structured-output-helpers.js";
+import { sanitizePresentationText } from "../control-characters.js";
+import { INITIALIZING_DESCRIPTION } from "./deferred-agent-meta.js";
+import { contentKey, insertBlockBeforePinnedTail, rebuildBlockIndexes } from "./structured-output-helpers.js";
 
 const CAP_EVICTION_HEADROOM = 512;
 
@@ -75,6 +77,74 @@ export interface OutputBuilderIndexes {
   blocks: AnyBlock[];
   agentIndexById: Map<string, number>;
   contentIndexById: Map<string, number>;
+}
+
+interface StepRow {
+  readonly kind: "tool" | "text";
+  readonly id: string;
+  older?: StepRow;
+  newer?: StepRow;
+}
+
+function intentLine(text: string): string {
+  return sanitizePresentationText(text.slice(0, 160).replace(/[\uD800-\uDBFF]$/, ""));
+}
+
+/** Retractions discard the change batch. Link the current turn's resident
+ *  identities so dropping any draft or preview costs one unlink, even when
+ *  an entire response is abandoned. The builder still owns the content. */
+export class LiveStepRows {
+  private readonly rows = new Map<string, StepRow>();
+  private newest?: StepRow;
+
+  clear(): void {
+    this.rows.clear();
+    this.newest = undefined;
+  }
+
+  /** A draft can start with whitespace. Admit it with its first visible
+   *  delta so a sync never has to walk back over empty rows. */
+  track(block: AnyBlock | undefined, appended = false): void {
+    if (block?.kind !== "tool" && block?.kind !== "text" && block?.kind !== "agentGroup") return;
+    // Launch cards replace their provisional tool in the same position.
+    const kind = block.kind === "agentGroup" ? "tool" : block.kind;
+    const key = `${kind}:${block.id}`;
+    const tracked = this.rows.has(key);
+    if (tracked && appended) return;
+    if (block.kind === "text" && !intentLine(block.content)) return this.remove(block);
+    if (tracked) return;
+    const row: StepRow = { kind, id: block.id, older: this.newest };
+    if (this.newest) this.newest.newer = row;
+    this.newest = row;
+    this.rows.set(key, row);
+  }
+
+  remove(block: AnyBlock | undefined): void {
+    if (block?.kind !== "tool" && block?.kind !== "text" && block?.kind !== "agentGroup") return;
+    const key = `${block.kind === "agentGroup" ? "tool" : block.kind}:${block.id}`;
+    const row = this.rows.get(key);
+    if (!row) return;
+    if (row.newer) row.newer.older = row.older;
+    else this.newest = row.older;
+    if (row.older) row.older.newer = row.newer;
+    this.rows.delete(key);
+  }
+
+  /** The newest visible intent, never a tool's command detail or body. */
+  latest(state: OutputBuilderIndexes, tools: ReadonlyMap<string, number>): { key: string; line: string } | undefined {
+    const row = this.newest;
+    if (!row) return undefined;
+    const index = row.kind === "tool" ? tools.get(row.id) ?? state.agentIndexById.get(row.id) : state.contentIndexById.get(contentKey("text", row.id));
+    const block = index === undefined ? undefined : state.blocks[index];
+    let intent: string;
+    switch (block?.kind) {
+      case "agentGroup": intent = block.description && block.description !== INITIALIZING_DESCRIPTION ? block.description : block.label; break;
+      case "text": intent = block.content; break;
+      case "tool": intent = block.presentation.summary || block.presentation.name; break;
+      default: return undefined;
+    }
+    return { key: `${row.kind}:${row.id}`, line: intentLine(intent) };
+  }
 }
 
 export function insertOutputBlock(state: OutputBuilderIndexes, block: AnyBlock): number {

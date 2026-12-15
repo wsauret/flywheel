@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, Index, on, onCleanup, onMount, Show, type JSX } from "solid-js"
-import { CARD_HOLD_MS, cardPressMoved } from "./card-press.js"
+import { CARD_HOLD_MS, cardPressMoved } from "../../../screens/card-press.js"
 
 export const CARD_ACTION_COPY = {
   interrupt: { word: "Interrupt", meaning: "Cut it now. Resume continues it." },

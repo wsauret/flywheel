@@ -32,7 +32,15 @@ On the phone a chat sits one screen above the session list, and its header names
 
 ## PI-REMOTE-026: Session rows show each session's state and changes
 
-Every session row and the chat header show whether the session is closed, open and idle, or open and running, by the rule the terminal's tab spinner uses. Each row shows the session's short title, its longer description beneath it, and the lines the session added, changed, and removed. On a touch screen, swiping a row left reveals its rename, close, and delete controls, on one row at a time. With a pointer, these controls appear on hover.
+Every session row and the chat header show whether the session is closed, open and idle, or open and running, by the rule the terminal's tab spinner uses. Each row shows the session's short title, its longer description beneath it, and the lines the session added, changed, and removed. A working row adds one line that says what the chat is doing now in words of intent, never in raw shell text. A row whose chat waits on a question shows that question instead.
+
+## PI-REMOTE-041: Session row controls include a preview
+
+On a touch screen, swiping a row left reveals its controls, on one row at a time: preview, interrupt or resume, rename, close, and delete among them. With a pointer, the same controls appear on hover. A long press, or a right click, also opens the preview. The preview shows the session's stats, its newest output as it streams, the row's controls, and a control that opens the chat. A row has no separate expand control.
+
+## PI-REMOTE-042: The phone app wears the chosen theme edge to edge
+
+On the phone, the chosen theme colors the whole screen that the page draws: the installed app's status bar area, the header, and the space around the soft keyboard. A theme change while the app is open recolors them at once. The status bar area never covers the header's text. The keyboard and the browser's bar above it keep the appearance that the phone's system settings give them.
 
 ## PI-REMOTE-006: A user can host their own relay
 
@@ -112,7 +120,7 @@ While notifications are on, each paired phone shows a notification, also on the 
 
 ## PI-REMOTE-031: The phone app guides a person to turn notifications on
 
-Flywheel has no notification setting of its own, so allowing notifications on the phone is the only step. While a phone cannot receive notifications, the phone app says why and offers the one next step that fixes it. The person can dismiss that offer, and it stays dismissed until a chat waits on them while notifications are still off.
+Flywheel has no notification setting of its own, so allowing notifications on the phone is the only step. While a phone cannot receive notifications, the phone app says why and offers the one next step that fixes it, in at most two lines on a phone. The person can dismiss that offer, and it stays dismissed until a chat waits on them while notifications are still off.
 
 ## PI-REMOTE-032: Adding the phone app to the Home Screen keeps its pairing
 

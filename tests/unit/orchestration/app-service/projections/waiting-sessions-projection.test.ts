@@ -8,6 +8,7 @@ import { createSqliteEventStore } from "../../../../../src/infra/substrate/store
 import { Log } from "../../../../../src/infra/diagnostics/log.js"
 import { asAsyncEventReadSurface, StateRequestNotServedError, type AsyncEventReadSurface, type LocalSqliteEventStore, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import type { RuntimeUiPatchInput } from "../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
+import type { WaitingSession } from "../../../../../src/protocol/session/question-protocol-types.js"
 import { countStateRequests, factsRead } from "../../../../helpers/state-requests.js"
 
 const opened: Array<{ readonly store: LocalSqliteEventStore; readonly directory: string }> = []
@@ -30,10 +31,9 @@ function openStore() {
   return { store, path }
 }
 
-const QUESTIONS = [{ question: "Continue?", choices: [{ kind: "option", choiceId: "continue", label: "Yes" }], multiSelect: false }]
-
-function requested(store: LocalSqliteEventStore, sessionId: string, interactionId: string, timestamp = 2): StoredFact {
-  return store.append({ aggregateId: `session:${sessionId}`, sessionId, type: "agent_input.requested", version: 3, actor: "agent", timestamp, payload: { interactionId, conversationId: "conv-1", toolUseId: interactionId, request: QUESTIONS } })
+function requested(store: LocalSqliteEventStore, sessionId: string, interactionId: string, timestamp = 2, questions = ["Continue?"]): StoredFact {
+  const request = questions.map((question) => ({ question, choices: [{ kind: "option", choiceId: "continue", label: "Yes" }], multiSelect: false }))
+  return store.append({ aggregateId: `session:${sessionId}`, sessionId, type: "agent_input.requested", version: 3, actor: "agent", timestamp, payload: { interactionId, conversationId: "conv-1", toolUseId: interactionId, request } })
 }
 
 function answered(store: LocalSqliteEventStore, sessionId: string, interactionId: string, timestamp = 3): void {
@@ -51,7 +51,7 @@ function project(store: LocalSqliteEventStore, reader: AsyncEventReadSurface = a
 describe("waiting sessions projection", () => {
   test("reads its baseline on the first request, covers a closed chat, and publishes nothing", async () => {
     const { store } = openStore()
-    requested(store, "closed", "tool-1", 5)
+    requested(store, "closed", "tool-1", 5, ["  Which\n  branch? ", "Which commit?"])
     requested(store, "answered", "tool-2")
     answered(store, "answered", "tool-2")
     const counter = countStateRequests(asAsyncEventReadSurface(store))
@@ -59,7 +59,7 @@ describe("waiting sessions projection", () => {
     // Construction is on the project's startup path: it reads nothing.
     expect(counter.take()).toEqual([])
 
-    expect(await sessions()).toEqual([{ sessionId: "closed", openedAt: 5 }])
+    expect(await sessions()).toEqual([{ sessionId: "closed", openedAt: 5, question: "Which branch?" }])
     expect(patches).toEqual([])
     projection.dispose()
   })
@@ -70,21 +70,29 @@ describe("waiting sessions projection", () => {
     const { projection, patches, sessions } = project(store)
     await sessions()
 
+    const closed = { sessionId: "closed", openedAt: 10, question: "Continue?" }
+    const first = { sessionId: "chat-2", openedAt: 20, question: "Continue?" }
+    const later = { sessionId: "chat-2", openedAt: 30, question: "Continue?" }
+    const next = { sessionId: "chat-2", openedAt: 30, question: `${"a".repeat(299)}…` }
     requested(store, "chat-2", "tool-2", 20)
-    expect(await sessions()).toEqual([{ sessionId: "closed", openedAt: 10 }, { sessionId: "chat-2", openedAt: 20 }])
+    expect(await sessions()).toEqual([closed, first])
     // A second question waits behind the docked one: the set is unchanged.
     requested(store, "chat-2", "tool-3", 30)
     answered(store, "closed", "tool-1", 40)
-    expect(await sessions()).toEqual([{ sessionId: "chat-2", openedAt: 20 }])
-    // The answer docks the next question, which opened later.
+    expect(await sessions()).toEqual([first])
+    requested(store, "chat-2", "tool-4", 30, [`${"a".repeat(300)}?`])
     answered(store, "chat-2", "tool-2", 50)
-    expect(await sessions()).toEqual([{ sessionId: "chat-2", openedAt: 30 }])
+    expect(await sessions()).toEqual([later])
+    // The answer changes the dock even when both requests share a timestamp.
+    answered(store, "chat-2", "tool-3", 60)
+    expect(await sessions()).toEqual([next])
 
-    const changed = (set: Array<{ sessionId: string; openedAt: number }>): RuntimeUiPatchInput => ({ cursor: { scope: "workspace", domain: "waitingSessions" }, payload: { kind: "waitingSessions.changed", sessions: set } })
+    const changed = (set: WaitingSession[]): RuntimeUiPatchInput => ({ cursor: { scope: "workspace", domain: "waitingSessions" }, payload: { kind: "waitingSessions.changed", sessions: set } })
     expect(patches).toEqual([
-      changed([{ sessionId: "closed", openedAt: 10 }, { sessionId: "chat-2", openedAt: 20 }]),
-      changed([{ sessionId: "chat-2", openedAt: 20 }]),
-      changed([{ sessionId: "chat-2", openedAt: 30 }]),
+      changed([closed, first]),
+      changed([first]),
+      changed([later]),
+      changed([next]),
     ])
     projection.dispose()
   })
@@ -172,10 +180,10 @@ describe("waiting sessions projection", () => {
       await expect(sessions()).rejects.toBeInstanceOf(StateRequestNotServedError)
       refuse = false
 
-      expect(await sessions()).toEqual([{ sessionId: "waits", openedAt: 5 }, { sessionId: "asks", openedAt: 9 }])
+      expect(await sessions()).toEqual([{ sessionId: "waits", openedAt: 5, question: "Continue?" }, { sessionId: "asks", openedAt: 9, question: "Continue?" }])
       // The session whose read was refused advances again from its next fact.
       answered(store, "asks", "tool-2", 12)
-      expect(await sessions()).toEqual([{ sessionId: "waits", openedAt: 5 }])
+      expect(await sessions()).toEqual([{ sessionId: "waits", openedAt: 5, question: "Continue?" }])
       expect(warn.mock.calls.flatMap(([, fields]) => Array.isArray(fields?.sessionIds) ? fields.sessionIds : [])).toEqual([])
       projection.dispose()
     } finally {

@@ -3,6 +3,10 @@ import { test } from "node:test"
 
 import { loadBudgetRenderFixture } from "../../test-support/budget-render-test-loader.js"
 import { nodes, textContent } from "../../test-support/render-ownership-host-fixture.js"
+import { selectionConnection } from "../../client/session/session-selection-fixture.js"
+import { runtimeQuery } from "../../../../tests/helpers/runtime-dispatch.js"
+import { statusView } from "../../../../tests/helpers/runtime-views.js"
+import type { FrontendEvent } from "../../../../src/protocol/runtime/app-service-types.js"
 
 const sessionListCss = await Bun.file(new URL("../../styles/session-list.css", import.meta.url)).text()
 const tokensCss = await Bun.file(new URL("../../styles/tokens.css", import.meta.url)).text()
@@ -70,6 +74,64 @@ test("session metadata shows only loading totals and restores prior metadata gat
     }
   } finally {
     mounted.dispose()
+  }
+})
+
+test("a working row updates one step in place from tool to prose to a waiting question", async () => {
+  const mounted = (await loadBudgetRenderFixture()).mountSessionListBudget()
+  try {
+    mounted.setNeed({ working: true, step: "Run tests" })
+    const line = mounted.elements().find(node => node.properties.class === "session-step")
+    assert.ok(line)
+    assert.equal(line.textContent, "Run tests")
+    mounted.setNeed({ working: true, step: "Tests passed" })
+    assert.ok(line.isConnected)
+    assert.equal(line.textContent, "Tests passed")
+    mounted.setNeed({ awaitingAnswer: true, step: "Publish now?" })
+    assert.ok(line.isConnected)
+    assert.equal(line.textContent, "Publish now?")
+    mounted.setNeed({ working: false })
+    assert.doesNotMatch(mounted.text(), /Publish now/)
+    assert.ok(line.isConnected)
+    assert.equal(line.textContent, "")
+    mounted.setNeed({ working: true, step: "Restart" })
+    assert.equal(line.textContent, "Restart")
+  } finally { mounted.dispose() }
+})
+
+test("a catalog prefix updates only the working line without revisiting other sessions", async () => {
+  const fixture = await loadBudgetRenderFixture()
+  for (const size of [3, 100]) {
+    const base = selectionConnection()
+    const snapshot = await base.query({ type: "snapshot" })
+    const chat = { ...snapshot.rows[0]!, lifecycleState: "active", activity: "generating" } as const
+    const rows = [chat, ...Array.from({ length: size - 1 }, (_, i) => ({
+      ...snapshot.rows[0]!, id: `other-${i}`,
+    }))]
+    const listeners = new Set<(event: FrontendEvent) => void>()
+    const mounted = await fixture.mountLiveSessionList({
+      ...base,
+      subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
+      query: runtimeQuery({
+        snapshot: async () => ({ ...snapshot, rows }),
+        statusSnapshot: async () => ({ snapshotPosition: 0, views: [{ sessionId: chat.id, view: statusView("generating") }] }),
+      }, base.query),
+    })
+    try {
+      const reads = mounted.reads()
+      const row = mounted.row(chat.id)
+      for (let position = 1; position <= 3; position++) {
+        const step = `Check ${position}`
+        for (const listener of listeners) listener({ type: "patch", patch: {
+          cursor: { scope: "session", domain: "session", sessionId: chat.id }, position, prevPosition: position - 1,
+          payload: { kind: "session.updated", row: { ...structuredClone(chat), step } },
+        } })
+        assert.equal(mounted.row(chat.id), row)
+        assert.ok(row?.textContent.includes(step))
+        assert.equal(mounted.reads(), reads)
+        assert.equal(mounted.frames().length, 0)
+      }
+    } finally { mounted.dispose() }
   }
 })
 

@@ -1,5 +1,5 @@
 import { Key } from "@solid-primitives/keyed"
-import { createComputed, createEffect, createMemo, createSelector, createSignal, For, on, onCleanup, Show, untrack } from "solid-js"
+import { createComputed, createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack, type JSX } from "solid-js"
 
 import type { SessionCatalogError } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { NeedsYou } from "../../../../src/protocol/client/session/needs-you.js"
@@ -12,11 +12,12 @@ import type { ChatSearchRequest, ChatSearchResult, FoundChat } from "../../../..
 import { formatTimeAgo } from "../../client/format/format-time.js"
 import type { SessionSummary } from "../../client/session/view-state.js"
 import type { SessionPlaces } from "../../client/session/residents/session-holds.js"
-import { OpenPlaces, PreviewRow } from "./preview/session-preview.js"
+import { OpenPlaces, RunButton, SessionButtons, SessionDiff } from "./preview/session-preview.js"
+import { CARD_HOLD_MS, cardPressMoved } from "../screens/card-press.js"
 import { Icon, ICONS } from "../controls/icons.js"
 import { rowReveal, rowSettlesOpen, rowSwipeOwns } from "./row-swipe.js"
 import { swipeAbandoned, swipeRecognized } from "../screens/screen-swipe.js"
-import { layoutSessionRows, type SessionRow as Row } from "./session-rows.js"
+import { layoutSessionRows, type SessionRow as Row, type SessionRowActions } from "./session-rows.js"
 import "../../styles/session-list.css"
 
 /** The session list, as the rail, the phone's own screen, and the sessions
@@ -31,15 +32,9 @@ import "../../styles/session-list.css"
  *  face aside to reveal it, the way a mail row opens, and one row is open at a
  *  time: the next touch anywhere else closes it. */
 
-export interface SessionListActions {
+export interface SessionListActions extends SessionRowActions {
   readonly places?: SessionPlaces | undefined
-  readonly onSelect: (sessionId: string) => void
-  readonly onCopy?: (sessionId: string) => void
-  readonly onClose?: (sessionId: string) => void
-  readonly onDelete?: (sessionId: string) => void
-  readonly onRename?: (sessionId: string) => void
-  readonly onMarkRead?: (sessionId: string) => void
-  readonly onMarkUnread?: (sessionId: string) => void
+  readonly onPreview?: (sessionId: string) => void
   /** True while an action on the session runs, such as Close or Delete. */
   readonly working: (sessionId: string) => boolean
   /** The chats whose messages match a search; without it the list searches titles only. `signal` aborts once a
@@ -171,12 +166,8 @@ export function SessionList(props: {
   onCleanup(() => clearInterval(clock))
 
   const [tray, setTray] = createSignal<Tray | undefined>(undefined)
-  const [preview, setPreview] = createSignal<string>()
-  const previewing = createSelector(preview)
-  const togglePreview = (id: string) => {
-    setTray(undefined)
-    setPreview((previous) => previous === id ? undefined : id)
-  }
+  const dismissTray = () => setTray(undefined)
+  const preview = (id: string) => { dismissTray(); props.actions.onPreview?.(id) }
   let revealedSelected = false
   const revealSelected = (row: HTMLElement) => {
     if (revealedSelected) return
@@ -186,35 +177,9 @@ export function SessionList(props: {
   const revealOf = (id: string): number => (tray()?.id === id ? tray()?.reveal ?? 0 : 0)
   const draggingOf = (id: string): boolean => tray()?.id === id && tray()?.dragging === true
 
-  // Every action closes the tray it was chosen from, and choosing an open
-  // row's face closes the tray instead of opening the chat: the tap that
-  // dismisses is not also a tap that navigates.
-  const settled = (run: ((sessionId: string) => void) | undefined) =>
-    run === undefined ? undefined : (sessionId: string) => { setTray(undefined); run(sessionId) }
-  const actions = createMemo((): SessionListActions => {
-    const copy = settled(props.actions.onCopy)
-    const close = settled(props.actions.onClose)
-    const remove = settled(props.actions.onDelete)
-    const rename = settled(props.actions.onRename)
-    const markRead = settled(props.actions.onMarkRead)
-    const markUnread = settled(props.actions.onMarkUnread)
-    return {
-      onSelect: (sessionId) => {
-        if (tray()?.id === sessionId) { setTray(undefined); return }
-        props.actions.onSelect(sessionId)
-      },
-      working: props.actions.working,
-      ...(copy === undefined ? {} : { onCopy: copy }),
-      ...(close === undefined ? {} : { onClose: close }),
-      ...(remove === undefined ? {} : { onDelete: remove }),
-      ...(rename === undefined ? {} : { onRename: rename }),
-      ...(markRead === undefined ? {} : { onMarkRead: markRead }),
-      ...(markUnread === undefined ? {} : { onMarkUnread: markUnread }),
-    }
-  })
-
+  const unread = createMemo(() => new Set([...props.needsYou.unread, ...props.needsYou.rows.filter(row => row.kind === "stopped").map(row => row.sessionId)]))
   return (
-    <div class="session-list" ref={(root) => { listRoot = root; onCleanup(bindRowSwipe(root, tray, setTray)) }}>
+    <div class="session-list" ref={(root) => { listRoot = root; onCleanup(bindRowSwipe(root, tray, setTray, preview)) }}>
       <Show when={props.actions.places}>{(places) => (
         <OpenPlaces places={places()} sessions={props.sessions} filter={props.filter} select={props.actions.onSelect} />
       )}</Show>
@@ -229,20 +194,16 @@ export function SessionList(props: {
         {(row, index) => (
           <>
             <Show when={row().heading}>{(label) => <div class="session-group-label">{label()}</div>}</Show>
-            <PreviewRow session={row().session} expanded={previewing(row().session.id)} shown={props.shown !== false} toggle={togglePreview} select={props.actions.onSelect}>
-              <SessionRow
-                row={row()}
-                selected={row().session.id === props.selected}
-                shown={props.shown !== false}
-                revealSelected={revealSelected}
-                active={props.active === index()}
-                reveal={revealOf(row().session.id)}
-                dragging={draggingOf(row().session.id)}
-                onActive={() => props.onActive?.(index())}
-                actions={actions()}
-                now={now}
-              />
-            </PreviewRow>
+            <RowFrame
+              session={row().session} selected={row().session.id === props.selected}
+              shown={props.shown !== false} revealSelected={revealSelected}
+              active={props.active === index()} onActive={() => props.onActive?.(index())}
+              reveal={revealOf(row().session.id)} dragging={draggingOf(row().session.id)}
+              actions={props.actions} dismissTray={dismissTray} unread={row().unread || row().need === "stopped"}
+              onOpen={() => props.actions.onSelect(row().session.id)}
+            >
+              <SessionBody row={row()} now={now} />
+            </RowFrame>
           </>
         )}
       </Key>
@@ -251,15 +212,15 @@ export function SessionList(props: {
       </Show>
       <Key each={found()} by={(entry) => entry.chat.sessionId}>
         {(entry) => (
-          <PreviewRow session={entry().session} expanded={previewing(entry().session.id)} shown={props.shown !== false} toggle={togglePreview} select={props.actions.onSelect}>
-            <FoundRow
-              chat={entry().chat}
-              session={entry().session}
-              selected={entry().session.id === props.selected}
-              onOpen={() => props.actions.onOpenAt?.(entry().chat.sessionId, entry().chat.entryId)}
-              now={now}
-            />
-          </PreviewRow>
+          <RowFrame
+            session={entry().session} selected={entry().session.id === props.selected}
+            shown={props.shown !== false} found
+            reveal={revealOf(entry().session.id)} dragging={draggingOf(entry().session.id)}
+            actions={props.actions} dismissTray={dismissTray} unread={unread().has(entry().session.id)}
+            onOpen={() => props.actions.onOpenAt?.(entry().chat.sessionId, entry().chat.entryId)}
+          >
+            <FoundBody chat={entry().chat} session={entry().session} now={now} />
+          </RowFrame>
         )}
       </Key>
       <Show when={props.errors.length > 0}>
@@ -277,14 +238,14 @@ export function SessionList(props: {
                 <span class="session-title">{error().sessionId}</span>
               </div>
               <span class="session-row-actions">
-                <Show when={actions().onCopy}>
-                  <button class="row-action" title="Copy session ID" aria-label={`Copy session ID for ${error().sessionId}`} onClick={() => actions().onCopy?.(error().sessionId)}>
+                <Show when={props.actions.onCopy}>
+                  <button class="row-action" title="Copy session ID" aria-label={`Copy session ID for ${error().sessionId}`} onClick={() => { dismissTray(); props.actions.onCopy?.(error().sessionId) }}>
                     <Icon path={ICONS.copy} size={13} />
                     <span class="row-action-label">Copy ID</span>
                   </button>
                 </Show>
-                <Show when={actions().onDelete}>
-                  <button class="row-action danger-action" title="Delete permanently" aria-label={`Delete ${error().sessionId}`} aria-busy={actions().working(error().sessionId) || undefined} onClick={() => actions().onDelete?.(error().sessionId)}>
+                <Show when={props.actions.onDelete}>
+                  <button class="row-action danger-action" title="Delete permanently" aria-label={`Delete ${error().sessionId}`} aria-busy={props.actions.working(error().sessionId) || undefined} onClick={() => { dismissTray(); props.actions.onDelete?.(error().sessionId) }}>
                     <Icon path={ICONS.trash} size={13} />
                     <span class="row-action-label">Delete</span>
                   </button>
@@ -298,121 +259,105 @@ export function SessionList(props: {
   )
 }
 
-function SessionRow(props: {
-  readonly row: Row
+function RowFrame(props: {
+  readonly session: SessionSummary
   readonly selected: boolean
   readonly shown: boolean
-  readonly revealSelected: (row: HTMLElement) => void
-  readonly active: boolean
+  readonly revealSelected?: (row: HTMLElement) => void
+  readonly active?: boolean
   readonly reveal: number
   readonly dragging: boolean
-  readonly onActive: () => void
+  readonly onActive?: () => void
   readonly actions: SessionListActions
-  /** The list's clock, which only the age label reads. */
-  readonly now: () => number
+  readonly dismissTray: () => void
+  readonly unread: boolean
+  readonly found?: boolean
+  readonly onOpen: () => void
+  readonly children: JSX.Element
 }) {
-  const session = () => props.row.session
-  const diff = () => session().diffStats
-  const hasDiff = () => { const stats = diff(); return stats !== undefined && (stats.added > 0 || stats.removed > 0 || stats.modified > 0) }
-  const stopped = () => props.row.stopped
-  const description = () => { const stop = stopped(); return (stop === undefined ? undefined : stopLine(stop)) ?? session().subtitle }
-  const when = () => new Date(props.row.lastActiveAt).toISOString()
-  const errored = () => { const stop = stopped(); return props.row.need === "error" || (stop !== undefined && stoppedOnError(stop)) }
-  // Mark read clears what the row marks; Mark unread brings a read chat
-  // back. A question is answered, not read.
-  const mark = (): "read" | "unread" | undefined => {
-    if (props.row.need === "stopped" || props.row.unread) return props.actions.onMarkRead ? "read" : undefined
-    return session().kind === "chat" && props.row.need !== "question" && props.actions.onMarkUnread ? "unread" : undefined
-  }
+  const session = () => props.session
+  const [hovered, setHovered] = createSignal(false)
+  const [focused, setFocused] = createSignal(false)
+  const open = () => props.reveal > 0 ? props.dismissTray() : props.onOpen()
   let element: HTMLDivElement | undefined
   createEffect(() => {
     const row = element
-    if (props.selected && props.shown && row) untrack(() => props.revealSelected(row))
+    if (props.selected && props.shown && row) untrack(() => props.revealSelected?.(row))
   })
   return (
     <div
-      class="session-row"
+      class={props.found ? "session-row session-row-found" : "session-row"}
       ref={(el) => { element = el }}
       role="option"
       aria-selected={props.selected}
       aria-busy={props.actions.working(session().id) || undefined}
       data-active={props.active}
       data-session={session().id}
+      data-found={props.found ? session().id : undefined}
+      tabIndex={props.found ? 0 : undefined}
       classList={{ dragging: props.dragging, revealed: props.reveal > 0 }}
       style={{ "--session-reveal": `${props.reveal}px` }}
       onMouseEnter={props.onActive}
-      onClick={() => props.actions.onSelect(session().id)}
+      onPointerEnter={event => { if (event.pointerType !== "touch") setHovered(true) }}
+      onPointerLeave={() => setHovered(false)}
+      onFocusIn={() => setFocused(true)}
+      onFocusOut={event => { if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setFocused(false) }}
+      onClick={open}
+      onKeyDown={event => { if (event.target === event.currentTarget && event.key === "Enter") { event.preventDefault(); open() } }}
     >
-      <div class="session-row-body">
-        <span class="session-lead">
-          <span class="session-dot" classList={{ open: session().active, live: session().working, waiting: session().awaitingAnswer === true }} />
-        </span>
-        <span class="session-title">
-          {session().title}
-        </span>
-        <span class="session-when">{formatTimeAgo(when(), props.now())}</span>
-        <Show when={description()}>{(line) => <span class="session-subtitle">{line()}</span>}</Show>
-        <span class="session-meta" aria-busy={session().totalsLoading || undefined}>
-          <Show when={session().totalsLoading}><span class="session-totals-loading">totals loading</span></Show>
-          <Show when={props.row.need}>
-            {(need) => <span class="session-badge" classList={{ waiting: need() === "question", stopped: need() === "stopped" && !errored(), error: errored() }} title={errored() && need() === "stopped" ? "The chat stopped on an error" : NEED_TITLES[need()]}>{errored() ? "error" : need()}</span>}
-          </Show>
-          {/* A working row always holds the slot of its unread mark, so the
-              mark coming and going never changes the row's height. */}
-          <Show when={session().working || props.row.unread}>
-            <span class="session-badge unread" classList={{ hidden: !props.row.unread }} aria-hidden={!props.row.unread || undefined} title={props.row.unread ? "New messages you have not read" : undefined}>unread</span>
-          </Show>
-          <Show when={hasDiff()}>
-            <span class="session-diff" title="Lines added, changed, and removed this session">
-              <Show when={(diff()?.added ?? 0) > 0}><span class="session-diff-add">+{diff()?.added}</span></Show>
-              <Show when={(diff()?.modified ?? 0) > 0}><span class="session-diff-mod">~{diff()?.modified}</span></Show>
-              <Show when={(diff()?.removed ?? 0) > 0}><span class="session-diff-del">-{diff()?.removed}</span></Show>
-            </span>
-          </Show>
-        </span>
-      </div>
+      {props.children}
       <span class="session-row-actions">
-        {/* One button for both marks: a read patch changes its words and
-            keeps the node, so a focused button keeps its focus. */}
-        <Show when={mark() !== undefined}>
-          <button
-            class="row-action"
-            title={mark() === "read" ? "Mark read" : "Mark unread"}
-            aria-label={`Mark ${session().title} ${mark() ?? ""}`}
-            onClick={(event) => {
-              event.stopPropagation()
-              if (mark() === "read") props.actions.onMarkRead?.(session().id)
-              else props.actions.onMarkUnread?.(session().id)
-            }}
-          >
-            <Icon path={mark() === "read" ? ICONS.check : ICONS.unread} size={13} />
-            <span class="row-action-label">{mark() === "read" ? "Read" : "Unread"}</span>
+        <Show when={props.actions.onPreview}>
+          <Show when={props.shown && (props.reveal > 0 || hovered() || focused())}>
+            <RunButton session={session()} select={props.actions.onSelect} dismissTray={props.dismissTray} />
+          </Show>
+          <button class="row-action preview-action" title="Preview" aria-label={`Preview ${session().title}`} onClick={event => {
+            event.stopPropagation()
+            props.dismissTray()
+            props.actions.onPreview?.(session().id)
+          }}>
+            <Icon path={ICONS.eye} size={13} />
+            <span class="row-action-label">Preview</span>
           </button>
         </Show>
-        <Show when={props.actions.onCopy}>
-          <button class="row-action" title="Copy session ID" aria-label={`Copy session ID for ${session().title}`} onClick={(event) => { event.stopPropagation(); props.actions.onCopy?.(session().id) }}>
-            <Icon path={ICONS.copy} size={13} />
-            <span class="row-action-label">Copy ID</span>
-          </button>
+        <SessionButtons session={session()} unread={props.unread} actions={props.actions} dismiss={props.dismissTray} />
+      </span>
+    </div>
+  )
+}
+
+function SessionStep(props: { session: SessionSummary }) {
+  return <span class="session-step" classList={{ "step-question": props.session.awaitingAnswer === true }}>{props.session.step}</span>
+}
+
+function SessionBody(props: { row: Row; now: () => number }) {
+  const session = () => props.row.session
+  const stopped = () => props.row.stopped
+  const description = () => { const stop = stopped(); return (stop === undefined ? undefined : stopLine(stop)) ?? session().subtitle }
+  const when = () => new Date(props.row.lastActiveAt).toISOString()
+  const errored = () => { const stop = stopped(); return props.row.need === "error" || (stop !== undefined && stoppedOnError(stop)) }
+  return (
+    <div class="session-row-body">
+      <span class="session-lead">
+        <span class="session-dot" classList={{ open: session().active, live: session().working, waiting: session().awaitingAnswer === true }} />
+      </span>
+      <span class="session-title">
+        {session().title}
+      </span>
+      <span class="session-when">{formatTimeAgo(when(), props.now())}</span>
+      <Show when={description()}>{(line) => <span class="session-subtitle">{line()}</span>}</Show>
+      <SessionStep session={session()} />
+      <span class="session-meta" aria-busy={session().totalsLoading || undefined}>
+        <Show when={session().totalsLoading}><span class="session-totals-loading">totals loading</span></Show>
+        <Show when={props.row.need}>
+          {(need) => <span class="session-badge" classList={{ waiting: need() === "question", stopped: need() === "stopped" && !errored(), error: errored() }} title={errored() && need() === "stopped" ? "The chat stopped on an error" : NEED_TITLES[need()]}>{errored() ? "error" : need()}</span>}
         </Show>
-        <Show when={props.actions.onRename}>
-          <button class="row-action" title="Rename" aria-label={`Rename ${session().title}`} onClick={(event) => { event.stopPropagation(); props.actions.onRename?.(session().id) }}>
-            <Icon path={ICONS.pencil} size={13} />
-            <span class="row-action-label">Rename</span>
-          </button>
+        {/* A working row always holds the slot of its unread mark, so the
+            mark coming and going never changes the row's height. */}
+        <Show when={session().working || props.row.unread}>
+          <span class="session-badge unread" classList={{ hidden: !props.row.unread }} aria-hidden={!props.row.unread || undefined} title={props.row.unread ? "New messages you have not read" : undefined}>unread</span>
         </Show>
-        <Show when={session().active && props.actions.onClose}>
-          <button class="row-action" title="Close chat" aria-label={`Close chat ${session().title}`} onClick={(event) => { event.stopPropagation(); props.actions.onClose?.(session().id) }}>
-            <Icon path={ICONS.close} size={13} />
-            <span class="row-action-label">Close</span>
-          </button>
-        </Show>
-        <Show when={props.actions.onDelete}>
-          <button class="row-action danger-action" title="Delete permanently" aria-label={`Delete ${session().title}`} onClick={(event) => { event.stopPropagation(); props.actions.onDelete?.(session().id) }}>
-            <Icon path={ICONS.trash} size={13} />
-            <span class="row-action-label">Delete</span>
-          </button>
-        </Show>
+        <SessionDiff session={session()} />
       </span>
     </div>
   )
@@ -420,24 +365,8 @@ function SessionRow(props: {
 
 /** A chat that the search found by what was said in it: its title and age,
  *  the matching words with the matches marked, and where the chat stands. */
-function FoundRow(props: {
-  readonly chat: FoundChat
-  readonly session: SessionSummary
-  readonly selected: boolean
-  readonly onOpen: () => void
-  /** The list's clock, which only the age label reads. */
-  readonly now: () => number
-}) {
+function FoundBody(props: { chat: FoundChat; session: SessionSummary; now: () => number }) {
   return (
-    <div
-      class="session-row session-row-found"
-      role="option"
-      tabIndex={0}
-      aria-selected={props.selected}
-      data-found={props.chat.sessionId}
-      onClick={props.onOpen}
-      onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); props.onOpen() } }}
-    >
       <div class="session-row-body">
         <span class="session-lead">
           <span class="session-dot" classList={{ open: props.session.active, live: props.session.working, waiting: props.session.awaitingAnswer === true }} />
@@ -448,14 +377,14 @@ function FoundRow(props: {
           <For each={snippetParts(props.chat.snippet)}>{(part) => part.match ? <mark>{part.text}</mark> : <>{part.text}</>}</For>
         </span>
         <Show when={props.chat.excerpt}>{(excerpt) => <span class="session-found-excerpt">{excerpt().text}</span>}</Show>
+        <SessionStep session={props.session} />
       </div>
-    </div>
   )
 }
 
 /** Binds the row swipe to the list. One listener set for every row, found
  *  from the touch's target, so a list of hundreds of rows pays for none. */
-function bindRowSwipe(root: HTMLElement, tray: () => Tray | undefined, setTray: (next: Tray | undefined) => void): () => void {
+function bindRowSwipe(root: HTMLElement, tray: () => Tray | undefined, setTray: (next: Tray | undefined) => void, preview: (id: string) => void): () => void {
   interface Gesture {
     readonly id: string
     readonly row: HTMLElement
@@ -471,11 +400,32 @@ function bindRowSwipe(root: HTMLElement, tray: () => Tray | undefined, setTray: 
     velocity: number
   }
   let gesture: Gesture | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let held = false
+  const cancelHold = () => {
+    clearTimeout(timer)
+    timer = undefined
+    root.ownerDocument.removeEventListener("scroll", cancelHold, true)
+  }
 
   const rowUnder = (target: EventTarget | null): HTMLElement | null =>
-    target instanceof Element ? target.closest<HTMLElement>(".session-row[data-session]") : null
+    target instanceof Element ? target.closest<HTMLElement>(".session-row") : null
+
+  const contextMenu = (event: MouseEvent) => {
+    const row = rowUnder(event.target)
+    const id = row?.dataset.session
+    if (!row || !id || row.closest(".session-row-unreadable")) return
+    event.preventDefault()
+    if (held || gesture?.owned) return
+    held = gesture !== undefined
+    cancelHold()
+    gesture = undefined
+    preview(id)
+  }
 
   const touchStart = (event: TouchEvent) => {
+    cancelHold()
+    held = false
     if (event.touches.length !== 1) { gesture = undefined; return }
     const touch = event.touches[0]!
     const row = rowUnder(event.target)
@@ -486,15 +436,27 @@ function bindRowSwipe(root: HTMLElement, tray: () => Tray | undefined, setTray: 
     if (open !== undefined && open.id !== id) setTray(undefined)
     if (row === null || id === undefined) return
     gesture = { id, row, startX: touch.clientX, startY: touch.clientY, rest: open?.id === id ? open.reveal : 0, trayWidth: 0, owned: false, lastX: touch.clientX, lastTime: event.timeStamp, velocity: 0 }
+    if (event.target instanceof Element && event.target.closest(".session-row-body") && !row.closest(".session-row-unreadable")) {
+      root.ownerDocument.addEventListener("scroll", cancelHold, true)
+      timer = setTimeout(() => {
+        cancelHold()
+        gesture = undefined
+        held = true
+        preview(id)
+      }, CARD_HOLD_MS)
+    }
   }
   const touchMove = (event: TouchEvent) => {
+    if (held) { event.stopPropagation(); return }
     if (gesture === undefined) return
     const touch = event.touches[0]!
     const dx = touch.clientX - gesture.startX
     const dy = touch.clientY - gesture.startY
     if (!gesture.owned) {
-      if (swipeAbandoned(dx, dy)) { gesture = undefined; return }
+      if (timer && cardPressMoved({ x: gesture.startX, y: gesture.startY }, { x: touch.clientX, y: touch.clientY })) cancelHold()
+      if (swipeAbandoned(dx, dy)) { cancelHold(); gesture = undefined; return }
       if (!swipeRecognized(dx, dy)) return
+      cancelHold()
       if (!rowSwipeOwns(dx, gesture.rest)) { gesture = undefined; return }
       // Read once the swipe is the row's: the tray's width is a layout read,
       // and paying it on every touch start would make the list wait for
@@ -513,7 +475,10 @@ function bindRowSwipe(root: HTMLElement, tray: () => Tray | undefined, setTray: 
     gesture.lastTime = event.timeStamp
     setTray({ id: gesture.id, reveal: rowReveal(dx, gesture.rest, gesture.trayWidth), dragging: true })
   }
-  const touchEnd = () => {
+  const touchEnd = (event: TouchEvent) => {
+    cancelHold()
+    // The finger that opened the sheet now rests over its scrim.
+    if (held) { held = false; event.preventDefault(); return }
     if (gesture === undefined) return
     const done = gesture
     gesture = undefined
@@ -522,6 +487,8 @@ function bindRowSwipe(root: HTMLElement, tray: () => Tray | undefined, setTray: 
     setTray(rowSettlesOpen(reveal, done.trayWidth, done.velocity) ? { id: done.id, reveal: done.trayWidth, dragging: false } : undefined)
   }
   const touchCancel = () => {
+    cancelHold()
+    held = false
     if (gesture === undefined) return
     const done = gesture
     gesture = undefined
@@ -529,14 +496,15 @@ function bindRowSwipe(root: HTMLElement, tray: () => Tray | undefined, setTray: 
     // The browser took the touch: the row goes back to where it rested.
     setTray(done.rest > 0 ? { id: done.id, reveal: done.rest, dragging: false } : undefined)
   }
-  // Passive throughout, for the same reason the screen swipe is: a sideways
-  // drag has no native gesture to compete with, and a listener that may
-  // cancel would make every scroll of the list wait for the main thread.
+  // Start and move stay passive so a scroll never waits for the main thread.
+  root.addEventListener("contextmenu", contextMenu)
   root.addEventListener("touchstart", touchStart, { passive: true })
   root.addEventListener("touchmove", touchMove, { passive: true })
-  root.addEventListener("touchend", touchEnd)
+  root.addEventListener("touchend", touchEnd, { passive: false })
   root.addEventListener("touchcancel", touchCancel)
   return () => {
+    cancelHold()
+    root.removeEventListener("contextmenu", contextMenu)
     root.removeEventListener("touchstart", touchStart)
     root.removeEventListener("touchmove", touchMove)
     root.removeEventListener("touchend", touchEnd)

@@ -3,13 +3,12 @@ import { createSessionPlacements } from "../../../session/metadata/catalog/sessi
 import type { ProjectDirectories } from "../../../../infra/platform/files/directory-authorities.js"
 import { createOrderedLane } from "../../../../infra/async/ordered-lane.js"
 import { isActiveActivity, type FrontendEvent, type FrontendMutation, type MutationResult, type RuntimeChatDefault, type RuntimeClient, type RuntimeExecutorState, type RuntimeQuery, type RuntimeQueryOptions, type RuntimeQueryResult, type RuntimeRestartReadiness, type RuntimeServiceState, type SessionCatalogError, type SessionCatalogRow, type SessionRow } from "../../../../protocol/runtime/app-service-types.js"
-import { mergeCatalogRow } from "../../../../protocol/client/session/known-totals.js"
 import { withDetailEvidence } from "../../../../protocol/client/work/session-controls.js"
 import { sessionCursor, workspaceDomainCursor, type RuntimeSessionViewEntry, type RuntimeSessionViewsResult } from "../../../../protocol/runtime/runtime-ui-protocol-types.js"
 import { budgetCursor } from "../../../../protocol/session/budget-protocol-types.js"
 import type { AuthProfileManager } from "../../../auth/auth-profile-manager.js"
 import { resolveSessionAuthProfile } from "../../../auth/session-auth-profile.js"
-import { mergeExecutionRow, projectSessionCatalogRow, replaceCatalogTotals } from "../../../session/control/session-catalog-row.js"
+import { mergeDurableRow, mergeExecutionRow, projectSessionCatalogRow, replaceCatalogTotals, withoutStep } from "../../../session/control/session-catalog-row.js"
 import { editedSessionLabels } from "../../../session/metadata/session-label.js"
 import type { DurableSessionCatalogRow } from "../../../session/metadata/catalog/session-catalog-types.js"
 import type { ProjectStateClient } from "../../project-state/project-state-client.js"
@@ -177,6 +176,8 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
   })
   const unsubscribeGeneration = options.onExecutionReset?.(() => {
     executorHeld.clear()
+    // The invalidation below can prompt a snapshot before any metadata refresh.
+    for (const [id, row] of rows) if (row.step !== undefined) rows.set(id, withoutStep(row))
     details.reset()
     settlement.reset()
     bus.publish({ cursor: { scope: "workspace", domain: "runtime" }, payload: { kind: "runtime.invalidate", reason: "overflow" } })
@@ -234,7 +235,7 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
     const projected = projectSessionCatalogRow(metadata)
     if (projected.kind !== "chat") return undefined
     const prior = rows.get(metadata.id)
-    const presentation = keepPresentation(prior, mergeCatalogRow(prior, projected))
+    const presentation = mergeDurableRow(prior, projected, options.executionPaused?.())
     const summary = summaries.view(metadata.id)
     const merged = withAdmission(prior && summary.totalsLoading ? presentation : replaceCatalogTotals(presentation, summary))
     rows.set(metadata.id, merged)
@@ -268,16 +269,10 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
     return row
   }
 
-  /** Keeps over `row` the presentation that a live executor published more
-   *  recently than the durable state `row` comes from. */
-  function keepPresentation(prior: SessionCatalogRow | undefined, row: SessionCatalogRow): SessionCatalogRow {
-    return prior ? { ...row, activity: options.executionPaused?.() ? "absent" : prior.activity, notices: prior.notices } : row
-  }
-
   /** History has already projected workflow evidence and complete totals. */
   function rememberHistoryRow(next: SessionCatalogRow): void {
     const prior = rows.get(next.id)
-    rows.set(next.id, withAdmission(keepPresentation(prior, mergeCatalogRow(prior, next))))
+    rows.set(next.id, withAdmission(mergeDurableRow(prior, next, options.executionPaused?.())))
   }
 
   /** Replaces the errors that one owner states for `sessionIds` in its

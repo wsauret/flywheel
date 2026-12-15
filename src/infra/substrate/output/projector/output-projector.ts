@@ -60,6 +60,11 @@ export class OutputProjector {
     return this.builder.streamPhase;
   }
 
+  /** The live turn's newest step, never a row from the display seed. */
+  get liveStep() {
+    return this.builder.liveStep;
+  }
+
   snapshot(): OutputProjectionSnapshot {
     return {
       outputBlocks: this.getBlocks(),

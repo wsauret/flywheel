@@ -5,7 +5,8 @@ import { copySessionId } from "./copy/session-copy.js"
 import type { SessionListActions } from "./session-list.js"
 import { effectiveSessionShortTitle, SHORT_TITLE_MAX_CHARS, type SessionTitlePatch } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { ClientContextValue } from "../client-context.js"
-import { createSignal } from "solid-js"
+import { createComponent, createSignal } from "solid-js"
+import { PreviewSheet } from "./preview/session-preview.js"
 
 /** Edit the stored pair and dispatch only the fields the person changed. */
 export async function promptSessionRename(client: ClientContextValue, sessionId: string): Promise<void> {
@@ -37,8 +38,9 @@ export function useSessionActions(): SessionListActions {
   const client = useClient()
   const writeClipboardText = client.host.capabilities.writeClipboardText
   const titleOf = (sessionId: string) => summaryOf(client.state(), sessionId)?.title ?? sessionId
-  return {
+  const actions: SessionListActions = {
     places: client.residents.places,
+    onPreview: (id) => client.openLocalSheet(() => createComponent(PreviewSheet, { id, actions })),
     onSelect: (sessionId) => {
       // A listed row's title is already the destination's name, so the pane
       // names it from the catalog without a label.
@@ -73,4 +75,5 @@ export function useSessionActions(): SessionListActions {
     onMarkRead: (sessionId) => client.actions.markRead(sessionId),
     onMarkUnread: (sessionId) => client.actions.markUnread(sessionId),
   }
+  return actions
 }
