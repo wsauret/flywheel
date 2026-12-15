@@ -667,7 +667,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean } = {}) {
                       <TurnFoldBlock fold={fold()} metadata={turnMetadata()} onToggle={() => disclosure.setOpen(sessionId(), fold().id, !fold().open)} />
                     )}</Show>
                     <Show when={run()} fallback={<Show when={block()}>{(settled) => blockRow(settled)}</Show>}>
-                      {(settled) => <ToolGroupBlock group={settled()} tailCanGrow={tailCanGrow()} sessionId={sessionId()} disclosure={disclosure} processStatus={processStatus()} row={blockRow} presentation={toolPresentation} onOpenFile={client.actions.canOpenFiles ? (path, executionCwd) => client.actions.openFile(path, executionCwd) : undefined} />}
+                      {(settled) => <ToolGroupBlock group={settled()} tailCanGrow={tailCanGrow()} sessionId={sessionId()} disclosure={disclosure} processStatus={processStatus()} row={blockRow} presentation={toolPresentation} />}
                     </Show>
                   </div>
                   <Show when={answerTurns().get(identity())}>{fold => <TurnChanges fold={fold()} sessionId={sessionId()} disclosure={disclosure} bodies={bodies()} onHydrate={client.actions.hydrateBody} projectRoot={location().projectRoot} executionCwd={location().executionCwd} evidenceReader={client.actions.mutationEvidence} metadata={turnMetadata()} />}</Show>

@@ -8,10 +8,8 @@ import type { StretchMember } from "./transcript-model.js"
 import { isReviewNoticeEntry, isSkillChangeEntry, isStretchNoticeEntry } from "../../../transcript/notice-rows.js"
 import { skillChangePresentation } from "../../../transcript/review-notice.js"
 
-/** The one rule for which tool calls fold into a run, which reads merge into
- *  one row, and how a run is counted in its heading, so the terminal and the
- *  web client group and head a transcript the same way. */
-
+/** Shared transcript grouping and heading counts, plus the compact read
+ *  rows used on agent cards. */
 type ToolRunCategory = "explore" | "exec" | "execute"
 
 type GroupTool = Pick<FrontendToolEntry, "name" | "declaresMutation" | "mutationEvidence" | "background" | "endedAt" | "watchCommand" | "fileChangeKind"> & {
@@ -69,7 +67,7 @@ export function readRowPath(tool: { readonly action?: ToolAction | undefined; re
 }
 
 /** Two or more consecutive reads by one tool, shown as one row that names
- *  each thing read, so a transcript that read twelve files in a row is one
+ *  each thing read, so a card that read twelve files in a row is one
  *  line of file names and not twelve rows of "Read". A repeated file with
  *  different ranges shows each range, which is why the agent read it twice. */
 export interface ReadRun {

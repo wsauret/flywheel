@@ -120,7 +120,7 @@ On a phone-width web client, a subagent's or workflow's card header stays on one
 
 ## PI-INTERACTION-156: Every client shows the same transcript
 
-Every client shows the same messages, calls, results, subagents, and selected thoughts in the same order. Watches keep delivery order (PI-INTERACTION-203). Live previews group consecutive reads by one tool and show each filename. Expanded groups list reads separately. Opening a call previews its outcome directly: the saved text, recorded decision, file contents as read, or search matches. People can expand for the rest. Generic argument lists and routine save receipts stay out of the way. Sensitive values stay masked.
+Every client shows the same messages, calls, results, subagents, and selected thoughts in the same order. Watches keep delivery order (PI-INTERACTION-203). Opening a call previews its outcome directly: the saved text, recorded decision, file contents as read, or search matches. People can expand for the rest. Generic argument lists and routine save receipts stay out of the way. Sensitive values stay masked.
 
 ## PI-INTERACTION-157: Tool calls gather under headings
 
@@ -128,7 +128,7 @@ On every client, consecutive reads, listings, searches, shell commands, benchmar
 
 ## PI-INTERACTION-200: Tool groups collapse from their heading
 
-While a group can grow or has work running, its heading opens the newest four compact rows or closes the group. Clicking its body switches between preview and all calls. A muted control follows lists over four compact rows. A previewing group collapses when finished unless the person opened a call in it. A group shown in full or closed stays that way. An open finished group shows all calls without a preview control. Closed groups keep their live marker during work. Nested controls act independently. Searches and jumps reveal the target call. Closing the group closes its calls.
+On every client, a group's heading opens or closes the group. An open group lists every call as its own row. A group starts open while it can grow or has work running. It collapses when finished unless the person opened it or opened a call in it. A group that the person opened or closed stays that way. Closed groups keep their live marker during work. Nested controls act independently. Searches and jumps reveal the target call. Closing the group closes its calls.
 
 ## PI-INTERACTION-201: Terminal tool rows stay compact
 
@@ -626,9 +626,9 @@ Every client keeps progress messages visible after the final answer by default. 
 
 On every client, a duration of an hour or more counts hours, such as "6h 3m 41s".
 
-## PI-INTERACTION-054: Running work previews its newest rows
+## PI-INTERACTION-054: Running work shows every call
 
-While a group can grow, every client previews its newest four compact rows after merging consecutive reads. Between calls, the heading and preview stay in place. Running work and its controls stay reachable. The web heading shows how long the group has run. A following visible boundary or a settled turn ends the group. Idle completed work does not pulse or show running time.
+While a group can grow, every client shows all of its calls. Between calls, the heading and earlier rows stay in place. Running work and its controls stay reachable. The web heading shows how long the group has run. A following visible boundary or a settled turn ends the group. Idle completed work does not pulse or show running time.
 
 ## PI-INTERACTION-091: The activity line times only its current activity
 

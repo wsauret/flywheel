@@ -322,34 +322,16 @@ it("keeps only explicit labeled dividers between work and narration", () => {
 })
 
 describe("toolGroupView", () => {
-  it("previews the last four merged rows between calls, without pulsing or losing earlier calls on expansion", () => {
+  it("shows every call between calls without pulsing, and respects heading choices", () => {
     const members = [bash("old", 1), search("s", 2), read("a", 3), read("b", 4), read("c", 5), bash("b1", 6), bash("b2", 7)]
     const growing = { closed: false, tailCanGrow: true }
     const select = toolGroupView(members)
-    const preview = select(growing)
-    expect(preview.mode).toBe("preview")
-    expect(preview.active).toBe(false)
-    expect(preview.full).toBe(false)
-    const four = toolGroupView(members.slice(1))
-    expect(four(growing)).toMatchObject({ full: false, canToggle: true, overflow: false })
-    expect(four({ ...growing, choice: true }).overflow).toBe(false)
-    expect(preview.overflow).toBe(true)
-    expect(toolGroupView(members.slice(-2))(growing).full).toBe(true)
-    expect(preview.rows.map(row => row.id)).toEqual(["s", "tool:a", "b1", "b2"])
-    expect(preview.tally.heading).toBe("Ran 3 commands, used 4 tools")
-    expect(select({ ...growing, choice: true }).rows).toEqual(members)
-    expect(select({ ...growing, choice: "preview" })).toEqual(preview)
-    for (const choice of ["preview", true] as const) {
-      const expanded = { mode: "expanded", full: true, canToggle: false, overflow: false, rows: members }
-      expect(select({ ...growing, closed: true, choice })).toMatchObject(expanded)
-      expect(select({ ...growing, tailCanGrow: false, choice })).toMatchObject(expanded)
+    expect(select(growing)).toMatchObject({ open: true, active: false, rows: members, tally: { heading: "Ran 3 commands, used 4 tools" } })
+    expect(select({ ...growing, choice: false })).toMatchObject({ open: false, rows: [] })
+    for (const finished of [{ ...growing, closed: true }, { ...growing, tailCanGrow: false }]) {
+      expect(select(finished)).toMatchObject({ open: false, rows: [] })
+      expect(select({ ...finished, choice: true })).toMatchObject({ open: true, rows: members })
     }
-    expect(select({ ...growing, choice: true })).toMatchObject({ canToggle: true, overflow: true })
-    expect(toolGroupView(members.slice(2, 5))(growing).canToggle).toBe(true)
-    expect(toolGroupView(members.slice(-2))({ ...growing, choice: true }).canToggle).toBe(false)
-    expect(select({ ...growing, choice: false }).mode).toBe("collapsed")
-    expect(select({ ...growing, closed: true }).mode).toBe("collapsed")
-    expect(select({ ...growing, tailCanGrow: false }).mode).toBe("collapsed")
   })
 
   it("keeps managed commands live past a boundary, even when manually collapsed, and counts a settled failure before disclosure", () => {
@@ -358,14 +340,12 @@ describe("toolGroupView", () => {
     const processStatus = { activeBackgroundCommands: [{ id: "process", toolUseId: "build", description: "Shell", startedAtMs: 100 }], activeForegroundBashToolCallIds: [] }
     const running = [bash("build", 1)]
     const select = toolGroupView(running)
-    expect(select({ ...closed, processStatus })).toMatchObject({ active: true, mode: "preview", full: true, rows: running, tally: { commands: 1 } })
-    expect(select({ ...closed, processStatus, choice: false })).toMatchObject({ active: true, mode: "collapsed", full: false, rows: [], tally: { commands: 1 } })
-    expect(select({ ...closed, choice: "preview" })).toMatchObject({ active: false, mode: "expanded", rows: running })
-    expect(select({ ...closed, choice: false }).mode).toBe("collapsed")
-    expect(toolGroupView(members)(closed)).toMatchObject({ active: false, mode: "collapsed", full: false, rows: [], tally: { heading: "Ran a command", failed: 1 } })
-    expect(toolGroupView(members)({ ...closed, choice: true })).toMatchObject({ mode: "expanded", rows: members })
-    expect(toolGroupView(members)({ closed: false, tailCanGrow: true }).mode).toBe("preview")
-    expect(toolGroupView([read("a", 1), read("b", 2)])(closed).mode).toBe("collapsed")
+    expect(select({ ...closed, processStatus })).toMatchObject({ active: true, open: true, rows: running, tally: { commands: 1 } })
+    expect(select({ ...closed, processStatus, choice: false })).toMatchObject({ active: true, open: false, rows: [], tally: { commands: 1 } })
+    expect(toolGroupView(members)(closed)).toMatchObject({ active: false, open: false, rows: [], tally: { heading: "Ran a command", failed: 1 } })
+    expect(toolGroupView(members)({ ...closed, choice: true })).toMatchObject({ open: true, rows: members })
+    expect(toolGroupView(members)({ closed: false, tailCanGrow: true }).open).toBe(true)
+    expect(toolGroupView([read("a", 1), read("b", 2)])(closed).open).toBe(false)
   })
 
   it("keeps a notice between reads in place, without counting it as a call", () => {
@@ -376,7 +356,7 @@ describe("toolGroupView", () => {
     const closed = { closed: true, tailCanGrow: false }
     const command = bash("b", 3, "error")
     for (const pair of [[watch, command], [command, entry]]) {
-      expect(toolGroupView(pair)(closed)).toMatchObject({ mode: "collapsed", rows: [] })
+      expect(toolGroupView(pair)(closed)).toMatchObject({ open: false, rows: [] })
       expect(toolGroupView(pair)({ ...closed, choice: true }).rows).toEqual(pair)
     }
     expect(toolGroupSummaryParts([entry]).heading).toBe("1 watch update")

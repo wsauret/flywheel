@@ -11,7 +11,7 @@ const textOf = (html: string) => html.replace(/<!--[\s\S]*?-->|<[^>]*>/g, "")
 
 describe("tool groups", () => {
   test("narration growth retains focused read links while repeated paths keep separate call identities", async () => {
-    const reads = ["one", "two"].map(id => tool({ id, name: "read", action: "file_read", presentation: { name: "Read", detail: "src/file.ts" }, linkUri: "file:///repo/src/file.ts", status: "pending", fileChangeKind: undefined }))
+    const reads = ["one", "two"].map(id => tool({ id, name: "read", action: "file_read", presentation: { name: "Read", detail: "src/file.ts" }, linkUri: "file:///repo/src/file.ts", status: "pending", fileChangeKind: undefined, content: undefined }))
     const mounted = mountToolGroup(reads, undefined, false, true)
     try {
       const links = mounted.fileLinks()
@@ -64,9 +64,9 @@ describe("tool groups", () => {
     const collapsedMessages = renderGroup(children, { reopened: true, collapsed: true })
     assert.match(collapsedMessages, /Message from/)
     assert.doesNotMatch(collapsedMessages, /Use main.ts/)
-    const preview = renderGroup(children, { tailCanGrow: true, collapsed: true })
-    assert.match(preview, /Message from/)
-    assert.doesNotMatch(preview, /Use main.ts/)
+    const live = renderGroup(children, { tailCanGrow: true, collapsed: true })
+    assert.match(live, /Message from/)
+    assert.doesNotMatch(live, /Use main.ts/)
     const alone = renderGroup([incoming], { collapsed: true })
     assert.match(alone, />Used 1 tool</)
     assert.doesNotMatch(alone, /Message from/)
@@ -215,65 +215,48 @@ describe("tool groups", () => {
   } satisfies { [name: string]: FrontendOutputBlock }
 
   for (const [name, next] of Object.entries(groupBoundaries)) {
-    test(`an untouched preview closes after the last command finishes at this boundary: ${name}`, () => {
+    test(`an untouched group closes after the last command finishes at this boundary: ${name}`, () => {
       const calls = ["a", "b", "c", "d", "e"].map(id => bash(id))
       const mounted = mountToolGroup(calls.slice(0, 4))
       try {
-        assert.doesNotMatch(mounted.text(), /Show all|Show preview/)
+        const first = mounted.details()[0]
         mounted.publish({ blocks: calls, activity: "thinking" })
-        assert.equal(mounted.details().length, 4)
-        assert.match(mounted.text(), /Show all/)
+        assert.equal(mounted.details().length, calls.length)
+        assert.equal(mounted.details()[0], first)
         mounted.publish({ blocks: [...calls, next] })
         assert.equal(mounted.groupOpen(), false)
-        assert.equal(mounted.preview(), undefined)
-        assert.doesNotMatch(mounted.text(), /Show all|Show preview/)
         mounted.toggle()
         assert.equal(mounted.details().filter(node => node.closest(".group-body")).length, calls.length)
-        assert.equal(mounted.preview(), undefined)
-        assert.doesNotMatch(mounted.text(), /Show all|Show preview/)
       } finally { mounted.dispose() }
     })
   }
 
-  for (const mode of ["preview", "all", "output"]) test(`the group settles with ${mode} showing`, () => {
-    const calls = ["a", "b", "c", "d", "e"].map(id => ({ ...bash(id), content: "command output" }))
+  for (const choice of ["closed", "reopened"]) test(`the heading keeps the group ${choice} through settlement`, () => {
+    const calls = [bash("a"), bash("b")]
     const mounted = mountToolGroup(calls)
     try {
       const header = mounted.header()
-      if (mode === "output") {
-        const click = mounted.details()[0]?.closest(".disclosure")?.properties.onClick
-        assert.ok(typeof click === "function")
-        click()
-      }
-      const toggleLength = mounted.elements().find(node => node.textContent === "Show all" && node.tag === "button")?.properties.onClick
-      assert.ok(typeof toggleLength === "function")
-      toggleLength()
-      if (mode !== "all") toggleLength()
-      assert.equal(mounted.details().length, mode === "all" ? 5 : 4)
-      if (mode === "preview") {
-        const saved = mounted.reading()
-        assert.deepEqual([...(saved?.open ?? []), ...(saved?.closed ?? [])], [])
-      }
+      mounted.toggle()
+      if (choice === "reopened") mounted.toggle()
       mounted.publish({ blocks: [...calls, boundary] })
       assert.equal(mounted.header(), header)
-      assert.equal(mounted.details().length, mode === "preview" ? 0 : 5)
-      if (mode === "output") assert.equal(mounted.details()[1]?.closest(".disclosure")?.properties["aria-expanded"], true)
+      assert.equal(mounted.details().length, choice === "closed" ? 0 : calls.length)
     } finally { mounted.dispose() }
   })
 
-  test("a background command outside the preview delays automatic closure until it stops", () => {
+  test("a background command delays automatic closure until it stops", () => {
     const launch = { ...bash("build"), background: true }
     const rest = ["a", "b", "c", "d", "e"].map(id => bash(id))
     const running = { activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], activeBackgroundCommands: [{ id: "process", toolUseId: launch.id, description: "Build", startedAtMs: 0 }] }
     const mounted = mountToolGroup([launch])
     try {
       mounted.publish({ processStatus: running, blocks: [launch, ...rest] })
-      const button = mounted.elements().find(node => node.tag === "button" && node.textContent === "Show all")
-      assert.ok(button)
+      const command = mounted.details()[0]
+      assert.ok(command)
       mounted.publish({ blocks: [launch, ...rest, boundary] })
-      assert.ok(mounted.elements().includes(button))
+      assert.equal(mounted.details()[0], command)
       mounted.publish({ blocks: [{ ...launch, endedAt: 3000 }, ...rest, boundary] })
-      assert.ok(mounted.elements().includes(button))
+      assert.equal(mounted.details()[0], command)
       mounted.publish({ processStatus: { ...running, activeBackgroundCommands: [] } })
       assert.equal(mounted.groupOpen(), false)
       mounted.toggle()
@@ -296,30 +279,28 @@ describe("tool groups", () => {
   })
 })
 
-test("running stretches preview exactly their newest four calls, then hide all children once settled", () => {
+test("running stretches show every call, then hide all children once settled", () => {
   const calls = Array.from({ length: 6 }, (_, i) => tool({
-    id: `preview-${i}`, name: "bash", action: "shell_exec", fileChangeKind: undefined,
+    id: `call-${i}`, name: "bash", action: "shell_exec", fileChangeKind: undefined,
     presentation: { name: "Bash", detail: `unique-call-${i}` }, timestamp: 1000 + i * 1000,
     status: i === 5 ? "pending" : "completed",
   }))
   const live = renderGroup(calls, { now: 8000 })
   assert.match(live, /tool-group-head[^>]*aria-expanded="true"/)
-  assert.match(live, /unique-call-5.*Show all/)
-  assert.doesNotMatch(live, /unique-call-[01]/)
-  for (let i = 2; i < 6; i++) assert.ok(live.includes(`unique-call-${i}`))
+  assert.doesNotMatch(live, /Show all|Show preview/)
+  for (let i = 0; i < calls.length; i++) assert.ok(live.includes(`unique-call-${i}`))
   assert.match(textOf(live), / · 7s/)
-  assert.equal((live.match(/<time/g) ?? []).length, 1)
+  assert.equal((live.match(/<time/g) ?? []).length, 7)
   const settledCalls = calls.map(call => ({ ...call, status: "completed" as const }))
   const gap = renderGroup(settledCalls, { tailCanGrow: true, now: 8000 })
-  assert.doesNotMatch(gap, /unique-call-[01]|marker-dot live| · 7s/)
-  for (let i = 2; i < 6; i++) assert.ok(gap.includes(`unique-call-${i}`))
+  assert.doesNotMatch(gap, /marker-dot live| · 7s/)
+  for (let i = 0; i < calls.length; i++) assert.ok(gap.includes(`unique-call-${i}`))
   const settled = renderGroup(settledCalls, { end: 9000 })
   assert.doesNotMatch(settled, /Show all|Show preview/)
   assert.doesNotMatch(settled, /unique-call-/)
   assert.equal((settled.match(/<time/g) ?? []).length, 1)
   const open = renderGroup(settledCalls, { end: 9000, reopened: true })
   assert.match(open, /unique-call-5/)
-  assert.doesNotMatch(open, /group-length|live-preview/)
   assert.ok(open.includes("unique-call-0"))
   assert.equal((open.match(/<time/g) ?? []).length, 7)
   const empty = renderGroup([tool({ name: "code", status: "interrupted", fileChangeKind: undefined })], { end: 5000 })
@@ -327,27 +308,16 @@ test("running stretches preview exactly their newest four calls, then hide all c
   assert.match(textOf(empty), /interrupted/i)
 })
 
-test("reads merge before the four-row preview, but the heading counts every call", () => {
+test("live groups show consecutive reads separately and count every call", () => {
   const batch = ["a", "b", "c", "d"].map(id => tool({
     id, name: "list", action: "list", presentation: { name: "List", detail: `folder-${id}` }, fileChangeKind: undefined, status: "completed",
   }))
   const reads = ["x.ts", "y.ts", "z.ts"].map(id => tool({
     id, name: "read", action: "file_read", presentation: { name: "Read", detail: id }, fileChangeKind: undefined,
   }))
-  const preview = textOf(renderGroup([...batch, ...reads]))
-  assert.match(preview, /Used 7 tools.*folder-b.*folder-c.*folder-d.*Readx\.ts, y\.ts, z\.ts/)
-  assert.doesNotMatch(preview, /folder-a/)
-  const four = [...batch.slice(0, 3), ...reads]
-  const mounted = mountToolGroup(four)
-  try {
-    const action = mounted.elements().find(node => node.properties["aria-label"] === "Show individual reads")
-    assert.ok(action)
-    assert.doesNotMatch(mounted.text(), /Show all|Show preview/)
-    mounted.publish({ blocks: [...four, batch[3]!] })
-    assert.ok(mounted.elements().includes(action))
-    assert.match(mounted.text(), /folder-d.*Show all/)
-  } finally { mounted.dispose() }
-  assert.doesNotMatch(renderGroup(four, { reopened: true }), /Show all|Show preview/)
+  const live = renderGroup([...batch, ...reads])
+  assert.match(textOf(live), /Used 7 tools.*folder-a.*folder-b.*folder-c.*folder-d.*Readx\.ts.*Ready\.ts.*Readz\.ts/)
+  assert.doesNotMatch(live, /Show individual reads|Show compact reads/)
 })
 
 test("a linked watch keeps its command, output and outcome together, including a watched edit", () => {

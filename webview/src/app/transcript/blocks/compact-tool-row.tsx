@@ -8,8 +8,8 @@ import { RowTime, TranscriptClock } from "../reading/row-time.js"
 import { blockIdentity } from "../../../../../src/protocol/transcript/block-identity.js"
 
 /** What a tool row says it acted on. A read names its file by basename in
- *  every row it can appear in, alone with a disclosure, compact inside a
- *  group, or merged with its neighbours, the same rule the terminal applies;
+ *  every row it can appear in, alone with a disclosure or merged with its
+ *  neighbours on an agent card, the same rule the terminal applies;
  *  a row that changed how it named a file as calls arrived would read as a
  *  different call. A call with a summary shows it in place of its command
  *  (PI-INTERACTION-198). Every other tool shows its presentation's detail. */
@@ -19,14 +19,12 @@ export function toolRowDetail(tool: FrontendToolEntry, active: boolean): string 
   return tool.action === "file_read" ? readRowLabel(tool) : detail
 }
 
-/** One operation with no body to open: a read inside a run, or any call a
- *  subagent made. It takes the disclosure row's layout without the hover
+/** One operation with no body to open on an agent card.
+ *  It takes the disclosure row's layout without the hover
  *  surface, names the tool and what it acted on, and pulses its marker while
  *  the call runs. A merged read run is one of these rows naming every file.
- *  With `onOpenFile`, each file a read names is a link that opens it. A
- *  preview row (`inPreview`) takes no focus of its own and keeps its time in
- *  view while it runs, as a running heading does. */
-export function CompactToolRow(props: { row: RunRow; onOpenFile?: ((path: string, executionCwd: string | undefined) => void) | undefined; inPreview?: boolean; hideTime?: boolean; endOf?: (id: string) => number | undefined }) {
+ *  With `onOpenFile`, each file a read names is a link that opens it. */
+export function CompactToolRow(props: { row: RunRow; onOpenFile?: ((path: string, executionCwd: string | undefined) => void) | undefined; endOf?: (id: string) => number | undefined }) {
   const clock = useContext(TranscriptClock)
   const timestamp = createMemo(() => props.row.kind === "readRun" ? props.row.members[0]!.timestamp : props.row.timestamp)
   const identity = createMemo(() => blockIdentity(props.row.kind === "readRun" ? props.row.members.at(-1)! : props.row))
@@ -45,7 +43,7 @@ export function CompactToolRow(props: { row: RunRow; onOpenFile?: ((path: string
   }
   const name = () => props.row.kind === "tool" ? rowPresentation(props.row, running()).name : props.row.presentation.name
   const linkedFiles = () => props.onOpenFile === undefined || !detail() ? undefined : readFiles()
-  const focusable = () => !props.inPreview && !linkedFiles()?.some(file => file.path !== undefined)
+  const focusable = () => !linkedFiles()?.some(file => file.path !== undefined)
   const label = () => [name(), linkedFiles()?.map(file => file.label).join(", ") ?? detail(), exitCode() !== undefined && exitCode() !== 0 ? `exit ${exitCode()}` : undefined].filter(Boolean).join(" ")
   return (
     <div class="block tool chain compact" classList={{ [`status-${props.row.status}`]: true, "execute-summary": props.row.kind === "tool" && props.row.runCategoryOverride === "execute" }}>
@@ -65,9 +63,7 @@ export function CompactToolRow(props: { row: RunRow; onOpenFile?: ((path: string
           </span>
         </Show>
         <Show when={exitCode() !== undefined && exitCode() !== 0}><span class="exit-code">exit {exitCode()}</span></Show>
-        <Show when={!props.hideTime}>
-          <RowTime timestamp={timestamp()} running={running()} always={props.inPreview === true && running()} end={end()} inline />
-        </Show>
+        <RowTime timestamp={timestamp()} running={running()} end={end()} inline />
       </div>
       <Show when={errorMessage()}>{(message) => <div class="tool-error">{message()}</div>}</Show>
       <Show when={statusMessage()}>{(message) => <div class="tool-notice">{message()}</div>}</Show>

@@ -1,7 +1,7 @@
 import type { FrontendMessageSender, FrontendOutputBlock, FrontendToolEntry } from "../../../runtime/app-service-types.js"
 import { blockIdentity } from "../../../transcript/block-identity.js"
 import type { StatusView } from "../../../session/status-protocol-types.js"
-import { foldReadRuns, toolGroupSummaryParts, toolRunCategoryFor } from "./tool-run-category.js"
+import { toolGroupSummaryParts, toolRunCategoryFor } from "./tool-run-category.js"
 import { isStretchNotice, startsToolStretch, type StretchNotice } from "../../../transcript/notice-rows.js"
 
 type FrontendUserMessageBlock = Extract<FrontendOutputBlock, { kind: "userMessage" }>
@@ -66,21 +66,15 @@ type CommandMessage = FrontendUserMessageBlock & { readonly from: FrontendMessag
 /** A call, compact session message or notice under a counting heading. */
 export type StretchMember = FrontendToolEntry | CommandMessage | StretchNotice
 
-/** Saved booleans keep their original meaning: all calls or closed. */
-export type ToolGroupChoice = boolean | "preview"
-
-const PREVIEW_ROWS = 4
-
 interface GroupOptions {
   readonly closed: boolean
   readonly tailCanGrow: boolean
   readonly processStatus?: Parameters<typeof toolProcess>[0]
-  readonly choice?: ToolGroupChoice | undefined
+  readonly choice?: boolean | undefined
 }
 
-/** Bind a group's native members or tool-row adapters once. The returned
- *  selector follows live process and disclosure changes without merging
- *  reads again. A preview choice keeps a finished group open in full. */
+/** Bind the members once. An explicit choice overrides automatic disclosure
+ *  while the group grows, runs or settles (PI-INTERACTION-200). */
 export function toolGroupView<Member extends StretchMember>(members: readonly Member[]) {
   const summary = toolGroupSummaryParts(members)
   const outcomes: string[] = []
@@ -94,25 +88,11 @@ export function toolGroupView<Member extends StretchMember>(members: readonly Me
     ids.add(member.id)
     running ||= member.status === "pending" || member.status === "streaming"
   }
-  const compactPreview = () => {
-    const compact = foldReadRuns(members)
-    const overflow = compact.length > PREVIEW_ROWS
-    return { overflow, rows: overflow ? compact.slice(-PREVIEW_ROWS) : compact }
-  }
-  let recent: ReturnType<typeof compactPreview> | undefined
   return ({ closed, tailCanGrow, processStatus, choice }: GroupOptions) => {
     const active = running || processStatus?.activeForegroundBashToolCallIds.some(id => ids.has(id)) === true
       || processStatus?.activeBackgroundCommands.some(command => ids.has(command.toolUseId)) === true
-    const canPreview = active || (!closed && tailCanGrow)
-    if (choice === false || (!canPreview && choice === undefined)) {
-      return { tally, active, canPreview, mode: "collapsed", full: false, canToggle: false, overflow: false, rows: [] } as const
-    }
-    if (!canPreview) return { tally, active, canPreview, mode: "expanded", full: true, canToggle: false, overflow: false, rows: members } as const
-    recent ??= compactPreview()
-    const { overflow, rows } = recent
-    const canToggle = rows.length !== members.length
-    if (choice === true) return { tally, active, canPreview, mode: "expanded", full: true, canToggle, overflow, rows: members } as const
-    return { tally, active, canPreview, mode: "preview", full: !canToggle, canToggle, overflow, rows } as const
+    const open = choice ?? (active || (!closed && tailCanGrow))
+    return { tally, active, open, rows: open ? members : [] } as const
   }
 }
 

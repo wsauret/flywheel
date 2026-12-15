@@ -305,7 +305,7 @@ describe("ToolRunBlock", () => {
     }
   })
 
-  for (const mode of ["preview", "all", "output"]) it(`settles a four-row preview with ${mode} showing`, async () => {
+  for (const mode of ["untouched", "reopened", "output"]) it(`shows every live call and settles a group with ${mode} disclosure`, async () => {
     const first = exec("watch tests", { id: "watch", watchCommand: { processId: "p", lineCount: 0 } })
     let labelReads = 0
     const children = [first, exec("echo one"), ...["a.ts", "b.ts"].map(path => ({
@@ -324,34 +324,27 @@ describe("ToolRunBlock", () => {
     try {
       await result.renderOnce()
       const lines = () => result.captureCharFrame().trimEnd().split("\n").map(line => line.trim())
-      const preview = ["├ Bash echo one", "├ Read a.ts, b.ts", "├ Bash echo two", "└ Bash echo three ▸", "Show all"]
-      expect(lines().slice(1)).toEqual(preview)
       expect(lines()[0]).toContain("Ran 4 commands, used 2 tools ▾")
-      expect(spanContaining(result.captureSpans(), "Show all")?.fg.equals(theme.textMuted)).toBe(true)
-      await result.mockMouse.drag(2, 5, 9, 5)
-      await result.renderOnce()
-      expect(result.renderer.getSelection()?.getSelectedText() ?? "").toContain("Show")
-      result.renderer.clearSelection()
-      await result.renderOnce()
-      expect(lines().at(-1)).toBe("Show all")
-      if (mode === "output") await click(8, 4)
-      await click(8, lines().length - 1)
+      expect(lines()[1]).toContain("Watch watch tests")
+      expect(lines().slice(2)).toEqual(["├ Bash echo one", "├ Read a.ts", "├ Read b.ts", "├ Bash echo two", "└ Bash echo three ▸"])
+      if (mode === "output") await click(8, 6)
+      if (mode === "reopened") {
+        await click(8, 0)
+        await click(8, 0)
+      }
       labelReads = 0
       setProcessorHeld(new Set(["watch"]))
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("Waiting for CPU")
       expect(labelReads).toBe(0)
-      expect(lines().at(-1)).toBe("Show preview")
-      expect(spanContaining(result.captureSpans(), "Show preview")?.fg.equals(theme.textMuted)).toBe(true)
       const stop = result.captureCharFrame().split("\n")[1]!.indexOf("stop")
       expect(stop).toBeGreaterThan(0)
       await click(stop, 1)
       expect(stopped).toEqual(["watch"])
-      if (mode !== "all") await click(65, 2)
-      if (mode === "preview") expect(lines().slice(1)).toEqual(preview)
+      await click(65, 2)
       setManaged(new Set<string>())
       await result.renderOnce()
-      if (mode === "preview") {
+      if (mode === "untouched") {
         expect(lines()).toEqual(["• Ran 4 commands, used 2 tools ▸"])
         await click(8, 0)
       }
@@ -369,7 +362,7 @@ describe("ToolRunBlock", () => {
       await click(8, 0)
       expect(lines()).toEqual(["• Ran 4 commands, used 2 tools ▸"])
       await click(8, 0)
-      expect(lines()).toEqual(settled)
+      expect(lines()).toEqual(mode === "output" ? [...settled.slice(0, 6), "└ Bash echo three ▸"] : settled)
     } finally { result.renderer.destroy() }
   })
 
@@ -441,7 +434,7 @@ describe("ToolRunBlock", () => {
     expect(shown(await renderToolRun(block, 0))).toEqual(closed)
   })
 
-  it("renders consecutive skill loads as one comma-separated explore row under one canonical name", async () => {
+  it("renders each consecutive skill load under its canonical name", async () => {
     const frame = await renderToolRun(toolRun([
       loadSkill("implementation"),
       loadSkill("typescript-bun"),
@@ -449,8 +442,9 @@ describe("ToolRunBlock", () => {
     ], "completed"))
 
     expect(frame).toContain("Used 3 tools")
-    expect(frame).toContain("└ Load Skill implementation, typescript-bun, solid-reactivity")
-    expect(frame.match(/Load Skill/g)).toHaveLength(1)
+    expect(frame).toContain("├ Load Skill implementation")
+    expect(frame).toContain("├ Load Skill typescript-bun")
+    expect(frame).toContain("└ Load Skill solid-reactivity")
   })
 
   it("keeps a failed skill load on its canonical name and appends the error", async () => {
@@ -476,7 +470,7 @@ describe("ToolRunBlock", () => {
     expect(frame).toContain("└ Bash seq 1 30")
   })
 
-  it("shows arriving calls and waits for activity to settle before folding a closed run without timing its heading", async () => {
+  it("keeps a reopened run visible as its activity settles without timing its heading", async () => {
     const first = exec("echo first")
     const pending = exec("bun run test:perf", { timestamp: 1000, status: "pending" })
     const second = exec("bun run test:perf", { timestamp: 1000, background: true, endedAt: 46_600 })
@@ -503,8 +497,7 @@ describe("ToolRunBlock", () => {
       setRun(toolRunOf([first, second, reply]))
       expect(await frame()).toContain("stop")
       setManaged(new Set<string>())
-      expect(await frame()).toBe("• Ran 2 commands ▸")
-      await result.mockMouse.click(8, 0)
+      expect(await frame()).toStartWith("• Ran 2 commands ▾")
       const settled = (await frame()).split("\n")[2]!
       expect(settled).toContain("└ Bash bun run test:perf")
       expect(settled.indexOf("Bash")).toBe(active.indexOf("Bash"))

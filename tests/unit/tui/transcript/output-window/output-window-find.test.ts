@@ -84,10 +84,6 @@ describe("OutputWindow find landing", () => {
         await result.renderOnce()
       }
       expect(result.captureCharFrame()).not.toContain("r2 needle")
-      await result.mockMouse.click(8, heading)
-      await result.renderOnce()
-      expect(result.captureCharFrame()).toContain(running ? "Read r1 needle, r2 needle" : "Read r2 needle")
-      expect(result.captureCharFrame()).not.toMatch(/Show all|Show preview/)
       land("tool:r2", 0)
       for (let frame = 0; frame < 2; frame += 1) await result.renderOnce()
       expect(expandedToggles).toContain(toolRunDisclosureKey(run))

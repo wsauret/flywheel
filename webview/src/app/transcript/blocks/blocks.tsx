@@ -473,7 +473,7 @@ export function createToolPresentation(props: ToolProps) {
   // A Write body is file rows or plain code, so its palette scopes the whole body.
   const writeSyntax = createMemo(() => writeSyntaxPresentation(props.entry.fileChangeKind, props.writeSyntaxTheme))
 
-  const activity = createMemo(() => toolActivity(props.entry, toolProcess(props.processStatus, props.entry.id)))
+  const activity = createMemo(() => toolActivity(props.entry, toolProcess(props.processStatus, props.entry.id)), undefined, { equals: (a, b) => a.active === b.active && a.control === b.control })
   const waitingForProcessor = createMemo(() => waitsForProcessor(activity(), props.processStatus?.processorHeldToolCallIds.includes(props.entry.id) ?? false))
 
   // The reader checks the button before the click opens the row and requests its body.

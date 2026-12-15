@@ -46,7 +46,7 @@ interface ToolRowProps {
   continuationConnector?: string
   // Width of the list container, measured once by the parent list so a newly
   // mounted row wraps correctly on its first frame (no per-row measurement,
-  // no blank-then-reflow flicker while an active group's preview window rolls).
+  // no blank-then-reflow flicker as calls arrive).
   availWidth: number
   // Left pad, in columns. Defaults to 1 (the bordered tool list insets one
   // column from its border). The flat explore list passes 0 so the connector
@@ -61,7 +61,7 @@ interface ToolRowProps {
    *  withheld (contentOmittedLines > 0): invoked with the row's durable block
    *  identity while the row is expanded. */
   onHydrateBody?: (blockId: string) => void
-  /** Keep the containing run open when a reader opens a live preview row. */
+  /** Keep the containing run open when a reader opens a call. */
   onOpenOutput?: () => void
   rowControls?: RowProcessControls
   /** The call's process runs where this row offers no control of it, as in a
@@ -451,11 +451,6 @@ function toolBodyChunks(
 }
 
 function toolDetailChunks(tool: ToolRenderEntry, theme: TuiTheme, linkUri: string | undefined, detailFallback: string | undefined): TextChunk[] {
-  if (tool.detailSegments) {
-    return tool.detailSegments.map((segment) =>
-      stFg(segment.tone === "error" ? theme.textMuted : theme.text)(segment.text)
-    )
-  }
   const detail = tool.presentation.detail || detailFallback
   if (!detail) return []
   // Nested Code Mode rows carry `[key=value, ...]` input summaries, and a
@@ -469,7 +464,7 @@ function toolDetailChunks(tool: ToolRenderEntry, theme: TuiTheme, linkUri: strin
 
 function appendToolExitAndError(chunks: TextChunk[], tool: ToolRenderEntry, theme: TuiTheme): void {
   if (tool.exitCode != null && tool.exitCode !== 0) chunks.push(stFg(theme.textMuted)(` (exit ${tool.exitCode})`))
-  if (tool.status === "error" && !tool.detailSegments) {
+  if (tool.status === "error") {
     if (chunks.length > 0) chunks.push(stFg(theme.text)(" "))
     chunks.push(stFg(theme.textMuted)(tool.errorMessage))
   }

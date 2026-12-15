@@ -12,7 +12,7 @@ import { RowWidthProvider } from "@tui/context/transcript/row-width.js"
 import { TranscriptViewportHeightProvider, WatchFindContext, WatchVisibilityContext } from "@tui/context/transcript/transcript-viewport.js"
 import { watchRowView, type StretchNotice } from "../../../protocol/transcript/notice-rows.js"
 import { ImageClipBottomProvider } from "@tui/context/attachment-images.js"
-import { BlockDisclosureProvider, setToolRunChoice } from "@tui/context/transcript/block-disclosure.js"
+import { BlockDisclosureProvider } from "@tui/context/transcript/block-disclosure.js"
 import { LandingTargetProvider } from "@tui/context/transcript/landing-highlight.js"
 import { createFindHighlight, findColors, FindHighlightProvider, type FindSpot } from "@tui/context/find/find-highlight.js"
 import type { FindMatcher } from "../../../protocol/transcript/transcript-find.js"
@@ -260,7 +260,7 @@ export function OutputWindow(props: OutputWindowProps) {
     if (!target) return
     const { row, blockIndex } = target
     const member = row.kind === "toolRun" ? row.children.find(child => child.id === entryId) : undefined
-    if (row.kind === "toolRun") setToolRunChoice(transcript, toolRunDisclosureKey(row), true)
+    if (row.kind === "toolRun") transcript.setDisclosure(toolRunDisclosureKey(row), true)
     const tool = row.kind === "tool" ? row : member
     // A compact message or notice keeps its native identity but discloses
     // its content through the same row as a command.

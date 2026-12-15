@@ -1,11 +1,5 @@
 import { TOOL_PREVIEW_LINE_LIMIT, type UserMessageImage } from "@infra/substrate/events/output-blocks"
 import type { FrontendToolEntry } from "../../../protocol/runtime/app-service-types.js"
-import { mergeableRead, readRowLabel, type ReadRun, type RunRow } from "../../../protocol/client/chat/transcript/tool-run-category.js"
-
-type ToolEntryDetailSegment = {
-  text: string
-  tone?: "error"
-}
 
 export type ToolRenderEntry = FrontendToolEntry & {
   /** Native identity when a session message uses a tool disclosure. */
@@ -13,11 +7,6 @@ export type ToolRenderEntry = FrontendToolEntry & {
   /** The images of that session message, once hydrated (`messageDisclosureEntry` counts them in `imageCount`). */
   images?: readonly UserMessageImage[]
   imageCount?: number
-  detailSegments?: readonly ToolEntryDetailSegment[]
-  /** Raw children folded into this row (merged read runs); absent means 1.
-   *  The agent-group header uses it to convert shown rows back into raw
-   *  operation counts against totalToolCount. */
-  rawCount?: number
 }
 
 type ToolContentPreview = {
@@ -79,44 +68,6 @@ export function getToolContentPreview(
     omitted: truncated ? totalLines - lineLimit : 0,
     totalLines,
   }
-}
-
-
-// Grouped explore aggregation: the shared read-run fold decides which
-// consecutive file_read calls merge into one row (the same rule the web
-// client applies); this adapter only spells the merged row for the terminal.
-// Each argument detail is kept, so a repeated file with different line ranges
-// shows each range and the row explains why the agent read it twice. A failed
-// read keeps its own error message inline, so later labels append after
-// it normally.
-export function toolRunRow(row: RunRow): ToolRenderEntry {
-  if (row.kind === "readRun") return readRunRenderEntry(row.members, row.status, row.errorMessage)
-  // A lone failed read uses the same concise label and inline error.
-  if (row.status === "error" && mergeableRead(row)) return { ...row, ...readRunRenderEntry([row], "error", row.errorMessage) }
-  return row
-}
-
-function readRunRenderEntry(members: readonly FrontendToolEntry[], status: ReadRun["status"], errorMessage: string | undefined): ToolRenderEntry {
-  const first = members[0]
-  if (!first) throw new Error("a read run has at least one member")
-  const detailSegments: ToolEntryDetailSegment[] = []
-  for (const member of members) {
-    if (detailSegments.length > 0) detailSegments.push({ text: ", " })
-    detailSegments.push({ text: readRowLabel(member) })
-    if (member.status === "error") detailSegments.push({ text: " " }, { text: member.errorMessage, tone: "error" })
-  }
-  const base = {
-    kind: "tool" as const,
-    id: first.id,
-    name: first.name,
-    ...(first.action === undefined ? {} : { action: first.action }),
-    presentation: { name: first.presentation.name, detail: detailSegments.map((segment) => segment.text).join("") },
-    timestamp: first.timestamp,
-    rawCount: members.length,
-    detailSegments,
-  }
-  if (status === "error") return { ...base, status, errorMessage: errorMessage ?? "" }
-  return { ...base, status: status === "active" ? "streaming" : status }
 }
 
 function countLines(content: string): number {

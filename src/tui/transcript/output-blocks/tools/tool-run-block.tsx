@@ -7,12 +7,12 @@ import { useTheme } from "@tui/context/theme"
 import { createMeasuredWidth } from "@tui/components/layout/create-measured-width.js"
 import { bindStyledTextContent } from "@tui/context/find/reactive-text.js"
 import { useRowWidth } from "@tui/context/transcript/row-width.js"
-import { setToolRunChoice, useBlockDisclosure } from "@tui/context/transcript/block-disclosure.js"
+import { useBlockDisclosure } from "@tui/context/transcript/block-disclosure.js"
 import { Key } from "@solid-primitives/keyed"
-import { createMemo, Show } from "solid-js"
+import { batch, createMemo, Show } from "solid-js"
 import { BlockFrame, BLOCK_GUTTER_WIDTH } from "../block-frame.js"
-import { useBodyToggle, useHeaderToggle } from "../use-body-toggle.js"
-import { toolRunRow, type ToolRenderEntry } from "../tool-entry-helpers.js"
+import { useHeaderToggle } from "../use-body-toggle.js"
+import type { ToolRenderEntry } from "../tool-entry-helpers.js"
 import { ToolRow } from "./tool-row.js"
 import { toolRowBody } from "./tool-row-body.js"
 import type { RowProcessControls } from "../stop-affordance.js"
@@ -35,7 +35,7 @@ function rowIdentity(row: ToolRenderEntry): string {
   return row.disclosureId ?? blockIdentity(row)
 }
 
-/** The heading stays mounted as the preview grows and settles. */
+/** The heading stays mounted as the group grows and settles. */
 export function ToolRunBlock(props: ToolRunBlockProps) {
   const { theme } = useTheme()
   const disclosure = useBlockDisclosure()
@@ -43,23 +43,21 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
   const group = createMemo(() => toolGroupView(props.block.children))
   const view = createMemo(() => group()({
     closed: props.block.closed,
-    tailCanGrow: !props.block.closed && props.tailCanGrow,
+    tailCanGrow: props.tailCanGrow,
     processStatus: props.processControls?.status(),
-    choice: disclosure.disclosure(`${key()}#preview`) ? "preview" : disclosure.disclosure(key()),
+    choice: disclosure.disclosure(key()),
   }))
-  const rows = createMemo(() => view().rows)
-  const visibleTools = createMemo(() => rows().map(toolRunRow))
-  const open = () => view().mode !== "collapsed"
-  const preview = () => view().mode === "preview"
-  const restorePreview = () => {
-    const pinned = props.block.children.some(child => disclosure.disclosure(toolRowBody(child, {}).key))
-    setToolRunChoice(disclosure, key(), pinned ? "preview" : undefined)
-  }
-  const headerToggle = useHeaderToggle(() => props.block.children.length > 0, () => {
-    if (!open() && view().canPreview) return restorePreview()
-    setToolRunChoice(disclosure, key(), !open())
-  })
-  const bodyToggle = useBodyToggle(() => view().canToggle, () => preview() ? setToolRunChoice(disclosure, key(), true) : restorePreview())
+  const visibleTools = createMemo(() => view().rows)
+  const open = () => view().open
+  const headerToggle = useHeaderToggle(() => props.block.children.length > 0, () => batch(() => {
+    const closing = open()
+    disclosure.setDisclosure(key(), !closing)
+    if (!closing) return
+    for (const child of props.block.children) {
+      const body = toolRowBody(child, {})
+      if (disclosure.disclosure(body.key)) disclosure.setDisclosure(body.key, false)
+    }
+  }))
   const tally = createMemo(() => view().tally)
   const scriptInterrupted = () => props.block.status === "paused" && tally().interrupted === 0
   const headerContent = createMemo(() => {
@@ -84,44 +82,37 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
         <box selectable={false} {...headerToggle.handlers} backgroundColor={headerToggle.background()}>
           <text ref={bindStyledTextContent(headerContent)} overflow="hidden" wrapMode="none" />
         </box>
-        <box flexDirection="column" ref={bodyToggle.body} {...bodyToggle.handlers}>
-          <Key each={visibleTools()} by={rowIdentity}>
-            {(child, index) => {
-              const isLast = () => index() === visibleTools().length - 1
-              const previousShowsBody = () => {
-                const previous = visibleTools()[index() - 1]
-                if (previous === undefined) return false
-                const body = toolRowBody(previous, { streamingToolText: props.streamingToolText })
-                return body.inline || (body.expandable && disclosure.disclosure(body.key) === true)
-              }
-              return (
-                <FindBlockScope value={() => rowIdentity(child())}>
-                  <Show when={previousShowsBody()}>
-                    <text fg={theme.textMuted} overflow="hidden" wrapMode="none">│</text>
-                  </Show>
-                  <ToolRow
-                    tool={child()}
-                    onOpenOutput={() => { if (preview()) setToolRunChoice(disclosure, key(), "preview") }}
-                    streamingToolText={props.streamingToolText}
-                    onHydrateBody={props.onHydrateBody}
-                    rowControls={props.processControls}
-                    availWidth={measured.width()}
-                    interrupted={props.block.status === "paused"}
-                    hideStatusIcon
-                    padLeft={0}
-                    connector={isLast() ? "└ " : "├ "}
-                    continuationConnector={isLast() ? undefined : "│"}
-                  />
-                </FindBlockScope>
-              )
-            }}
-          </Key>
-          <Show when={view().overflow}>
-            <text fg={theme.textMuted} wrapMode="none" overflow="hidden">
-              {preview() ? "Show all" : "Show preview"}
-            </text>
-          </Show>
-        </box>
+        <Key each={visibleTools()} by={rowIdentity}>
+          {(child, index) => {
+            const isLast = () => index() === visibleTools().length - 1
+            const previousShowsBody = () => {
+              const previous = visibleTools()[index() - 1]
+              if (previous === undefined) return false
+              const body = toolRowBody(previous, { streamingToolText: props.streamingToolText })
+              return body.inline || (body.expandable && disclosure.disclosure(body.key) === true)
+            }
+            return (
+              <FindBlockScope value={() => rowIdentity(child())}>
+                <Show when={previousShowsBody()}>
+                  <text fg={theme.textMuted} overflow="hidden" wrapMode="none">│</text>
+                </Show>
+                <ToolRow
+                  tool={child()}
+                  onOpenOutput={() => disclosure.setDisclosure(key(), true)}
+                  streamingToolText={props.streamingToolText}
+                  onHydrateBody={props.onHydrateBody}
+                  rowControls={props.processControls}
+                  availWidth={measured.width()}
+                  interrupted={props.block.status === "paused"}
+                  hideStatusIcon
+                  padLeft={0}
+                  connector={isLast() ? "└ " : "├ "}
+                  continuationConnector={isLast() ? undefined : "│"}
+                />
+              </FindBlockScope>
+            )
+          }}
+        </Key>
       </box>
     </BlockFrame>
   )
