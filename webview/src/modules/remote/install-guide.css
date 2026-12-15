@@ -14,6 +14,25 @@
   background: var(--fw-bg-raised);
 }
 .sheet-body .install-guide { margin: var(--fw-s1) 0 var(--fw-s3); }
+.push-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--fw-s1);
+}
+.push-notice > span {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.push-notice > button {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  padding-inline: var(--fw-s2);
+}
 .push-guide {
   align-self: center;
   flex-shrink: 0;

@@ -1,3 +1,5 @@
+import assert from "node:assert/strict"
+import { buildMemoryHostFixture } from "../../test-support/budget-render-test-loader.js"
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
 import { fakeClient, fakeClientHost, fakePanelSettings, fakeViewState } from "../../app/client-context-fixture.js"
@@ -76,6 +78,31 @@ function mount(initialPermission: NotificationPermission | "unavailable", input:
     answered: () => event({ type: "patch", patch: { cursor: { scope: "session", domain: "question", sessionId: "chat" }, position: 2, prevPosition: 1, payload: { kind: "question.removed" } } }),
   }
 }
+
+test("The phone names the previous notification source once and keeps Move here and Later on one notice", async () => {
+  const fixture: typeof import("../../app/app-readiness-fixture.js") = await buildMemoryHostFixture(new URL("../../app/app-readiness-fixture.tsx", import.meta.url))
+  const mounted = fixture.mountAppReadiness({ phone: true, push: {
+    state: () => "granted",
+    current: async () => ({ endpoint: "https://push.test", expirationTime: null, keys: { p256dh: "key", auth: "auth" }, applicationServerKey: "old", runtimeId: "machine" }),
+    subscribe: async () => undefined, unsubscribe: async () => {},
+  } })
+  try {
+    await settle()
+    const notice = mounted.elements().find(node => node.properties["aria-label"] === "Notifications" && node.tag === "section")
+    assert.ok(notice)
+    assert.equal(mounted.textOf(notice).match(/Machine/g)?.length, 1)
+    const button = (label: string) => mounted.elements().find(node => node.tag === "button" && mounted.textOf(node) === label)
+    const move = button("Move here")
+    assert.ok(move)
+    mounted.presence("offline")
+    await settle()
+    assert.equal(button("Move here"), move)
+    const dismiss = button("Later")?.properties.onClick
+    assert.ok(typeof dismiss === "function")
+    dismiss()
+    assert.ok(!mounted.elements().includes(notice))
+  } finally { mounted.dispose() }
+})
 
 test("the card offers install, permission, blocked settings, or a named move without a background prompt", async () => {
   for (const [permission, input, expected] of [
