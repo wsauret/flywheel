@@ -1,0 +1,92 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 805-808
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 35-43,123
+src/infra/substrate/output/projector/output-projector.ts
+  h_4b47e9e4a8b456 63-67
+src/infra/substrate/output/projector/structured-output-builder.ts
+  h_4b47e9e4a8b456 51,121,225,268,362,405,466,554,608,644,659,668,689,707
+src/infra/substrate/output/projector/structured-output-state.ts
+  h_4b47e9e4a8b456 4-6,82-149
+src/orchestration/app-service/account/projects/project-control-client.ts
+  h_4b47e9e4a8b456 11,179-180,238,275
+src/orchestration/app-service/projections/frontend-projection.ts
+  h_4b47e9e4a8b456 492,519-522
+src/orchestration/app-service/projections/waiting-sessions-projection.ts
+  h_4b47e9e4a8b456 5,45-46,64,66,77,83,92,95-97,102,105,146
+src/orchestration/session-store/output-session.ts
+  h_4b47e9e4a8b456 87-90,113-130,132,144,198,250
+src/orchestration/session-store/types.ts
+  h_4b47e9e4a8b456 77-78
+src/orchestration/session/agent-input/agent-input-projection.ts
+  h_4b47e9e4a8b456 7,153,159,194,196-198,203-213,217-219
+src/orchestration/session/control/session-catalog-row.ts
+  h_4b47e9e4a8b456 2,164-179,187-188
+src/protocol/rpc/runtime-protocol-schemas.ts
+  h_4b47e9e4a8b456 257
+src/protocol/runtime/app-service-types.ts
+  h_4b47e9e4a8b456 641-642
+src/protocol/session/question-protocol-types.ts
+  h_4b47e9e4a8b456 85-86,90
+src/protocol/session/session-catalog-protocol-schemas.ts
+  h_4b47e9e4a8b456 53
+tests/unit/orchestration/app-service/project-control-client-catalog.test.ts
+  h_4b47e9e4a8b456 20-60
+tests/unit/orchestration/app-service/project-control-client-history-routing.test.ts
+  h_4b47e9e4a8b456 304
+tests/unit/orchestration/app-service/projections/frontend-projection.test.ts
+  h_4b47e9e4a8b456 6-7,412,415,420,428,437,444-452
+tests/unit/orchestration/app-service/projections/waiting-sessions-projection.test.ts
+  h_4b47e9e4a8b456 11,34-36,54,62,73-76,78,82-83,85-88,90,92-95,183,186
+tests/unit/orchestration/session-store/output-session-write.test.ts
+  h_4b47e9e4a8b456 1-5,27-143
+tests/unit/protocol/runtime-ui-patch-fixtures.ts
+  h_4b47e9e4a8b456 89
+webview/src/app/controls/icons.tsx
+  h_4b47e9e4a8b456 54-56
+webview/src/app/screens/card-press.ts
+  h_4b47e9e4a8b456 1,4
+webview/src/app/sessions/preview/session-preview-fixture.tsx
+  h_4b47e9e4a8b456 1,8,12,16,22,42-44,75-77,86-89,94-98,101-106,108,110-128
+webview/src/app/sessions/preview/session-preview.test.ts
+  h_4b47e9e4a8b456 3,11,51-54,64,87,97-193
+webview/src/app/sessions/preview/session-preview.tsx
+  h_4b47e9e4a8b456 2,14-15,49,62,69-70,72,74-75,82-96,99,113-181,183-189,192-268
+webview/src/app/sessions/session-actions.ts
+  h_4b47e9e4a8b456 8-9,41,43,78
+webview/src/app/sessions/session-list-budget.test.tsx
+  h_4b47e9e4a8b456 6-9,80-137
+webview/src/app/sessions/session-list.tsx
+  h_4b47e9e4a8b456 2,15-16,20,35,37,169-170,180,182,197-206,215-223,241-242,247-248,262-263,266-267,270,272-276,278-281,285,289,296-297,301-306,308,310-320,323-353,355-358,360,368,380,387,403-409,412-424,427-428,439-447,450,456-457,459,478-481,490-491,499-500,503,506-507
+webview/src/app/sessions/session-rows.ts
+  h_4b47e9e4a8b456 6-16
+webview/src/app/sessions/sessions-sheet.tsx
+  h_4b47e9e4a8b456 1,8-9,17-19,27,59-63
+webview/src/app/transcript/blocks/agents/card-action-header.tsx
+  h_4b47e9e4a8b456 2
+webview/src/app/transcript/blocks/agents/card-press.test.ts
+  h_4b47e9e4a8b456 2
+webview/src/client/session/session.ts
+  h_4b47e9e4a8b456 243-246
+webview/src/client/session/view-state.test.ts
+  h_4b47e9e4a8b456 108,117-129
+webview/src/client/session/view-state.ts
+  h_4b47e9e4a8b456 178-179,237,262-263,265,280,294-296,312-314,476,490,518
+webview/src/client/session/workspace/session-catalog.ts
+  h_4b47e9e4a8b456 1-2,24-25,27,64,94-98,100,125,131-136,148
+webview/src/styles/session-list.css
+  h_4b47e9e4a8b456 18-19,47-49,72-73,88-109,175,266-297,301-302,312,381-427
+webview/src/test-support/budget-render-fixture.tsx
+  h_4b47e9e4a8b456 7-10,302-316
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "da4d079dad4e43a8c7059e318cf9e3ea76ee1ef7",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
