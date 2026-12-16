@@ -6,7 +6,7 @@ import { readImage } from "./read.js";
 import type { ToolContext } from "../types.js";
 
 /** How a model names an image that it passes on, in the words of every field that takes one. */
-const IMAGE_SOURCE_WORDS = "the id in the label next to an image that you see, such as img-3f2a9c1b7d4e, or the path of an image file that you can read.";
+const IMAGE_SOURCE_WORDS = "the id in the label next to an image that you see or saw earlier in this conversation, such as img-3f2a9c1b7d4e, or the path of an image file that you can read.";
 
 /** The `images` field of every tool that sends a message to another agent: subagent, message_session, and
  *  workflow (PI-INTERACTION-193). `recipient` names who receives the images in that tool's words, so that each
@@ -33,8 +33,8 @@ type ForwardedImages =
   | { readonly ok: false; readonly error: string };
 
 /**
- * Resolves the `images` input of one call into the attachments of the message that it sends. An id resolves only
- * against the images that the request which made the call sent its model (`ToolContext.servedImages`). A path needs
+ * Resolves the `images` input of one call into the attachments of the message that it sends. An id resolves
+ * against this request and its conversation (`ToolContext.servedImages`). A path needs
  * the caller's grant of the read tool and loads as the read tool loads an image, so each image is bounded as a read
  * result image is. A message holds no total image budget: its images cross the project-state boundary as references to
  * the session content tree, never inline in one frame. Absent `value` resolves to no attachments. Every refusal names
@@ -47,16 +47,16 @@ export async function resolveForwardedImages(value: unknown, context: Pick<ToolC
   }
   const attachments: ChatAttachment[] = [];
   for (const entry of value.map((raw) => raw.trim())) {
-    const image = isImageId(entry) ? resolveId(entry, context) : await loadPath(entry, context);
+    const image = await (isImageId(entry) ? resolveId(entry, context) : loadPath(entry, context));
     if ("error" in image) return { ok: false, error: image.error };
     attachments.push({ marker: `[Image #${attachments.length + 1}]`, mediaType: image.mediaType, data: image.data });
   }
   return { ok: true, attachments };
 }
 
-function resolveId(id: string, context: Pick<ToolContext, "servedImages">): ImagePart | { error: string } {
-  return context.servedImages?.resolve(id)
-    ?? { error: `No image with id ${id} is in your current context. Name the id from the label next to an image that you see now, or the path of an image file.` };
+async function resolveId(id: string, context: Pick<ToolContext, "servedImages">): Promise<ImagePart | { error: string }> {
+  return await context.servedImages?.resolve(id)
+    ?? { error: `No image with id ${id} is in your conversation. Name ${IMAGE_SOURCE_WORDS}` };
 }
 
 async function loadPath(path: string, context: Pick<ToolContext, "availableTools" | "executionCwd">): Promise<ImagePart | { error: string }> {

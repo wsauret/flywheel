@@ -12,6 +12,8 @@ import { REASONING_EFFORTS, type ReasoningEffort } from "../../../../infra/provi
 import { prepareLocalTokenizer } from "../../../../infra/providers/local-tokenizer.js";
 import type { ProjectDefinitionRegistry } from "../../../../workflows/definitions/definition-registry.js";
 import type { AgentLoopOptions, HistorySink } from "../../agent-loop-types.js";
+import type { ImagePart } from "../../llm/image-ids.js";
+import type { CommittedTree } from "../../../session/conversation/conversation-projection.js";
 import { appendEntries, appendProviderHistory, createLoopMessageWriters } from "./agent-loop-history.js";
 import { turnContextEntry } from "../../request/prompt/agent-loop-turn-context.js";
 import { createActiveRequestContext, prepareActiveRequestVariant, readStaleMaskSeed } from "../../request/active-request-context.js";
@@ -67,7 +69,18 @@ export interface RequestPreparationSinks {
 
 /** What a request's attempt input carries that its candidate and history do not decide. */
 type AttemptValues = Omit<AssistantAttemptInput,
-  "messages" | "prepareAttempt" | "staleMasking" | "toolHistoryProjection" | "messageCount" | "estimatedContextTokens" | "imageLimitCut" | "toolOutputs">;
+  "messages" | "prepareAttempt" | "staleMasking" | "toolHistoryProjection" | "messageCount" | "estimatedContextTokens" | "imageLimitCut" | "toolOutputs" | "readConversationImages">;
+
+/** The committed tree retains images from before a reset.
+ * @yields {ImagePart} Each image in a saved user message or tool result, including those omitted from the request. */
+function* conversationImages(tree: CommittedTree): Generator<ImagePart> {
+  for (const entry of Object.values(tree.entriesById)) {
+    if (entry.kind !== "message") continue;
+    const { message } = entry;
+    if ((message.kind !== "user" && message.kind !== "toolResult") || typeof message.content === "string") continue;
+    for (const part of message.content) if (part.type === "image") yield part;
+  }
+}
 
 /**
  * The one preparation of a run's requests (R5): the only code that builds request bytes. A send's loop and a
@@ -79,6 +92,8 @@ type AttemptValues = Omit<AssistantAttemptInput,
  */
 export async function openRequestPreparation(inputs: RequestInputs, sinks: RequestPreparationSinks) {
   const { client } = inputs;
+  const { committedTree } = inputs.persistence;
+  const readConversationImages = committedTree && (async () => conversationImages(await committedTree()));
   const admits = sinks.admitsProviderMessages ?? (() => true);
   const messages: ConversationMessage[] = inputs.seed.kind === "fresh" ? [] : [...inputs.seed.priorMessages];
   const preparation = {
@@ -100,7 +115,7 @@ export async function openRequestPreparation(inputs: RequestInputs, sinks: Reque
   const requestContext = createActiveRequestContext({
     messages: () => preparation.messages, attempt: () => preparation.planned, onEvent: sinks.onEvent,
     initialStaleMasking: await readStaleMaskSeed({
-      reader: inputs.sessionEventReader, tree: inputs.persistence.committedTree,
+      reader: inputs.sessionEventReader, tree: committedTree,
       conversationId: inputs.conversationId, sessionId: inputs.sessionId, messageCount: preparation.messages.length,
     }),
   });
@@ -169,6 +184,7 @@ export async function openRequestPreparation(inputs: RequestInputs, sinks: Reque
           snapshot: outbound.snapshot,
           input: {
             ...values,
+            ...(readConversationImages ? { readConversationImages } : {}),
             messages: outbound.messages, prepareAttempt: requestContext.prepare,
             staleMasking: outbound.mask.staleMasking, toolHistoryProjection: outbound.toolHistoryProjection,
             imageLimitCut: preparation.imageLimitCut, toolOutputs: preparation.toolOutputs,
