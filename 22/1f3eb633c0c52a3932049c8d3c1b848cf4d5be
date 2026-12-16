@@ -1,0 +1,24 @@
+src/orchestration/session/control/children/child-session-reconciliation.ts
+  h_4b47e9e4a8b456 21,538-562,565,569
+src/workflows/output-contract/render.ts
+  h_4b47e9e4a8b456 16-18,20,27,35
+src/workflows/vm/recovery/workflow-completion.ts
+  h_4b47e9e4a8b456 5-6,15,59,302,309,346,357-360,362-365,438,448,457-579,581-588,590,593,609-611,626-630,632-640,649-650
+tests/unit/orchestration/session/chat-workflow-completion-recovery.test.ts
+  h_4b47e9e4a8b456 8,41-43,437-477
+tests/unit/orchestration/session/control/children/child-session-reconciliation.test.ts
+  h_4b47e9e4a8b456 299
+tests/unit/workflows/vm/recovery/workflow-completion.test.ts
+  h_4b47e9e4a8b456 4,78,81,86-96,465-568,597-613
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "221f3eb633c0c52a3932049c8d3c1b848cf4d5be",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
