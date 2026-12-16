@@ -1,0 +1,22 @@
+src/orchestration/agent-runtime/loop/agent-loop.ts
+  h_4b47e9e4a8b456 142
+src/orchestration/agent-runtime/request/prompt/agent-loop-turn-context.ts
+  h_4b47e9e4a8b456 61-62
+src/workflows/shared/handoff-observer.ts
+  h_4b47e9e4a8b456 37-38
+tests/unit/orchestration/agent-runtime/loop/agent-loop-request-surface.test.ts
+  h_4b47e9e4a8b456 27,125-126,143-146,157,172-189
+tests/unit/workflows/shared/handoff-observer.test.ts
+  h_4b47e9e4a8b456 15,17-19
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a2c87d4e755a13be78d5021793a5a5694cb9bd44",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
