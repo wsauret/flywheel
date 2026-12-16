@@ -24,7 +24,7 @@ import { normalizeProviderAttemptFailure } from "../../../../../src/orchestratio
 import { StreamIdleTimeoutError } from "../../../../../src/orchestration/agent-runtime/llm/errors.js"
 import { CONTINUATION_MESSAGES } from "../../../../../src/orchestration/session/conversation/turn-end-record.js"
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js"
-import { messageInput } from "../../../../../src/infra/substrate/events/agent-loop-events.js"
+import { messageInput, type AgentLoopMessageInput } from "../../../../../src/infra/substrate/events/agent-loop-events.js"
 
 describe("logical tool authorization", () => {
   it.each([
@@ -122,7 +122,8 @@ describe("logical tool authorization", () => {
 
 /** Runs one loop over a single candidate whose streams stall when `stalls` says so, and records what each request
  *  sent, the history, and how many save points preceded each send. */
-async function runSingleCandidate(input: { stalls: (request: number) => boolean; turnContext?: string; prior?: ConversationMessage[] }) {
+async function runSingleCandidate(input: { stalls: (request: number) => boolean; queued?: AgentLoopMessageInput; turnContext?: string; prior?: ConversationMessage[] }) {
+  const pending: AgentLoopMessageInput[] = []
   const dispatched: ReadonlyArray<ConversationMessage>[] = []
   const persisted: ConversationMessage[] = []
   const flushesBeforeSend: number[] = []
@@ -139,7 +140,10 @@ async function runSingleCandidate(input: { stalls: (request: number) => boolean;
         dispatched.push(options.messages)
         flushesBeforeSend.push(flushes)
         yield { kind: "text_delta" as const, text: "partial", blockKey: "text" }
-        if (input.stalls(dispatched.length)) throw normalizeProviderAttemptFailure(new StreamIdleTimeoutError("stalled", "idle"))
+        if (input.stalls(dispatched.length)) {
+          if (input.queued) pending.push(input.queued)
+          throw normalizeProviderAttemptFailure(new StreamIdleTimeoutError("stalled", "idle"))
+        }
         yield { kind: "done" as const, stopReason: "end_turn" as const }
       },
     }),
@@ -150,6 +154,7 @@ async function runSingleCandidate(input: { stalls: (request: number) => boolean;
   const run = runAgentLoop({
     client, initialPlannedAttempt: attempt, tools: surface,
     systemPrompt: () => stableSystemPrompt("literal"), instruction: input.prior ? null : "work",
+    ...(input.queued ? { inputSource: { drainPending: () => pending.shift() ?? null } } : {}),
     ...(input.turnContext === undefined ? {} : { initialRequestContext: input.turnContext }),
     executionCwd: tmpdir(), userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(),
     persistence: { history: { append: (message) => { persisted.push(message) } } },
@@ -164,6 +169,24 @@ async function runSingleCandidate(input: { stalls: (request: number) => boolean;
 const isStallNotice = (message: ConversationMessage): boolean => message.kind === "user" && message.content === CONTINUATION_MESSAGES.stream_stalled
 
 describe("stall recovery", () => {
+  for (const queued of [
+    messageInput("Write the report in parts.", { origin: "human" }),
+    messageInput("Background work finished.", { origin: "silent-system", runtimeNotice: true }),
+  ]) {
+    it(`records the stall notice once before queued ${queued.origin} input on the next request`, async () => {
+      const { dispatched, persisted, failure } = await runSingleCandidate({ stalls: (request) => request === 1, queued })
+      expect(failure).toBeUndefined()
+      expect(dispatched).toHaveLength(2)
+      const recovery = [
+        { kind: "assistant", content: [{ type: "text", text: "partial" }] },
+        { kind: "user", content: CONTINUATION_MESSAGES.stream_stalled, origin: "system" },
+        { kind: "user", content: queued.text, ...(queued.runtimeNotice ? { origin: "system", runtimeNotice: true } : { origin: "human" }) },
+      ]
+      expect(dispatched[1]!.slice(dispatched[0]!.length)).toMatchObject(recovery)
+      expect(persisted.slice(dispatched[0]!.length, -1)).toMatchObject(recovery)
+    })
+  }
+
   it("records a stall notice only for a request that recovers from the stall", async () => {
     const { dispatched, persisted, failure } = await runSingleCandidate({ stalls: () => true })
     expect(failure).toBeDefined()

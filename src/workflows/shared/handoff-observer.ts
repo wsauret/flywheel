@@ -34,7 +34,8 @@ export function handoffNudge(parentChannel: boolean): string {
     ? "message your parent with message_session and wait for its reply. "
     : "decide on your own judgment, because no parent can answer during this run, and state each assumption in your handoff. ";
   return "Automated reminder from the workflow runtime, not from the user: your last turn ended without a handoff. "
-    + "If your work is complete, call the handoff tool with the required fields. "
+    + "If you can write files, build large results in a scratchpad file, one small section per write. "
+    + "Keep all required fields. When your work is complete, call the handoff tool in the brief's submission format. "
     + "If work remains, continue working; remaining milestones or needing another implementation pass are work to continue. "
     + "Troubleshoot one hypothesis at a time and run the smallest focused experiment or proof of concept that can decide the path, then continue. "
     + `Then call handoff only when the work is done. When a concrete condition outside your control prevents the next bounded action, ${blocked}`

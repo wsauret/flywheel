@@ -12,8 +12,11 @@ import { describe, expect, test } from "bun:test";
 import { createHandoffObserver, handoffNudge } from "../../../../src/workflows/shared/handoff-observer.js";
 
 describe("createHandoffObserver", () => {
-  test("the nudge rejects incomplete-work blockers and directs in-step investigation", () => {
+  test("the nudge directs focused investigation and incremental writing for large results", () => {
     for (const nudge of [handoffNudge(true), handoffNudge(false)]) {
+      expect(nudge).toMatch(/scratchpad file, one small section per write/i);
+      expect(nudge).toMatch(/required fields/i);
+      expect(nudge).toMatch(/brief's submission format/i);
       expect(nudge).toMatch(/remaining milestones/i);
       expect(nudge).toMatch(/another implementation pass/i);
       expect(nudge).toMatch(/one hypothesis at a time/i);

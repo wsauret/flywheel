@@ -139,6 +139,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     canCompact: canPlan,
     refuseCompaction: () => options.onSystemMessage?.("Compaction is unavailable: this execution requires scoped checkpoint_read, checkpoint_replace, and checkpoint_decide tools and enough of its turn budget to save. Context has been kept.", "error"),
     consumeMessage: async (message, start, preserve) => {
+      if (turnContext.hasStallNotices) await appendRequestEntries(turnContext.takeStallNotices());
       if (input?.kind === "request-context") turnContext.start(input.text);
       const consumed = await consumeAgentLoopMessageInput(message, start, preserve, messageInputEffects);
       // Input that starts the turn before the Resume does supersedes the cut.

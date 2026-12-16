@@ -58,8 +58,8 @@ export function createTurnContext(initial: string | undefined, history: readonly
     stalled(): void {
       stalls += 1;
     },
-    /** The notice of each stall since the last take, which the walk records as it prepares the request that recovers
-     *  from them. Returns them once. */
+    get hasStallNotices(): boolean { return stalls > 0; },
+    /** Record each stall once, before queued input starts a new request cycle or when the walk retries. */
     takeStallNotices(): ConversationMessage[] {
       const notices = Array.from({ length: stalls }, (): ConversationMessage => ({ kind: "user", content: CONTINUATION_MESSAGES.stream_stalled }));
       stalls = 0;
