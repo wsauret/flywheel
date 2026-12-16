@@ -1,0 +1,18 @@
+tests/unit/orchestration/agent-runtime/llm/image-ids.test.ts
+  h_4b47e9e4a8b456 58
+tests/unit/tui/transcript/output-blocks/merge-explore-reads.test.ts
+  h_4b47e9e4a8b456 205,207
+tests/unit/tui/transcript/output-blocks/tools/tool-run-block.test.ts
+  h_4b47e9e4a8b456 10,56-59,442-451,457-463,514,516-517,520-521,524,528-530
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "47d3d5f641782423a9f20c2761d5f4ad67ad6863",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
