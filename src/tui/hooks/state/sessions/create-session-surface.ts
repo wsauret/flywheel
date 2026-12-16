@@ -13,7 +13,7 @@ import type { SessionLifecycleState } from "../../../../orchestration/session/me
 import type { SessionDetailCache } from "../../../adapters/session-detail-cache.js"
 import type { OutputTranscriptCache, OutputTranscriptView } from "../../../transcript/transcript-store/output-transcript-cache-types.js"
 import type { BudgetCache } from "./create-budget-cache.js"
-import { createForegroundOutputPager } from "./create-foreground-output-pager.js"
+import { createForegroundOutputPager, type ForegroundOutputPager } from "./create-foreground-output-pager.js"
 import type { QuestionCache } from "./create-question-cache.js"
 import type { StatusCache } from "./create-status-cache.js"
 
@@ -47,7 +47,7 @@ export interface SessionSurface {
   readonly sessionKind: Accessor<"chat" | "subagent" | "workflow-agent" | null>
   readonly sessionState: Accessor<SessionLifecycleState | null>
   readonly elapsed: Accessor<number>
-  readonly pageOutput: (direction: "older" | "newer") => void
+  readonly pageOutput: ForegroundOutputPager["pageForegroundOutput"]
 }
 
 export interface SessionSurfaceDeps {

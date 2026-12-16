@@ -1,6 +1,6 @@
 import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js"
 import { createSessionToolSummaryReader } from "../../../session/runtime-facts/module-tool-history.js"
-import type { SessionToolSummaryReader, SessionToolSummarySnapshot, ToolHistorySummary } from "../../../module-contract/module-seams.js"
+import type { SessionToolHistoryReader, SessionToolHistorySnapshot, ToolHistorySummaries, ToolHistorySummary } from "../../../module-contract/module-seams.js"
 import {
   SessionTranscriptProjection,
   type SessionTranscriptProjectionOptions,
@@ -21,11 +21,12 @@ import { rawToolUseId } from "../../../../protocol/transcript/block-identity.js"
 import { newestCall } from "../../../../infra/substrate/output/newest-call.js"
 import { readSessionDurationsFromReader, type SessionDurationProjectionState } from "../../../session/runtime-facts/session-duration-projection.js"
 import { createMicrotaskBatch, type MicrotaskBatch } from "../../../../infra/async/microtask-batch.js"
-import { assignSubagentCards, ownSubagentCard, type SubagentCardAssignment } from "../../../session/conversation/transcript/subagent-card-ownership.js"
+import { assignSubagentCard, ownSubagentCard, type OrderedSubagentCall, type SubagentCardAssignment, type SubagentCardCall } from "../../../session/conversation/transcript/subagent-card-ownership.js"
 import { releaseConversationTreeProjection } from "../../../session/conversation/conversation-projection.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { memoizeSuccess } from "../../../../infra/async/success-memo.js"
+import { ProjectionPageError } from "../../../../infra/substrate/projection/projection-pages.js"
 import { WORKFLOW_GLYPH } from "../../../../protocol/client/work/glyphs.js"
 import { messageSessionLabel } from "../../../../protocol/client/chat/message-sender.js"
 
@@ -39,8 +40,6 @@ const MAX_ENTRIES = 8
 const IDLE_TTL_MS = 20 * 60 * 1000
 const log = Log.create({ service: "transcript-projection-cache" })
 
-type SubagentCall = Parameters<typeof assignSubagentCards>[0][number]
-type SubagentCardAssignments = ReadonlyMap<string, SubagentCardAssignment>
 
 /** Projects blocks as a client shows them, for one unit of projection work. */
 type BlockProjector = (block: AnyBlock) => Promise<AnyBlock>
@@ -54,7 +53,7 @@ interface TranscriptReadView extends SessionTranscriptReadView {
 interface CardSnapshot {
   readonly resident: ResidentSession
   readonly toolMeta: ToolResultDisplayMetaCatchUp
-  readonly toolSummaries: SessionToolSummarySnapshot
+  readonly toolSummaries: SessionToolHistorySnapshot
 }
 
 /** The session names of one unit of projection work: each named session's
@@ -63,7 +62,7 @@ interface CardSnapshot {
  *  its cards read. */
 interface SessionNames {
   readonly metadata: Map<string, NamedSession | Promise<NamedSession>>
-  toolSummaries(sessionId: string): SessionToolSummarySnapshot | Promise<SessionToolSummarySnapshot>
+  toolSummaries(sessionId: string): SessionToolHistorySnapshot | Promise<SessionToolHistorySnapshot>
 }
 
 /** What one unit of projection work reads once for all its blocks: the
@@ -102,15 +101,12 @@ interface ResidentSession {
   readonly auxiliaryReaders: {
     readonly agentInput: AgentInputCursorReader
     readonly toolMeta: ToolResultDisplayMetaCursorReader
-    readonly toolSummaries: Required<SessionToolSummaryReader>
+    readonly toolSummaries: SessionToolHistoryReader
   }
   /** Keyed by history scope and conversation id. */
   readonly projections: Map<string, { readonly conversationId: string; readonly projection: TranscriptProjection }>
   /** The subagent children whose residents this session's live cards keep. */
   readonly children: Set<string>
-  /** Card ownership, keyed by the tool-meta and tool-summary positions it was
-   *  assigned at. It holds the entry of the latest positions only. */
-  readonly subagentCards: Map<string, SubagentCardAssignments | Promise<SubagentCardAssignments>>
   lastAccess: number
   /** The reads building this resident now. */
   reads: number
@@ -164,7 +160,7 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
   /** The card fields of each subagent call, keyed by its source. A replay
    *  replaces the source of every tool that gained a fact, so an unchanged
    *  call is read from the store once, not on every live update. */
-  const subagentCalls = new WeakMap<ToolDisplaySource, SubagentCall | Promise<SubagentCall>>()
+  const subagentCalls = new WeakMap<ToolDisplaySource, SubagentCardCall | Promise<SubagentCardCall>>()
   let disposePromise: Promise<void> | null = null
   let idleTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -211,7 +207,18 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
       }))
       return query
     }
+    /** A persisted page that fails its check discards the snapshot that
+     *  read it, so the read runs once more on fresh snapshots. */
     async function readConversation(conversationId: string): Promise<IndexedTranscript | null> {
+      try {
+        return await readConversationOnce(conversationId)
+      } catch (error) {
+        if (!(error instanceof ProjectionPageError)) throw error
+        query = undefined
+        return readConversationOnce(conversationId)
+      }
+    }
+    async function readConversationOnce(conversationId: string): Promise<IndexedTranscript | null> {
       const { resident, auxiliary } = await readSnapshot()
       if (disposePromise) throw new Error("Transcript projection cache is disposed")
       const key = `${historyScope}:${conversationId}`
@@ -293,7 +300,6 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
         },
         projections: new Map(),
         children: new Set(),
-        subagentCards: new Map(),
         lastAccess: now(),
         reads: 0,
       }
@@ -386,26 +392,51 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
     return indexed
   }
 
-  /** Assigns every subagent call of one snapshot to its card. Projections
-   *  that run together share one assignment pass and one batched read of the
-   *  calls that are not cached yet. */
-  function subagentAssignments(resident: ResidentSession, meta: ToolResultDisplayMetaCatchUp, toolSummaries: SessionToolSummarySnapshot) {
-    const key = `${meta.position}:${toolSummaries.position}`
-    if (!resident.subagentCards.has(key)) resident.subagentCards.clear()
-    return memoizeSuccess(resident.subagentCards, key, async () => {
-      const calls = await Promise.all([...meta.sources.values()].flatMap((candidate) => candidate.toolName !== "subagent" ? [] : memoizeSuccess(subagentCalls, candidate, async () => {
-        const candidateTool = (await meta.readChild(candidate)).tool
-        const candidateInput = candidateTool.input
-        return {
-          cardId: candidate.toolUseId,
-          toolUseId: candidate.toolUseId,
-          kind: candidateInput?.kind,
-          ...(typeof candidateInput?.session_id === "string" ? { target: `flywheel://session/${candidateInput.session_id}` } : {}),
-          accepted: candidateTool.status === "completed",
-        }
-      })))
-      return assignSubagentCards(calls, toolSummaries.summaries)
+  /** The card fields of a `subagent` call, read from the store once per source. */
+  function subagentCall(meta: ToolResultDisplayMetaCatchUp, source: ToolDisplaySource): Promise<SubagentCardCall> | SubagentCardCall {
+    return memoizeSuccess(subagentCalls, source, async () => {
+      const tool = (await meta.readChild(source)).tool
+      return {
+        cardId: source.toolUseId,
+        toolUseId: source.toolUseId,
+        kind: tool.input?.kind,
+        ...(typeof tool.input?.session_id === "string" ? { target: `flywheel://session/${tool.input.session_id}` } : {}),
+        accepted: tool.status === "completed",
+      }
     })
+  }
+
+  /** The assignment of the card of `subagent` call `toolUseId`. It reads that
+   *  call and the calls of the session that its run or its input names,
+   *  never another card's. Calls are in the order of their first fact: a
+   *  call that names a session follows the dispatch that began it. */
+  async function subagentAssignment(meta: ToolResultDisplayMetaCatchUp, summaries: ToolHistorySummaries, toolUseId: string): Promise<SubagentCardAssignment | undefined> {
+    const subagentSource = (id: string) => {
+      const source = meta.sources.get(id)
+      return source?.toolName === "subagent" ? source : undefined
+    }
+    const own = subagentSource(toolUseId)
+    if (!own) return undefined
+    const { target } = await subagentCall(meta, own)
+    const linkUri = summaries.get(toolUseId)?.linkUri ?? target
+    const ids = new Set([toolUseId])
+    if (linkUri !== undefined) {
+      for (const id of meta.subagentTargets.get(linkUri) ?? []) ids.add(id)
+      // The dispatch that began the session links it without naming it.
+      const dispatch = target === undefined ? undefined : summaries.linking(linkUri).first
+      if (dispatch) ids.add(dispatch.toolUseId)
+    }
+    const calls = new Map(await Promise.all([...ids].flatMap((id) => {
+      const source = subagentSource(id)
+      // SAFETY: a registered source has at least one position.
+      return source ? [Promise.resolve(subagentCall(meta, source)).then((call): [string, OrderedSubagentCall] => [id, { ...call, order: source.positions[0]! }])] : []
+    })))
+    const cardsOf = (id: string) => {
+      const call = calls.get(id)
+      return call ? [call] : []
+    }
+    const [call] = cardsOf(toolUseId)
+    return call && assignSubagentCard(call, { cardsOf, targeting: (link) => (meta.subagentTargets.get(link) ?? []).flatMap(cardsOf) }, summaries)
   }
 
   /** A row that names another session, a message by its sender or a message
@@ -428,7 +459,7 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
   }
 
   function sessionNames(own?: { readonly sessionId: string; readonly snapshot: () => Promise<CardSnapshot> }): SessionNames {
-    const launchers = new Map<string, SessionToolSummarySnapshot | Promise<SessionToolSummarySnapshot>>()
+    const launchers = new Map<string, SessionToolHistorySnapshot | Promise<SessionToolHistorySnapshot>>()
     return {
       metadata: new Map(),
       toolSummaries: (sessionId) => memoizeSuccess(launchers, sessionId, async () => {
@@ -475,12 +506,11 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
     const toolUseId = block.kind === "agentGroup" ? block.toolUseId : rawToolUseId(block.id)
     let group: AnyBlock = block
     const source = meta.sources.get(toolUseId)
-    const [tool, assignments] = await Promise.all([
+    const [tool, assignment] = await Promise.all([
       source ? meta.readChild(source).then((child) => child.tool) : undefined,
-      subagentAssignments(resident, meta, toolSummarySnapshot),
+      subagentAssignment(meta, toolSummarySnapshot.summaries, toolUseId),
     ])
     const input = tool?.input
-    const assignment = assignments.get(toolUseId)
     // A workflow's launch is acknowledged at once, and no runtime event tells
     // the parent's builder what the workflow does next. The card states the
     // workflow's own state from its summary whatever state its stored copy
@@ -505,8 +535,7 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
     const childSessionId = group.linkUri.slice("flywheel://session/".length)
     if (!isAgentInFlight(group.status)) {
       const linkUri = group.linkUri
-      const latest = [...summaries.values()].findLast((summary) => summary.linkUri === linkUri)
-      if (latest !== run) return nameSessions(unit, group)
+      if (summaries.linking(linkUri).latest !== run) return nameSessions(unit, group)
       const duration = (await unit.durations(childSessionId)).accumulatedActiveMs
       return nameSessions(unit, duration > 0 ? { ...group, duration } : group)
     }

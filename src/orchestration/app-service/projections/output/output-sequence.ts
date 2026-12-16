@@ -45,7 +45,7 @@ export async function readOutputSequence(sessionId: string, session: ReplayedSes
     if (!durable) return null
     return {
       ...durable,
-      readBlock: async (index) => projectBlock(await durable.readBlock(index)),
+      readBlock: async (index, options) => projectBlock(await durable.readBlock(index, options)),
       streamingToolText: deps.keptOutput?.liveOutput(sessionId) ?? {},
       streamingOutputChars: 0,
       groupChildren: async (id) => deps.transcriptCache.projectGroupChildren(await durable.groupChildren(id)),
@@ -73,7 +73,7 @@ export async function readOutputSequence(sessionId: string, session: ReplayedSes
       const liveIndex = runtime.indexOfEntry(entryId)
       return liveIndex >= 0 ? start + liveIndex : -1
     },
-    readBlock: async (index) => projectBlock(index < start && durable ? await durable.readBlock(index) : runtime.readBlock(index - start)),
+    readBlock: async (index, options) => projectBlock(index < start && durable ? await durable.readBlock(index, options) : runtime.readBlock(index - start)),
     async groupChildren(id) {
       return deps.transcriptCache.projectGroupChildren(await readGroupChildren(id))
     },

@@ -72,6 +72,7 @@ describe("createOutputTranscriptCache (one shared store per resident session)", 
       expect(snap.historicalThroughIndex).toBe(99)
       expect(cache.historyMetadata("s1")).toEqual({ consistencyToken: gen(), totalBlocks: 100, window: snap.window })
       expect(fake.outputWindowCalls()).toBe(1)
+      expect(fake.outputWindowRequests()[0]?.request.range).toMatchObject({ anchor: { kind: "tail" }, maxBlocks: 64 })
     })
   })
 
@@ -175,7 +176,7 @@ describe("createOutputTranscriptCache (one shared store per resident session)", 
       const cache = createOutputTranscriptCache({ appService: fake.client, now: () => 1000 })
       await seedTail(cache, fake, "s1")
       const paging = cache.loadPage("s1", "older")
-      expect(fake.rangeCalls().at(-1)!.request.anchor).toEqual({ kind: "beforeBlock", blockId: "text:b99" })
+      expect(fake.rangeCalls().at(-1)!.request).toMatchObject({ anchor: { kind: "beforeBlock", blockId: "text:b99" }, maxBlocks: 128 })
       fake.settleRange(fake.rangeCalls().length - 1, rangeOk([textBlock("b98", "older")], { startBlockIndex: 98, endBlockIndex: 98, hasBefore: false, hasAfter: true }))
       await expect(paging).resolves.toBe("loaded")
       const snap = cache.visibleRange("s1")!
@@ -209,7 +210,7 @@ describe("createOutputTranscriptCache (one shared store per resident session)", 
       await seedTail(cache, fake, "s1")
       const loading = cache.bindSession(() => "s1").loadAround("tool-target")
       const request = fake.outputWindowRequests().at(-1)!.request
-      expect(request.range.anchor).toEqual({ kind: "around", entryId: "tool-target" })
+      expect(request.range).toMatchObject({ anchor: { kind: "around", entryId: "tool-target" }, maxBlocks: 128 })
       fake.settleTotal(fake.totalCalls().length - 1, windowTotal({ startBlockIndex: 40, hasBefore: true, hasAfter: true }))
       await Promise.resolve()
       fake.settleRange(fake.rangeCalls().length - 1, { ...rangeOk([toolEntry("tool-target")], { startBlockIndex: 40, endBlockIndex: 40, hasBefore: true, hasAfter: true }), anchor: { kind: "around", entryId: "tool-target" } })

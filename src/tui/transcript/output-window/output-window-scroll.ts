@@ -5,7 +5,8 @@ import { createHeightIndex, type ExtentCorrection, type HeightIndex, type Height
 import type { TranscriptSnapshot } from "../transcript-store/output-transcript-cache-types.js"
 import { DEFAULT_ESTIMATE } from "../transcript-store/output-height-estimates.js"
 import type { LaunchScroll } from "../../../infra/update/distribution/launch-state.js"
-import type { TranscriptFollow } from "./transcript-follow.js"
+import { FOLLOWING, type TranscriptFollow } from "./transcript-follow.js"
+import { createWheelRows, frameWheelRows, type WheelDirection, type WheelProfile } from "./output-window-wheel.js"
 
 // Scroll virtualization keeps one authoritative offset, follows the bottom when
 // position permits, detects unhydrated edges, and compensates for prepended rows.
@@ -215,6 +216,22 @@ export interface TranscriptScrollState {
   /** Whether the reader follows the tail, and their message baseline. The
    *  controller's transition is its only writer. */
   readonly follow: Signal<TranscriptFollow>
+}
+
+/** The scroll state of a session no mount has shown yet: at the top, following. */
+export function freshScrollState(): TranscriptScrollState {
+  const [follow, setFollow] = createSignal<TranscriptFollow>(FOLLOWING)
+  return {
+    offset: 0,
+    anchor: undefined,
+    textDepth: 0,
+    generation: undefined,
+    lastMaxScrollTop: 0,
+    lastLeadingRows: 0,
+    lastViewportWidth: 0,
+    lastViewportRows: 0,
+    follow: [follow, setFollow],
+  }
 }
 
 /** Mirrors the transcript cache's session floor (MAX_SESSIONS): layout memory
@@ -527,31 +544,171 @@ export function transcriptPlace(slot: TranscriptLayoutSlot, snapshot: Transcript
   return anchor.kind === "block" ? { blockIndex: anchor.blockIndex, rowOffsetWithinBlock: anchor.rowOffsetWithinBlock } : undefined
 }
 
-interface NearEdgeInput {
-  readonly scrollTop: number
-  readonly viewportRows: number
-  readonly totalRows: number
-  readonly spacers: SpacerRows
-  // The window-edge flags carry the protocol's names: hasBefore = older history
-  // remains above the window, hasAfter = newer history remains below it.
-  readonly hasBefore: boolean
-  readonly hasAfter: boolean
+type PageAction = "page-up" | "page-down" | "half-page-up" | "half-page-down"
+
+/** The viewport the mounted range covers. A prepend can reseed estimates
+ *  before the next scroll frame. Shift the cover with the same content so
+ *  native mouse targets survive until that frame resolves the text anchor. */
+export function createViewport(state: TranscriptScrollState, snapshot: Accessor<TranscriptSnapshot | undefined>, heightIndex: Accessor<HeightIndex>, seekingHead: () => boolean, jumpTarget?: () => number | undefined) {
+  const [painted, publish] = createSignal({ scrollTop: state.offset, viewportRows: 0, dragging: false, first: 0, firstTop: 0 })
+  const viewport = createMemo(() => {
+    const v = painted()
+    const snap = snapshot()
+    const first = snap?.window.startBlockIndex ?? 0
+    const target = jumpTarget?.()
+    if (target !== undefined && target >= first && target <= (snap?.window.endBlockIndex ?? -1)) {
+      return { ...v, scrollTop: heightIndex().blockIndexToRowOffset(target) }
+    }
+    if (seekingHead()) return { ...v, scrollTop: heightIndex().blockIndexToRowOffset(first) }
+    if (!snap || snap.generation !== state.generation || first >= v.first || v.scrollTop < v.firstTop) return v
+    return { ...v, scrollTop: v.scrollTop + heightIndex().blockIndexToRowOffset(v.first) - v.firstTop }
+  })
+  function sync(e: ScrollBoxRenderable, dragging: boolean) {
+    const first = untrack(snapshot)?.window.startBlockIndex ?? 0
+    publish(v => v.scrollTop === e.scrollTop && v.viewportRows === e.viewport.height && v.dragging === dragging && v.first === first
+      ? v
+      : { scrollTop: e.scrollTop, viewportRows: e.viewport.height, dragging, first, firstTop: untrack(heightIndex).blockIndexToRowOffset(first) })
+  }
+  return { viewport, sync }
 }
 
-/** Which unhydrated edge (if any) the viewport is approaching. Content spans
- *  [0, totalRows): the top spacer is [0, top), the hydrated window is
- *  [top, totalRows-bottom), the bottom spacer is [totalRows-bottom, totalRows).
- *  The viewport nears older history when its top falls within NEAR_EDGE_ROWS of
- *  the top spacer's end, and newer history when its bottom falls within
- *  NEAR_EDGE_ROWS of where the bottom spacer begins. Returns null when neither
- *  edge is close (or that edge is already hydrated). */
-function nearEdge(input: NearEdgeInput): EdgeDirection | null {
-  const viewportTop = input.scrollTop
-  const viewportBottom = input.scrollTop + input.viewportRows
-  if (input.hasBefore && viewportTop <= input.spacers.top + NEAR_EDGE_ROWS) return "older"
-  const bottomSpacerStart = input.totalRows - input.spacers.bottom
-  if (input.hasAfter && viewportBottom >= bottomSpacerStart - NEAR_EDGE_ROWS) return "newer"
-  return null
+function pageRows(action: PageAction, height: number): number {
+  const rows = action.startsWith("half-") ? Math.max(1, Math.floor(height / 2)) : height
+  return action.endsWith("up") ? -rows : rows
+}
+
+/** Relative input belongs to the frame that can display it. A page never
+ *  spends its movement on a spacer, and the first layout after a prepend
+ *  compensates the previous reading position before another step uses it.
+ *  The queue holds one direction of travel: wheel rows and pages toward it
+ *  add up, and input against it starts again from the painted rows. */
+export function createScrollSteps(profile: WheelProfile, mounted: MountedRowRegistry | undefined) {
+  const wheelRows = createWheelRows(profile)
+  const pages: PageAction[] = []
+  let wheel = 0
+  let queuedAt = 0
+  // The next step needs rows that are not loaded yet.
+  let waiting = false
+  // The read that the waiting step needs failed.
+  let released = false
+  // The edge whose last read failed reads again only after the next input:
+  // a failure notice repaints, and a read per paint would repeat the failure
+  // as fast as the runtime answers it.
+  let failedSign = 0
+  let head = false
+  let generation: number | undefined
+  let start: number | null | undefined
+
+  const queuedSign = () => Math.sign(pages[0] ? pageRows(pages[0], 1) : wheel)
+
+  function dropQueued(): void {
+    pages.length = 0
+    wheel = 0
+    queuedAt = 0
+    waiting = false
+    released = false
+  }
+
+  function clear(): void {
+    dropQueued()
+    head = false
+    failedSign = 0
+  }
+
+  function take(e: ScrollBoxRenderable, snap: TranscriptSnapshot, index: HeightIndex, offset: number, leading: number, now: number) {
+    const window = snap.window
+    const changed = generation !== snap.generation || start !== window.startBlockIndex
+    generation = snap.generation
+    start = window.startBlockIndex
+    if (head) {
+      head = window.hasBefore
+      // Input queued behind Home moves from the head once the head paints.
+      if (pages.length || wheel) e.requestRender()
+      return { step: index.blockIndexToRowOffset(start ?? 0) - offset, source: "command.top" }
+    }
+    const top = offset - leading
+    const action = pages[0]
+    if (!action && !wheel) return
+    const height = e.viewport.height
+    if (snap.status.kind === "loading" || height === 0) return
+    if (changed) { e.requestRender(); return }
+    let step = action ? pageRows(action, height) : frameWheelRows(profile, wheel)
+    const source = action ? `command.${action}` : "user.wheel"
+    const older = step < 0
+    let space = Infinity
+    if (older ? window.hasBefore : window.hasAfter) {
+      space = older
+        ? top - index.blockIndexToRowOffset(start ?? 0)
+        : index.blockIndexToRowOffset((window.endBlockIndex ?? -1) + 1) - top - height
+      // A coalesced wheel burst can be larger than an entire loaded window.
+      if (!action && Math.abs(step) > height) step = Math.sign(step) * height
+      waiting = space < Math.abs(step)
+      if (waiting && !released) return
+      if (waiting) {
+        // No rows arrive for the rest of this motion: it ends on the loaded edge.
+        step = Math.sign(step) * Math.max(0, space)
+        dropQueued()
+        return step === 0 ? undefined : { step, source }
+      }
+    }
+    waiting = false
+    if (action) {
+      // A burst can skip intermediate paints inside the overscan. Beyond
+      // it the next layout must settle before another page consumes rows.
+      let count = 1
+      while (count < pages.length) {
+        // SAFETY: The queue is dense and the splice runs only after this walk.
+        const next = step + pageRows(pages[count]!, height)
+        if (Math.abs(next) > space) break
+        const edge = offset + next + (older ? 0 : height - 1)
+        const block = index.rowOffsetToBlockIndex(edge - leading)
+        const rows = mounted?.layoutRows(block)
+        if (!rows || edge < rows.top || edge >= rows.top + rows.height) break
+        step = next
+        count++
+      }
+      pages.splice(0, count)
+    } else wheel -= step
+    queuedAt = wheel ? now : 0
+    if (pages.length || wheel) e.requestRender()
+    return { step, source }
+  }
+
+  return {
+    clear, take,
+    /** Home's head arrived. Input queued since the jump began moves from
+     *  the head after the step that places it. */
+    seekHead() { head = true },
+    seekingHead: () => head,
+    get pendingWheelRows() { return wheel },
+    // Reserve a screen per queued page, including half pages. Prefetch
+    // follows the unresolved destination, not only the last paint.
+    leadRows: (height: number) => pages.length * height + Math.abs(wheel),
+    get wheelQueuedAt() { return queuedAt },
+    direction: queuedSign,
+    page(action: PageAction) {
+      failedSign = 0
+      if (pageRows(action, 1) * queuedSign() < 0) dropQueued()
+      pages.push(action)
+    },
+    report(sign: WheelDirection, at: number) {
+      // Opposite wheel reports net within a burst. A reversal after a
+      // blocked frame or against a queued page starts at what the reader
+      // can still see instead.
+      if ((waiting && sign * wheel < 0) || (pages[0] && sign * pageRows(pages[0], 1) < 0)) dropQueued()
+      failedSign = 0
+      if (!wheel) queuedAt = at
+      wheel += sign * wheelRows(sign, at)
+    },
+    /** A read toward `sign` failed and was reported. A step that waits for
+     *  it ends on the loaded edge in the next frame. */
+    readFailed(sign: number) {
+      failedSign = sign
+      if (waiting && queuedSign() === sign) released = true
+    },
+    mayRead: (sign: number) => sign !== failedSign,
+    pageRows,
+  }
 }
 
 /** Underfill: the hydrated window is shorter than the viewport, so even pinned to
@@ -572,19 +729,22 @@ export function frameEdgeSignals(
   snapshot: TranscriptSnapshot,
   index: HeightIndex,
   zeroHeightBlockIndices: readonly number[],
+  direction = 0,
+  leadingRows = 0,
+  queuedRows = 0,
 ) {
   const geometry = windowGeometry(snapshot)
   const spacers = spacerRows(geometry, index)
   const viewportRows = el.viewport.height
-  const windowRows = Math.max(0, projectedTotalRows(index, zeroHeightBlockIndices) - spacers.top - spacers.bottom)
-  const edge = nearEdge({
-    scrollTop: el.scrollTop,
-    viewportRows,
-    totalRows: projectedTotalRows(index, zeroHeightBlockIndices),
-    spacers,
-    hasBefore: snapshot.window.hasBefore,
-    hasAfter: snapshot.window.hasAfter,
-  })
+  const bottom = projectedTotalRows(index, zeroHeightBlockIndices) - spacers.bottom
+  const windowRows = Math.max(0, bottom - spacers.top)
+  const top = el.scrollTop - leadingRows
+  // At 30 page steps per second, 100 ms spends three screens before
+  // layout. Double the lead on a slow lane, only in the direction of travel.
+  const lead = viewportRows * ((snapshot.window.lastPageMs ?? 0) >= 100 ? 8 : 4) + queuedRows
+  const older = snapshot.window.hasBefore && top - spacers.top <= (direction < 0 ? lead : NEAR_EDGE_ROWS)
+  const newer = snapshot.window.hasAfter && bottom - top - viewportRows <= (direction > 0 ? lead : NEAR_EDGE_ROWS)
+  const edge: EdgeDirection | null = older && (!newer || direction <= 0) ? "older" : newer ? "newer" : null
   return { edge, deficit: underfillRows(windowRows, viewportRows, snapshot.window.hasBefore) }
 }
 

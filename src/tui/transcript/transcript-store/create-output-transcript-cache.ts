@@ -33,6 +33,8 @@ const log = Log.create({ service: "output-transcript-cache" })
  *  sessions and every mounted transcript surface are exempt from the TTL. */
 const MAX_SESSIONS = 30
 const IDLE_TTL_MS = 20 * 60 * 1000
+const TAIL_BLOCKS = 64
+const PAGE_BLOCKS = 128
 /** Bytes one range read may carry, whatever its block count. */
 const PAGE_MAX_BYTES = 384 * 1024
 /** Output frame batching (matches the OpenTUI render cadence): a frame's
@@ -43,6 +45,7 @@ const FRAME_MS = 16
 /** A resident session: the shared store that holds its window and the
  *  presentation stamps this client derives from what the store reports. */
 interface Resident {
+  lastPageMs?: number
   readonly watches: WatchReading
   reader?: import("../../../protocol/client/chat/transcript/transcript-view.js").TranscriptReader
   readonly store: TranscriptStore
@@ -165,7 +168,7 @@ export function createOutputTranscriptCache(deps: {
       source: view.consistencyToken === null ? { kind: "live" } : { kind: "historical", consistencyToken: view.consistencyToken },
       generation: resident.generation,
       totalBlocks: view.totalBlocks,
-      window,
+      window: { ...window, lastPageMs: resident.lastPageMs },
       heightEstimates,
       blocks,
       seedEpoch: ++seedEpoch,
@@ -504,13 +507,26 @@ export function createOutputTranscriptCache(deps: {
     setCache(id, reconcile(blankEntry()))
     const [first, setFirst] = createSignal<UnreadWatch>()
     const { receive, seen } = createUnreadWatches(setFirst)
+    // The shared store has one page size. Only the terminal tail needs a
+    // smaller first paint. Preserve around and protected-span requests.
+    const query: AttachedRuntimeClient["query"] = (request, options) => {
+      if (request.type !== "outputWindow" && request.type !== "outputRange") return deps.appService.query(request, options)
+      const started = now()
+      const read = request.type === "outputWindow" && request.request.range.anchor.kind === "tail"
+        ? { ...request, request: { range: { ...request.request.range, maxBlocks: TAIL_BLOCKS } } }
+        : request
+      return deps.appService.query(read, options).then(result => {
+        created.lastPageMs = now() - started
+        return result
+      })
+    }
     const store = createTranscriptStore({
       onWatchLines: receive,
-      connection: { query: deps.appService.query, watchOutput: deps.appService.watchOutput, subscribe: lanes.subscribe, onLane: lanes.onLane },
+      connection: { query, watchOutput: deps.appService.watchOutput, subscribe: lanes.subscribe, onLane: lanes.onLane },
       sessionId: id,
       reader: () => residents.get(id)?.reader,
       knownEmpty,
-      pageBlocks: RESIDENT_BLOCK_BUDGET,
+      pageBlocks: PAGE_BLOCKS,
       pageBytes: PAGE_MAX_BYTES,
       maxResidentBlocks: RESIDENT_BLOCK_BUDGET,
       includeThinkingContent,
@@ -541,10 +557,18 @@ export function createOutputTranscriptCache(deps: {
   }
 
   function loadPage(id: string, direction: LoadDirection): Promise<LoadPageResult> {
-    const existing = residents.get(id)
-    if (!existing) return Promise.resolve("skipped")
-    const page = direction === "older" ? existing.store.loadOlder() : existing.store.loadNewer()
-    return page.then((loaded) => (loaded ? "loaded" : "skipped"))
+    const store = residents.get(id)?.store
+    if (!store) return Promise.resolve("skipped")
+    const generation = store.windowGeneration
+    return (direction === "older" ? store.loadOlder() : store.loadNewer()).then((loaded): LoadPageResult => {
+      if (loaded) return "loaded"
+      // The store answers false both when nothing is left toward the edge and
+      // when its read failed, came back unavailable, or did not meet the
+      // window. Only the second leaves the same window offering that edge.
+      const offered = store.view.blocks.length > 0 && (direction === "older" ? store.view.hasBefore : !store.view.atTail)
+      if (!offered || store.windowGeneration !== generation || residents.get(id)?.store !== store) return "skipped"
+      throw new Error(`Could not load ${direction === "older" ? "earlier" : "later"} transcript rows.`)
+    })
   }
 
   const snapshotOf = (id: string): TranscriptSnapshot | undefined => {
@@ -584,7 +608,11 @@ export function createOutputTranscriptCache(deps: {
     throw error
   }
 
-  const jumpToLatest = (id: string): Promise<void> => residents.get(id) ? ensureResident(id).store.jumpToLatest() : Promise.resolve()
+  /** The shown session's store while it is resident. Navigation counts as use. */
+  const shownStore = (sessionId: () => string | undefined): TranscriptStore | undefined => {
+    const id = sessionId()
+    return id && residents.get(id) ? ensureResident(id).store : undefined
+  }
 
   /** The per-session operations the render boundary calls, bound to whichever
    *  session `sessionId` names when each call runs. While no session is
@@ -618,17 +646,11 @@ export function createOutputTranscriptCache(deps: {
         const id = sessionId()
         return id ? visibleCounts[id] ?? residents.get(id)?.store.view.visibleMessageCount ?? 0 : 0
       },
-      jumpToLatest: () => {
-        const id = sessionId()
-        return id ? jumpToLatest(id) : Promise.resolve()
-      },
+      jumpToLatest: async () => { await shownStore(sessionId)?.jumpToLatest() },
+      loadAround: async (target) => { await shownStore(sessionId)?.openAround(target) },
       freshness: () => {
         const id = sessionId()
         return id ? freshness[id] : undefined
-      },
-      loadAround: (entryId) => {
-        const id = sessionId()
-        return id && residents.get(id) ? ensureResident(id).store.openAround(entryId).then(() => undefined) : Promise.resolve()
       },
       takeEstimateUpdates: () => {
         const id = untrack(sessionId)

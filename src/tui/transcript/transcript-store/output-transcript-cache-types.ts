@@ -5,19 +5,12 @@ import type { SessionNotice } from "../../../infra/substrate/events/session-noti
 import type { RuntimeTranscriptWindow } from "../../../protocol/transcript/transcript-protocol-types.js"
 import type { OutputView } from "../../../protocol/transcript/output-protocol-types.js"
 import type { OutputHeightEstimate } from "./output-height-estimates.js"
-import type { UnreadWatch } from "../../../protocol/client/chat/transcript/transcript-store-paging.js"
+import type { AroundTarget, UnreadWatch } from "../../../protocol/client/chat/transcript/transcript-store-paging.js"
 import type { BlockDisclosureChannel } from "../../context/transcript/block-disclosure.js"
 
-/** The resident-block budget: how many timeline blocks the TUI will hold
- *  mounted-or-resident for one session. One number, two enforcement
- *  mechanisms. A session whose TOTAL block count fits the budget mounts whole
- *  once to measure every height and hydrates to the head (then virtualizes to
- *  the viewport); a larger session virtualizes immediately, pages on demand,
- *  and far-page eviction sheds residency back under the same budget - so the
- *  two policies can never fight over one session. Sized ~3x the largest
- *  observed real session (~350 blocks; events fold heavily into blocks) at
- *  ~1ms measure cost per block. The over-budget path is insurance against the
- *  condensation policy changing, not an expected path. */
+/** Background loading and row measurement share this limit. After the first
+ *  tail read, a session that fits fills to the head and measures each block.
+ *  Larger sessions page on demand and evict blocks far from the viewport. */
 export const RESIDENT_BLOCK_BUDGET = 1000
 
 /** Which edge of the loaded window a page request extends. `older` walks toward
@@ -44,6 +37,8 @@ type OutputTranscriptSource =
  *  and refines locally (the height index); the server never estimates them. */
 interface TranscriptWindow extends RuntimeTranscriptWindow {
   readonly estimatedRows: number
+  /** Duration of the latest range read, for the viewport's paging lead. */
+  readonly lastPageMs?: number
 }
 
 /** The reactive per-session window the Solid store holds and `visibleRange()`
@@ -103,6 +98,9 @@ export interface TranscriptViewportPaging {
   /** Replace the resident reader window with the live tail. An empty window
    *  that leaves the viewport short reads the tail this way too. */
   jumpToLatest(): Promise<void>
+  /** Load the window around an entry or absolute block unless it is already
+   *  resident. Aborting a block jump discards its pending read. */
+  loadAround(target: AroundTarget): Promise<void>
   /** Drain the incremental delta path's per-block row-estimate point updates
    *  (absolute blockIndex -> rows) for the height index. Non-reactive. */
   takeEstimateUpdates(): readonly (readonly [number, number])[]
@@ -133,8 +131,6 @@ export interface OutputTranscriptView extends BlockDisclosureChannel, Transcript
   visibleRange(): TranscriptSnapshot | undefined
   /** Low-cardinality freshness marker for render-boundary diagnostics. Reactive. */
   freshness(): TranscriptFreshness | undefined
-  /** Replace the resident window with the bounded range around one transcript entry. */
-  loadAround(entryId: string): Promise<void>
   /** Lazily fetch the full diffs/content of a wire-truncated historical
    *  diff-bearing block (tool artifact or review notice) and merge it into
    *  the resident window. Single-flight per block; fire-and-forget. */
@@ -154,7 +150,8 @@ export interface TranscriptMount {
   /** Runs after each first tail read settles, while the surface still shows
    *  that session. */
   readonly hydrateToHead: (sessionId: string, stillMounted: () => boolean) => Promise<void>
-  /** Receives a failed first tail read of a session the surface still shows. */
+  /** Receives a failed first tail read of a session the surface still shows,
+   *  and a block jump of its view that ended without its block. */
   readonly onFailure: (sessionId: string, cause: unknown) => void
 }
 
@@ -184,9 +181,8 @@ export interface TranscriptResidency {
   retain(sessionId: string): { release(): void }
   /** Make a session resident, reading its tail if it was not. */
   ensure(sessionId: string): void
-  /** Make a session resident and resolve once its first tail read settled
-   *  (the whole window for an under-budget session). Idempotent for a
-   *  resident session. */
+  /** Make a session resident and resolve once its bounded tail read settles.
+   *  Idempotent for a resident session. */
   open(sessionId: string): Promise<void>
   /** Read the tail again even for a resident session. Active sessions use
    *  this to follow newly derived output from the runtime. */
@@ -208,7 +204,10 @@ export interface TranscriptResidency {
  *  pager and background hydration. */
 export interface TranscriptPaging {
   /** Page one bounded outputRange toward an edge and splice it in. Concurrent
-   *  duplicate loads for the same range coalesce to a single RPC. */
+   *  duplicate loads for the same range coalesce to a single RPC. Answers
+   *  `skipped` when nothing is left toward the edge or the window changed
+   *  under the read, and rejects when the read failed, came back
+   *  unavailable, or did not meet the window it extends. */
   loadPage(sessionId: string, direction: LoadDirection): Promise<LoadPageResult>
   /** Historical metadata (consistencyToken + totals + window) at the SAME token as
    *  visibleRange(), so spacer math never mixes old blocks with new counts. */

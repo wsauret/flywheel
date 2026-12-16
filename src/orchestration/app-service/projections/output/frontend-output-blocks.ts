@@ -1,11 +1,7 @@
 import type { AnyBlock, ToolEntry } from "../../../../infra/substrate/events/output-blocks.js"
 import type { FrontendOutputBlock } from "../../../../protocol/runtime/app-service-types.js"
 import { fileChangeDetail, isShellMutationEntry } from "../../../../protocol/client/chat/transcript/file-change-body.js"
-
-/** The largest live tool body a row carries inline. A larger body leaves the
- *  row with only its line count, and a client reads it through the
- *  `outputBlockBody` query, as it reads an omitted historical body. */
-const LIVE_TOOL_BODY_BYTES = 2048
+import { LIVE_TOOL_BODY_BYTES } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js"
 
 export function projectFrontendOutputBlocks(blocks: readonly AnyBlock[]): FrontendOutputBlock[] {
   return blocks.map(projectFrontendOutputBlock)
@@ -32,9 +28,10 @@ function frontendToolEntry(tool: ToolEntry): ToolEntry {
     const { invocationBody, ...shell } = row
     row = { ...shell, invocationBodyOmittedBytes: Buffer.byteLength(invocationBody.content, "utf8") }
   }
-  if (row.content === undefined || Buffer.byteLength(row.content, "utf8") <= LIVE_TOOL_BODY_BYTES) return row
-  const { content, ...bodiless } = row
-  return { ...bodiless, contentOmittedLines: content.split("\n").length }
+  // A row read for a range states a body over the cap as its line count, which goes last as the omission puts it.
+  const { content, contentOmittedLines, ...bodiless } = row
+  if (content !== undefined) return Buffer.byteLength(content, "utf8") <= LIVE_TOOL_BODY_BYTES ? row : { ...bodiless, contentOmittedLines: content.split("\n").length }
+  return contentOmittedLines === undefined ? row : { ...bodiless, contentOmittedLines }
 }
 
 function withoutTarget(tool: ToolEntry): ToolEntry {

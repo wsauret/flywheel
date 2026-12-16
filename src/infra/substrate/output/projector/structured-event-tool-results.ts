@@ -179,23 +179,43 @@ export function resultDisplayText(details: unknown): string | undefined {
   return typeof text === "string" && text.trim().length > 0 ? text : undefined;
 }
 
+/** The largest tool body a row carries inline. A larger body leaves the row
+ *  with only its line count, and a client reads the body through the
+ *  `outputBlockBody` query. */
+export const LIVE_TOOL_BODY_BYTES = 2048;
+
+/** A result text as a row shows it, measured once so that a row which states
+ *  only its line count reads no body. A text that shows nothing has zero bytes. */
+export interface ResultTextDigest {
+  readonly bytes: number;
+  readonly lines: number;
+}
+
+/** Measures `text`, already formatted by its contract's `formatResult`, as a row shows it. */
+export function resultTextDigest(text: string): ResultTextDigest {
+  const shown = shownResultText(text);
+  return shown === undefined ? { bytes: 0, lines: 0 } : { bytes: Buffer.byteLength(shown, "utf8"), lines: shown.split("\n").length };
+}
+
 /** Live, reopened and nested rows share one outcome. A successful write
  *  discloses its text instead of a receipt. A failed write discloses only
- *  the error. Messages keep their text beside the delivery status. */
+ *  the error. Messages keep their text beside the delivery status. A digest
+ *  stands for a text over `LIVE_TOOL_BODY_BYTES` as its contract formats it:
+ *  the row states its line count instead of its content. */
 export function selectToolResultBody(
   contract: ToolDisplay,
   invocationBody: ToolEntry["invocationBody"],
   ok: boolean,
-  resultContent: string | undefined,
-  executionOutput: string | undefined,
+  resultContent: string | ResultTextDigest | undefined,
+  executionOutput: string | ResultTextDigest | undefined,
   meta: Pick<ToolResultDisplayFields, "background" | "mutationEvidence"> | undefined,
-): Pick<ToolEntry, "invocationBody" | "content"> {
+): Pick<ToolEntry, "invocationBody" | "content" | "contentOmittedLines"> {
   if (invocationBody && meta?.mutationEvidence) return {};
   if (invocationBody && ok) return { invocationBody };
   const content = selectToolResultContent(contract, resultContent, executionOutput, meta?.background);
   return {
     ...(invocationBody && contract.targetSession ? { invocationBody } : {}),
-    ...(content === undefined ? {} : { content }),
+    ...(content === undefined ? {} : typeof content === "string" ? { content } : { contentOmittedLines: content.lines }),
   };
 }
 
@@ -203,18 +223,23 @@ export function selectToolResultBody(
  *  views such as file changes and questions supply their own evidence. */
 function selectToolResultContent(
   contract: ToolDisplay,
-  resultContent: string | undefined,
-  executionOutput: string | undefined,
+  resultContent: string | ResultTextDigest | undefined,
+  executionOutput: string | ResultTextDigest | undefined,
   background: boolean | undefined,
-): string | undefined {
+): string | ResultTextDigest | undefined {
   if (!(contract.preservesResultContent ?? ordinaryToolRow(contract))) return undefined;
   // Background shell management acknowledgements are not execution output.
   const selected = contract.resultContentFromExecutionOutput && (background === true || executionOutput !== undefined)
     ? executionOutput
     : resultContent;
+  if (typeof selected !== "string") return selected?.bytes ? selected : undefined;
   if (!selected || isDeliveryConfirmationText(selected)) return undefined;
-  const text = redactSecrets(sanitizeExternalText(contract.formatResult?.(selected) ?? selected));
-  return text.trim().length > 0 ? text : undefined;
+  return shownResultText(contract.formatResult?.(selected) ?? selected);
+}
+
+function shownResultText(text: string): string | undefined {
+  const shown = redactSecrets(sanitizeExternalText(text));
+  return shown.trim().length > 0 ? shown : undefined;
 }
 
 /** The display name of the session a call addressed, which its result states

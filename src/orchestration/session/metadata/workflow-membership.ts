@@ -25,11 +25,15 @@ const NO_MEMBERS: readonly WorkflowMember[] = []
  *  start reads one workflow's members after each change, so a read costs the
  *  members of that workflow, never a scan of the project's members.
  *  Tombstoning a session removes it from live lookup without changing its
- *  creation fact. */
+ *  creation fact. Every build folds the same facts the same, so a new build
+ *  reuses the saved fold: change `foldVersion` with any change to this fold
+ *  or to how `reduceSessionMetadataEvent` decodes `session.created` or
+ *  `session.deleted`. */
 export function workflowMembershipReader(reader: AsyncEventReadSurface) {
   const projection = heldProjection(reader, "workflow-membership", () => createEventProjection(reader, {
     name: "workflow-membership",
     factTypes: ["session.created", "session.deleted"],
+    foldVersion: 1,
     initialState: (): MembershipIndex => ({ workflows: new Map(), members: new Map() }),
     draft: (state) => ({ workflows: new Map(state.workflows), members: new Map(state.members) }),
     reduce: (state, event) => {

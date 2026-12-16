@@ -35,7 +35,9 @@ export function unavailableHydratedOutputRange(anchor: OutputRangeAnchor, unavai
 export async function hydrateDerivedOutputRange(history: DerivedOutputHistory, request: OutputRangeRequest): Promise<HydratedOutputRange> {
   const options = rangeHydrationOptions(request)
   const page = threadHistoryRangeIndices(history, request.anchor, request.maxBlocks)
-  const aroundIndex = page.anchor.kind === "around" ? history.indexOfEntry(page.anchor.entryId) : undefined
+  const aroundIndex = page.anchor.kind === "around" ? history.indexOfEntry(page.anchor.entryId)
+    : page.anchor.kind === "atIndex" ? page.anchor.blockIndex
+    : undefined
   // Budget the target first, then contiguous neighbours. Spending from the
   // oldest edge can exhaust the byte budget before the requested entry.
   const indices = aroundIndex === undefined ? page.indices : page.indices.toSorted((left, right) => Math.abs(left - aroundIndex) - Math.abs(right - aroundIndex))
@@ -44,7 +46,7 @@ export async function hydrateDerivedOutputRange(history: DerivedOutputHistory, r
     maxBytes: request.maxBytes,
     fromTail: trimOutputRangeFromTail(page.anchor),
     minRecords: page.minRecords ?? minOutputRangeRecords(page.anchor, page.indices.length),
-    project: async (blockIndex) => projectDerivedRecord({ blockIndex, block: await history.readBlock(blockIndex) }, options),
+    project: async (blockIndex) => projectDerivedRecord({ blockIndex, block: await history.readBlock(blockIndex, { omitLargeBodies: true }) }, options),
     measure: (record) => frontendOutputBlockBytes(record.block),
   })
   if (aroundIndex !== undefined) records.sort((left, right) => left.blockIndex - right.blockIndex)

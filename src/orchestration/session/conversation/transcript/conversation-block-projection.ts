@@ -1,53 +1,34 @@
 import { canonicalize } from "../../../../infra/providers/canonical-name.js";
-import { assistantContentRuns, reasoningSummaryText } from "../../../../infra/substrate/output/assistant-content-runs.js";
+import { isAgentInFlight, isVisibleMessageBlock, type AgentGroupBlock, type AnyBlock, type DegradedBlock, type QuestionBlock, type ToolEntry, type WatchCommand } from "../../../../infra/substrate/events/output-blocks.js";
 import { isDeliveryConfirmationText } from "../../../../infra/substrate/output/notify/delivery-confirmation.js";
-import { isProgressUpdate } from "../../../../infra/providers/llm/anthropic-narration.js";
-import { isAgentInFlight, type AgentGroupBlock, type AnyBlock, type DegradedBlock, type QuestionBlock, type ToolEntry, type WatchCommand } from "../../../../infra/substrate/events/output-blocks.js";
 import { deferredAgentMeta } from "../../../../infra/substrate/output/projector/deferred-agent-meta.js";
 import { blockedStatusLine, formatAgentFailureDisplay, launderToolError, resolveAgentFailureDisplay } from "../../../../infra/substrate/output/output-formatter.js";
 import { extractFilePath } from "../../../../infra/substrate/output/projector/structured-event-tool-materializer.js";
-import { agentResultSummary, selectToolResultBody } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js";
+import { agentResultSummary, LIVE_TOOL_BODY_BYTES, resultTextDigest, selectToolResultBody } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js";
 import { toFileUri } from "../../../../infra/platform/files/paths.js";
 import { contractReadRow, declaredMutationField, getToolDisplay, isHiddenFromTranscript, resolveToolRowPresentation, targetSessionField } from "../../../../infra/substrate/output/tools/tool-display-registry.js";
-import type { MessageEntry, ConversationEntry } from "../conversation-entry-types.js";
+import type { ConversationEntry } from "../conversation-entry-types.js";
 import type { ConversationTreeTranscriptEntry } from "../conversation-projection.js";
-import { WatchDeliveries, type ToolResultDisplayMeta } from "./tool-result-display-meta.js";
-import type { ToolHistorySummary } from "../../../module-contract/module-seams.js";
+import type { RowResultMeta, ToolResultDisplayMeta, WatchDeliveries } from "./tool-result-display-meta.js";
+import type { ToolHistorySummaries, ToolHistorySummary } from "../../../module-contract/module-seams.js";
 import { installedRuntimeInvocationTool } from "../../../module-contract/module-catalog.js";
 import { createProvisionalDiffInput } from "../../../../infra/substrate/output/streaming/provisional-diff-input.js";
 import { mutationEvidenceSummaryDisplayPaths, provisionalDiffDisplayPaths } from "../../../../infra/substrate/output/display-paths.js";
 import { resetFailedFileChange } from "../../../../infra/substrate/output/projector/file-change-settlement.js";
-import { invocationBoundaryId } from "./invocation-boundary.js";
-import { contentText, malformedContentPart, userMessageRow } from "./user-message-row.js";
-import { redactSecrets } from "../../../../infra/redact-secrets.js";
-import { invocationBodyField } from "../../../../infra/substrate/output/tools/invocation-body.js";
 import { questionRows, type AgentInputEntry } from "../../agent-input/agent-input-projection.js";
 import { questionAnswerRecord } from "../../../../protocol/session/question-protocol-types.js";
-import { CANCELED_LABEL, interruptedLabel, PARENT_CANCELED_LABEL, RESUMED_LABEL, UNEXPECTED_EXIT_LABEL } from "../../../../infra/substrate/output/run-labels.js";
-import { isContextResetRecord, isHistoricalCompletionEntry, isVisibleTurnEnd, turnEndOfEntry, CONTINUATION_MESSAGES } from "../turn-end-record.js";
-import { isBriefEntry } from "../tree/brief-entry.js";
-import { rawToolUseId } from "../../../../protocol/transcript/block-identity.js";
-import { watchNoticeRow } from "../../../../infra/substrate/events/watch-notices.js";
-import { assignSubagentCards, childCall, ownsSubagentCard, ownSubagentCard, type SubagentCardAssignment } from "./subagent-card-ownership.js";
+import { CANCELED_LABEL, interruptedLabel, PARENT_CANCELED_LABEL } from "../../../../infra/substrate/output/run-labels.js";
+import { blockIdentity } from "../../../../protocol/transcript/block-identity.js";
+import { assignSubagentCard, childCall, ownsSubagentCard, ownSubagentCard, type SubagentCardAssignment } from "./subagent-card-ownership.js";
 import type { ToolExecutionEntry } from "../../runtime-facts/tool-execution-types.js";
-
-/** System-notice line for a completed compaction. Token counts are the
- *  runtime's heuristic context estimates; paths without a measurement
- *  (failures, no-op compactions, pre-report events) fall back to the
- *  plain notice. */
-export function formatCompactionReport(tokensBefore?: number, tokensAfter?: number): string {
-  if (tokensBefore == null || tokensAfter == null) return "Context compacted";
-  return `Context compacted: ${tokensBefore.toLocaleString("en-US")} → ${tokensAfter.toLocaleString("en-US")} tokens`;
-}
-
-type PersistedContent = Extract<MessageEntry["message"], { kind: "user" }>["content"];
-type ToolUsePart = Extract<Exclude<PersistedContent, string>[number], { type: "tool_use" }>;
-type ToolResultMessage = Extract<MessageEntry["message"], { kind: "toolResult" }>;
+import { invocationBodyField } from "../../../../infra/substrate/output/tools/invocation-body.js";
+import { DisplaySources, type CollapsedResult, type DisplaySourceView, type RuntimeCall, type SlotSource, type ToolResultMessage, type ToolSource, type ToolUsePart } from "./display-sources.js";
+import { entryTimestamp, projectEntry, type EntryProjection } from "./entry-rows.js";
 
 export interface TreeBlockProjectionOptions {
   /** Workspace root for tool detail/diff/link rendering, matching the live
    *  output projector's execution directory so synthesized rows format paths
-   *  identically. */
+   *  identically. A given `sources` keeps the start directory it was made with. */
   executionCwd: string;
   /** Recorded tool-result display meta keyed by toolUseId (`tool.result.recorded`
    *  facts). Diffs and filetypes live in the result details, not the persisted
@@ -56,431 +37,415 @@ export interface TreeBlockProjectionOptions {
   /** Durable tool summaries keyed by their parent toolUseId. Historical
    *  blocks use these header fields without folding nested tool facts; children
    *  are projected only by the expansion query. */
-  toolSummaries?: ReadonlyMap<string, ToolHistorySummary>;
+  toolSummaries?: ToolHistorySummaries;
   /** Canonical question state keyed by the provider tool-use identity. */
   agentInput?: ReadonlyMap<string, AgentInputEntry>;
+  /** The fold to continue, such as one restored from pages. Without it the fold lives in memory. */
+  sources?: DisplaySources;
+  /** Reads a folded entry by id. Without it the projection keeps each entry it folds. */
+  entry?: (id: string) => ConversationEntry | undefined;
 }
 
-interface ToolProjectionSource {
-  readonly index: number;
-  readonly part: ToolUsePart;
-  readonly blockId: string;
-  readonly timestamp: number;
-  /** The directory that the call ran in: the one in effect when the fold reached it (ARCH-DIRECTORIES-027). Its
-   *  result resolves against it, also when the result is recorded late. */
-  readonly executionCwd: string;
-  result?: ToolResultMessage;
-  resultTimestamp?: number;
+/** The inputs one render reads: a published revision of the fold and the
+ *  run summaries, question state, and result meta current when it was
+ *  taken. A reader keeps reading its scope while later folds advance. */
+export interface RenderScope {
+  readonly view: DisplaySourceView;
+  readonly summaries: ToolHistorySummaries;
+  readonly agentInput: ReadonlyMap<string, AgentInputEntry>;
+  readonly metaEpoch: number;
+  /** The assignment of each card this scope rendered. */
+  readonly assignments: Map<string, SubagentCardAssignment | undefined>;
 }
 
-/** Stateful per-entry tree fold. Snapshots copy the block list, while block
- * objects are replaced rather than mutated when later entries settle them. */
+/** A rendered call, reused while every input of its render is unchanged. */
+interface RenderedTool {
+  readonly summaries: ToolHistorySummaries;
+  readonly agentInput: ReadonlyMap<string, AgentInputEntry>;
+  readonly run: ToolHistorySummary | undefined;
+  readonly ownsRun: boolean | undefined;
+  readonly metaEpoch: number;
+  readonly block: AnyBlock;
+}
+
+/** Per-entry tree fold. The fold records the sources of its rows
+ *  (`DisplaySources`), and a row renders from its sources and the current
+ *  run summaries, question state, and result meta. So a later summary or
+ *  result changes the rows it settles without a second fold, and a restored
+ *  fold renders any row without reading the rest of the branch. */
 export class TreeBlockProjection {
-  readonly watchDeliveries = new WatchDeliveries();
-  private readonly blocks: AnyBlock[] = [];
-  /** Slots holding transcript-hidden plumbing. They remain in the array so
-   * tool indices stay stable and are dropped from every snapshot. */
-  private readonly hiddenBlockIndices = new Set<number>();
-  private readonly toolIndexByUseId = new Map<string, ToolProjectionSource>();
-  private readonly toolSourcesByUseId = new Map<string, ToolProjectionSource[]>();
-  private readonly toolUseOccurrences = new Map<string, number>();
+  private readonly sources: DisplaySources;
+  private readonly watchDeliveries: WatchDeliveries;
+  private readonly kept = new Map<string, ConversationEntry>();
+  private readonly readEntry: (id: string) => ConversationEntry | undefined;
+  private readonly keepsEntries: boolean;
   private readonly toolResultMeta: Map<string, ToolResultDisplayMeta>;
-  private readonly toolSummaries: Map<string, ToolHistorySummary>;
-  private readonly summaryIdByTarget = new Map<string, string>();
-  private readonly controlsByTarget = new Map<string, ToolProjectionSource[]>();
-  /** Subagent calls in conversation order: the input to card ownership. */
-  private readonly subagentCalls: ToolProjectionSource[] = [];
-  private subagentAssignments: ReadonlyMap<string, SubagentCardAssignment> | undefined;
-  /** The directory in effect at the fold's position: the creation directory, advanced by each recorded move. */
-  private executionCwd: string;
-  private readonly startExecutionCwd: string;
-  private readonly agentInput: ReadonlyMap<string, AgentInputEntry>;
-  // A paused or exited turn's record was folded and no human message has
-  // followed it yet: the next assistant entry continues that turn, which the
-  // transcript names the way the live session does when it resumes.
-  private awaitingResume = false;
+  private summaries: ToolHistorySummaries;
+  private agentInput: ReadonlyMap<string, AgentInputEntry>;
+  private current?: RenderScope;
+  private metaEpoch = 0;
+  private readonly rendered = new WeakMap<ToolSource, RenderedTool>();
+  private readonly collapsedRendered = new WeakMap<ToolSource, RenderedTool>();
+  private readonly entryProjections = new WeakMap<ConversationEntry, Map<boolean, EntryProjection>>();
 
   constructor(opts: TreeBlockProjectionOptions) {
-    this.startExecutionCwd = opts.executionCwd;
-    this.executionCwd = opts.executionCwd;
+    this.sources = opts.sources ?? new DisplaySources(opts.executionCwd);
+    this.watchDeliveries = this.sources.watches();
+    this.keepsEntries = opts.entry === undefined;
+    this.readEntry = opts.entry ?? ((id) => this.kept.get(id));
     this.toolResultMeta = new Map(opts.toolResultMeta);
-    this.toolSummaries = new Map(opts.toolSummaries);
-    for (const summary of this.toolSummaries.values()) this.indexSummary(summary);
+    this.summaries = opts.toolSummaries ?? NO_SUMMARIES;
     this.agentInput = opts.agentInput ?? new Map();
   }
 
-  add(entry: ConversationTreeTranscriptEntry): void {
+  /** Folds an entry, then the runtime workflow invocations that follow it. */
+  add(entry: ConversationTreeTranscriptEntry, runtimeInvocations: readonly ToolExecutionEntry[] = []): void {
     if (entry.kind === "degraded") {
-      this.append(entry.block);
+      this.pushSlot({ kind: "block", identity: blockIdentity(entry.block), block: entry.block }, entry.block);
       return;
     }
-    switch (entry.kind) {
-      case "message":
-        this.projectMessage(entry);
-        return;
-      case "compaction":
-        this.append({ kind: "system", id: entry.id, message: formatCompactionReport(entry.tokensBefore, entry.tokensAfter), timestamp: entryTimestamp(entry) });
-        return;
-      case "branch_summary":
-        this.append({ kind: "system", id: entry.id, message: `Branch summary: ${entry.summary}`, timestamp: entryTimestamp(entry) });
-        return;
-      case "session_info":
-      case "leaf":
-        return;
-      default:
-        throw malformedEntry(entry);
+    const sources = this.sources;
+    if (this.keepsEntries) this.kept.set(entry.id, entry);
+    const resumed = sources.awaitingResume;
+    const projection = projectEntry(entry, resumed);
+    if (projection.launch) sources.launch();
+    const timestamp = entry.kind === "message" ? entryTimestamp(entry) : 0;
+    for (const item of projection.items) {
+      if (item.kind === "block") {
+        const { block } = item;
+        if (block.kind === "system" && block.watch) this.watchDeliveries.add(block.id, block.watch, block.message);
+        this.pushSlot({ kind: "entry", identity: blockIdentity(block), entryId: entry.id, ...(resumed ? { resumed: true as const } : {}) }, block);
+      } else if (item.kind === "tool") {
+        this.registerTool(item.part, { entryId: entry.id, part: item.index }, timestamp);
+      } else {
+        this.settle(entry.id, item.message, timestamp);
+      }
     }
+    for (const invocation of runtimeInvocations) this.addRuntimeWorkflowInvocation(invocation);
+    sources.finishEntry(entry.id, projection.awaitingResume);
+  }
+
+  /** Folds runtime workflow invocations after the ones that already follow
+   *  `entryId`. The caller proves with `DisplaySources.endsWith` that
+   *  `entryId` is the entry folded last and that no other row follows it. */
+  follow(entryId: string, runtimeInvocations: readonly ToolExecutionEntry[]): void {
+    for (const invocation of runtimeInvocations) this.addRuntimeWorkflowInvocation(invocation);
+    this.sources.finishEntry(entryId, this.sources.awaitingResume);
+  }
+
+  /** Restates a folded runtime workflow invocation, such as with its result.
+   *  Its call input fixes where its row is, so the row keeps its place. */
+  restate(invocation: ToolExecutionEntry): void {
+    this.sources.restateRuntimeCall(runtimeCall(invocation));
   }
 
   updateToolResultMeta(toolUseId: string, meta: ToolResultDisplayMeta): void {
-    const sources = this.toolSourcesByUseId.get(toolUseId);
-    if (!sources) return;
+    if (!this.sources.hasCall(toolUseId)) return;
     this.toolResultMeta.set(toolUseId, { ...this.toolResultMeta.get(toolUseId), ...meta });
-    for (const source of sources) this.resettle(source);
+    this.metaEpoch += 1;
   }
 
-  updateToolSummary(run: ToolHistorySummary): void {
-    if (!run.toolUseId) return;
-    this.toolSummaries.set(run.toolUseId, run);
-    this.indexSummary(run);
-    this.subagentAssignments = undefined;
-    const sources = new Set(this.toolSourcesByUseId.get(run.toolUseId));
-    // A control row states its target's latest run, so any change to that run
-    // changes the row.
-    if (run.linkUri) {
-      for (const source of this.controlsByTarget.get(run.linkUri) ?? []) sources.add(source);
-    }
-    for (const source of sources) this.resettle(source);
+  /** Renders from these summaries and this question state from now on. The
+   *  question state also decides how calls folded after this call render. */
+  useAuxiliary(summaries: ToolHistorySummaries, agentInput: ReadonlyMap<string, AgentInputEntry>): void {
+    this.summaries = summaries;
+    this.agentInput = agentInput;
   }
 
   /** Projects runtime-origin evidence through the ordinary workflow card path.
    * The projection-only result marker is never conversation or provider history. */
-  addRuntimeWorkflowInvocation(tool: ToolExecutionEntry): void {
-    if (!tool.runtimeOrigin || tool.toolName !== installedRuntimeInvocationTool().name || !tool.input) {
-      throw new Error(`Runtime workflow invocation ${tool.toolUseId} is incomplete`);
-    }
-    const result: ToolResultMessage = {
-      kind: "toolResult",
-      toolUseId: tool.toolUseId,
-      // A Flywheel-made invocation has no parent call, and only a nested
-      // result records its full text, so its result states its preview.
-      content: [{ type: "text", text: tool.contentPreview ?? "" }],
-      ...(tool.resultOutcome !== undefined && tool.resultOutcome !== "ok" ? { isError: true } : {}),
-      ...(tool.resultOutcome === "interrupted" ? { interrupted: true } : {}),
-    };
-    this.projectToolUse(
-      { type: "tool_use", id: tool.toolUseId, name: tool.toolName, input: tool.input },
-      tool.calledAt ?? 0,
-      result,
-      tool.completedAt,
-    );
+  private addRuntimeWorkflowInvocation(tool: ToolExecutionEntry): void {
+    const runtime = runtimeCall(tool);
+    this.registerTool(runtime.part, { runtime }, runtime.timestamp);
   }
 
   /** The directory that a projected call ran in, for a reader that resolves what the call names. */
   toolExecutionCwd(block: ToolEntry | AgentGroupBlock): string {
-    return this.toolSourcesByUseId.get(rawToolUseId(block.id))?.find((candidate) => candidate.blockId === block.id)?.executionCwd ?? this.executionCwd;
+    return this.sources.tool(block.id)?.executionCwd ?? this.sources.executionCwd;
   }
 
   snapshot(): AnyBlock[] {
-    const blocks = this.blocks.filter((_, index) => !this.hiddenBlockIndices.has(index));
+    const view = this.sources.publish();
+    const scope = this.scope(view);
+    const blocks = Array.from({ length: view.frontier.slots }, (_, index) => this.render(scope, index));
     if (!this.toolResultMeta.size) return blocks;
     const records = new Map<string, WatchCommand>();
     for (const [id, meta] of this.toolResultMeta) if (meta.watchCommand) records.set(id, meta.watchCommand);
-    return records.size ? blocks.map(this.watchDeliveries.snapshot(records, id => this.toolIndexByUseId.has(id)).decorate) : blocks;
+    return records.size ? blocks.map(this.watchDeliveries.snapshot(records, id => view.latest.get(id) !== undefined).decorate) : blocks;
+  }
+
+  /** The scope of a render of `view` with the current summaries, question state, and result meta. */
+  scope(view: DisplaySourceView = this.sources.publish()): RenderScope {
+    const current = this.current;
+    if (current?.view === view && current.summaries === this.summaries && current.agentInput === this.agentInput && current.metaEpoch === this.metaEpoch) return current;
+    this.current = { view, summaries: this.summaries, agentInput: this.agentInput, metaEpoch: this.metaEpoch, assignments: new Map() };
+    return this.current;
+  }
+
+  /** The base row of one slot of a published revision: the row before its
+   *  result meta, with the run summary the fold states. A `collapsed` row is
+   *  read for a range: a tool row whose result text is over the live cap
+   *  states its line count and reads no result entry. */
+  render(scope: RenderScope, index: number, collapsed = false): AnyBlock {
+    const { view } = scope;
+    const slot = view.slot(index);
+    switch (slot.kind) {
+      case "block": return slot.block;
+      case "tool": return this.renderTool(scope, slot.source, collapsed && slot.source.collapsedResult !== undefined);
+      case "blocked": {
+        const entry = this.entryOf(slot.entryId);
+        return blockedRow(entry.id, resultMessageOf(entry), entryTimestamp(entry));
+      }
+      case "entry": {
+        const entry = this.entryOf(slot.entryId);
+        const row = this.projectionOf(entry, slot.resumed === true).items.find((item) => item.kind === "block" && blockIdentity(item.block) === slot.identity);
+        if (row?.kind !== "block") throw new Error(`Transcript entry ${entry.id} has no row ${slot.identity}`);
+        return row.block;
+      }
+    }
   }
 
   /** Decorate one selected tool occurrence without retaining its result body
    *  in the base fold. The reader names the run summary the row states, and
    *  takes that summary as its owner measured it, so a card states the
    *  figures its run's history measures while the fold reads none. */
-  toolBlockReader(block: ToolEntry | AgentGroupBlock): ToolBlockReader {
-    const source = this.toolSourcesByUseId.get(rawToolUseId(block.id))?.find((candidate) => candidate.blockId === block.id);
+  toolBlockReader(block: ToolEntry | AgentGroupBlock, scope: RenderScope = this.scope(), source: ToolSource | undefined = scope.view.tool(block.id)): ToolBlockReader {
     if (!source) return { read: () => block };
+    const { part, timestamp } = this.callOf(source);
     // The reader keeps the result this revision of the fold saw.
-    const { result, resultTimestamp: timestamp = source.timestamp } = source;
-    const assignment = this.subagentCardAssignment(source);
-    const run = this.toolSummary(source, assignment);
+    const settledBy = this.resultOf(source, timestamp);
+    const assignment = this.assignment(scope, source);
+    const run = this.runOf(scope, part, assignment);
     return {
       ...(run ? { run } : {}),
       read: (meta, measured = run) => {
         const counted = block.kind === "agentGroup" && measured !== run ? { ...block, ...runFigures(measured) } : block;
-        if (!result) return counted;
-        if (counted.kind !== "tool") return ownSubagentCard(settleContainerGroup(counted, result, timestamp, measured, meta, source.part.name), assignment);
-        // The base fold names a call's target before it reads the result, so a
-        // name that only the result states is applied here.
-        const named = meta?.targetName === undefined
-          ? counted
-          : { ...counted, ...resolveToolRowPresentation(counted.name, source.part.input, source.executionCwd, { targetDescription: meta.targetName }) };
-        return settleToolEntry(named, result, meta, source.executionCwd, measured);
+        if (!settledBy) return counted;
+        if (counted.kind !== "tool") return ownSubagentCard(settleContainerGroup(counted, settledBy.result, settledBy.timestamp, measured, meta, part.name), assignment);
+        return settleRow(counted, part, source, settledBy.result, meta, measured);
       },
     };
   }
 
+  /** Decorate a tool row of a range as `toolBlockReader` does. A result text
+   *  over the live cap states its line count, so neither it nor its result
+   *  entry is read, and result meta can state its texts as digests. */
+  toolRowReader(block: ToolEntry, scope: RenderScope, source: ToolSource | undefined = scope.view.tool(block.id)): ToolRowReader {
+    if (!source) return { read: () => block };
+    const { part, timestamp } = this.callOf(source);
+    const result = source.collapsedResult ?? this.resultOf(source, timestamp)?.result;
+    const run = this.runOf(scope, part, this.assignment(scope, source));
+    return {
+      ...(run ? { run } : {}),
+      read: (meta, measured = run) => result ? settleRow(block, part, source, result, meta, measured) : block,
+    };
+  }
+
+  private entryOf(id: string): ConversationEntry {
+    const entry = this.readEntry(id);
+    if (!entry) throw new Error(`Transcript source entry ${id} is missing`);
+    return entry;
+  }
+
+  /** Entries are immutable, so one entry renders its rows once per resume state. */
+  private projectionOf(entry: ConversationEntry, resumed: boolean): EntryProjection {
+    let projections = this.entryProjections.get(entry);
+    if (!projections) {
+      projections = new Map();
+      this.entryProjections.set(entry, projections);
+    }
+    const cached = projections.get(resumed);
+    if (cached) return cached;
+    const projection = projectEntry(entry, resumed);
+    projections.set(resumed, projection);
+    return projection;
+  }
+
   /** Text from separate entries never joins: two replies stay two rows even
    *  when a hidden entry, such as a runtime notice, is all that separates them. */
-  private append(block: AnyBlock): number {
-    return this.blocks.push(block) - 1;
+  private pushSlot(slot: SlotSource, block: AnyBlock): void {
+    this.sources.appendRow(slot, isVisibleMessageBlock(block));
   }
 
-  private projectMessage(entry: Extract<ConversationEntry, { kind: "message" }>): void {
-    const timestamp = entryTimestamp(entry);
-    const message = entry.message;
-    const turnEnd = turnEndOfEntry(entry);
-    if (!isVisibleTurnEnd(turnEnd)) {
-      // A planned replacement's cut and the automatic Resume after it are
-      // invisible: the transcript reads as one uninterrupted turn.
-      this.awaitingResume = false;
-      return;
-    }
-    if (turnEnd?.reason === "paused" || turnEnd?.reason === "crash") {
-      // The record itself is model-facing prose; the row says what a person
-      // needs, in the words the live session used when it happened.
-      this.append({ kind: "system", id: entry.id, message: turnEnd.reason === "paused" ? interruptedLabel(turnEnd.pausedBy) : UNEXPECTED_EXIT_LABEL, timestamp });
-      this.awaitingResume = true;
-      return;
-    }
-    // A settled record answers only its own exchange, so it leaves a turn
-    // that waits on Resume waiting. A runtime refusal stays visible as a system
-    // row. Historical completion and reset records are model-facing only.
-    const settledRecord = turnEnd?.reason === "settled";
-    if (settledRecord && (isHistoricalCompletionEntry(entry.id) || isContextResetRecord(entry.id))) return;
-    if (settledRecord && message.kind === "user" && message.origin === "system") {
-      this.append({ kind: "system", id: entry.id, message: contentText(message.content), timestamp });
-      return;
-    }
-    // The Resume's own continuation message says it resumed, so a Resume cut
-    // again before it replied still reads as one; a reply stands in for it
-    // where the continuation had no message (an older crash resume).
-    const resumeContinuation = message.kind === "user" && message.origin === "system" && message.content === CONTINUATION_MESSAGES.resumed;
-    if (this.awaitingResume && (message.kind === "assistant" || resumeContinuation)) {
-      this.append({ kind: "system", id: `${entry.id}:resumed`, message: RESUMED_LABEL, timestamp });
-      this.awaitingResume = false;
-    } else if (message.kind === "user" && message.origin !== "system" && !settledRecord) {
-      this.awaitingResume = false;
-    }
-    switch (message.kind) {
-      case "user":
-        // A subagent's own calls run where its launch put it, whatever the copied history before its assignment moved.
-        if (message.producer?.kind === "launch") this.executionCwd = this.startExecutionCwd;
-        this.projectUserMessage(entry.id, message, timestamp);
-        return;
-      case "assistant":
-        if (typeof message.content === "string") {
-          if (message.content.trim()) this.append({ kind: "text", id: entry.id, content: message.content, timestamp });
-          return;
-        }
-        // Every row keeps the identity and position the live display gave it,
-        // so a reopened or reseeded transcript indexes the blocks a client
-        // already holds. Progress updates and signed narration are public
-        // text; other thinking is a thought row, which clients show only when
-        // Show thinking is on.
-        for (const { part, index: partIndex, text } of assistantContentRuns(message.content)) {
-          if (part.type === "text") {
-            if (text?.trim()) this.append({ kind: "text", id: `${entry.id}:${partIndex}`, content: text, timestamp });
-          } else if (part.type === "thinking" && isProgressUpdate(part)) {
-            if (part.thinking.trim()) this.append({ kind: "text", id: `${entry.id}:${partIndex}`, content: redactSecrets(part.thinking), timestamp });
-          } else if (part.type === "thinking") {
-            if (part.thinking.trim()) this.append({ kind: "thinking", id: `${entry.id}:${partIndex}`, content: part.thinking, status: "completed", timestamp });
-          } else if (part.type === "reasoning") {
-            const summary = reasoningSummaryText(part);
-            if (summary.trim()) this.append({ kind: "thinking", id: `${entry.id}:${partIndex}`, content: summary, status: "completed", timestamp });
-          } else if (part.type === "image") {
-            this.append({ kind: "system", id: `${entry.id}:${partIndex}`, message: `[image: ${part.mediaType}]`, timestamp });
-          } else if (part.type === "tool_use") {
-            const lead = getToolDisplay(canonicalize(part.name)).leadingText?.(part.input);
-            if (lead) this.append({ kind: "text", id: `${entry.id}:${partIndex}:lead`, content: lead, timestamp });
-            this.projectToolUse(part, timestamp);
-          } else {
-            throw malformedContentPart(part);
-          }
-        }
-        return;
-      case "toolResult": {
-        const source = this.toolIndexByUseId.get(message.toolUseId);
-        if (!source) {
-          throw new Error(`Malformed session tree toolResult ${entry.id}: missing/mismatched toolUseId ${message.toolUseId}`);
-        }
-        source.result = message;
-        source.resultTimestamp = timestamp;
-        const call = childCall(source.part);
-        if (ownsSubagentCard(call)) this.subagentAssignments = undefined;
-        if (call?.kind === "resume" && call.target && message.isError !== true) {
-          this.resettleTarget(call.target);
-        } else {
-          this.resettle(source);
-        }
-        // The calls after a move run in its directory.
-        if (message.executionDirectory !== undefined) this.executionCwd = message.executionDirectory;
-        const settled = this.blocks[source.index];
-        if (settled?.kind === "tool" && message.blocked === true) {
-          const display = getToolDisplay(settled.name);
-          if (!isHiddenFromTranscript(display, source.part.input)) {
-            this.append({ kind: "userMessage", id: `${entry.id}:blocked`, content: resultText(message), timestamp, pending: false, injected: true });
-          }
-        }
-        return;
-      }
-      case "system":
-        this.append({
-          kind: "system",
-          id: entry.id,
-          message: message.content,
-          timestamp,
-          // The notice's own evidence, on the notice block: no tool row is
-          // synthesized for a write no tool call in this branch made.
-          ...("mutationEvidence" in message ? { mutationEvidence: message.mutationEvidence } : {}),
-        });
-        return;
-      case "compactionSummary":
-        this.append({ kind: "system", id: entry.id, message: message.content, timestamp });
-        return;
-      default:
-        throw malformedMessage(message);
-    }
-  }
-
-  private projectUserMessage(id: string, message: Extract<MessageEntry["message"], { kind: "user" }>, timestamp: number): void {
-    // Inline step/skill invocations render as their divider plus the raw
-    // user arguments; the expanded prompt body is model-facing only.
-    if (message.invocation) {
-      this.append({ kind: "divider", id: invocationBoundaryId(id), label: message.invocation.label, timestamp });
-      if (message.invocation.args) {
-        this.append({ kind: "userMessage", id, content: message.invocation.args, timestamp, pending: false, injected: false, ...(message.submissionIds?.length ? { submissionIds: message.submissionIds } : {}) });
-      }
-      return;
-    }
-    // A watch notice is a row named by the command's summary or text under
-    // the notice's key, as the live display paints it (PI-AGENT-159). A held notice commits
-    // under its one key as the entry id, so the id is the key.
-    const watch = message.origin === "system" ? watchNoticeRow([id], contentText(message.content)) : undefined;
-    if (watch) {
-      this.watchDeliveries.add(id, watch.watch, watch.text);
-      this.append({ kind: "system", id, message: watch.text, timestamp, watch: watch.watch });
-    } else if (message.origin !== "system" || isBriefEntry(id)) {
-      // System-origin user-role messages are model-visible but hidden from the
-      // user, matching the live renderer, which never paints them. An
-      // agent's brief is the one that stays a row: the agent view opens with
-      // it, and the workflow transcript filters it out with the other
-      // seeded prompts.
-      this.append(userMessageRow(id, message, timestamp));
-    }
-  }
-
-  private projectToolUse(
-    part: ToolUsePart,
-    timestamp: number,
-    result?: ToolResultMessage,
-    resultTimestamp?: number,
-  ): void {
-    const occurrence = (this.toolUseOccurrences.get(part.id) ?? 0) + 1;
-    this.toolUseOccurrences.set(part.id, occurrence);
-    // A damaged branch can repeat a provider toolUseId. Keep list identity
-    // unique while durable-fact joins continue to use the raw provider id.
-    const blockId = occurrence === 1 ? part.id : `${part.id}#${occurrence}`;
-    const source: ToolProjectionSource = {
-      index: this.blocks.length,
-      part,
-      blockId,
-      timestamp,
-      executionCwd: this.executionCwd,
-      ...(result ? { result } : {}),
-      ...(resultTimestamp !== undefined ? { resultTimestamp } : {}),
-    };
-    this.toolIndexByUseId.set(part.id, source);
-    const sources = this.toolSourcesByUseId.get(part.id);
-    if (sources) sources.push(source);
-    else this.toolSourcesByUseId.set(part.id, [source]);
-    const call = childCall(part);
-    if (ownsSubagentCard(call)) {
-      this.subagentCalls.push(source);
-      this.subagentAssignments = undefined;
-    }
-    if (call?.target) {
-      const controls = this.controlsByTarget.get(call.target);
-      if (controls) controls.push(source);
-      else this.controlsByTarget.set(call.target, [source]);
-    }
-    const assignment = this.subagentCardAssignment(source);
-    const base = projectToolUse(part, blockId, timestamp, source.executionCwd, this.toolSummary(source, assignment), this.agentInput.get(part.id), this.targetDescription(part));
-    const projected = base.kind === "agentGroup" ? ownSubagentCard(base, assignment) : base;
-    this.append(projected);
+  private registerTool(part: ToolUsePart, call: ToolSource["call"], timestamp: number): void {
+    const sources = this.sources;
+    const blockId = sources.addOccurrence(part.id);
+    const child = childCall(part);
     const interaction = this.agentInput.get(part.id);
-    if (projected.kind === "degraded" && interaction?.kind === "unreadable") {
-      for (const gap of interaction.gaps.slice(1)) this.append({ ...gap, id: `${gap.id}:${blockId}` });
+    // The row before any run summary decides visibility: only a tool row
+    // can be plumbing, and a continuation that a summary turns into a card
+    // is a control that shows.
+    const unsettled = projectToolUse(part, blockId, timestamp, sources.executionCwd, undefined, interaction, undefined);
+    const hidden = unsettled.kind === "tool" && isHiddenFromTranscript(getToolDisplay(unsettled.name), part.input);
+    sources.registerTool({
+      blockId, call, row: unsettled.kind === "tool",
+      ...(hidden ? {} : { identity: blockIdentity(unsettled) }),
+      inline: unsettled.kind === "tool" && unsettled.name === "code",
+      card: unsettled.kind === "agentGroup" || child?.kind === "retry" || child?.kind === "resume",
+      ...(ownsSubagentCard(child) ? { subagent: { cardId: blockId, toolUseId: part.id, kind: child?.kind, ...(child?.target ? { target: child.target } : {}) } } : {}),
+    });
+    if (hidden) return;
+    if (unsettled.kind === "degraded" && interaction?.kind === "unreadable") {
+      for (const gap of interaction.gaps.slice(1)) {
+        const row = { ...gap, id: `${gap.id}:${blockId}` };
+        this.pushSlot({ kind: "block", identity: blockIdentity(row), block: row }, row);
+      }
     }
-    this.trackToolVisibility(source.index, projected, part.input);
-    if (result) this.resettle(source);
   }
 
-  private resettle(source: ToolProjectionSource): void {
-    const assignment = this.subagentCardAssignment(source);
-    const run = this.toolSummary(source, assignment);
-    const projected = projectToolUse(source.part, source.blockId, source.timestamp, source.executionCwd, run, this.agentInput.get(source.part.id), this.targetDescription(source.part));
-    const settled = projected.kind === "question" || projected.kind === "degraded" || !source.result
+  private settle(entryId: string, message: ToolResultMessage, timestamp: number): void {
+    const source = this.sources.recordResult(entryId, message, (call) => collapseResult(message, () => this.callOf(call).part.name));
+    if (source.row && source.slot !== undefined && message.blocked === true) {
+      const row = blockedRow(entryId, message, timestamp);
+      this.pushSlot({ kind: "blocked", identity: blockIdentity(row), entryId }, row);
+    }
+  }
+
+  private callOf(source: ToolSource) {
+    if ("runtime" in source.call) return source.call.runtime;
+    const entry = this.entryOf(source.call.entryId);
+    const message = entry.kind === "message" ? entry.message : undefined;
+    const part = message?.kind === "assistant" && typeof message.content !== "string" ? message.content[source.call.part] : undefined;
+    if (part?.type !== "tool_use") throw new Error(`Transcript source ${source.blockId} names no tool call`);
+    return { part, timestamp: entryTimestamp(entry) };
+  }
+
+  /** The result of a call and its time, which is the call's time when the result states none. */
+  private resultOf(source: ToolSource, callTimestamp: number): { readonly result: ToolResultMessage; readonly timestamp: number } | undefined {
+    if ("runtime" in source.call) return { result: source.call.runtime.result, timestamp: source.call.runtime.resultTimestamp ?? callTimestamp };
+    if (source.resultEntryId === undefined) return undefined;
+    const entry = this.entryOf(source.resultEntryId);
+    return { result: resultMessageOf(entry), timestamp: entryTimestamp(entry) };
+  }
+
+  private renderTool(scope: RenderScope, source: ToolSource, collapsed: boolean): AnyBlock {
+    const { summaries, agentInput, metaEpoch } = scope;
+    // A new call can reassign cards, so a card keys on the run it is assigned.
+    const assignment = this.assignment(scope, source);
+    const run = assignment?.run;
+    const ownsRun = assignment?.ownsRun;
+    const rendered = collapsed ? this.collapsedRendered : this.rendered;
+    const cached = rendered.get(source);
+    if (cached?.summaries === summaries && cached.agentInput === agentInput && cached.metaEpoch === metaEpoch && cached.run === run && cached.ownsRun === ownsRun) return cached.block;
+    const block = this.projectTool(scope, source, assignment, collapsed);
+    rendered.set(source, { summaries, agentInput, metaEpoch, run, ownsRun, block });
+    return block;
+  }
+
+  private projectTool(scope: RenderScope, source: ToolSource, assignment: SubagentCardAssignment | undefined, collapsed: boolean): AnyBlock {
+    const { part, timestamp } = this.callOf(source);
+    const run = this.runOf(scope, part, assignment);
+    const meta = this.toolResultMeta.get(part.id);
+    const projected = projectToolUse(part, source.blockId, timestamp, source.executionCwd, run, scope.agentInput.get(part.id), this.targetDescription(scope, part));
+    if (projected.kind === "question" || projected.kind === "degraded") return projected;
+    const collapsedResult = collapsed && projected.kind === "tool" ? source.collapsedResult : undefined;
+    if (projected.kind === "tool" && collapsedResult) return settleToolEntry(projected, collapsedResult, meta, source.executionCwd, run);
+    const settledBy = this.resultOf(source, timestamp);
+    const settled = !settledBy
       ? projected
       : projected.kind === "tool"
-        ? settleToolEntry(projected, source.result, this.toolResultMeta.get(source.part.id), source.executionCwd, run)
-        : settleContainerGroup(projected, source.result, source.resultTimestamp ?? source.timestamp, run, this.toolResultMeta.get(source.part.id), source.part.name);
-    const owned = settled.kind === "agentGroup" ? ownSubagentCard(settled, assignment) : settled;
-    this.blocks[source.index] = owned;
-    this.trackToolVisibility(source.index, owned, source.part.input);
+        ? settleToolEntry(projected, settledBy.result, meta, source.executionCwd, run)
+        : settleContainerGroup(projected, settledBy.result, settledBy.timestamp, run, meta, part.name);
+    return settled.kind === "agentGroup" ? ownSubagentCard(settled, assignment) : settled;
   }
 
   /** The run a subagent call's card states and whether it owns that run.
    *  Only subagent calls carry run summaries, so other tools have none. */
-  private subagentCardAssignment(source: ToolProjectionSource): SubagentCardAssignment | undefined {
-    if (!ownsSubagentCard(childCall(source.part))) return undefined;
-    this.subagentAssignments ??= assignSubagentCards(this.subagentCalls.map((candidate) => {
-      const call = childCall(candidate.part);
-      const accepted = candidate.result !== undefined && candidate.result.isError !== true;
-      return { cardId: candidate.blockId, toolUseId: candidate.part.id, kind: call?.kind, ...(call?.target ? { target: call.target } : {}), accepted };
-    }), this.toolSummaries);
-    return this.subagentAssignments.get(source.blockId);
+  private assignment(scope: RenderScope, source: ToolSource): SubagentCardAssignment | undefined {
+    if (source.subagent === undefined) return undefined;
+    const { assignments } = scope;
+    if (!assignments.has(source.blockId)) assignments.set(source.blockId, assignSubagentCard(source.subagent, scope.view.subagentCalls, scope.summaries));
+    return assignments.get(source.blockId);
   }
 
-  private toolSummary(
-    source: ToolProjectionSource,
-    assignment: SubagentCardAssignment | undefined,
-  ): ToolHistorySummary | undefined {
-    return canonicalize(source.part.name) === installedRuntimeInvocationTool().name
-      ? this.toolSummaries.get(source.part.id)
-      : assignment?.run;
-  }
-
-  private resettleTarget(target: string): void {
-    const sources = new Set(this.controlsByTarget.get(target));
-    for (const summary of this.toolSummaries.values()) {
-      if (summary.linkUri !== target) continue;
-      for (const source of this.toolSourcesByUseId.get(summary.toolUseId) ?? []) sources.add(source);
-    }
-    for (const source of sources) this.resettle(source);
-  }
-
-  private indexSummary(summary: ToolHistorySummary): void {
-    if (summary.linkUri && !this.summaryIdByTarget.has(summary.linkUri)) this.summaryIdByTarget.set(summary.linkUri, summary.toolUseId);
-  }
-
-  private descriptionForTarget(linkUri: string): string | undefined {
-    const id = this.summaryIdByTarget.get(linkUri);
-    return id === undefined ? undefined : this.toolSummaries.get(id)?.description;
+  private runOf(scope: RenderScope, part: ToolUsePart, assignment: SubagentCardAssignment | undefined): ToolHistorySummary | undefined {
+    return canonicalize(part.name) === installedRuntimeInvocationTool().name ? scope.summaries.get(part.id) : assignment?.run;
   }
 
   /** The name of the session a call addressed: the name its result states,
    *  or else the goal of the child session it names, when the transcript
    *  knows it. */
-  private targetDescription(part: ToolUsePart): string | undefined {
+  private targetDescription(scope: RenderScope, part: ToolUsePart): string | undefined {
     const stated = this.toolResultMeta.get(part.id)?.targetName;
     if (stated !== undefined) return stated;
     const target = childCall(part)?.target ?? targetSessionField(part.name, part.input).targetSessionId;
-    return target === undefined ? undefined : this.descriptionForTarget(target.startsWith("flywheel://") ? target : `flywheel://session/${target}`);
+    if (target === undefined) return undefined;
+    // The first summary that links a session describes it.
+    return scope.summaries.linking(target.startsWith("flywheel://") ? target : `flywheel://session/${target}`).first?.description;
   }
+}
 
-  /** Presentation-only visibility. Transcript-hidden plumbing never appears. */
-  private trackToolVisibility(index: number, block: AnyBlock, input: ToolUsePart["input"]): void {
-    if (block.kind !== "tool") return;
-    if (isHiddenFromTranscript(getToolDisplay(block.name), input)) this.hiddenBlockIndices.add(index);
-    else this.hiddenBlockIndices.delete(index);
+/** The summaries of a projection that has read none. */
+const NO_SUMMARIES: ToolHistorySummaries = Object.assign(new Map<string, ToolHistorySummary>(), { linking: () => ({}) });
+
+/** The call and result a runtime workflow invocation's evidence states. */
+function runtimeCall(tool: ToolExecutionEntry): RuntimeCall {
+  if (!tool.runtimeOrigin || tool.toolName !== installedRuntimeInvocationTool().name || !tool.input) {
+    throw new Error(`Runtime workflow invocation ${tool.toolUseId} is incomplete`);
   }
+  const part: ToolUsePart = { type: "tool_use", id: tool.toolUseId, name: tool.toolName, input: tool.input };
+  const result: ToolResultMessage = {
+    kind: "toolResult",
+    toolUseId: tool.toolUseId,
+    // A Flywheel-made invocation has no parent call, and only a nested
+    // result records its full text, so its result states its preview.
+    content: [{ type: "text", text: tool.contentPreview ?? "" }],
+    ...(tool.resultOutcome !== undefined && tool.resultOutcome !== "ok" ? { isError: true } : {}),
+    ...(tool.resultOutcome === "interrupted" ? { interrupted: true } : {}),
+  };
+  return { part, timestamp: tool.calledAt ?? 0, result, ...(tool.completedAt !== undefined ? { resultTimestamp: tool.completedAt } : {}) };
+}
+
+function required<T>(value: T | undefined, key: string): T {
+  if (value === undefined) throw new Error(`Transcript source ${key} is missing`);
+  return value;
+}
+
+function resultMessageOf(entry: ConversationEntry): ToolResultMessage {
+  if (entry.kind !== "message" || entry.message.kind !== "toolResult") throw new Error(`Transcript source entry ${entry.id} is not a tool result`);
+  return entry.message;
+}
+
+function blockedRow(entryId: string, message: ToolResultMessage, timestamp: number): AnyBlock {
+  return { kind: "userMessage", id: `${entryId}:blocked`, content: resultText(message), timestamp, pending: false, injected: true };
+}
+
+/** The base fold names a call's target before it reads the result, so a
+ *  name that only the result states is applied here. */
+function settleRow(block: ToolEntry, part: ToolUsePart, source: ToolSource, result: ToolResultMessage | CollapsedResult, meta: RowResultMeta | undefined, run: ToolHistorySummary | undefined): ToolEntry {
+  const named = meta?.targetName === undefined
+    ? block
+    : { ...block, ...resolveToolRowPresentation(block.name, part.input, source.executionCwd, { targetDescription: meta.targetName }) };
+  return settleToolEntry(named, result, meta, source.executionCwd, run);
+}
+
+/** A result as a row read for a range states it, when the text the row shows
+ *  is over the live cap. The row shows the text as the contract of the call
+ *  `toolName` names formats it, so the fold measures the formatted text while
+ *  it holds the result; only a result over the cap reads that name. A secret
+ *  mask can make a text longer, so only a text over the cap before it is
+ *  masked is measured; a shorter one is read. */
+function collapseResult(message: ToolResultMessage, toolName: () => string): CollapsedResult | undefined {
+  const text = resultText(message);
+  if (Buffer.byteLength(text, "utf8") <= LIVE_TOOL_BODY_BYTES) return undefined;
+  const shown = getToolDisplay(toolName()).formatResult?.(text) ?? text;
+  if (Buffer.byteLength(shown, "utf8") <= LIVE_TOOL_BODY_BYTES) return undefined;
+  const digest = resultTextDigest(shown);
+  if (digest.bytes <= LIVE_TOOL_BODY_BYTES) return undefined;
+  const line = resultLine(message, text);
+  return {
+    digest,
+    ...(message.interrupted === true ? { interrupted: true as const } : {}),
+    ...(message.blocked === true ? { blocked: true as const } : {}),
+    ...(message.isError === true ? { isError: true as const } : {}),
+    ...(line === undefined ? {} : { line }),
+  };
+}
+
+/** The status line of a blocked result or the error line of a failed one. */
+function resultLine(result: Pick<ToolResultMessage, "blocked" | "isError">, text: string): string | undefined {
+  if (result.blocked === true) return blockedStatusLine(text);
+  return result.isError === true ? launderToolError(text) : undefined;
 }
 
 /** One selected tool occurrence of the base fold. */
@@ -489,6 +454,12 @@ export interface ToolBlockReader {
   readonly run?: ToolHistorySummary;
   /** The row with its result meta and the given run summary. */
   read(meta: ToolResultDisplayMeta | undefined, run?: ToolHistorySummary): AnyBlock;
+}
+
+/** One tool row of a range, as `toolRowReader` reads it. */
+interface ToolRowReader {
+  readonly run?: ToolHistorySummary;
+  read(meta: RowResultMeta | undefined, run?: ToolHistorySummary): ToolEntry;
 }
 
 /** The figures a card states from the run summary it is given: its
@@ -643,14 +614,22 @@ function settleContainerGroup(
   return { ...group, status: "completed", duration, ...(summary === undefined ? {} : { summary }) };
 }
 
-function settleToolEntry(call: ToolEntry, result: ToolResultMessage, meta: ToolResultDisplayMeta | undefined, executionCwd: string, run?: ToolHistorySummary): ToolEntry {
+/** A collapsed result or collapsed meta settles the row a full one settles,
+ *  with each text over the live cap stated as its line count. */
+function settleToolEntry(call: ToolEntry, result: ToolResultMessage | CollapsedResult, meta: RowResultMeta | undefined, executionCwd: string, run?: ToolHistorySummary): ToolEntry {
   // Only the result says that a call read its tool's contract (PI-AGENT-131), as on the live row.
-  const { invocationBody, proposedDiff, ...header } = call;
-  const rawResult = resultText(result);
+  const { invocationBody, proposedDiff, ...stated } = call;
+  const collapsed = "digest" in result;
+  const rawResult = collapsed ? result.digest : resultText(result);
+  const line = () => collapsed ? result.line : resultLine(result, resultText(result));
   const display = getToolDisplay(call.name);
   const ok = result.interrupted !== true && result.blocked !== true && result.isError !== true;
   const preserved = selectToolResultBody(display, meta?.contractRead ? undefined : invocationBody, ok,
     meta?.displayContent ?? rawResult, meta?.executionOutput, meta);
+  // A collapsed row states a body as text or as its line count, never both.
+  const { contentOmittedLines: _lines, ...withText } = stated;
+  const { content: _text, ...withLines } = stated;
+  const header = preserved.content !== undefined ? withText : preserved.contentOmittedLines !== undefined ? withLines : stated;
   const tool = {
     ...header,
     ...(meta?.contractRead ? contractReadRow(call.name) : {}),
@@ -688,12 +667,12 @@ function settleToolEntry(call: ToolEntry, result: ToolResultMessage, meta: ToolR
         break;
     }
   } else if (result.interrupted === true) settled = { ...tool, status: "interrupted" };
-  else if (result.blocked === true) settled = { ...tool, status: "blocked", statusMessage: blockedStatusLine(rawResult) };
-  else if (result.isError === true) settled = { ...tool, status: "error", errorMessage: launderToolError(rawResult) };
+  else if (result.blocked === true) settled = { ...tool, status: "blocked", statusMessage: required(line(), "status line") };
+  else if (result.isError === true) settled = { ...tool, status: "error", errorMessage: required(line(), "error line") };
   else if (meta?.statusMessage !== undefined) settled = { ...tool, status: "blocked", statusMessage: meta.statusMessage };
   else settled = { ...tool, status: "completed" };
-  if (display.resultContentFromExecutionOutput && preserved.content === undefined) {
-    const { content: _content, ...row } = settled;
+  if (display.resultContentFromExecutionOutput && preserved.content === undefined && preserved.contentOmittedLines === undefined) {
+    const { content: _content, contentOmittedLines: _omitted, ...row } = settled;
     settled = row;
   }
   const projected = {
@@ -716,16 +695,4 @@ function resultText(result: ToolResultMessage): string {
     .filter((part) => !(part.type === "text" && isDeliveryConfirmationText(part.text)))
     .map((part) => (part.type === "text" ? part.text : `[image: ${part.mediaType}]`))
     .join("\n");
-}
-
-function entryTimestamp(entry: ConversationEntry): number {
-  return Date.parse(entry.timestamp);
-}
-
-function malformedEntry(entry: { readonly kind: never }): Error {
-  return new Error(`Malformed session tree entry kind: ${String(entry.kind)}`);
-}
-
-function malformedMessage(message: { readonly kind: never }): Error {
-  return new Error(`Malformed session tree message kind: ${String(message.kind)}`);
 }

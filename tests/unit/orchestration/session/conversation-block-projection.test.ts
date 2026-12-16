@@ -14,6 +14,7 @@ import { FrontendOutputBlockSchema } from "../../../../src/protocol/transcript/t
 import { TreeBlockProjection } from "../../../../src/orchestration/session/conversation/transcript/conversation-block-projection"
 import { branchBlocks } from "../../../helpers/branch-blocks"
 import { projectFrontendOutputBlocks } from "../../../../src/orchestration/app-service/projections/output/frontend-output-blocks"
+import { summaryHistory } from "../../../helpers/tool-summaries.js"
 
 const CWD = resolve("/scratch/project")
 const T0 = "2026-07-02T10:00:00.000Z"
@@ -196,7 +197,7 @@ describe("tree -> output blocks re-projection", () => {
     const card = { done: 6, total: 6, failed: 0, finishedFailed: 0, running: 0, parked: 0, coverage: [{ text: "coverage required 2 of 3, 1 unsurveyed", tone: "failed" as const }], before: 0, after: 0, phases: [] }
     const completed = project([assistant, acknowledgement], {
       toolResultMeta: new Map([["workflow-1", { terminalOutcome: "ok", displayContent: "Workflow completed." }]]),
-      toolSummaries: new Map([["workflow-1", { toolUseId: "workflow-1", status: "completed", ownsSettlement: false, totalToolCount: 6, label: "Fanout Ui", card }]]),
+      toolSummaries: summaryHistory([["workflow-1", { toolUseId: "workflow-1", status: "completed", ownsSettlement: false, totalToolCount: 6, label: "Fanout Ui", card }]]),
     })[0]
     const failed = project([assistant, acknowledgement], {
       toolResultMeta: new Map([["workflow-1", { terminalOutcome: "error", displayContent: "Review failed." }]]),
@@ -205,7 +206,7 @@ describe("tree -> output blocks re-projection", () => {
     // Before its terminal result, the card reads the workflow's own state.
     const interrupted = project([assistant, acknowledgement], {
       toolResultMeta: new Map(),
-      toolSummaries: new Map([["workflow-1", { toolUseId: "workflow-1", status: "paused", pausedBy: "runtime", ownsSettlement: false, totalToolCount: 3, duration: 4000, linkUri: "flywheel://session/workflow-child" }]]),
+      toolSummaries: summaryHistory([["workflow-1", { toolUseId: "workflow-1", status: "paused", pausedBy: "runtime", ownsSettlement: false, totalToolCount: 3, duration: 4000, linkUri: "flywheel://session/workflow-child" }]]),
     })[0]
 
     expect(pending).toMatchObject({ kind: "agentGroup", containerKind: "workflow", status: "pending" })

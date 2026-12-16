@@ -17,7 +17,7 @@ describe("transcript subagent cursor", () => {
     const reader = asAsyncEventReadSurface(store)
     const cursor = createSubagentRunsByToolUseIdCursorReader(reader, sessionId)
     const empty = await cursor.replay()
-    expect(empty.runsByToolUseId.size).toBe(0)
+    expect(empty.runs.callCount()).toBe(0)
     expect(empty.position).toBe(0)
     appendCreatedSubagent(sessionId, "tool-agent")
     const populated = await cursor.replay()
@@ -27,10 +27,10 @@ describe("transcript subagent cursor", () => {
     if (!created) throw new Error("Missing child creation fact")
     expect(populated.position).toBe(created.position)
     expect(empty.position).toBe(0)
-    expect(populated.runsByToolUseId).toEqual(await readSubagentRunsByToolUseId(reader, sessionId))
+    expect(populated.runs.call("tool-agent")).toEqual((await readSubagentRunsByToolUseId(reader, sessionId)).get("tool-agent"))
 
     const unchanged = await cursor.replay()
-    expect(unchanged.runsByToolUseId).toBe(populated.runsByToolUseId)
+    expect(unchanged.runs.call("tool-agent")).toBe(populated.runs.call("tool-agent"))
     expect(unchanged.position).toBe(populated.position)
     expect([...unchanged.changedToolUseIds]).toEqual([])
 
@@ -41,7 +41,7 @@ describe("transcript subagent cursor", () => {
     if (!completed) throw new Error("Missing subagent completion fact")
     expect(updated.position).toBe(completed.position)
     expect(updated.position).toBeGreaterThan(populated.position)
-    expect(updated.runsByToolUseId).toEqual(await readSubagentRunsByToolUseId(reader, sessionId))
+    expect(updated.runs.call("tool-agent")).toEqual((await readSubagentRunsByToolUseId(reader, sessionId)).get("tool-agent"))
   })
 
   it("gives each reader of a parent's shared runs every change it has not seen", async () => {
@@ -50,15 +50,18 @@ describe("transcript subagent cursor", () => {
     const early = createSubagentRunsByToolUseIdCursorReader(reader, sessionId)
     appendCreatedSubagent(sessionId, "tool-agent")
     expect([...(await early.replay()).changedToolUseIds]).toEqual(["tool-agent"])
-    // A reader that joins after the fold restates every call once.
+    // A reader that joins after the fold starts at the current runs: it asks
+    // for the calls it shows, and collects only the changes after it began.
     const late = createSubagentRunsByToolUseIdCursorReader(reader, sessionId)
-    expect([...(await late.replay()).changedToolUseIds]).toEqual(["tool-agent"])
+    const joined = await late.replay()
+    expect([...joined.changedToolUseIds]).toEqual([])
+    expect(joined.runs.call("tool-agent")?.status).toBe("created")
     appendSubagentCompletion(sessionId, "tool-agent")
     expect([...(await late.replay()).changedToolUseIds]).toEqual(["tool-agent"])
     // The other reader's catch-up folded the completion, and this reader still sees it.
     const caughtUp = await early.replay()
     expect([...caughtUp.changedToolUseIds]).toEqual(["tool-agent"])
-    expect(caughtUp.runsByToolUseId.get("tool-agent")?.status).toBe("completed")
+    expect(caughtUp.runs.call("tool-agent")?.status).toBe("completed")
     expect([...(await early.replay()).changedToolUseIds]).toEqual([])
   })
 
@@ -72,8 +75,8 @@ describe("transcript subagent cursor", () => {
     const first = await cursor.replay()
     const second = await cursor.replay()
 
-    expect(first.runsByToolUseId.get("tool-agent")?.description).toBe("Locate it")
-    expect(second.runsByToolUseId).toEqual(await readSubagentRunsByToolUseId(reader, sessionId))
+    expect(first.runs.call("tool-agent")?.description).toBe("Locate it")
+    expect([...second.runs.calls()].map((toolUseId) => [toolUseId, second.runs.call(toolUseId)])).toEqual([...await readSubagentRunsByToolUseId(reader, sessionId)])
     expect([...second.changedToolUseIds]).toEqual([])
   })
 })

@@ -14,7 +14,7 @@ import type { TranscriptFollow } from "../../../../../src/tui/transcript/output-
 import type { TranscriptLayoutSlot } from "../../../../../src/tui/transcript/output-window/output-window-scroll.js"
 import { wheelProfileFor } from "../../../../../src/tui/transcript/output-window/output-window-wheel.js"
 import { DEFAULT_ESTIMATE, heightEstimatesFromBlocks } from "../../../../../src/tui/transcript/transcript-store/output-height-estimates.js"
-import { fakeRuntimeClient, liveView, rangeOk } from "../../hooks/_output-transcript-cache-fixtures.js"
+import { fakeRuntimeClient, flushRecovery, liveView, rangeOk } from "../../hooks/_output-transcript-cache-fixtures.js"
 import { scrollFrameHook } from "../../../../helpers/scroll-frame-hook.js"
 
 type TranscriptWindow = TranscriptSnapshot["window"]
@@ -95,6 +95,43 @@ async function renderWindow(
 
 
 describe("OutputWindow near-edge paging", () => {
+  it("jumps from the tail to Home and then to a distant thumb position without walking intervening pages", async () => {
+    const fake = fakeRuntimeClient({ chat: Array.from({ length: 4096 }, (_, i) => textBlock(`b${i}`, `answer ${i}`)) })
+    const { dispose, output } = createRoot(cleanup => ({ dispose: cleanup, output: createOutputTranscriptCache({ appService: fake.client }) }))
+    output.retain("chat")
+    await output.open("chat")
+    const [command, setCommand] = createSignal<OutputWindowCommand>()
+    const edges: string[] = []
+    const { result, scrollbox } = await renderWindow(output.bindSession(() => "chat"), direction => edges.push(direction), command)
+    try {
+      setCommand({ id: 1, type: "top" })
+      await flushRecovery()
+      await result.flush()
+      expect(fake.outputWindowRequests()[1]?.request.range).toMatchObject({ anchor: { kind: "atIndex", blockIndex: 0 }, maxBlocks: 128 })
+      expect(scrollbox.scrollTop).toBe(0)
+      expect(output.visibleRange("chat")?.window.startBlockIndex).toBe(0)
+      const bar = scrollbox.verticalScrollBar
+      const x = bar.x + bar.width - 1
+      const middle = bar.y + Math.floor(bar.height / 2)
+      await result.mockMouse.pressDown(x, bar.y)
+      await result.mockMouse.moveTo(x, middle)
+      await result.mockMouse.release(x, middle)
+      await result.flush()
+      await flushRecovery()
+      await result.flush()
+      const target = fake.outputWindowRequests()[2]?.request.range.anchor
+      if (target?.kind !== "atIndex") throw new Error("Expected a direct thumb read")
+      expect(target.blockIndex).toBeGreaterThan(1000)
+      expect(target.blockIndex).toBeLessThan(3100)
+      expect(result.captureCharFrame()).toContain(`answer ${target.blockIndex}`)
+      expect(fake.outputWindowCalls()).toBe(3)
+      expect(edges).toEqual([])
+    } finally {
+      result.renderer.destroy()
+      dispose()
+    }
+  })
+
   it("uses a loaded page's multiline heights for the first viewport cover", async () => {
     const fake = fakeRuntimeClient()
     const { dispose, output } = createRoot(cleanup => ({ dispose: cleanup, output: createOutputTranscriptCache({ appService: fake.client }) }))
@@ -109,7 +146,7 @@ describe("OutputWindow near-edge paging", () => {
     const { result, scrollbox } = await renderWindow(output.bindSession(() => "chat"), () => {}, command, slot)
     const mounts = spyOn(scrollbox, "add")
     try {
-      setCommand({ id: 1, type: "top" })
+      for (let id = 1; id <= 25; id++) setCommand({ id, type: "page-up" })
       await result.flush()
       mounts.mockClear()
       const older = Array.from({ length: 1000 }, (_, i) => textBlock(`older-${i}`, `answer ${i}\n${"line\n".repeat(23)}last`))
@@ -220,8 +257,8 @@ describe("OutputWindow near-edge paging", () => {
     }
   })
 
-  it("signals older while the viewport rests in the unhydrated top spacer", async () => {
-    const [snap] = createSignal<TranscriptSnapshot | undefined>(snapshot({
+  it("holds the painted rows while wheel input waits for older history and cancels the wait on reversal", async () => {
+    const [snap, setSnap] = createSignal<TranscriptSnapshot | undefined>(snapshot({
       blocks: Array.from({ length: 20 }, (_, i) => textBlock(`b${40 + i}`, `row ${40 + i}`)),
       totalBlocks: 100,
       window: windowOf({ startBlockIndex: 40, endBlockIndex: 59, hasBefore: true, hasAfter: true, estimatedRows: 20 }),
@@ -246,18 +283,26 @@ describe("OutputWindow near-edge paging", () => {
     try {
       const update = scrollFrameHook(scrollbox)
 
-      // The mid-history window opens anchored at its head (block 40); wheel up
-      // INTO the unhydrated top spacer.
+      // The mid-history window opens anchored at its head (block 40).
       update(16)
       const initialTop = scrollbox.scrollTop
+      const firstFrame = result.captureCharFrame()
       for (let i = 0; i < 4; i += 1) await result.mockMouse.scroll(2, 2, "up")
-      for (let i = 0; i < 3; i += 1) update(16) // frame-drained wheel backlog
-
+      await result.renderOnce()
       expect(edges).toContain("older")
-      expect(scrollbox.scrollTop).toBe(initialTop - 4)
-      // The controller enforces its authoritative offset over layout nudges.
-      update(16)
-      expect(scrollbox.scrollTop).toBe(initialTop - 4)
+      expect(scrollbox.scrollTop).toBe(initialTop)
+      expect(result.captureCharFrame()).toBe(firstFrame)
+      await result.mockMouse.scroll(2, 2, "down")
+      await result.renderOnce()
+      expect(scrollbox.scrollTop).toBe(initialTop + 1)
+      const reversed = result.captureCharFrame()
+      setSnap(snapshot({
+        blocks: Array.from({ length: 40 }, (_, i) => textBlock(`b${20 + i}`, `row ${20 + i}`)),
+        totalBlocks: 100,
+        window: windowOf({ startBlockIndex: 20, endBlockIndex: 59, hasBefore: true, hasAfter: true }),
+      }))
+      await result.flush()
+      expect(result.captureCharFrame().split("\n").map(line => line.slice(0, 32))).toEqual(reversed.split("\n").map(line => line.slice(0, 32)))
     } finally {
       result.renderer.destroy()
     }
@@ -314,7 +359,7 @@ describe("OutputWindow near-edge paging", () => {
       result.renderer.destroy()
     }
   })
-  it("runs edge detection for repeated page-up commands from the virtual top spacer", async () => {
+  it("keeps visible rows while Home and repeated Page Up wait for the head", async () => {
     const [snap] = createSignal<TranscriptSnapshot | undefined>(snapshot({
       blocks: Array.from({ length: 20 }, (_, i) => textBlock(`b${40 + i}`, `row ${40 + i}`)),
       totalBlocks: 100,
@@ -340,8 +385,10 @@ describe("OutputWindow near-edge paging", () => {
     const { scrollbox, result } = await renderWindow(view, (direction) => { edges.push(direction) }, command)
     try {
       const update = scrollFrameHook(scrollbox)
+      const before = result.captureCharFrame()
       setCommand({ id: 1, type: "top" })
       await result.flush()
+      expect(result.captureCharFrame()).toBe(before)
 
       edges.length = 0
       setCommand({ id: 2, type: "page-up" })

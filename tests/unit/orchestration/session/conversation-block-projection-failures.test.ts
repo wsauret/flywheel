@@ -7,6 +7,7 @@ import type { MessageEntry } from "../../../../src/orchestration/session/convers
 import { formatAgentFailureDisplay } from "../../../../src/infra/substrate/output/output-formatter"
 import type { ToolHistorySummary } from "../../../../src/orchestration/module-contract/module-seams"
 import { installedModules } from "../../../../src/orchestration/module-contract/module-catalog.js"
+import { summaryHistory } from "../../../helpers/tool-summaries.js"
 
 // Projection reads the module catalog, and the first read in a test process
 // loads the whole module registry: about 0.5 s here, and over 5 s on a loaded
@@ -83,7 +84,7 @@ describe("tree -> output blocks failed workflow runs", () => {
     const settledAs = (summary: ToolHistorySummary) => branchBlocks([assistant, acknowledgement], {
       executionCwd: CWD,
       toolResultMeta: new Map([["workflow-1", { terminalOutcome: "ok", displayContent: "Workflow failed." }]]),
-      toolSummaries: new Map([["workflow-1", summary]]),
+      toolSummaries: summaryHistory([["workflow-1", summary]]),
     })[0]
 
     expect(settledAs({ ...base, status: "error", failure: formatAgentFailureDisplay("Workflow failed") })).toMatchObject({ kind: "agentGroup", status: "error", failure: formatAgentFailureDisplay("Workflow failed"), duration: 5000 })

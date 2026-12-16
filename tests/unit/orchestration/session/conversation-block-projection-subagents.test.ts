@@ -5,7 +5,8 @@ import type { MessageEntry } from "../../../../src/orchestration/session/convers
 import { TreeBlockProjection } from "../../../../src/orchestration/session/conversation/transcript/conversation-block-projection"
 import { branchBlocks } from "../../../helpers/branch-blocks"
 import { formatToolInputProblems } from "../../../../src/orchestration/agent-runtime/tools/input/validate-input"
-import type { ToolHistorySummary } from "../../../../src/orchestration/module-contract/module-seams"
+
+import { summaryHistory } from "../../../helpers/tool-summaries.js"
 
 const CWD = "/scratch/project"
 const T0 = "2026-07-02T10:00:00.000Z"
@@ -20,7 +21,7 @@ describe("subagent conversation block reconstruction", () => {
   it.each(["completed", "partial"] as const)("replays a %s dispatch's selected handoff summary", (status) => {
     const assistant = entry({ kind: "assistant", content: [{ type: "tool_use", id: "dispatch", name: "subagent", input: { persona: "explorer", description: "Trace" } }] })
     const result = entry({ kind: "toolResult", toolUseId: "dispatch", content: [{ type: "text", text: JSON.stringify({ summary: "**Fixed** the issue. Tests pass." }) }] })
-    const [block] = branchBlocks([assistant, result], { executionCwd: CWD, toolSummaries: new Map([["dispatch", {
+    const [block] = branchBlocks([assistant, result], { executionCwd: CWD, toolSummaries: summaryHistory([["dispatch", {
       toolUseId: "dispatch", status, ownsSettlement: true, totalToolCount: 1, summary: "Fixed the issue",
     }]]) })
     expect(block).toMatchObject({ kind: "agentGroup", status, summary: "Fixed the issue" })
@@ -39,7 +40,7 @@ describe("subagent conversation block reconstruction", () => {
     const result = entry({ kind: "toolResult", toolUseId: "toolu_steer", content: [{ type: "text", text: "{\"status\":\"accepted\"}" }] })
     const [block] = branchBlocks([assistant, result], {
       executionCwd: CWD,
-      toolSummaries: new Map([["toolu_dispatch", {
+      toolSummaries: summaryHistory([["toolu_dispatch", {
         toolUseId: "toolu_dispatch",
         status: "completed",
         ownsSettlement: true,
@@ -57,7 +58,7 @@ describe("subagent conversation block reconstruction", () => {
   })
 
   it("shows a parent's process resume as its child's card, its interrupt and stop as rows that name the child, and hides its reads and a recorded stop of a command", () => {
-    const projection = new TreeBlockProjection({ executionCwd: CWD, toolSummaries: new Map([["dispatch", {
+    const projection = new TreeBlockProjection({ executionCwd: CWD, toolSummaries: summaryHistory([["dispatch", {
       toolUseId: "dispatch", status: "active", ownsSettlement: true, totalToolCount: 3, agentType: "reviewer",
       linkUri: "flywheel://session/c0ffee000001", description: "Trace repaint",
     }]]) })
@@ -110,7 +111,7 @@ describe("subagent conversation block reconstruction", () => {
     const launch = entry({ kind: "toolResult", toolUseId: "toolu_retry", content: [{ type: "text", text: "{\"status\":\"running\"}" }] })
     const [block] = branchBlocks([assistant, launch], {
       executionCwd: CWD,
-      toolSummaries: new Map<string, ToolHistorySummary>([
+      toolSummaries: summaryHistory([
         ["toolu_dispatch", {
           toolUseId: "toolu_dispatch",
           status: "error",
@@ -151,7 +152,7 @@ describe("subagent conversation block reconstruction", () => {
   })
 
   it("shows an accepted resume as a full row of the target's latest run and a rejected one as its own error", () => {
-    const projection = new TreeBlockProjection({ executionCwd: CWD, toolSummaries: new Map([["dispatch", {
+    const projection = new TreeBlockProjection({ executionCwd: CWD, toolSummaries: summaryHistory([["dispatch", {
       toolUseId: "dispatch", status: "active", ownsSettlement: true, totalToolCount: 3, agentType: "reviewer",
       linkUri: "flywheel://session/child", description: "Trace repaint",
     }]]) })
@@ -173,14 +174,14 @@ describe("subagent conversation block reconstruction", () => {
       { id: "rejected", status: "error" },
       { id: "resume-again", totalToolCount: 3, status: "active" },
     ])
-    projection.updateToolSummary({ toolUseId: "dispatch", status: "completed", ownsSettlement: true, totalToolCount: 4, agentType: "reviewer", linkUri: "flywheel://session/child", description: "Trace repaint" })
+    projection.useAuxiliary(summaryHistory([["dispatch", { toolUseId: "dispatch", status: "completed", ownsSettlement: true, totalToolCount: 4, agentType: "reviewer", linkUri: "flywheel://session/child", description: "Trace repaint" }]]), new Map())
     expect(projection.snapshot()).toMatchObject([
       { id: "dispatch", totalToolCount: 4, status: "interrupted" },
       { id: "resume", totalToolCount: 4, status: "interrupted" },
       { id: "rejected", status: "error" },
       { id: "resume-again", totalToolCount: 4, status: "completed" },
     ])
-    projection.updateToolSummary({ toolUseId: "dispatch", status: "error", failure: { title: "Subagent failed", message: "Provider failed", guidance: "Retry it" }, ownsSettlement: false, totalToolCount: 4, agentType: "reviewer", linkUri: "flywheel://session/child", description: "Trace repaint" })
+    projection.useAuxiliary(summaryHistory([["dispatch", { toolUseId: "dispatch", status: "error", failure: { title: "Subagent failed", message: "Provider failed", guidance: "Retry it" }, ownsSettlement: false, totalToolCount: 4, agentType: "reviewer", linkUri: "flywheel://session/child", description: "Trace repaint" }]]), new Map())
     const [, earlierResume, , owner] = projection.snapshot()
     if (earlierResume?.kind !== "agentGroup" || owner?.kind !== "agentGroup") throw new Error("expected resume cards")
     expect(projection.toolBlockReader(earlierResume).read(undefined)).toMatchObject({ id: "resume", status: "interrupted" })
@@ -189,7 +190,7 @@ describe("subagent conversation block reconstruction", () => {
 
   it.each([false, true])("keeps a steer outcome (rejected=%s) separate from its child's state", (rejected) => {
     const childStatus = rejected ? "completed" as const : "active" as const
-    const projection = new TreeBlockProjection({ executionCwd: CWD, toolSummaries: new Map([["dispatch", {
+    const projection = new TreeBlockProjection({ executionCwd: CWD, toolSummaries: summaryHistory([["dispatch", {
       toolUseId: "dispatch", status: childStatus, ownsSettlement: true, totalToolCount: 0,
       linkUri: "flywheel://session/child", description: "Trace terminal repaint regression",
     }]]) })
@@ -210,9 +211,9 @@ describe("subagent conversation block reconstruction", () => {
     const projection = new TreeBlockProjection({ executionCwd: CWD })
     projection.add(entry({ kind: "assistant", content: [{ type: "tool_use", id: "steer", name: "subagent", input: { kind: "steer", session_id: "child", display_goal: "Invented" } }] }))
     expect(projection.snapshot()[0]).toMatchObject({ presentation: { name: "Subagent steer", detail: "" } })
-    projection.updateToolSummary({ toolUseId: "dispatch", status: "active", ownsSettlement: true, totalToolCount: 0, linkUri: "flywheel://session/child", description: "Recorded goal" })
+    projection.useAuxiliary(summaryHistory([["dispatch", { toolUseId: "dispatch", status: "active", ownsSettlement: true, totalToolCount: 0, linkUri: "flywheel://session/child", description: "Recorded goal" }]]), new Map())
     expect(projection.snapshot()[0]).toMatchObject({ id: "steer", presentation: { name: "Subagent steer", detail: "Recorded goal" } })
-    projection.updateToolSummary({ toolUseId: "dispatch", status: "completed", ownsSettlement: true, totalToolCount: 0, linkUri: "flywheel://session/child", description: "Updated recorded goal" })
+    projection.useAuxiliary(summaryHistory([["dispatch", { toolUseId: "dispatch", status: "completed", ownsSettlement: true, totalToolCount: 0, linkUri: "flywheel://session/child", description: "Updated recorded goal" }]]), new Map())
     expect(projection.snapshot()[0]).toMatchObject({ id: "steer", presentation: { name: "Subagent steer", detail: "Updated recorded goal" } })
   })
 
@@ -237,7 +238,7 @@ describe("subagent conversation block reconstruction", () => {
     const result = entry({ kind: "toolResult", toolUseId: "toolu_subagent", content: [{ type: "text", text: "done" }] })
     const blocks = branchBlocks([assistant, result], {
       executionCwd: CWD,
-      toolSummaries: new Map([["toolu_subagent", {
+      toolSummaries: summaryHistory([["toolu_subagent", {
         toolUseId: "toolu_subagent",
         status: "completed",
         ownsSettlement: true,
@@ -285,7 +286,7 @@ describe("subagent conversation block reconstruction", () => {
     const result = entry({ kind: "toolResult", toolUseId: "toolu_failed_subagent", content: [{ type: "text", text: failureText }], isError: true })
     const [block] = branchBlocks([assistant, result], {
       executionCwd: CWD,
-      toolSummaries: new Map([["toolu_failed_subagent", {
+      toolSummaries: summaryHistory([["toolu_failed_subagent", {
         toolUseId: "toolu_failed_subagent",
         status: "error",
         ownsSettlement: false,
@@ -325,7 +326,7 @@ describe("subagent conversation block reconstruction", () => {
     const [block] = branchBlocks([assistant, result], {
       executionCwd: CWD,
       toolResultMeta: new Map([[toolUseId, { agentFailure: failure }]]),
-      toolSummaries: new Map([[toolUseId, {
+      toolSummaries: summaryHistory([[toolUseId, {
         toolUseId,
         status: "error",
         ownsSettlement: false,
@@ -391,7 +392,7 @@ describe("subagent conversation block reconstruction", () => {
     })
     const blocks = branchBlocks([assistant, launchAck], {
       executionCwd: CWD,
-      toolSummaries: new Map([["toolu_interrupted", {
+      toolSummaries: summaryHistory([["toolu_interrupted", {
         toolUseId: "toolu_interrupted",
         status,
         ownsSettlement: true,

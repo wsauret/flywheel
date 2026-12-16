@@ -166,7 +166,7 @@ describe("workflow card summaries", () => {
     expect(await slicesFor(8)).toBe(await slicesFor(1))
   })
 
-  test("cards whose workflows ran in different directories fold the workspace session catalog once", async () => {
+  test("cards whose workflows ran in different directories fold no workspace session catalog", async () => {
     /** The workspace catalog folds that one first replay and a measurement
      *  of every card make, over cards that ran in `directories` distinct
      *  worktrees. */
@@ -189,8 +189,9 @@ describe("workflow card summaries", () => {
       return counter.take().filter(({ query, args }) => query?.aggregateId === undefined && query?.types?.includes("session.chat_metadata.updated") && (args[2] ?? 0) === 0).length
     }
 
-    expect(await catalogFoldsFor(1)).toBe(1)
-    expect(await catalogFoldsFor(6)).toBe(1)
+    // Their owners come from the membership and the launch tree alone.
+    expect(await catalogFoldsFor(1)).toBe(0)
+    expect(await catalogFoldsFor(6)).toBe(0)
   })
 
   test("a replay reads no member's history, and measuring a card reads only its own members, once", async () => {

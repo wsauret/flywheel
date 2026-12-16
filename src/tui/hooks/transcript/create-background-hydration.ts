@@ -4,20 +4,15 @@ import type { TranscriptPaging } from "../../transcript/transcript-store/output-
 
 const log = Log.create({ service: "background-hydration" })
 
-/** Backstop drain for windows that did not arrive whole: the open fetch pulls
- *  the entire under-budget window in one response, so this loop usually finds
- *  hasBefore=false and no-ops. It only pages when the row/byte payload budgets
- *  truncated the open response, draining older pages until the head is reached
- *  so the whole thread is hydrated and measured for instant jump-to-top and
- *  free scrolling.
+/** Fill a fitting session in bounded pages after its first tail read.
  *
  *  A session past `residentBlockBudget` is left to virtualize + page on demand --
  *  the same budget the viewport's eager gate reads from the same totalBlocks,
  *  so the two decisions never disagree.
  *
  *  Loads go through the cache's `loadPage`; the user's near-edge pager may
- *  occasionally request the same older page concurrently, which `spliceRange`
- *  dedupes - benign. A per-session guard keeps at most one drain loop running.
+ *  request the same older page concurrently. The shared store coalesces those
+ *  reads. A per-session guard keeps at most one drain loop running.
  *
  *  Failures are LOGGED, never surfaced as a toast: this is a non-essential
  *  prefetch, and a transient RpcClient socket blip during a tab switch (the

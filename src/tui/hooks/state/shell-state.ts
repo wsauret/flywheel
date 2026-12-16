@@ -235,7 +235,7 @@ export interface ShellServices {
   /** The command layer's response to OutputWindow's onNearEdge: page the
    *  foreground transcript toward the approached edge. OutputWindow never pages
    *  itself - it is a render boundary that only signals the direction. */
-  pageForegroundOutput: (direction: "older" | "newer") => void
+  pageForegroundOutput: SessionSurface["pageOutput"]
   /** Re-reads the command catalog whole, after the runtime refused a stale revision. */
   refreshCommandCatalog: () => Promise<void>
   /** Whether the command catalog has arrived, for routing a slash command typed before it. */

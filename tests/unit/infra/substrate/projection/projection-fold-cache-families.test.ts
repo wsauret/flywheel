@@ -10,6 +10,7 @@ import { createToolExecutionProjection } from "../../../../../src/orchestration/
 import { loadAgentInputProjection } from "../../../../../src/orchestration/session/agent-input/agent-input-projection.js"
 import { loadSessionPendingFileMutations } from "../../../../../src/orchestration/session/file-mutations/file-mutation-recovery.js"
 import { workflowMembershipReader } from "../../../../../src/orchestration/session/metadata/workflow-membership.js"
+import { sessionParentage } from "../../../../../src/orchestration/session/metadata/catalog/session-parentage.js"
 import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { createChildMeasureReader } from "../../../../../src/orchestration/modules/subagents/history/child-measures.js"
 import { createWorkflowQueueProjection } from "../../../../../src/workflows/view/view-projection.js"
@@ -41,8 +42,8 @@ function observedCache(cache: ProjectionFoldCache) {
   return {
     cache: {
       ...cache,
-      slot(role, key) {
-        const slot = cache.slot(role, key)
+      slot(role, key, version) {
+        const slot = cache.slot(role, key, version)
         return {
           ...slot,
           folded(facts, foldMs, save) {
@@ -144,6 +145,13 @@ const families: Family[] = [
     read: (reader) => workflowMembershipReader(reader).list("wf"),
   },
   {
+    // The membership's members are the launch tree's children of `parent` (HashMap of HashSet).
+    name: "session parentage",
+    seed: () => {},
+    after: (store) => appended(store, [member("m-late")]),
+    read: (reader) => sessionParentage(reader).descendants(["parent"]),
+  },
+  {
     name: "budget, with pushed facts folded on a draft",
     seed: (store) => { appended(store, [usage(1), usage(2)]) },
     after: (store) => appended(store, [usage(3), usage(4)]),
@@ -204,10 +212,10 @@ test("each cached family, restored and caught up, equals a full rebuild and read
   for (const family of families) await family.seed(store, root)
   const cachePath = join(root, "folds.sqlite")
   const historyReads: string[] = []
-  const processReader = () => {
+  const processReader = (build = "build-a") => {
     const local = asAsyncEventReadSurface(store)
     const reader: AsyncEventStateReadSurface = { ...local, readPage: (...args) => { if (args[2] === 0) historyReads.push(JSON.stringify(args[0])); return local.readPage(...args) } }
-    const { cache, saved } = observedCache(openProjectionFoldCache(cachePath, "build-a", SAVE_AT_ONCE))
+    const { cache, saved } = observedCache(openProjectionFoldCache(cachePath, build, SAVE_AT_ONCE))
     opened.push(cache)
     attachProjectionFoldCache([reader], cache, "executor")
     return { reader, saved }
@@ -217,7 +225,7 @@ test("each cached family, restored and caught up, equals a full rebuild and read
   await saved()
 
   historyReads.splice(0)
-  const { reader: second } = processReader()
+  const { reader: second, saved: savedAgain } = processReader()
   for (const family of families) {
     await family.read(second, root)
     expect({ family: family.name, historyReads }).toEqual({ family: family.name, historyReads: [] })
@@ -227,4 +235,11 @@ test("each cached family, restored and caught up, equals a full rebuild and read
   }
   const handoff = await readTerminalHandoff(second, "wf")
   expect(handoff?.content && Object.getOwnPropertyDescriptor(handoff.content, "__proto__")?.value).toEqual({ polluted: true })
+
+  // A versioned fold outlives the build that saved it.
+  await savedAgain()
+  historyReads.splice(0)
+  const { reader: nextBuild } = processReader("build-b")
+  expect(await sessionMessageSources(nextBuild).replay()).toEqual(await sessionMessageSources(asAsyncEventReadSurface(store)).replay())
+  expect(historyReads).toEqual([])
 })

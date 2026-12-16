@@ -23,6 +23,9 @@ export type OutputRangeAnchor =
   | { readonly kind: "tail" }
   | { readonly kind: "beforeBlock"; readonly blockId: string }
   | { readonly kind: "afterBlock"; readonly blockId: string }
+  /** Centre on an absolute block coordinate. A coordinate beyond the current
+   *  transcript resolves to the tail, as for a retired entry. */
+  | { readonly kind: "atIndex"; readonly blockIndex: number }
   /** The window centred on the block a chat entry produced, named by the
    *  entry id a search hit carries (a tool use id for a tool result); an
    *  entry with no block resolves to the tail, and the served anchor says so. */

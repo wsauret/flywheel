@@ -44,8 +44,22 @@ export function mountTranscript(
     const id = sessionId()
     return id ? read(id) : undefined
   }
+  const view = transcripts.bindSession(sessionId)
   return {
-    view: transcripts.bindSession(sessionId),
+    view: {
+      ...view,
+      // A failed jump is the surface's to report, like a failed first read. A
+      // block jump that ends without its block resident read nothing usable:
+      // the read failed, came back unavailable, or missed the block.
+      loadAround: async (target) => {
+        const id = untrack(sessionId)
+        await view.loadAround(target)
+        if (!id || typeof target === "string" || target.signal.aborted) return
+        const window = view.visibleRange()?.window
+        if (window && target.blockIndex >= (window.startBlockIndex ?? Infinity) && target.blockIndex <= (window.endBlockIndex ?? -1)) return
+        session.onFailure(id, new Error("Could not read that part of the transcript."))
+      },
+    },
     outputView: bound(transcripts.view),
     streamingOutputChars: bound(transcripts.streamingOutputChars),
   }

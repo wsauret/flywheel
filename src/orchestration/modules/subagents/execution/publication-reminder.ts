@@ -2,7 +2,7 @@ import type { ConversationMessage } from "../../../../infra/providers/llm/conver
 import type { MessageEntry } from "../../../session/conversation/conversation-entry-types.js"
 import type { ModuleAgentTasks } from "../../../module-contract/module-agent-tasks.js"
 import { createConversationTreeProjection, currentBranchNewestFirst } from "../../../session/conversation/conversation-projection.js"
-import { createSubagentRunsByToolUseIdCursorReader } from "../history/subagent-history.js"
+import { readSubagentParentRuns } from "../history/subagent-history.js"
 import { publicationScope } from "./publication.js"
 
 interface Pending {
@@ -19,13 +19,14 @@ function cancelled(message: ConversationMessage | MessageEntry["message"]): bool
   return /^cancel publication[.!]?$/i.test(text.trim())
 }
 
-/** A compacted prompt is not the ledger. Read each call's latest run, then consult the parent branch
- *  for recovery instructions that have already been given, including before a context reset. */
+/** A compacted prompt is not the ledger. Read the latest run of each publication call, then consult the
+ *  parent branch for recovery instructions that have already been given, including before a context reset. */
 export const publicationReminder: NonNullable<ModuleAgentTasks["completionReminder"]> = async (reader, sessionId, messages, conversationId) => {
-  const { runsByToolUseId } = await createSubagentRunsByToolUseIdCursorReader(reader, sessionId).replay()
+  const runs = await readSubagentParentRuns(reader, sessionId)
   const pending = new Map<string, Pending>()
-  for (const run of runsByToolUseId.values()) {
-    if (run.agentType !== "ship" || !run.prompt || (conversationId && run.parentConversationId !== conversationId)) continue
+  for (const toolUseId of runs.callsOf("ship")) {
+    const run = runs.call(toolUseId)
+    if (run?.agentType !== "ship" || !run.prompt || (conversationId && run.parentConversationId !== conversationId)) continue
     for (const item of publicationScope(run.prompt) ?? []) {
       const target = item.destination
       const selection = [item.files.toSorted(), item.pull_request === true, item.remote, item.branch]
@@ -67,7 +68,7 @@ export const publicationReminder: NonNullable<ModuleAgentTasks["completionRemind
   }
   // The current turn's writes need not have reached the tree yet.
   for (const message of messages.toReversed()) {
-    if (message.kind === "assistant" && typeof message.content !== "string" && message.content.some((block) => block.type === "tool_use" && runsByToolUseId.has(block.id))) break
+    if (message.kind === "assistant" && typeof message.content !== "string" && message.content.some((block) => block.type === "tool_use" && runs.call(block.id) !== undefined)) break
     observe(message, Infinity)
   }
   if (!pending.size) return undefined

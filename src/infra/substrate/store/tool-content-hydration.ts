@@ -51,10 +51,20 @@ export function storedToolContentReferences(fact: StoredFact): ToolContentRefere
  *  resolution and a malformed stored payload both throw the canonical
  *  InvariantViolation. */
 export function hydrateToolContentFact(fact: StoredFact, toolContent: ContentResolver): StoredFact {
+  return lowerToolContentFact(fact, (reference) => resolveReference(fact, toolContent, reference))
+}
+
+/** Lowers one stored fact as `hydrateToolContentFact` does, with an empty
+ *  text at each referenced site, for a reader that reads none of those texts. */
+export function elideToolContentFact(fact: StoredFact): StoredFact {
+  return lowerToolContentFact(fact, () => "")
+}
+
+function lowerToolContentFact(fact: StoredFact, text: (reference: ToolContentReference) => string): StoredFact {
   const stored = storedReferenceVersion(fact)
   if (stored === undefined) return fact
   decodeStoredPayload(fact, stored.decode)
-  const inlined = referenceSites(fact, stored.type).map((site) => [site.field, site.replace(resolveReference(fact, toolContent, site.text))])
+  const inlined = referenceSites(fact, stored.type).map((site) => [site.field, site.replace(text(site.text))])
   return { ...fact, version: fact.version === 4 ? 3 : 1, payload: { ...fact.payload, ...Object.fromEntries(inlined) } }
 }
 

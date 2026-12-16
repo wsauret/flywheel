@@ -8,7 +8,8 @@ import { yieldToNextTask } from "../../infra/process/task-scheduling.js"
 import { workflowRunOwner } from "../module-contract/module-catalog.js"
 import { BUDGET_FACT_TYPES, draftedBudgetFold, initialBudgetProjectionState, reduceBudgetEvent, type BudgetProjectionState } from "../session/runtime-facts/budget-projection.js"
 import type { UsageTotals } from "../session/metadata/catalog/budget-summary.js"
-import { createSessionMetadataProjection, readableSessions, reduceSessionMetadataEvent } from "../session/metadata/session-metadata-projection.js"
+import { reduceSessionMetadataEvent } from "../session/metadata/session-metadata-projection.js"
+import { SESSION_PARENTAGE_FACT_TYPES, sessionParentage } from "../session/metadata/catalog/session-parentage.js"
 import { countToolCall, initialToolCallCount, TOOL_EXECUTION_FACT_TYPES, type ToolCallCount } from "../session/runtime-facts/tool-execution-projection.js"
 import { workflowMembershipReader } from "../session/metadata/workflow-membership.js"
 import { EPISODE_EVIDENCE_FACT_TYPES } from "../session-store/duration.js"
@@ -115,15 +116,7 @@ async function workflowUsageSessions(reader: AsyncEventReadSurface, workflowId: 
   const members = new Set((await workflowMembershipReader(reader).list(workflowId)).map(({ sessionId }) => sessionId))
   // A converted run's retired session can still be the launch parent of a
   // child that no member conversation adopted; that child is a descendant.
-  const reached = new Set([workflowId, ...members])
-  const catalog = await createSessionMetadataProjection(reader).replay()
-  for (;;) {
-    const before = reached.size
-    for (const [id, session] of readableSessions(catalog)) {
-      if (session.kind !== "chat" && session.launchedFrom && reached.has(session.launchedFrom.parentSessionId)) reached.add(id)
-    }
-    if (before === reached.size) break
-  }
+  const reached = await sessionParentage(reader).descendants([workflowId, ...members])
   reached.delete(workflowId)
   return { members, all: reached }
 }
@@ -178,7 +171,6 @@ interface MemberEvidenceTree {
   readonly maximum?: MemberEvidence
 }
 
-const OWNERSHIP_FACT_TYPES = ["session.created", "session.ownership.adopted", "session.representation.retired", "session.deleted"] as const
 const TOOL_FACT_TYPE_NAMES: readonly string[] = TOOL_EXECUTION_FACT_TYPES
 const EVIDENCE_FACT_TYPE_NAMES: readonly string[] = EPISODE_EVIDENCE_FACT_TYPES
 const BUDGET_FACT_TYPE_NAMES: readonly string[] = BUDGET_FACT_TYPES
@@ -239,7 +231,7 @@ function workflowMemberTotalsOwner(reader: AsyncEventReadSurface) {
       }
       // A new child names an existing parent, but its own aggregate was not
       // known before this range.
-      for await (const event of changedFacts(OWNERSHIP_FACT_TYPES, upper)) {
+      for await (const event of changedFacts(SESSION_PARENTAGE_FACT_TYPES, upper)) {
         if (event instanceof CorruptEventRowError) {
           // oxlint-disable-next-line eslint/no-throw-literal -- boundary: preserve the narrowed durable-row Error and its identity
           if (byAggregate.has(event.row.aggregateId)) throw event
@@ -355,8 +347,8 @@ async function readMemberOwners(reader: AsyncEventReadSurface, workflowId: strin
 
 /** Every aggregate whose facts a workflow's totals read at a seed: the
  *  workflow's own, its residual history's, and each member's and
- *  descendant's session. It reads only the membership and the session
- *  catalog, never an owner's history. */
+ *  descendant's session. It reads only the membership and the launch tree,
+ *  never an owner's history. */
 export async function readWorkflowTotalsAggregates(reader: AsyncEventReadSurface, workflowId: string, run: TotalsRun): Promise<readonly string[]> {
   return (await readMemberOwners(reader, workflowId, run)).owners.map(({ aggregateId }) => aggregateId)
 }

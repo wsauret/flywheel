@@ -1,30 +1,35 @@
+import { ProjectionPageError, openProjectionPages, type ProjectionPages } from "../../../../infra/substrate/projection/projection-pages.js"
 import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js"
 import { createHash } from "node:crypto"
-import { isAgentInFlight, isVisibleMessageBlock, type AnyBlock } from "../../../../infra/substrate/events/output-blocks.js"
-import { blockIdentity, rawToolUseId } from "../../../../protocol/transcript/block-identity.js"
+import { isAgentInFlight, type AnyBlock } from "../../../../infra/substrate/events/output-blocks.js"
+import { blockEntryKeys, blockIdentity, rawToolUseId } from "../../../../protocol/transcript/block-identity.js"
 import { memoizeSuccess } from "../../../../infra/async/success-memo.js"
 import { createReadQueue } from "../../../../infra/substrate/projection/read-queue.js"
 import { createMicrotaskBatch } from "../../../../infra/async/microtask-batch.js"
 import { createSessionToolSummaryReader } from "../../runtime-facts/module-tool-history.js"
-import type { ToolHistorySummary, SessionToolSummaryReader, SessionToolSummarySnapshot } from "../../../module-contract/module-seams.js"
+import type { SessionToolHistoryReader, SessionToolHistorySnapshot, SessionToolSummarySnapshot, ToolHistorySummary } from "../../../module-contract/module-seams.js"
 import { branchVisibleTranscriptEntries, createConversationTreeProjection, pinConversationTreeProjection, type ConversationTreeProjectionState, type ConversationTreeTranscriptEntry } from "../conversation-projection.js"
 import type { ConversationEntry } from "../conversation-entry-types.js"
 import type { ToolExecutionEntry } from "../../runtime-facts/tool-execution-types.js"
 import { ConversationTreeError } from "../tree/conversation-tree-storage.js"
 import { walkBranchFromLeaf } from "../tree/conversation-tree-context.js"
-import { BranchHistoryBuilder, type IndexedTranscript, indexEntries } from "./branch-history-builder.js"
-import type { ToolBlockReader } from "./conversation-block-projection.js"
-import { turnEndOfEntry } from "../turn-end-record.js"
+import type { BlockReadOptions, IndexedTranscript } from "./branch-history-builder.js"
+import { TreeBlockProjection, type RenderScope } from "./conversation-block-projection.js"
 import { createChildExecutionCwdReader } from "../../metadata/catalog/session-metadata-store.js"
+import { DisplaySources, type DisplaySourceFrontier, type DisplaySourceView, type SlotSource, type ToolSource } from "./display-sources.js"
+import { DisplayRanks, type DisplayRankFrontier, type DisplayRankView } from "./display-ranks.js"
+import type { RowResultMeta, ToolResultDisplayMeta } from "./tool-result-display-meta.js"
 import {
   createAgentInputCursorReader,
   type AgentInputCursorReader,
+  type AgentInputEntry,
   type AgentInputSnapshot,
 } from "../../agent-input/agent-input-projection.js"
 import {
   createToolResultDisplayMetaCursorReader,
   createToolResultDisplayMetaSetReader,
   type IndexedGroupChildren,
+  type RuntimeWorkflowInvocationSource,
   type ToolDisplaySource,
   type ToolResultDisplayMetaCatchUp,
   type ToolResultDisplayMetaCursorReader,
@@ -34,7 +39,7 @@ import {
 export interface TranscriptAuxiliarySnapshot {
   readonly agentInput: AgentInputSnapshot
   readonly toolMeta: ToolResultDisplayMetaCatchUp
-  readonly toolSummaries: SessionToolSummarySnapshot
+  readonly toolSummaries: SessionToolHistorySnapshot
 }
 
 /** Both accessors share the auxiliary snapshot captured by the first read.
@@ -55,13 +60,61 @@ export interface SessionTranscriptProjectionOptions {
   readonly historyScope?: "session" | "conversation"
 }
 
-interface DisplaySlot {
-  readonly id: string
-  readonly base?: AnyBlock
-  readonly metaSource?: ToolDisplaySource
-  readonly readBase?: ToolBlockReader
-  readonly readChild?: () => AnyBlock | Promise<AnyBlock>
-  readonly position: number
+/** The page format of the display index. A change to a collection, the
+ *  manifest, or what a stored value means takes a new version. 5: a
+ *  collapsed result measures the text as its contract formats it. 6: a call
+ *  source holds its subagent card fields, and the calls that name each
+ *  session are indexed. */
+const DISPLAY_PAGES_VERSION = 6
+
+/** The inputs a display index has folded. A later read continues the index
+ *  only from inputs that extend these. */
+interface FoldedInputs {
+  readonly leafId: string | null
+  readonly corrections: number
+  readonly degraded: number
+  /** The rows of unreadable questions, which the fold places. */
+  readonly unreadable: string
+  readonly runtimeInvocationPosition: number
+  readonly agentInputPosition: number
+  readonly metaPosition: number
+  readonly layoutPosition: number
+}
+
+interface DisplayManifest {
+  readonly identity: string
+  readonly folded: FoldedInputs
+  readonly sources: DisplaySourceFrontier
+  readonly ranks: DisplayRankFrontier
+}
+
+/** The display index of one branch: the base fold, the rank of each row,
+ *  and the inputs both have folded. */
+interface DisplayIndex {
+  /** Names the fold that began this index, so equal positions over two
+   *  different folds never share a consistency token. */
+  readonly identity: string
+  readonly projection: TreeBlockProjection
+  /** The fold that `projection` advances. */
+  readonly sources: DisplaySources
+  readonly ranks: DisplayRanks
+  folded: FoldedInputs
+  /** The entries that `projection` renders from: those of the tree state
+   *  that the index last advanced to. A fold that begins again makes a new
+   *  index, so a history that an earlier index published keeps reading the
+   *  entries it folded, also after a correction restates them. */
+  entries: ConversationTreeProjectionState["entriesById"]
+}
+
+/** How an index continues to a newer tree state and snapshots. */
+interface Continuation {
+  readonly index: DisplayIndex
+  /** The entries after the folded leaf, which fold with the runtime invocations that follow them. */
+  readonly suffix: readonly ConversationTreeTranscriptEntry[]
+  /** New runtime invocations that follow the entry folded last. */
+  readonly follow: readonly RuntimeWorkflowInvocationSource[]
+  /** Folded runtime invocations whose evidence changed, such as with a result. */
+  readonly restate: readonly RuntimeWorkflowInvocationSource[]
 }
 
 export class SessionTranscriptProjection {
@@ -70,20 +123,18 @@ export class SessionTranscriptProjection {
   /** Releases the hold that keeps `tree` the registry's tree until dispose. */
   private readonly releaseTree: () => void
   private readonly toolResultMetaReader: ToolResultDisplayMetaCursorReader | null
-  private readonly toolSummariesReader: Required<SessionToolSummaryReader> | null
+  private readonly toolSummariesReader: SessionToolHistoryReader | null
   private readonly agentInputReader: AgentInputCursorReader | null
-  private builder: BranchHistoryBuilder | null = null
+  private pages: ProjectionPages | undefined
+  private pagesOpened = false
+  private index: DisplayIndex | undefined
   private state: ConversationTreeProjectionState | null = null
   private toolMetaPosition = 0
   private toolSummariesPosition = 0
   private agentInputPosition = 0
   private runtimeInvocationPosition = 0
-  private branch: ConversationTreeTranscriptEntry[] = []
-  private toolUseIds = new Set<string>()
   private history: IndexedTranscript | null = null
-  private baseBlocks: readonly AnyBlock[] = []
-  private slots: DisplaySlot[] = []
-  private readonly runs = new Map<string, ToolHistorySummary>()
+  private agentInput: { readonly snapshot: AgentInputSnapshot; readonly entries: ReadonlyMap<string, AgentInputEntry> } | undefined
   /** The tool sources of the child sessions the cards link: those of the
    *  running cards at each refresh, and a settled card's when it is read. */
   private readonly linkedChildren: ToolResultDisplayMetaSetReader
@@ -94,9 +145,10 @@ export class SessionTranscriptProjection {
   private readonly childDirectory: ReturnType<typeof createChildExecutionCwdReader>
   private runningChildIds: readonly string[] = []
   private childPosition = ""
-  /** Materialized tool rows. A slot outlives a refresh while its base block
-   *  and source position stay the same, so its row is read once. */
-  private readonly materialized = new WeakMap<DisplaySlot, AnyBlock | Promise<AnyBlock>>()
+  /** Result meta of each tool source revision, read once for every row that shows it. */
+  private readonly metaReads = new WeakMap<ToolDisplaySource, { readonly meta: ToolResultDisplayMeta | undefined } | Promise<{ readonly meta: ToolResultDisplayMeta | undefined }>>()
+  /** The same for the tool rows of ranges, which state long texts as digests. */
+  private readonly rowMetaReads = new WeakMap<ToolDisplaySource, { readonly meta: RowResultMeta | undefined } | Promise<{ readonly meta: RowResultMeta | undefined }>>()
   /** Reads fold and commit one at a time, in arrival order. */
   private readonly reads = createReadQueue(() => this.readOnce())
   private disposed = false
@@ -133,7 +185,20 @@ export class SessionTranscriptProjection {
     return auxiliarySnapshot === undefined ? this.reads.read() : this.reads.run(() => this.readOnce(auxiliarySnapshot))
   }
 
+  /** A page that fails its check invalidates the saved index, so the read
+   *  starts again once from the tree and fresh auxiliary snapshots. A caller
+   *  that supplied the snapshot retries with a fresh one itself. */
   private async readOnce(auxiliarySnapshot?: TranscriptAuxiliarySnapshot): Promise<IndexedTranscript | null> {
+    try {
+      return await this.fold(auxiliarySnapshot)
+    } catch (error) {
+      if (!(error instanceof ProjectionPageError)) throw error
+      this.discard()
+      return this.fold(auxiliarySnapshot)
+    }
+  }
+
+  private async fold(auxiliarySnapshot?: TranscriptAuxiliarySnapshot): Promise<IndexedTranscript | null> {
     if (this.disposed) throw new Error("Session transcript projection is disposed")
     const state = await this.tree.replay()
     const auxiliary = auxiliarySnapshot ?? await this.replayAuxiliary()
@@ -146,49 +211,12 @@ export class SessionTranscriptProjection {
       && auxiliary.toolSummaries.position === this.toolSummariesPosition
       && auxiliary.toolMeta.runtimeInvocationPosition === this.runtimeInvocationPosition
       && childPosition === this.childPosition) return this.history
-    const agentInputChanged = auxiliary.agentInput.position !== this.agentInputPosition
-    const runtimeInvocationsChanged = auxiliary.toolMeta.runtimeInvocationPosition !== this.runtimeInvocationPosition
-    let baseChanged = state !== this.state || agentInputChanged || runtimeInvocationsChanged
-    if (baseChanged) {
-      const branch = branchVisibleTranscriptEntries(branchFromState(state, this.options.conversationId), state.degraded)
-      const degradedUnchanged = this.branch.filter((entry) => entry.kind === "degraded").length === branch.filter((entry) => entry.kind === "degraded").length
-      // A correction restates entries under their ids, so a prefix of ids
-      // proves nothing after one (ARCH-SUBSTRATE-048): rebuild.
-      const uncorrected = state.corrections === this.state?.corrections
-      if (this.builder && !agentInputChanged && !runtimeInvocationsChanged && uncorrected && isBranchPrefix(this.branch, branch) && degradedUnchanged) {
-        for (const entry of branch.slice(this.branch.length)) this.builder.add(entry)
-      } else {
-        this.builder = new BranchHistoryBuilder({
-          executionCwd: this.options.executionCwd,
-          agentInput: new Map([...auxiliary.agentInput.entries].filter(([, entry]) => entry.conversationId === this.options.conversationId)),
-          runtimeInvocations: await runtimeInvocationsByAnchor(auxiliary.toolMeta, this.options.conversationId),
-        })
-        this.runs.clear()
-        this.slots = []
-        for (const entry of branch) this.builder.add(entry)
-      }
-      this.toolUseIds = new Set([
-        ...toolUseIdsFromEntries(branch),
-        ...[...auxiliary.toolMeta.runtimeInvocations.values()]
-          .filter((invocation) => invocation.parentConversationId === this.options.conversationId)
-          .map((invocation) => invocation.toolUseId),
-      ])
-      this.branch = branch
-    }
-    const builder = this.builder
-    if (!builder) throw new Error("Missing transcript base fold")
-    for (const id of this.toolUseIds) {
-      const run = auxiliary.toolSummaries.summaries.get(id)
-      if (run && this.runs.get(id) !== run) {
-        builder.updateToolSummary(run)
-        this.runs.set(id, run)
-        baseChanged = true
-      }
-    }
-    if (baseChanged) this.baseBlocks = [...builder.snapshot().blocks, ...gaps]
+    const index = await this.advance(state, auxiliary)
     this.state = state
-    await this.refreshIndex(auxiliary.toolMeta, auxiliary.toolSummaries, auxiliary.agentInput.position, auxiliary.toolMeta.runtimeInvocationPosition, builder)
-    this.childPosition = linkedChildPosition(await this.linkedChildren.replay(this.runningChildIds))
+    const scope = index.projection.scope()
+    const runningMetas = await this.replayRunningChildren(scope, auxiliary.toolSummaries.inFlight)
+    this.childPosition = linkedChildPosition(runningMetas)
+    this.history = this.publish(index, scope, state, auxiliary, gaps, runningMetas)
     this.toolMetaPosition = auxiliary.toolMeta.position
     this.toolSummariesPosition = auxiliary.toolSummaries.position
     this.agentInputPosition = auxiliary.agentInput.position
@@ -202,6 +230,15 @@ export class SessionTranscriptProjection {
     this.toolSummariesReader?.dispose()
   }
 
+  /** Drops the index and its pages. The next read opens the pages again and
+   *  folds from the tree when they hold nothing. */
+  private discard(): void {
+    this.index = undefined
+    this.pages = undefined
+    this.pagesOpened = false
+    this.history = null
+    this.state = null
+  }
 
   private async replayAuxiliary(): Promise<TranscriptAuxiliarySnapshot> {
     if (!this.toolResultMetaReader || !this.toolSummariesReader || !this.agentInputReader) {
@@ -214,128 +251,352 @@ export class SessionTranscriptProjection {
     }
   }
 
-  private async refreshIndex(
+  /** Brings the index to the tree state and snapshots. An index continues
+   *  when the branch only grew and no input it folded was replaced: it folds
+   *  the new entries, places and restates the runtime invocations that
+   *  changed, and reflows the Code calls whose operations changed. Any other
+   *  change folds the branch again, as a correction does
+   *  (ARCH-SUBSTRATE-048). */
+  private async advance(state: ConversationTreeProjectionState, auxiliary: TranscriptAuxiliarySnapshot): Promise<DisplayIndex> {
+    const { agentInput, toolMeta, toolSummaries } = auxiliary
+    if (!this.pagesOpened) {
+      this.pages = await openProjectionPages(this.projectionReader, this.pagesKey(), DISPLAY_PAGES_VERSION, {
+        aggregateIds: [`session:${this.options.sessionId}`, `conversation:${this.options.conversationId}`],
+      })
+      this.pagesOpened = true
+    }
+    const questions = this.conversationAgentInput(agentInput)
+    const unreadable = JSON.stringify([...questions].flatMap(([id, entry]) => entry.kind === "unreadable" ? [[id, entry.gaps.map((gap) => gap.id)]] : []))
+    const restored = this.index ?? this.restore(state)
+    const continued = restored && continues(restored.folded, state, auxiliary, unreadable) ? continuation(restored, state, toolMeta, this.options.conversationId) : undefined
+    const index = continued?.index ?? await this.rebuild(state, toolMeta, questions)
+    const { projection, sources } = index
+    index.entries = state.entriesById
+    projection.useAuxiliary(toolSummaries.summaries, questions)
+    const known = continued ? index.ranks.slotCount : 0
+    if (continued) {
+      await continueFold(continued, toolMeta, this.options.conversationId)
+      for (const parent of toolMeta.changedParentsSince(index.folded.layoutPosition)) this.reflow(index, toolMeta, parent, known)
+    }
+    const frontier = sources.frontier()
+    for (let slot = index.ranks.slotCount; slot < frontier.slots; slot += 1) {
+      const source = callOf(sources.slot(slot))
+      index.ranks.append(source?.inline ? inlineChildren(toolMeta, source).blockCount : 0)
+    }
+    const folded: FoldedInputs = {
+      leafId: state.leafId, corrections: state.corrections, degraded: state.degraded.length, unreadable,
+      runtimeInvocationPosition: toolMeta.runtimeInvocationPosition, agentInputPosition: agentInput.position,
+      metaPosition: toolMeta.position, layoutPosition: toolMeta.childLayoutPosition,
+    }
+    if (!continued || continued.suffix.length > 0 || known !== index.ranks.slotCount || JSON.stringify(folded) !== JSON.stringify(index.folded)) {
+      index.folded = folded
+      const position = Math.max(this.tree.getPosition(), agentInput.position, toolMeta.position)
+      const manifest: DisplayManifest = { identity: index.identity, folded, sources: frontier, ranks: index.ranks.frontier() }
+      this.pages?.save(position, position, manifest)
+    }
+    this.index = index
+    return index
+  }
+
+  private restore(state: ConversationTreeProjectionState): DisplayIndex | undefined {
+    const manifest = this.pages?.manifest<DisplayManifest>()
+    if (!manifest) return undefined
+    const invalidate = () => this.discard()
+    return this.createIndex(manifest.identity, state, {
+      sources: new DisplaySources(this.options.executionCwd, this.pages, manifest.sources, invalidate),
+      ranks: new DisplayRanks(this.pages, manifest.ranks, invalidate),
+      folded: manifest.folded,
+    })
+  }
+
+  /** Folds the whole branch into new collections, which replace the saved
+   *  ones while every history published before keeps reading its own. */
+  private async rebuild(state: ConversationTreeProjectionState, meta: ToolResultDisplayMetaCatchUp, agentInput: ReadonlyMap<string, AgentInputEntry>): Promise<DisplayIndex> {
+    const branch = branchVisibleTranscriptEntries(branchFromState(state, this.options.conversationId), state.degraded)
+    const invocations = await anchoredInvocations(meta, this.options.conversationId, branch)
+    const identity = createHash("sha256")
+      .update(JSON.stringify([this.options.conversationId, this.tree.getPosition(), state.leafId, state.corrections, meta.position, meta.runtimeInvocationPosition]))
+      .digest("hex").slice(0, 24)
+    const invalidate = () => this.discard()
+    const index = this.createIndex(identity, state, {
+      sources: new DisplaySources(this.options.executionCwd, this.pages, undefined, invalidate),
+      ranks: new DisplayRanks(this.pages, undefined, invalidate),
+      folded: emptyInputs,
+      agentInput,
+    })
+    for (const entry of branch) index.projection.add(entry, entry.kind === "degraded" ? undefined : invocations.get(entry.id))
+    return index
+  }
+
+  private createIndex(
+    identity: string,
+    state: ConversationTreeProjectionState,
+    fold: Pick<DisplayIndex, "sources" | "ranks" | "folded"> & { readonly agentInput?: ReadonlyMap<string, AgentInputEntry> },
+  ): DisplayIndex {
+    const { sources, ranks, folded, agentInput } = fold
+    const index: DisplayIndex = {
+      identity, sources, ranks, folded, entries: state.entriesById,
+      projection: new TreeBlockProjection({ executionCwd: this.options.executionCwd, sources, entry: (id) => index.entries[id], ...(agentInput ? { agentInput } : {}) }),
+    }
+    return index
+  }
+
+  /** Recounts the operations that every Code occurrence of `parent` shows. */
+  private reflow(index: DisplayIndex, meta: ToolResultDisplayMetaCatchUp, parent: string, known: number): void {
+    for (const source of index.sources.toolOccurrences(parent)) {
+      if (source.inline && source.slot !== undefined && source.slot < known) index.ranks.update(source.slot, inlineChildren(meta, source).blockCount)
+    }
+  }
+
+  private conversationAgentInput(snapshot: AgentInputSnapshot): ReadonlyMap<string, AgentInputEntry> {
+    if (this.agentInput?.snapshot !== snapshot) {
+      this.agentInput = { snapshot, entries: new Map([...snapshot.entries].filter(([, entry]) => entry.conversationId === this.options.conversationId)) }
+    }
+    return this.agentInput.entries
+  }
+
+  private pagesKey(): string {
+    const cwd = createHash("sha256").update(this.options.executionCwd).digest("hex").slice(0, 16)
+    return `transcript-sources:${this.options.sessionId}:${this.options.conversationId}:${this.options.historyScope ?? "conversation"}:${cwd}`
+  }
+
+  private publish(
+    index: DisplayIndex,
+    scope: RenderScope,
+    state: ConversationTreeProjectionState,
+    auxiliary: TranscriptAuxiliarySnapshot,
+    gaps: readonly AnyBlock[],
+    runningMetas: ReadonlyMap<string, ToolResultDisplayMetaCatchUp>,
+  ): IndexedTranscript {
+    const { projection } = index
+    const { view } = scope
+    const { toolMeta: meta, toolSummaries } = auxiliary
+    const ranks = index.ranks.publish()
+    const rows = ranks.rows + gaps.length
+    const consistencyToken = `chat-tree:v2:${createHash("sha256").update(JSON.stringify([
+      index.identity, this.tree.getPosition(), state.leafId, state.corrections, auxiliary.agentInput.position,
+      meta.runtimeInvocationPosition, meta.position, toolSummaries.position, this.childPosition,
+    ])).digest("hex").slice(0, 24)}`
+    // A read of this history can meet a damaged page after the fold
+    // returned, also a page of the result meta it read, so it discards the
+    // index itself: the next read folds again from the tree and fresh snapshots.
+    const { guard, settled, fail } = pageErrorGuard(() => this.discard())
+    const indexOf = guard((id: string): number => {
+      const slot = view.ids.get(id)
+      if (slot !== undefined) return ranks.start(slot)
+      const gap = gaps.findIndex((block) => blockIdentity(block) === id)
+      return gap >= 0 ? ranks.rows + gap : inlineRow(view, ranks, meta, id)
+    })
+    const watches = index.sources.watches().snapshot(meta.watchCommands, (id) => indexOf(`tool:${id}`) >= 0)
+    // An unchanged read returns this history, so each row renders once for it.
+    const read = new Map<number, AnyBlock | Promise<AnyBlock>>()
+    const collapsedRead = new Map<number, AnyBlock | Promise<AnyBlock>>()
+    return {
+      pendingWatchIds: watches.pending,
+      blockCount: rows,
+      visibleMessageCount: view.frontier.visibleMessages,
+      consistencyToken,
+      tipEntryId: state.leafId,
+      indexOf,
+      indexOfEntry: guard((entryId: string) => {
+        const slot = view.entries.get(entryId)
+        if (slot !== undefined) return ranks.start(slot)
+        const gap = gaps.findIndex((block) => blockEntryKeys(blockIdentity(block)).includes(entryId))
+        return gap >= 0 ? ranks.rows + gap : inlineRow(view, ranks, meta, `tool:${entryId}`)
+      }),
+      readBlock: guard((row: number, options?: BlockReadOptions) => {
+        if (!Number.isInteger(row) || row < 0 || row >= rows) throw new Error("Transcript block index is out of bounds")
+        const collapsed = options?.omitLargeBodies === true
+        return settled(memoizeSuccess(collapsed ? collapsedRead : read, row, async () => {
+          if (row >= ranks.rows) return watches.decorate(required(gaps[row - ranks.rows]))
+          const { slot, offset } = ranks.locate(row)
+          const block = await (offset === 0
+            ? this.materialize(projection, scope, slot, meta, toolSummaries, collapsed)
+            : inlineChildren(meta, required(callOf(view.slot(slot)))).readBlock(offset - 1))
+          return meta.watchCommands.size ? watches.decorate(block) : block
+        }))
+      }),
+      groupChildren: (id) => this.groupChildren(projection, scope, meta, toolSummaries, runningMetas, id).catch(fail),
+    }
+  }
+
+  /** A row states its run summary as the summary's owner measured it. The
+   *  rows a window reads together share one read of their runs' histories.
+   *  A `collapsed` tool row states each text over the live cap as its line
+   *  count and reads none of them. */
+  private materialize(projection: TreeBlockProjection, scope: RenderScope, slot: number, meta: ToolResultDisplayMetaCatchUp, toolSummaries: SessionToolSummarySnapshot, collapsed: boolean): AnyBlock | Promise<AnyBlock> {
+    const base = projection.render(scope, slot, collapsed)
+    if (base.kind !== "tool" && base.kind !== "agentGroup") return base
+    const call = callOf(scope.view.slot(slot))
+    const source = meta.sources.get(rawToolUseId(base.id))
+    return collapsed && base.kind === "tool"
+      ? settleRead(projection.toolRowReader(base, scope, call), source && memoizeSuccess(this.rowMetaReads, source, async () => ({ meta: await meta.readRowMeta(source) })), toolSummaries)
+      : settleRead(projection.toolBlockReader(base, scope, call), source && memoizeSuccess(this.metaReads, source, async () => ({ meta: await meta.readMeta(source) })), toolSummaries)
+  }
+
+  /** The operations of a card. A settled card's are its run's operations,
+   *  counted by the run's measured figures, so they resolve when read. */
+  private async groupChildren(
+    projection: TreeBlockProjection,
+    scope: RenderScope,
     meta: ToolResultDisplayMetaCatchUp,
     toolSummaries: SessionToolSummarySnapshot,
-    agentInputPosition: number,
-    runtimeInvocationPosition: number,
-    builder: BranchHistoryBuilder,
-  ): Promise<void> {
-    const previous = new Map(this.slots.map((slot) => [slot.id, slot]))
-    const runningMetas = await this.replayRunningChildren()
-    const slots: DisplaySlot[] = []
-    const groups = new Map<string, () => IndexedGroupChildren | Promise<IndexedGroupChildren>>()
-    const token = createHash("sha256")
-    token.update(JSON.stringify([this.state?.leafId, this.state?.corrections, agentInputPosition, runtimeInvocationPosition, this.branch.map(transcriptEntryKey)]))
-    for (const base of this.baseBlocks) {
-      const id = blockIdentity(base)
-      const toolId = base.kind === "tool" || base.kind === "agentGroup" ? rawToolUseId(base.id) : undefined
-      const metaSource = toolId ? meta.sources.get(toolId) : undefined
-      const position = metaSource?.position ?? 0
-      const old = previous.get(id)
-      const slot = old?.base === base && old.position === position ? old : {
-        id, base, position, metaSource,
-        ...(base.kind === "tool" || base.kind === "agentGroup" ? { readBase: builder.toolBlockReader(base) } : {}),
-      }
-      slots.push(slot)
-      token.update(JSON.stringify([id, position, toolId ? this.runs.get(toolId) : null]))
-      if (base.kind !== "agentGroup" && !(base.kind === "tool" && base.name === "code")) continue
-      const parent = base.kind === "agentGroup" ? base.toolUseId : rawToolUseId(base.id)
-      const childSessionId = linkedChildSessionId(base)
-      const settled = base.kind === "agentGroup" && !isAgentInFlight(base.status)
-      // A card's operations ran in its child's own directory, read only for a
-      // card whose operations are read; a code call's ran where the call ran.
-      const callCwd = builder.toolExecutionCwd(base)
-      const context = {
-        executionCwd: callCwd,
-        // A continuation row lists operations that another row lists too, so
-        // its child ids carry the row's own id to stay unique in the transcript.
-        idSuffix: base.id.slice(rawToolUseId(base.id).length) || (childSessionId ? `#${base.id}` : ""),
-        presentation: base.kind === "tool" ? "execute" as const : "container" as const,
-      }
-      if (childSessionId && settled) {
-        // A settled card lists its run's operations, so the run the card
-        // states keys them. They are read when the card's operations are
-        // read, never for the whole transcript. The child can still record
-        // a fact about those operations, such as the interrupted result of an
-        // orphaned call that its runner repairs when it attaches, so each read
-        // catches up the child. A catch-up with no new fact reads no fact.
-        const run = slot.readBase?.run
-        token.update(JSON.stringify([childSessionId, run ?? null]))
-        groups.set(id, async () => {
-          const [childMeta, measured, executionCwd] = await Promise.all([this.readSettledChild(childSessionId), run ? toolSummaries.measure(run) : undefined, this.childDirectory(childSessionId, callCwd)])
-          return childMeta.sessionChildren({ ...context, executionCwd, settledCount: measured?.totalToolCount ?? base.totalToolCount })
-        })
-        continue
-      }
-      const childMeta = childSessionId ? runningMetas.get(childSessionId) : undefined
-      const parentPosition = childMeta?.position ?? meta.parentPositions.get(parent) ?? 0
-      token.update(JSON.stringify([childSessionId ?? parent, parentPosition]))
-      const parentContext = settled ? { ...context, settledCount: base.totalToolCount } : context
-      const children = childMeta && childSessionId
-        ? childMeta.sessionChildren({ ...parentContext, executionCwd: await this.childDirectory(childSessionId, callCwd) })
-        : meta.children(parent, parentContext)
-      if (base.kind === "tool") {
-        for (let index = 0; index < children.blockCount; index += 1) slots.push({
-          id: children.blockId(index), position: parentPosition, readChild: () => children.readBlock(index),
-        })
-      }
-      else groups.set(id, () => children)
+    runningMetas: ReadonlyMap<string, ToolResultDisplayMetaCatchUp>,
+    id: string,
+  ): Promise<IndexedGroupChildren> {
+    const { view } = scope
+    const slot = view.ids.get(id)
+    const base = slot === undefined ? undefined : projection.render(scope, slot)
+    if (base?.kind !== "agentGroup") throw new Error(`Missing output group ${id}`)
+    const childSessionId = linkedChildSessionId(base)
+    const settled = !isAgentInFlight(base.status)
+    // A card's operations ran in its child's own directory, read only for a
+    // card whose operations are read.
+    const callCwd = view.tool(base.id)?.executionCwd ?? view.frontier.executionCwd
+    const context = {
+      executionCwd: callCwd,
+      // A continuation row lists operations that another row lists too, so
+      // its child ids carry the row's own id to stay unique in the transcript.
+      idSuffix: base.id.slice(rawToolUseId(base.id).length) || (childSessionId ? `#${base.id}` : ""),
+      presentation: "container" as const,
     }
-    const consistencyToken = `chat-tree:v2:${token.digest("hex").slice(0, 24)}`
-    if (this.history?.consistencyToken === consistencyToken) return
-    this.slots = slots
-    const indices = new Map(slots.map((slot, index) => [slot.id, index]))
-    const watches = builder.watchSnapshot(meta.watchCommands, indices)
-    const readBlock = (index: number) => {
-      const block = this.materialize(slots[index], meta, toolSummaries)
-      if (!meta.watchCommands.size) return block
-      return block instanceof Promise ? block.then(watches.decorate) : watches.decorate(block)
+    if (childSessionId && settled) {
+      // A settled card lists its run's operations, so the run the card
+      // states keys them. The child can still record a fact about those
+      // operations, such as the interrupted result of an orphaned call that
+      // its runner repairs when it attaches, so each read catches up the
+      // child. A catch-up with no new fact reads no fact.
+      const run = projection.toolBlockReader(base, scope).run
+      const [childMeta, measured, executionCwd] = await Promise.all([this.readSettledChild(childSessionId), run ? toolSummaries.measure(run) : undefined, this.childDirectory(childSessionId, callCwd)])
+      return childMeta.sessionChildren({ ...context, executionCwd, settledCount: measured?.totalToolCount ?? base.totalToolCount })
     }
-    const entries = indexEntries(slots.map((slot) => slot.id))
-    const authoredUserIds = new Set(this.branch.flatMap((entry) => entry.kind === "message" && isAuthoredUserMessage(entry.message) ? [entry.id] : []))
-    const openCalls = openTurnCallIds(this.branch)
-    this.history = {
-      pendingWatchIds: watches.pending,
-      blockCount: slots.length,
-      visibleMessageCount: slots.reduce((count, slot) => count + (slot.base && isVisibleMessageBlock(slot.base) ? 1 : 0), 0),
-      consistencyToken,
-      tipEntryId: this.state?.leafId ?? null,
-      visibleUserFilteredIndices: slots.flatMap((slot, index) => slot.base?.kind === "userMessage" && !slot.base.injected && !authoredUserIds.has(slot.base.id) ? [] : [index]),
-      openCallIds: new Set(slots.flatMap((slot) => slot.base?.kind === "tool" && openCalls.has(rawToolUseId(slot.base.id)) ? [slot.base.id] : [])),
-      indexOf: (id) => indices.get(id) ?? -1,
-      indexOfEntry: (entryId) => entries.get(entryId) ?? -1,
-      readBlock,
-      groupChildren: async (id) => {
-        const group = groups.get(id)
-        if (!group) throw new Error(`Missing output group ${id}`)
-        return group()
-      },
-    }
+    const childMeta = childSessionId ? runningMetas.get(childSessionId) : undefined
+    const parentContext = settled ? { ...context, settledCount: base.totalToolCount } : context
+    return childMeta && childSessionId
+      ? childMeta.sessionChildren({ ...parentContext, executionCwd: await this.childDirectory(childSessionId, callCwd) })
+      : meta.children(base.toolUseId, parentContext)
   }
 
   /** Replays the tool sources of every child session a running card links,
    *  all in one read. A running card's operations grow with its child, so
-   *  the child's position keys the transcript. */
-  private async replayRunningChildren(): Promise<ReadonlyMap<string, ToolResultDisplayMetaCatchUp>> {
-    this.runningChildIds = [...new Set(this.baseBlocks.flatMap((base) => base.kind === "agentGroup" && isAgentInFlight(base.status) ? linkedChildSessionId(base) ?? [] : []))]
+   *  the child's position keys the transcript. A card states the run of its
+   *  own call, or of an earlier call that its Resume continues, so a child
+   *  runs here when the call of its in-flight run is a displayed call of this
+   *  branch. Only the in-flight summaries are read, which the merged summary
+   *  reader advances with its changes: a settled card costs nothing. */
+  private async replayRunningChildren({ view }: RenderScope, inFlight: ReadonlyMap<string, ToolHistorySummary>): Promise<ReadonlyMap<string, ToolResultDisplayMetaCatchUp>> {
+    const running = new Set<string>()
+    for (const [toolUseId, summary] of inFlight) {
+      const childSessionId = sessionOfLink(summary.linkUri)
+      const blockId = view.latest.get(toolUseId)
+      if (childSessionId !== undefined && blockId !== undefined && view.tool(blockId)?.slot !== undefined) running.add(childSessionId)
+    }
+    this.runningChildIds = [...running]
     return await this.linkedChildren.replay(this.runningChildIds)
   }
+}
 
-  /** A row states its run summary as the summary's owner measured it. The
-   *  rows a window reads together share one read of their runs' histories. */
-  private materialize(slot: DisplaySlot | undefined, meta: ToolResultDisplayMetaCatchUp, toolSummaries: SessionToolSummarySnapshot): AnyBlock | Promise<AnyBlock> {
-    if (!slot) throw new Error("Transcript block index is out of bounds")
-    if (slot.readChild) return slot.readChild()
-    const base = slot.base
-    if (!base) throw new Error("Transcript slot has no source")
-    const readBase = slot.readBase
-    if (!readBase) return base
-    return memoizeSuccess(this.materialized, slot, async () => {
-      const [displayMeta, run] = await Promise.all([meta.readMeta(slot.metaSource), readBase.run ? toolSummaries.measure(readBase.run) : undefined])
-      return readBase.read(displayMeta, run)
-    })
+const emptyInputs: FoldedInputs = {
+  leafId: null, corrections: 0, degraded: 0, unreadable: "[]", runtimeInvocationPosition: 0, agentInputPosition: 0, metaPosition: 0, layoutPosition: 0,
+}
+
+function required<T>(value: T | undefined): T {
+  if (value === undefined) throw new Error("Transcript display source is missing")
+  return value
+}
+
+function continues(folded: FoldedInputs, state: ConversationTreeProjectionState, auxiliary: TranscriptAuxiliarySnapshot, unreadable: string): boolean {
+  const { agentInput, toolMeta } = auxiliary
+  return folded.corrections === state.corrections
+    && folded.degraded === state.degraded.length
+    && folded.unreadable === unreadable
+    && toolMeta.runtimeInvocationPosition >= folded.runtimeInvocationPosition
+    && agentInput.position >= folded.agentInputPosition
+    && toolMeta.position >= folded.metaPosition
+    && toolMeta.childLayoutPosition >= folded.layoutPosition
+}
+
+/** The entries after `leafId` on the selected branch, oldest first, with the
+ *  degraded records they anchor. Undefined when the branch does not extend
+ *  `leafId`, so the caller folds the branch again. */
+function branchSuffix(state: ConversationTreeProjectionState, leafId: string | null): ConversationTreeTranscriptEntry[] | undefined {
+  const suffix: ConversationEntry[] = []
+  for (let id = state.leafId; id !== leafId;) {
+    const entry = id === null ? undefined : state.entriesById[id]
+    if (!entry) return undefined
+    suffix.push(entry)
+    id = entry.parentId
   }
+  suffix.reverse()
+  if (state.degraded.length === 0) return suffix
+  const ids = new Set(suffix.map((entry) => entry.id))
+  const anchored = new Map<string, ConversationTreeTranscriptEntry[]>()
+  for (const record of state.degraded.materialize()) {
+    if (record.anchorLeafId === null || !ids.has(record.anchorLeafId)) continue
+    anchored.set(record.anchorLeafId, [...(anchored.get(record.anchorLeafId) ?? []), record])
+  }
+  return suffix.flatMap((entry) => [entry, ...(anchored.get(entry.id) ?? [])])
+}
+
+/** The row a reader settles from its result meta and measured run. */
+async function settleRead<M>(
+  reader: { readonly run?: ToolHistorySummary; read(meta: M | undefined, run?: ToolHistorySummary): AnyBlock },
+  meta: { readonly meta: M | undefined } | Promise<{ readonly meta: M | undefined }> | undefined,
+  toolSummaries: SessionToolSummarySnapshot,
+): Promise<AnyBlock> {
+  const [read, run] = await Promise.all([meta, reader.run ? toolSummaries.measure(reader.run) : undefined])
+  return reader.read(read?.meta, run)
+}
+
+/** Guards reads of a published history: a `ProjectionPageError` that a
+ *  read throws (`guard`), that its result rejects with (`settled`), or that
+ *  `fail` receives calls `discard` before it propagates. */
+function pageErrorGuard(discard: () => void) {
+  const fail = (error: unknown): never => {
+    if (error instanceof ProjectionPageError) discard()
+    throw error
+  }
+  const guard = <A extends unknown[], R>(read: (...args: A) => R) => (...args: A): R => {
+    try {
+      return read(...args)
+    } catch (error) {
+      return fail(error)
+    }
+  }
+  const settled = <V>(value: V | Promise<V>): V | Promise<V> => value instanceof Promise ? value.catch(fail) : value
+  return { guard, settled, fail }
+}
+
+function callOf(slot: SlotSource): ToolSource | undefined {
+  return slot.kind === "tool" ? slot.source : undefined
+}
+
+/** The operations a Code call shows after it. They ran where the call ran,
+ *  and a repeated call's ids carry its own suffix to stay unique. */
+function inlineChildren(meta: ToolResultDisplayMetaCatchUp, source: ToolSource): ReturnType<ToolResultDisplayMetaCatchUp["children"]> {
+  const parent = rawToolUseId(source.blockId)
+  return meta.children(parent, { executionCwd: source.executionCwd, idSuffix: source.blockId.slice(parent.length), presentation: "execute" })
+}
+
+/** The row of an operation that a Code call shows. A nested call is named
+ *  `<parent call>#<sequence>`, and its row adds the repeat suffix of its
+ *  parent's occurrence, so an id can hold several `#` cuts. The longest cut
+ *  whose source names a parent call is the call; the rest is the suffix that
+ *  selects the parent's occurrence. The lookup reads only that occurrence's
+ *  operations. */
+function inlineRow(view: DisplaySourceView, ranks: DisplayRankView, meta: ToolResultDisplayMetaCatchUp, identity: string): number {
+  if (!identity.startsWith("tool:")) return -1
+  const id = identity.slice("tool:".length)
+  for (let cut = id.length; cut > 0; cut = id.lastIndexOf("#", cut - 1)) {
+    const parent = meta.sources.get(id.slice(0, cut))?.parentToolUseId
+    const source = parent === undefined ? undefined : view.tool(`${parent}${id.slice(cut)}`)
+    if (!source?.inline || source.slot === undefined) continue
+    const children = inlineChildren(meta, source)
+    for (let index = 0; index < children.blockCount; index += 1) {
+      if (children.blockId(index) === identity) return ranks.start(source.slot) + 1 + index
+    }
+  }
+  return -1
 }
 
 function linkedChildPosition(children: ReadonlyMap<string, ToolResultDisplayMetaCatchUp>): string {
@@ -343,30 +604,11 @@ function linkedChildPosition(children: ReadonlyMap<string, ToolResultDisplayMeta
 }
 
 function linkedChildSessionId(base: AnyBlock): string | undefined {
-  return base.kind === "agentGroup" && base.linkUri?.startsWith("flywheel://session/") ? base.linkUri.slice("flywheel://session/".length) : undefined
+  return base.kind === "agentGroup" ? sessionOfLink(base.linkUri) : undefined
 }
 
-/** A user message that a person or another session wrote, as opposed to a
- *  prompt that Flywheel seeded. A seeded brief from a build before
- *  2026-07-10 carries no author, so it stays hidden from the history of an
- *  agent of a workflow. */
-function isAuthoredUserMessage(message: Extract<ConversationEntry, { kind: "message" }>["message"]): boolean {
-  return message.kind === "user" && (message.origin === "human" || message.producer?.kind === "human" || message.producer?.kind === "session")
-}
-
-/** The provider ids of the calls of the branch's open turn: each call that
- *  has no result and that no turn end closed. */
-function openTurnCallIds(branch: readonly ConversationTreeTranscriptEntry[]): ReadonlySet<string> {
-  const open = new Set<string>()
-  for (const entry of branch) {
-    if (entry.kind !== "message") continue
-    if (turnEndOfEntry(entry) !== undefined) open.clear()
-    const { message } = entry
-    if (message.kind === "toolResult") open.delete(message.toolUseId)
-    if (message.kind !== "assistant" || typeof message.content === "string") continue
-    for (const part of message.content) if (part.type === "tool_use") open.add(part.id)
-  }
-  return open
+function sessionOfLink(linkUri: string | undefined): string | undefined {
+  return linkUri?.startsWith("flywheel://session/") ? linkUri.slice("flywheel://session/".length) : undefined
 }
 
 function branchFromState(state: ConversationTreeProjectionState, conversationId: string): ConversationEntry[] {
@@ -381,41 +623,57 @@ function branchFromState(state: ConversationTreeProjectionState, conversationId:
   })
 }
 
-function isBranchPrefix(previous: readonly ConversationTreeTranscriptEntry[], next: readonly ConversationTreeTranscriptEntry[]): boolean {
-  if (previous.length > next.length) return false
-  return previous.every((entry, index) => transcriptEntryKey(entry) === transcriptEntryKey(next[index]))
+/** How `index` continues to `state`. Undefined when the branch does not
+ *  extend the folded one, or when only a new fold can place a runtime
+ *  invocation: after an entry that other rows already follow, or after an
+ *  entry of the tree that the folded branch can hold without a row. A new
+ *  invocation whose anchor the suffix adds folds with that entry, and one
+ *  whose anchor the tree does not hold yet waits for it. An invocation that
+ *  the fold did not place when its placing fact was folded is on another
+ *  branch, so a later fact about it changes nothing here. */
+function continuation(index: DisplayIndex, state: ConversationTreeProjectionState, meta: ToolResultDisplayMetaCatchUp, conversationId: string): Continuation | undefined {
+  const suffix = branchSuffix(state, index.folded.leafId)
+  if (!suffix) return undefined
+  const added = new Set(suffix.flatMap((entry) => entry.kind === "degraded" ? [] : [entry.id]))
+  const follow: RuntimeWorkflowInvocationSource[] = []
+  const restate: RuntimeWorkflowInvocationSource[] = []
+  for (const source of meta.runtimeInvocationsChangedSince(conversationId, index.folded.runtimeInvocationPosition)) {
+    const anchor = source.parentEntryId
+    if (index.sources.hasCall(source.toolUseId)) restate.push(source)
+    else if (source.invokedAt <= index.folded.runtimeInvocationPosition || added.has(anchor) || !state.entriesById[anchor]) continue
+    else if (index.sources.endsWith(anchor)) follow.push(source)
+    else return undefined
+  }
+  return { index, suffix, follow, restate }
 }
 
-function transcriptEntryKey(entry: ConversationTreeTranscriptEntry | undefined): string | undefined {
-  return entry?.kind === "degraded"
-    ? `degraded:${entry.event.position}:${entry.ordinal}`
-    : entry?.id
+/** Restates the changed invocations, places the ones that follow the tip,
+ *  then folds the suffix with the invocations that follow its entries. One
+ *  batched source read serves every invocation. */
+async function continueFold({ index, suffix, follow, restate }: Continuation, meta: ToolResultDisplayMetaCatchUp, conversationId: string): Promise<void> {
+  const [restated, followers, anchored] = await Promise.all([readInvocations(meta, restate), readInvocations(meta, follow), anchoredInvocations(meta, conversationId, suffix)])
+  for (const tool of restated) index.projection.restate(tool)
+  const tip = follow[0]?.parentEntryId
+  if (tip !== undefined) index.projection.follow(tip, followers)
+  for (const entry of suffix) index.projection.add(entry, entry.kind === "degraded" ? undefined : anchored.get(entry.id))
 }
 
-async function runtimeInvocationsByAnchor(
-  snapshot: ToolResultDisplayMetaCatchUp,
+/** The runtime invocations that follow each of `entries`, by entry id. */
+async function anchoredInvocations(
+  meta: ToolResultDisplayMetaCatchUp,
   conversationId: string,
+  entries: readonly ConversationTreeTranscriptEntry[],
 ): Promise<ReadonlyMap<string, readonly ToolExecutionEntry[]>> {
-  // Requested together, so every invocation shares one batched source read.
-  const read = await Promise.all([...snapshot.runtimeInvocations.values()]
-    .filter((source) => source.parentConversationId === conversationId)
-    .map(async (source) => ({ anchor: source.parentEntryId, tool: (await snapshot.readChild(source)).tool })))
+  const sources = entries.flatMap((entry) => entry.kind === "degraded" ? [] : meta.runtimeInvocationsAt(conversationId, entry.id))
+  const tools = await readInvocations(meta, sources)
   const invocations = new Map<string, ToolExecutionEntry[]>()
-  for (const { anchor, tool } of read) {
-    const group = invocations.get(anchor) ?? []
-    group.push(tool)
-    invocations.set(anchor, group)
+  for (const [ordinal, source] of sources.entries()) {
+    invocations.set(source.parentEntryId, [...invocations.get(source.parentEntryId) ?? [], required(tools[ordinal])])
   }
   return invocations
 }
 
-function toolUseIdsFromEntries(entries: readonly ConversationTreeTranscriptEntry[]): Set<string> {
-  const ids = new Set<string>()
-  for (const entry of entries) {
-    if (entry.kind === "degraded" || entry.kind !== "message" || entry.message.kind !== "assistant" || typeof entry.message.content === "string") continue
-    for (const part of entry.message.content) {
-      if (part.type === "tool_use") ids.add(part.id)
-    }
-  }
-  return ids
+/** Requested together, so every invocation shares one batched source read. */
+function readInvocations(meta: ToolResultDisplayMetaCatchUp, sources: readonly RuntimeWorkflowInvocationSource[]): Promise<ToolExecutionEntry[]> {
+  return Promise.all(sources.map(async (source) => (await meta.readChild(source)).tool))
 }

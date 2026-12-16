@@ -4,12 +4,14 @@ import { describe, expect, it, spyOn } from "bun:test"
 import { Hash } from "node:crypto"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type LocalSqliteEventStore } from "../../../../src/infra/substrate/store/event-store-types"
 import { blocks, openExistingTree, transcriptFixture, transcriptStores } from "./_transcript-projection-fixtures"
-import { branchHistory } from "../../../helpers/branch-blocks"
+import { branchBlocks } from "../../../helpers/branch-blocks"
 import { openReadonlyEventReader } from "../../../../src/infra/substrate/store/sqlite-event-store"
 import { buildMutationDiff } from "../../../../src/infra/substrate/file-mutations/mutation-diff"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths"
 import { removeOwnerPid } from "../../../../src/orchestration/session/pid-lock"
 import { SessionTranscriptProjection } from "../../../../src/orchestration/session/conversation/transcript/transcript-projection"
+import { TreeBlockProjection } from "../../../../src/orchestration/session/conversation/transcript/conversation-block-projection"
+import { DisplayRanks } from "../../../../src/orchestration/session/conversation/transcript/display-ranks"
 import { createAgentInputCursorReader } from "../../../../src/orchestration/session/agent-input/agent-input-projection"
 import { createToolResultDisplayMetaCursorReader } from "../../../../src/orchestration/session/conversation/transcript/tool-result-meta"
 import { createWorkflowToolCore } from "../../../../src/orchestration/agent-runtime/tools/definitions/workflow-tool"
@@ -66,10 +68,8 @@ describe("SessionTranscriptProjection", () => {
     expect(first?.blockCount).toBe(128)
     const selected = await first?.readBlock(64)
     const probes = {
-      toolIds: spyOn(projection["toolUseIds"], Symbol.iterator),
-      baseBlocks: spyOn(projection["baseBlocks"], Symbol.iterator),
-      slots: spyOn(projection["slots"], "map"),
-      branch: spyOn(projection["branch"], "map"),
+      render: spyOn(TreeBlockProjection.prototype, "render"),
+      ranks: spyOn(DisplayRanks.prototype, "append"),
       hash: spyOn(Hash.prototype, "update"),
       hydrate: spyOn(auxiliary.toolMeta, "readMeta"),
     }
@@ -80,7 +80,7 @@ describe("SessionTranscriptProjection", () => {
         expect(await unchanged?.readBlock(64)).toBe(selected)
       }
       expect(Object.fromEntries(Object.entries(probes).map(([name, probe]) => [name, probe.mock.calls.length])))
-        .toEqual({ toolIds: 0, baseBlocks: 0, slots: 0, branch: 0, hash: 0, hydrate: 0 })
+        .toEqual({ render: 0, ranks: 0, hash: 0, hydrate: 0 })
     } finally {
       for (const probe of Object.values(probes)) probe.mockRestore()
       await projection.dispose()
@@ -220,12 +220,11 @@ describe("SessionTranscriptProjection", () => {
     await projection.read()
 
     await writer.moveTo(root)
-    await writer.appendMessage({ kind: "assistant", content: "new branch" })
+    const tip = await writer.appendMessage({ kind: "assistant", content: "new branch" })
     const actual = await projection.read()
-    const expected = branchHistory(await writer.getBranch(), { executionCwd: baseDir })
 
-    expect(await blocks(actual)).toEqual([...expected.blocks])
-    expect(actual?.tipEntryId).toBe(expected.tipEntryId)
+    expect(await blocks(actual)).toEqual(branchBlocks(await writer.getBranch(), { executionCwd: baseDir }))
+    expect(actual?.tipEntryId).toBe(tip)
     await projection.dispose()
     writer.dispose()
   })

@@ -139,9 +139,12 @@ describe("createForegroundOutputPager", () => {
     await flushMicrotasks()
     expect(calls.length).toBe(1)
 
-    pager.pageForegroundOutput("newer")
+    // The caller that started a read hears its outcome; one that joined it hears nothing.
+    const failing = pager.pageForegroundOutput("newer")
+    expect(pager.pageForegroundOutput("newer")).toBeUndefined()
     const error = new Error("page failed")
     pageAt(pages, 1).reject(error)
+    await expect(failing).rejects.toBe(error)
     await flushMicrotasks()
     await flushMicrotasks()
     expect(failures).toEqual([error])

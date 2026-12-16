@@ -50,6 +50,7 @@ const OutputRangeAnchorSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("tail") }),
   Schema.Struct({ kind: Schema.Literal("beforeBlock"), blockId: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("afterBlock"), blockId: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("atIndex"), blockIndex: NonNegativeInt }),
   Schema.Struct({ kind: Schema.Literal("around"), entryId: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("residentSpan"), blockIds: Schema.Array(Schema.String).check(Schema.isNonEmpty()), candidates: Schema.Array(Schema.String).check(Schema.isMaxLength(8)) }),
 ])

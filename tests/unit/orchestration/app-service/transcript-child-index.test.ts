@@ -61,17 +61,27 @@ describe("session-owned child index", () => {
     const count = 256
     const { cache, append } = harness(count)
     let comparisons = 0
+    // A child is a source, or a span of the order that the index searches.
+    const isChild = (value: unknown) => typeof value === "object" && value !== null
+      && (("positions" in value && "toolUseId" in value) || ("last" in value && "count" in value))
     const original = Array.prototype.findIndex
     const probe = spyOn(Array.prototype, "findIndex").mockImplementation(function (this: unknown[], predicate, thisArg) {
       return original.call(this, (value, index, array) => {
-        if (value && typeof value === "object" && "positions" in value && "toolUseId" in value) comparisons += 1
+        if (isChild(value)) comparisons += 1
+        return predicate.call(thisArg, value, index, array)
+      })
+    })
+    const originalLast = Array.prototype.findLastIndex
+    const probeLast = spyOn(Array.prototype, "findLastIndex").mockImplementation(function (this: unknown[], predicate, thisArg) {
+      return originalLast.call(this, (value, index, array) => {
+        if (isChild(value)) comparisons += 1
         return predicate.call(thisArg, value, index, array)
       })
     })
     const sort = Array.prototype.sort
     const sorting = spyOn(Array.prototype, "sort").mockImplementation(function (this: unknown[], compare) {
       return compare ? sort.call(this, (a, b) => {
-        if (a && typeof a === "object" && "positions" in a && "toolUseId" in a) comparisons += 1
+        if (isChild(a)) comparisons += 1
         return compare(a, b)
       }) : sort.call(this)
     })
@@ -91,6 +101,7 @@ describe("session-owned child index", () => {
       expect(comparisons).toBeLessThan(count * 16)
     } finally {
       probe.mockRestore()
+      probeLast.mockRestore()
       sorting.mockRestore()
       await cache.dispose()
     }
@@ -161,7 +172,8 @@ describe("session-owned child index", () => {
     try {
       const children = await cache.children("session", "parent", context)
       await cache.children("session", "skipped", context)
-      expect(visibilityVisits).toBe(129)
+      // The order keeps visible counts as calls arrive, so no read filters children.
+      expect(visibilityVisits).toBe(0)
       expect(hydrate).not.toHaveBeenCalled()
       const selected = await children.readBlock(64)
       const maxBytes = frontendOutputBlockBytes(selected) * 2

@@ -1,6 +1,7 @@
 import { createOrderedLane } from "../../../infra/async/ordered-lane.js"
+import { isAgentInFlight } from "../../../infra/substrate/events/output-blocks.js"
 import { installedModules, type FirstPartyModule } from "../../module-contract/module-catalog.js"
-import type { ModuleSessionHistory, SessionToolSummaryReader, SessionToolSummarySnapshot, ToolHistorySummary } from "../../module-contract/module-seams.js"
+import type { ModuleSessionHistory, SessionToolHistoryReader, SessionToolHistorySnapshot, SessionToolSummaryReader, SessionToolSummarySnapshot, ToolHistoryLinks, ToolHistorySummaries, ToolHistorySummary } from "../../module-contract/module-seams.js"
 
 interface PendingHistoryUpdate {
   position: number
@@ -16,34 +17,84 @@ interface Held extends OwnedSummary {
   readonly order: number
 }
 type Measure = SessionToolSummarySnapshot["measure"]
+type SessionCalls = NonNullable<SessionToolSummarySnapshot["sessionCalls"]>
+/** Each owner's summaries, and its answer of a child session's calls where it has one, by catalog index. */
+type OwnerSummaries = ReadonlyMap<number, { readonly summaries: ReadonlyMap<string, ToolHistorySummary>; readonly sessionCalls?: SessionCalls }>
+const SESSION_LINK = "flywheel://session/"
 
-/** The summaries as one replay published them. The newest revision reads the
- *  live map. A replay that changes summaries supersedes it and records only
- *  what each changed id held before, so a change costs work bounded by its
- *  ids, and a superseded revision still reads its own values: an id that a
- *  later revision changed answers from the first record after it, and every
- *  other id from the live map. A superseded revision builds its whole map
- *  only when a caller iterates it, once, in publication order. */
-class SummaryRevision implements ReadonlyMap<string, ToolHistorySummary> {
+/** What an id held before a change: the summary that the merge published,
+ *  or the one that its owner's summaries answered. */
+const FROM_OWNER = Symbol("from owner")
+type Before = Held | undefined | typeof FROM_OWNER
+
+/** The summaries as one replay published them. The merge holds the
+ *  summaries that changed since each owner's first replay; every other id
+ *  reads from the summaries of its owner, as the revision saw them, so an
+ *  owner can make its summaries on request. A replay that changes
+ *  summaries supersedes the revision and records only what each changed id
+ *  held before, so a change costs work bounded by its ids, and a superseded
+ *  revision still reads its own values: an id that a later revision changed
+ *  answers from the first record after it, and every other id from the live
+ *  map or its owner. An owner that changes its summaries in place answers
+ *  an id that the merge never held with its current summary. Enumeration
+ *  lists each owner's ids in that owner's order, in catalog order. */
+class SummaryRevision implements ToolHistorySummaries {
   readonly #live: ReadonlyMap<string, Held>
   readonly #measures: ReadonlyMap<number, Measure>
-  #superseded: { readonly next: SummaryRevision; readonly before: ReadonlyMap<string, Held | undefined> } | undefined
-  #frozen: ReadonlyMap<string, ToolHistorySummary> | undefined
+  readonly #owners: OwnerSummaries
+  readonly inFlight: ReadonlyMap<string, ToolHistorySummary>
+  #superseded: { readonly next: SummaryRevision; readonly before: ReadonlyMap<string, Before> } | undefined
 
-  constructor(live: ReadonlyMap<string, Held>, measures: ReadonlyMap<number, Measure>) {
+  constructor(live: ReadonlyMap<string, Held>, measures: ReadonlyMap<number, Measure>, owners: OwnerSummaries, inFlight: ReadonlyMap<string, ToolHistorySummary>) {
     this.#live = live
     this.#measures = measures
+    this.#owners = owners
+    this.inFlight = inFlight
   }
 
-  supersede(next: SummaryRevision, before: ReadonlyMap<string, Held | undefined>): void {
+  supersede(next: SummaryRevision, before: ReadonlyMap<string, Before>): void {
     this.#superseded = { next, before }
   }
 
   held(id: string): Held | undefined {
     for (let step = this.#superseded; step; step = step.next.#superseded) {
-      if (step.before.has(id)) return step.before.get(id)
+      if (!step.before.has(id)) continue
+      const before = step.before.get(id)
+      return before === FROM_OWNER ? this.#fromOwner(id) : before
     }
-    return this.#live.get(id)
+    return this.#live.get(id) ?? this.#fromOwner(id)
+  }
+
+  #fromOwner(id: string): Held | undefined {
+    for (const [owner, { summaries }] of this.#owners) {
+      const summary = summaries.get(id)
+      if (summary) return { owner, summary, order: -1 }
+    }
+    return undefined
+  }
+
+  readonly linking = (linkUri: string): ToolHistoryLinks => {
+    let first: ToolHistorySummary | undefined
+    let latest: ToolHistorySummary | undefined
+    for (const [owner, { summaries, sessionCalls }] of this.#owners) {
+      if (sessionCalls && linkUri.startsWith(SESSION_LINK)) {
+        const calls = sessionCalls(linkUri.slice(SESSION_LINK.length))
+        const linked = (id: string | undefined) => {
+          const held = id === undefined ? undefined : this.held(id)
+          return held?.owner === owner && held.summary.linkUri === linkUri ? held.summary : undefined
+        }
+        first ??= linked(calls.first)
+        latest = linked(calls.latest) ?? latest
+        continue
+      }
+      for (const id of summaries.keys()) {
+        const held = this.held(id)
+        if (held?.owner !== owner || held.summary.linkUri !== linkUri) continue
+        first ??= held.summary
+        latest = held.summary
+      }
+    }
+    return { ...(first ? { first } : {}), ...(latest ? { latest } : {}) }
   }
 
   /** Each summary is measured by the owner that published it in this
@@ -64,12 +115,18 @@ class SummaryRevision implements ReadonlyMap<string, ToolHistorySummary> {
   }
 
   get size(): number {
-    return this.#superseded ? this.#frozenMap().size : this.#live.size
+    let size = 0
+    for (const _ of this.entries()) size += 1
+    return size
   }
 
   *entries(): MapIterator<[string, ToolHistorySummary]> {
-    if (this.#superseded) yield* this.#frozenMap().entries()
-    else for (const [id, held] of this.#live) yield [id, held.summary]
+    for (const [owner, { summaries }] of this.#owners) {
+      for (const id of summaries.keys()) {
+        const held = this.held(id)
+        if (held?.owner === owner) yield [id, held.summary]
+      }
+    }
   }
 
   *keys(): MapIterator<string> {
@@ -87,52 +144,45 @@ class SummaryRevision implements ReadonlyMap<string, ToolHistorySummary> {
   forEach(callback: (value: ToolHistorySummary, key: string, map: ReadonlyMap<string, ToolHistorySummary>) => void, thisArg?: unknown): void {
     for (const [id, summary] of this.entries()) callback.call(thisArg, summary, id, this)
   }
-
-  #frozenMap(): ReadonlyMap<string, ToolHistorySummary> {
-    if (this.#frozen) return this.#frozen
-    const decided = new Map<string, Held | undefined>()
-    for (let step = this.#superseded; step; step = step.next.#superseded) {
-      for (const [id, held] of step.before) if (!decided.has(id)) decided.set(id, held)
-    }
-    for (const [id, held] of this.#live) if (!decided.has(id)) decided.set(id, held)
-    const kept = [...decided].flatMap(([id, held]) => held ? [[id, held] as const] : []).sort(([, left], [, right]) => left.order - right.order)
-    this.#frozen = new Map(kept.map(([id, held]) => [id, held.summary]))
-    return this.#frozen
-  }
 }
 
 /** Merge installed owners' retained histories. A replay publishes all owners'
  * deltas together after validating exclusive ownership. Failed replays retain
  * admitted deltas because a source may consume its changed ids on the next read.
- * Stable reads visit owners only; advancing reads visit only changed tool ids.
+ * Stable reads visit owners only; advancing reads visit only changed tool ids,
+ * the first replay of an owner included: an owner names in its changed ids
+ * every summary it does not make on request, and every in-flight one.
  * Each snapshot keeps the summaries and owners of its own revision
  * (`SummaryRevision`), so a caller that reads one snapshot across awaits
- * never sees a later replay's state; a replay that changes no summary
- * answers the revision it holds.
+ * never sees a later replay's change of a summary it published; a replay
+ * that changes no summary answers the revision it holds.
  * Disposing it disposes every owner's reader. */
-export function createModuleToolHistoryReader(readers: readonly SessionToolSummaryReader[]): Required<SessionToolSummaryReader> {
+export function createModuleToolHistoryReader(readers: readonly SessionToolSummaryReader[]): SessionToolHistoryReader {
   const positions = new Map<number, number>()
   // The latest snapshot of each owner, whose measurement states its runs.
   const measures = new Map<number, Measure>()
+  const owners = new Map<number, { readonly summaries: ReadonlyMap<string, ToolHistorySummary>; readonly sessionCalls?: SessionCalls }>()
   const live = new Map<string, Held>()
   let published = 0
-  let revision = new SummaryRevision(live, measures)
+  let revision = new SummaryRevision(live, measures, new Map(owners), new Map())
   const pending = new Map<number, PendingHistoryUpdate>()
   let position = 0
   // Each replay reports the changes since the replay before it, so every call
   // runs its own replay in order and no caller joins another caller's replay.
   const replays = createOrderedLane()
-  const replay = async (): Promise<SessionToolSummarySnapshot> => {
+  const replay = async (): Promise<SessionToolHistorySnapshot> => {
+    const summaries = new Map(owners)
     for (const [index, source] of readers.entries()) {
       const snapshot = await source.replay()
       measures.set(index, snapshot.measure)
+      const previous = owners.get(index)
+      summaries.set(index, previous?.summaries === snapshot.summaries ? previous : { summaries: snapshot.summaries, ...(snapshot.sessionCalls ? { sessionCalls: snapshot.sessionCalls } : {}) })
       const admitted = pending.get(index)
-      const previous = admitted?.position ?? positions.get(index)
-      if (previous === snapshot.position) continue
-      if (previous !== undefined && snapshot.position < previous) throw new Error("Module history position moved backwards")
+      const known = admitted?.position ?? positions.get(index)
+      if (known === snapshot.position) continue
+      if (known !== undefined && snapshot.position < known) throw new Error("Module history position moved backwards")
       const update = admitted ?? { position: snapshot.position, changes: new Map<string, ToolHistorySummary | undefined>() }
-      const ids = previous === undefined ? snapshot.summaries.keys() : snapshot.changedToolUseIds
-      for (const id of ids) update.changes.set(id, snapshot.summaries.get(id))
+      for (const id of snapshot.changedToolUseIds) update.changes.set(id, snapshot.summaries.get(id))
       update.position = snapshot.position
       pending.set(index, update)
     }
@@ -154,24 +204,35 @@ export function createModuleToolHistoryReader(readers: readonly SessionToolSumma
         changes.set(id, { owner: index, summary })
       }
     }
-    if (changes.size > 0) {
-      const before = new Map<string, Held | undefined>()
-      for (const [id, value] of changes) {
-        const held = live.get(id)
-        before.set(id, held)
-        if (value) live.set(id, { ...value, order: held?.order ?? published++ })
-        else live.delete(id)
-      }
-      const next = new SummaryRevision(live, measures)
-      revision.supersede(next, before)
-      revision = next
-    }
     for (const [index, update] of pending) {
+      for (const [id, summary] of update.changes) if (summary === undefined && !changes.has(id) && !live.has(id)) changes.set(id, undefined)
       position += update.position - (positions.get(index) ?? 0)
       positions.set(index, update.position)
     }
     pending.clear()
-    return { position, summaries: revision, changedToolUseIds, measure: revision.measure }
+    // A revision reads the summaries it does not hold from the owners as it
+    // saw them, so an owner's new summaries publish a new revision.
+    let ownersMoved = false
+    for (const [index, ownerSummaries] of summaries) {
+      if (owners.get(index) !== ownerSummaries) ownersMoved = true
+      owners.set(index, ownerSummaries)
+    }
+    if (changes.size > 0 || ownersMoved) {
+      const before = new Map<string, Before>()
+      const inFlight = new Map(revision.inFlight)
+      for (const [id, value] of changes) {
+        const held = live.get(id)
+        before.set(id, held ?? FROM_OWNER)
+        if (value) live.set(id, { ...value, order: held?.order ?? published++ })
+        else live.delete(id)
+        if (value && isAgentInFlight(value.summary.status)) inFlight.set(id, value.summary)
+        else inFlight.delete(id)
+      }
+      const next = new SummaryRevision(live, measures, new Map(owners), inFlight)
+      revision.supersede(next, before)
+      revision = next
+    }
+    return { position, summaries: revision, changedToolUseIds, measure: revision.measure, inFlight: revision.inFlight }
   }
   return {
     replay: () => replays.run(replay),
@@ -180,7 +241,7 @@ export function createModuleToolHistoryReader(readers: readonly SessionToolSumma
 }
 
 /** One tool summary reader over every installed module's session history. */
-export function createSessionToolSummaryReader(reader: Parameters<NonNullable<ModuleSessionHistory["createToolSummaryReader"]>>[0], sessionId: string, modules: readonly FirstPartyModule[] = installedModules()): Required<SessionToolSummaryReader> {
+export function createSessionToolSummaryReader(reader: Parameters<NonNullable<ModuleSessionHistory["createToolSummaryReader"]>>[0], sessionId: string, modules: readonly FirstPartyModule[] = installedModules()): SessionToolHistoryReader {
   const readers = modules.flatMap((module) => module.sessionHistory?.createToolSummaryReader?.(reader, sessionId) ?? [])
   return createModuleToolHistoryReader(readers)
 }

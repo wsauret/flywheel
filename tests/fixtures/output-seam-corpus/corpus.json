@@ -3762,7 +3762,7 @@
       },
       "artifacts": {
         "history": {
-          "consistencyToken": "chat-tree:v2:be13c84c4e2f0c65e08b9674",
+          "consistencyToken": "chat-tree:v2:b050f63efa90eea3e5cbb34d",
           "totalBlocks": 131,
           "window": {
             "startBlockIndex": 119,
@@ -3774,7 +3774,7 @@
         },
         "range": {
           "kind": "ok",
-          "consistencyToken": "chat-tree:v2:be13c84c4e2f0c65e08b9674",
+          "consistencyToken": "chat-tree:v2:b050f63efa90eea3e5cbb34d",
           "anchor": {
             "kind": "tail"
           },
@@ -3933,7 +3933,7 @@
         },
         "boundedRange": {
           "kind": "ok",
-          "consistencyToken": "chat-tree:v2:be13c84c4e2f0c65e08b9674",
+          "consistencyToken": "chat-tree:v2:b050f63efa90eea3e5cbb34d",
           "anchor": {
             "kind": "tail"
           },
@@ -6530,7 +6530,7 @@
       },
       "artifacts": {
         "history": {
-          "consistencyToken": "chat-tree:v2:3c2313c285c60aeb1a2fecdb",
+          "consistencyToken": "chat-tree:v2:34fe2d1589c2948176d06913",
           "totalBlocks": 89,
           "window": {
             "startBlockIndex": 77,
@@ -6542,7 +6542,7 @@
         },
         "range": {
           "kind": "ok",
-          "consistencyToken": "chat-tree:v2:3c2313c285c60aeb1a2fecdb",
+          "consistencyToken": "chat-tree:v2:34fe2d1589c2948176d06913",
           "anchor": {
             "kind": "tail"
           },
@@ -31614,7 +31614,7 @@
               "executionCwd": "/workspace/sanitized-project"
             }
           ],
-          "consistencyToken": "chat-tree:v2:02d5f94baa489db066cb9b0b",
+          "consistencyToken": "chat-tree:v2:5011635ff6885c21246da7a8",
           "kind": "ok",
           "streamingToolText": {},
           "window": {
@@ -31641,7 +31641,8 @@
                     "name": "Read"
                   },
                   "status": "completed",
-                  "timestamp": 1700000835000
+                  "timestamp": 1700000835000,
+                  "action": "file_read"
                 },
                 {
                   "id": "alias-3-595",
@@ -31653,7 +31654,8 @@
                     "name": "Read"
                   },
                   "status": "completed",
-                  "timestamp": 1700000837000
+                  "timestamp": 1700000837000,
+                  "action": "file_read"
                 },
                 {
                   "id": "alias-3-653",
@@ -31665,7 +31667,8 @@
                     "name": "Read"
                   },
                   "status": "completed",
-                  "timestamp": 1700000839000
+                  "timestamp": 1700000839000,
+                  "action": "file_read"
                 },
                 {
                   "id": "alias-3-633",
@@ -31677,7 +31680,8 @@
                     "name": "Read"
                   },
                   "status": "completed",
-                  "timestamp": 1700000842000
+                  "timestamp": 1700000842000,
+                  "action": "file_read"
                 },
                 {
                   "id": "alias-3-625",
@@ -31689,7 +31693,8 @@
                     "name": "Read"
                   },
                   "status": "completed",
-                  "timestamp": 1700000844000
+                  "timestamp": 1700000844000,
+                  "action": "file_read"
                 },
                 {
                   "id": "alias-3-596",
@@ -31700,7 +31705,8 @@
                     "name": "Handoff"
                   },
                   "status": "completed",
-                  "timestamp": 1700000846000
+                  "timestamp": 1700000846000,
+                  "action": "handoff_write"
                 }
               ],
               "contentBytes": 980,

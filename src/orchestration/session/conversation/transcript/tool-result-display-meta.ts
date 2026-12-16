@@ -3,6 +3,7 @@ import type { AgentFailureDisplay, AnyBlock, SystemWatch, WatchCommand } from ".
 import { advanceWatchCommand } from "../../../../infra/substrate/output/projector/structured-output-state.js"
 import type { ToolResultAction } from "../../../../infra/substrate/events/tool-result-action.js"
 import type { ToolOutcome } from "../../../../infra/substrate/runtime-facts/tool-outcome.js"
+import type { ResultTextDigest } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js"
 
 /** Display meta a completed tool's `tool.result.recorded` fact carried.
  *  Edit/replace diffs and filetypes live in the result `details`, not in the
@@ -37,12 +38,36 @@ export interface ToolResultDisplayMeta {
   readonly watchCommand?: WatchCommand
 }
 
+/** The digests of the texts over the live cap that a call's result meta
+ *  shows: its display text and its execution output. A text whose fact
+ *  could not be read leaves the call `unmeasured`, so its rows read it. */
+export interface ResultBodyDigests {
+  readonly display?: ResultTextDigest
+  readonly output?: ResultTextDigest
+  readonly unmeasured?: true
+}
+
+/** Result meta as a row that omits its texts over the live cap reads it:
+ *  each such text is its digest. */
+export type RowResultMeta = Omit<ToolResultDisplayMeta, "displayContent" | "executionOutput"> & {
+  readonly displayContent?: string | ResultTextDigest
+  readonly executionOutput?: string | ResultTextDigest
+}
+
+interface DeliveryTable<T> {
+  get(key: string): T | undefined
+  set(key: string, value: T): void
+}
+
 /** The conversation owns deliveries, the command facts own identities. Fold
  *  deliveries as entries arrive, then join only calls on the selected branch.
  *  A page can read either side without reading the other. */
 export class WatchDeliveries {
-  private readonly progress = new Map<string, WatchCommand>()
-  private readonly counts = new Map<string, number>()
+  /** The tables can be page-backed, so a restored fold keeps the deliveries it read. */
+  constructor(
+    private readonly progress: DeliveryTable<WatchCommand> = new Map(),
+    private readonly counts: DeliveryTable<number> = new Map(),
+  ) {}
 
   add(id: string, watch: SystemWatch, message: string): void {
     const { processId } = watch

@@ -15,6 +15,9 @@ describe("thread history pagination", () => {
   it("selects absolute slots without reading a row", () => {
     const indexed = { blockCount: history.blockCount, indexOf: history.indexOf, indexOfEntry: history.indexOfEntry, readBlock() { throw new Error("Unexpected hydration") } }
     expect(threadHistoryRangeIndices(indexed, { kind: "tail" }, 2).indices).toEqual([2, 3])
+    expect(threadHistoryRangeIndices(indexed, { kind: "atIndex", blockIndex: 0 }, 2).indices).toEqual([0, 1])
+    expect(threadHistoryRangeIndices(indexed, { kind: "atIndex", blockIndex: 2 }, 3).indices).toEqual([1, 2, 3])
+    expect(threadHistoryRangeIndices(indexed, { kind: "atIndex", blockIndex: 4 }, 2)).toEqual({ anchor: { kind: "tail" }, indices: [2, 3] })
   })
 
   it("centres a window around the block a chat entry produced, whatever suffix its identity carries", () => {

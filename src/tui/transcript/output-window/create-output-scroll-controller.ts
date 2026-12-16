@@ -1,29 +1,32 @@
-import type { BaseRenderable, MouseEvent, ScrollBoxRenderable } from "@opentui/core"
-import { type Accessor, batch, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js"
+import type { MouseEvent, ScrollBoxRenderable } from "@opentui/core"
+import { type Accessor, batch, createEffect, createMemo, onCleanup, untrack } from "solid-js"
 import type { HeightIndex } from "./create-height-index.js"
-import type { TranscriptSnapshot, TranscriptViewportPaging } from "../transcript-store/output-transcript-cache-types.js"
+import type { LoadPageResult, TranscriptSnapshot, TranscriptViewportPaging } from "../transcript-store/output-transcript-cache-types.js"
 import { blockIdentity } from "../../../protocol/transcript/block-identity.js"
 import { createOutputWindowScrollTelemetry } from "./output-window-scroll-diagnostics.js"
 import { createScrollFightMonitor } from "./output-window-scroll-anomalies.js"
 import type { TranscriptWindowProjection } from "./output-window-projection.js"
 import {
   anchorAtOffset,
+  createViewport,
+  createScrollSteps,
   createSnapshotHeightIndex,
   type EdgeDirection,
   frameEdgeSignals,
+  freshScrollState,
   maxScrollTop,
   patchScrollBoxHooks,
   recordZeroHeightBlocks,
   seedRevealedBlockEstimates,
   type MountedRowRegistry,
   type TranscriptLayoutSlot,
-  type TranscriptScrollState,
   upstreamCorrectionRows,
   windowGeometry,
 } from "./output-window-scroll.js"
 import { RESIDENT_BLOCK_BUDGET } from "../transcript-store/output-transcript-cache-types.js"
-import { createWheelRows, frameWheelRows, type WheelProfile, wheelProfileFor } from "./output-window-wheel.js"
-import { FOLLOWING, followBaseline, nextTranscriptFollow, type TranscriptFollow, type TranscriptFollowEvent } from "./transcript-follow.js"
+import { type WheelProfile, wheelProfileFor } from "./output-window-wheel.js"
+import { createSelectionAutoScroll, type TranscriptSelectionAutoScroll } from "./transcript-selection-auto-scroll.js"
+import { followBaseline, nextTranscriptFollow, type TranscriptFollowEvent } from "./transcript-follow.js"
 
 // The controller solely owns the scroll offset and virtualization height index.
 // Its `offset` is authoritative and the scrollbox is write-only: observed
@@ -42,27 +45,14 @@ function centredTop(top: number, height: number, viewportRows: number): number {
   return height >= viewportRows ? top : top - Math.floor((viewportRows - height) / 2)
 }
 
-/** The scroll state of a session no mount has shown yet: at the top, following. */
-function freshScrollState(): TranscriptScrollState {
-  const [follow, setFollow] = createSignal<TranscriptFollow>(FOLLOWING)
-  return {
-    offset: 0,
-    anchor: undefined,
-    textDepth: 0,
-    generation: undefined,
-    lastMaxScrollTop: 0,
-    lastLeadingRows: 0,
-    lastViewportWidth: 0,
-    lastViewportRows: 0,
-    follow: [follow, setFollow],
-  }
-}
-
 export interface OutputScrollControllerDeps {
   readonly snapshot: Accessor<TranscriptSnapshot | undefined>
   readonly projection: Accessor<TranscriptWindowProjection>
   readonly showThinking: Accessor<boolean>
-  readonly onNearEdge?: (direction: EdgeDirection) => void
+  /** Requests a page toward the edge the viewport approaches. A read it
+   *  answers with that rejects has failed and been reported: a step that
+   *  waits for it ends on the loaded edge. */
+  readonly onNearEdge?: (direction: EdgeDirection) => Promise<LoadPageResult> | void
   /** The shown transcript, which the viewport follows, reads from the tail,
    *  seeds row estimates from, and evicts far pages of. */
   readonly transcript: TranscriptViewportPaging
@@ -89,12 +79,6 @@ export interface OutputScrollControllerDeps {
   readonly now?: () => number
 }
 
-export interface TranscriptSelectionAutoScroll {
-  readonly contains: (target: BaseRenderable | null) => boolean
-  readonly update: (x: number, y: number) => void
-  readonly stop: () => void
-}
-
 export interface OutputScrollController {
   readonly heightIndex: Accessor<HeightIndex>
   readonly heightIndexRecord: Accessor<import("./output-window-scroll.js").TranscriptHeightIndexRecord>
@@ -116,8 +100,7 @@ export interface OutputScrollController {
 
 export function createOutputScrollController(deps: OutputScrollControllerDeps): OutputScrollController {
   const { snapshot, projection } = deps
-  const wheelProfile = deps.wheel ?? wheelProfileFor(process.platform, process.env)
-  const wheelRows = createWheelRows(wheelProfile)
+  const steps = createScrollSteps(deps.wheel ?? wheelProfileFor(process.platform, process.env), deps.mountedRows)
   const now = deps.now ?? (() => performance.now())
 
   // Only a NEW generation re-keys the height index; growth resizes in place and
@@ -136,12 +119,8 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
   const heightIndex = () => heightIndexRecord().index
 
   let el: ScrollBoxRenderable | undefined
-  let selectionPointer: { readonly x: number; readonly y: number } | undefined
+  const selection = createSelectionAutoScroll(() => el, deps.updateSelection)
   let tailingNow = false
-  // The signed rows of wheel reports that no frame has applied yet. Each
-  // frame applies the profile's share of them (see onFrame); every row of
-  // every report lands, and only explicit navigation discards them.
-  let pendingWheelRows = 0
   // The place the next frame takes: a handed-on place in a block, or a
   // landing that centres a block.
   let pendingBlockTarget:
@@ -157,6 +136,7 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
   // another native layout round after onFrame; its size callbacks then
   // reconcile the offset against that round's extent and reading anchor.
   let frameExtent = Number.NaN
+  let pinnedEnd: number | null = null
   // A frame's size callbacks run after its decision. Only callbacks of the
   // frame that this decision belongs to may reconcile it.
   let decidedFrameId = -1
@@ -173,7 +153,6 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
   // also spans demand-driven idle, so it cannot by itself distinguish a stall
   // from an idle renderer. frameGapMs rides along as context.
   let lastFrameAt = 0
-  let wheelQueuedAt = 0
 
   // The session layout slot owns the authoritative position in place, so a keyed
   // remount adopts it without a save/restore step.
@@ -207,7 +186,8 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
   // scrollTop seeded at the restored offset so the virtualized window mounts the
   // right neighborhood on the first render pass, before the first frame syncs.
   let dragging = false
-  const [viewport, setViewport] = createSignal({ scrollTop: state.offset, viewportRows: 0, dragging })
+  let jump: { blockIndex: number; controller: AbortController } | undefined
+  const { viewport, sync } = createViewport(state, snapshot, heightIndex, steps.seekingHead, () => jump?.blockIndex)
   const telemetry = createOutputWindowScrollTelemetry({
     snapshot: () => untrack(snapshot),
     anchor: () => state.anchor,
@@ -230,11 +210,7 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
   })
   onCleanup(() => fights.close())
 
-  const syncViewport = (e: ScrollBoxRenderable) => setViewport((v) => (
-    v.scrollTop === e.scrollTop && v.viewportRows === e.viewport.height && v.dragging === dragging
-      ? v
-      : { scrollTop: e.scrollTop, viewportRows: e.viewport.height, dragging }
-  ))
+  const syncViewport = (e: ScrollBoxRenderable) => sync(e, dragging)
   const leadingRows = () => deps.leadingRows?.() ?? 0
 
   /** The only scrollTo call site: render `target` clamped to the currently
@@ -257,7 +233,8 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
   /** Explicit navigation (page, top, bottom, selection): it
    *  replaces the wheel rows that still wait, then moves like any input. */
   function captureUserOffset(e: ScrollBoxRenderable, target: number, source: string): void {
-    pendingWheelRows = 0
+    cancelJump()
+    steps.clear()
     adoptUserOffset(e, target, source)
     syncViewport(e)
   }
@@ -351,7 +328,16 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
   }
 
   function resolveMountedReadingAnchor(): boolean {
-    if (!state.anchor || !state.textPosition || follow().kind !== "detached") return false
+    if (!state.anchor || follow().kind !== "detached") return false
+    // A trailing margin has no text below the reading row. Its native
+    // block still moves with upstream growth before the index measures it.
+    if (!state.textPosition) {
+      if (state.anchor.kind !== "block") return false
+      const rows = deps.mountedRows?.layoutRows(state.anchor.blockIndex)
+      if (!rows || state.anchor.rowOffsetWithinBlock >= rows.height) return false
+      state.offset = Math.max(0, rows.top + state.anchor.rowOffsetWithinBlock)
+      return true
+    }
     const row = deps.mountedRows?.resolveText(state.anchor.blockIndex, state.textPosition)
     if (row === undefined) return false
     state.offset = Math.max(0, row - state.textDepth)
@@ -409,19 +395,16 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
     const frameNow = now()
     const frameGap = lastFrameAt === 0 ? 0 : frameNow - lastFrameAt
     lastFrameAt = frameNow
-    if (pendingWheelRows !== 0 && wheelQueuedAt !== 0 && frameNow - wheelQueuedAt > 200) {
-      telemetry.event("frame stall while scrolling", e, {
-        inputWaitMs: Math.round(frameNow - wheelQueuedAt),
-        frameGapMs: Math.round(frameGap),
-        pendingWheelRows,
-      })
-    }
+    const { pendingWheelRows, wheelQueuedAt } = steps
+    if (pendingWheelRows !== 0 && wheelQueuedAt !== 0 && frameNow - wheelQueuedAt > 200) telemetry.event("frame stall while scrolling", e, {
+      inputWaitMs: Math.round(frameNow - wheelQueuedAt), frameGapMs: Math.round(frameGap), pendingWheelRows,
+    })
 
     // OpenTUI applies selection auto-scroll in its base update immediately before
     // this controller runs. Adopt that explicit input before frame enforcement.
-    if (selectionPointer && e.scrollTop !== state.offset) {
+    if (selection.active() && e.scrollTop !== state.offset) {
       captureUserOffset(e, e.scrollTop, "user.selection")
-      updateSelectionFocus(e)
+      selection.focus(e)
     }
 
     // The native extent is this frame's layout: the tail pin and every clamp
@@ -478,7 +461,7 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
       repositioned = true
       transition({ kind: "target", land: target.kind === "land" })
       pendingToggle = undefined
-      pendingWheelRows = 0
+      steps.clear()
       landing = target.kind === "land" ? target.blockIndex : undefined
       landingFocus = target.kind === "land" ? target.focus : undefined
       captureAnchor(snap)
@@ -488,7 +471,11 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
     // Native layout already holds this frame's row heights; the index learns
     // them only after the decision. A position resolved on mounted text has
     // absorbed them, so the post-measurement compensation must not repeat it.
-    readingOnLayout = resolveMountedReadingAnchor()
+    // The pinned offset already includes the last paint's measurements.
+    // Release it on input before following any output added this frame.
+    const sameTail = follow().kind === "following" && pinnedEnd === snap.window.endBlockIndex
+    if (sameTail) state.offset = maxScrollTop(e)
+    readingOnLayout = sameTail || resolveMountedReadingAnchor()
     placed = readingOnLayout || placed
 
     const leading = leadingRows()
@@ -500,7 +487,8 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
     let compensatedRows = placed ? 0 : leadingDelta
     if (!placed && state.anchor && corrections.length > 0) compensatedRows += upstreamCorrectionRows(corrections, state.anchor.blockIndex)
     if (compensatedRows !== 0) state.offset = Math.max(0, state.offset + compensatedRows)
-    applyWheelRows(e, frameNow)
+    const motion = !jump && steps.take(e, snap, index, state.offset, leading, frameNow)
+    if (motion) adoptUserOffset(e, state.offset + motion.step, motion.source)
 
     const toggle = pendingToggle
     if (toggle) {
@@ -510,6 +498,7 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
     // Geometry can move the resolved off-tail offset past the prior bottom.
     // Following comes from the slot's intent, not that new physical position.
     tailingNow = !snap.window.hasAfter && !toggle && follow().kind !== "detached"
+    pinnedEnd = tailingNow ? snap.window.endBlockIndex : null
     if (tailingNow) {
       compensatedRows = 0
       transition({ kind: "tailPinned" })
@@ -523,6 +512,7 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
     decidedFrameId = e.ctx.frameId
     syncViewport(e)
     fights.frame(e, snap, { input: inputDirection, repositioned, tailing: tailingNow, extent: frameExtent })
+    const direction = steps.direction() || inputDirection
     inputDirection = 0
     repositioned = false
 
@@ -574,15 +564,19 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
       captureReadingText(state.anchor.blockIndex, state.offset)
     }
 
-    const { edge, deficit } = frameEdgeSignals(e, snap, index, untrack(projection).zeroHeightBlockIndices)
+    if (!jump) pageViewport(e, snap, index, direction, leading)
+  }
+
+  function pageViewport(e: ScrollBoxRenderable, snap: TranscriptSnapshot, index: HeightIndex, direction: number, leading: number): void {
+    const { edge, deficit } = frameEdgeSignals(e, snap, index, untrack(projection).zeroHeightBlockIndices, direction, leading, steps.leadRows(e.viewport.height))
     // Underfill repair depends on residency: an empty window cold-opens with
     // one anchor hydrate, but once blocks are resident the missing rows sit
     // ABOVE the window (underfill implies hasBefore) and an afterBlock anchor
     // read can never extend upward - re-firing it would fetch the same range
     // every frame. Page older through the same lane as edge approach.
     if (deficit > 0 && snap.blocks.length === 0) { void deps.transcript.jumpToLatest(); return }
-    if (deficit > 0) deps.onNearEdge?.("older")
-    else if (edge) deps.onNearEdge?.(edge)
+    if (deficit > 0) requestEdge("older")
+    else if (edge) requestEdge(edge)
 
     // Far-page eviction: residency past the resident-block budget sheds pages
     // far above the viewport. Only over-budget sessions can get here (a
@@ -597,6 +591,12 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
       const cut = Math.min(viewportTopBlock - EVICT_PROTECTED_BLOCKS, end)
       if (cut - start >= EVICT_MIN_BLOCKS) deps.transcript.evictBefore(cut)
     }
+  }
+
+  function requestEdge(direction: EdgeDirection): void {
+    const sign = direction === "older" ? -1 : 1
+    const read = steps.mayRead(sign) ? deps.onNearEdge?.(direction) : undefined
+    if (read) void read.catch(() => { steps.readFailed(sign); el?.requestRender() })
   }
 
   /** After the rows of this frame's layout reported their sizes, and before
@@ -650,24 +650,6 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
     return growth
   }
 
-  /** Apply the profile's share of the waiting wheel rows. Line reports land
-   *  whole on this frame. Notch reports glide: a frame applies half, so the
-   *  rest shrinks geometrically and stops a few frames after the last report
-   *  (a fixed per-frame ration once turned a big flick into seconds of
-   *  catch-up motion after the fingers stopped). */
-  function applyWheelRows(e: ScrollBoxRenderable, frameNow: number): void {
-    const step = frameWheelRows(wheelProfile, pendingWheelRows)
-    if (step === 0) return
-    pendingWheelRows -= step
-    adoptUserOffset(e, state.offset + step, "user.wheel")
-    if (pendingWheelRows === 0) {
-      wheelQueuedAt = 0
-      return
-    }
-    wheelQueuedAt = frameNow
-    e.requestRender()
-  }
-
   /** Wheel input: OpenTUI's base handler is suppressed, and the report is not
    *  applied inline either. The profile turns it into rows, which join the
    *  rows that wait for the next frames. A report against the waiting
@@ -675,10 +657,7 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
   function onWheel(e: ScrollBoxRenderable, event: MouseEvent): void {
     const direction = event.scroll?.direction
     if (direction !== "up" && direction !== "down") return
-    const at = now()
-    const sign = direction === "down" ? 1 : -1
-    if (pendingWheelRows === 0) wheelQueuedAt = at
-    pendingWheelRows += sign * wheelRows(sign, at)
+    steps.report(direction === "down" ? 1 : -1, now())
     e.requestRender()
   }
 
@@ -686,60 +665,78 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
     if (el) onWheel(el, event)
   }
 
-  function updateSelectionFocus(e: ScrollBoxRenderable): void {
-    if (!selectionPointer) return
-    const right = e.viewport.x + Math.max(0, e.viewport.width - 1)
-    const bottom = e.viewport.y + Math.max(0, e.viewport.height - 1)
-    const x = Math.max(e.viewport.x, Math.min(selectionPointer.x, right))
-    const y = Math.max(e.viewport.y, Math.min(selectionPointer.y, bottom))
-    deps.updateSelection(e, x, y)
-  }
-
-  function containsSelectionStart(target: BaseRenderable | null): boolean {
-    const currentElement = el
-    if (!currentElement) return false
-    for (let current = target; current; current = current.parent) if (current === currentElement) return true
-    return false
-  }
-
-  function updateSelectionDrag(x: number, y: number): void {
-    const currentElement = el
-    if (!currentElement) return
-    selectionPointer = { x, y }
-    currentElement.updateAutoScroll(x, y)
-    updateSelectionFocus(currentElement)
-  }
-
-  function stopSelectionDrag(): void {
-    selectionPointer = undefined
-    el?.stopAutoScroll()
-  }
-
   function page(action: "page-up" | "page-down" | "half-page-up" | "half-page-down"): void {
     const e = el
     if (!e) return
-    const up = action === "page-up" || action === "half-page-up"
-    const rows = action.startsWith("half-") ? Math.max(1, Math.floor(e.viewport.height / 2)) : e.viewport.height
-    captureUserOffset(e, state.offset + (up ? -rows : rows), `command.${action}`)
+    const snap = untrack(snapshot)
+    if (snap?.status.kind === "complete" && !jump && !steps.direction() && !steps.seekingHead() && snap.generation === state.generation) {
+      captureUserOffset(e, state.offset + steps.pageRows(action, e.viewport.height), `command.${action}`)
+      return
+    }
+    steps.page(action)
+    e.requestRender()
+  }
+
+  function cancelJump(): void {
+    jump?.controller.abort()
+    jump = undefined
+  }
+
+  /** Keep painting the reader's window until the target replaces it. The
+   *  new height index, not the spacer estimate, places the destination. A
+   *  target the read did not bring, because it failed and was reported,
+   *  leaves the reader on the loaded edge toward it. Relative input that
+   *  arrives meanwhile waits and then moves from the painted destination. */
+  function jumpToIndex(e: ScrollBoxRenderable, blockIndex: number): void {
+    if (jump?.blockIndex === blockIndex) return
+    cancelJump()
+    steps.clear()
+    const controller = new AbortController()
+    jump = { blockIndex, controller }
+    const land = () => {
+      if (controller.signal.aborted) return
+      jump = undefined
+      const { startBlockIndex: first = null, endBlockIndex: last = null } = untrack(snapshot)?.window ?? {}
+      if (first === null || last === null) return
+      // Home ends at the session intro, which lays out only after the head
+      // arrives: the head seek keeps the offset there through that layout.
+      if (blockIndex === 0 && first === 0) steps.seekHead()
+      else {
+        const index = untrack(heightIndex)
+        const top = blockIndex < first ? index.blockIndexToRowOffset(first) : blockIndex > last ? index.blockIndexToRowOffset(last + 1) - e.viewport.height : index.blockIndexToRowOffset(blockIndex)
+        adoptUserOffset(e, leadingRows() + top, blockIndex === 0 ? "command.top" : "user.scrollbar")
+        // A jump has no direction of travel, so it prefetches neither edge.
+        inputDirection = 0
+        syncViewport(e)
+      }
+      e.requestRender()
+    }
+    void deps.transcript.loadAround({ blockIndex, signal: controller.signal }).then(land, land)
   }
 
   function toTop(): void {
     const e = el
     if (!e) return
-    captureUserOffset(e, 0, "command.top")
+    if (!untrack(snapshot)?.window.hasBefore) return captureUserOffset(e, 0, "command.top")
+    jumpToIndex(e, 0)
   }
 
-  /** Jump to the live tail (End/G). If newer history is unhydrated, jump to
-   *  the loaded bottom and pin the real tail when it hydrates. */
+  /** Jump to the live tail (End/G). Keep showing the current rows until the
+   *  tail arrives rather than paging through the newer spacer. */
   function toBottom(): void {
     const e = el
     if (!e) return
     const snap = untrack(snapshot)
+    if (snap?.window.hasAfter) return returnToLatest()
     captureUserOffset(e, maxScrollTop(e), "command.bottom")
-    transition({ kind: "toBottom", hasAfter: snap?.window.hasAfter === true })
+    transition({ kind: "toBottom", hasAfter: false })
   }
 
   function returnToLatest(): void {
+    cancelJump()
+    steps.clear()
+    pendingBlockTarget = undefined
+    Reflect.deleteProperty(deps.slot, "restoreAnchor")
     transition({ kind: "returnToLatest" })
     void deps.transcript.jumpToLatest()
   }
@@ -747,6 +744,7 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
   function toBlock(blockIndex: number, focus?: () => number | undefined): void {
     const e = el
     if (!e) return
+    cancelJump()
     Reflect.deleteProperty(deps.slot, "restoreAnchor")
     pendingBlockTarget = { kind: "land", blockIndex, focus }
     e.requestRender()
@@ -821,14 +819,28 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
     // immediately, but mount only the last position before the first layout.
     // Waiting until onFrame would paint once before those rows can measure.
     let dragFrame: number | undefined
+    let dragTarget: number | undefined
     const onScrollbarDrag = (event: MouseEvent) => {
-      pendingWheelRows = 0
+      steps.clear()
       dragging = event.type === "drag"
       // Drag-end and release can report the same position after paint. Its
       // text anchor already accounts for rows the index has yet to measure.
-      if (e.scrollTop !== state.offset) adoptUserOffset(e, e.scrollTop, "user.scrollbar")
+      if (e.scrollTop !== state.offset) {
+        const snap = untrack(snapshot)
+        const target = untrack(heightIndex).rowOffsetToBlockIndex(e.scrollTop - leadingRows())
+        if (snap && (target < (snap.window.startBlockIndex ?? 0) || target > (snap.window.endBlockIndex ?? target))) {
+          dragTarget = target
+          writeScroll(e, state.offset, "scrollbar.wait")
+        } else {
+          dragTarget = undefined
+          cancelJump()
+          adoptUserOffset(e, e.scrollTop, "user.scrollbar")
+        }
+      }
       dragFrame ??= e.ctx.requestAnimationFrame(() => {
         dragFrame = undefined
+        if (dragTarget !== undefined) jumpToIndex(e, dragTarget)
+        dragTarget = undefined
         syncViewport(e)
       })
     }
@@ -837,8 +849,8 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
       onFrame: () => untrack(() => batch(onRowsMeasured)),
       onWheel: (event) => untrack(() => wheel(event)),
       onScrollbarDrag: (event) => untrack(() => onScrollbarDrag(event)),
-      onSelectionDrag: (event) => untrack(() => updateSelectionDrag(event.x, event.y)),
-      onSelectionEnd: () => untrack(stopSelectionDrag),
+      onSelectionDrag: (event) => untrack(() => selection.update(event.x, event.y)),
+      onSelectionEnd: () => untrack(selection.stop),
       // Later native layout rounds can move reactive spacers and re-clamp the
       // offset after onFrame. When such a round moved the extent, resolve the
       // reading anchor on its geometry before reasserting the offset, without
@@ -858,8 +870,9 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
       }),
     })
     onCleanup(() => {
+      cancelJump()
       if (dragFrame !== undefined) e.ctx.cancelAnimationFrame(dragFrame)
-      stopSelectionDrag()
+      selection.stop()
       restore()
       el = undefined
     })
@@ -876,7 +889,7 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
     toBlock,
     wheel,
     preserveScroll,
-    selectionAutoScroll: { contains: containsSelectionStart, update: updateSelectionDrag, stop: stopSelectionDrag },
+    selectionAutoScroll: selection,
     returnToLatestBaseline,
     returnToLatest,
   }

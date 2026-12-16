@@ -12,13 +12,16 @@ function snapshot(position: number, entries: readonly ToolHistorySummary[], chan
   return { position, summaries: new Map(entries.map((entry) => [entry.toolUseId, entry])), changedToolUseIds: new Set(changed), measure }
 }
 
-test("unchanged retained reads do not traverse history and advancing reads inspect only changed ids", async () => {
+test("a first read, unchanged retained reads, and advancing reads inspect only changed ids, and other ids read from their owner", async () => {
   const rows = new Map(Array.from({ length: 1_000 }, (_, index) => [`tool-${index}`, summary(`tool-${index}`)]))
+  const probes = [spyOn(rows, "keys"), spyOn(rows, "values"), spyOn(rows, "entries"), spyOn(rows, "forEach"), spyOn(rows, Symbol.iterator)]
+  const reads = spyOn(rows, "get")
   let state: SessionToolSummarySnapshot = { position: 10, summaries: rows, changedToolUseIds: new Set(), measure: unmeasured }
   const reader = createModuleToolHistoryReader([{ replay: async () => state }])
   const first = await reader.replay()
-  const probes = [spyOn(rows, "keys"), spyOn(rows, "values"), spyOn(rows, "entries"), spyOn(rows, "forEach"), spyOn(rows, Symbol.iterator)]
-  const reads = spyOn(rows, "get")
+  expect(reads).not.toHaveBeenCalled()
+  expect(first.summaries.get("tool-3")).toBe(rows.get("tool-3"))
+  reads.mockClear()
   const unchanged = await reader.replay()
   expect(unchanged.summaries).toBe(first.summaries)
   expect(unchanged.position).toBe(10)
@@ -76,7 +79,8 @@ test("a published snapshot keeps its summaries and their owners when a later rep
   left = snapshot(2, [kept], ["moved"], left.measure)
   right = snapshot(2, [transferred, added], ["moved", "added"])
   const next = await reader.replay()
-  expect([...next.summaries.keys()]).toEqual(["moved", "kept", "added"])
+  // Each owner lists its own ids in its own order, in catalog order.
+  expect([...next.summaries.keys()]).toEqual(["kept", "moved", "added"])
   expect(next.summaries.get("moved")).toBe(transferred)
   expect(published.summaries.get("moved")).toBe(original)
   expect([...published.summaries.entries()]).toEqual([["moved", original], ["kept", kept]])

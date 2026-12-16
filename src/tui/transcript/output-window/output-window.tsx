@@ -23,7 +23,8 @@ import { type Accessor, createEffect, createMemo, createSignal, Index, type JSX,
 import { probe } from "../../../infra/substrate/output/render-probe.js"
 import { noticeText } from "../../../infra/substrate/events/session-notice.js"
 import type { DiffColorMode } from "../../../orchestration/config/schema/schema.js"
-import { createOutputScrollController, type TranscriptSelectionAutoScroll } from "./create-output-scroll-controller.js"
+import { createOutputScrollController, type OutputScrollControllerDeps } from "./create-output-scroll-controller.js"
+import type { TranscriptSelectionAutoScroll } from "./transcript-selection-auto-scroll.js"
 import type { WheelProfile } from "./output-window-wheel.js"
 import type { OutputTranscriptView, TranscriptSnapshot } from "../transcript-store/output-transcript-cache-types.js"
 import { snapshotSeeded } from "../transcript-store/output-transcript-cache-types.js"
@@ -34,7 +35,7 @@ import { toolRowBody } from "../output-blocks/tools/tool-row-body.js"
 import { createOutputWindowRenderDiagnostics } from "./output-window-diagnostics.js"
 import { createTranscriptWindowProjector, targetTimelineRow, type TranscriptWindowProjection } from "./output-window-projection.js"
 import { TranscriptViewport } from "./output-window-viewport.js"
-import { createMountedRowRegistry, createSlotSignal, type EdgeDirection, type TranscriptLayoutSlot } from "./output-window-scroll.js"
+import { createMountedRowRegistry, createSlotSignal, type TranscriptLayoutSlot } from "./output-window-scroll.js"
 import { SessionIntroBlock, type SessionIntroProps } from "../welcome-notice.js"
 import { undeliveredNotice, type LocalChatSubmission } from "../../../protocol/client/chat/chat-submissions.js"
 import { UserMessageBlock } from "../output-blocks/messages/user-message-block.js"
@@ -67,7 +68,7 @@ interface OutputWindowProps {
   streamingToolText?: StreamingToolTextById
   diffColors?: Accessor<DiffColorMode>
   command?: OutputWindowCommand
-  onNearEdge?: (direction: EdgeDirection) => void
+  onNearEdge?: OutputScrollControllerDeps["onNearEdge"]
   captureScrollbox?: (el: ScrollBoxRenderable) => void
   registerSelectionAutoScroll?: (controller: TranscriptSelectionAutoScroll) => () => void
   processControls?: RowProcessControls

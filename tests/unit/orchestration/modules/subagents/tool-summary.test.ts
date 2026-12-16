@@ -244,8 +244,9 @@ test("a change costs the same requests, facts, aggregate ids, and members whatev
     const members = await entriesVisited(async () => { measured = await measureChanged() })
     expect(measured).toMatchObject([{ toolUseId: "toolu_0", totalToolCount: history + 1 }])
     const requests = counter.take()
-    // The run cursor's own read of its linked children's run facts is outside this reader.
-    const aggregateIds = requests.reduce((total, request) => total + (request.query?.types?.includes("child_run.created") ? 0 : request.query?.aggregateIds?.length ?? 0), 0)
+    // The run owner's own read of the run facts of its children with an open
+    // run is outside this reader.
+    const aggregateIds = requests.reduce((total, request) => total + (request.query?.types?.includes("subagent.completed") ? 0 : request.query?.aggregateIds?.length ?? 0), 0)
     return { requests: requests.length, facts: factsRead(requests), aggregateIds, members }
   }
   // Effect builds and memoizes the parser of a schema on its first decode, so
@@ -282,7 +283,9 @@ test("a change costs the same requests, facts, aggregate ids, and members whatev
     for (let index = 0; index < attempts; index += 1) attempt(index)
     const counter = countStateRequests(local)
     const reader = createSessionToolSummaryReader(counter.reader, parent, [subagentsModule])
-    await reader.replay()
+    // A transcript that shows the card states its attempts once; a later
+    // attempt restates only the runs it changes.
+    expect((await reader.replay()).summaries.get("dispatch")?.attempts).toHaveLength(attempts)
     counter.take()
     attempt(attempts)
     let card: ToolHistorySummary | undefined

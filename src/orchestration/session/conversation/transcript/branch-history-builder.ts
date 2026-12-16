@@ -1,17 +1,6 @@
-import { isVisibleMessageBlock, type AnyBlock, type WatchCommand, type WatchCommandSeed } from "../../../../infra/substrate/events/output-blocks.js"
-import type { ConversationTreeTranscriptEntry } from "../conversation-projection.js"
-import { TreeBlockProjection, type ToolBlockReader, type TreeBlockProjectionOptions } from "./conversation-block-projection.js"
+import { isVisibleMessageBlock, type AnyBlock, type WatchCommandSeed } from "../../../../infra/substrate/events/output-blocks.js"
 import type { IndexedGroupChildren } from "./tool-result-meta.js"
-import type { ToolResultDisplayMeta } from "./tool-result-display-meta.js"
-import type { ToolHistorySummary } from "../../../module-contract/module-seams.js"
-import type { ToolExecutionEntry } from "../../runtime-facts/tool-execution-types.js"
 import { blockEntryKeys, blockIdentity } from "../../../../protocol/transcript/block-identity.js"
-
-export interface BranchHistory {
-  readonly blocks: readonly AnyBlock[]
-  readonly consistencyToken: string
-  readonly tipEntryId: string | null
-}
 
 /** Absolute display coordinates. Reading an identity or count never resolves tool content. */
 export interface IndexedBlockReader {
@@ -20,11 +9,19 @@ export interface IndexedBlockReader {
   indexOf(blockId: string): number
   /** The first block a chat entry (or tool use) produced, or -1. */
   indexOfEntry(entryId: string): number
-  readBlock(index: number): AnyBlock | Promise<AnyBlock>
+  readBlock(index: number, options?: BlockReadOptions): AnyBlock | Promise<AnyBlock>
+}
+
+export interface BlockReadOptions {
+  /** The caller shows the row only through `projectFrontendOutputBlock`, so
+   *  the reader may state a tool body over `LIVE_TOOL_BODY_BYTES` as its line
+   *  count (`contentOmittedLines`) and leave the body unread. A reader that
+   *  returns the body anyway gives the same projected row. */
+  readonly omitLargeBodies?: boolean
 }
 
 /** The first index per entry key, from identities in display order. */
-export function indexEntries(identities: readonly string[]): Map<string, number> {
+function indexEntries(identities: readonly string[]): Map<string, number> {
   const entries = new Map<string, number>()
   for (const [index, identity] of identities.entries()) {
     for (const key of blockEntryKeys(identity)) if (!entries.has(key)) entries.set(key, index)
@@ -37,15 +34,6 @@ export interface IndexedTranscript extends IndexedBlockReader {
   readonly pendingWatchIds?: readonly string[]
   readonly consistencyToken: string
   readonly tipEntryId: string | null
-  /** The slots that the history of an agent of a workflow shows: every slot
-   *  except a user message that no person or session wrote, which is a seeded
-   *  brief. */
-  readonly visibleUserFilteredIndices: readonly number[]
-  /** The block ids of the calls of the conversation's open turn: each call
-   *  that has no result and that no turn end closed. A conversation does not
-   *  record whether its turn still runs, so these calls read interrupted; a
-   *  reader that knows the turn runs shows them running. */
-  readonly openCallIds: ReadonlySet<string>
   /** The operations of a card. A settled card's are its run's operations,
    *  counted by the run's measured figures, so they resolve when read. */
   groupChildren(blockId: string): Promise<IndexedGroupChildren>
@@ -88,61 +76,4 @@ export function indexOutputBlocks(blocks: readonly AnyBlock[]): Omit<IndexedBloc
       return block
     },
   }
-}
-
-export type BranchHistoryBuilderOptions = TreeBlockProjectionOptions & {
-  readonly runtimeInvocations?: ReadonlyMap<string, readonly ToolExecutionEntry[]>
-}
-
-export class BranchHistoryBuilder {
-  private readonly projection: TreeBlockProjection
-  private readonly runtimeInvocations: ReadonlyMap<string, readonly ToolExecutionEntry[]>
-  private tipEntryId: string | null = null
-
-  constructor(options: BranchHistoryBuilderOptions) {
-    this.projection = new TreeBlockProjection(options)
-    this.runtimeInvocations = options.runtimeInvocations ?? new Map()
-  }
-
-  add(entry: ConversationTreeTranscriptEntry): void {
-    this.projection.add(entry)
-    if (entry.kind !== "degraded") {
-      for (const invocation of this.runtimeInvocations.get(entry.id) ?? []) {
-        this.projection.addRuntimeWorkflowInvocation(invocation)
-      }
-    }
-    if (entry.kind !== "degraded") this.tipEntryId = entry.id
-  }
-
-  updateToolResultMeta(toolUseId: string, meta: ToolResultDisplayMeta): void {
-    this.projection.updateToolResultMeta(toolUseId, meta)
-  }
-
-  updateToolSummary(run: ToolHistorySummary): void {
-    this.projection.updateToolSummary(run)
-  }
-
-  watchSnapshot(records: ReadonlyMap<string, WatchCommand>, indices: ReadonlyMap<string, number>) {
-    return this.projection.watchDeliveries.snapshot(records, id => indices.has(`tool:${id}`))
-  }
-
-  toolExecutionCwd(block: Extract<AnyBlock, { kind: "tool" | "agentGroup" }>): string {
-    return this.projection.toolExecutionCwd(block)
-  }
-
-  toolBlockReader(block: Extract<AnyBlock, { kind: "tool" | "agentGroup" }>): ToolBlockReader {
-    return this.projection.toolBlockReader(block)
-  }
-
-  snapshot(): BranchHistory {
-    return {
-      blocks: this.projection.snapshot(),
-      consistencyToken: branchHistoryConsistencyToken(this.tipEntryId),
-      tipEntryId: this.tipEntryId,
-    }
-  }
-}
-
-function branchHistoryConsistencyToken(tipEntryId: string | null): string {
-  return `chat-tree:v1:${tipEntryId ?? "root"}`
 }

@@ -1,6 +1,6 @@
 import { canonicalize } from "../../../../infra/providers/canonical-name.js";
 import type { AgentGroupBlock } from "../../../../infra/substrate/events/output-blocks.js";
-import type { ToolHistorySummary } from "../../../module-contract/module-seams.js";
+import type { ToolHistorySummaries, ToolHistorySummary } from "../../../module-contract/module-seams.js";
 
 /** A call that addresses a child session: the parent's dispatch, its
  *  `process` control of the child, or a retired `subagent` resume or retry.
@@ -47,10 +47,47 @@ export interface SubagentCardAssignment {
   readonly ownsRun: boolean;
 }
 
+/** A call that can own a subagent card, with its place among those calls. */
+export interface OrderedSubagentCall extends SubagentCardCall {
+  readonly order: number;
+}
+
+/** The calls of one transcript that can own subagent cards, as the
+ *  assignment of one card reads them. */
+export interface SubagentCardCalls {
+  /** The cards of provider call `toolUseId`, which can repeat in a damaged
+   *  branch. `known`, a card of that call, need not be read again. */
+  cardsOf(toolUseId: string, known?: OrderedSubagentCall): readonly OrderedSubagentCall[];
+  /** The calls whose input names the session that `linkUri` links. */
+  targeting(linkUri: string): readonly OrderedSubagentCall[];
+}
+
+/** The run that the card of `call` states and whether it owns that run, as an
+ *  assignment of every call of the transcript in order assigns it. Only the
+ *  calls whose run is a run of the session that the card's run links decide
+ *  it: the dispatch that began that session, and the calls that name it.
+ *  So the card reads those calls and their summaries, and no other card's. */
+export function assignSubagentCard(call: OrderedSubagentCall, calls: SubagentCardCalls, summaries: ToolHistorySummaries): SubagentCardAssignment | undefined {
+  const ownRun = summaries.get(call.toolUseId);
+  const linkUri = ownRun ? ownRun.linkUri : call.kind === "resume" && call.accepted ? call.target : undefined;
+  if (!ownRun && linkUri === undefined) return undefined;
+  const related = new Map<number, OrderedSubagentCall>([[call.order, call]]);
+  const add = (list: readonly OrderedSubagentCall[]) => { for (const candidate of list) related.set(candidate.order, candidate); };
+  add(calls.cardsOf(call.toolUseId, call));
+  if (linkUri !== undefined) {
+    add(calls.targeting(linkUri));
+    // The dispatch links the session without naming it, and its run is the
+    // session's first. A card of the dispatch is one of its cards already.
+    const dispatch = call.target === undefined ? undefined : summaries.linking(linkUri).first;
+    if (dispatch) add(calls.cardsOf(dispatch.toolUseId));
+  }
+  return assignSubagentCards([...related.values()].toSorted((a, b) => a.order - b.order), summaries).get(call.cardId);
+}
+
 /** A settled Resume owns a new attempt. Same-run continuations transfer the
  * active card while keeping older cards interrupted. A person's Resume adds
  * no parent call, so the latest card follows that child's latest attempt. */
-export function assignSubagentCards(
+function assignSubagentCards(
   calls: readonly SubagentCardCall[],
   summaries: ReadonlyMap<string, ToolHistorySummary>,
 ): ReadonlyMap<string, SubagentCardAssignment> {

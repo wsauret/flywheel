@@ -1,5 +1,5 @@
 import type { MouseEvent } from "@opentui/core"
-import type { TranscriptSelectionAutoScroll } from "../../transcript/output-window/create-output-scroll-controller.js"
+import type { TranscriptSelectionAutoScroll } from "../../transcript/output-window/transcript-selection-auto-scroll.js"
 
 interface SelectionStateReader {
   readonly getSelection: () => { readonly isDragging: boolean } | null

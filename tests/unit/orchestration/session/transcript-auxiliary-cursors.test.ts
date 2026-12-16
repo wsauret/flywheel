@@ -3,7 +3,10 @@ import { Schema } from "effect"
 import { hydrateDerivedOutputRange } from "../../../../src/orchestration/app-service/projections/output/transcript-queries.js"
 import { HydratedOutputRangeSchema } from "../../../../src/protocol/transcript/transcript-protocol-schemas.js"
 import { Database } from "bun:sqlite"
+import { join } from "node:path"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
+import { attachProjectionFoldCache, openProjectionFoldCache } from "../../../../src/infra/substrate/projection/projection-fold-cache.js"
+import { ProjectionPageError } from "../../../../src/infra/substrate/projection/projection-pages.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter, CorruptEventRowError, type LocalSqliteEventStore } from "../../../../src/infra/substrate/store/event-store-types"
 import { SessionTranscriptProjection } from "../../../../src/orchestration/session/conversation/transcript/transcript-projection"
 import { OutputProjector } from "../../../../src/infra/substrate/output/projector/output-projector"
@@ -144,6 +147,123 @@ describe("transcript auxiliary cursor readers", () => {
     expect((await sources.replay(["named"])).get("named")?.sources.size).toBe(4)
     // The cursor reads each new tool fact once; no unrelated session is indexed or seeded.
     expect(factsRead(counter.take())).toBe(others + 1)
+  })
+
+  it.each([3, 300])("restores %i nested sources across builds and folds only late results", async (count) => {
+    const sessionId = "nested"
+    const context = { presentation: "execute" as const, executionCwd: baseDir, idSuffix: "" }
+    const input = (toolUseId: string, timestamp: number, parentToolUseId?: string) => store.append({
+      aggregateId: `session:${sessionId}`, sessionId, timestamp, type: "tool.input.completed", version: 1, actor: "agent",
+      payload: {
+        toolUseId, toolName: parentToolUseId ? "bash" : "code", input: { command: "echo ready" },
+        inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool",
+        childHasOwnViewport: false, ...(parentToolUseId ? { parentToolUseId } : {}),
+      },
+    })
+    input("parent", 1)
+    for (let index = 0; index < count; index++) input(`call-${index}`, index + 3, "parent")
+    appendSessionFact(sessionId, {
+      type: "tool.background_command.recorded", version: 1, actor: "flywheel",
+      payload: { toolUseId: "call-0", processId: "proc", description: "tail", watch: true, startedAtMs: 1, state: "running" },
+    })
+    const path = join(baseDir, "folds.sqlite")
+    const local = asAsyncEventReadSurface(store)
+    const first = { ...local }
+    const saved = Promise.withResolvers<void>()
+    const cache = openProjectionFoldCache(path, "first", { quietMs: 0, onPageSave: () => saved.resolve() })
+    try {
+      attachProjectionFoldCache([first], cache, "executor")
+      await createToolResultDisplayMetaCursorReader(first, sessionId).replay()
+      await saved.promise
+    } finally { cache.close() }
+
+    const counter = countStateRequests({ ...local })
+    const reopened = openProjectionFoldCache(path, "second")
+    try {
+      attachProjectionFoldCache([counter.reader], reopened, "executor")
+      const cursor = createToolResultDisplayMetaCursorReader(counter.reader, sessionId)
+      const restored = await cursor.replay()
+      expect(factsRead(counter.take())).toBe(0)
+      expect(restored.watchCommands.get("call-0")).toMatchObject({ processId: "proc" })
+      expect([...restored.changedParentsSince(restored.childLayoutPosition - 1)]).toEqual(["parent"])
+      expect(restored.sessionChildren(context).totalCount).toBe(1)
+      const children = restored.children("parent", context)
+      expect(children.blockCount).toBe(count)
+      expect(children.blockId(count - 1)).toBe(`tool:call-${count - 1}`)
+      expect(factsRead(counter.take())).toBe(0)
+      appendSessionFact(sessionId, {
+        type: "tool.result.recorded", version: 1, actor: "flywheel",
+        payload: { toolUseId: "call-1", outcome: "ok", content: "ready", contentPreview: "ready", parentToolUseId: "parent" },
+      })
+      const settled = await cursor.replay()
+      expect(factsRead(counter.take())).toBe(1)
+      expect(settled.parentPositions.get("parent")).toBe(settled.position)
+      expect([...settled.changedParentsSince(restored.childLayoutPosition)]).toEqual([])
+      expect(settled.children("parent", context).blockCount).toBe(count)
+      expect(await settled.children("parent", context).readBlock(1)).toMatchObject({ content: "ready" })
+      expect(factsRead(counter.take())).toBe(2)
+      expect(await settled.sessionActivity(context).readBlock(0)).toMatchObject({ id: `call-${count - 1}` })
+      counter.take()
+      input("earlier", 2, "parent")
+      input("equal", 3, "parent")
+      const advanced = await cursor.replay()
+      expect(factsRead(counter.take())).toBe(2)
+      expect([...advanced.changedParentsSince(restored.childLayoutPosition)]).toEqual(["parent"])
+      expect(advanced.childrenByParent.get("parent")?.slice(0, 3).map((source) => source.toolUseId)).toEqual(["earlier", "call-0", "equal"])
+      expect([...restored.sources]).toHaveLength(count + 1)
+      expect(restored.childrenByParent.get("parent")?.[1]?.positions).toHaveLength(1)
+      expect(restored.children("parent", context).blockId(0)).toBe("tool:call-0")
+      expect(await children.readBlock(1)).toMatchObject({ status: "pending" })
+    } finally { reopened.close() }
+  })
+
+  it("seeds a session whose saved sources are damaged into new pages that the next open restores", async () => {
+    const sessionId = "repaired"
+    const context = { presentation: "execute" as const, executionCwd: baseDir, idSuffix: "" }
+    const input = (toolUseId: string, timestamp: number, parentToolUseId?: string) => store.append({
+      aggregateId: `session:${sessionId}`, sessionId, timestamp, type: "tool.input.completed", version: 1, actor: "agent",
+      payload: {
+        toolUseId, toolName: parentToolUseId ? "bash" : "code", input: { command: "echo ready" },
+        inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool",
+        childHasOwnViewport: false, ...(parentToolUseId ? { parentToolUseId } : {}),
+      },
+    })
+    input("parent", 1)
+    for (let index = 0; index < 40; index++) input(`call-${index}`, index + 2, "parent")
+    const path = join(baseDir, "folds.sqlite")
+    const local = asAsyncEventReadSurface(store)
+    const counted = () => countStateRequests({ ...local })
+    const open = async (build: string, use: (reader: ReturnType<typeof counted>, saved: Promise<void>) => Promise<void>) => {
+      const counter = counted()
+      const saved = Promise.withResolvers<void>()
+      const cache = openProjectionFoldCache(path, build, { quietMs: 0, onPageSave: () => saved.resolve() })
+      try {
+        attachProjectionFoldCache([counter.reader], cache, "executor")
+        await use(counter, saved.promise)
+      } finally { cache.close() }
+    }
+    await open("first", async ({ reader }, saved) => {
+      await createToolResultDisplayMetaCursorReader(reader, sessionId).replay()
+      await saved
+    })
+    const damage = new Database(path)
+    try {
+      damage.run("update page_block set body = x'00' where hash not in (select hash from page_root where owner = '')")
+    } finally { damage.close() }
+
+    await open("second", async ({ reader, take }, saved) => {
+      const cursor = createToolResultDisplayMetaCursorReader(reader, sessionId)
+      const damaged = await cursor.replay()
+      expect(() => damaged.children("parent", context)).toThrow(ProjectionPageError)
+      take()
+      expect((await cursor.replay()).children("parent", context).blockCount).toBe(40)
+      expect(factsRead(take())).toBe(41)
+      await saved
+    })
+    await open("third", async ({ reader, take }) => {
+      expect((await createToolResultDisplayMetaCursorReader(reader, sessionId).replay()).children("parent", context).blockCount).toBe(40)
+      expect(factsRead(take())).toBe(0)
+    })
   })
 
   it("retains per-source positions and resolves only selected metadata", async () => {

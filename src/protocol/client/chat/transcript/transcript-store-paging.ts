@@ -24,9 +24,30 @@ export function foldHydratedGroups(groups: TranscriptView["groups"], next: Front
 }
 
 /** The identity of the block among `blocks` that a chat entry produced. */
-export function holding(blocks: readonly FrontendOutputBlock[], entryId: string): string | undefined {
+function holding(blocks: readonly FrontendOutputBlock[], entryId: string): string | undefined {
   const block = blocks.find((candidate) => blockEntryKeys(blockIdentity(candidate)).includes(entryId))
   return block === undefined ? undefined : blockIdentity(block)
+}
+
+/** What a navigation opens: a chat entry id, an exact identity from Find in
+ *  block mode, or an absolute slot. */
+export type AroundTarget = string | { readonly blockIndex: number; readonly signal: AbortSignal }
+
+/** The resident identity that shows `target`, if the window holds it. */
+export function residentTarget(view: TranscriptView, index: ReadonlyMap<string, number>, target: AroundTarget, mode: "block" | undefined): string | undefined {
+  if (typeof target !== "string") {
+    const block = view.blocks[target.blockIndex - (view.startBlockIndex ?? 0)]
+    return block && blockIdentity(block)
+  }
+  return mode === "block" ? (index.has(target) ? target : undefined) : holding(view.blocks, target)
+}
+
+/** The range anchor that reads `target`. An entry can start with an
+ *  invocation divider; only an exact span guarantees that the matching row
+ *  survives even a one-block budget. */
+export function aroundAnchor(target: AroundTarget, mode: "block" | undefined): OutputRangeAnchor {
+  if (typeof target !== "string") return { kind: "atIndex", blockIndex: target.blockIndex }
+  return mode === "block" ? { kind: "residentSpan", blockIds: [target], candidates: [] } : { kind: "around", entryId: target }
 }
 
 /** Builds the same bounded request for tail, anchor, and paging reads. */

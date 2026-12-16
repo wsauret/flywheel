@@ -8,13 +8,60 @@ import { createMountedRowRegistry, type TranscriptLayoutSlot } from "../../../..
 import { followBaseline } from "../../../../../src/tui/transcript/output-window/transcript-follow.js"
 import { asScrollBox, fakeScrollBox, type FakeScrollBox, mountController, snapshotFor } from "../../../../fixtures/output-scroll-harness.js"
 
+function wheel(box: FakeScrollBox, direction: "up" | "down", times = 1): void {
+  for (let i = 0; i < times; i += 1) box.onMouseEvent?.({ type: "scroll", scroll: { direction, delta: 1 } })
+}
+
 describe("wheel coalescing", () => {
   // 200 blocks x 2 rows = 400 content rows; viewport 10 rows => maxScrollTop 390.
   const MAX_TOP = 390
 
-  function wheel(box: FakeScrollBox, direction: "up" | "down", times = 1): void {
-    for (let i = 0; i < times; i += 1) box.onMouseEvent?.({ type: "scroll", scroll: { direction, delta: 1 } })
-  }
+  it("pages once per paint across estimates, then drains a burst across laid-out rows", () => {
+    const base = snapshotFor("partial", 200)
+    const windowFrom = (start: number): TranscriptSnapshot => ({
+      ...base,
+      status: { kind: "partial" },
+      blocks: Array.from({ length: 200 - start }, (_, i) => ({ kind: "text", id: `b${start + i}`, content: "line", timestamp: 1 })),
+      window: { ...base.window, hasBefore: true, startBlockIndex: start },
+    })
+    const [snap, setSnap] = createSignal(windowFrom(155))
+    const edges: string[] = []
+    createRoot((dispose) => {
+      try {
+        const controller = mountController({}, snap, {
+          onNearEdge: edge => { edges.push(edge) },
+          mountedRows: {
+            ...createMountedRowRegistry(),
+            layoutRows: i => i >= 130 && i < 155 && i >= snap().window.startBlockIndex! ? { top: i * 2, height: 2 } : undefined,
+          },
+        })
+        const box = fakeScrollBox()
+        controller.attach(asScrollBox(box))
+        box.scrollHeight = 400
+        box.frame(16)
+        expect(edges).toEqual([])
+        for (let i = 0; i < 9; i++) controller.page("page-up")
+        expect(box.scrollTop).toBe(MAX_TOP)
+        box.frame(16)
+        expect(edges).toEqual(["older"])
+        expect(box.scrollTop).toBe(380)
+        for (const top of [370, 360, 350, 340, 330, 320, 310, 310]) {
+          box.frame(16)
+          expect(box.scrollTop).toBe(top)
+        }
+        setSnap(windowFrom(100))
+        for (const top of [310, 300, 300]) {
+          box.frame(16)
+          expect(box.scrollTop).toBe(top)
+        }
+        for (let i = 0; i < 6; i++) controller.page("page-up")
+        box.frame(16)
+        expect(box.scrollTop).toBe(260)
+        box.frame(16)
+        expect(box.scrollTop).toBe(250)
+      } finally { dispose() }
+    })
+  })
 
   it("coalesces a between-frames burst and applies it whole on the next frame", () => {
     const slot: TranscriptLayoutSlot = {}
@@ -94,6 +141,133 @@ describe("wheel coalescing", () => {
       for (let i = 0; i < 5; i += 1) box.frame(16)
       expect(box.scrollTop).toBe(landed) // no leftover backlog drags upward
       dispose()
+    })
+  })
+
+  it("adds a wheel report and a page in the same direction that one frame takes", () => {
+    const [snap] = createSignal<TranscriptSnapshot | undefined>(snapshotFor("same-direction", 200))
+    createRoot((dispose) => {
+      try {
+        const controller = mountController({}, snap)
+        const box = fakeScrollBox()
+        controller.attach(asScrollBox(box))
+        box.scrollHeight = 400
+        box.frame(16)
+        wheel(box, "up")
+        controller.page("page-up")
+        for (let i = 0; i < 3; i += 1) box.frame(16)
+        expect(box.scrollTop).toBe(MAX_TOP - 11)
+      } finally { dispose() }
+    })
+  })
+})
+
+describe("relative input across transcript reads", () => {
+  // Blocks [start, 200) are loaded at 2 rows each; viewport 10 rows.
+  function windowFrom(key: string, start: number): TranscriptSnapshot {
+    const base = snapshotFor(key, 200)
+    return {
+      ...base,
+      status: { kind: start > 0 ? "partial" : "complete" },
+      blocks: Array.from({ length: 200 - start }, (_, i) => ({ kind: "text", id: `b${start + i}`, content: "line", timestamp: 1 })),
+      window: { ...base.window, hasBefore: start > 0, startBlockIndex: start },
+    }
+  }
+
+  const reads = { visibleMessageCount: () => 0, jumpToLatest: async () => {}, takeEstimateUpdates: () => [], evictBefore: () => {} }
+
+  async function settle(): Promise<void> {
+    for (let i = 0; i < 4; i += 1) await Promise.resolve()
+  }
+
+  it.each([
+    ["Page Down while the head reads", "during", "page", 10],
+    ["four wheel rows while the head reads", "during", "wheel", 4],
+    ["Page Down after the head lands, before it paints", "landed", "page", 10],
+  ] as const)("applies %s below the painted head", async (_name, when, input, expected) => {
+    const [snap, setSnap] = createSignal(windowFrom(`home-${when}-${input}`, 150))
+    let land: (() => void) | undefined
+    await createRoot(async (dispose) => {
+      try {
+        const controller = mountController({}, snap, {
+          mountedRows: { ...createMountedRowRegistry(), layoutRows: i => i >= (snap().window.startBlockIndex ?? 0) ? { top: i * 2, height: 2 } : undefined },
+          transcript: { ...reads, loadAround: () => new Promise<void>((resolve) => { land = () => { setSnap(windowFrom(`head-${when}-${input}`, 0)); resolve() } }) },
+        })
+        const box = fakeScrollBox()
+        controller.attach(asScrollBox(box))
+        box.scrollHeight = 400
+        box.frame(16)
+        expect(box.scrollTop).toBe(390)
+        const press = () => input === "page" ? controller.page("page-down") : wheel(box, "down", 4)
+        controller.toTop()
+        box.frame(16)
+        if (when === "during") press()
+        for (let i = 0; i < 3; i += 1) box.frame(16)
+        // The reader's rows stay painted while the head reads.
+        expect(box.scrollTop).toBe(390)
+        land?.()
+        await settle()
+        if (when === "landed") press()
+        for (let i = 0; i < 4; i += 1) box.frame(16)
+        expect(box.scrollTop).toBe(expected)
+      } finally { dispose() }
+    })
+  })
+
+  it("ends a held page at the loaded edge when its older read fails, and drops the rest", async () => {
+    const [snap] = createSignal(windowFrom("held-page", 150))
+    let fail: (() => void) | undefined
+    await createRoot(async (dispose) => {
+      try {
+        const controller = mountController({}, snap, {
+          onNearEdge: () => new Promise<never>((_resolve, reject) => { fail = () => reject(new Error("older read failed")) }),
+        })
+        const box = fakeScrollBox()
+        controller.attach(asScrollBox(box))
+        box.scrollHeight = 400
+        box.frame(16)
+        wheel(box, "up", 7)
+        box.frame(16)
+        for (let i = 0; i < 8; i += 1) {
+          controller.page("page-up")
+          box.frame(16)
+        }
+        // Three loaded rows remain above the viewport: a page waits for more.
+        expect(box.scrollTop).toBe(303)
+        controller.page("page-up")
+        controller.page("page-up")
+        box.frame(16)
+        expect(box.scrollTop).toBe(303)
+        fail?.()
+        await settle()
+        for (let i = 0; i < 3; i += 1) box.frame(16)
+        expect(box.scrollTop).toBe(300)
+      } finally { dispose() }
+    })
+  })
+
+  it("ends Home at the loaded top when its read fails, then applies the input queued behind it", async () => {
+    const [snap] = createSignal(windowFrom("failed-home", 150))
+    let fail: (() => void) | undefined
+    await createRoot(async (dispose) => {
+      try {
+        const controller = mountController({}, snap, {
+          transcript: { ...reads, loadAround: () => new Promise<void>((_resolve, reject) => { fail = () => reject(new Error("window read failed")) }) },
+        })
+        const box = fakeScrollBox()
+        controller.attach(asScrollBox(box))
+        box.scrollHeight = 400
+        box.frame(16)
+        controller.toTop()
+        box.frame(16)
+        controller.page("page-down")
+        box.frame(16)
+        expect(box.scrollTop).toBe(390)
+        fail?.()
+        await settle()
+        for (let i = 0; i < 3; i += 1) box.frame(16)
+        expect(box.scrollTop).toBe(310)
+      } finally { dispose() }
     })
   })
 })
@@ -235,7 +409,7 @@ describe("return to latest", () => {
 
     createRoot((dispose) => {
       const controller = mountController(slot, snap, {
-        transcript: { visibleMessageCount: () => 12, jumpToLatest: async () => { jumps += 1 }, takeEstimateUpdates: () => [], evictBefore: () => {} },
+        transcript: { visibleMessageCount: () => 12, jumpToLatest: async () => { jumps += 1 }, loadAround: async () => {}, takeEstimateUpdates: () => [], evictBefore: () => {} },
       })
       const box = fakeScrollBox()
       controller.attach(asScrollBox(box))
@@ -251,7 +425,7 @@ describe("return to latest", () => {
 
     createRoot((dispose) => {
       const controller = mountController(slot, snap, {
-        transcript: { visibleMessageCount: () => 13, jumpToLatest: async () => { jumps += 1 }, takeEstimateUpdates: () => [], evictBefore: () => {} },
+        transcript: { visibleMessageCount: () => 13, jumpToLatest: async () => { jumps += 1 }, loadAround: async () => {}, takeEstimateUpdates: () => [], evictBefore: () => {} },
       })
       expect(controller.returnToLatestBaseline()).toBe(12)
       // The remount holds the restored place one row above the bottom.

@@ -106,7 +106,7 @@ export function mountController(slot: TranscriptLayoutSlot, snapshot: () => Tran
     snapshot,
     projection: () => emptyProjection,
     showThinking: () => false,
-    transcript: { visibleMessageCount: () => 0, jumpToLatest: () => Promise.resolve(), takeEstimateUpdates: () => [], evictBefore: () => {} },
+    transcript: { visibleMessageCount: () => 0, jumpToLatest: () => Promise.resolve(), loadAround: async () => {}, takeEstimateUpdates: () => [], evictBefore: () => {} },
     updateSelection: () => {},
     slot,
     // Pinned so a wheel report is one row on every host: the wheel tests count

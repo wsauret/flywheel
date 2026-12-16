@@ -41,6 +41,7 @@ import { displayedReplyWait } from "../../../protocol/client/work/session-contro
 import type { RuntimeSummaryProjection } from "./catalog/runtime-summary-projection.js"
 import { budgetViewFromRuntimeSummary, type RuntimeSummaryView } from "./catalog/runtime-summary-read.js"
 import type { SessionRow } from "../../../protocol/runtime/app-service-types.js"
+import { recoverProjectionPages } from "../../../infra/substrate/projection/projection-pages.js"
 
 export interface SessionDetailProjection {
   sessionDetail(sessionId: string): Promise<RuntimeSessionDetailResult>
@@ -129,6 +130,10 @@ export function createSessionDetailReader(deps: SessionDetailReaderDeps): (sessi
   return sessionDetail
 }
 
+function recovering<A extends unknown[], R>(read: (...args: A) => Promise<R>): (...args: A) => Promise<R> {
+  return (...args) => recoverProjectionPages(() => read(...args))
+}
+
 /** A workflow has no transcript of its own (PI-INTERACTION-051). */
 const WORKFLOW_HAS_NO_TRANSCRIPT: TranscriptUnavailable = {
   title: "A workflow has no transcript",
@@ -202,7 +207,12 @@ export function createSessionDetailProjection(deps: SessionDetailProjectionDeps)
     }
   }
 
-  return { sessionDetail, outputWindow, outputRange, outputGroupChildren, outputBlockBody, transcriptFind }
+  // Every request reads its sequence again over the facts when it meets a
+  // damaged page of a saved fold. Each one only reads.
+  return {
+    sessionDetail: recovering(sessionDetail), outputWindow: recovering(outputWindow), outputRange: recovering(outputRange),
+    outputGroupChildren: recovering(outputGroupChildren), outputBlockBody: recovering(outputBlockBody), transcriptFind: recovering(transcriptFind),
+  }
 }
 
 /** A live session's running shell calls: those its turn holds, and those

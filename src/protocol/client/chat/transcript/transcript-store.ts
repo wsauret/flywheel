@@ -9,7 +9,7 @@ import type { OutputRangeAnchor, TranscriptUnavailable } from "../../../transcri
 import { cursorKey, type RuntimePosition } from "../../../runtime/runtime-ui-protocol-types.js"
 import { createCursorIntake, isLaneBreak, type CursorIntake } from "../../runtime/cursor-intake.js"
 import type { RuntimeConnection } from "../../runtime/connection.js"
-import { bodyId, boundedWindow, coversResidentSpan, detachedDelta, detachedWindowFromRead, EMPTY_TRANSCRIPT_VIEW, showsNothingOfOutput, historicalThrough, holding, notifyWatchLines, pageSplice, protectedCut, readerAccepts, recoveryAnchor, retainPayloads, rewrittenWindow, unchangedOwner, foldHydratedGroups, totalAfterDelta, transcriptRangeRequest, unheldUserMessages, windowFromRead, type ReadWindow, type WatchLineListener } from "./transcript-store-paging.js"
+import { bodyId, boundedWindow, coversResidentSpan, detachedDelta, detachedWindowFromRead, EMPTY_TRANSCRIPT_VIEW, showsNothingOfOutput, historicalThrough, aroundAnchor, residentTarget, notifyWatchLines, pageSplice, protectedCut, readerAccepts, recoveryAnchor, retainPayloads, rewrittenWindow, unchangedOwner, foldHydratedGroups, totalAfterDelta, transcriptRangeRequest, unheldUserMessages, windowFromRead, type AroundTarget, type ReadWindow, type WatchLineListener } from "./transcript-store-paging.js"
 import type { BlockReplacement, TranscriptReader, TranscriptStatus, TranscriptView } from "./transcript-view.js"
 import { readTranscriptGroupChildren } from "./transcript-group-children.js"
 import { createEmptyRenderEpisodes } from "./transcript-empty-render.js"
@@ -117,8 +117,9 @@ export interface TranscriptStore {
    *  block. A window that reaches the live end is
    *  installed as the tail; one that does not is a page of history, with the
    *  live end noted as newer. An entry the runtime cannot place lands on the
-   *  tail and answers nothing. */
-  openAround(id: string, mode?: "block"): Promise<string | undefined>
+   *  tail and answers nothing. An absolute jump names a slot instead of an
+   *  identity. Aborting it discards a queued read or its late response. */
+  openAround(id: AroundTarget, mode?: "block"): Promise<string | undefined>
   /** Page backwards. Overlapping calls return the same promise. It resolves
    *  true when an older window merged and false when nothing changed. */
   loadOlder(): Promise<boolean>
@@ -783,27 +784,23 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
       return status === "ready" && !showsNothingOfOutput(view) ? Promise.resolve() : rejoin("attach")
     },
     async openAround(id, mode) {
-      const resolve = () => mode === "block" ? (blockIndex.has(id) ? id : undefined) : holding(view.blocks, id)
+      const signal = typeof id === "string" ? undefined : id.signal
+      const resolve = () => residentTarget(view, blockIndex, id, mode)
       let found: string | undefined
       await enqueue(async () => {
-        if (disposed) return
+        if (disposed || signal?.aborted) return
         // A resident block already stands in the window the view measured, so
         // a read would only replace that window and lose its row heights.
         found = resolve()
         if (found !== undefined) return
         try {
           const settlementRecovery = settlement.requestedBarrier
-          // An entry can start with an invocation divider. Only an exact span
-          // guarantees the matching row survives even a one-block budget.
-          const anchor: OutputRangeAnchor = mode === "block"
-            ? { kind: "residentSpan", blockIds: [id], candidates: [] }
-            : { kind: "around", entryId: id }
           const snapshot = await options.connection.query({
             type: "outputWindow",
             sessionId: options.sessionId,
-            request: { range: rangeRequest(anchor) },
+            request: { range: rangeRequest(aroundAnchor(id, mode)) },
           })
-          if (disposed || snapshot.range.kind === "unavailable") return
+          if (disposed || signal?.aborted || snapshot.range.kind === "unavailable") return
           const range = snapshot.range
           const window = { range, totalBlocks: snapshot.totalBlocks, visibleMessageCount: snapshot.visibleMessageCount, snapshotPosition: snapshot.snapshotPosition, settlementRecovery }
           if (range.anchor.kind === "tail" || !range.window.hasAfter) {

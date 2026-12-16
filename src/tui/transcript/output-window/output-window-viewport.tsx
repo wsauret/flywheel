@@ -79,10 +79,8 @@ const MOUNT_BUDGET_BLOCKS = 12
 export function TranscriptViewport(props: TranscriptViewportProps) {
   // Per height-index record (= per generation/visibility) latch: flips once when the
   // transcript is hydrated to the HEAD and every block has measured, and
-  // virtualization stays on from then on. An under-budget session arrives
-  // head-hydrated in the open fetch, so the latch usually flips on the first
-  // measured frame. Head-hydration stays in the condition for the windows
-  // that still fill in pages (row/byte-truncated opens) - latching before
+  // virtualization stays on from then on. A fitting session fills in bounded
+  // pages after the first tail paint. Latching before
   // the head arrives would leave every later-hydrated block above to measure
   // lazily under the user's scroll, which is exactly the upstream
   // correction-hop jitter the eager mount exists to prevent.

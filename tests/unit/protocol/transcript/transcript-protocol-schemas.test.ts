@@ -1,9 +1,18 @@
 import { describe, expect, it } from "bun:test"
 import { Schema } from "effect"
-import { FrontendOutputBlockSchema } from "../../../../src/protocol/transcript/transcript-protocol-schemas.js"
+import { FrontendOutputBlockSchema, OutputRangeRequestSchema } from "../../../../src/protocol/transcript/transcript-protocol-schemas.js"
 import type { FrontendOutputBlock } from "../../../../src/protocol/runtime/app-service-types.js"
 
 describe("transcript block wire schema", () => {
+  it("accepts only nonnegative integral absolute range coordinates", () => {
+    const read = (blockIndex: number) => Schema.decodeUnknownSync(OutputRangeRequestSchema)({
+      anchor: { kind: "atIndex", blockIndex }, maxBlocks: 128, maxBytes: 1024,
+    })
+    expect(read(0).anchor).toEqual({ kind: "atIndex", blockIndex: 0 })
+    expect(() => read(-1)).toThrow()
+    expect(() => read(1.5)).toThrow()
+  })
+
   it.each([
     { status: "active" }, { status: "completed" }, { status: "partial" },
     { status: "paused", pausedBy: "person" },

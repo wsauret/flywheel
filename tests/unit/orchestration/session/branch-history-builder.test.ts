@@ -1,12 +1,13 @@
 import { describe, expect, it } from "bun:test"
 import type { MessageEntry, ConversationEntry } from "../../../../src/orchestration/session/conversation/conversation-entry-types"
-import { BranchHistoryBuilder } from "../../../../src/orchestration/session/conversation/transcript/branch-history-builder"
+import { TreeBlockProjection } from "../../../../src/orchestration/session/conversation/transcript/conversation-block-projection"
 import { branchBlocks } from "../../../helpers/branch-blocks"
 import { buildMutationDiff } from "../../../../src/infra/substrate/file-mutations/mutation-diff"
 import { buildMutationDiffEntries } from "../../../../src/infra/substrate/file-mutations/mutation-diff-evidence"
 import { buildMutationEvidence, readMutationEvidenceFiles } from "../../../../src/infra/substrate/file-mutations/mutation-evidence"
 import { sessionContentFixture } from "../../../helpers/session-content"
 import { readSessionContentRange } from "../../../../src/infra/substrate/session-content"
+import { summaryHistory } from "../../../helpers/tool-summaries.js"
 
 const CWD = "/scratch/project"
 const T0 = "2026-07-02T10:00:00.000Z"
@@ -15,7 +16,7 @@ function message(id: string, parentId: string | null, entryMessage: MessageEntry
   return { id, parentId, timestamp: T0, kind: "message", message: entryMessage }
 }
 
-describe("BranchHistoryBuilder", () => {
+describe("TreeBlockProjection branch fold", () => {
   it("folds user, assistant, tool, and compaction entries in tree order with stable ids", () => {
     const entries: ConversationEntry[] = [
       message("u1", null, { kind: "user", content: "run it" }),
@@ -30,15 +31,13 @@ describe("BranchHistoryBuilder", () => {
       { id: "c1", parentId: "r1", timestamp: T0, kind: "compaction", summary: "summary", retainedMessages: [], sourceLeafId: "r1", tokensBefore: 100, tokensAfter: 10 },
     ]
 
-    const builder = new BranchHistoryBuilder({ executionCwd: CWD })
+    const builder = new TreeBlockProjection({ executionCwd: CWD })
     for (const entry of entries) builder.add(entry)
-    const history = builder.snapshot()
+    const blocks = builder.snapshot()
 
-    expect(history.tipEntryId).toBe("c1")
-    expect(history.consistencyToken).toBe("chat-tree:v1:c1")
-    expect(history.blocks.map((block) => block.kind)).toEqual(["userMessage", "text", "tool", "system"])
-    expect(history.blocks.map((block) => "id" in block ? block.id : undefined)).toEqual(["u1", "a1:0", "toolu_1", "c1"])
-    const tool = history.blocks[2]
+    expect(blocks.map((block) => block.kind)).toEqual(["userMessage", "text", "tool", "system"])
+    expect(blocks.map((block) => "id" in block ? block.id : undefined)).toEqual(["u1", "a1:0", "toolu_1", "c1"])
+    const tool = blocks[2]
     if (tool?.kind !== "tool") throw new Error("expected tool block")
     expect(tool.status).toBe("completed")
   })
@@ -61,12 +60,12 @@ describe("BranchHistoryBuilder", () => {
       { id: "i1", parentId: "b1", timestamp: T0, kind: "session_info" },
       { id: "leaf1", parentId: "i1", timestamp: T0, kind: "leaf", targetId: "i1" },
     ]
-    const builder = new BranchHistoryBuilder({ executionCwd: CWD })
-    expect(builder.snapshot()).toEqual({ blocks: [], consistencyToken: "chat-tree:v1:root", tipEntryId: null })
+    const builder = new TreeBlockProjection({ executionCwd: CWD })
+    expect(builder.snapshot()).toEqual([])
 
     for (const [index, entry] of entries.entries()) {
       builder.add(entry)
-      const batch = new BranchHistoryBuilder({ executionCwd: CWD })
+      const batch = new TreeBlockProjection({ executionCwd: CWD })
       for (const prior of entries.slice(0, index + 1)) batch.add(prior)
       expect(builder.snapshot()).toEqual(batch.snapshot())
     }
@@ -107,7 +106,7 @@ describe("BranchHistoryBuilder", () => {
   })
 
   it("pairs tools across snapshots and keeps prior snapshots immutable", () => {
-    const builder = new BranchHistoryBuilder({ executionCwd: CWD })
+    const builder = new TreeBlockProjection({ executionCwd: CWD })
     builder.add(message("a1", null, { kind: "assistant", content: [
       { type: "text", text: "hello " },
       { type: "tool_use", id: "toolu_snap", name: "bash", input: { command: "echo ok" } },
@@ -116,10 +115,10 @@ describe("BranchHistoryBuilder", () => {
     builder.add(message("r1", "a1", { kind: "toolResult", toolUseId: "toolu_snap", content: [{ type: "text", text: "ok" }] }))
     const afterResult = builder.snapshot()
 
-    expect(beforeResult.blocks[1]).toMatchObject({ kind: "tool", status: "interrupted" })
-    expect(afterResult.blocks[1]).toMatchObject({ kind: "tool", status: "completed" })
+    expect(beforeResult[1]).toMatchObject({ kind: "tool", status: "interrupted" })
+    expect(afterResult[1]).toMatchObject({ kind: "tool", status: "completed" })
     builder.add(message("a2", "r1", { kind: "assistant", content: "world" }))
-    expect(afterResult.blocks).toHaveLength(2)
+    expect(afterResult).toHaveLength(2)
   })
 
   it("keeps duplicate tool ids deterministic across incremental adds", () => {
@@ -129,11 +128,11 @@ describe("BranchHistoryBuilder", () => {
       message("a2", "r1", { kind: "assistant", content: [{ type: "tool_use", id: "toolu_dup", name: "bash", input: { command: "two" } }] }),
       message("r2", "a2", { kind: "toolResult", toolUseId: "toolu_dup", content: [{ type: "text", text: "two" }] }),
     ]
-    const builder = new BranchHistoryBuilder({ executionCwd: CWD })
+    const builder = new TreeBlockProjection({ executionCwd: CWD })
     for (const entry of entries) builder.add(entry)
 
-    expect(builder.snapshot().blocks).toEqual(branchBlocks(entries, { executionCwd: CWD }))
-    expect(builder.snapshot().blocks.map((block) => "id" in block ? block.id : undefined)).toEqual(["toolu_dup", "toolu_dup#2"])
+    expect(builder.snapshot()).toEqual(branchBlocks(entries, { executionCwd: CWD }))
+    expect(builder.snapshot().map((block) => "id" in block ? block.id : undefined)).toEqual(["toolu_dup", "toolu_dup#2"])
   })
 
   it("re-settles only known tools when result meta and subagent runs arrive late", () => {
@@ -147,23 +146,23 @@ describe("BranchHistoryBuilder", () => {
       toolUseId: "toolu_agent", status: "completed" as const, ownsSettlement: true,
       model: "gpt-test medium", duration: 40, totalTokens: 50, totalToolCount: 3,
     }
-    const builder = new BranchHistoryBuilder({ executionCwd: CWD })
+    const builder = new TreeBlockProjection({ executionCwd: CWD })
     for (const entry of entries) builder.add(entry)
     const before = builder.snapshot()
 
     builder.updateToolResultMeta("missing", { diff: "unused" })
-    builder.updateToolSummary({ ...run, toolUseId: "missing" })
+    builder.useAuxiliary(summaryHistory([["missing", { ...run, toolUseId: "missing" }]]), new Map())
     expect(builder.snapshot()).toEqual(before)
     builder.updateToolResultMeta("toolu_meta", meta)
-    builder.updateToolSummary(run)
+    builder.useAuxiliary(summaryHistory([["missing", { ...run, toolUseId: "missing" }], ["toolu_agent", run]]), new Map())
 
-    expect(builder.snapshot().blocks).toEqual(branchBlocks(entries, {
+    expect(builder.snapshot()).toEqual(branchBlocks(entries, {
       executionCwd: CWD,
       toolResultMeta: new Map([["toolu_meta", meta]]),
-      toolSummaries: new Map([["toolu_agent", run]]),
+      toolSummaries: summaryHistory([["toolu_agent", run]]),
     }))
-    expect(before.blocks[0]).toMatchObject({ kind: "tool", content: "compressed" })
-    expect(before.blocks[1]).toMatchObject({ kind: "agentGroup", totalToolCount: 0 })
+    expect(before[0]).toMatchObject({ kind: "tool", content: "compressed" })
+    expect(before[1]).toMatchObject({ kind: "agentGroup", totalToolCount: 0 })
   })
 
   it("does not coalesce assistant turns across user boundaries", () => {

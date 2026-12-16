@@ -1,14 +1,20 @@
-import { describe, expect, it } from "bun:test"
+import { afterEach, describe, expect, it } from "bun:test"
 import { Database } from "bun:sqlite"
+import { join } from "node:path"
+import { attachProjectionFoldCache, openProjectionFoldCache, type ProjectionFoldCache } from "../../../../src/infra/substrate/projection/projection-fold-cache.js"
 import { asAsyncEventReadSurface, CorruptEventRowError, type AsyncEventStateReadSurface, type LocalSqliteEventStore, type StoredFact } from "../../../../src/infra/substrate/store/event-store-types.js"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store.js"
-import { advanceWorkflowMemberTotals, readHeldWorkflowMemberTotals, readWorkflowMemberDurations, readWorkflowMemberEvidence, readWorkflowMemberTotals, readWorkflowUsage } from "../../../../src/orchestration/workflow-host/member-totals.js"
+import { advanceWorkflowMemberTotals, readHeldWorkflowMemberTotals, readWorkflowMemberDurations, readWorkflowMemberEvidence, readWorkflowMemberTotals, readWorkflowTotalsAggregates, readWorkflowUsage } from "../../../../src/orchestration/workflow-host/member-totals.js"
 import { temporaryDirectories } from "../../../helpers/directories.js"
-import { countStateRequests } from "../../../helpers/state-requests.js"
-import { createdFact, memberCreated, usageV4Fact } from "../../../fixtures/session-summary-history.js"
+import { countStateRequests, factsRead } from "../../../helpers/state-requests.js"
+import { createdFact, memberCreated, sessionSummaryFact, usageV4Fact } from "../../../fixtures/session-summary-history.js"
 
 const temporary = temporaryDirectories()
+const opened: { close(): void }[] = []
+afterEach(() => {
+  for (const owned of opened.splice(0).toReversed()) owned.close()
+})
 
 /** Every durable read through `reader`, by aggregate, or `*` for a read across aggregates. */
 function countingReader(reader: AsyncEventStateReadSurface) {
@@ -364,5 +370,125 @@ describe("readWorkflowUsage", () => {
     } finally {
       store.close()
     }
+  })
+})
+
+const UPDATED = "2026-01-01T00:00:00.000Z"
+
+function appendAll(store: LocalSqliteEventStore, facts: readonly StoredFact[]): void {
+  store.appendBatch(facts.map(({ position: _position, id: _id, seq: _seq, ...fact }) => fact))
+}
+
+/** A workflow `wf` launched from `chat`, with members `m0`, `m1`, and `r0`,
+ *  whose session a conversion retired, and a session of each kind that the
+ *  launch tree holds under them, then `unrelated` subagents of another chat.
+ *  `OWNERS` names the aggregates of its totals. */
+function workflowTree(unrelated = 0) {
+  const root = temporary("workflow-tree-")
+  const file = resolveEventStoreDbFile(root)
+  const store = createSqliteEventStore(file)
+  opened.push(store)
+  const adopted = (sessionId: string, parentId: string) => sessionSummaryFact(0, sessionId, "session.ownership.adopted", 1, {
+    parentSessionId: parentId, parentConversationId: `${parentId}-conversation`, toolUseId: `adopt-${sessionId}`, lastUpdated: UPDATED,
+  })
+  appendAll(store, [
+    createdFact(0, "chat", "chat"),
+    ...["m0", "m1", "r0"].map((id) => memberCreated(id, "wf", "chat")),
+    sessionSummaryFact(0, "r0", "session.representation.retired", 1, { migrationId: "workflow-agent-session-ownership", aggregateId: "session:r0", recovery: [] }),
+    createdFact(0, "s0", "subagent", "m0"),
+    createdFact(0, "s00", "subagent", "s0"),
+    createdFact(0, "r0s", "subagent", "r0"),
+    // A chat is never a descendant, nor is what it launched.
+    createdFact(0, "c0", "chat", "m0"),
+    createdFact(0, "c0s", "subagent", "c0"),
+    // A deleted session leaves, and so does what it launched.
+    createdFact(0, "gone", "subagent", "m1"),
+    createdFact(0, "orphan", "subagent", "gone"),
+    sessionSummaryFact(0, "gone", "session.deleted", 1, { lastUpdated: UPDATED }),
+    createdFact(0, "adoptee", "subagent", "chat"),
+    adopted("adoptee", "m1"),
+    createdFact(0, "moved", "subagent", "m1"),
+    adopted("moved", "chat"),
+    // No rule reads this creation, and a damaged row removes its session.
+    { ...createdFact(0, "broken", "subagent", "m0"), version: 99 },
+    createdFact(0, "damaged", "subagent", "m0"),
+    adopted("damaged", "m0"),
+    ...Array.from({ length: unrelated }, (_, index) => createdFact(0, `u${index}`, "subagent", "elsewhere")),
+  ])
+  const db = new Database(file)
+  try {
+    db.run("UPDATE event SET payload = '{' WHERE json_extract(payload, '$.toolUseId') = 'adopt-damaged'")
+  } finally { db.close() }
+  return { store, root }
+}
+const OWNERS = ["workflow:wf", ...["m0", "m1", "r0", "s0", "s00", "r0s", "adoptee"].map((id) => `session:${id}`)].sort()
+
+const sortedOwners = async (reader: AsyncEventStateReadSurface) => [...await readWorkflowTotalsAggregates(reader, "wf", {})].sort()
+
+/** `cache`, and a wait until every fold that it was asked to save is written. */
+function savingCache(cache: ProjectionFoldCache) {
+  const unwritten = new Set<string>()
+  const observed: ProjectionFoldCache = {
+    ...cache,
+    slot(role, key, version) {
+      const slot = cache.slot(role, key, version)
+      return {
+        ...slot,
+        folded(facts, foldMs, save) {
+          unwritten.add(key)
+          slot.folded(facts, foldMs, save)
+        },
+        async save(fold) {
+          const written = await slot.save(fold)
+          if (written) unwritten.delete(key)
+          return written
+        },
+      }
+    },
+  }
+  opened.push(observed)
+  return {
+    cache: observed,
+    async saved() {
+      while (unwritten.size > 0) await Bun.sleep(1)
+    },
+  }
+}
+
+describe("readWorkflowTotalsAggregates", () => {
+  it("names every member, and each session that is not a chat which they launched, past retirement, adoption, deletion, and damage", async () => {
+    const { store } = workflowTree()
+    expect(await sortedOwners(asAsyncEventReadSurface(store))).toEqual(OWNERS)
+  })
+
+  it("names a workflow's owners on a new build from the folds that an earlier build saved, reading no history", async () => {
+    const { store, root } = workflowTree(50)
+    const build = (identity: string) => {
+      const counter = countStateRequests(asAsyncEventReadSurface(store))
+      const saving = savingCache(openProjectionFoldCache(join(root, "folds.sqlite"), identity, { afterFacts: 1, quietMs: 0 }))
+      attachProjectionFoldCache([counter.reader], saving.cache, "executor")
+      return { counter, saved: saving.saved }
+    }
+    const first = build("build-a")
+    expect(await sortedOwners(first.counter.reader)).toEqual(OWNERS)
+    await first.saved()
+    appendAll(store, [memberCreated("late", "wf", "chat")])
+    const next = build("build-b")
+    expect(await sortedOwners(next.counter.reader)).toEqual([...OWNERS, "session:late"].sort())
+    // The late member's creation, once for the membership and once for the launch tree.
+    expect(factsRead(next.counter.take())).toBe(2)
+  })
+
+  it("reads no fact of unrelated sessions' activity to name a held workflow's owners, whatever their number", async () => {
+    const factsPerLookup = async (unrelated: number) => {
+      const { store } = workflowTree(unrelated)
+      const counter = countStateRequests(asAsyncEventReadSurface(store))
+      expect(await sortedOwners(counter.reader)).toEqual(OWNERS)
+      counter.take()
+      appendAll(store, Array.from({ length: unrelated }, (_, index) => sessionSummaryFact(0, `u${index}`, "session.lifecycle.changed", 1, { lifecycleState: "active", lastUpdated: UPDATED })))
+      expect(await sortedOwners(counter.reader)).toEqual(OWNERS)
+      return factsRead(counter.take())
+    }
+    expect(await factsPerLookup(2_000)).toBe(await factsPerLookup(200))
   })
 })

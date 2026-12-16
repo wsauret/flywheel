@@ -31,15 +31,18 @@ export function threadHistoryRangeIndices(
     const end = Math.min(count, first + size)
     return { anchor, membership, minRecords: span, indices: Array.from({ length: end - first }, (_, offset) => first + offset) }
   }
-  const index = anchor.kind === "tail" ? -1 : anchor.kind === "around" ? history.indexOfEntry(anchor.entryId) : history.indexOf(anchor.blockId)
+  const index = anchor.kind === "tail" ? -1
+    : anchor.kind === "atIndex" ? anchor.blockIndex
+    : anchor.kind === "around" ? history.indexOfEntry(anchor.entryId)
+    : history.indexOf(anchor.blockId)
   // An edge or centre that is gone has no window of its own; the newest
   // window is the resync every such caller wants, and the served anchor
   // reports the substitution.
-  const served = (anchor.kind === "afterBlock" || anchor.kind === "around") && index < 0 ? { kind: "tail" as const } : anchor
+  const served = anchor.kind !== "beforeBlock" && (index < 0 || index >= count) ? { kind: "tail" as const } : anchor
   if (!bounded || (served.kind === "beforeBlock" && index < 0)) return { anchor: served, indices: [] }
   const start = served.kind === "tail" ? count - bounded
     : served.kind === "beforeBlock" ? Math.max(0, index - bounded + 1)
-    : served.kind === "around" ? Math.max(0, Math.min(index - Math.floor(bounded / 2), count - bounded))
+    : served.kind === "around" || served.kind === "atIndex" ? Math.max(0, Math.min(index - Math.floor(bounded / 2), count - bounded))
     : index
   const end = served.kind === "beforeBlock" ? index + 1 : Math.min(count, start + bounded)
   return { anchor: served, indices: Array.from({ length: end - start }, (_, offset) => start + offset) }

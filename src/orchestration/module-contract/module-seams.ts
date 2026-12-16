@@ -347,8 +347,12 @@ type ToolHistorySummaryState =
 export type ToolHistorySummary = ToolHistorySummaryBase & ToolHistorySummaryState
 export interface SessionToolSummarySnapshot {
   readonly position: number
-  /** Each run's state. Its figures are the ones the run's own facts record. */
+  /** Each run's state. Its figures are the ones the run's own facts record.
+   *  A reader can make a summary only when it is asked for. */
   readonly summaries: ReadonlyMap<string, ToolHistorySummary>
+  /** The calls whose summary changed since the reader's previous replay.
+   *  The first replay names every summary that the reader does not make on
+   *  request and every in-flight one. */
   readonly changedToolUseIds: ReadonlySet<string>
   /** The summary with the figures its run's history measures, which a card
    *  states. A replay reads no run's history, so a transcript pays only for
@@ -357,6 +361,34 @@ export interface SessionToolSummarySnapshot {
    *  measure comes back unchanged. A live measurement returns accumulated time
    *  and its open interval as one coherent clock. */
   measure(summary: ToolHistorySummary, live?: boolean): Promise<ToolHistorySummary>
+  /** The calls of the first and of the newest run of child session
+   *  `childSessionId`, from an owner whose summaries link such sessions. It
+   *  answers by the session's id, so a reader never walks the summaries. */
+  sessionCalls?(childSessionId: string): { readonly first?: string; readonly latest?: string }
+}
+/** The summaries of every installed module by call, in one revision. */
+export interface ToolHistorySummaries extends ReadonlyMap<string, ToolHistorySummary> {
+  /** The first and the newest summary that link `linkUri`. An owner that
+   *  answers `sessionCalls` costs a lookup of the session; another owner's
+   *  summaries are walked. */
+  linking(linkUri: string): ToolHistoryLinks
+}
+/** The summaries of every installed module merged into one revision. */
+export interface SessionToolHistorySnapshot extends SessionToolSummarySnapshot {
+  readonly summaries: ToolHistorySummaries
+  /** The summaries whose runs are in flight, by call. Each module names such
+   *  a summary in the changed ids of the replay that publishes it, so this
+   *  set advances with the changes and never reads every summary. */
+  readonly inFlight: ReadonlyMap<string, ToolHistorySummary>
+}
+/** The first and the newest summary that link one session. */
+export interface ToolHistoryLinks {
+  readonly first?: ToolHistorySummary
+  readonly latest?: ToolHistorySummary
+}
+export interface SessionToolHistoryReader {
+  replay(): Promise<SessionToolHistorySnapshot>
+  dispose(): void
 }
 export interface SessionToolSummaryReader {
   replay(): Promise<SessionToolSummarySnapshot>

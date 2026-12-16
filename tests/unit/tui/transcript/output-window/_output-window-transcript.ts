@@ -10,6 +10,7 @@ import { createSignal } from "solid-js"
 import { createBlockDisclosureChannel } from "../../../../../src/tui/context/transcript/block-disclosure.js"
 import { createComponent } from "solid-js/web"
 import type { OutputWindowCommand } from "../../../../../src/tui/transcript/output-window/output-window.js"
+import type { OutputScrollControllerDeps } from "../../../../../src/tui/transcript/output-window/create-output-scroll-controller.js"
 import type { TranscriptLayoutSlot } from "../../../../../src/tui/transcript/output-window/output-window-scroll.js"
 import { heightEstimatesFromBlocks } from "../../../../../src/tui/transcript/transcript-store/output-height-estimates.js"
 import type { WheelProfile } from "../../../../../src/tui/transcript/output-window/output-window-wheel.js"
@@ -66,7 +67,7 @@ export function makeView(initial: TranscriptSnapshot | undefined) {
  * With a manual clock, the renderer schedules its frames on that clock and paints
  * only when the caller runs them through `renderScheduledFrame`; the mount returns
  * after the frames it scheduled have painted. */
-export async function renderWindow(view: OutputTranscriptView, height = 8, width = 60, sessionKind: "chat" | "workflow-agent" = "chat", showThinking = false, clock?: ManualClock, wheel?: WheelProfile, slot: TranscriptLayoutSlot = {}) {
+export async function renderWindow(view: OutputTranscriptView, height = 8, width = 60, sessionKind: "chat" | "workflow-agent" = "chat", showThinking = false, clock?: ManualClock, wheel?: WheelProfile, slot: TranscriptLayoutSlot = {}, onNearEdge?: OutputScrollControllerDeps["onNearEdge"]) {
   const [{ OutputWindow }, { ThemeProvider }, { TickPoolProvider }] = await Promise.all([
     import("../../../../../src/tui/transcript/output-window/output-window.js"),
     import("../../../../../src/tui/context/theme.js"),
@@ -88,6 +89,7 @@ export async function renderWindow(view: OutputTranscriptView, height = 8, width
               running: false,
               get showThinking() { return thinking() },
               wheel,
+              onNearEdge,
               captureScrollbox: (el: ScrollBoxRenderable) => { scrollbox = el },
               sessionIntro: {
                 moduleRows: () => [],

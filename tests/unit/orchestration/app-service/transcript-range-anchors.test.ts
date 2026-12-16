@@ -15,6 +15,8 @@ it("asserts every range anchor against one absolute sequence", async () => {
     [{ anchor: { kind: "afterBlock", blockId: "tool:tool-error" }, maxBlocks: 3, maxBytes: 4096 }, [5, 7], { kind: "afterBlock", blockId: "tool:tool-error" }],
     [{ anchor: { kind: "afterBlock", blockId: "tool:vanished" }, maxBlocks: 4, maxBytes: 4096 }, [7, 10], { kind: "tail" }],
     [{ anchor: { kind: "around", entryId: "tool-error" }, maxBlocks: 3, maxBytes: 1 }, [5, 5], { kind: "around", entryId: "tool-error" }],
+    [{ anchor: { kind: "atIndex", blockIndex: 5 }, maxBlocks: 3, maxBytes: 1 }, [5, 5], { kind: "atIndex", blockIndex: 5 }],
+    [{ anchor: { kind: "atIndex", blockIndex: 5 }, maxBlocks: 3, maxBytes: 4096 }, [4, 6], { kind: "atIndex", blockIndex: 5 }],
     [{ anchor: { kind: "around", entryId: "system-error" }, maxBlocks: 4, maxBytes: 1 }, [10, 10], { kind: "around", entryId: "system-error" }],
     [{ anchor: { kind: "around", entryId: "tool-error" }, maxBlocks: 3, maxBytes: 4096 }, [4, 6], { kind: "around", entryId: "tool-error" }],
     [{ anchor: { kind: "around", entryId: "vanished" }, maxBlocks: 4, maxBytes: 4096 }, [7, 10], { kind: "tail" }],
