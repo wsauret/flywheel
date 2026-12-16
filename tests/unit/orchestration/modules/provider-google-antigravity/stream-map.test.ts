@@ -10,7 +10,7 @@ import type { RowUsage } from "../../../../../src/orchestration/modules/provider
 import { createRequestStream, type McpToolCall, type RequestStream, type RequestStreamOptions } from "../../../../../src/orchestration/modules/provider-google-antigravity/stream-map.js";
 import { controlledClock } from "../../agent-runtime/llm/stream/_stream-deadline-clock.js";
 
-const warn = spyOn(Log.create({ service: "provider-google-antigravity" }), "warn").mockImplementation(() => {});
+const providerLog = Log.create({ service: "provider-google-antigravity" });
 
 const SESSION = "d7274172-83fc-41f8-86f0-d6541a04c389";
 
@@ -183,7 +183,7 @@ describe("request stream", () => {
   });
 
   test("a failure notice then end_turn without usage throws the typed failure and never starts the response", () => {
-    warn.mockClear();
+    using warn = spyOn(providerLog, "warn");
     let frames = 0;
     const stream = createRequestStream({ requestId: "r1", liveness: { ...noLiveness, frame() { frames += 1; } }, onOccupancy: () => {}, promptTokensReported: 0, modelRequested: () => true, usage: NO_ROWS });
     expect(feed(stream, [RATE_LIMIT_NOTICE])).toEqual([]);
@@ -195,7 +195,7 @@ describe("request stream", () => {
   });
 
   test("a spent-quota notice then end_turn with zero usage throws the quota failure with its reset and emits no text", () => {
-    warn.mockClear();
+    using warn = spyOn(providerLog, "warn");
     const { stream } = requestStream();
     const notice = { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 55h4m19s.\n" } };
     expect(feed(stream, [notice])).toEqual([]);

@@ -1,13 +1,12 @@
 import { Database } from "bun:sqlite"
-import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { join } from "node:path"
 import { Log } from "../../../../../../src/infra/diagnostics/log.js"
 import { createUsageLedger, readConversationRows } from "../../../../../../src/orchestration/modules/provider-google-antigravity/usage/conversation-usage.js"
 import { temporaryDirectories } from "../../../../../helpers/directories.js"
 
 const temporary = temporaryDirectories()
-const warn = spyOn(Log.create({ service: "provider-google-antigravity" }), "warn").mockImplementation(() => {})
-afterEach(() => { warn.mockClear() })
+const providerLog = Log.create({ service: "provider-google-antigravity" })
 
 // A protobuf writer for rows of the shape that agy 1.5.14 writes to `gen_metadata`.
 const varint = (value: number): number[] => {
@@ -77,6 +76,7 @@ describe("usage ledger of one engine session", () => {
   }
 
   test("settlements advance across prompts but only the prompt with a mismatched aggregate warns", () => {
+    using warn = spyOn(providerLog, "warn")
     const db = conversation()
     try {
       const { ledger, reads } = ledgerOf(db.path)
@@ -108,6 +108,7 @@ describe("usage ledger of one engine session", () => {
   })
 
   test("an unreadable row excludes its prompt from aggregate comparison and repeated warnings are counted once", () => {
+    using warn = spyOn(providerLog, "warn")
     const db = conversation()
     try {
       const { ledger, reads } = ledgerOf(db.path)
@@ -133,6 +134,7 @@ describe("usage ledger of one engine session", () => {
     ["no row", [], { reason: "no-row", used: 1000 }],
     ["a different occupancy", [{ inputTokens: 900, cacheReadTokens: 0, outputTokens: 10, reasoningTokens: 0 }], { reason: "occupancy-differs", used: 1000, rows: 1, rowTotal: 910 }],
   ] as const)("a request settles without usage when agy recorded %s", (_name, rows, warning) => {
+    using warn = spyOn(providerLog, "warn")
     const ledger = createUsageLedger({ ...ids, read: () => ({ kind: "rows", lastIdx: rows.length - 1, rows }) })
     ledger.startPrompt()
     expect(ledger.settle(1000)).toBeUndefined()

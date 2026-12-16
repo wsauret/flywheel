@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { errorDetail } from "../../../../../../src/infra/diagnostics/error-message.js";
 import { summarizeProviderError } from "../../../../../../src/infra/providers/llm/errors/provider-error-diagnostic.js";
@@ -12,8 +12,7 @@ import {
   engineNoticeDetail,
 } from "../../../../../../src/orchestration/modules/provider-google-antigravity/acp/errors.js";
 
-const warn = spyOn(Log.create({ service: "provider-google-antigravity" }), "warn").mockImplementation(() => {});
-beforeEach(() => warn.mockClear());
+const providerLog = Log.create({ service: "provider-google-antigravity" });
 
 /** The failure the walk sees for one agy notice chunk, as agy 1.5.14 sent it. */
 function noticeFailure(chunk: string) {
@@ -31,6 +30,7 @@ describe("engineFailure", () => {
     ["account verification", "AuthFailure", "\n⚠ Verification Required\n"],
   ];
   test.each(notices)("a notice of %s fails as %s", (_name, tag, chunk) => {
+    using warn = spyOn(providerLog, "warn");
     expect(noticeFailure(chunk)._tag).toBe(tag);
     expect(warn).not.toHaveBeenCalled();
   });
@@ -64,6 +64,7 @@ describe("engineFailure", () => {
     ["a Gemini API error of a status that no rule names", `generating and executing: Error 418, Message: ${SENTINEL}, Status: UNKNOWN, Details: []`],
   ];
   test.each(unknownTexts)("an unknown text of %s fails as a provider failure whose error and record hold none of it", (_name, detail) => {
+    using warn = spyOn(providerLog, "warn");
     const error = engineFailure(detail);
     expect(classifyProviderFailure(error)._tag).toBe("UnknownProviderFailure");
     expect(JSON.stringify([summarizeProviderError(error), errorDetail(error)])).not.toContain(SENTINEL);

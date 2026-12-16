@@ -7,6 +7,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { Log } from "../../../src/infra/diagnostics/log.js"
 import type { StartupDirectories } from "../../../src/infra/platform/files/directory-authorities.js"
 import { createPersistentProcessManager } from "../../../src/infra/supervision/persistent/persistent-process-manager.js"
 import type { LauncherContext } from "../../../src/infra/process-supervisor.js"
@@ -114,10 +115,10 @@ async function answer(words: readonly string[], directories: StartupDirectories)
   const dispatch = await subcommandDispatch(name, recordingCatalog) ?? expect.unreachable(`${name} is a registered noun`)
   const captured = { stdout: "", stderr: "" }
   let exitCode: number | undefined
+  using _stdout = spyOn(process.stdout, "write").mockImplementation((chunk) => { captured.stdout += String(chunk); return true })
+  using _stderr = spyOn(process.stderr, "write").mockImplementation((chunk) => { captured.stderr += String(chunk); return true })
+  using _exit = spyOn(process, "exit").mockImplementation((code) => { exitCode = Number(code ?? 0); throw new Error(`process.exit(${exitCode})`) })
   output = captured
-  const stdout = spyOn(process.stdout, "write").mockImplementation((chunk) => { captured.stdout += String(chunk); return true })
-  const stderr = spyOn(process.stderr, "write").mockImplementation((chunk) => { captured.stderr += String(chunk); return true })
-  const exit = spyOn(process, "exit").mockImplementation((code) => { exitCode = Number(code ?? 0); throw new Error(`process.exit(${exitCode})`) })
   process.exitCode = 0
   try {
     await dispatch(args, directories, launcher, resources)
@@ -125,9 +126,8 @@ async function answer(words: readonly string[], directories: StartupDirectories)
     if (exitCode === undefined) throw cause
   } finally {
     output = undefined
-    stdout.mockRestore()
-    stderr.mockRestore()
-    exit.mockRestore()
+    // Some verbs open the project log even for help. Close it before the temporary project goes away.
+    await Log.closeGlobal()
   }
   return { ...captured, exitCode: exitCode ?? Number(process.exitCode ?? 0) }
 }

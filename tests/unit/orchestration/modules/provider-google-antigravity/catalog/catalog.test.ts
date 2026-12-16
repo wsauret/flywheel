@@ -1,5 +1,5 @@
 import type { FileSink } from "bun"
-import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import type { AuthContext } from "../../../../../../src/infra/providers/auth/auth-context.js"
@@ -21,12 +21,6 @@ import { accessProviderAccountKey } from "../../../../../../src/infra/providers/
 
 const temporary = temporaryDirectories()
 const providerLog = Log.create({ service: "provider-google-antigravity" })
-const info = spyOn(providerLog, "info").mockImplementation(() => {})
-const warn = spyOn(providerLog, "warn").mockImplementation(() => {})
-afterEach(() => {
-  info.mockClear()
-  warn.mockClear()
-})
 
 const SESSION = "6f2c1d0e-8a4b-4c3d-9e5f-0a1b2c3d4e5f"
 const SESSION_FILES = [`conversations/${SESSION}.db`, `conversations/${SESSION}.db-wal`, `conversations/${SESSION}.db-shm`, `brain/${SESSION}`, `annotations/${SESSION}.pbtxt`]
@@ -194,6 +188,7 @@ const SEAMS = { enginePath: "/engine/agy", platform: "linux" } as const
 
 describe("the Google Antigravity catalog", () => {
   test("lists only qualified Gemini families, protects the session during shared sweeps and cleans up after listing", async () => {
+    using info = spyOn(providerLog, "info")
     const loginDir = join(temporary("antigravity-catalog-"), "login")
     const sweeps: string[][] = []
     const engine = fakeEngine(loginDir, {
@@ -243,6 +238,7 @@ describe("the Google Antigravity catalog", () => {
   })
 
   test("an option request that fails after the session opened fails the listing, removes its files, and logs no engine text", async () => {
+    using warn = spyOn(providerLog, "warn")
     const loginDir = join(temporary("antigravity-catalog-"), "login")
     const engine = fakeEngine(loginDir, { setConfig: () => ({ error: { code: -32603, message: "engine secret detail" } }) })
 
@@ -266,6 +262,7 @@ describe("the Google Antigravity catalog", () => {
   })
 
   test("an engine that is not the qualified version lists nothing and never starts `agy acp`", async () => {
+    using warn = spyOn(providerLog, "warn")
     const loginDir = join(temporary("antigravity-catalog-"), "login")
     const engine = fakeEngine(loginDir, { version: "1.5.13" })
 

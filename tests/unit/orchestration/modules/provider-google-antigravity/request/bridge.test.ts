@@ -10,8 +10,6 @@ import type { StepGateEvent } from "../../../../../../src/orchestration/modules/
 import { createTransportAudit } from "../../../../../../src/orchestration/modules/provider-google-antigravity/request/transport-audit.js"
 import type { ProviderTransportContext } from "../../../../../../src/orchestration/session/runtime-facts/provider-request-audit-types.js"
 
-const warn = spyOn(Log.create({ service: "provider-google-antigravity" }), "warn").mockImplementation(() => {})
-
 type Action = { readonly text: string } | { readonly call: string } | { readonly hold: Promise<void> }
 
 /** The step gate's routing, as the bridge sees it: one held admission per session, and each answer as an event. */
@@ -232,7 +230,7 @@ describe("Google Antigravity bridge", () => {
     script([{ call: "a" }], [{ call: "b" }])
     const complete = { kind: "usage" as const, final: true, inputTokens: 600, outputTokens: 10, cacheReadTokens: 390, cacheCreateTokens: 0, reasoningTokens: 0 }
     const history: ConversationMessage[] = [user("go")]
-    warn.mockClear()
+    using warn = spyOn(Log.create({ service: "provider-google-antigravity" }), "warn")
     for (const done of ["a", "b", undefined]) {
       const served = await serve(bridge, history)
       expect(served.events.filter((event) => event.kind === "usage")).toEqual([complete])
