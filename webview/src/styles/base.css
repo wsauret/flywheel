@@ -36,8 +36,16 @@ html, body {
 }
 
 /* The press state below replaces the browser's own tap highlight, which on a
-   phone covers some controls and not others. */
-html { -webkit-tap-highlight-color: transparent; }
+   phone covers some controls and not others.
+   The client sets its own type sizes. A phone browser's automatic text
+   enlargement decides per block, so in a block that scrolls sideways, such as
+   a diff, the long lines grow and the short ones do not. Pinch zoom still
+   applies. */
+html {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
 
 body {
   font-family: var(--fw-font);
