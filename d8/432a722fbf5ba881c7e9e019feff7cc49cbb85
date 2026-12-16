@@ -1,0 +1,46 @@
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 169,171,220-223
+scripts/uat/harness.ts
+  h_4b47e9e4a8b456 3,5,16,45-62,68-72,76-78,312,321,327-335
+src/cli/account-service/release-harness.ts
+  h_4b47e9e4a8b456 1-2,11-14,19
+src/orchestration/agent-runtime/tools/bash/bash.ts
+  h_4b47e9e4a8b456 10,26,117,135,249-252,269,285-291,312,337-340,346,368
+src/orchestration/agent-runtime/tools/bash/private-copy/bash-mutation-guard.ts
+  h_4b47e9e4a8b456 17-21,31,68,85-88,92
+src/orchestration/agent-runtime/tools/bash/private-copy/bash-project-mutation.ts
+  h_4b47e9e4a8b456 43,121-122,143
+src/orchestration/agent-runtime/tools/bash/shell-environment.ts
+  h_4b47e9e4a8b456 11,100-102,105
+src/orchestration/agent-runtime/tools/bash/shell-restriction.ts
+  h_4b47e9e4a8b456 1-52
+src/orchestration/modules/development/definitions/skills/flywheel-uat/SKILL.md
+  h_4b47e9e4a8b456 25-26
+src/orchestration/modules/development/definitions/skills/webview-uat/SKILL.md
+  h_4b47e9e4a8b456 13
+tests/helpers/real-process-fixture.ts
+  h_4b47e9e4a8b456 15,281-282,284-287,298,304
+tests/integration/scripts/uat/harness.test.ts
+  h_4b47e9e4a8b456 1,4,6-7,27-54
+tests/integration/scripts/uat/lifecycle.test.ts
+  h_4b47e9e4a8b456 86-93,244
+tests/unit/cli/account-service/serve.test.ts
+  h_4b47e9e4a8b456 29,143,153-154,156-165
+tests/unit/helpers/real-process-fixture.test.ts
+  h_4b47e9e4a8b456 3,23,26-27
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-shell-restriction.test.ts
+  h_4b47e9e4a8b456 1-112
+tests/unit/scripts/uat/harness.test.ts
+  h_4b47e9e4a8b456 5,13,42-77
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d8432a722fbf5ba881c7e9e019feff7cc49cbb85",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
