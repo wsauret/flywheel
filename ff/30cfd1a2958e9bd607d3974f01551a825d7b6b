@@ -1,0 +1,30 @@
+AGENTS.md
+  h_4b47e9e4a8b456 14-15,50,71
+docs/architecture-intent/README.md
+  h_4b47e9e4a8b456 17-27
+docs/architecture-intent/protocol.md
+  h_4b47e9e4a8b456 47-50,232-235,317-320,354-361,393-396
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 81-85,92,95-102,285-288
+docs/product-intent/README.md
+  h_4b47e9e4a8b456 9-10
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 5-8
+docs/product-intent/updates.md
+  h_4b47e9e4a8b456 43
+src/orchestration/modules/development/definitions/skills/flywheel-performance/SKILL.md
+  h_4b47e9e4a8b456 1-29
+tests/unit/orchestration/modules/development/module.test.ts
+  h_4b47e9e4a8b456 30
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ff30cfd1a2958e9bd607d3974f01551a825d7b6b",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
