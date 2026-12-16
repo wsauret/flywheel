@@ -71,6 +71,13 @@ describe("launch state", () => {
     expect(taken.kind === "restore" ? launchOutbox(taken.state) : undefined).toEqual([])
   })
 
+  test("hands over a folded question form, and reads a form without the fold as open", () => {
+    const folded: LaunchState = { ...state, questionDrafts: { "session-a": { "call-9": { ...state.questionDrafts["session-a"]!["call-9"]!, collapsed: true } } } }
+    const dir = scratch()
+    expect(takeLaunchState(writeLaunchState(dir, folded), state.projectRoot)).toEqual({ kind: "restore", state: folded })
+    expect(takeLaunchState(writeLaunchState(dir, state), state.projectRoot)).toEqual({ kind: "restore", state })
+  })
+
   test("refuses a field the current version does not declare", () => {
     const dir = scratch()
     const path = join(dir, "excess.json")

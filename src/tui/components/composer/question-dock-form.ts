@@ -1,6 +1,6 @@
 import type { QuestionBlock, QuestionChoice, QuestionEntry } from "@infra/substrate/events/output-blocks"
 import { formatQuestionChoiceAnswer, type AgentInputAnswer } from "../../../protocol/session/question-protocol-types.js"
-import { type Accessor, batch, createEffect, createSignal, on } from "solid-js"
+import { type Accessor, batch, createEffect, createMemo, createSignal, on, untrack } from "solid-js"
 import { questionSkip } from "../../../protocol/client/chat/questions/question-settlement.js"
 import { createControlledTextEditor, MULTILINE_TEXT_ENTRY_POLICY, type TextEditorPresentation, type TextEntryVisualLine } from "../../terminal/keymap/text-entry.js"
 
@@ -14,6 +14,8 @@ export interface QuestionFormDraft {
     readonly freeformPicked: boolean
   }[]
   readonly editorText: readonly (readonly string[])[]
+  /** Present only while the person keeps the form folded to its one row. */
+  readonly collapsed?: boolean
 }
 
 /** The draft storage a question form reads and writes. */
@@ -59,6 +61,10 @@ export interface QuestionForm {
   editorError: Accessor<QuestionFormError | undefined>
   multi: Accessor<boolean>
   settlement: Accessor<"idle" | "sending" | "accepted">
+  /** Whether the form shows only its one summary row. A folded form keeps
+   *  its picks and text and takes only Ctrl+T, Enter, and Escape. */
+  collapsed: Accessor<boolean>
+  toggleCollapsed(): void
   isOnFreeform: Accessor<boolean>
   isOnEditable: Accessor<boolean>
   isPicked(choiceIndex: number): boolean
@@ -73,11 +79,17 @@ export interface QuestionForm {
 }
 
 export function createQuestionForm(opts: QuestionFormOptions): QuestionForm {
-  const questions = () => opts.question().questions
+  // The pending entries come from one immutable request. A reread must
+  // neither reset the editors nor scroll a manually scrolled list to focus.
+  const request = createMemo(
+    () => ({ owner: opts.ownerId?.() ?? "", block: opts.question() }),
+    undefined,
+    { equals: (a, b) => a.owner === b.owner && a.block.toolUseId === b.block.toolUseId },
+  )
+  const questions = () => request().block.questions
   const total = () => questions().length
-  const ownerId = () => opts.ownerId?.() ?? ""
-  const loadDraft = () => opts.drafts?.get(ownerId(), opts.question().toolUseId)
-  const initialDraft = loadDraft()
+  const loadDraft = () => opts.drafts?.get(request().owner, request().block.toolUseId)
+  const initialDraft = untrack(loadDraft)
   const [tab, setTab] = createSignal(initialDraft?.tab ?? 0)
   const currentQuestion = () => questions()[tab()]
   const currentChoices = (): QuestionChoice[] => currentQuestion()?.choices ?? []
@@ -92,23 +104,24 @@ export function createQuestionForm(opts: QuestionFormOptions): QuestionForm {
   const answersFromDraft = (draft: QuestionFormDraft | undefined): Answer[] => draft
     ? draft.answers.map((answer) => ({ picked: new Set(answer.picked), freeformPicked: answer.freeformPicked }))
     : questions().map(defaultAnswer)
-  // eslint-disable-next-line solid/reactivity -- total() initializes state; question identity is the sole reset trigger below
-  const [answers, setAnswers] = createSignal<Answer[]>(answersFromDraft(initialDraft))
+  const [answers, setAnswers] = createSignal<Answer[]>(untrack(() => answersFromDraft(initialDraft)))
   const [cursor, setCursor] = createSignal(initialDraft?.cursor ?? 0)
   const [editorError, setEditorError] = createSignal<QuestionFormError>()
-  let editorVisualLines = createVisualLines()
-  let editorValues = createEditorValues(initialDraft)
-  let editors = createEditors()
+  const [collapsed, setCollapsed] = createSignal(initialDraft?.collapsed === true)
+  let editorVisualLines = untrack(createVisualLines)
+  let editorValues = untrack(() => createEditorValues(initialDraft))
+  let editors = untrack(createEditors)
   const [settlement, setSettlement] = createSignal<"idle" | "sending" | "accepted">("idle")
   let submission = 0
 
-  createEffect(on([ownerId, () => opts.question().toolUseId], () => {
+  createEffect(on(request, () => {
     const draft = loadDraft()
     batch(() => {
       setTab(draft?.tab ?? 0)
       setAnswers(answersFromDraft(draft))
       setCursor(draft?.cursor ?? 0)
       setEditorError(undefined)
+      setCollapsed(draft?.collapsed === true)
     })
     setSettlement("idle")
     submission += 1
@@ -177,12 +190,20 @@ export function createQuestionForm(opts: QuestionFormOptions): QuestionForm {
       cursor: cursor(),
       answers: answers().map((answer) => ({ picked: [...answer.picked], freeformPicked: answer.freeformPicked })),
       editorText: questions().map((question, questionIndex) => question.choices.map((_choice, choiceIndex) => textAt(questionIndex, choiceIndex))),
+      // An open form writes no field, so a successor terminal of an older
+      // build still reads the launch state that carries this draft.
+      ...(collapsed() ? { collapsed: true } : {}),
     }
+  }
+
+  function toggleCollapsed(): void {
+    setCollapsed((folded) => !folded)
+    persistDraft()
   }
 
   function persistDraft(): void {
     if (settlement() !== "idle") return
-    opts.drafts?.set(ownerId(), opts.question().toolUseId, currentDraft())
+    opts.drafts?.set(request().owner, request().block.toolUseId, currentDraft())
   }
 
   function updateAnswer(index: number, patch: Partial<Answer>): void {
@@ -269,7 +290,7 @@ export function createQuestionForm(opts: QuestionFormOptions): QuestionForm {
   function beginSettlement(): boolean {
     if (settlement() !== "idle") return false
     setSettlement("sending")
-    opts.drafts?.clear(ownerId(), opts.question().toolUseId)
+    opts.drafts?.clear(request().owner, request().block.toolUseId)
     return true
   }
   async function settle(action: () => boolean | void | Promise<boolean | void>): Promise<void> {
@@ -379,6 +400,13 @@ export function createQuestionForm(opts: QuestionFormOptions): QuestionForm {
   }
 
   function handleKey(evt: KeyEvent): boolean {
+    if (evt.name === "t" && evt.ctrl && !evt.meta && !evt.shift) { evt.preventDefault?.(); toggleCollapsed(); return true }
+    // A folded form leaves every other key to the shell, so the transcript
+    // scrolls and find and the tabs still work.
+    if (collapsed()) {
+      if (evt.name === "return" && !evt.ctrl && !evt.meta && !evt.shift) { evt.preventDefault?.(); toggleCollapsed(); return true }
+      if (evt.name !== "escape") return false
+    }
     if (settlement() !== "idle") { evt.preventDefault?.(); return true }
     if ((evt.name === "up" || evt.name === "down") && handleNavigation(evt)) return true
     const choice = currentChoices()[cursor()]
@@ -405,13 +433,13 @@ export function createQuestionForm(opts: QuestionFormOptions): QuestionForm {
   }
 
   function handlePaste(text: string): void {
-    if (settlement() !== "idle" || !isOnEditable()) return
+    if (settlement() !== "idle" || collapsed() || !isOnEditable()) return
     editors[tab()]?.[cursor()]?.handlePaste(text)
   }
 
   return {
     questions, total, tab, cursor, currentQuestion, currentChoices, currentFreeform, currentFreeformPresentation,
-    editorError, multi, settlement, isOnFreeform, isOnEditable, isPicked, isAnswered,
+    editorError, multi, settlement, collapsed, toggleCollapsed, isOnFreeform, isOnEditable, isPicked, isAnswered,
     editorPresentation, focusEditor, focusFreeform, setEditorVisualLines, setCurrentFreeformVisualLines, handleKey, handlePaste,
   }
 }

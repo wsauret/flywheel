@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 
-import type { QuestionBlock, QuestionChoice, QuestionImage } from "@infra/substrate/events/output-blocks"
+import type { QuestionBlock, QuestionChoice, QuestionEntry, QuestionImage } from "@infra/substrate/events/output-blocks"
 import { MouseButton, StyledText, bg as stBg, bold as stBold, fg as stFg, type BoxRenderable, type MouseEvent, type TextChunk, type TextRenderable } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
 import { useQuestionInput } from "@tui/components/modal/question-input"
@@ -9,7 +9,7 @@ import { useTheme } from "@tui/context/theme"
 import { useAttachmentImages, useQuestionImages } from "@tui/context/attachment-images.js"
 import { VerticalBarBorder } from "@tui/transcript/output-blocks/border"
 import { createMeasuredWidth } from "@tui/components/layout/create-measured-width"
-import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack } from "solid-js"
+import { batch, createEffect, createMemo, createSignal, onCleanup, onMount, Show } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 import type { AgentInputAnswer } from "../../protocol/session/question-protocol-types.js"
 import type { DraftCache } from "../components/composer/create-draft-cache.js"
@@ -20,6 +20,8 @@ import { layoutQuestionDockEditor } from "./question-dock-editor-layout.js"
 import { createModalScrollController } from "../components/modal/scroll/modal-scroll-controller.js"
 import { ChromeControl } from "../components/chrome/chrome-control.js"
 import { needsYouCountLabel } from "../components/composer/frame/composer-border-layout.js"
+import { useHoverHighlight } from "../components/controls/use-hover-highlight.js"
+import { chunksWidth, displayWidth, fitChunks } from "../terminal/text.js"
 
 interface QuestionAnswers {
   [question: string]: AgentInputAnswer
@@ -62,6 +64,18 @@ const IMAGE_PREVIEW_ROWS = 6
 const SPACING_SLOTS = ["choicesTop", "headerBottom", "choicesBottom", "top", "bottom"] as const
 type SpacingSlot = typeof SPACING_SLOTS[number]
 
+// The header stays above the scrolling body, so its fold control is always
+// in reach, and it is the one row a folded dock keeps.
+const HEADER_ROWS = 1
+const DISCLOSURE_WIDTH = 2
+// A key hint shows only while the title keeps this many columns beside it.
+const TITLE_MIN_WIDTH = 12
+
+/** The name a question goes by beside the others of its call. */
+function shortName(question: QuestionEntry, index: number): string {
+  return question.header ?? `Q${index + 1}`
+}
+
 /** The option whose image the dock can read: the query names it by its id. */
 function imageChoice(choice: QuestionChoice | undefined): { choiceId: string; label: string; image: QuestionImage } | undefined {
   return choice?.kind === "option" && choice.image && choice.choiceId !== undefined ? { choiceId: choice.choiceId, label: choice.label, image: choice.image } : undefined
@@ -101,32 +115,59 @@ export function QuestionDock(props: QuestionDockProps) {
   // The editable row under the dock cursor places the terminal cursor while it
   // renders, as the prompt textarea does. Nothing renders a caret elsewhere, so
   // the dock hides the cursor when the caret leaves the editable rows.
-  const caretShown = () => props.captureFocus() && form.isOnEditable()
+  const caretShown = () => props.captureFocus() && !form.collapsed() && form.isOnEditable()
   createEffect(() => { if (!caretShown()) renderer.setCursorPosition(0, 0, false) })
   onCleanup(() => renderer.setCursorPosition(0, 0, false))
 
-  function chipChunks(index: number): TextChunk[] {
-    const q = form.questions()[index]
-    if (!q) return []
+  function chip(question: QuestionEntry, index: number): TextChunk {
     const isActive = index === form.tab()
     const isAnswered = form.isAnswered(index)
     const color = isActive ? theme.primary : isAnswered ? theme.success : theme.textMuted
     const glyph = isActive || isAnswered ? "\u25CF" : "\u25CB"
-    const label = q.header ?? `Q${index + 1}`
-    return [stFg(color)(` ${glyph} ${label}`)]
+    return stFg(color)(` ${glyph} ${shortName(question, index)}`)
   }
 
-  // One question carries its own header as the dock title, as the web panel
-  // shows it. Several questions keep one title and show each header as a chip.
-  const headerContent = () => {
-    const single = form.total() === 1 ? form.questions()[0]?.header : undefined
-    const chunks: TextChunk[] = [stBold(stFg(theme.primary)(single ?? "Ask User"))]
-    if (form.total() > 1) {
-      chunks.push(stFg(theme.textMuted)(" \u00B7 "))
-      for (let i = 0; i < form.total(); i++) chunks.push(...chipChunks(i))
+  // The short title keeps the question itself when folded, and identifies
+  // the current question when the full set of chips would clip it.
+  function headerTitles(folded: boolean): [full: TextChunk[], compact?: TextChunk[]] {
+    const questions = form.questions()
+    const title = (text: string) => stBold(stFg(theme.primary)(text))
+    const separator = stFg(theme.textMuted)(" \u00B7 ")
+    if (questions.length > 1) {
+      if (folded) return [[title(`${questions.length} questions`), separator, stFg(theme.text)(questions.map(shortName).join(", "))]]
+      const active = form.currentQuestion()?.header ?? "Ask User"
+      return [
+        [title("Ask User"), stFg(theme.textMuted)(" \u00B7"), ...questions.map(chip)],
+        [title(`${form.tab() + 1}/${questions.length} ${active}`)],
+      ]
     }
-    return new StyledText(chunks)
+    const header = questions[0]?.header
+    if (!folded) return [[title(header ?? "Ask User")]]
+    const asked = (questions[0]?.question ?? "").replace(/\s+/g, " ").trim()
+    return header ? [[title(header), separator, stFg(theme.text)(asked)], [title(asked)]] : [[title(asked)]]
   }
+
+  const needsYouLabel = () => needsYouCountLabel(props.needsYouCount)
+  const headerWidth = createMeasuredWidth(() => props.width - QUESTION_DOCK_CHROME_WIDTH)
+  // The header row fits its title and key hint to the columns it has, which
+  // can be fewer than the shell's line width on a phone terminal. The title
+  // keeps priority over the hint, and a title that fits no way is cut.
+  const header = createMemo(() => {
+    const folded = form.collapsed()
+    // The Sessions control of a folded dock shares the row; it pads one column on each side.
+    const label = folded ? needsYouLabel() : undefined
+    const room = headerWidth.width() - DISCLOSURE_WIDTH - (label ? displayWidth(label) + 2 : 0)
+    const [full, compact = full] = headerTitles(folded)
+    const compactWidth = chunksWidth(compact)
+    const minimum = compactWidth <= room ? compactWidth : TITLE_MIN_WIDTH
+    const hints = folded ? ["ctrl+t"] : ["ctrl+t hide", "ctrl+t"]
+    const hint = hints.find(text => minimum + 1 + text.length <= room) ?? ""
+    const width = room - (hint ? hint.length + 1 : 0)
+    const title = full !== compact && chunksWidth(full) <= width ? full : fitChunks(compact, width)
+    const arrow = stFg(theme.primary)(folded ? "\u25B8 " : "\u25BE ")
+    return { title: new StyledText([arrow, ...title]), hint }
+  })
+  const headerHover = useHoverHighlight()
 
   const questionText = () => form.currentQuestion()?.question ?? ""
   const previewWidth = () => props.width - QUESTION_DOCK_CHROME_WIDTH - IMAGE_PREVIEW_INDENT
@@ -151,7 +192,7 @@ export function QuestionDock(props: QuestionDockProps) {
   const attachments = useAttachmentImages()
   const reads = useQuestionImages()
   const viewable = () => {
-    if (!reads || !attachments.open || form.isOnEditable()) return undefined
+    if (!reads || !attachments.open || form.collapsed() || form.isOnEditable()) return undefined
     const choice = imageChoice(form.currentChoices()[form.cursor()])
     if (choice) return { choiceId: choice.choiceId, label: choice.label }
     return form.currentQuestion()?.image ? { choiceId: undefined, label: questionImageLabel() } : undefined
@@ -310,47 +351,42 @@ export function QuestionDock(props: QuestionDockProps) {
   // The dock gets the rows its layout leaves. It scrolls inside them and
   // keeps the focused choice visible, with the question above it whenever
   // both fit, so a long question never pushes the choices out of the frame.
-  // The dock measures two heights. `contentRows` is its content without
-  // any spacing row. `allottedRows` is the height of its scrollbox, which is
-  // what the layout leaves. Yoga cannot size a shrinking scrollbox from its
-  // content reliably, so the dock asks for its full spaced height as a fixed
-  // basis. Yoga lays out once per frame, so the dock cannot know that basis
-  // on the frame it mounts. It spends that frame out of the flow and fully
-  // transparent: its content is measured, it takes no rows from the
-  // transcript, and its owner keeps the prompt on screen. On the next frame
-  // it takes its measured rows in one step. The basis never reads
-  // `allottedRows`, so a dock that went compact
-  // in a short terminal gets its spacing back when the terminal grows. The
-  // measured content height excludes the padding from that same Yoga layout,
-  // not the spacing signal, which size callbacks can change before this one.
-  // A size callback runs after this frame's layout, so a change it made would
-  // paint against that stale layout: the prompt would vanish before the dock
-  // took its rows. The measurement waits for the next frame's lifecycle pass,
-  // which runs before that frame's layout.
+  // Yoga cannot size a shrinking scrollbox from its content reliably. Ask
+  // for the unpadded content plus every spacing slot, then drop spacing
+  // to fit the actual height. The first measurement stays out of the flow
+  // and transparent so the prompt stays put until the dock takes its rows.
+  //
+  // Apply both measurements together before the next layout. Changing the
+  // spacing in a size callback can cause a second layout in the same frame:
+  // the dock then counts the new padding as content when it reopens wider.
+  //
+  // A folded dock takes its one header row and needs no measurement. Its
+  // body stays mounted but leaves the layout, so the body keeps its last
+  // measured height, and a dock that opens for the first time takes one
+  // row more than its header while it measures, never zero rows.
   const [contentRows, setContentRows] = createSignal(0)
   let laidOutContentRows = 0
   const [allottedRows, setAllottedRows] = createSignal<number>()
-  const measured = () => contentRows() > 0
+  let laidOutRows: number | undefined
+  const rows = () => form.collapsed() ? HEADER_ROWS : contentRows() > 0 ? contentRows() + SPACING_SLOTS.length : undefined
+  const measured = createMemo((placed: boolean) => placed || rows() !== undefined, false)
   createEffect(() => props.onMeasured?.(measured()))
   onCleanup(() => props.onMeasured?.(false))
   const spacing = createMemo(() => dockSpacing(allottedRows() ?? Number.POSITIVE_INFINITY, contentRows()))
-  let laidOutPadding = untrack(spacing).size
   const gap = (slot: SpacingSlot) => spacing().has(slot) ? 1 : 0
+  // The top slot pads the header, outside the scrolling body.
+  const bodyPadding = () => spacing().size - gap("top")
   // The scrollbar shows only while the content does not fit. Its own rule
   // reads the sizes of the previous layout, so it would flash on the first
   // frame of every question.
   const overflowing = () => contentRows() > (allottedRows() ?? Number.POSITIVE_INFINITY)
   const content = () => (
-    <box flexDirection="column" flexShrink={0} paddingTop={gap("top")} paddingBottom={gap("bottom")}
+    <box flexDirection="column" flexShrink={0} paddingTop={gap("headerBottom")} paddingBottom={gap("bottom")}
       onSizeChange={function (this: BoxRenderable) {
-        if (!Number.isFinite(this.height)) return
-        laidOutContentRows = this.height - laidOutPadding
+        if (!Number.isFinite(this.height) || form.collapsed()) return
+        laidOutContentRows = this.height - bodyPadding() + HEADER_ROWS
         if (laidOutContentRows !== contentRows()) this.requestRender()
       }}>
-      <box paddingBottom={gap("headerBottom")}>
-        <text ref={(el: TextRenderable) => { createEffect(() => { el.content = headerContent() }) }} overflow="hidden" wrapMode="none" />
-      </box>
-
       <box>
         <MarkdownBody cache={true} dimColor={form.isAnswered(form.tab())}>{questionText()}</MarkdownBody>
       </box>
@@ -399,16 +435,21 @@ export function QuestionDock(props: QuestionDockProps) {
 
       <box flexDirection="row">
         <text flexGrow={1} flexShrink={1} ref={(el: TextRenderable) => { createEffect(() => { el.content = hintsContent() }) }} />
-        <Show when={needsYouCountLabel(props.needsYouCount)}>
-          {(label) => (
-            <ChromeControl hoverColor={theme.backgroundElement} onPress={() => props.onOpenSessions()}>
-              <text fg={theme.warning} selectable={false} wrapMode="none">{label()}</text>
-            </ChromeControl>
-          )}
-        </Show>
+        <NeedsYou />
       </box>
     </box>
   )
+  function NeedsYou() {
+    return (
+      <Show when={needsYouLabel()}>
+        {(label) => (
+          <ChromeControl hoverColor={theme.backgroundElement} onPress={() => props.onOpenSessions()}>
+            <text fg={theme.warning} selectable={false} wrapMode="none">{label()}</text>
+          </ChromeControl>
+        )}
+      </Show>
+    )
+  }
   // The dock scrolls only its content. The rail and the fill stay
   // outside the scrollbox, because a scrollbox clips its content rows but
   // not the border of a box taller than its viewport. The vertical padding
@@ -424,12 +465,16 @@ export function QuestionDock(props: QuestionDockProps) {
       right={0}
       bottom={0}
       opacity={measured() ? 1 : 0}
-      flexBasis={measured() ? contentRows() + SPACING_SLOTS.length : "auto"}
+      flexBasis={measured() ? rows() ?? HEADER_ROWS + 1 : "auto"}
+      onSizeChange={function (this: BoxRenderable) {
+        if (!Number.isFinite(this.height) || form.collapsed() || contentRows() === 0) return
+        laidOutRows = this.height
+        if (laidOutRows !== allottedRows()) this.requestRender()
+      }}
       // Assigned before insertion, so the parent registers the pass.
-      ref={(element: BoxRenderable) => { element.onLifecyclePass = () => untrack(() => {
+      ref={(element: BoxRenderable) => { element.onLifecyclePass = () => batch(() => {
         setContentRows(laidOutContentRows)
-        // Capture before size callbacks can choose spacing for the next layout.
-        laidOutPadding = spacing().size
+        setAllottedRows(laidOutRows)
       }) }}
       paddingLeft={2}
       paddingRight={2}
@@ -442,8 +487,19 @@ export function QuestionDock(props: QuestionDockProps) {
       borderColor={theme.primary}
       customBorderChars={VerticalBarBorder}
     >
-      <scrollbox ref={scroll.attach}
-        onSizeChange={function (this: BoxRenderable) { if (Number.isFinite(this.height) && measured()) setAllottedRows(this.height) }} minHeight={1} flexBasis={0} flexGrow={1} scrollY={true} scrollX={false} verticalScrollbarOptions={{ visible: overflowing() }}>
+      <box ref={headerWidth.ref} flexDirection="row" flexShrink={0} paddingTop={form.collapsed() ? 0 : gap("top")}>
+        <box flexDirection="row" flexGrow={1} flexShrink={1} height={HEADER_ROWS} selectable={false}
+          backgroundColor={headerHover.background()} {...headerHover.handlers}
+          onMouseDown={(event: MouseEvent) => { if (event.button !== MouseButton.LEFT) return; event.stopPropagation(); form.toggleCollapsed() }}>
+          <text flexGrow={1} flexShrink={1} ref={(el: TextRenderable) => { createEffect(() => { el.content = header().title }) }} overflow="hidden" wrapMode="none" selectable={false} />
+          <Show when={header().hint}>{(hint) => <text flexShrink={0} fg={theme.textMuted} wrapMode="none" selectable={false}>{` ${hint()}`}</text>}</Show>
+        </box>
+        <Show when={form.collapsed()}><NeedsYou /></Show>
+      </box>
+      {/* A folded body stays mounted, so its picks, text, carets, and scroll
+          place return with it. Hidden, it takes no rows, keys, or clicks. */}
+      <scrollbox ref={scroll.attach} visible={!form.collapsed()}
+        minHeight={1} flexBasis={0} flexGrow={1} scrollY={true} scrollX={false} verticalScrollbarOptions={{ visible: overflowing() }}>
         {content()}
       </scrollbox>
     </OpaqueBox>

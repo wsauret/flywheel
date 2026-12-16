@@ -6,28 +6,12 @@ import { testRender } from "@opentui/solid"
 import { createTextAttributes, TextRenderable, type Renderable } from "@opentui/core"
 
 import type { QuestionBlock } from "../../../../src/infra/substrate/events/output-blocks.js"
-import { QuestionInputProvider, type QuestionInputContext, useQuestionInput } from "../../../../src/tui/components/modal/question-input.js"
+import { QuestionInputProvider } from "../../../../src/tui/components/modal/question-input.js"
 import { ThemeProvider } from "../../../../src/tui/context/theme.js"
 import { createDraftCache } from "../../../../src/tui/components/composer/create-draft-cache.js"
 import { QuestionDock } from "../../../../src/tui/shell/question-dock.js"
-import flywheelTheme from "../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
-import { resolveTheme } from "../../../../src/tui/context/theme/resolve.js"
+import { cursorAt, frameRow, headedQuestion, question, renderQuestionDock, theme, twoQuestionBlock } from "./question-dock-fixture.js"
 
-const theme = resolveTheme(flywheelTheme, "dark")
-
-const question: QuestionBlock = {
-  kind: "question",
-  toolUseId: "tool-question",
-  questions: [{
-    question: "Choose a color",
-    choices: [
-      { kind: "option", choiceId: "choice-1", label: "Red" },
-      { kind: "freeform", label: "Other" },
-    ],
-    multiSelect: false,
-  }],
-  timestamp: 1,
-}
 const textQuestion: QuestionBlock = {
   ...question,
   questions: [{
@@ -39,73 +23,8 @@ const textQuestion: QuestionBlock = {
     multiSelect: false,
   }],
 }
-const twoQuestionBlock: QuestionBlock = {
-  ...question,
-  questions: [
-    question.questions[0]!,
-    { question: "Continue?", choices: [{ kind: "option", choiceId: "yes", label: "Yes" }, { kind: "freeform", label: "Other" }], multiSelect: false },
-  ],
-}
-
-/** The frame text left of the visible terminal cursor, on the cursor's row. */
-function cursorAt(result: Awaited<ReturnType<typeof testRender>>): string {
-  const cursor = result.renderer.getCursorState()
-  expect(cursor.visible).toBe(true)
-  // Terminal cursor coordinates are one-based.
-  return result.captureCharFrame().split("\n")[cursor.y - 1]?.slice(0, cursor.x - 1) ?? ""
-}
 
 describe("QuestionDock", () => {
-  async function renderQuestionDock(options: {
-    width?: number
-    docked?: boolean
-    onAnswer?: ReturnType<typeof mock>
-    question?: QuestionBlock
-    draftCache?: ReturnType<typeof createDraftCache>
-    captureFocus?: () => boolean
-    onOpenSessions?: () => void
-  } = {}) {
-    const [current, setCurrent] = createSignal(options.question ?? question)
-    const [needsYouCount, setNeedsYouCount] = createSignal(0)
-    let questionInput: QuestionInputContext | undefined
-    const onAnswer = options.onAnswer ?? mock(() => {})
-    const width = options.width ?? 100
-    const draftCache = options.draftCache ?? createDraftCache()
-
-    function Harness() {
-      questionInput = useQuestionInput()
-      return (
-        <QuestionDock
-          sessionId="session-a"
-          question={current()}
-          draftCache={draftCache}
-          width={width}
-          captureFocus={options.captureFocus ?? (() => true)}
-          needsYouCount={needsYouCount()}
-          onOpenSessions={options.onOpenSessions ?? (() => {})}
-          onAnswer={async (answers) => (await onAnswer(answers)) !== false}
-          onCancel={async () => true}
-        />
-      )
-    }
-
-    const result = await testRender(() => (
-      <ThemeProvider mode="dark">
-        <QuestionInputProvider>
-          {options.docked
-            ? <box height="100%" flexDirection="column"><box flexGrow={1}><text>Transcript</text></box><Harness /></box>
-            : <Harness />}
-        </QuestionInputProvider>
-      </ThemeProvider>
-    ), { width, height: 24 })
-    // The dock measures its content on its first frame and takes its rows on the next.
-    await result.renderOnce()
-    await result.renderOnce()
-    const input = questionInput
-    if (!input) throw new Error("question input did not mount")
-    return { result, input, onAnswer, setQuestion: setCurrent, setNeedsYouCount }
-  }
-
   it("names the other chats that need the person at the right end of the hint row, and a click opens Sessions", async () => {
     const onOpenSessions = mock(() => {})
     const { result, setNeedsYouCount } = await renderQuestionDock({ onOpenSessions })
@@ -153,6 +72,15 @@ describe("QuestionDock", () => {
       input.paste(" continued")
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("draft continued")
+      input.input({ name: "left" })
+      input.input({ name: "t", ctrl: true })
+      setQuestion(structuredClone(textQuestion))
+      await result.renderOnce()
+      expect(frameRow(result, "\u25B8")).toContain("Describe the change")
+      input.input({ name: "t", ctrl: true })
+      await result.renderOnce()
+      await result.renderOnce()
+      expect(cursorAt(result)).toEndWith("draft continue")
     } finally { result.renderer.destroy() }
   })
 
@@ -454,11 +382,10 @@ describe("QuestionDock", () => {
   })
 
   it("titles a single question with its header", async () => {
-    const headed: QuestionBlock = { ...question, questions: [{ ...question.questions[0]!, header: "Workflow" }] }
-    const titled = await renderQuestionDock({ question: headed })
+    const titled = await renderQuestionDock({ question: headedQuestion("Workflow", "Choose a color") })
     try {
       const titleLine = titled.result.captureCharFrame().split("\n").map((line) => line.replace("┃", "").trim()).find((line) => line.length > 0)
-      expect(titleLine).toBe("Workflow")
+      expect(titleLine).toMatch(/^\u25BE Workflow +ctrl\+t hide$/)
     } finally {
       titled.result.renderer.destroy()
     }

@@ -81,9 +81,14 @@ describe("createDraftCache", () => {
 
     expect(cache.get("session-a")).toEqual({ text: "A", pastes: [], attachments: [], caret: 0 })
     expect(cache.questions.get("session-b", "call-1")).toEqual(question)
+    const folded = { ...question, collapsed: true }
+    cache.questions.set("session-b", "call-2", folded)
+    // An open form hands over no fold field, which an older successor would refuse.
+    cache.questions.set("session-b", "call-3", { ...question, collapsed: false })
     expect(cache.snapshot()).toEqual({
       drafts: { "session-a": { text: "A", pastes: [], attachments: [], caret: 0 }, "session-c": { text: "C", pastes: [], attachments: [] } },
-      questionDrafts: { "session-b": { "call-1": question } },
+      questionDrafts: { "session-b": { "call-1": question, "call-2": folded, "call-3": question } },
     })
+    expect(createDraftCache(cache.snapshot()).questions.get("session-b", "call-2")).toEqual(folded)
   })
 })

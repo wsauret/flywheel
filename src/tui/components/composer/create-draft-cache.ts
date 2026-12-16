@@ -49,6 +49,7 @@ function cloneQuestionDraft(draft: QuestionFormDraft): QuestionFormDraft {
     cursor: draft.cursor,
     answers: draft.answers.map((answer) => ({ picked: [...answer.picked], freeformPicked: answer.freeformPicked })),
     editorText: draft.editorText.map((row) => [...row]),
+    ...(draft.collapsed === true ? { collapsed: true } : {}),
   }
 }
 

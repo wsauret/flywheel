@@ -188,7 +188,7 @@ A transcript with content never shows as empty. When Flywheel's view of a sessio
 
 ## PI-INTERACTION-009: A pending question docks at the prompt
 
-While a chat waits on a question, the explanation stays in the transcript. The question and choices appear once, at the prompt in the command menu's frame. Escape skips the question. An answer or skip that no longer applies says why. Only after an answer or skip does the question leave the prompt and appear under Ask User, with its header and answer or Cancelled. A pending question survives a closed session or a stopped Flywheel. Reopening the session shows it at the prompt again, where an answer continues the turn.
+While a chat waits on a question, the explanation stays in the transcript. The question and choices appear once, at the prompt in the command menu's frame. Collapsing and reopening the question preserves picks and drafts. Escape skips the question. An answer or skip that no longer applies says why. Only after an answer or skip does the question leave the prompt and appear under Ask User, with its header and answer or Cancelled. A pending question survives a closed session or a stopped Flywheel. Reopening the session shows it at the prompt again, where an answer continues the turn.
 
 ## PI-INTERACTION-195: A question can show its choices as images
 
