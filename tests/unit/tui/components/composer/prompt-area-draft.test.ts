@@ -359,6 +359,7 @@ describe("Composer draft loading", () => {
     const result = await mountPrompt({ draftCache, foregroundId: () => "chat-1", pendingQuestion: question })
 
     try {
+      result.renderer.root.justifyContent = "flex-end"
       await result.renderOnce()
       await typeAsHuman(result.mockInput, "before")
       // A keystroke schedules a frame, and a slow host can still be painting
@@ -366,6 +367,13 @@ describe("Composer draft loading", () => {
       // out by it, so the next frame would already show the dock. Finish the
       // frames first, so the question docks on the frame that this test counts.
       await result.renderOnce()
+      const screen = () => result.captureSpans().lines.map(({ spans }) => ({
+        text: spans.map(span => span.text).join("").trimEnd(),
+        painted: spans.some(span => span.bg.a > 0),
+      }))
+      const blank = { text: "", painted: false }
+      expect(screen().at(-2)?.text).toStartWith("╰")
+      expect(screen().at(-1)).toEqual(blank)
       setQuestion({
         kind: "question",
         toolUseId: "tool-question",
@@ -386,6 +394,18 @@ describe("Composer draft loading", () => {
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("Continue?")
       expect(result.captureCharFrame()).not.toContain("> before")
+      const open = screen()
+      expect(open.at(-1)).toEqual(blank)
+      expect(open.at(-2)?.text).toStartWith("┃")
+      const title = open.findIndex(row => row.text.includes("▾"))
+      await result.mockMouse.click(open[title]!.text.indexOf("▾"), title)
+      await result.renderOnce()
+      const folded = screen()
+      expect(folded.slice(-3)).toEqual([blank, { text: expect.stringContaining("┃  ▸ Continue?"), painted: true }, blank])
+      await result.mockMouse.click(folded.at(-2)!.text.indexOf("▸"), folded.length - 2)
+      await result.renderOnce()
+      expect(screen().at(-1)).toEqual(blank)
+      expect(screen().at(-2)?.text).toStartWith("┃")
       setQuestion(undefined)
       await result.renderOnce()
       await typeAsHuman(result.mockInput, " after")

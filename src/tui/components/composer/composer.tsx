@@ -407,9 +407,9 @@ export function Composer(props: ComposerProps) {
   // swaps from the prompt to the dock in one frame and is never empty.
   const [dockMeasured, setDockMeasured] = createSignal(false)
   return (
-    <box flexDirection="column" flexShrink={1} minHeight={0}>
+    <box flexDirection="column" flexShrink={1} minHeight={0} paddingBottom={1}>
       <Show when={!(pendingQuestionOwner() && dockMeasured())}>
-        <box flexDirection="column" paddingBottom={1} selectable={false}>
+        <box flexDirection="column" selectable={false}>
           <ComposerFrame
             theme={theme}
             width={props.lineWidth()}
