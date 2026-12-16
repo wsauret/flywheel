@@ -1,0 +1,76 @@
+docs/architecture-intent/README.md
+  h_4b47e9e4a8b456 24
+docs/architecture-intent/protocol.md
+  h_4b47e9e4a8b456 321-324
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 57-60
+src/protocol/client/chat/transcript/paging/group-children.ts
+  h_4b47e9e4a8b456 1-3
+src/protocol/client/chat/transcript/paging/history.ts
+  h_4b47e9e4a8b456 1-244
+src/protocol/client/chat/transcript/paging/pages.ts
+  h_4b47e9e4a8b456 1-173
+src/protocol/client/chat/transcript/transcript-store-paging.ts
+  h_4b47e9e4a8b456 249-258,260,291-305,399-423,433
+src/protocol/client/chat/transcript/transcript-store.ts
+  h_4b47e9e4a8b456 12-13,15,130-136,157-159,161,232-233,256-276,326-330,335-337,349,408,421,427,459,483,503,533-534,554-556,585,613-615,617-626,628-633,639-640,647,660,677-679,685-687,798,818
+src/protocol/client/chat/transcript/transcript-view.ts
+  h_4b47e9e4a8b456 72-74
+src/protocol/client/chat/transcript/transcript-window-read.ts
+  h_4b47e9e4a8b456 3,29-33,41
+src/tui/transcript/transcript-store/create-output-transcript-cache.ts
+  h_4b47e9e4a8b456 569
+src/tui/transcript/transcript-store/transcript-mount.ts
+  h_4b47e9e4a8b456 1-2,12,22-28,30-33
+tests/unit/protocol/client/chat/transcript/transcript-store-history.test.ts
+  h_4b47e9e4a8b456 1-607
+tests/unit/tui/hooks/create-output-transcript-cache-failed-reads.test.ts
+  h_4b47e9e4a8b456 4-5,10-55
+webview/src/app/composer/conversation-body.tsx
+  h_4b47e9e4a8b456 1,6,19-35,40
+webview/src/app/transcript/reading/history-lead.test.ts
+  h_4b47e9e4a8b456 1-193
+webview/src/app/transcript/reading/transcript-frames.ts
+  h_4b47e9e4a8b456 1-80
+webview/src/app/transcript/render-ownership-fixture.ts
+  h_4b47e9e4a8b456 94-95,100,106,131-134,139,169-176
+webview/src/app/transcript/transcript-scroll.ts
+  h_4b47e9e4a8b456 1-2,5-6,99-126,161-164,187-188,197,199,204,208,239-342,357-360,372-373,380-382,384-387,390-397,400,402,467,487,502-504
+webview/src/app/transcript/transcript-window-ownership.test.ts
+  h_4b47e9e4a8b456 252,270-274,277,291-329
+webview/src/app/transcript/transcript.tsx
+  h_4b47e9e4a8b456 2,9,23,28,50-53,66,151,165,187,192-195,200,245,254-262,267,350,355,357,380,394-416,445-451,454,461,493,505-507,539,613,664-667
+webview/src/client/action-key.ts
+  h_4b47e9e4a8b456 9
+webview/src/client/actions.test.ts
+  h_4b47e9e4a8b456 58-78
+webview/src/client/actions.ts
+  h_4b47e9e4a8b456 87-89,202-207,340-344,348
+webview/src/client/session/navigation/session-selection.test.ts
+  h_4b47e9e4a8b456 11,62,65-68,71-76,84
+webview/src/client/session/residents/session-residency.test.ts
+  h_4b47e9e4a8b456 33-35,74,76-79,531-557
+webview/src/client/session/residents/session-residents.ts
+  h_4b47e9e4a8b456 100,126
+webview/src/client/session/session.test.ts
+  h_4b47e9e4a8b456 216-245
+webview/src/client/session/session.ts
+  h_4b47e9e4a8b456 139-144,160-161,202,214-216,361,380-381,731-737
+webview/src/client/session/view-state.test.ts
+  h_4b47e9e4a8b456 48
+webview/src/index.ts
+  h_4b47e9e4a8b456 119,174-175
+webview/src/styles/transcript.css
+  h_4b47e9e4a8b456 61
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0715208d162ef78c64941ad0d5ff441c83865157",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
