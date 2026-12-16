@@ -12,6 +12,7 @@ import { windowsJobApi } from "../../src/infra/process/container/windows-job-obj
 import { windowsProcessApi } from "../../src/infra/process/kernel/windows-process-api.js"
 import { windowsContainerName } from "../../src/infra/process/container/windows-launch-names.js"
 import { listProcesses, type ProcessRow } from "../../src/infra/process/container/process-table.js"
+import { SHELL_RESTRICTED_HARNESS_ID } from "../../src/orchestration/agent-runtime/tools/bash/shell-restriction.js"
 import { removeWhenReleased } from "./remove-when-released.js"
 
 /** Descendants from one process-table snapshot, parents before their children
@@ -277,10 +278,13 @@ function caseInsensitivePath(directory: string): boolean {
 
 /** The entry the release harness sets in the environment of every process
  *  it starts (scripts/perf-gate.ts, tests/release/run.ts, and
- *  scripts/uat/harness.ts), which each child inherits. The user's installed
- *  and dev-lane services never carry it. */
+ *  scripts/uat/harness.ts outside macOS), which each child inherits. The
+ *  user's installed and dev-lane services never carry it. */
 export const RELEASE_HARNESS_ENVIRONMENT = { FLYWHEEL_INTERNAL_RELEASE_HARNESS: "account-service-isolation-v1" } as const
-const RELEASE_HARNESS_MARKER = `FLYWHEEL_INTERNAL_RELEASE_HARNESS=${RELEASE_HARNESS_ENVIRONMENT.FLYWHEEL_INTERNAL_RELEASE_HARNESS}`
+/** The entries that mark a harness process: the release harness's, and the
+ *  macOS acceptance harness's, which scripts/uat/harness.ts sets there. */
+const RELEASE_HARNESS_MARKERS = [RELEASE_HARNESS_ENVIRONMENT.FLYWHEEL_INTERNAL_RELEASE_HARNESS, SHELL_RESTRICTED_HARNESS_ID]
+  .map((identity) => `FLYWHEEL_INTERNAL_RELEASE_HARNESS=${identity}`)
 
 /** What the process table states about one process: the arguments it was
  *  started with, and its environment, or nothing when the kernel refused to
@@ -291,13 +295,13 @@ interface ProcessEvidence {
 }
 
 /** Whether a harness run under `root` started the process `evidence`
- *  describes. Its environment must carry the release harness marker, on every
+ *  describes. Its environment must carry a release harness marker, on every
  *  platform; a process whose environment the kernel refused to show is never
  *  one. Then an environment value, an argument, or the value of an
  *  `--option=value` argument must be `root` or a path below it. */
 export function harnessOwns(evidence: ProcessEvidence, root: string): boolean {
   const { environment } = evidence
-  if (environment === undefined || !environment.includes(RELEASE_HARNESS_MARKER)) return false
+  if (environment === undefined || !RELEASE_HARNESS_MARKERS.some((marker) => environment.includes(marker))) return false
   const valueOf = (entry: string): string => entry.slice(entry.indexOf("=") + 1)
   return environment.some((variable) => namesPath(valueOf(variable), root))
     || evidence.argv.some((argument) => namesPath(argument, root) || (argument.includes("=") && namesPath(valueOf(argument), root)))

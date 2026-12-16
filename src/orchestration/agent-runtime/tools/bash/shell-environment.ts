@@ -8,6 +8,7 @@ import { agentBrowserBinDir } from "../../../../infra/platform/native-assets.js"
 import { buildBunShims, isWindows, shellCommandInvocation, type RuntimePlatform } from "./bash-script.js";
 import { foregroundCommandLifetime } from "./bash-guidance.js";
 import { installSearchShims } from "./search-shims.js";
+import { restrictedArgv, type ShellRestriction } from "./shell-restriction.js";
 import { grantCovers, NO_CAPABILITY_ACCESS, type BashOperations, type ToolContext, type ToolResult } from "../types.js";
 
 /** Process environment passed to launched shell commands. */
@@ -96,11 +97,12 @@ export function createToolEnvironmentFactory(options: {
 }
 
 /** Launches one command through the host's persistent-process authority so it
- *  can outlive Flywheel. Admission is the caller's job; this only launches. */
-export async function runPersistentCommand(command: string, context: ToolContext, env: ShellEnvironment, platform: RuntimePlatform): Promise<ToolResult> {
+ *  can outlive Flywheel, under `restriction` when the acceptance harness states
+ *  one. Admission is the caller's job; this only launches. */
+export async function runPersistentCommand(command: string, context: ToolContext, env: ShellEnvironment, platform: RuntimePlatform, restriction?: ShellRestriction): Promise<ToolResult> {
   const client = context.persistentProcesses;
   if (!client) return { content: "Persistent execution is unavailable because this runtime has no host process manager.", outcome: "error" };
-  const record = await client.launch(shellCommandInvocation(platform, command), { cwd: context.executionCwd, env });
+  const record = await client.launch(restrictedArgv(restriction, shellCommandInvocation(platform, command)), { cwd: context.executionCwd, env });
   return {
     content: `Started persistent process ${record.id}. PID: ${record.pid}. stdout: ${record.spool.stdoutPath}. stderr: ${record.spool.stderrPath}.`,
     outcome: "ok",

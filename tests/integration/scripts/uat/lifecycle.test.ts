@@ -83,6 +83,14 @@ describe.skipIf(process.platform === "win32")("UAT persistent lifecycle with tmu
       nonSecretEnv: automaticDialogOverride === undefined ? {} : { FLYWHEEL_TEST_SUPPRESS_AUTO_DIALOGS: automaticDialogOverride },
     })
     const { sandbox } = running
+    const ready = poll.mock.calls[0]?.[1]
+    if (process.platform === "darwin") {
+      expect(ready?.("for fresh chat")).toBe(false)
+      expect(() => ready?.("isolated hub binding is reserved for the release performance harness")).toThrow("Install a build from this checkout")
+      await fs.writeFile(join(sandbox.root, "hub-origin"), "http://127.0.0.1:41823\n")
+    }
+    expect(ready?.("for fresh chat")).toBe(true)
+    expect(ready?.("New Chat")).toBe(false)
     expect(dispose).not.toHaveBeenCalled()
     expect((await lstat(sandbox.home)).isDirectory()).toBe(true)
     const attached = await attachTuiUat(sandbox.root)
@@ -96,8 +104,6 @@ describe.skipIf(process.platform === "win32")("UAT persistent lifecycle with tmu
     const readiness = poll.mock.calls[0]
     expect(readiness?.[2]).toBe(45_000)
     expect(readiness?.[3]).toBe(50)
-    expect(readiness?.[1]("for fresh chat")).toBe(true)
-    expect(readiness?.[1]("New Chat")).toBe(false)
     expect(dispose).toHaveBeenCalledTimes(1)
     expect(disposalHome).toBe(sandbox.home)
     expect(await lstat(sandbox.home).catch((error: unknown) => error)).toBeInstanceOf(Error)
@@ -235,6 +241,7 @@ async function startFixture() {
   await fs.writeFile(binary, `#!/bin/sh
 trap 'exit 0' TERM
 printf '%s' "$$" > "$HOME/fixture.pid"
+printf 'http://127.0.0.1:41823\\n' > "$FLYWHEEL_INTERNAL_RELEASE_HUB_RECORD"
 sleep 1.2
 printf 'for fresh chat\\n'
 while :; do sleep 1; done

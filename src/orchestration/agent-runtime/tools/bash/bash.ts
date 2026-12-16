@@ -7,6 +7,7 @@ import { MutationDiffSchema } from "../../../../infra/substrate/file-mutations/m
 import { MutationEvidenceSchema } from "../../../../infra/substrate/file-mutations/mutation-evidence-schema.js";
 import { NotAppliedFilesSchema } from "../../../../infra/substrate/file-mutations/not-applied-files.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
+import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import { processLoginShellPath } from "../../../../infra/environment/login-shell-path.js";
 import { SCRATCH_MUTATIONS_DIR } from "../../../../infra/platform/files/paths.js";
 import { interceptBashCommand, type BashPolicyOptions, type ResolvedShellCommands } from "./policy/bash-command-policy.js";
@@ -22,6 +23,7 @@ import type { ShellRuntimeClient } from "./execution/shell-runtime-types.js";
 import { DEFAULT_EXECUTION_OUTPUT_THROTTLE_MS, POST_EXIT_DRAIN_GRACE_MS } from "./execution/shell-execution.js";
 import { createToolEnvironmentFactory, refuseBackgroundCommand, runPersistentCommand } from "./shell-environment.js";
 import { runInPrivateCopy, type MutationExecution } from "./private-copy/bash-project-mutation.js";
+import { harnessShellRestriction, restrictedArgv, type ShellRestriction } from "./shell-restriction.js";
 import { WATCH_DEFAULT_DEADLINE_SEC } from "./execution/watch-stream.js";
 import { normalizeShellSummary } from "../../../../infra/substrate/output/tools/shell-summary.js";
 
@@ -112,7 +114,7 @@ function handoffCommandCitation(context: ToolContext, details: unknown): string 
     : "";
 }
 
-const defaultBashOperations: BashOperations = {
+export const defaultBashOperations: BashOperations = {
   writeScript: (path, content) => Bun.write(path, content),
   deleteScript: (path) => Bun.file(path).delete(),
   ensureDir: (path) => { mkdirSync(path, { recursive: true }); },
@@ -130,7 +132,7 @@ const defaultBashOperations: BashOperations = {
  *  its variables expand the same way here. A writing agent whose write guard
  *  is off has no write scope, so no target refuses its command; a read-only
  *  agent keeps its scratchpad scope whatever the guard says (PI-AGENT-068). */
-function shellPolicyOptions(context: ToolContext, cwd: string, platform: RuntimePlatform, readOnly: boolean, writeGuard: boolean): BashPolicyOptions {
+export function shellPolicyOptions(context: ToolContext, cwd: string, platform: RuntimePlatform, readOnly: boolean, writeGuard: boolean): BashPolicyOptions {
   return {
     ...(context.capabilities ? { capabilities: context.capabilities } : {}),
     ...(readOnly || writeGuard ? { scope: { projectRoot: context.projectRoot, userDataRoot: context.userDataRoot, cwd, scratchDir: context.scratchDir, env: process.env, dialect: platform === "win32" ? "powershell" : "bash", readOnly } } : {}),
@@ -244,6 +246,10 @@ export function createBashDefinition(options: BashAdvertisement & {
   /** Reads the guard when a command is checked: false means that a writing
    *  agent's command is refused for no write target. `writeGuard` by default. */
   enforcedWriteGuard?: () => Promise<boolean>;
+  /** Reads, before each command, the restriction that the macOS acceptance
+   *  harness puts on every shell (ARCH-TOOLS-067); this process's environment
+   *  by default. A throw refuses the command before any effect. */
+  shellRestriction?: () => ShellRestriction | undefined;
 }): RuntimeTool {
   const { shell, foregroundBashHold } = options;
   const ops = options.operations ?? defaultBashOperations;
@@ -260,6 +266,7 @@ export function createBashDefinition(options: BashAdvertisement & {
   const readOnly = options.readOnly === true;
   const writeGuard = options.writeGuard ?? true;
   const enforcedWriteGuard = options.enforcedWriteGuard ?? (async () => writeGuard);
+  const shellRestriction = options.shellRestriction ?? (() => harnessShellRestriction(process.env));
 
   const toolEnvironment = createToolEnvironmentFactory({
     operations: ops, platform, execPath,
@@ -274,6 +281,13 @@ export function createBashDefinition(options: BashAdvertisement & {
   async function runCommandInner(command: string, summary: string | undefined, background: boolean, persistence: "required" | "when-admitted" | false, context: ToolContext, timeoutSec: number | undefined, raw: boolean, mutates: boolean, resolved: ResolvedShellCommands | undefined, watch = false): Promise<ToolResult> {
     if (context.signal?.aborted) {
       return { content: "The bash invocation was aborted before it started. The signal was already triggered; likely the user interrupted the previous turn. Wait for the user's next instruction before retrying.", outcome: "interrupted" };
+    }
+    let restriction: ShellRestriction | undefined;
+    try {
+      restriction = shellRestriction();
+    } catch (error) {
+      log.error("bash refused a command without the acceptance harness shell restriction", { toolUseId: context.toolUseId });
+      return { content: `bash cannot run here: ${errorMessage(error)}, so no command can be launched. Report this as an infrastructure failure.`, outcome: "error" };
     }
 
     // Detachment and persistence admission happen before environment, scratch,
@@ -295,7 +309,7 @@ export function createBashDefinition(options: BashAdvertisement & {
       }
       if (admitted) {
         const env = await toolEnvironment(context);
-        return runPersistentCommand(command, context, env, platform);
+        return runPersistentCommand(command, context, env, platform, restriction);
       }
       if (persistence === "required") {
         return {
@@ -320,12 +334,16 @@ export function createBashDefinition(options: BashAdvertisement & {
     const held = !background;
     const deadlineAllowsYield = timeoutSec === undefined || timeoutSec * 1000 > totalYieldMs;
 
+    // A private copy joins the restriction to its own guard and launches through `spawnOwned` itself.
+    const launchShell: typeof spawnOwned = restriction
+      ? (argv, launchOptions) => spawnOwned(restrictedArgv(restriction, argv), launchOptions)
+      : spawnOwned;
     const env = await toolEnvironment(context);
     const execution = {
       command,
       ...(summary === undefined ? {} : { summary }),
       context,
-      spawnOwned,
+      spawnOwned: launchShell,
       env,
       operations: ops,
       platform,
@@ -347,7 +365,7 @@ export function createBashDefinition(options: BashAdvertisement & {
     });
     const scratchDir = context.scratchDir ?? tempDir;
     const result = mutates
-      ? await runInPrivateCopy({ context, spawnOwned, command, env, platform, execPath, pool: shell.privateCopies, scratchDir, home: join(scratchDir, SCRATCH_MUTATIONS_DIR, randomUUID()), run: launch })
+      ? await runInPrivateCopy({ context, spawnOwned, command, env, platform, execPath, pool: shell.privateCopies, scratchDir, home: join(scratchDir, SCRATCH_MUTATIONS_DIR, randomUUID()), ...(restriction ? { restriction } : {}), run: launch })
       : await launch();
     // A private copy's reads are of the copy, not the project file.
     if (!mutates) {

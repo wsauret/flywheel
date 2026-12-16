@@ -1,8 +1,8 @@
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
-import { homedir } from "node:os"
+import { homedir, userInfo } from "node:os"
 import { fileURLToPath } from "node:url"
-import { utimesSync } from "node:fs"
+import { existsSync, realpathSync, utimesSync } from "node:fs"
 import { createHash } from "node:crypto"
 import { Schema } from "effect"
 import { copyActiveBuild } from "../../tests/helpers/placed-build.js"
@@ -13,6 +13,7 @@ import { authDir, requireAuthProfileName } from "../../src/infra/platform/files/
 import { resolveInstalledBinary } from "./installed-binary.js"
 import { attachApp, INSTALLED_LAUNCH_EXCLUDED_ENV, killTmuxSession, launchApp, PanePollError, startSessionReaper, type PollOutcome, type TmuxApp } from "./tmux-driver.js"
 import { writeClaudeLoginReferences } from "../../src/orchestration/modules/provider-claude-agent-sdk/login/cli-login.js"
+import { shellRestrictionEnvironment } from "../../src/orchestration/agent-runtime/tools/bash/shell-restriction.js"
 
 const READY_MARKER = "for fresh chat"
 const READY_TIMEOUT_MS = 45_000
@@ -41,19 +42,40 @@ export interface TuiUatSandbox {
   authProfile?: string
 }
 
+/** The Seatbelt rules that keep an agent shell of a macOS sandbox, and every
+ *  process it starts, away from the operator's login keychain: no file access
+ *  in the keychain directory of the login account, whatever HOME the launch
+ *  redirects, no `security` tool, and no keychain service lookups. No shell
+ *  starts Google Chrome either, whose start without a login keychain offers to
+ *  reset it; a browser check belongs to the driver outside the sandbox. */
+function acceptanceShellRules(): string {
+  const keychains = join(realpathSync(userInfo().homedir), "Library", "Keychains")
+  const services = ["com.apple.SecurityServer", "com.apple.securityd.xpc", "com.apple.securityd.general", "com.apple.security.agent", "com.apple.security.kcsharing"]
+  // One line, so the value crosses the tmux launch line unchanged.
+  return [
+    `(deny file-read* file-write* (subpath ${JSON.stringify(keychains)}))`,
+    '(deny process-exec (literal "/usr/bin/security"))',
+    '(deny process-exec (regex #"/Google Chrome\\.app/Contents/MacOS/Google Chrome$"))',
+    `(deny mach-lookup ${services.map((name) => `(global-name ${JSON.stringify(name)})`).join(" ")})`,
+  ].join(" ")
+}
+
 /** The environment of every installed launch in a sandbox. Its account
  *  service binds an ephemeral hub port, so a UAT run never collides with the
  *  operator's own `flywheel serve` on 41000, and records that origin at one
  *  sandbox path. Whichever launch starts the service, `flywheel web` reads the
  *  same record and opens the sandbox hub. Same contract the release runner
- *  uses (src/cli/account-service/release-harness.ts). */
-export function sandboxEnvironment(sandbox: Pick<TuiUatSandbox, "root" | "authProfile">, nonSecretEnv?: TuiUatOptions["nonSecretEnv"]) {
+ *  uses (src/cli/account-service/release-harness.ts). On macOS the launch
+ *  carries the acceptance identity and its shell restriction instead of the
+ *  release identity (ARCH-TOOLS-067). A scenario setting never replaces one
+ *  of these isolation values. */
+export function sandboxEnvironment(sandbox: Pick<TuiUatSandbox, "root" | "authProfile">, nonSecretEnv?: TuiUatOptions["nonSecretEnv"], platform: NodeJS.Platform = process.platform) {
   return {
-    ...RELEASE_HARNESS_ENVIRONMENT,
-    FLYWHEEL_INTERNAL_RELEASE_HUB_PORT: "0",
-    FLYWHEEL_INTERNAL_RELEASE_HUB_RECORD: join(sandbox.root, "hub-origin"),
     FLYWHEEL_TEST_SUPPRESS_AUTO_DIALOGS: "1",
     ...nonSecretEnv,
+    ...(platform === "darwin" ? shellRestrictionEnvironment(acceptanceShellRules()) : RELEASE_HARNESS_ENVIRONMENT),
+    FLYWHEEL_INTERNAL_RELEASE_HUB_PORT: "0",
+    FLYWHEEL_INTERNAL_RELEASE_HUB_RECORD: join(sandbox.root, "hub-origin"),
     ...(sandbox.authProfile === undefined ? {} : { FLYWHEEL_AUTH_PROFILE: sandbox.authProfile }),
   }
 }
@@ -287,6 +309,7 @@ export async function startTuiUat(options: TuiUatOptions): Promise<TuiUatApp> {
     const binaryPath = await resolveInstalledBinary(options.sourceProjectRoot)
     copyActiveBuild(options.installationHome ?? process.env.HOME ?? homedir(), sandbox.home, false)
     sessionName = sessionNameFor(sandbox.root)
+    const env = sandboxEnvironment(sandbox, options.nonSecretEnv)
     app = launchApp({
       server: sandbox.tmuxServer,
       sessionName,
@@ -295,13 +318,21 @@ export async function startTuiUat(options: TuiUatOptions): Promise<TuiUatApp> {
       home: sandbox.home,
       projectRoot: sandbox.project,
       stderrFile: sandbox.stderrFile,
-      env: sandboxEnvironment(sandbox, options.nonSecretEnv),
+      env,
     })
     await writeFile(join(sandbox.root, STATE_FILE), JSON.stringify({ binaryPath, idleTimeoutMs, authProfile: sandbox.authProfile }), { mode: 0o600 })
     await writeFile(join(sandbox.root, ACTIVITY_FILE), "", { mode: 0o600 })
     const running = decorateApp(app, sandbox, sessionName, idleTimeoutMs)
     startSessionReaper(sandbox.tmuxServer, sessionName, [process.execPath, fileURLToPath(new URL("tui.ts", import.meta.url)), "_reap", sandbox.root])
-    await running.pollPane("fresh chat readiness", (pane) => pane.includes(READY_MARKER), READY_TIMEOUT_MS, 50)
+    // The composer can paint before the service accepts the harness identity.
+    // Only that service can record a hub in this fresh sandbox.
+    await running.pollPane("fresh chat readiness", (pane) => {
+      if (process.platform !== "darwin") return pane.includes(READY_MARKER)
+      if (pane.includes("isolated hub binding is reserved for the release performance harness")) {
+        throw new PanePollError("This installed build does not support the macOS acceptance shell restriction. Install a build from this checkout.", pane)
+      }
+      return pane.includes(READY_MARKER) && existsSync(env.FLYWHEEL_INTERNAL_RELEASE_HUB_RECORD)
+    }, READY_TIMEOUT_MS, 50)
     await utimes(join(sandbox.root, ACTIVITY_FILE), new Date(), new Date())
     return running
   } catch (error) {

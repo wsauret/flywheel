@@ -40,6 +40,7 @@ import type { CopyChange, RemovedDirectory, ScannedChanges, UnsupportedChange } 
 import { boundedMutationReport, publicationEvidence, publishToolFileEditOutcome, settledMutationEvidence } from "../../edit/file-edit-tool-adapter.js";
 import { publishFileMutationAttribution } from "../../edit/file-mutation-artifact.js";
 import type { ShellEnvironment } from "../shell-environment.js";
+import type { ShellRestriction } from "../shell-restriction.js";
 import type { PrivateCopy, ProjectMutationLanding, ProjectMutationSettlement } from "../execution/shell-runtime-types.js";
 import type { ToolContext, ToolResult } from "../../types.js";
 
@@ -117,6 +118,8 @@ export async function runInPrivateCopy(input: Omit<IsolatedExecution, "privateCo
   readonly platform?: RuntimePlatform;
   readonly execPath?: string;
   readonly pool: PrivateCopyPool;
+  /** The acceptance harness's restriction, which the copy's guard joins. `run` applies it to a launch in the real project. */
+  readonly restriction?: ShellRestriction;
   /** Launches the command; with no isolated execution, in the real project. */
   readonly run: (execution?: MutationExecution) => Promise<ToolResult>;
 }): Promise<ToolResult> {
@@ -137,7 +140,7 @@ export async function runInPrivateCopy(input: Omit<IsolatedExecution, "privateCo
     // A model-supplied cwd can name the tree through a link or another letter case; the project root is already physical.
     executionCwd = realpathSync.native(context.executionCwd);
     copy = await takePrivateProjectCopy({ projectRoot: context.projectRoot, executionCwd, home: input.home, scratchDir: context.scratchDir, runGit: runCommand, guard: guard.kind, jobs: pool.jobs, pool });
-    guarded = guardedArgv(guard, copy);
+    guarded = guardedArgv(guard, copy, input.restriction);
   } catch (error) {
     void pool.discard({ home: input.home });
     if (error instanceof NoContainingWorkTreeError) return { content: `Error: ${error.message}`, outcome: "error" };

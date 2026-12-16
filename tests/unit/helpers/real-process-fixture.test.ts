@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test"
 import { commandLineArguments, harnessOwns, identifyProcess, killIdentifiedProcess, RELEASE_HARNESS_ENVIRONMENT } from "../../helpers/real-process-fixture.js"
+import { SHELL_RESTRICTED_HARNESS_ID } from "../../../src/orchestration/agent-runtime/tools/bash/shell-restriction.js"
 
 const MARKER = `FLYWHEEL_INTERNAL_RELEASE_HARNESS=${RELEASE_HARNESS_ENVIRONMENT.FLYWHEEL_INTERNAL_RELEASE_HARNESS}`
 
@@ -19,9 +20,11 @@ describe("harness process ownership", () => {
     expect(owns(["bun"], [MARKER, `HOME=${root}3.ps1`])).toBe(false)
   })
 
-  it("requires the release harness marker, and refuses a process whose environment is unreadable", () => {
+  it("requires a release harness marker, and refuses a process whose environment is unreadable", () => {
     const root = "C:\\workspace\\gate"
     expect(harnessOwns({ argv: ["bun", `${root}\\b.ts`], environment: [`HOME=${root}`] }, root)).toBe(false)
+    expect(harnessOwns({ argv: ["bun", `${root}\\b.ts`], environment: [`FLYWHEEL_INTERNAL_RELEASE_HARNESS=${SHELL_RESTRICTED_HARNESS_ID}`] }, root)).toBe(true)
+    expect(harnessOwns({ argv: ["bun", `${root}\\b.ts`], environment: ["FLYWHEEL_INTERNAL_RELEASE_HARNESS=unfamiliar-harness-v9"] }, root)).toBe(false)
     expect(harnessOwns({ argv: ["bun", `${root}\\b.ts`], environment: undefined }, root)).toBe(false)
   })
 

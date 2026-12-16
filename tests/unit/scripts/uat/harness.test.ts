@@ -2,6 +2,7 @@ import { describe, expect, it, spyOn } from "bun:test"
 import * as childProcess from "node:child_process"
 import { realpathSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { userInfo } from "node:os"
 import { resolveTuiUatAuthProfile, sandboxEnvironment, searchTuiUatEvents } from "../../../../scripts/uat/harness.js"
 import { AuthProfileStore } from "../../../../src/infra/providers/auth/store/auth-profile-store.js"
 import { attachApp, encodeSgrMouse, killTmuxSession, launchApp, launchCommand, PanePollError, startSessionReaper, tmuxCommand } from "../../../../scripts/uat/tmux-driver.js"
@@ -9,6 +10,7 @@ import { releaseHarnessRuntimeOptions } from "../../../../src/cli/account-servic
 import { runWeb } from "../../../../src/cli/commands/web.js"
 import { temporaryDirectories } from "../../../helpers/directories.js"
 import * as fixture from "../../../helpers/real-process-fixture.js"
+import { harnessShellRestriction, SHELL_RESTRICTED_HARNESS_ID } from "../../../../src/orchestration/agent-runtime/tools/bash/shell-restriction.js"
 
 const temporary = temporaryDirectories()
 
@@ -35,6 +37,42 @@ describe("TUI UAT sandbox", () => {
     } finally {
       inspect.mockRestore()
     }
+  })
+
+  it.each(["darwin", "linux", "win32"] as const)("keeps the %s harness identity, hub, and shell restriction over scenario settings", (platform) => {
+    const root = "/scratch/uat-root"
+    const scenario = {
+      FLYWHEEL_INTERNAL_RELEASE_HARNESS: "account-service-isolation-v1",
+      FLYWHEEL_INTERNAL_RELEASE_HUB_PORT: "41000",
+      FLYWHEEL_INTERNAL_RELEASE_HUB_RECORD: "/scratch/elsewhere",
+      FLYWHEEL_INTERNAL_SHELL_RESTRICTION: "(allow default)",
+      FLYWHEEL_TEST_SUPPRESS_AUTO_DIALOGS: "0",
+    }
+    const home = process.env.HOME
+    process.env.HOME = "/scratch/redirected-home"
+    let env: ReturnType<typeof sandboxEnvironment>
+    try {
+      env = sandboxEnvironment({ root }, scenario, platform)
+    } finally {
+      if (home === undefined) Reflect.deleteProperty(process.env, "HOME")
+      else process.env.HOME = home
+    }
+    expect(env.FLYWHEEL_TEST_SUPPRESS_AUTO_DIALOGS).toBe("0")
+    expect(env.FLYWHEEL_INTERNAL_RELEASE_HUB_PORT).toBe("0")
+    expect(env.FLYWHEEL_INTERNAL_RELEASE_HUB_RECORD).toBe(join(root, "hub-origin"))
+    const restriction = harnessShellRestriction(env)
+    if (platform !== "darwin") {
+      expect(env.FLYWHEEL_INTERNAL_RELEASE_HARNESS).toBe(fixture.RELEASE_HARNESS_ENVIRONMENT.FLYWHEEL_INTERNAL_RELEASE_HARNESS)
+      expect(restriction).toBeUndefined()
+      return
+    }
+    expect(env.FLYWHEEL_INTERNAL_RELEASE_HARNESS).toBe(SHELL_RESTRICTED_HARNESS_ID)
+    const rules = restriction?.rules ?? ""
+    // The login account's keychains, whatever HOME the launch redirects.
+    expect(rules).toContain(`(deny file-read* file-write* (subpath ${JSON.stringify(join(realpathSync(userInfo().homedir), "Library", "Keychains"))}))`)
+    expect(rules).not.toContain("redirected-home")
+    expect(rules).toContain('(deny process-exec (literal "/usr/bin/security"))')
+    expect(rules).toContain('(deny mach-lookup (global-name "com.apple.SecurityServer")')
   })
 
   it("runs installed commands without the harness's launcher variables", async () => {

@@ -26,6 +26,7 @@ import { runningBuildId } from "../../../../src/orchestration/app-service/runtim
 import { countStart, IDLE_SERVE, INSTALLED, startRecordText, statusRecords, unprobedLoginShellPath, unusedLauncher, waitFor } from "./_serve-fixtures.js"
 import { decodeServeStatusLine as decodeV009StatusLine } from "../../../fixtures/serve-handshake-v0-0-9.js"
 import { socketTemporaryRoot } from "../../../helpers/directories.js"
+import { SHELL_RESTRICTED_HARNESS_ID, shellRestrictionEnvironment } from "../../../../src/orchestration/agent-runtime/tools/bash/shell-restriction.js"
 
 // A serve run in this test process serves the lane of this process's executable.
 const lane = serveLaneFor(process.execPath)
@@ -139,7 +140,7 @@ describe("flywheel serve", () => {
     }
   })
 
-  test("admits ephemeral hub binding only for the release performance harness", () => {
+  test("admits ephemeral hub binding only for a recognized harness with its required settings", () => {
     expect(releaseHarnessRuntimeOptions({})).toEqual({})
     expect(() => releaseHarnessRuntimeOptions({
       FLYWHEEL_INTERNAL_RELEASE_HUB_PORT: "0",
@@ -149,11 +150,19 @@ describe("flywheel serve", () => {
       FLYWHEEL_INTERNAL_RELEASE_HUB_PORT: "41001",
     })).toThrow("ephemeral")
 
-    const options = releaseHarnessRuntimeOptions({
-      FLYWHEEL_INTERNAL_RELEASE_HARNESS: "account-service-isolation-v1",
+    expect(() => releaseHarnessRuntimeOptions({
+      FLYWHEEL_INTERNAL_RELEASE_HARNESS: "unfamiliar-harness-v9",
       FLYWHEEL_INTERNAL_RELEASE_HUB_PORT: "0",
-    })
-    expect(options.startHub).toBeFunction()
+    })).toThrow("release performance harness")
+    // The macOS acceptance identity binds a hub only with the shell restriction its shells need.
+    expect(() => releaseHarnessRuntimeOptions({
+      FLYWHEEL_INTERNAL_RELEASE_HARNESS: SHELL_RESTRICTED_HARNESS_ID,
+      FLYWHEEL_INTERNAL_RELEASE_HUB_PORT: "0",
+    })).toThrow("without its shell restriction")
+
+    for (const identity of [{ FLYWHEEL_INTERNAL_RELEASE_HARNESS: "account-service-isolation-v1" }, shellRestrictionEnvironment('(deny process-exec (literal "/synthetic/tool"))')]) {
+      expect(releaseHarnessRuntimeOptions({ ...identity, FLYWHEEL_INTERNAL_RELEASE_HUB_PORT: "0" }).startHub).toBeFunction()
+    }
   })
 
   test("starts without a project and publishes a secret-free readiness handshake", async () => {

@@ -1,8 +1,10 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
+import * as os from "node:os"
 import { join } from "node:path"
-import { cloneAuthProfileFiles, prepareTuiUatSandbox, removeUatHome } from "../../../../scripts/uat/harness.js"
+import { cloneAuthProfileFiles, prepareTuiUatSandbox, removeUatHome, sandboxEnvironment } from "../../../../scripts/uat/harness.js"
+import { harnessShellRestriction, restrictedArgv } from "../../../../src/orchestration/agent-runtime/tools/bash/shell-restriction.js"
 import { windowsDirectoryIsOwnerOnly } from "../../../../src/infra/platform/files/windows/windows-private-directory-acl.js"
 import { LOGIN_ACCOUNTS_DIRECTORY } from "../../../../src/orchestration/modules/provider-claude-agent-sdk/names.js"
 
@@ -22,6 +24,34 @@ async function entriesAndModes(root: string): Promise<Map<string, number>> {
 }
 
 describe("TUI UAT sandbox", () => {
+  it.if(process.platform === "darwin")("restricts shell children even after a home change, without restricting the outside driver", async () => {
+    const root = await mkdtemp(join(tmpdir(), "flywheel-uat-shell-"))
+    try {
+      const store = join(root, "Library", "Keychains")
+      const browser = join(root, "Google Chrome.app", "Contents", "MacOS")
+      await mkdir(store, { recursive: true })
+      await mkdir(browser, { recursive: true })
+      await writeFile(join(store, "sample"), "readable")
+      const viewer = join(browser, "Google Chrome")
+      await writeFile(viewer, "#!/bin/sh\nprintf launched\n", { mode: 0o700 })
+      const account = os.userInfo()
+      using login = spyOn(os, "userInfo").mockReturnValue({ ...account, homedir: root })
+      const restriction = harnessShellRestriction(sandboxEnvironment({ root }))
+      expect(login).toHaveBeenCalled()
+      const command = ["/bin/sh", "-c", 'export HOME="$1"; /bin/cat "$HOME/Library/Keychains/sample"; "$2" --headless', "probe", root, viewer]
+      const run = (cmd: string[]) => Bun.spawnSync(cmd, { env: { HOME: join(root, "isolated") }, windowsHide: true })
+      const outside = run(command)
+      expect(outside.exitCode).toBe(0)
+      expect(outside.stdout.toString()).toBe("readablelaunched")
+      const inside = run(restrictedArgv(restriction, command))
+      expect(inside.exitCode).toBe(126)
+      expect(inside.stdout.toString()).toBe("")
+      expect(inside.stderr.toString()).toContain("Operation not permitted")
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it("prepares one canonical project and clones the effective profile without changing its source", async () => {
     const scratchRoot = await mkdtemp(join(tmpdir(), "flywheel-uat-test-"))
     const sourceHome = join(scratchRoot, "source-home")

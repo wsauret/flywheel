@@ -14,6 +14,11 @@
  * started can write into the copy after its landing.
  * Windows runs without an OS guard. A macOS or Linux host that refuses its
  * guard runs the command without capture, in place.
+ *
+ * A shell restriction of the macOS acceptance harness (`shell-restriction.ts`)
+ * joins the Seatbelt profile of the copy, because macOS refuses to start a
+ * sandbox inside another one. A command without a copy runs under the
+ * restriction alone (`restrictedArgv`).
  */
 
 import { realpathSync } from "node:fs";
@@ -23,6 +28,7 @@ import { errnoCode } from "../../../../../infra/platform/files/system-error.js";
 import { Log } from "../../../../../infra/diagnostics/log.js";
 import type { OwnedCommandRunner } from "../../../../../infra/owned-command.js";
 import type { LandableCopy, PrivateProjectCopy } from "./bash-private-copy.js";
+import { restrictedArgv, type ShellRestriction } from "../shell-restriction.js";
 
 const log = Log.create({ service: "bash-mutation-guard" });
 
@@ -43,7 +49,6 @@ const PID_NAMESPACE = ["--unshare-pid", "--die-with-parent", "--proc", "/proc"];
 
 type GuardedCopy = Pick<PrivateProjectCopy, "home" | "realRoot" | "copyRoot" | "shared"> & Partial<Pick<LandableCopy, "git"> & Pick<PrivateProjectCopy, "scratchDir">>;
 
-const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 const PROBE_TIMEOUT_MS = 10_000;
 
 let hostGuard: Promise<MutationGuard> | undefined;
@@ -60,7 +65,7 @@ export function hostMutationGuard(run: OwnedCommandRunner): Promise<MutationGuar
  *  is tried first, then the plain guard. Never throws. */
 async function probeMutationGuard(run: OwnedCommandRunner, platform: NodeJS.Platform): Promise<MutationGuard> {
   const probes = platform === "darwin"
-    ? [{ kind: "seatbelt", pidNamespace: false, argv: [SANDBOX_EXEC, "-p", "(version 1)(allow default)", "/usr/bin/true"] }] as const
+    ? [{ kind: "seatbelt", pidNamespace: false, argv: restrictedArgv(undefined, ["/usr/bin/true"], "(version 1)(allow default)") }] as const
     : platform === "linux" ? [
       { kind: "mount-namespace", pidNamespace: true, argv: ["bwrap", "--dev-bind", "/", "/", ...PID_NAMESPACE, "true"] },
       { kind: "mount-namespace", pidNamespace: false, argv: ["bwrap", "--dev-bind", "/", "/", "true"] },
@@ -77,13 +82,14 @@ async function probeMutationGuard(run: OwnedCommandRunner, platform: NodeJS.Plat
   return { kind: "none", pidNamespace: false };
 }
 
-/** Returns the argv that runs `argv` under the guard for `copy`. Missing
- *  registered worktrees are omitted; missing required paths fail setup or launch. */
-export function guardedArgv(guard: MutationGuard, copy: GuardedCopy): (argv: readonly string[]) => string[] {
+/** Returns the argv that runs `argv` under the guard for `copy`, with
+ *  `restriction` after the copy's rules. Missing registered worktrees are
+ *  omitted; missing required paths fail setup or launch. */
+export function guardedArgv(guard: MutationGuard, copy: GuardedCopy, restriction?: ShellRestriction): (argv: readonly string[]) => string[] {
   switch (guard.kind) {
     case "seatbelt": {
       const profile = seatbeltProfile(copy);
-      return argv => [SANDBOX_EXEC, "-p", profile, ...argv];
+      return argv => restrictedArgv(restriction, argv, profile);
     }
     case "mount-namespace": {
       const roots = protectedRoots(copy);
