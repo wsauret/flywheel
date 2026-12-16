@@ -10,7 +10,7 @@ import { captureForkMessages, recordInterruptedTurn, seedAgentLoopTurn } from ".
 import { createPendingWorkNudge } from "./nudges/pending-work-nudge.js";
 import { agentLoopTransition as loopTransition, createAgentRunTally, initialAgentLoopState as initialLoopState, openWaitFor, OUTPUT_OVERFLOW_CONTINUATION_LIMIT, tallyToolResults } from "./agent-loop-state.js";
 import { createHandoffTracker, HANDOFF_OWED_NOTICE } from "./closure/agent-loop-handoff.js";
-import type { PersistenceWriteRefused } from "../../../infra/substrate/store/event-store-types.js";
+import { PersistenceWriteRefused } from "../../../infra/substrate/store/event-store-types.js";
 import { createContentFilterRecovery } from "./turn/agent-loop-content-filter.js";
 import { createAgentLoopToolContext } from "./tool-calls/agent-loop-tool-context.js";
 import { hasAssistantOutput } from "./turn/assistant-output.js";
@@ -456,11 +456,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           pushAssistant, pushUser, pushToolResults,
           flushCanonicalMessages: options.flushCanonicalMessages, awaitDurableFacts: options.awaitDurableFacts,
         });
-        if (exhausted.handoffWritten) {
-          terminal = { kind: "budget_exhausted" };
-          break execution;
-        }
+        if (exhausted.handoffWritten) return { kind: "budget_exhausted" };
       } catch (error) {
+        if (error instanceof PersistenceWriteRefused) throw error;
         if (signal?.aborted) return { kind: "aborted" };
         if (!ownedTurn.signal.aborted) throw error;
         budgetInterrupted = true;
@@ -733,6 +731,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       return end;
     }
     } catch (error) {
+      if (error instanceof PersistenceWriteRefused) throw error;
       if (signal?.aborted) return { kind: "aborted" };
       if (!interruptSignal.aborted) throw error;
       compactionState.discard();

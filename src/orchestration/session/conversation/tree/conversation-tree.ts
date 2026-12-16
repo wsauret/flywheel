@@ -1,16 +1,18 @@
 import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
 import { createConversationMessageEntries, createConversationMessageEntry } from "./conversation-message-entry.js";
-import { hasInterruptedWork, interruptedTurnEntryId, interruptedWorkMessage, isRecoveredToolResultEntryId, type InterruptedTurnReason } from "./interrupted-turn-summary.js";
-import { chatTurnEndOf, endsAtTurnEnd, isPlannedCut, isSkippedByWalk, lastExchangeOf, questionExchangeOf } from "../turn-end-record.js";
+import { hasInterruptedWork, interruptedTurnEntryId, interruptedWorkMessage, type InterruptedTurnReason } from "./interrupted-turn-summary.js";
+import { chatTurnEndOf, endsAtTurnEnd, isPlannedCut, isSkippedByWalk, lastExchangeOf, questionExchangeOf, restoreDecision, tailDecision, type TailDecider } from "../turn-end-record.js";
 import { decodeQueuedUserInput, QUEUED_USER_INPUT_IN_FLIGHT_KIND, queuedInputDrops, queuedInputMessage, type QueuedUserInputCell, type QueuedUserInputCommitResult } from "../queued-user-inputs.js";
 import { decodeQueuedBackgroundNotification, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND, queuedBackgroundNotificationDrops, queuedBackgroundNotificationMessage, type QueuedBackgroundNotification } from "../queued-background-notifications.js";
 import { replyWaitRetirements } from "../reply-wait-cells.js";
 import type { ConversationInputCapture, ConversationTreeStorage } from "./conversation-tree-storage.js";
 import { InFlightSwapConflictError, type EventStoreAppend, type GuardedEventStoreAppend, type InFlightWrite } from "../../../../infra/substrate/store/event-store-types.js";
 import { runInTaskSlices, type TaskSliceScheduling } from "../../../../infra/process/task-scheduling.js";
+import { recoverProjectionPages } from "../../../../infra/substrate/projection/projection-pages.js";
 import { InvariantViolation } from "../../../../infra/guards/invariant.js";
 import type { ConversationTreeProjectionState, ConversationTreeTranscriptEntry } from "../conversation-projection.js";
 import type { BranchSummaryEntry, CompactionEntry, MessageEntry, ConversationEntry } from "../conversation-entry-types.js";
+import type { BranchEvidence } from "../indexes/branch-evidence.js";
 import { buildCommittedForkMessagesWork, buildSessionContextWork, reconstructRawSessionMessages, type BuildSessionContextOptions, type SessionContext } from "./conversation-tree-context.js";
 import { abandonedExchangeResults } from "./conversation-history-correction.js";
 
@@ -162,15 +164,10 @@ export class ConversationTree {
     return undefined;
   }
 
-  /** The newest value that `select` returns for an entry of the selected branch, as of open or the last read. It
-   *  walks the whole branch, so only a one-shot read, such as opening a chat, calls it. */
-  newestOnBranch<T>(select: (entry: ConversationEntry) => T | undefined): T | undefined {
-    const state = this.storage.openedState();
-    for (let entry = state.leafId === null ? undefined : state.entriesById[state.leafId]; entry; entry = entry.parentId === null ? undefined : state.entriesById[entry.parentId]) {
-      const selected = select(entry);
-      if (selected !== undefined) return selected;
-    }
-    return undefined;
+  /** The tool-result evidence of the selected branch, as of open or the
+   *  last read. No new read: the fold keeps it, so a lookup costs no walk. */
+  branchEvidence(): BranchEvidence {
+    return this.storage.openedState().branchEvidence;
   }
 
   /** Whether the selected branch, as of open or the last read, ends at an
@@ -191,21 +188,32 @@ export class ConversationTree {
     return fromId === undefined ? this.storage.getActiveBranch() : this.storage.getPathToRoot(fromId);
   }
 
-  async buildContext(options?: { allowAssistantTail?: boolean }): Promise<SessionContext> {
-    const input = await this.storage.captureInput();
-    const { leafId, pending } = input;
-    // The pending tip joins the key: a held turn extends the branch without
-    // moving the durable leaf, so the leaf alone would serve a stale context.
-    const branchKey = pending.length === 0 ? leafId : `${leafId ?? "root"}+${pending.at(-1)?.id ?? ""}`;
-    // A correction restates entries without moving the leaf, so it joins the key.
-    const cacheKey = `${branchKey ?? "root"}:${input.degradedLength}:${input.corrections}:${options?.allowAssistantTail === true ? "assistant-tail" : "user-tail"}`;
-    if (this.cachedContext !== null && this.cachedBranchLeaf === cacheKey) {
-      return this.cachedContext;
-    }
-    const context = await runInTaskSlices("conversation:context", this.contextWork(input, options), this.scheduling);
-    this.cachedContext = context;
-    this.cachedBranchLeaf = cacheKey;
-    return context;
+  /** The newest entries of the selected branch, oldest first, after one
+   *  refresh: read from the leaf until `decides` says that no older entry
+   *  can change what its reader answers, or to the root. By default that is
+   *  the turn-end rule (`tailDecision`), whose tail also holds the last
+   *  exchange. The read costs the tail, never the history. */
+  getBranchTail(decides: TailDecider<ConversationEntry> = tailDecision()): Promise<ConversationEntry[]> {
+    return this.storage.getBranchTail(decides);
+  }
+
+  buildContext(options?: { allowAssistantTail?: boolean }): Promise<SessionContext> {
+    return recoverProjectionPages(async () => {
+      const input = await this.storage.captureGuardedInput();
+      const { leafId, pending } = input;
+      // The pending tip joins the key: a held turn extends the branch without
+      // moving the durable leaf, so the leaf alone would serve a stale context.
+      const branchKey = pending.length === 0 ? leafId : `${leafId ?? "root"}+${pending.at(-1)?.id ?? ""}`;
+      // A correction restates entries without moving the leaf, so it joins the key.
+      const cacheKey = `${branchKey ?? "root"}:${input.degradedLength}:${input.corrections}:${options?.allowAssistantTail === true ? "assistant-tail" : "user-tail"}`;
+      if (this.cachedContext !== null && this.cachedBranchLeaf === cacheKey) {
+        return this.cachedContext;
+      }
+      const context = await runInTaskSlices("conversation:context", this.contextWork(input, options), this.scheduling);
+      this.cachedContext = context;
+      this.cachedBranchLeaf = cacheKey;
+      return context;
+    });
   }
 
   private *contextWork(input: ConversationInputCapture, options?: BuildSessionContextOptions): Generator<void, SessionContext> {
@@ -216,9 +224,11 @@ export class ConversationTree {
   /** Captures current model history, including held turn entries, before
    * adjacency repair. Unresolved tool calls remain unresolved. The detached
    * copy respects compaction and never flushes or changes the source tree. */
-  async captureRawLiveMessages(): Promise<ConversationMessage[]> {
-    const input = await this.storage.captureInput();
-    return runInTaskSlices("conversation:raw-live-messages", this.rawLiveMessagesWork(input), this.scheduling);
+  captureRawLiveMessages(): Promise<ConversationMessage[]> {
+    return recoverProjectionPages(async () => {
+      const input = await this.storage.captureInput();
+      return runInTaskSlices("conversation:raw-live-messages", this.rawLiveMessagesWork(input), this.scheduling);
+    });
   }
 
   private *rawLiveMessagesWork(input: ConversationInputCapture): Generator<void, ConversationMessage[]> {
@@ -232,9 +242,11 @@ export class ConversationTree {
     return captured;
   }
 
-  async captureCommittedForkMessages(): Promise<ConversationMessage[]> {
-    const input = await this.storage.captureInput();
-    return runInTaskSlices("conversation:fork-messages", this.committedForkMessagesWork(input), this.scheduling);
+  captureCommittedForkMessages(): Promise<ConversationMessage[]> {
+    return recoverProjectionPages(async () => {
+      const input = await this.storage.captureGuardedInput();
+      return runInTaskSlices("conversation:fork-messages", this.committedForkMessagesWork(input), this.scheduling);
+    });
   }
 
   private *committedForkMessagesWork(input: ConversationInputCapture): Generator<void, ConversationMessage[]> {
@@ -320,16 +332,19 @@ export class ConversationTree {
   async recordInterruptedTurn(reason: InterruptedTurnReason = "crash", options: { readonly ownerDead?: boolean; readonly cutsRestoredWait?: boolean; readonly holdsWait?: (toolUseId: string) => boolean; readonly ownsBackgroundNotification?: (key: string) => boolean; readonly ownsQueuedUserInput?: (key: string) => boolean; readonly protectedToolUseIds?: ReadonlySet<string> } = {}): Promise<void> {
     const boundary = await this.storage.getInterruptionBoundary();
     const id = interruptedTurnEntryId(boundary, reason);
-    const branch = await this.getBranch();
-    const closing = questionExchangeOf(branch) === undefined ? abandonedExchangeResults(branch, options.protectedToolUseIds) : [];
+    // Only a dead owner's record reads how the turn ended, which needs every
+    // background wait, also through repeated runtime cuts.
+    const tail = await this.getBranchTail(options.ownerDead === true ? restoreDecision() : tailDecision());
+    const question = questionExchangeOf(tail);
+    const closing = question === undefined ? abandonedExchangeResults(tail, options.protectedToolUseIds) : [];
     let record: ConversationMessage | undefined;
     if (!await this.storage.getEntry(id)) {
       // A result that recovery committed for a dead owner's turn answers its
-      // call in the transcript, but that turn still ended in the crash. The
-      // results closed here are read the same way: the branch read before them.
-      const answeredToolUseIds = new Set(branch.flatMap((entry) =>
-        entry.kind === "message" && entry.message.kind === "toolResult" && !isRecoveredToolResultEntryId(entry.id) ? [entry.message.toolUseId] : []));
-      const work = await this.storage.readInterruptedWorkAfter(boundary, answeredToolUseIds);
+      // call in the transcript, but that turn still ended in the crash
+      // (`BranchEvidence.hasResult`, "own-turn"). The results closed here are read the
+      // same way: the work is read before they commit.
+      const evidence = this.branchEvidence();
+      const work = await this.storage.readInterruptedWorkAfter(boundary, (toolUseId) => evidence.hasResult(toolUseId, "own-turn"), closing.map(result => result.toolUseId));
       // Only recovery over a dead owner may read an unanswered message as an
       // unfinished turn: a live writer commits a task and its held input at
       // consecutive idle boundaries with no request between them. For the
@@ -337,8 +352,10 @@ export class ConversationTree {
       // the calls of its last step ran, left no work facts after the
       // boundary, but its record is what lets Resume find it and the
       // transcript name the exit.
-      const turnEnd = options.ownerDead === true ? chatTurnEndOf(branch, options.holdsWait) : undefined;
-      const unfinished = turnEnd?.recorded === false;
+      const turnEnd = options.ownerDead === true ? chatTurnEndOf(tail, options.holdsWait) : undefined;
+      // An assistant with no results yet looks like a finished answer to
+      // the turn-end reader. Closing its abandoned calls proves the cut.
+      const unfinished = (turnEnd?.recorded === false && question === undefined) || (options.ownerDead === true && closing.length > 0);
       // A planned cut of a background wait hands the wait to its successor.
       // When that successor died with no successor of its own, its exit is
       // what last cut the wait. A newest record of any other cut already
@@ -349,14 +366,14 @@ export class ConversationTree {
       // call it made, and no request has run since. Work after a branch that
       // ends at a person's question, answered or not, is that question's
       // exchange: its turn was not interrupted.
-      const unrecorded = hasInterruptedWork(work) && !endsAtTurnEnd(branch) && questionExchangeOf(branch) === undefined;
+      const unrecorded = hasInterruptedWork(work) && !endsAtTurnEnd(tail) && question === undefined;
       if (unrecorded || unfinished || cutWait) record = { kind: "user", content: interruptedWorkMessage(work, reason), origin: "system" };
     }
     if (closing.length > 0 || record) {
       const outcome = await this.appendMessages([...closing, ...(record ? [record] : [])], [...closing.map(() => undefined), ...(record ? [id] : [])]);
       // A concurrent recovery of the same turn may have landed the same batch
       // first; only a branch that still lacks it is a failure.
-      if (outcome.kind === "notCommitted" && (abandonedExchangeResults(await this.getBranch(), options.protectedToolUseIds).length > 0 || (record && !await this.storage.getEntry(id)))) {
+      if (outcome.kind === "notCommitted" && (abandonedExchangeResults(await this.getBranchTail(), options.protectedToolUseIds).length > 0 || (record && !await this.storage.getEntry(id)))) {
         throw new Error("ConversationTree.recordInterruptedTurn failed", { cause: outcome.cause });
       }
     }

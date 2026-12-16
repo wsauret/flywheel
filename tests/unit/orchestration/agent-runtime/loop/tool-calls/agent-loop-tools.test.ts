@@ -1,20 +1,16 @@
-import { tmpdir } from "node:os"
+import { createEmit, EventBus } from "../../../../../../src/infra/substrate/events/event-bus.js"
+import { PersistenceWriteRefused } from "../../../../../../src/infra/substrate/store/event-store-types.js"
+import { subscribeSessionRuntimeFacts } from "../../../../../../src/orchestration/session/persistence/create-session-infra.js"
+import { createRunnerBusBridge } from "../../../../../../src/orchestration/agent-runtime/runner/bus-bridge.js"
+import { emitToolInputComplete } from "../../../../../../src/orchestration/agent-runtime/runner/emit.js"
 import { describe, expect, it } from "bun:test"
-
 import { createBackgroundExecutionOwner, type BackgroundExecutionOwner } from "../../../../../../src/orchestration/agent-runtime/background-execution/background-execution-owner.js"
 import { createBackgroundWorkRegistry } from "../../../../../../src/orchestration/session/control/background-work/background-work.js"
 import type { RuntimeTool, ToolResult } from "../../../../../../src/orchestration/agent-runtime/tools/types.js"
-import type { LLMClient, ProviderStreamEvent, StreamOptions, ToolCall } from "../../../../../../src/orchestration/agent-runtime/llm/types.js"
+import type { ToolCall } from "../../../../../../src/orchestration/agent-runtime/llm/types.js"
 import type { SessionFactWriter } from "../../../../../../src/orchestration/session/persistence/session-fact-writer.js"
-import { messageInput } from "../../../../../../src/infra/substrate/events/agent-loop-events.js"
-import { runAgentLoop } from "../../../../../../src/orchestration/agent-runtime/loop/agent-loop.js"
-import { createRequestToolSurface } from "../../../../../../src/orchestration/agent-runtime/request/request-tool-surface.js"
-import { asModelClient, fakeAttempt } from "../../_model-client.js"
 import { turnDispatchHarnesses } from "../../_turn-dispatch.js"
-import { RequestToolMap, testCapabilityModules, testKernelToolDeps, testRuntimeConfigCapture } from "../../../../../helpers/request-tool-surface.js"
-import { stableSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js"
-import { budgetCaptureSurface } from "../../context/_loop-fixtures.js"
-import { estimateConversationTokens, tokenCountingPolicy } from "../../../../../../src/orchestration/agent-runtime/compaction/token-counter.js"
+import { RequestToolMap } from "../../../../../helpers/request-tool-surface.js"
 import { discardingSessionFactWriter } from "../../../../../helpers/event-writer-doubles.js"
 
 const { harness, makeContext } = turnDispatchHarnesses()
@@ -38,6 +34,108 @@ function backgroundOwner(): BackgroundExecutionOwner {
 }
 
 describe("createTurnDispatcher", () => {
+  it("starts each parallel foreground or background call on its own input commit, not on a sibling or a flush", async () => {
+    const context = makeContext()
+    const owner = backgroundOwner()
+    const bus = new EventBus()
+    const sessionId = "session"
+    const bridge = createRunnerBusBridge({ sessionId, emit: createEmit(bus) })
+    const inputs: string[] = []
+    const started: string[] = []
+    const release = Promise.withResolvers<void>()
+    const foreground = Promise.withResolvers<void>()
+    const background = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    const writer = discardingSessionFactWriter({
+      async record(fact) {
+        if (fact.type !== "tool.input.completed") throw new Error("unexpected fact")
+        const toolUseId = String(fact.payload.toolUseId)
+        const position = inputs.push(toolUseId)
+        if (toolUseId === "foreground") await release.promise
+        return { ...fact, id: toolUseId, aggregateId: `session:${sessionId}`, sessionId, position, seq: position, timestamp: Date.now() }
+      },
+      flush: async () => { throw new Error("admission must not flush the lane") },
+    })
+    const subscription = subscribeSessionRuntimeFacts(bus, { sessionId, sessionEventWriter: writer })
+    const tools = new RequestToolMap()
+    for (const name of ["foreground", "background"] as const) {
+      tools.set(name, {
+        ...makeTool(async () => {
+          started.push(name)
+          if (name === "foreground") foreground.resolve()
+          else background.resolve()
+          await finish.promise
+          return { content: "done", outcome: "ok" }
+        }, name),
+        isConcurrencySafe: true,
+        execution: { mode: name, traceKind: "tool" },
+      })
+    }
+    const turn = harness({ tools, background: owner, toolContext: { ...context, sessionId, conversationId: "conversation", sessionEventWriter: writer } })
+    const calls = [...tools.keys()].map(name => ({ id: name, name, input: {}, modelRequestId: "request" }))
+    try {
+      for (const call of calls) {
+        const registered = turn.onToolUse(call)
+        emitToolInputComplete(bridge.onEvent, { ...registered, execution: { mode: tools.get(call.name)!.execution!.mode, trace_kind: "tool" } })
+      }
+      await background.promise
+      expect(inputs).toEqual(["foreground", "background"])
+      expect(started).toEqual(["background"])
+      release.resolve()
+      await foreground.promise
+      expect(started).toEqual(["background", "foreground"])
+      finish.resolve()
+      expect((await turn.settle(calls)).toolResults.map(result => result.toolUseId)).toEqual(["foreground", "background"])
+    } finally {
+      release.resolve()
+      finish.resolve()
+      await owner.close()
+      subscription.unsubscribe()
+      await bus.dispose()
+    }
+  })
+
+  it.each(["refused", "disposed", "wrong request", "wrong session", "wrong call", "dropped", "stopped"])("never executes an input without the matching commit: %s", async (fault) => {
+    const context = makeContext()
+    const sessionId = "session"
+    const bus = new EventBus()
+    const controller = new AbortController()
+    const bridge = createRunnerBusBridge({ sessionId, emit: createEmit(bus), isLive: () => fault !== "dropped" })
+    const refusal = new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 })
+    let ran = false
+    const tool = makeTool(async () => { ran = true; return { content: "ran", outcome: "ok" } })
+    const writer = discardingSessionFactWriter({
+      async record(fact) {
+        if (fact.type !== "tool.input.completed") throw new Error("unexpected fact")
+        if (fault === "refused" || fault === "stopped") throw refusal
+        if (fault === "disposed") return null
+        return {
+          ...fact, id: "event", aggregateId: `session:${sessionId}`, sessionId: fault === "wrong session" ? "other" : sessionId,
+          seq: 1, position: 1, timestamp: Date.now(),
+          payload: { ...fact.payload, modelRequestId: fault === "wrong request" ? "other" : "request", toolUseId: fault === "wrong call" ? "other" : "tool" },
+        }
+      },
+    })
+    const subscription = subscribeSessionRuntimeFacts(bus, { sessionId, sessionEventWriter: writer })
+    const turn = harness({
+      tools: new RequestToolMap([[tool.name, tool]]), signal: controller.signal,
+      toolContext: { ...context, sessionId, conversationId: "conversation", sessionEventWriter: writer },
+    })
+    try {
+      const call = turn.onToolUse({ id: "tool", name: tool.name, input: {}, modelRequestId: "request" })
+      emitToolInputComplete(bridge.onEvent, { ...call, execution: { mode: "foreground", trace_kind: "tool" } })
+      if (fault === "stopped") controller.abort()
+      const failure = await turn.settle([call]).catch((error: unknown) => error)
+      expect(ran).toBe(false)
+      expect(failure).toBeInstanceOf(PersistenceWriteRefused)
+      if (fault === "refused" || fault === "stopped") expect(failure).toBe(refusal)
+      expect(turn.events).toEqual([])
+    } finally {
+      subscription.unsubscribe()
+      await bus.dispose()
+    }
+  })
+
   it("An aborted turn aborts its running tool calls through the turn signal", async () => {
     const turnAbort = new AbortController()
     const toolStarted = Promise.withResolvers<AbortSignal>()
@@ -398,10 +496,23 @@ describe("createTurnDispatcher", () => {
     expect(batch.toolResults.map((result) => result.toolUseId)).toEqual(["tool_first"])
   })
 
-  it("uses one normalized input object for dynamic admission and execution", async () => {
+  it("commits the one normalized input object that dynamic admission and execution use", async () => {
     const order: string[] = []
     let admittedInput: Readonly<{ [key: string]: unknown }> | undefined
     let executedInput: { [key: string]: unknown } | undefined
+    const committedInputs: unknown[] = []
+    const sessionId = "session"
+    const bus = new EventBus()
+    const bridge = createRunnerBusBridge({ sessionId, emit: createEmit(bus) })
+    const writer = discardingSessionFactWriter({
+      async record(fact) {
+        if (fact.type !== "tool.input.completed") throw new Error("unexpected fact")
+        order.push("input committed")
+        committedInputs.push(fact.payload.input)
+        return { ...fact, id: "input", aggregateId: `session:${sessionId}`, sessionId, position: 1, seq: 1, timestamp: Date.now() }
+      },
+    })
+    const subscription = subscribeSessionRuntimeFacts(bus, { sessionId, sessionEventWriter: writer })
     const tool: RuntimeTool = {
       ...makeTool(async (input): Promise<ToolResult> => {
         order.push("execute")
@@ -410,25 +521,36 @@ describe("createTurnDispatcher", () => {
       }, "dynamic"),
       inputSchema: {
         type: "object",
-        properties: { amount: { type: "number" } },
+        properties: { amount: { type: "number" }, unit: { type: "string" } },
         required: ["amount"],
         additionalProperties: false,
       },
+      prepareAdmission: async (input) => ({ repair: { input: { ...input, unit: "seconds" }, notice: "Note: the amount was read as seconds." } }),
       isConcurrencySafe: (input) => {
         order.push("admission")
         admittedInput = input
         return true
       },
     }
-    const call: ToolCall = { id: "tool_dynamic", name: "dynamic", input: { amount: "7" } }
-    const turn = harness({ tools: new RequestToolMap([[tool.name, tool]]) })
+    const call: ToolCall = { id: "tool_dynamic", name: "dynamic", input: { amount: "7" }, modelRequestId: "request" }
+    const turn = harness({
+      tools: new RequestToolMap([[tool.name, tool]]),
+      toolContext: { ...makeContext(), sessionId, conversationId: "conversation", sessionEventWriter: writer },
+    })
 
-    turn.onToolUse(call)
-    await turn.settle([call])
+    try {
+      const registered = turn.onToolUse(call)
+      emitToolInputComplete(bridge.onEvent, { ...registered, execution: { mode: "foreground", trace_kind: "tool" } })
+      await turn.settle([call])
+    } finally {
+      subscription.unsubscribe()
+      await bus.dispose()
+    }
 
-    expect(order).toEqual(["admission", "execute"])
+    expect(order).toEqual(["input committed", "admission", "execute"])
     expect(admittedInput).toBe(executedInput)
-    expect(executedInput).toEqual({ amount: 7 })
+    expect(executedInput).toEqual({ amount: 7, unit: "seconds" })
+    expect(committedInputs).toEqual([executedInput])
   })
 
   it("serializes invalid input through its validation result without admission or execution", async () => {
@@ -462,181 +584,4 @@ describe("createTurnDispatcher", () => {
     expect(result.toolResults[0]?.content[0]).toMatchObject({ type: "text", text: expect.stringContaining("expected as `number`") })
   })
 
-})
-
-describe("per-request tool surface", () => {
-  /** Records the tool schemas of every provider request the loop makes. */
-  function capturingClient(responses: Array<{ events: ProviderStreamEvent[] }>, model = "test-model") {
-    const requests: StreamOptions["tools"][] = []
-    let callIndex = 0
-    const client: LLMClient = {
-      ...fakeAttempt("anthropic_api", model),
-      async *streamWithTools(options: StreamOptions): AsyncGenerator<ProviderStreamEvent> {
-        requests.push(options.tools)
-        const response = responses[callIndex++]
-        if (!response) throw new Error("No more mock responses")
-        for (const event of response.events) yield event
-      },
-    }
-    return { client: asModelClient(client), requests }
-  }
-
-  function probeTool(name: string, schema: { [key: string]: unknown }): RuntimeTool {
-    return {
-      name,
-      action: "ui_meta",
-      description: `${name} tool`,
-      inputSchema: { type: "object", properties: schema },
-      isConcurrencySafe: true,
-      execute: async () => ({ content: "ran", outcome: "ok" }),
-    }
-  }
-
-  function requestPlan(tools: RequestToolMap, omitted: ReadonlyArray<{ name: string; reason: string }> = []) {
-    return { eligibleTools: tools, tools, omitted, usable: new Set(tools.keys()), turnedOff: [], registrationIds: new Map([...tools.keys()].map((name) => [name, name])), registrationIdentities: new Map([...tools.keys()].map((name) => [name, name])), kernel: testKernelToolDeps() }
-  }
-  async function dynamicRequestSurface(plan: Parameters<typeof createRequestToolSurface>[0]) {
-    const surface = await createRequestToolSurface(plan, testCapabilityModules, testRuntimeConfigCapture)
-    return {
-      async resolve() {
-        const resolved = await surface.resolve()
-        return { ...resolved, executionAdmission: (toolName: string) => resolved.tools.has(toolName) ? { ok: true as const } : resolved.executionAdmission(toolName) }
-      },
-      current() {
-        const current = surface.current()
-        return { ...current, executionAdmission: (toolName: string) => current.tools.has(toolName) ? { ok: true as const } : current.executionAdmission(toolName) }
-      },
-    }
-  }
-
-  const answer = (text: string) => ({
-    events: [{ kind: "text_delta", text, blockKey: "text" }, { kind: "done", stopReason: "end_turn" }] satisfies ProviderStreamEvent[],
-  })
-
-  it("advertises the surface planned for each request, so a parked runner changes schema", async () => {
-    let confirmationRequired = false
-    const surface = await dynamicRequestSurface(() => requestPlan(
-      new RequestToolMap([["workflow", probeTool("workflow", confirmationRequired ? { confirmation_id: { type: "string" } } : {})]]),
-    ))
-    const { client, requests } = capturingClient([answer("first"), answer("second")])
-    let sent = 0
-
-    await runAgentLoop({
-      client,
-      tools: surface,
-      systemPrompt: () => stableSystemPrompt("test"),
-      instruction: "work",
-      executionCwd: tmpdir(),
-      userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(),
-      providerSessionKey: "dynamic-surface", promptCacheKey: "dynamic-surface", artifactScopeId: "dynamic-surface", retrievalSessionId: "dynamic-surface",
-      persistence: { history: { append: () => {} } },
-      seed: { kind: "fresh" },
-      onEvent: () => {},
-      inputSource: {
-        drainPending: () => {
-          // The second request is sent only after the first one completed, so
-          // the schema change lands on a request the loop had not planned yet.
-          if (requests.length < 1 || sent++ > 0) return null
-          confirmationRequired = true
-          return messageInput("again")
-        },
-        prepareWaitForInput: () => ({ commit: async () => null, cancel: async () => {} }),
-      },
-    })
-
-    expect(requests[0]?.map((tool) => tool.input_schema)).toEqual([{ type: "object", properties: {} }])
-    expect(requests[1]?.map((tool) => tool.input_schema)).toEqual([
-      { type: "object", properties: { confirmation_id: { type: "string" } } },
-    ])
-  })
-
-
-  it("dispatches each response through the exact map that request advertised", async () => {
-    let exposed = true
-    const surface = await dynamicRequestSurface(() => (exposed
-      ? requestPlan(new RequestToolMap([["probe", probeTool("probe", {})]]))
-      : requestPlan(new RequestToolMap(), [{ name: "probe", reason: "Skills is turned off. Turn it on in Settings, or remove it from disabled_modules in flywheel.toml" }])))
-    const results: string[] = []
-    const { client, requests } = capturingClient([
-      { events: [{ kind: "tool_use", toolCall: { id: "tc_1", name: "probe", input: {} } }, { kind: "done", stopReason: "tool_use" }] },
-      answer("first done"),
-      { events: [{ kind: "tool_use", toolCall: { id: "tc_2", name: "probe", input: {} } }, { kind: "done", stopReason: "tool_use" }] },
-      answer("second done"),
-    ])
-    let sent = 0
-
-    await runAgentLoop({
-      client,
-      tools: surface,
-      systemPrompt: () => stableSystemPrompt("test"),
-      instruction: "work",
-      executionCwd: tmpdir(),
-      userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(),
-      providerSessionKey: "dynamic-surface-removal", promptCacheKey: "dynamic-surface-removal", artifactScopeId: "dynamic-surface-removal", retrievalSessionId: "dynamic-surface-removal",
-      persistence: { history: { append: () => {} } },
-      seed: { kind: "fresh" },
-      onEvent: (event) => {
-        if (event.kind === "tool_result") results.push(event.content.map((part) => (part.type === "text" ? part.text : "")).join(""))
-      },
-      inputSource: {
-        drainPending: () => {
-          if (requests.length < 2 || sent++ > 0) return null
-          exposed = false
-          return messageInput("again")
-        },
-        prepareWaitForInput: () => ({ commit: async () => null, cancel: async () => {} }),
-      },
-    })
-
-    expect(requests[0]?.map((tool) => tool.name)).toEqual(["probe"])
-    expect(requests[2]?.map((tool) => tool.name)).toEqual([])
-    expect(results[0]).toBe("ran")
-    expect(results[1]).toContain("Unknown tool")
-  })
-
-
-  it("recaptures an empty budget summary without reintroducing omitted tools", async () => {
-    let exposed = true
-    const capture = await budgetCaptureSurface(() => exposed
-      ? new Map([["probe", probeTool("probe", {})]])
-      : new Map(), [
-      [{ events: [{ kind: "done", stopReason: "end_turn" }] }],
-      [answer("final summary")],
-    ], (requestCount) => {
-      if (requestCount !== 1) return
-      exposed = false
-      capture.advance()
-    })
-    const saved: unknown[] = []
-
-    const terminal = await runAgentLoop({
-      client: capture.client,
-      tools: capture.surface,
-      systemPrompt: (attempt, profile) => stableSystemPrompt(`${attempt.model} profile ${profile.id}`),
-      instruction: "work",
-      executionCwd: tmpdir(),
-      userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(), retrievalSessionId: "budget-exhaustion",
-      providerSessionKey: "budget-conversation", promptCacheKey: "budget-conversation", artifactScopeId: "budget-artifacts",
-      maxLLMCalls: 0,
-      requestAudit: capture.requestAudit,
-      handoff: { onContent: () => {} },
-      persistence: { history: { append: (message) => { saved.push(message) } } },
-      seed: { kind: "fresh" },
-      onEvent: () => {},
-    })
-
-    expect(terminal.kind).toBe("budget_exhausted")
-    expect(capture.requests.map(({ options }) => options.tools.map(({ name }) => name))).toEqual([["probe"], []])
-    expect(capture.admissions).toEqual([{ generation: 0, uses: 1 }, { generation: 1, uses: 1 }])
-    expect(capture.requests.map(({ generation }) => generation)).toEqual([0, 1])
-    expect(capture.requests.map(({ options }) => options.providerSessionKey)).toEqual(["budget-conversation", "budget-conversation"])
-    expect(capture.requests.map(({ options }) => options.providerOptions?.openai?.text_verbosity)).toEqual(["low", "high"])
-    expect(capture.audits.map(({ interactionProfileId }) => interactionProfileId)).toEqual(["default", "default"])
-    expect(capture.audits.map(({ systemPrompt }) => systemPrompt)).toEqual(["claude-opus-3 profile default", "gpt-6-luna profile default"])
-    expect(capture.audits.map(({ omittedTools }) => omittedTools)).toEqual([[], []])
-    expect(capture.audits[1]!.estimatedContextTokens - capture.audits[1]!.attemptStaticTokens).toBe(
-      estimateConversationTokens(capture.requests[1]!.options.messages, tokenCountingPolicy("gpt-6-luna", "openai")),
-    )
-    expect(saved).toContainEqual(expect.objectContaining({ kind: "assistant", content: [{ type: "text", text: "final summary" }] }))
-  })
 })

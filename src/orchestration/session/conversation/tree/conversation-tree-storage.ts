@@ -4,11 +4,14 @@ import { runInTaskSlices, runToCompletion, type TaskSliceScheduling } from "../.
 import { chatEntriesFacts, parseConversationTreeFact, type ConversationTreeFact } from "../conversation-facts.js"
 import { extractTreeFactStorage } from "./conversation-tree-content-extraction.js"
 import { hydrateHeldAttachments } from "../queued-user-inputs.js"
-import { branchVisibleTranscriptWork, createConversationTreeProjection, pinConversationTreeProjection, type ConversationTreeProjectionState, type ConversationTreeTranscriptEntry, type DegradedTranscriptRecord, type DegradedTranscriptSequence } from "../conversation-projection.js"
+import { branchVisibleTranscriptWork, createConversationTreeProjection, currentBranchNewestFirst, pinConversationTreeProjection, type ConversationTreeProjectionState, type ConversationTreeTranscriptEntry } from "../conversation-projection.js"
+import type { DegradedTranscriptRecord, DegradedTranscriptSequence } from "../indexes/degraded-records.js"
 import type { LeafEntry, ConversationEntry } from "../conversation-entry-types.js"
 import { validateBranchExtensionWork, walkBranchWork, type BranchWalkGap } from "./conversation-tree-context.js"
 import { readInterruptedWork, type InterruptedWork } from "./interrupted-turn-summary.js"
+import type { TailDecider } from "../turn-end-record.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
+import { ProjectionPageError, recoverProjectionPages } from "../../../../infra/substrate/projection/projection-pages.js"
 
 const log = Log.create({ service: "conversation-tree" })
 
@@ -87,6 +90,10 @@ interface StorageOptions {
   writer?: AsyncEventAppender
 }
 
+/** The guarded store of one conversation tree. A read or a guarded write
+ *  that meets a damaged page of the saved fold runs again: the projection
+ *  folds the facts again on the next refresh, and a write appends nothing
+ *  before its reads (ARCH-SUBSTRATE-013). */
 export class ConversationTreeStorage {
   private disposed = false
   /** The uncommitted turn this process is writing, root-to-tip.
@@ -227,9 +234,11 @@ export class ConversationTreeStorage {
     return this.state.leafId
   }
 
-  async getEntry(id: string): Promise<ConversationEntry | undefined> {
-    await this.refresh()
-    return this.state.entriesById[id]
+  getEntry(id: string): Promise<ConversationEntry | undefined> {
+    return recoverProjectionPages(async () => {
+      await this.refresh()
+      return this.state.entriesById[id]
+    })
   }
 
   /** One refresh, then the whole cached projection slice. A read-only consumer
@@ -266,9 +275,18 @@ export class ConversationTreeStorage {
     }
   }
 
-  async captureCommittedActiveBranch(scheduling?: TaskSliceScheduling): Promise<CommittedActiveBranchCapture> {
-    const input = await this.captureInput()
-    return runInTaskSlices("conversation:active-branch", this.committedActiveBranchWork(input), scheduling)
+  /** Context and fork must cross the Worker's recovery gate before they
+   *  take a leaf. Display reads do not wait for deferred repairs. */
+  async captureGuardedInput(): Promise<ConversationInputCapture> {
+    await this.store.settleBefore?.([this.sessionId])
+    return this.captureInput()
+  }
+
+  captureCommittedActiveBranch(scheduling?: TaskSliceScheduling): Promise<CommittedActiveBranchCapture> {
+    return recoverProjectionPages(async () => {
+      const input = await this.captureGuardedInput()
+      return runInTaskSlices("conversation:active-branch", this.committedActiveBranchWork(input), scheduling)
+    })
   }
 
   /** Copy one capture's committed active branch. Pending entries and
@@ -293,31 +311,57 @@ export class ConversationTreeStorage {
 
   /** The active branch, read through one refresh, so its leaf and its
    *  entries come from the same state. */
-  async getActiveBranch(): Promise<ConversationEntry[]> {
-    const input = await this.captureInput()
-    return runInTaskSlices("conversation:branch", this.branchWork(input, false))
+  getActiveBranch(): Promise<ConversationEntry[]> {
+    return recoverProjectionPages(async () => {
+      const input = await this.captureInput()
+      return runInTaskSlices("conversation:branch", this.branchWork(input, false))
+    })
   }
 
-  async getPathToRoot(leafId: string | null): Promise<ConversationEntry[]> {
-    const input = await this.captureInput()
-    return runInTaskSlices("conversation:branch", this.branchWork({ ...input, leafId }, false))
+  /** The newest committed entries of the active branch, oldest first, read
+   *  through one refresh: from the leaf, one entry at a time, until `decides`
+   *  says that the tail suffices, or to the root. The read touches only the
+   *  entries of the tail, never the history before it. */
+  getBranchTail(decides: TailDecider<ConversationEntry>): Promise<ConversationEntry[]> {
+    return recoverProjectionPages(async () => {
+      await this.refresh()
+      const tail: ConversationEntry[] = []
+      for (const entry of currentBranchNewestFirst(this.state)) {
+        tail.unshift(entry)
+        if (decides([entry], tail)) break
+      }
+      return tail
+    })
+  }
+
+  getPathToRoot(leafId: string | null): Promise<ConversationEntry[]> {
+    return recoverProjectionPages(async () => {
+      const input = await this.captureInput()
+      return runInTaskSlices("conversation:branch", this.branchWork({ ...input, leafId }, false))
+    })
   }
 
   /** Display-only branch projection. Degraded records never enter tree topology or model context. */
-  async getTranscriptToRoot(leafId: string | null): Promise<ConversationTreeTranscriptEntry[]> {
-    const input = await this.captureInput()
-    return runInTaskSlices("conversation:transcript", this.transcriptWork({ ...input, leafId }, false))
+  getTranscriptToRoot(leafId: string | null): Promise<ConversationTreeTranscriptEntry[]> {
+    return recoverProjectionPages(async () => {
+      const input = await this.captureInput()
+      return runInTaskSlices("conversation:transcript", this.transcriptWork({ ...input, leafId }, false))
+    })
   }
 
   /** Recovered branch used by provider context. It includes typed gaps in transcript order. */
-  async getRecoveredContextPathToRoot(leafId: string | null): Promise<ConversationTreeTranscriptEntry[]> {
-    const input = await this.captureInput()
-    return runInTaskSlices("conversation:recovered-context", this.transcriptWork({ ...input, leafId }, true))
+  getRecoveredContextPathToRoot(leafId: string | null): Promise<ConversationTreeTranscriptEntry[]> {
+    return recoverProjectionPages(async () => {
+      const input = await this.captureInput()
+      return runInTaskSlices("conversation:recovered-context", this.transcriptWork({ ...input, leafId }, true))
+    })
   }
 
-  async getContextPathToRoot(leafId: string | null): Promise<ConversationEntry[]> {
-    const input = await this.captureInput()
-    return runInTaskSlices("conversation:context-branch", this.branchWork({ ...input, leafId }, true))
+  getContextPathToRoot(leafId: string | null): Promise<ConversationEntry[]> {
+    return recoverProjectionPages(async () => {
+      const input = await this.captureInput()
+      return runInTaskSlices("conversation:context-branch", this.branchWork({ ...input, leafId }, true))
+    })
   }
 
   /** The captured branch with its visible degraded records in transcript order.
@@ -336,9 +380,10 @@ export class ConversationTreeStorage {
 
   /** The work that this conversation's session recorded after `boundary`:
    *  the turn's tool calls and file changes, which the conversation aggregate
-   *  does not carry. Calls in `answeredToolUseIds` count as finished. */
-  readInterruptedWorkAfter(boundary: number, answeredToolUseIds: ReadonlySet<string>): Promise<InterruptedWork> {
-    return readInterruptedWork(this.store, { sessionId: this.sessionId, conversationId: this.conversationId, answeredToolUseIds }, boundary)
+   *  does not carry. Excludes answered calls and includes earlier nested
+   *  work of the calls this interruption closes. */
+  readInterruptedWorkAfter(boundary: number, isAnswered: (toolUseId: string) => boolean, closingToolUseIds?: readonly string[]): Promise<InterruptedWork> {
+    return readInterruptedWork(this.store, { sessionId: this.sessionId, conversationId: this.conversationId, isAnswered, closingToolUseIds }, boundary)
   }
 
   /** The in-flight cells of the kinds `kinds` that this conversation's session holds, with the attachments of each held input resolved. */
@@ -405,16 +450,18 @@ export class ConversationTreeStorage {
 
   /** Append a deterministic entry once, converging concurrent writers: the
    *  append commits nothing when the tree already holds `entryId`. */
-  async appendEntryIfAbsent(entryId: string, extend: BranchExtension, inFlight?: readonly InFlightWrite[]): Promise<AppendOutcome> {
-    try {
-      const outcome = await this.extendBranch(async (state) => state.entriesById[entryId] ? [] : await extend(state), inFlight)
-      if (outcome.kind === "committed") return outcome
-      await this.refresh()
-      return this.state.entriesById[entryId] ? { kind: "committed" } : outcome
-    } catch (cause) {
-      await this.refresh()
-      return this.state.entriesById[entryId] ? { kind: "committed" } : { kind: "notCommitted", cause }
-    }
+  appendEntryIfAbsent(entryId: string, extend: BranchExtension, inFlight?: readonly InFlightWrite[]): Promise<AppendOutcome> {
+    return recoverProjectionPages(async () => {
+      try {
+        const outcome = await this.extendBranch(async (state) => state.entriesById[entryId] ? [] : await extend(state), inFlight)
+        if (outcome.kind === "committed") return outcome
+        await this.refresh()
+        return this.state.entriesById[entryId] ? { kind: "committed" } : outcome
+      } catch (cause) {
+        await this.refresh()
+        return this.state.entriesById[entryId] ? { kind: "committed" } : { kind: "notCommitted", cause }
+      }
+    })
   }
 
   /** Builds one guarded conversation append for an owner-composed atomic
@@ -426,15 +473,17 @@ export class ConversationTreeStorage {
   /** The guarded appends of the entries `extend` builds, for a caller that
    *  commits them in one transaction with its own facts. Empty when there is
    *  nothing to append. */
-  async prepareEntriesAppend(extend: BranchExtension): Promise<readonly GuardedEventStoreAppend[]> {
-    const expectedSeq = await this.store.aggregateSeq(this.aggregateId) + 1
-    await this.refresh()
-    const state = this.state
-    const entries = await extend(state)
-    if (isRefusal(entries)) throw entries.cause
-    if (entries.length === 0) return []
-    await runInTaskSlices("conversation:extension-check", validateBranchExtensionWork(branchTailNewestFirst(state, entries), entries))
-    return ConversationTreeStorage.prepareAppend({ conversationId: this.conversationId, sessionId: this.sessionId, entries, committed: state.entriesById, expectedSeq })
+  prepareEntriesAppend(extend: BranchExtension): Promise<readonly GuardedEventStoreAppend[]> {
+    return recoverProjectionPages(async () => {
+      const expectedSeq = await this.store.aggregateSeq(this.aggregateId) + 1
+      await this.refresh()
+      const state = this.state
+      const entries = await extend(state)
+      if (isRefusal(entries)) throw entries.cause
+      if (entries.length === 0) return []
+      await runInTaskSlices("conversation:extension-check", validateBranchExtensionWork(branchTailNewestFirst(state, entries), entries))
+      return ConversationTreeStorage.prepareAppend({ conversationId: this.conversationId, sessionId: this.sessionId, entries, committed: state.entriesById, expectedSeq })
+    })
   }
 
   /** Shared guarded append builder for live writers and synchronous startup
@@ -471,60 +520,70 @@ export class ConversationTreeStorage {
    *  commit, `extend` refuses, or the store refuses. Nothing to append
    *  commits nothing. A signal withdraws before writer admission only; an
    *  accepted append must finish and advance the projection. */
-  async extendBranch(extend: BranchExtension, inFlight?: readonly InFlightWrite[], signal?: AbortSignal, scheduling?: TaskSliceScheduling): Promise<AppendOutcome> {
-    for (;;) {
-      // Guard token BEFORE refresh: the batch must extend exactly the state
-      // `extend` and the validation below see. Captured after refresh, a
-      // foreign commit landing between the two reads would pass the guard
-      // against unvalidated state.
-      const expectedSeq = await this.store.aggregateSeq(this.aggregateId) + 1
-      await this.refresh()
-      const state = this.state
-      const entries = await extend(state)
-      if (isRefusal(entries)) return entries
-      if (entries.length === 0) return { kind: "committed" }
-      await runInTaskSlices("conversation:validate-append", validateEntriesWork(this.conversationId, entries, state.entriesById), scheduling)
-      // The write gate (ARCH-SESSIONS-053): every durable extension of a
-      // branch, a queued input and a cell swap included, passes it here. A
-      // refused batch lands no byte, and its caller keeps what it holds.
-      try {
-        await runInTaskSlices("conversation:extension-check", validateBranchExtensionWork(branchTailNewestFirst(state, entries), entries), scheduling)
-      } catch (cause) {
-        return { kind: "notCommitted", cause }
-      }
-      let result: GuardedAppendResult
-      try {
-        if (signal?.aborted) {
-          log.info("context reset withdrawn before writer admission", { conversationId: this.conversationId, sessionId: this.sessionId })
-          return { kind: "notCommitted", cause: signal.reason }
+  extendBranch(extend: BranchExtension, inFlight?: readonly InFlightWrite[], signal?: AbortSignal, scheduling?: TaskSliceScheduling): Promise<AppendOutcome> {
+    return recoverProjectionPages(async () => {
+      for (;;) {
+        // Guard token BEFORE refresh: the batch must extend exactly the state
+        // `extend` and the validation below see. Captured after refresh, a
+        // foreign commit landing between the two reads would pass the guard
+        // against unvalidated state.
+        const expectedSeq = await this.store.aggregateSeq(this.aggregateId) + 1
+        await this.refresh()
+        const state = this.state
+        const entries = await extend(state)
+        if (isRefusal(entries)) return entries
+        if (entries.length === 0) return { kind: "committed" }
+        await runInTaskSlices("conversation:validate-append", validateEntriesWork(this.conversationId, entries, state.entriesById), scheduling)
+        // The write gate (ARCH-SESSIONS-053): every durable extension of a
+        // branch, a queued input and a cell swap included, passes it here. A
+        // refused batch lands no byte, and its caller keeps what it holds. A
+        // damaged saved page is no refusal: the check runs again over the
+        // facts folded again.
+        try {
+          await runInTaskSlices("conversation:extension-check", validateBranchExtensionWork(branchTailNewestFirst(state, entries), entries), scheduling)
+        } catch (cause) {
+          if (cause instanceof ProjectionPageError) throw cause
+          return { kind: "notCommitted", cause }
         }
-        result = await this.appendGuardedFacts(chatEntriesFacts(this.conversationId, entries), expectedSeq, inFlight)
-      } catch (cause) {
-        return { kind: "notCommitted", cause }
+        let result: GuardedAppendResult
+        try {
+          if (signal?.aborted) {
+            log.info("context reset withdrawn before writer admission", { conversationId: this.conversationId, sessionId: this.sessionId })
+            return { kind: "notCommitted", cause: signal.reason }
+          }
+          result = await this.appendGuardedFacts(chatEntriesFacts(this.conversationId, entries), expectedSeq, inFlight)
+        } catch (cause) {
+          return { kind: "notCommitted", cause }
+        }
+        if (result.kind === "conflict") continue
+        this.pending = []
+        for (const event of result.events) this.state = await this.projection.apply(event)
+        for (const entry of entries) this.issued.delete(entry.id)
+        return { kind: "committed" }
       }
-      if (result.kind === "conflict") continue
-      this.pending = []
-      for (const event of result.events) this.state = await this.projection.apply(event)
-      for (const entry of entries) this.issued.delete(entry.id)
-      return { kind: "committed" }
-    }
+    })
   }
 
   /** Records the correction that the history owner plans for this
    *  conversation's stored damage (ARCH-SUBSTRATE-048), guarded on the state
    *  it planned from, so a racing append replans. Returns the plan that
    *  committed, or the clean or unclassified plan that recorded nothing. */
-  async correctHistory(): Promise<ConversationCorrectionPlan> {
-    for (;;) {
-      const expectedSeq = await this.store.aggregateSeq(this.aggregateId) + 1
-      await this.refresh()
-      const plan = planConversationCorrection(this.state)
-      if (plan.kind !== "correct") return plan
-      const result = await this.appendGuardedFacts(plan.corrections.map((correction) => conversationCorrectionFact(this.conversationId, correction)), expectedSeq)
-      if (result.kind === "conflict") continue
-      for (const event of result.events) this.state = await this.projection.apply(event)
-      return plan
-    }
+  /** Records the corrections that the history needs. `checkedThrough` is the
+   *  position through which a correction pass already checked the history,
+   *  so only the exchanges of later entries are read. */
+  correctHistory(checkedThrough = 0): Promise<ConversationCorrectionPlan> {
+    return recoverProjectionPages(async () => {
+      for (;;) {
+        const expectedSeq = await this.store.aggregateSeq(this.aggregateId) + 1
+        await this.refresh()
+        const plan = planConversationCorrection(this.state, checkedThrough)
+        if (plan.kind !== "correct") return plan
+        const result = await this.appendGuardedFacts(plan.corrections.map((correction) => conversationCorrectionFact(this.conversationId, correction)), expectedSeq)
+        if (result.kind === "conflict") continue
+        for (const event of result.events) this.state = await this.projection.apply(event)
+        return plan
+      }
+    })
   }
 
   async setLeafId(targetId: string | null): Promise<AppendOutcome> {
@@ -549,11 +608,13 @@ export class ConversationTreeStorage {
   /** A fresh entry id that differs from every committed id and from every
    *  id this handle issued since its last commit, so the entries of one
    *  batch never share an id. */
-  async allocateId(): Promise<string> {
-    await this.refresh()
-    const id = this.shortFreeId() ?? crypto.randomUUID().replace(/-/g, "")
-    this.issued.add(id)
-    return id
+  allocateId(): Promise<string> {
+    return recoverProjectionPages(async () => {
+      await this.refresh()
+      const id = this.shortFreeId() ?? crypto.randomUUID().replace(/-/g, "")
+      this.issued.add(id)
+      return id
+    })
   }
 
   /** Releases a reservation that will not be appended by this handle. */

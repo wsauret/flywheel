@@ -1,4 +1,5 @@
 import { createEventProjection, type EventProjection } from "../../../infra/substrate/projection/event-projection.js"
+import type { ProjectionPages } from "../../../infra/substrate/projection/projection-pages.js"
 import { heldProjection, pinHeldProjection, releaseHeldProjectionWhenUnpinned } from "../../../infra/substrate/projection/projection-registry.js"
 import type { DegradedBlock } from "../../../infra/substrate/events/output-blocks.js"
 import { asAsyncEventReadSurface, CorruptEventRowError, type AsyncEventReadSurface, type EventStoreReadSurface, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
@@ -11,56 +12,19 @@ import { TURN_END_ID_PREFIX } from "./turn-end-record.js"
 import { admitEntries, chatTreeViolation, entryLink, type AdmissionFrontier, type EntryLink } from "./conversation-entry-admission.js"
 import { canChangeToolState, salvageConversationTreeFact, type ConversationTreeFact, type DegradedEntrySource, type ConversationTreeSalvageResult, type InlineConversationTreeFact, type SalvagedConversationEntry } from "./conversation-facts.js"
 import { sessionMessageSources, sessionMessageSourcesSync, recoverSessionMessageProducer, type SessionMessageSources } from "../metadata/session-message-sources.js"
+import { BranchEvidence, type BranchSelection } from "./indexes/branch-evidence.js"
 import { ConversationContextIdentities } from "./indexes/context-identities.js"
+import { DegradedTranscriptSequence, type DegradedFrontier, type DegradedTranscriptRecord } from "./indexes/degraded-records.js"
 import { ConversationToolState } from "./indexes/tool-state.js"
 import { subagentCompletionRunIds } from "./queued-background-notifications.js"
-
-// `type` (not `interface`) so the shape carries the implicit index signature
-// `createEventProjection` requires of a projection state.
-export interface DegradedTranscriptRecord {
-  readonly kind: "degraded"
-  readonly event: Pick<StoredFact, "aggregateId" | "type" | "version" | "position">
-  readonly sourceEntryId?: string
-  readonly sourceParentId?: string
-  readonly ordinal: number
-  /** The stored bytes that the gap stands for: one entry of a batch, or the
-   *  whole fact when no single entry can carry them. */
-  readonly raw: unknown
-  readonly anchorLeafId: string | null
-  readonly block: DegradedBlock
-}
-
-
-export type ConversationTreeTranscriptEntry = ConversationEntry | DegradedTranscriptRecord
-export class DegradedTranscriptSequence {
-  readonly #records: DegradedTranscriptRecord[] = []
-  #unreadable = false
-
-  append(record: DegradedTranscriptRecord): void {
-    this.#records.push(record)
-    if (record.block.failureClass === "decode_failure") this.#unreadable = true
-  }
-
-  /** Whether some entry of this conversation could not be decoded, so an
-   *  entry whose parent is missing may have lost that parent to it. */
-  get unreadable(): boolean {
-    return this.#unreadable
-  }
-
-  materialize(): readonly DegradedTranscriptRecord[] {
-    return this.#records
-  }
-
-  get length(): number {
-    return this.#records.length
-  }
-}
 
 interface ConversationEntrySource {
   readonly position: number
   readonly eventId: string
   readonly entryOrdinal: number
 }
+
+export type ConversationTreeTranscriptEntry = ConversationEntry | DegradedTranscriptRecord
 
 /** The part of a durable conversation tree that the agent loop reads at start. */
 export type CommittedTree = Pick<ConversationTreeProjectionState, "leafId" | "entriesById"> & {
@@ -81,6 +45,7 @@ export type ConversationTreeProjectionState = {
   readonly toolState: ConversationToolState
   /** Run coverage from accepted durable completion entries, across all branches. */
   readonly completedNotificationRunIds: Set<string>
+  readonly branchEvidence: BranchEvidence
   leafId: string | null
   /** Store position of the `chat.tree.created` commit, or -1 before it folds.
    *  Floors the interruption sweep: facts written before this conversation
@@ -181,21 +146,75 @@ export function createConversationTreeProjection(
   reader: AsyncEventReadSurface,
   conversationId: string,
 ): EventProjection<ConversationTreeProjectionState> {
-  return heldProjection(reader, conversationTreeKey(conversationId), () => {
-    let sources: SessionMessageSources
-    return createEventProjection(reader, {
-      aggregateId: `conversation:${conversationId}`,
-      factTypes: CHAT_TREE_FACT_TYPES,
-      readsToolContent: true,
-      seed: async () => { sources = await sessionMessageSources(reader).replay(); return undefined },
-      initialState: () => initialState(reader),
-      reduce: (state, event, content) => reduceConversationTreeEvent(state, event, content, sources),
-      reduceCorruptRow: (state, corrupt) => {
-        appendDegraded(state, corruptEventEnvelope(corrupt), { ordinal: 0 }, state.leafId, "decode_failure")
-        return { ...state }
+  return heldProjection(reader, conversationTreeKey(conversationId), () =>
+    createEventProjection(reader, conversationTreeDefinition(reader, conversationId)))
+}
+
+/** The saved fold's format. Change it with any change to the fold or to a
+ *  collection it saves: a build of another version folds the history again. */
+const CONVERSATION_TREE_PAGES_VERSION = 2
+
+/** The scalars of a saved fold. Its indexes live in named page collections. */
+interface ConversationTreeFrontier {
+  readonly created: boolean
+  readonly conversationId?: string
+  readonly createdAt?: string
+  readonly leafId: string | null
+  readonly createdPosition: number
+  readonly assistantWatermark: number
+  readonly corrections: number
+  readonly degraded: DegradedFrontier
+  readonly toolState: ReturnType<ConversationToolState["frontier"]>
+  readonly branch: BranchSelection
+}
+
+function treeFrontier(state: ConversationTreeProjectionState): ConversationTreeFrontier {
+  // The saved context selection follows the selection, so select the leaf
+  // that this save names.
+  state.contextIdentities.at(state.leafId)
+  return {
+    created: state.created,
+    ...(state.conversationId === undefined ? {} : { conversationId: state.conversationId }),
+    ...(state.createdAt === undefined ? {} : { createdAt: state.createdAt }),
+    leafId: state.leafId,
+    createdPosition: state.createdPosition,
+    assistantWatermark: state.assistantWatermark,
+    corrections: state.corrections,
+    degraded: state.degraded.frontier(),
+    toolState: state.toolState.frontier(),
+    branch: state.branchEvidence.selection,
+  }
+}
+
+/** The tree fold of one conversation. It holds the sender sources and the
+ *  pages of its current fold. */
+function conversationTreeDefinition(reader: AsyncEventReadSurface, conversationId: string): Parameters<typeof createEventProjection<ConversationTreeProjectionState>>[1] {
+  let sources: SessionMessageSources
+  let pages: ProjectionPages | undefined
+  return {
+    aggregateId: `conversation:${conversationId}`,
+    factTypes: CHAT_TREE_FACT_TYPES,
+    readsToolContent: true,
+    seed: async () => { sources = await sessionMessageSources(reader).replay(); return undefined },
+    // A fold that starts again in memory has no pages.
+    initialState: () => {
+      pages = undefined
+      return conversationTreeState(reader)
+    },
+    pages: {
+      version: CONVERSATION_TREE_PAGES_VERSION,
+      open: (opened) => {
+        pages = opened
+        return conversationTreeState(reader, opened, opened.manifest<ConversationTreeFrontier>())
       },
-    })
-  })
+      snapshot: treeFrontier,
+    },
+    reduce: (state, event, content) => reduceConversationTreeEvent(state, event, content, sources, pages),
+    reduceCorruptRow: (state, corrupt) => {
+      appendDegraded(state, corruptEventEnvelope(corrupt), { ordinal: 0 }, state.leafId, "decode_failure")
+      return { ...state }
+    },
+  }
 }
 
 /** Keeps the held tree of one conversation over `reader` out of eviction until
@@ -215,19 +234,31 @@ export function releaseConversationTreeProjection(reader: AsyncEventReadSurface,
   releaseHeldProjectionWhenUnpinned(reader, conversationTreeKey(conversationId))
 }
 
-function initialState(reader: AsyncEventReadSurface): ConversationTreeProjectionState {
+/** An empty fold, or the fold that `saved` and its pages restore. */
+function conversationTreeState(reader: AsyncEventReadSurface, pages?: ProjectionPages, saved?: ConversationTreeFrontier): ConversationTreeProjectionState {
+  const entriesById = pages?.record<ConversationEntry>("entries") ?? {}
   return {
-    created: false, entriesById: {}, entrySourcesById: {}, contextIdentities: new ConversationContextIdentities(),
-    toolState: new ConversationToolState(reader), completedNotificationRunIds: new Set(), leafId: null,
-    createdPosition: -1, assistantWatermark: -1, degraded: new DegradedTranscriptSequence(), corrections: 0,
+    created: saved?.created ?? false,
+    ...(saved?.conversationId === undefined ? {} : { conversationId: saved.conversationId }),
+    ...(saved?.createdAt === undefined ? {} : { createdAt: saved.createdAt }),
+    entriesById,
+    entrySourcesById: pages?.record<ConversationEntrySource>("entry-sources") ?? {},
+    contextIdentities: new ConversationContextIdentities(pages, saved && { leafId: saved.leafId }, entriesById),
+    toolState: new ConversationToolState(reader, pages, saved?.toolState),
+    completedNotificationRunIds: pages?.set("notification-runs") ?? new Set(),
+    branchEvidence: new BranchEvidence(pages, saved?.branch),
+    leafId: saved?.leafId ?? null,
+    createdPosition: saved?.createdPosition ?? -1,
+    assistantWatermark: saved?.assistantWatermark ?? -1,
+    degraded: new DegradedTranscriptSequence(pages, saved?.degraded),
+    corrections: saved?.corrections ?? 0,
   }
 }
-
 /** Synchronous startup recovery uses the same historical fold before async owners exist.
  * The sender sources read every session creation, so a caller that folds many
  * conversations keeps one `sessionMessageSourcesSync` read and passes its result in. */
 export function readConversationSnapshotSync(reader: EventStoreReadSurface, conversationId: string, sources: SessionMessageSources = sessionMessageSourcesSync(reader)()): ConversationTreeProjectionState {
-  let state = initialState(asAsyncEventReadSurface(reader))
+  let state = conversationTreeState(asAsyncEventReadSurface(reader))
   for (const fact of reader.readTolerant({ aggregateId: `conversation:${conversationId}`, types: CHAT_TREE_FACT_TYPES })) {
     if (fact instanceof CorruptEventRowError) {
       appendDegraded(state, corruptEventEnvelope(fact), { ordinal: 0 }, state.leafId, "decode_failure")
@@ -243,7 +274,7 @@ export async function readConversationSnapshot(
   conversationId: string,
   upperPosition: number,
 ): Promise<ConversationTreeProjectionState> {
-  let state = initialState(reader)
+  let state = conversationTreeState(reader)
   const sources = await sessionMessageSources(reader).replay()
   let afterPosition = 0
   while (true) {
@@ -283,6 +314,7 @@ function reduceConversationTreeEvent(
   event: StoredFact,
   toolContent: ContentResolver,
   sources: SessionMessageSources,
+  pages?: ProjectionPages,
 ): ConversationTreeProjectionState {
   const decoded = salvageReplayEvent(event, toolContent)
   if (decoded.kind === "degraded") {
@@ -351,16 +383,17 @@ function reduceConversationTreeEvent(
         moved[entryId] = { ...entry, message: { ...entry.message, executionDirectory: directory } }
       }
       Object.assign(state.entriesById, moved)
+      state.branchEvidence.moved(state.entriesById)
       return { ...state }
     }
     case "chat.tool_state.changed": {
       const updates = state.toolState.annotate(event, fact.payload.changes, toolContent, (ordinal) =>
-        appendDegraded(state, event, { ordinal, raw: fact.payload.changes[ordinal] }, state.leafId, "decode_failure"))
+        appendDegraded(state, event, { ordinal, raw: fact.payload.changes[ordinal] }, state.leafId, "decode_failure"), state.entriesById)
       for (const entry of updates) Object.assign(state.entriesById, { [entry.id]: entry })
       return { ...state }
     }
     case "chat.entries.corrected":
-      return applyCorrection(state, event, fact.payload.entries)
+      return applyCorrection(state, event, fact.payload.entries, pages)
   }
 }
 
@@ -376,13 +409,15 @@ function reduceConversationTreeEvent(
  *  `corrections` counts the revisions, so a cache of a branch keys on it.
  *  The content identities of every restated entry and of its descendants
  *  are recomputed once for the new revision. A correction is recorded once
- *  per damaged conversation, so this copy is not on a hot path. */
+ *  per damaged conversation, so this copy is not on a hot path. A saved fold
+ *  takes the new revision in a new collection of the same name. */
 function applyCorrection(
   state: ConversationTreeProjectionState,
   event: StoredFact,
   entries: readonly ConversationEntry[],
+  pages: ProjectionPages | undefined,
 ): ConversationTreeProjectionState {
-  const entriesById: StringMap<ConversationEntry> = { ...state.entriesById }
+  const entriesById: StringMap<ConversationEntry> = Object.assign(pages?.replaceRecord<ConversationEntry>("entries") ?? {}, state.entriesById)
   for (const [ordinal, corrected] of entries.entries()) {
     // Parents come first, so an inserted entry's parent is already indexed.
     if (corrected.parentId !== null && !entriesById[corrected.parentId]) {
@@ -395,6 +430,7 @@ function applyCorrection(
   }
   const descendants = descendantsInOrder(entriesById, new Set(entries.map((entry) => entry.id)))
   for (const restated of descendants) state.contextIdentities.append(restated, entriesById)
+  state.branchEvidence.corrected(state.leafId, entriesById)
   return { ...state, entriesById, toolState: state.toolState.corrected(descendants, state.leafId), corrections: state.corrections + 1 }
 }
 
@@ -470,6 +506,7 @@ function appendEntries(
   const degraded: DegradedTranscriptRecord[] = []
   const contextUpdates: (ConversationEntry | DegradedTranscriptRecord)[] = []
   let answered = false
+  state.branchEvidence.batch()
   for (const admission of admissions) {
     if (admission.kind === "degraded") {
       const record = degradedRecord(event, admission.source, admission.anchorLeafId, admission.failureClass)
@@ -499,6 +536,7 @@ function appendEntries(
     if (update.kind === "degraded") state.contextIdentities.appendGap(update.anchorLeafId, JSON.stringify(update.raw))
     else {
       state.contextIdentities.append(update, state.entriesById)
+      state.branchEvidence.append(update, state.entriesById)
       // This append-only set shares the accepted-entry index's commit boundary.
       for (const id of subagentCompletionRunIds(update.id)) state.completedNotificationRunIds.add(id)
     }

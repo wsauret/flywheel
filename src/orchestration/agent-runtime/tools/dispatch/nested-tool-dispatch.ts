@@ -1,5 +1,6 @@
 import { Cause, Effect, Exit, Fiber, Scope } from "effect";
 import { PersistenceWriteRefused } from "../../../../infra/substrate/store/event-store-types.js";
+import { requireToolInputCommit, toolInputRefusal } from "../../../session/persistence/session-fact-writer.js";
 import { toolExpression } from "./tool-expression.js";
 import { awaitWithAbortSignal, mergeAbortSignals } from "../../../../infra/timing/abort.js";
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
@@ -17,7 +18,7 @@ import { readJsonValue } from "../../../../infra/providers/llm/json-parse.js";
 import { asRecord } from "../../../../infra/guards/record.js";
 import { describeInputRepair } from "../input/coerce-input.js";
 import type { ExecutionWhitelist } from "./tool-policy.js";
-import { executePreparedTool, prepareToolCall, preparedToolAdmission, withInputRepairNotice, type ExecutionAdmission, type PreparedToolCall, type ToolExecutionGate } from "./tool-dispatch.js";
+import { ensureAdmissionPrepared, executePreparedTool, prepareToolCall, preparedToolAdmission, withInputRepairNotice, type ExecutionAdmission, type PreparedToolCall, type ToolExecutionGate } from "./tool-dispatch.js";
 import type { ToolConcurrencyGate } from "./tool-concurrency-gate.js";
 import type { RuntimeTool, RuntimeToolInput, ToolContext, ToolDispatchContext, ToolResult } from "../types.js";
 import type { ToolCall } from "../../llm/types.js";
@@ -75,12 +76,8 @@ export function executeDispatchedTool(options: ToolDispatchExecutionOptions): Ef
   return Effect.gen(function* () {
     const refused = context.refuseAfterHandoff?.(prepared.call);
     if (refused) { options.onSettled?.(refused); return refused; }
-    const repairNotice = prepared.repairNotice;
     const admission = yield* Effect.promise(() => preparedToolAdmission(prepared, context, options.admissionSignal));
     if (prepared.validationResult !== undefined) {
-      // Name and JSON-envelope repairs remain true when later argument
-      // validation discards its own unsuccessful repairs.
-      prepared.repairNotice ??= repairNotice;
       const result = withInputRepairNotice(prepared, prepared.validationResult);
       options.onSettled?.(result);
       return result;
@@ -160,6 +157,7 @@ export function executeDispatchedTool(options: ToolDispatchExecutionOptions): Ef
 
 interface NestedEntry {
   readonly call: ToolCall;
+  refusal?: PersistenceWriteRefused;
   terminal?: ToolResult;
   fiber?: Fiber.Fiber<ToolResult, PersistenceWriteRefused>;
 }
@@ -235,7 +233,12 @@ export function createNestedToolDispatchBatch(options: {
       // the caller's own diagnostic replaces (ARCH-TOOLS-009).
       if (tool === undefined) return yield* refuse({ content: `Unknown tool '${prepared.call.name}'.`, outcome: "error" });
       if (prepared.validationResult !== undefined) return yield* refuse(prepared.validationResult);
-      yield* publish(options.publisher.input(prepared.call, tool, meta));
+      // The input record holds the input that the handler runs with, after the tool's own asynchronous repair.
+      yield* Effect.promise(() => ensureAdmissionPrepared(prepared, options.context, abort.signal));
+      yield* Effect.tryPromise({
+        try: async () => options.publisher.input({ ...prepared.call, input: prepared.input }, tool, meta),
+        catch: toolInputRefusal,
+      });
       options.onNestedStart?.(`-> ${toolExpression(prepared.call.name)} ${JSON.stringify(redactDeep(prepared.call.input))}`);
       const context: ToolDispatchContext = {
         ...options.context,
@@ -279,16 +282,26 @@ export function createNestedToolDispatchBatch(options: {
       closed = true;
       abort.abort();
       for (const entry of entries) {
-        if (entry.fiber !== undefined) yield* Fiber.await(entry.fiber);
+        if (!entry.fiber) continue;
+        const exit = yield* Fiber.await(entry.fiber);
+        if (Exit.isFailure(exit)) {
+          const error = Cause.squash(exit.cause);
+          if (error instanceof PersistenceWriteRefused) entry.refusal = error;
+        }
       }
       yield* Scope.close(scope, Exit.void);
       for (const entry of entries) {
-        if (entry.terminal !== undefined) continue;
+        if (entry.terminal !== undefined || entry.refusal) continue;
         yield* publishTerminal(entry, {
           content: `Tool '${entry.call.name}' was interrupted before it could complete.`,
           outcome: "interrupted",
         });
       }
+      // The guest may catch a failed call or finish without awaiting it.
+      // The batch owner must still fail after all other calls have settled.
+      const refusal = entries.find((entry) => entry.refusal)?.refusal;
+      // oxlint-disable-next-line flywheel/no-effect-escape-hatch -- boundary: a scoped release has no typed error channel; the service Promise rejects with this refusal.
+      if (refusal) yield* Effect.die(refusal);
     })),
   };
 }
@@ -403,6 +416,9 @@ export function createNestedToolFactPublisher(context: ToolContext, scheduling: 
     await after;
     for (const { fact, contentRows } of facts) {
       const stored = await writer.record(fact, contentRows);
+      if (type === "tool.input.completed" && fact.type === "tool.input.completed" && context.sessionId) {
+        requireToolInputCommit(context.sessionId, fact, stored);
+      }
       if (stored === null) throw new Error(`Nested tool fact '${fact.type}' was not persisted.`);
       await context.applyNestedStoredFact?.(stored);
     }

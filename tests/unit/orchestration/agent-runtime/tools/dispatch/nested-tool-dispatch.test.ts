@@ -6,7 +6,7 @@ import { createNestedToolDispatchBatch, createNestedToolFactPublisher } from "..
 import { createToolConcurrencyGate } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-concurrency-gate.js";
 import { toolCallIdentity, type RuntimeTool, type ToolResult } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
 import type { SessionFactWriter } from "../../../../../../src/orchestration/session/persistence/session-fact-writer.js";
-import type { EventPayload, StoredFact } from "../../../../../../src/infra/substrate/store/event-store-types.js";
+import { PersistenceWriteRefused, type EventPayload, type StoredFact } from "../../../../../../src/infra/substrate/store/event-store-types.js";
 import { RequestToolMap, requestAdmission } from "../../../../../helpers/request-tool-surface.js";
 import { SLOW_UNIT_BUDGET_MS } from "../../../../../../src/infra/diagnostics/event-loop-lag.js";
 import { Log } from "../../../../../../src/infra/diagnostics/log.js";
@@ -201,8 +201,8 @@ describe("nested tool dispatch batch", () => {
       parentToolUseId: "outer", onNestedStart: (line) => { breadcrumbs.push(line); },
       publisher: { input: () => Promise.reject(new Error("write failed")), validation: () => {}, output: () => {}, result: () => {} },
     });
-    await Effect.runPromiseExit(batch.execute("probe", {}));
-    await Effect.runPromise(batch.close());
+    await expect(Effect.runPromise(batch.execute("probe", {}))).rejects.toBeInstanceOf(PersistenceWriteRefused);
+    await expect(Effect.runPromise(batch.close())).rejects.toBeInstanceOf(PersistenceWriteRefused);
     expect(breadcrumbs).toEqual([]);
     expect(executed).toBe(false);
   });
@@ -377,7 +377,7 @@ describe("nested tool dispatch batch", () => {
     expect(terminals).toEqual(["outer#1:interrupted"]);
   });
 
-  it("commits ordinary parent-linked input before the host effect and then one result", async () => {
+  it("commits ordinary parent-linked admitted input before the host effect and then one result", async () => {
     const facts: Array<{ readonly type: string; readonly payload: EventPayload }> = [];
     const stored = (fact: { readonly type: string; readonly version: number; readonly actor: string; readonly payload: EventPayload }): StoredFact => ({
       aggregateId: "session:session", type: fact.type, version: fact.version, timestamp: Date.now(), actor: fact.actor,
@@ -408,17 +408,21 @@ describe("nested tool dispatch batch", () => {
         }
       },
     };
-    const probe = nestedTool("probe", async (): Promise<ToolResult> => {
+    let executedInput: unknown;
+    const probe = nestedTool("probe", async (input): Promise<ToolResult> => {
       executed = true;
+      executedInput = input;
       expect(facts.map((fact) => fact.type)).toEqual(["tool.input.completed"]);
       return { content: "done", outcome: "ok" };
     });
+    probe.inputSchema = { type: "object", properties: { timeout: { type: "number" } }, additionalProperties: false };
+    probe.prepareAdmission = async () => ({ repair: { input: { timeout: 10 }, notice: "Note: timeout 10000 was read as milliseconds." } });
     const batch = createNestedToolDispatchBatch({
       executionAdmission: () => ({ ok: true }),
       tools: new RequestToolMap([[probe.name, probe]]), context: durableContext, gate: createToolConcurrencyGate(10),
       parentToolUseId: "outer", modelRequestId: "request", publisher: createNestedToolFactPublisher(durableContext),
     });
-    const running = Effect.runPromise(batch.execute("probe", {})).then(() => { completed = true; });
+    const running = Effect.runPromise(batch.execute("probe", { timeout: 10000 })).then(() => { completed = true; });
     await inputStarted.promise;
     await Bun.sleep(1);
     expect(executed).toBe(false);
@@ -432,6 +436,8 @@ describe("nested tool dispatch batch", () => {
 
     expect(facts.map((fact) => fact.type)).toEqual(["tool.input.completed", "tool.result.recorded"]);
     expect(facts.map((fact) => "parentToolUseId" in fact.payload ? fact.payload.parentToolUseId : undefined)).toEqual(["outer", "outer"]);
+    expect(executedInput).toEqual({ timeout: 10 });
+    expect(facts[0]?.payload.input).toEqual(executedInput);
   });
 
   it("propagates an asynchronous nested projection rejection", async () => {
@@ -564,7 +570,7 @@ describe("nested tool dispatch batch", () => {
     const batch = createNestedToolDispatchBatch({
       executionAdmission: () => ({ ok: true }),
       tools: new RequestToolMap([[noisy.name, noisy]]), context: durableContext, gate: createToolConcurrencyGate(10),
-      parentToolUseId: "outer", publisher: createNestedToolFactPublisher(durableContext),
+      parentToolUseId: "outer", modelRequestId: "request", publisher: createNestedToolFactPublisher(durableContext),
     });
     await Effect.runPromise(batch.execute("noisy", { nested: { token: secret } }));
     await Effect.runPromise(batch.close());

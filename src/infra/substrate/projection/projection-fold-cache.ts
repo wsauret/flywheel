@@ -8,6 +8,7 @@ import { durationMs } from "../../diagnostics/operation-log.js"
 import { admitPrivateDatabaseFiles, ensurePrivateFile } from "../../platform/files/private-path.js"
 import { coalesceRepeats } from "../../diagnostics/repeat-coalescer.js"
 import { applySqliteBusyTimeout, applySqliteDurabilityPragmas, isSqliteBusyError } from "../../platform/files/sqlite-durability.js"
+import { createPageStore, preparePageStore, resetPageStore, type PageSlot } from "./projection-page-store.js"
 
 /** The persisted fold cache (ARCH-SUBSTRATE-003, ARCH-SUBSTRATE-020,
  *  ARCH-SUBSTRATE-046): the folded state of a held projection, saved so that
@@ -106,6 +107,12 @@ export interface FoldCacheSlot {
 }
 
 export interface ProjectionFoldCache {
+  /** The code identity that unversioned entries bind to, or null in a run
+   *  without a stable build identity, which reuses only versioned entries. */
+  readonly codeIdentity?: string | null
+  /** The page tree of `key` in placement `role`, bound to the format
+   *  `version` and to `scope` (see `openProjectionPages`). */
+  pages?(role: string, key: string, version: number, scope: string): PageSlot
   /** The entry of `key` in placement `role`. Without `version`, an entry is
    *  bound to the code identity of the cache, so every new build misses it.
    *  With `version`, the entry is bound to that format version instead and
@@ -137,7 +144,16 @@ export function attachProjectionFoldCache(readers: readonly AsyncEventReadSurfac
  *  no cache is attached to the reader. */
 export function foldCacheSlot(reader: AsyncEventReadSurface, key: string, version?: number): FoldCacheSlot | undefined {
   const attachment = attachments.get(reader)
+  if (version === undefined && attachment?.cache.codeIdentity === null) return undefined
   return attachment?.cache.slot(attachment.role, key, version)
+}
+
+/** The page tree of `key` over `reader` in the reader's placement, or in
+ *  `placement` for a projection that folds the same in every placement, or
+ *  undefined when no cache is attached to the reader. */
+export function foldPageSlot(reader: AsyncEventReadSurface, key: string, version: number, scope: string, placement?: string): PageSlot | undefined {
+  const attachment = attachments.get(reader)
+  return attachment?.cache.pages?.(placement ?? attachment.role, key, version, scope)
 }
 
 /** One decision about one entry, recorded once and then counted. */
@@ -152,12 +168,17 @@ interface FoldDecision {
 export interface FoldSavePolicy {
   readonly afterFacts?: number
   readonly quietMs?: number
+  /** Called after a page tree of `key` is published. */
+  readonly onPageSave?: (key: string) => void
+  /** Called for each page block read or written, with its byte count. */
+  readonly onPageIO?: (operation: "read" | "write", bytes: number) => void
 }
 
 /** A cache in the SQLite file at `path`, opened on its first use so that
  *  composing it costs nothing. `codeIdentity` names the code that folds:
- *  an entry of another identity is never read. */
-export function openProjectionFoldCache(path: string, codeIdentity: string, policy: FoldSavePolicy = {}): ProjectionFoldCache {
+ *  an entry of another identity is never read, and with null no unversioned
+ *  entry is read or written. */
+export function openProjectionFoldCache(path: string, codeIdentity: string | null, policy: FoldSavePolicy = {}): ProjectionFoldCache {
   const afterFacts = policy.afterFacts ?? SAVE_AFTER_FACTS
   const quietMs = policy.quietMs ?? SAVE_QUIET_MS
   let db: Database | undefined
@@ -189,6 +210,7 @@ export function openProjectionFoldCache(path: string, codeIdentity: string, poli
         const prepare = opened.transaction(() => {
           if (opened.query<{ user_version: number }, []>("pragma user_version").get()?.user_version !== FOLD_CACHE_FORMAT) {
             opened.exec(`drop table if exists fold; drop table if exists uncacheable; pragma user_version = ${FOLD_CACHE_FORMAT}`)
+            resetPageStore(opened)
           }
           opened.exec(`create table if not exists fold (
             role text not null, key text not null, code text not null,
@@ -201,6 +223,7 @@ export function openProjectionFoldCache(path: string, codeIdentity: string, poli
             role text not null, key text not null, code text not null,
             primary key (role, key)
           ) without rowid`)
+          preparePageStore(opened)
         })
         try {
           prepare()
@@ -241,28 +264,10 @@ export function openProjectionFoldCache(path: string, codeIdentity: string, poli
     }
   }
 
-  function slot(role: string, key: string, version?: number): FoldCacheSlot {
-    // A version is never a code identity, so an entry bound to one is never
-    // read as an entry bound to the other.
-    const identity = version === undefined ? codeIdentity : `version:${version}`
+  function quietRequest() {
     let requested: ReturnType<typeof setTimeout> | undefined
-    let requestedSave: (() => void) | undefined
-    let unsavedFacts = 0
-    let unsavedFoldMs = 0
-    const discard = (readPosition: number): void => {
-      attempt("discard", (open) => open.query("delete from fold where role = ? and key = ? and read_position = ?").run(role, key, readPosition))
-    }
-    const accepts = (): boolean => attempt("accepts", (open) =>
-      open.query("select 1 from uncacheable where role = ? and key = ? and code = ?").get(role, key, identity) === null) ?? false
-    const refuse = (reason: string): false => {
-      decide({ decision: "not cached", role, key, reason })
-      attempt("refuse", (open) => open.query("insert into uncacheable (role, key, code) values (?, ?, ?) on conflict (role, key) do update set code = excluded.code")
-        .run(role, key, identity))
-      return false
-    }
-    const request = (save: () => void): void => {
+    return (save: () => void): void => {
       if (unavailable) return
-      requestedSave = save
       if (requested) {
         clearTimeout(requested)
         requestedSaves.delete(requested)
@@ -276,8 +281,40 @@ export function openProjectionFoldCache(path: string, codeIdentity: string, poli
       requested = timer
       requestedSaves.add(timer)
     }
+  }
+
+  const pages = createPageStore({
+    database,
+    quietRequest,
+    maxBytes: MAX_CACHE_BYTES,
+    onPageSave: policy.onPageSave,
+    onPageIO: policy.onPageIO,
+    failure: (operation, error) => failures.observe(operation, errorMessage(error)),
+    decide: (decision, role, key, reason) => decide({ decision, role, key, reason }),
+  })
+
+  function slot(role: string, key: string, version?: number): FoldCacheSlot {
+    // A version is never a code identity, so an entry bound to one is never
+    // read as an entry bound to the other.
+    const identity = version === undefined ? codeIdentity : `version:${version}`
+    const request = quietRequest()
+    let requestedSave: (() => void) | undefined
+    let unsavedFacts = 0
+    let unsavedFoldMs = 0
+    const discard = (readPosition: number): void => {
+      attempt("discard", (open) => open.query("delete from fold where role = ? and key = ? and read_position = ?").run(role, key, readPosition))
+    }
+    const accepts = (): boolean => identity !== null && (attempt("accepts", (open) =>
+      open.query("select 1 from uncacheable where role = ? and key = ? and code = ?").get(role, key, identity) === null) ?? false)
+    const refuse = (reason: string): false => {
+      decide({ decision: "not cached", role, key, reason })
+      attempt("refuse", (open) => open.query("insert into uncacheable (role, key, code) values (?, ?, ?) on conflict (role, key) do update set code = excluded.code")
+        .run(role, key, identity))
+      return false
+    }
     return {
       load() {
+        if (identity === null) return undefined
         const start = performance.now()
         const row = attempt("load", (open) => open.query<{
           position: number; read_position: number; anchor_position: number | null; anchor_id: string | null; generation: number; state: Uint8Array
@@ -319,6 +356,7 @@ export function openProjectionFoldCache(path: string, codeIdentity: string, poli
         unsavedFacts += facts
         unsavedFoldMs += foldMs
         if (unsavedFacts < afterFacts && unsavedFoldMs < SAVE_AFTER_FOLD_MS) return
+        requestedSave = save
         request(save)
       },
       accepts,
@@ -373,8 +411,11 @@ export function openProjectionFoldCache(path: string, codeIdentity: string, poli
   }
 
   return {
+    codeIdentity,
+    pages: pages.slot,
     slot,
     close() {
+      if (db) pages.close(db)
       unavailable = true
       for (const timer of requestedSaves) clearTimeout(timer)
       requestedSaves.clear()
@@ -386,7 +427,8 @@ export function openProjectionFoldCache(path: string, codeIdentity: string, poli
   }
 }
 
-function staleReason(fold: CachedFold, evidence: FoldEvidence): string | undefined {
+/** Why `evidence` does not prove a fold current, or undefined when it does. */
+export function staleReason(fold: Pick<CachedFold, "readPosition" | "generation" | "anchor">, evidence: FoldEvidence): string | undefined {
   if (evidence.head < fold.readPosition) return "store-behind"
   if (evidence.generation !== fold.generation) return "rewritten"
   if (evidence.anchor?.position !== fold.anchor?.position || evidence.anchor?.id !== fold.anchor?.id) return "anchor"

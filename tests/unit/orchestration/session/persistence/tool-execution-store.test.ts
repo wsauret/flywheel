@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite"
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import * as crypto from "node:crypto"
 import * as fs from "node:fs"
@@ -13,6 +14,8 @@ import { createSessionFactWriter } from "../../../../../src/orchestration/sessio
 import type { SessionRuntimeFact } from "../../../../../src/orchestration/session/runtime-facts/session-runtime-event-types"
 import { createSessionToolExecutionStore, repairInterruptedToolExecutions } from "../../../../../src/orchestration/session/persistence/tool-execution-store"
 import { createToolExecutionProjection } from "../../../../../src/orchestration/session/runtime-facts/tool-execution-projection"
+import { attachProjectionFoldCache, openProjectionFoldCache } from "../../../../../src/infra/substrate/projection/projection-fold-cache"
+import { countStateRequests, factsRead } from "../../../../helpers/state-requests"
 
 const TMP_ROOT = path.join(
   os.tmpdir(),
@@ -368,6 +371,118 @@ describe("tool execution store", () => {
     expect(toolsIndexScans).toBeLessThan(10)
     expect(activeChanges.map((ids) => [...ids])).toEqual([["sub-scale"], []])
     expect(activeChanges[0]).not.toBe(activeChanges[1])
+  })
+
+  it("reopens and repairs only unfinished calls without reading settled history or repeating a trace", async () => {
+    const sessionId = "repair-reopened"
+    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(store) })
+    let pageReads = 0
+    const saved = Promise.withResolvers<void>()
+    const cache = openProjectionFoldCache(path.join(tmpDir, "folds.sqlite"), "test", {
+      afterFacts: 1, quietMs: 0,
+      onPageSave: () => saved.resolve(),
+      onPageIO(operation) { if (operation === "read") pageReads += 1 },
+    })
+    const first = { ...asAsyncEventReadSurface(store) }
+    const counter = countStateRequests(asAsyncEventReadSurface(store))
+    attachProjectionFoldCache([first, counter.reader], cache, "executor")
+    const projection = createToolExecutionProjection(counter.reader, sessionId)
+    const bus = new EventBus()
+    const events: FlywheelEvent[] = []
+    bus.subscribe((event) => events.push(event))
+    const changes: string[][] = []
+    const tools = createSessionToolExecutionStore({
+      sessionId, projectionReader: counter.reader, projection, emitter: createEmit(bus),
+      onActiveSubagentsChanged: (ids) => changes.push([...ids]),
+    })
+    try {
+      const history = Array.from({ length: 500 }, (_, i) => [
+        toolCalledFact(`done-${i}`, "read", {}), toolCompletedFact(`done-${i}`, "first"),
+      ]).flat()
+      await writer.recordBatch([...history, toolCalledFact("open", "subagent", {}), toolCalledFact("protected", "ask_user", {})])
+      await createToolExecutionProjection(first, sessionId).replay()
+      await saved.promise
+      pageReads = 0
+
+      await recordFact(writer, tools, toolCompletedFact("done-0", "repeated"))
+      const state = await projection.replay()
+      expect(factsRead(counter.take())).toBe(1)
+      expect(state.tools["done-0"]?.contentPreview).toBe("first")
+      expect(state.toolCount).toBe(502)
+      expect(state.completedCount).toBe(500)
+      expect([...state.activeSubagentToolUseIds]).toEqual(["open"])
+      let scans = 0
+      state.tools = new Proxy(state.tools, {
+        ownKeys(target) {
+          scans += 1
+          return Reflect.ownKeys(target)
+        },
+      })
+      await repairInterruptedToolExecutions(tools, writer, new Set(["protected"]))
+      expect(changes).toEqual([["open"], []])
+      expect(state.tools.open?.status).toBe("interrupted")
+      expect(state.tools.protected?.status).toBe("called")
+      await recordFact(writer, tools, toolCalledFact("next", "read", {}))
+      expect(scans).toBe(0)
+      expect(factsRead(counter.take())).toBe(2)
+      expect(await bus.drain()).toEqual({ kind: "drained" })
+      expect(events.map((event) => event.type)).toEqual(["trace.tool.started"])
+      const recoveryReads = pageReads
+      expect(recoveryReads).toBeGreaterThan(0)
+      expect((await tools.loadTimeline()).map((entry) => entry.toolUseId)).toEqual([
+        ...Array.from({ length: 500 }, (_, i) => `done-${i}`), "open", "protected", "next",
+      ])
+      expect(pageReads - recoveryReads).toBeGreaterThan(recoveryReads)
+    } finally {
+      tools.dispose()
+      writer.dispose()
+      cache.close()
+      store.close()
+    }
+  })
+
+  it("folds and traces a new call over damaged saved pages from its committed facts", async () => {
+    const sessionId = "damaged-pages"
+    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(store) })
+    const cachePath = path.join(tmpDir, "folds.sqlite")
+    const saved = Promise.withResolvers<void>()
+    const first = openProjectionFoldCache(cachePath, "test", { afterFacts: 1, quietMs: 0, onPageSave: () => saved.resolve() })
+    const firstReader = { ...asAsyncEventReadSurface(store) }
+    attachProjectionFoldCache([firstReader], first, "executor")
+    await writer.recordBatch(Array.from({ length: 40 }, (_, i) => [toolCalledFact(`done-${i}`, "read", {}), toolCompletedFact(`done-${i}`, "ok")]).flat())
+    await createToolExecutionProjection(firstReader, sessionId).replay()
+    await saved.promise
+    first.close()
+    const damage = new Database(cachePath)
+    try {
+      damage.run("update page_block set body = x'00' where hash not in (select hash from page_root where owner = '')")
+    } finally { damage.close() }
+
+    const cache = openProjectionFoldCache(cachePath, "test", { afterFacts: 1, quietMs: 0 })
+    const reader = { ...asAsyncEventReadSurface(store) }
+    attachProjectionFoldCache([reader], cache, "executor")
+    const bus = new EventBus()
+    const events: FlywheelEvent[] = []
+    bus.subscribe((event) => events.push(event))
+    const projection = createToolExecutionProjection(reader, sessionId)
+    const tools = createSessionToolExecutionStore({ sessionId, projectionReader: reader, projection, emitter: createEmit(bus) })
+    try {
+      await projection.replay()
+      await recordFact(writer, tools, toolCalledFact("next", "read", {}))
+      await recordFact(writer, tools, toolCompletedFact("next", "ok"))
+      expect(await bus.drain()).toEqual({ kind: "drained" })
+      expect(events.map((event) => event.type)).toEqual(["trace.tool.started", "trace.tool.completed"])
+      const timeline = await tools.loadTimeline()
+      expect(timeline.map((entry) => entry.toolUseId)).toEqual([...Array.from({ length: 40 }, (_, i) => `done-${i}`), "next"])
+      expect(timeline.every((entry) => entry.status === "completed")).toBe(true)
+    } finally {
+      tools.dispose()
+      writer.dispose()
+      cache.close()
+      store.close()
+    }
   })
 
   it("commits startup repairs in one ordered transaction", async () => {

@@ -1,4 +1,5 @@
 import { HashSet } from "effect"
+import type { ProjectionPages } from "../../../../infra/substrate/projection/projection-pages.js"
 import type { ConversationEntry } from "../conversation-entry-types.js"
 
 interface IdentityChanges {
@@ -76,6 +77,21 @@ interface EntryContext {
   readonly anchors: ContextContentIdentities
 }
 
+type Entries = { readonly [entryId: string]: ConversationEntry }
+
+/** The selection that a saved fold keeps, updated by each change of the
+ *  selection: the selected source's content, the anchors of that source
+ *  that a gap names, the selected identities, and the count of each identity
+ *  that an active gap holds. */
+interface SavedSelection {
+  readonly content: Set<string>
+  readonly anchors: Set<string>
+  readonly identities: Set<string>
+  readonly gapCounts: Map<string, number>
+}
+
+const restoredSet = (values: Iterable<string>) => new ContextContentIdentities(HashSet.fromIterable(values))
+
 /** The conversation projection owns this derived selection beside entriesById.
  * Retained compaction input and its concurrently committed suffix follow the
  * same boundary as reconstructRawSessionMessages. */
@@ -86,13 +102,49 @@ export class ConversationContextIdentities {
     content: new ContextContentIdentities(),
     anchors: new ContextContentIdentities().withMembership([""], () => true),
   }
-  private readonly gapsByAnchor = new Map<string, HashSet.HashSet<string>>()
+  private readonly gapsByAnchor: Map<string, readonly string[]>
   private readonly gaps: { anchor: string; identities: readonly string[] }[] = []
   private gapPosition = 0
   private readonly activeGapCounts = new Map<string, number>()
   private selected?: { source: EntryContext; identities: ContextContentIdentities }
+  private readonly saved: SavedSelection | undefined
+  /** The leaf of the saved selection until its first use reads it. */
+  private restoring: { readonly leafId: string | null } | undefined
+  private entries: Entries
 
+  /** A restored instance holds the saved selection only, read on first use.
+   *  The context of another entry, such as a rewind target, folds once from
+   *  `entries`. */
+  constructor(pages?: ProjectionPages, restored?: { readonly leafId: string | null }, entries: Entries = {}) {
+    this.gapsByAnchor = pages?.map("context-gaps") ?? new Map()
+    this.saved = pages && {
+      content: pages.set("context-content"), anchors: pages.set("context-anchors"),
+      identities: pages.set("context-identities"), gapCounts: pages.map("context-gap-counts"),
+    }
+    this.entries = entries
+    this.restoring = restored
+  }
+
+  /** Reads the saved selection. Its leaf is an anchor too, so a gap that
+   *  folds at that leaf joins the selection. */
+  private restore(): void {
+    const restored = this.restoring
+    if (!restored || !this.saved) return
+    this.restoring = undefined
+    let source = this.empty
+    if (restored.leafId !== null) {
+      source = { content: restoredSet(this.saved.content), anchors: restoredSet([...this.saved.anchors, restored.leafId]) }
+      this.byEntry.set(restored.leafId, source)
+    }
+    this.selected = { source, identities: restoredSet(this.saved.identities) }
+    for (const [identity, count] of this.saved.gapCounts) this.activeGapCounts.set(identity, count)
+  }
+
+  /** The identities of the context at `entryId`. Each call updates the saved
+   *  selection by the change from the previous one, so a save costs no
+   *  rebuild of it. */
   at(entryId: string | null): ContextContentIdentities {
+    this.restore()
     const source = this.sourceAt(entryId)
     const previous = this.selected
     const content = source.content.changesSince(previous?.source.content)
@@ -101,6 +153,8 @@ export class ConversationContextIdentities {
       const count = (this.activeGapCounts.get(identity) ?? 0) + delta
       if (count === 0) this.activeGapCounts.delete(identity)
       else this.activeGapCounts.set(identity, count)
+      if (count === 0) this.saved?.gapCounts.delete(identity)
+      else this.saved?.gapCounts.set(identity, count)
       changed.add(identity)
     }
     for (const gap of this.gaps.slice(this.gapPosition)) {
@@ -119,23 +173,40 @@ export class ConversationContextIdentities {
     const identities = (previous?.identities ?? this.empty.content).withMembership(changed,
       identity => source.content.has(identity) || this.activeGapCounts.has(identity))
     this.selected = { source, identities }
+    if (this.saved) {
+      const { saved } = this
+      for (const identity of content.added) saved.content.add(identity)
+      for (const identity of content.removed) saved.content.delete(identity)
+      // A source keeps only the anchors that some gap names, because only
+      // those change a selection.
+      for (const anchor of anchors.added) if (this.gapsByAnchor.has(anchor)) saved.anchors.add(anchor)
+      for (const anchor of anchors.removed) saved.anchors.delete(anchor)
+      for (const identity of changed) {
+        if (identities.has(identity)) saved.identities.add(identity)
+        else saved.identities.delete(identity)
+      }
+    }
     return identities
   }
 
   appendGap(anchorLeafId: string | null, raw: string): void {
     const anchor = anchorLeafId ?? ""
-    let recorded = this.gapsByAnchor.get(anchor) ?? HashSet.empty<string>()
+    const recorded = this.gapsByAnchor.get(anchor) ?? []
+    const known = new Set(recorded)
     const identities: string[] = []
     for (const identity of contentIdentities(raw)) {
-      if (HashSet.has(recorded, identity)) continue
-      recorded = HashSet.add(recorded, identity)
+      if (known.has(identity)) continue
+      known.add(identity)
       identities.push(identity)
     }
-    this.gapsByAnchor.set(anchor, recorded)
-    if (identities.length > 0) this.gaps.push({ anchor, identities })
+    if (identities.length === 0) return
+    this.gapsByAnchor.set(anchor, [...recorded, ...identities])
+    this.gaps.push({ anchor, identities })
   }
 
-  append(entry: ConversationEntry, entriesById: { readonly [entryId: string]: ConversationEntry }): void {
+  append(entry: ConversationEntry, entriesById: Entries): void {
+    this.restore()
+    this.entries = entriesById
     const parent = this.sourceAt(entry.parentId)
     let context = parent.content
     let anchors = parent.anchors.withMembership([entry.id], () => true)
@@ -162,9 +233,21 @@ export class ConversationContextIdentities {
   }
 
   private sourceAt(entryId: string | null): EntryContext {
-    // SAFETY: the conversation fold validates each selected leaf and parent
-    // before it publishes an entry to this index.
-    return entryId === null ? this.empty : this.byEntry.get(entryId)!
+    if (entryId === null) return this.empty
+    const known = this.byEntry.get(entryId)
+    if (known) return known
+    // A restored fold holds only its selected source. An older entry folds
+    // its ancestry once, from the nearest entry that this instance holds.
+    const path: ConversationEntry[] = []
+    for (let id: string | null = entryId; id !== null && !this.byEntry.has(id);) {
+      const entry: ConversationEntry | undefined = this.entries[id]
+      if (!entry) throw new Error(`Conversation context has no entry ${id}`)
+      path.push(entry)
+      id = entry.parentId
+    }
+    for (const entry of path.toReversed()) this.append(entry, this.entries)
+    // SAFETY: the loop above appended `entryId` last.
+    return this.byEntry.get(entryId)!
   }
 }
 

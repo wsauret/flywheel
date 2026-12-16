@@ -32,10 +32,12 @@ function reduceSources(state: SessionMessageSources, event: StoredFact): Session
   return state
 }
 
-/** Historical sender identity is derived from immutable member creation, never a workflow's current seat. */
+/** Historical sender identity is derived from immutable member creation, never a workflow's current seat.
+ *  Every build folds the creations the same, so a new build reuses the saved fold: change
+ *  `foldVersion` with any change to this fold or to how it decodes `session.created`. */
 export function sessionMessageSources(reader: AsyncEventReadSurface) {
   return heldProjection(reader, "session-message-sources", () => createEventProjection(reader, {
-    factTypes: ["session.created"], initialState: initialSources, reduce: reduceSources,
+    factTypes: ["session.created"], initialState: initialSources, reduce: reduceSources, foldVersion: 1,
     reduceCorruptRow: (state) => state,
     draft: (state) => ({ workflows: new Set(state.workflows), agents: new Map(state.agents) }),
   }))

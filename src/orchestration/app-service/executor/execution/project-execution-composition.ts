@@ -3,7 +3,7 @@ import { createProjectExecutionState } from "../../project-state/project-executi
 import type { ProjectStateClient } from "../../project-state/project-state-client.js"
 import { assembleProjectRuntime, type RuntimeComposition, type RuntimeCompositionOptions } from "./project-execution-runtime.js"
 import type { RuntimeOwnership } from "../../runtime/runtime-ownership.js"
-import { runningDisplayBuildId } from "../../../../infra/update/distribution/running-build.js"
+import { runningFoldCodeIdentity } from "../../../../infra/update/distribution/running-build.js"
 import { resolveProjectionFoldCacheDbFile } from "../../../../infra/platform/files/paths.js"
 import { attachProjectionFoldCache, openProjectionFoldCache } from "../../../../infra/substrate/projection/projection-fold-cache.js"
 
@@ -35,15 +35,12 @@ async function createProjectExecutionKernel(
     const result = await lane.dispose()
     if (result.kind === "failed") throw new Error(`execution writer lane drain failed: ${result.error.message}`)
   })
-  // A fold is reused only by the code that folded it. A process whose code
-  // cannot be named, such as a live checkout, keeps no fold cache.
-  const buildId = runningDisplayBuildId()
-  if (buildId !== null) {
-    const cache = scope.own("projection-fold-cache", openProjectionFoldCache(resolveProjectionFoldCacheDbFile(projectRoot), `${buildId}:${Bun.revision}`), (owned) => owned.close())
-    // Closed first, so no fold is saved while the runtime shuts down.
-    scope.shutdown("projection-fold-cache", "stop-runners")
-    attachProjectionFoldCache([state, execution.eventStore], cache, "executor")
-  }
+  // A process whose code cannot be named, such as a live checkout, reuses
+  // only the versioned folds, whose owners state each change of format.
+  const cache = scope.own("projection-fold-cache", openProjectionFoldCache(resolveProjectionFoldCacheDbFile(projectRoot), runningFoldCodeIdentity()), (owned) => owned.close())
+  // Closed first, so no fold is saved while the runtime shuts down.
+  scope.shutdown("projection-fold-cache", "stop-runners")
+  attachProjectionFoldCache([state, execution.eventStore], cache, "executor")
   return await assembleRuntimeChatKernel(projectRoot, scope, backgroundLane, {
     runtime,
     eventReader: execution.eventReader,

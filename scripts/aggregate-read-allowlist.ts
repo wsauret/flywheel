@@ -50,7 +50,6 @@ export const AGGREGATE_READ_ALLOWLIST: readonly AggregateReadAllowance[] = [
   { file: "src/orchestration/modules/project-notifications/recovery.ts", scope: "recover", rule: LOOP, reason: "recovery reads each notification aggregate of one store once, inside its own retirement guard" },
   { file: "src/orchestration/modules/project-notifications/recovery.ts", scope: "recoverNotificationStore", rule: FULL, reason: "startup recovery of the project store's notification aggregates, once in the module's startup-recovery migration" },
   { file: "src/orchestration/modules/workflows/launch-operation.ts", scope: "initializedWorkflow", rule: FULL, reason: "recovery of one retained workflow launch operation" },
-  { file: "src/orchestration/session/history/agent-input-reconciliation.ts", scope: "recordRecoveredToolResults", rule: FULL, reason: "session reactivation or crash recovery, once per session" },
   { file: "src/orchestration/session/file-mutations/file-mutation-recovery.ts", scope: "reconcileWorkspacePendingFileMutations", rule: FULL, reason: "workspace recovery at the start of one headless task" },
   { file: "src/orchestration/session/file-mutations/file-mutation-recovery.ts", scope: "reconcileWorkspacePendingFileMutations", rule: LOOP, reason: "workspace recovery at the start of one headless task, per session with pending mutation evidence" },
   { file: "src/orchestration/session/history/mutation-evidence-recovery.ts", scope: "changeIndex", rule: FULL, reason: "one historical mutation-evidence normalization pass, cached per session for the pass" },
@@ -70,7 +69,6 @@ export const AGGREGATE_READ_ALLOWLIST: readonly AggregateReadAllowance[] = [
   { file: "src/workflows/vm/host/host.ts", scope: "performPreflight", rule: FULL, reason: "one workflow host preflight on launch or resume, cached for the run" },
   { file: "src/workflows/vm/host/host.ts", scope: "loop", rule: FULL, reason: "once when a workflow run fails and formats its terminal result" },
 
-  { file: "src/orchestration/agent-runtime/loop/tool-calls/finalized-tool-result-checkpoint.ts", scope: "readSessionRecoveryEvidence", rule: FULL, reason: "checkpoint.ts:133,259 reads only when retained checkpoints exist: conversation-tree-writer.ts:154 before an idle command, :238 at a question-suspended runner end (chat/controls.ts:196-201), or project-state-recovery.ts:221 during crash recovery; :244 also retires retained legacy cells" },
 
   // Migrations.
   migration("adopt-workflow-children.ts", "adoptionCandidates"),

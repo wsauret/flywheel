@@ -1,4 +1,4 @@
-import type { AsyncEventWriter, EventPayload, EventStoreAppend, GuardedAppendResult, InFlightWrite, StoredFact, InFlightPayload } from "../../../infra/substrate/store/event-store-types.js"
+import { PersistenceWriteRefused, type AsyncEventWriter, type EventPayload, type EventStoreAppend, type GuardedAppendResult, type InFlightWrite, type StoredFact, type InFlightPayload } from "../../../infra/substrate/store/event-store-types.js"
 import type { EventStoreDrainResult, EventStoreEnqueueResult, EventStoreWriterLease } from "../../../infra/substrate/store/event-store-writer-lane-types.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { loggedOperation } from "../../../infra/diagnostics/operation-log.js"
@@ -16,6 +16,7 @@ import type { ConversationCheckpointFact } from "./conversation-checkpoint-facts
 import type { ConversationRolePickFact } from "./conversation-role-pick-facts.js"
 import type { ConversationPromptFixedFact } from "./conversation-prompt-baseline-facts.js"
 import { durableOwnerAggregate, durableOwnerId, type DurableOwner } from "../../../infra/substrate/facts/durable-owner.js"
+import type { DurableToolInput } from "../../../infra/substrate/runtime-facts/durable-tool-input.js"
 
 export type SessionFact = SessionRuntimeFact | ToolContentReferenceFact | FileMutationFact | AgentInputFact | ChatTurnStopFact | ChatReadRecordedFact | ProviderRequestAuditFact | ModuleSessionFact | ConversationCheckpointFact | ConversationRolePickFact | ConversationPromptFixedFact
 const log = Log.create({ service: "session-fact-writer" })
@@ -67,6 +68,69 @@ export interface SessionFactWriter {
   /** Refuses future work and disposes the lane lease, if present. Does not wait
    *  for previously accepted lane events; use drain first when required. */
   dispose(): void
+}
+
+/** A refusal at this boundary precedes this call only. Do not set a file
+ *  mutation stage: other calls may already have changed files. */
+export function toolInputRefusal(cause?: unknown): PersistenceWriteRefused {
+  return cause instanceof PersistenceWriteRefused ? cause : new PersistenceWriteRefused({
+    kind: "store-fault", code: "TOOL_INPUT_NOT_COMMITTED", detail: "The session did not acknowledge this tool input.",
+  })
+}
+
+type ToolInputFact = Extract<SessionRuntimeFact, { type: "tool.input.completed" }>
+
+/** Verify the single record acknowledgement at both input boundaries. */
+export function requireToolInputCommit(sessionId: string, fact: ToolInputFact, stored: StoredFact | null): asserts stored is StoredFact {
+  const { modelRequestId, toolUseId, parentToolUseId, inputSha256, toolName } = fact.payload
+  if (!modelRequestId || stored?.sessionId !== sessionId || stored.type !== fact.type
+    || stored.payload.modelRequestId !== modelRequestId || stored.payload.toolUseId !== toolUseId
+    || stored.payload.parentToolUseId !== parentToolUseId || stored.payload.toolName !== toolName
+    || stored.payload.inputSha256 !== inputSha256) throw toolInputRefusal()
+}
+
+/** One registered call: the input its handler runs with, once the dispatcher
+ *  admits it, and the acknowledgement that the dispatcher awaits. */
+export interface PendingToolInput {
+  readonly admitted: Promise<DurableToolInput>
+  readonly settle: (failure?: PersistenceWriteRefused) => void
+}
+type ToolCallIdentity = { readonly id: string; readonly modelRequestId?: string | undefined }
+const awaitingPublication = new WeakMap<SessionFactWriter, Map<string, PendingToolInput>>()
+
+function toolInputKey(sessionId: string, call: ToolCallIdentity): string {
+  return JSON.stringify([sessionId, call.modelRequestId, call.id])
+}
+
+/** Registers before stream publication. The subscriber takes the receipt
+ *  synchronously, but it records the call only when `admit` gives the input
+ *  that the handler runs with, after every asynchronous repair; the commit
+ *  acknowledges that input, not the model's. The first `admit` counts. Closing
+ *  publication refuses only calls that never reached the owning subscriber. */
+export function registerToolInput(writer: SessionFactWriter, sessionId: string, call: ToolCallIdentity) {
+  const pending = awaitingPublication.get(writer) ?? new Map<string, PendingToolInput>()
+  awaitingPublication.set(writer, pending)
+  const key = toolInputKey(sessionId, call)
+  const admitted = Promise.withResolvers<DurableToolInput>()
+  const receipt = Promise.withResolvers<PersistenceWriteRefused | undefined>()
+  pending.set(key, { admitted: admitted.promise, settle: receipt.resolve })
+  return {
+    committed: receipt.promise,
+    admit: admitted.resolve,
+    close() {
+      if (pending.delete(key)) receipt.resolve(toolInputRefusal())
+    },
+  }
+}
+
+/** Transfers this dispatch's receipt to its one input write, if a dispatch
+ *  is waiting. A later call cannot consume an earlier acknowledgement. */
+export function claimToolInput(writer: SessionFactWriter, sessionId: string, call: ToolCallIdentity): PendingToolInput | undefined {
+  const pending = awaitingPublication.get(writer)
+  const key = toolInputKey(sessionId, call)
+  const receipt = pending?.get(key)
+  pending?.delete(key)
+  return receipt
 }
 
 type SessionFactWriterDeps = ({

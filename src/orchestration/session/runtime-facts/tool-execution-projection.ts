@@ -27,6 +27,12 @@ export const TOOL_EXECUTION_FACT_TYPES = [
 interface ToolExecutionProjectionState extends ToolExecutionState {
   providerAliasByIdentity: Map<string, string>
   activeSubagentToolUseIds: Set<string>
+  unfinished: Set<string>
+}
+
+function executionSummary(state: ToolExecutionState) {
+  const { toolCount, completedCount, failedCount, validationFailureCount, activeSubagentRevision } = state
+  return { toolCount, completedCount, failedCount, validationFailureCount, activeSubagentRevision }
 }
 
 export function createToolExecutionProjection(
@@ -37,6 +43,19 @@ export function createToolExecutionProjection(
     aggregateId: `session:${sessionId}`,
     factTypes: TOOL_EXECUTION_FACT_TYPES,
     initialState,
+    pages: {
+      version: 1,
+      open(pages) {
+        return {
+          ...(pages.manifest<ReturnType<typeof executionSummary>>() ?? initialState()),
+          tools: pages.record<ToolExecutionEntry>("tools"),
+          providerAliasByIdentity: pages.map<string>("aliases"),
+          activeSubagentToolUseIds: pages.set("active"),
+          unfinished: pages.set("unfinished"),
+        }
+      },
+      snapshot: executionSummary,
+    },
     reduce: reduceToolExecutionEvent,
   }))
 }
@@ -200,10 +219,18 @@ export function holdsInterruptedGuess(tool: Pick<ToolExecutionEntry, "resultOutc
   return tool.validationEventId === undefined && tool.resultOutcome === "interrupted"
 }
 
+/** Enumerate only calls without terminal evidence, without reading settled calls. */
+export function unfinishedToolUseIds(state: ToolExecutionState): Iterable<string> {
+  return state.unfinished
+}
+
 // Derived at the read boundary: `tools` preserves first-seen insertion order,
 // so a stable sort by first activity reproduces the event timeline.
-export function toolExecutionTimelineFromProjection(state: ToolExecutionState): ToolExecutionEntry[] {
-  return Object.values(state.tools)
+export function toolExecutionTimelineFromProjection(state: ToolExecutionState, scope?: "unfinished"): ToolExecutionEntry[] {
+  const entries = scope === "unfinished"
+    ? Array.from(unfinishedToolUseIds(state), (id) => state.tools[id]).filter((entry) => entry !== undefined)
+    : Object.values(state.tools)
+  return entries
     .map((entry) => ({ ...entry }))
     .sort((a, b) => firstTimestamp(a) - firstTimestamp(b))
 }
@@ -225,6 +252,7 @@ function initialState(): ToolExecutionProjectionState {
     tools: {},
     providerAliasByIdentity: new Map(),
     activeSubagentToolUseIds: new Set(),
+    unfinished: new Set(),
     activeSubagentRevision: 0,
   }
 }
@@ -625,6 +653,8 @@ function upsertTool(
   state.failedCount += increments.failedCount ?? 0
   state.validationFailureCount += increments.validationFailureCount ?? 0
   state.tools[toolUseId] = next
+  if (!current && status === "called") state.unfinished.add(toolUseId)
+  else if (current?.status === "called" && status !== "called") state.unfinished.delete(toolUseId)
 
   const wasActiveSubagent = current ? isActiveSubagent(current) : false
   const isNowActiveSubagent = isActiveSubagent(next)

@@ -63,7 +63,7 @@ export function createHistoryCorrection(input: {
       let running = decided.get(conversationId)
       if (!running) {
         const candidate = { conversationId, sessionId }
-        running = candidateRead(input.dbFile, candidate).then((found) => found === "failed" ? found : found ? correctConversation(input, candidate) : "clean")
+        running = candidateRead(input.dbFile, candidate).then((found) => found === "failed" ? found : found === undefined ? "clean" : correctConversation(input, candidate, found))
         decided.set(conversationId, running)
         // A failure is decided again by the next reader that waits.
         void running.then((outcome) => { if (outcome === "failed") decided.delete(conversationId) })
@@ -225,25 +225,30 @@ function watermark(db: Database): number {
   `).get({ $id: HISTORY_CORRECTION_PASS_ID })?.position ?? 0
 }
 
-/** Whether one conversation is a candidate above the watermark, read through
- *  the aggregate index of its own facts and of its session's questions. */
-function isCandidate(dbFile: string, conversationId: string, sessionId: string): boolean {
-  if (!fs.existsSync(dbFile)) return false
-  return readOnly(dbFile, (db) => db.query<{ found: number }, { $aggregate: string; $session: string; $sessionId: string; $conversationId: string; $after: number }>(`
+/** The watermark when one conversation is a candidate above it, read
+ *  through the aggregate index of its own facts and of its session's
+ *  questions, or undefined when it is not one. */
+function candidateWatermark(dbFile: string, conversationId: string, sessionId: string): number | undefined {
+  if (!fs.existsSync(dbFile)) return undefined
+  return readOnly(dbFile, (db) => {
+    const after = watermark(db)
+    const found = db.query<{ found: number }, { $aggregate: string; $session: string; $sessionId: string; $conversationId: string; $after: number }>(`
     select 1 as found from (select $sessionId as session_id) as candidate where ${NOT_DELETED} and exists (
     select 1 from event where aggregate_id = $aggregate and type = 'chat.entries.appended' and position > $after and ${DAMAGE_MARKS}
     union all
     select 1 as found from event where aggregate_id = $session and type = 'agent_input.requested' and position > $after
       and json_valid(payload) and json_extract(payload, '$.conversationId') = $conversationId
     )
-  `).get({ $aggregate: `${CONVERSATION_PREFIX}${conversationId}`, $session: `session:${sessionId}`, $sessionId: sessionId, $conversationId: conversationId, $after: watermark(db) }) !== null)
+  `).get({ $aggregate: `${CONVERSATION_PREFIX}${conversationId}`, $session: `session:${sessionId}`, $sessionId: sessionId, $conversationId: conversationId, $after: after })
+    return found === null ? undefined : after
+  })
 }
 
-/** `isCandidate` as a settled promise: a read that fails is a `failed`
+/** `candidateWatermark` as a settled promise: a read that fails is a `failed`
  *  outcome for the caller, never a thrown barrier. */
-async function candidateRead(dbFile: string, candidate: Candidate): Promise<boolean | "failed"> {
+async function candidateRead(dbFile: string, candidate: Candidate): Promise<number | undefined | "failed"> {
   try {
-    return isCandidate(dbFile, candidate.conversationId, candidate.sessionId)
+    return candidateWatermark(dbFile, candidate.conversationId, candidate.sessionId)
   } catch (error) {
     log.warn("conversation history correction failed", { ...candidate, error: errorMessage(error) })
     return "failed"
@@ -254,15 +259,18 @@ function yieldToLoop(): Promise<void> {
   return new Promise((resolve) => { setImmediate(resolve) })
 }
 
+/** Corrects one candidate. The pass checked its history through
+ *  `checkedThrough`, so only the exchanges of later entries are read. */
 async function correctConversation(
   input: { readonly store: AsyncEventStateReadSurface; readonly writer: AsyncEventWriter },
   candidate: Candidate,
+  checkedThrough: number,
 ): Promise<HistoryCorrectionOutcome> {
   try {
     const storage = await ConversationTreeStorage.tryOpen({ ...candidate, store: input.store, writer: input.writer })
     if (!storage) return "clean"
     try {
-      const plan = await storage.correctHistory()
+      const plan = await storage.correctHistory(checkedThrough)
       if (plan.kind === "correct") {
         log.info("conversation history corrected", {
           conversationId: candidate.conversationId,

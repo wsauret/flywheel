@@ -1,6 +1,34 @@
+import type { HistoryCorrection } from "../../session/conversation/tree/conversation-history-correction-pass.js"
+
 /** How long a barrier that some request in flight may still answer waits
  *  before it sends its own capture. */
 const CAPTURE_DEFERRAL_MS = 2
+
+/** Deferred conversations whose sequence the client cannot yet serve
+ *  from its window. A Worker barrier refreshes the window even if a write
+ *  has already settled the recovery. Only the Worker can decide to heal. */
+export function deferredConversationGuards(correct: HistoryCorrection["corrected"]) {
+  const guards = new Map<string, string>()
+  return {
+    defer(conversationId: string, sessionId: string) {
+      guards.set(`conversation:${conversationId}`, sessionId)
+    },
+    settled(conversationId: string) {
+      guards.delete(`conversation:${conversationId}`)
+    },
+    async settleBefore(sessionIds: readonly string[]) {
+      if (guards.size === 0) return
+      const ids = new Set(sessionIds)
+      for (const [aggregate, id] of guards) {
+        if (ids.has(id)) await correct(aggregate.slice("conversation:".length), id)
+      }
+    },
+    beforeSequence(aggregateId: string) {
+      const sessionId = guards.get(aggregateId)
+      return sessionId ? correct(aggregateId.slice("conversation:".length), sessionId) : undefined
+    },
+  }
+}
 
 /** A reader waiting for its barrier. `mark` is the lowest id that a request
  *  sent after its call can have. */

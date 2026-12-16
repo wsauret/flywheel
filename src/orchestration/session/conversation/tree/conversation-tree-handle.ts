@@ -97,12 +97,12 @@ async function reconcileConversationTree(
  *  ended: a live owner's in-flight results must not be raced
  *  (ARCH-SESSIONS-054). */
 export async function persistDanglingToolResults(tree: ConversationTree, protectedToolUseIds?: ReadonlySet<string>): Promise<number> {
-  const results = abandonedExchangeResults(await tree.getBranch(), protectedToolUseIds);
+  const results = abandonedExchangeResults(await tree.getBranchTail(), protectedToolUseIds);
   if (results.length === 0) return 0;
   const outcome = await tree.appendMessages(results);
   // A concurrent ownerless reader may have closed it first; re-read and
   // require the exchange to be closed before treating the race as benign.
-  if (outcome.kind === "notCommitted" && abandonedExchangeResults(await tree.getBranch(), protectedToolUseIds).length > 0) throw outcome.cause;
+  if (outcome.kind === "notCommitted" && abandonedExchangeResults(await tree.getBranchTail(), protectedToolUseIds).length > 0) throw outcome.cause;
   return results.length;
 }
 

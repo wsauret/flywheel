@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
-import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js"
+import type { AsyncEventStateReadSurface, EventStoreWriteItem } from "../../../../infra/substrate/store/event-store-types.js"
+import { FINALIZED_TOOL_RESULT_IN_FLIGHT_KIND } from "../../../session/history/finalized-tool-result-checkpoint-schema.js"
 import type { EventStoreWriteAdmission } from "../../../../infra/substrate/store/event-store-writer-lane-types.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 
@@ -11,6 +12,10 @@ const log = Log.create({ service: "session-recovery-gate" })
 export interface OwedRecovery {
   readonly sessionId: string
   readonly cause: "crash" | "interrupted"
+  /** A load found unfinished calls, not a generation cut. No durable
+   *  claim: a new load rediscovers them. Only a session already idle in
+   *  this runtime may keep this runtime's owner record. */
+  readonly onUse?: "idle" | "gone"
 }
 
 export interface SessionRecoveryGate {
@@ -20,6 +25,14 @@ export interface SessionRecoveryGate {
   /** The writer lane's admission: an append that writes an owed session waits
    *  for that session's recovery. Recovery's own writes pass. */
   readonly admission: EventStoreWriteAdmission
+  /** A late result is evidence for deferred repair, not a request to
+   *  interrupt the call it answers. A generation claim still fences it. */
+  append<T>(item: EventStoreWriteItem, commit: (item: EventStoreWriteItem) => Promise<T>): Promise<T>
+  /** Runs a command that reads and changes no conversation history, such as
+   *  a role snapshot. A named session whose repair waits for its first
+   *  dependent use stays unrepaired, and the guard reads and writes of `run`
+   *  pass it. Every other named session that owes recovery recovers first. */
+  withoutRepair<T>(sessionIds: readonly string[], run: () => Promise<T>): Promise<T>
   /** Recovers each named session that still owes recovery. */
   settle(sessionIds: readonly string[]): Promise<void>
   /** The sessions that still owe recovery, in the order they were owed. */
@@ -85,6 +98,12 @@ export function createSessionRecoveryGate(recover: (owed: OwedRecovery) => Promi
     for (const sessionId of sessionIds) await recoverOnce(sessionId)
   }
 
+  /** Whether the session's repair waits for its first dependent use, with no
+   *  recovery of it started or queued. */
+  function deferred(sessionId: string): boolean {
+    return owed.get(sessionId)?.onUse !== undefined && !running.has(sessionId)
+  }
+
   function pending(sessionIds: readonly string[]): readonly string[] {
     const inside = recovering.getStore()
     return sessionIds.filter((sessionId) => owed.has(sessionId) && !inside?.has(sessionId))
@@ -92,11 +111,29 @@ export function createSessionRecoveryGate(recover: (owed: OwedRecovery) => Promi
 
   return {
     owe(entries) {
-      for (const entry of entries) if (!owed.has(entry.sessionId)) owed.set(entry.sessionId, entry)
+      for (const entry of entries) {
+        const earlier = owed.get(entry.sessionId)
+        if (!earlier || (earlier.onUse && !entry.onUse)) owed.set(entry.sessionId, entry)
+      }
     },
     admission(sessionIds) {
       const waiting = pending(sessionIds)
       return waiting.length === 0 ? null : recoverEach(waiting)
+    },
+    append(item, commit) {
+      const id = item.sessionId
+      if (!deferred(id)) return commit(item)
+      const checkpoint = item.events.length === 0 && item.inFlight?.every((write) =>
+        write.op === "put" && write.kind === FINALIZED_TOOL_RESULT_IN_FLIGHT_KIND)
+      const results = item.events.length > 0 && item.events.every((event) => event.sessionId === id &&
+        (event.type === "tool.result.recorded" || event.type === "tool.execution_output.recorded" ||
+         event.type === "agent_input.answered" || event.type === "agent_input.cancelled" || event.type === "agent_input.withdrawn"))
+      return checkpoint || results ? recovering.run(new Set([id]), () => commit(item)) : commit(item)
+    },
+    async withoutRepair(sessionIds, capture) {
+      const unrepaired = sessionIds.filter(deferred)
+      await recoverEach(pending(sessionIds.filter((sessionId) => !unrepaired.includes(sessionId))))
+      return unrepaired.length === 0 ? capture() : recovering.run(new Set(unrepaired), capture)
     },
     settle: (sessionIds) => recoverEach(pending(sessionIds)),
     owed: () => [...owed.keys()],

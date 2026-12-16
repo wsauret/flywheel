@@ -40,7 +40,9 @@ export async function recoverStaleSubagentRuns(input: SessionHistoryRecoveryInpu
     const tree = await tryOpenConversationTree({ sessionId: input.sessionId, conversationId: latest.conversationId, store: input.projectionReader, writer: input.writer })
     if (tree) {
       try {
-        const branch = await tree.getBranch()
+        // The walk below stops at the newest user message, and each result it
+        // reads follows its call, so the tail up to that message holds the call.
+        const branch = await tree.getBranchTail((chunk) => chunk.some((entry) => entry.kind === "message" && !entry.displayOnly && entry.message.kind === "user"))
         const calls = new Map(branch.flatMap((entry) => entry.kind === "message" && entry.message.kind === "assistant" && Array.isArray(entry.message.content) ? entry.message.content.flatMap((part) => part.type === "tool_use" && part.name === "handoff" ? [[part.id, part.input] as const] : []) : []))
         for (const entry of branch.toReversed()) {
           if (entry.kind !== "message" || entry.displayOnly) continue

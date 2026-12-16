@@ -179,7 +179,7 @@ Not: Claiming atomic publication across the file system and the store.
 
 ## ARCH-SUBSTRATE-032: Recovery claims at open and repairs lazily behind a write gate
 
-Opening a project or closing a generation claims only the sessions that a proven-gone owner left active. It records each owed recovery and pauses those sessions, keeping any capacity wait that a session owes. Claiming reads no history and waits for no repair. A recovery gate repairs an owed session before the first append or guarding read that touches it. Remaining repairs run in the background, and every other session recovers lazily at its own load, so reopening never scales with history. A session whose history this release cannot read stays paused.
+At project open or generation close, the state Worker claims recovery owed by proven-gone owners without replaying conversation history. It pauses affected active sessions and preserves capacity waits. One gate repairs each owed session before its first append or guarding read. Remaining repairs run in the background. Other sessions check ownership and pending work at load and may defer repair until first dependent use. With verified restore points, reopening and recovery read changes, requested windows and relevant evidence. Missing or stale proof requires rebuilding from the log. Unreadable sessions stay paused.
 
 ## ARCH-SUBSTRATE-036: Accepted input is durable before a reader sees it
 
@@ -188,7 +188,7 @@ Not: A second durable message ledger for deduplication.
 
 ## ARCH-SUBSTRATE-037: Crash recovery records actions, never unfinished prose
 
-Tool calls, tool results, and file mutations commit as they happen, so a process that dies mid-turn loses only that turn's prose. The interruption record's identity derives from the interruption boundary, so concurrent recoverers write one record. Flywheel never re-executes an uncommitted tool call and never promises exactly-once delivery for external effects in that window.
+In a durable session, each tool input commits before its handler runs. Results and file mutations commit as they happen. Recovery records actions, not unfinished prose. The interruption boundary identifies one record even with concurrent recovery. Flywheel never re-executes an uncommitted call and never promises exactly-once delivery for external effects.
 
 Not: Adopting the partial turn, which needs ownership gates and races across processes.
 

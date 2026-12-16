@@ -11,13 +11,14 @@ import { asAsyncEventReadSurface, asAsyncEventWriter, type LocalSqliteEventStore
 import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { planSessionContent } from "../../../../../../src/infra/substrate/session-content.js"
 import type { ConversationEntry, MessageEntry } from "../../../../../../src/orchestration/session/conversation/conversation-entry-types.js"
-import { conversationCorrectionFact } from "../../../../../../src/orchestration/session/conversation/tree/conversation-history-correction.js"
+import { conversationCorrectionFact, planConversationCorrection } from "../../../../../../src/orchestration/session/conversation/tree/conversation-history-correction.js"
 import { createHistoryCorrection, HISTORY_CORRECTION_PASS_ID, historyCorrected, runHistoryCorrectionScan, startHistoryCorrectionPass } from "../../../../../../src/orchestration/session/conversation/tree/conversation-history-correction-pass.js"
 import { ConversationTree } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree.js"
 import { buildCommittedForkMessagesWork } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree-context.js"
 import { ConversationTreeStorage } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree-storage.js"
 import { countStateRequests } from "../../../../../helpers/state-requests.js"
 import { appendBelowWriteGate } from "../../../../../helpers/legacy-conversation-history.js"
+import { laterProcessWithDamagedPages } from "../../../../../helpers/damaged-fold-pages.js"
 
 const SESSION_ID = "session-correction"
 
@@ -72,13 +73,13 @@ function conversationFacts(conversationId: string) {
 }
 
 /** A false interrupted result, then the real results lowered into a gap: the shape that a stop during a question left. */
-function falseTombstoneThenLoweredGap(): ConversationEntry[] {
+function falseTombstoneThenLoweredGap(reply = "Thanks."): ConversationEntry[] {
   return [
     entry("ask", null, { kind: "user", content: "save the plan, then ask me" }),
     entry("calls", "ask", calls(["c1", "checkpoint_replace"], ["a1", "ask_user"])),
     entry("tombstone", "calls", result("c1", "Tool 'checkpoint_replace' was interrupted before a result was recorded.", { isError: true, interrupted: true })),
     entry("gap", "tombstone", loweredGap([result("c1", "Checkpoint saved."), result("a1", "Answer: yes")])),
-    entry("reply", "gap", { kind: "assistant", content: "Thanks." }),
+    entry("reply", "gap", { kind: "assistant", content: reply }),
     entry("next", "reply", { kind: "user", content: "continue" }),
   ]
 }
@@ -163,6 +164,64 @@ describe("conversation history correction", () => {
     expect(branch.map((item) => item.kind === "message" ? item.message.kind : item.kind)).toEqual(["user", "assistant", "toolResult", "toolResult", "user"])
     expect(branch[3]).toMatchObject({ parentId: "first", message: { toolUseId: "x2", isError: true, interrupted: true } })
     expect(branch[4]).toMatchObject({ id: "next", parentId: branch[3]?.id })
+    storage.dispose()
+  })
+
+  test("above a pass watermark, checks only the newer exchanges, also an older call whose result came later", async () => {
+    /** Each turn: a person's message, a call, its result, a reply. */
+    const settled = (conversationId: string, turns: number) => Array.from({ length: turns }).flatMap((_, turn) => {
+      const parent = turn === 0 ? null : `${conversationId}-reply-${turn - 1}`
+      return [
+        entry(`${conversationId}-ask-${turn}`, parent, { kind: "user", content: `turn ${turn}` }),
+        entry(`${conversationId}-call-${turn}`, `${conversationId}-ask-${turn}`, calls([`${conversationId}-t${turn}`, "read"])),
+        entry(`${conversationId}-result-${turn}`, `${conversationId}-call-${turn}`, result(`${conversationId}-t${turn}`, "ok")),
+        entry(`${conversationId}-reply-${turn}`, `${conversationId}-result-${turn}`, { kind: "assistant", content: "done" }),
+      ]
+    })
+    const head = () => Math.max(...store.read({}).map((fact) => fact.position))
+    const reads = async (conversationId: string, turns: number) => {
+      const storage = await damaged(conversationId, settled(conversationId, turns))
+      const checkedThrough = head()
+      // A clean open question at the tail, as a new `agent_input.requested` selects it.
+      await appendBelowWriteGate(asAsyncEventWriter(store), { conversationId, sessionId: SESSION_ID }, [
+        entry(`${conversationId}-question`, `${conversationId}-reply-${turns - 1}`, { kind: "user", content: "ask me" }),
+        entry(`${conversationId}-ask`, `${conversationId}-question`, calls([`${conversationId}-q`, "ask_user"])),
+      ])
+      const state = await storage.getState()
+      let count = 0
+      const counted: typeof state.entriesById = Object.defineProperties({}, Object.fromEntries(Object.entries(state.entriesById).map(([id, value]) =>
+        [id, { enumerable: true, get: () => { count += 1; return value } }])))
+      const bounded = planConversationCorrection({ ...state, entriesById: counted }, checkedThrough)
+      const boundedReads = count
+      count = 0
+      expect(planConversationCorrection({ ...state, entriesById: counted })).toEqual(bounded)
+      storage.dispose()
+      return { plan: bounded.kind, boundedReads, fullReads: count }
+    }
+    const short = await reads("short", 20)
+    const long = await reads("long", 400)
+    expect([short.plan, long.plan]).toEqual(["clean", "clean"])
+    expect(long.boundedReads).toBe(short.boundedReads)
+    expect(long.boundedReads).toBeLessThan(8)
+    // Negative control: without the watermark the plan reads the whole branch.
+    expect(long.fullReads).toBeGreaterThan(1_600)
+
+    // An older call whose result and the next message came after the pass.
+    const storage = await damaged("late", [
+      ...settled("late", 3),
+      entry("late-ask", "late-reply-2", { kind: "user", content: "read both" }),
+      entry("late-calls", "late-ask", calls(["late-done", "read"], ["late-lost", "read"])),
+    ])
+    const checkedThrough = head()
+    await appendBelowWriteGate(asAsyncEventWriter(store), { conversationId: "late", sessionId: SESSION_ID }, [
+      entry("late-first", "late-calls", result("late-done", "one")),
+      entry("late-next", "late-first", { kind: "user", content: "go on" }),
+    ])
+    expect((await storage.correctHistory(checkedThrough)).kind).toBe("correct")
+    const branch = await storage.getActiveBranch()
+    expect(branch.at(-2)).toMatchObject({ parentId: "late-first", message: { toolUseId: "late-lost", isError: true, interrupted: true } })
+    expect(branch.at(-1)).toMatchObject({ id: "late-next", parentId: branch.at(-2)?.id })
+    expect(branch).toHaveLength(3 * 4 + 5)
     storage.dispose()
   })
 
@@ -349,6 +408,40 @@ describe("history correction pass", () => {
     await scan("corrected")
     expect(selected).toEqual(["damaged", "damaged"])
     expect(store.read({ aggregateId: "workspace", types: ["workspace.facts.checked"] })).toHaveLength(1)
+  })
+
+  test("corrects a conversation whose saved fold pages are damaged from its facts, and leaves damage that no rule covers unclassified", async () => {
+    (await damaged("paged", falseTombstoneThenLoweredGap(`Thanks. REPLY-MARK ${"x".repeat(4000)}`))).dispose()
+    // Two assistant replies that meet: a corrected branch that no provider accepts.
+    ;(await damaged("adjacent", [
+      entry("ask", null, { kind: "user", content: "read both" }),
+      entry("calls", "ask", calls(["o1", "read"], ["o2", "read"])),
+      entry("first", "calls", result("o1", "one", { isError: true, interrupted: true })),
+      entry("next", "first", { kind: "user", content: "go on" }),
+      entry("one", "next", { kind: "assistant", content: "one" }),
+      entry("two", "one", { kind: "assistant", content: "two" }),
+      entry("more", "two", { kind: "user", content: "more" }),
+    ])).dispose()
+    const dbFile = resolveEventStoreDbFile(baseDir)
+    const later = await laterProcessWithDamagedPages({ dbFile, cachePath: path.join(baseDir, "folds.sqlite"), conversationId: "paged", marker: "REPLY-MARK" })
+    try {
+      const correction = createHistoryCorrection({ dbFile, store: later.reader, writer: later.writer })
+      const outcomes: { [conversationId: string]: string } = {}
+      await runHistoryCorrectionScan({
+        dbFile, writer: later.writer, signal: new AbortController().signal,
+        correct: async (candidate) => {
+          const outcome = await correction.corrected(candidate.conversationId, candidate.sessionId)
+          outcomes[candidate.conversationId] = outcome
+          return outcome
+        },
+      })
+      expect(outcomes).toEqual({ paged: "corrected", adjacent: "unclassified" })
+      const corrected = (conversationId: string) => conversationFacts(conversationId).filter((fact) => fact.type === "chat.entries.corrected").length
+      expect([corrected("paged"), corrected("adjacent")]).toEqual([1, 0])
+      expect(store.read({ aggregateId: "workspace", types: ["workspace.facts.checked"] })).toHaveLength(1)
+    } finally {
+      later.close()
+    }
   })
 
   test("a question fact whose payload is not JSON stops neither the scan nor a reader's wait", async () => {

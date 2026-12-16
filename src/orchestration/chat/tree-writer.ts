@@ -22,6 +22,7 @@ import type { RecordCompaction } from "../agent-runtime/agent-loop-types.js"
 import { recoverFinalizedToolResultCheckpoints } from "../agent-runtime/loop/tool-calls/finalized-tool-result-checkpoint.js"
 import type { HeldRetainedOperation } from "../module-contract/module-seams.js"
 import { noteBackgroundNotificationHeld } from "../session/control/messaging/reply-waits.js"
+import { readQuestionMayWait } from "../session/control/chat-session-run-evidence.js"
 import type { HeldMessage } from "./turn-mailbox.js"
 
 interface ConversationTreeWriterDeps {
@@ -102,7 +103,10 @@ export interface ConversationTreeWriterController {
    *  history repair of an activation gives an ask call whose question was
    *  never asked an interrupted result, so such a call holds nothing. */
   holdsForQuestion(): boolean
-  /** `holdsForQuestion` once the writer has opened the tree. */
+  /** `holdsForQuestion` once the writer has opened the tree. A committed
+   *  tail that holds no waiting question answers false and leaves the tree
+   *  unopened, so the check settles no deferred repair of the session; the
+   *  first use that depends on the history does (ARCH-SUBSTRATE-032). */
   awaitsAnswer(): Promise<boolean>
   /** The newest value that `select` returns for an entry since the person's
    *  last message (`ConversationTree.newestSincePersonMessage`), as this
@@ -319,7 +323,7 @@ export function createConversationTreeWriterController(
       onCommitted: noteCommitted,
     })
     resolved = { writer, tree }
-    movedExecutionCwd = tree.newestOnBranch((entry) => entry.kind === "message" && entry.message.kind === "toolResult" ? entry.message.executionDirectory : undefined)
+    movedExecutionCwd = tree.branchEvidence().selection.executionDirectory
     return resolved
   }
 
@@ -360,6 +364,7 @@ export function createConversationTreeWriterController(
   }
 
   async function awaitsAnswer(): Promise<boolean> {
+    if (!resolved && !await readQuestionMayWait(deps.projectionReader, deps.conversationId)) return false
     return (await ensureResolved()).tree.awaitsAnswer()
   }
 

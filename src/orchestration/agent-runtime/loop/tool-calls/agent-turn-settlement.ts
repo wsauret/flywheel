@@ -117,7 +117,15 @@ export function settleTurn<A>(request: TurnSettlementRequest<A>): Effect.Effect<
     if (interrupted(joined) || request.turnSignal?.aborted === true) yield* dispatcher.interruptUnresolved();
     const join = yield* Effect.exit(restore(dispatcher.joinAll()));
     if (interrupted(join)) yield* dispatcher.interruptUnresolved();
-    yield* dispatcher.drain();
+    const drained = yield* Effect.exit(dispatcher.drain());
+    if (Exit.isFailure(drained)) {
+      // An input refusal can also be retained by the writer lane. Consume
+      // that loss now, not on the next turn, and close this attempt's audit.
+      // Neither cleanup can replace the dispatch's original failure.
+      yield* Effect.exit(Effect.promise(() => request.commitDisplayBarrier?.() ?? Promise.resolve()));
+      yield* Effect.exit(Effect.promise(() => request.closeAttempt?.() ?? Promise.resolve()));
+      return yield* Effect.failCause(drained.cause);
+    }
 
     const batch = yield* dispatcher.collect(calls);
     yield* Effect.sync(() => {

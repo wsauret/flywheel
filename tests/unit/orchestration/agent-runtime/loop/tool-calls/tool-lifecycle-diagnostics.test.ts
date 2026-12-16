@@ -74,8 +74,8 @@ it("emits ordered tool lifecycle diagnostics when the trace is enabled", async (
   expect(phases).toEqual([
     "registration-started",
     "fiber-entered",
-    "stream-gate-released",
     "registered",
+    "stream-gate-released",
     "admission-wait",
     "admitted",
     "handler-started",

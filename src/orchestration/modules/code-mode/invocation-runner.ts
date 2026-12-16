@@ -1,6 +1,7 @@
 import { Cause, Effect, Exit, Schema } from "effect"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { probeLoopUnit } from "../../../infra/diagnostics/event-loop-lag.js"
+import { PersistenceWriteRefused } from "../../../infra/substrate/store/event-store-types.js"
 import type { LlmToolOutputPart } from "../../../infra/providers/llm/tool-output-part-schema.js"
 import { redactSecretEntries, redactSecrets } from "../../../infra/redact-secrets.js"
 import type { NestedToolDispatchBatch } from "../../agent-runtime/tools/dispatch/nested-tool-dispatch.js"
@@ -249,6 +250,9 @@ function attachBridge(worker: InvocationWorker, signal: AbortSignal | undefined,
       if (encoded.script === "reject") return reply(id, { kind: "refused", message: encoded.content || `Tool '${tool.name}' failed.` })
       reply(id, { kind: "value", content: encoded.content, json: encoded.script === "json" })
     }, (error: unknown) => {
+      // The batch's close propagates the refusal to the turn. Do not let
+      // guest code catch it as a tool error and issue more calls.
+      if (error instanceof PersistenceWriteRefused) return end({ kind: "failed", message: error.message })
       settled.push(`${name} (error)`)
       reply(id, { kind: "refused", message: `Tool '${name}' failed: ${errorMessage(error)}` })
     })

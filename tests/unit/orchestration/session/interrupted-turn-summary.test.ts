@@ -41,7 +41,7 @@ function fileChange(position: number, displayPath: string, toolUseId: string): S
   return fact(position, "s1", "file.changed", { path: `/abs/${displayPath}`, displayPath, changeKind: "modified", before: null, after: null, toolUseId })
 }
 
-const scope = { sessionId: "s1", conversationId: "c1", answeredToolUseIds: new Set<string>() }
+const scope = { sessionId: "s1", conversationId: "c1", isAnswered: () => false }
 
 describe("interrupted turn summary", () => {
   test("selects no unrelated facts for an empty recovery", async () => {
@@ -69,7 +69,7 @@ describe("interrupted turn summary", () => {
     const store = inMemoryEventReader([
       request(1, "r1", "c1"),
       fact(2, "s1", "tool.input.completed", { toolUseId: "t1", toolName: "read", modelRequestId: "r1" }),
-      fact(4, "s1", "tool.result.recorded", { toolUseId: "t1", outcome: "success" }),
+      fact(4, "s1", "tool.result.recorded", { toolUseId: "t1", outcome: "ok" }),
     ])
     const reader = asAsyncEventReadSurface(store)
     const readSlice = mock(reader.readSlice)
@@ -99,11 +99,11 @@ describe("interrupted turn summary", () => {
       fileChange(7, "src/mine.ts", "own"),
       fileChange(8, "src/answered.ts", "answered"),
       fileChange(9, "src/theirs.ts", "theirs"),
-      fact(10, "s1", "tool.result.recorded", { toolUseId: "answered", outcome: "success" }),
-      fact(11, "s1", "tool.result.recorded", { toolUseId: "theirs", outcome: "success" }),
+      fact(10, "s1", "tool.result.recorded", { toolUseId: "answered", outcome: "ok" }),
+      fact(11, "s1", "tool.result.recorded", { toolUseId: "theirs", outcome: "ok" }),
     ])
 
-    expect(await readInterruptedWork(asAsyncEventReadSurface(store), { ...scope, answeredToolUseIds: new Set(["answered"]) }, 0)).toEqual({
+    expect(await readInterruptedWork(asAsyncEventReadSurface(store), { ...scope, isAnswered: (toolUseId: string) => toolUseId === "answered" }, 0)).toEqual({
       finishedTools: [], unconfirmedTools: ["edit"], paths: ["src/mine.ts"],
     })
   })
@@ -157,6 +157,23 @@ describe("interrupted turn summary", () => {
     const work = await readInterruptedWork(asAsyncEventReadSurface(store), scope, 1)
     expect(work.unconfirmedTools).toEqual(["edit"])
     expect(work.paths).toEqual(["src/a.ts"])
+  })
+
+  test("keeps repeated nested calls distinct and an interrupted result uncertain", async () => {
+    const call = { toolName: "submit", modelRequestId: "r1", parentToolUseId: "code" }
+    const store = inMemoryEventReader([
+      request(1, "r1", "c1"),
+      fact(2, "s1", "tool.input.completed", { ...call, toolUseId: "code#1" }),
+      fact(3, "s1", "tool.input.completed", { ...call, toolUseId: "code#2" }),
+      fact(4, "s1", "tool.input.completed", { ...call, toolUseId: "code#3" }),
+      fact(5, "s1", "tool.result.recorded", { toolUseId: "code#2", outcome: "interrupted", parentToolUseId: "code" }),
+      fact(6, "s1", "tool.result.recorded", { toolUseId: "code#1", outcome: "ok", parentToolUseId: "code" }),
+    ])
+    expect(await readInterruptedWork(asAsyncEventReadSurface(store), scope, 1)).toEqual({
+      finishedTools: ["submit [code#1]"],
+      unconfirmedTools: ["submit [code#2]", "submit [code#3]"],
+      paths: [],
+    })
   })
 
   test("preserves in-flight insertion order for one conversation", async () => {

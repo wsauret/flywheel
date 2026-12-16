@@ -17,12 +17,13 @@ import { toolResultMessages } from "../turn/agent-state.js";
 import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
 import type { ConversationTree } from "../../../session/conversation/tree/conversation-tree.js";
 import { currentToolState } from "../../../session/conversation/conversation-projection.js";
+import { recoverProjectionPages } from "../../../../infra/substrate/projection/projection-pages.js";
 import { parseSessionRuntimeFact, type SessionRuntimeFact } from "../../../session/runtime-facts/session-runtime-event-types.js";
 import { prepareSessionFactAppend, type SessionFactWriter } from "../../../session/persistence/session-fact-writer.js";
 import { enforceTurnBudget } from "../../tools/results/truncation.js";
 import { turnBudgetChars } from "../../compaction/compaction-policy.js";
 import { openToolExchangeSuffix } from "../../../session/conversation/tree/conversation-tree-context.js";
-import { recoveredToolResultEntryId } from "../../../session/conversation/tree/interrupted-turn-summary.js";
+import { recoveredToolResultEntryId } from "../../../session/conversation/indexes/recovered-result-ids.js";
 import { decodeLegacyFinalizedToolResultCheckpoint, decodeRecoverableCheckpoint, FINALIZED_TOOL_RESULT_IN_FLIGHT_KIND, FinalizedToolResultCheckpointSchema, StoredImageFinalizedToolResultCheckpointSchema, type FinalizedToolResultCheckpoint, type RecoverableCheckpoint } from "../../../session/history/finalized-tool-result-checkpoint-schema.js";
 import { planStoredImages, readStoredContent, readStoredImages } from "../../../../infra/substrate/stored-images.js";
 import { buildSessionContent, stageSessionContentBatches, type SessionContentNodeRow } from "../../../../infra/substrate/session-content.js";
@@ -43,8 +44,9 @@ export function createToolStateAccess(committedTree: AgentLoopPersistence["commi
     const owner = context.toolNames?.logical(name) ?? name;
     const opened = batches.get(owner);
     if (opened) return opened;
-    const batch = committedTree().then(async (tree): Promise<ToolStateBatch> => {
-      const snapshot = await currentToolState(tree, owner);
+    // A snapshot that meets a failed page reads a fresh committed tree; the
+    // policy starts only from a snapshot that read through.
+    const batch = recoverProjectionPages(async () => currentToolState(await committedTree(), owner)).then((snapshot): ToolStateBatch => {
       const reserve = initialize(snapshot);
       return { snapshot, reserve: (changes) => reserve(changes) ? { owner, changes } : undefined };
     });
@@ -118,7 +120,7 @@ interface StoredCheckpoint {
 export function finalizedToolResultRecoveryNeeds(checkpoint: Pick<RecoverableCheckpoint, "toolUseId" | "executionOutputTail">, evidence: {
   readonly results: ReadonlySet<string>;
   readonly executionOutput: ReadonlySet<string>;
-  readonly derivatives: ReadonlySet<string>;
+  readonly derivatives: Pick<ReadonlySet<string>, "has">;
 }) {
   return {
     result: !evidence.results.has(checkpoint.toolUseId),
@@ -197,20 +199,19 @@ async function hydrateCheckpoint(store: AsyncEventStateReadSurface, sessionId: s
   return { ...checkpoint, content: await readStoredImages(store, sessionId, checkpoint.content) };
 }
 
-async function readRecoveryEvidence(options: RecoverFinalizedToolResultCheckpointsOptions) {
-  const evidence = await readSessionRecoveryEvidence(options);
-  const state = await options.tree.getState();
-  const derivatives = new Set(Object.values(state.entriesById).flatMap((entry) =>
-    entry.kind === "message" && entry.message.kind === "toolResult" ? [entry.message.toolUseId] : []));
-  return { ...evidence, derivatives };
+async function readRecoveryEvidence(options: RecoverFinalizedToolResultCheckpointsOptions, toolUseIds: readonly string[]) {
+  const evidence = await readSessionRecoveryEvidence(options, toolUseIds);
+  const { branchEvidence } = await options.tree.getState();
+  return { ...evidence, derivatives: { has: (toolUseId: string) => branchEvidence.hasResult(toolUseId, "any-branch") } };
 }
 
-async function readSessionRecoveryEvidence(options: Pick<RecoverFinalizedToolResultCheckpointsOptions, "store" | "sessionId">) {
+async function readSessionRecoveryEvidence(options: Pick<RecoverFinalizedToolResultCheckpointsOptions, "store" | "sessionId">, toolUseIds: readonly string[]) {
   const existingResults = new Set<string>();
   const existingExecutionOutput = new Set<string>();
   const slice = await options.store.readSlice({
     aggregateId: `session:${options.sessionId}`,
     types: ["tool.result.recorded", "tool.execution_output.recorded"],
+    toolUseIds,
   });
   for (const stored of slice.facts) {
     // oxlint-disable-next-line eslint/no-throw-literal -- boundary: preserve the narrowed durable-row Error and its identity
@@ -252,13 +253,13 @@ export async function retireLegacyFinalizedToolResultCheckpoints(options: {
     const tree = await options.openConversation(conversationId);
     if (!tree) continue;
     try {
-      const state = await tree.getState();
-      for (const entry of Object.values(state.entriesById)) {
-        if (entry.kind === "message" && entry.message.kind === "toolResult") derivatives.add(entry.message.toolUseId);
+      const { branchEvidence } = await tree.getState();
+      for (const { checkpoint } of legacy) {
+        if (branchEvidence.hasResult(checkpoint.toolUseId, "any-branch")) derivatives.add(checkpoint.toolUseId);
       }
     } finally { tree.dispose(); }
   }
-  const evidence = await readSessionRecoveryEvidence(options);
+  const evidence = await readSessionRecoveryEvidence(options, legacy.map(({ checkpoint }) => checkpoint.toolUseId));
   const completed = legacy.filter(({ checkpoint }) =>
     evidence.results.has(checkpoint.toolUseId) && derivatives.has(checkpoint.toolUseId)
     && (checkpoint.executionOutputTail === undefined || evidence.executionOutput.has(checkpoint.toolUseId)));
@@ -272,8 +273,8 @@ async function buildRecoveryAppends(
   options: RecoverFinalizedToolResultCheckpointsOptions,
   checkpoints: readonly StoredCheckpoint[],
 ): Promise<{ readonly appends: GuardedEventStoreAppend[]; readonly messages: readonly ConversationMessage[] }> {
-  const evidence = await readRecoveryEvidence(options);
   let sessionSeq = await options.store.aggregateSeq(`session:${options.sessionId}`) + 1;
+  const evidence = await readRecoveryEvidence(options, checkpoints.map(({ checkpoint }) => checkpoint.toolUseId));
   const appends: GuardedEventStoreAppend[] = [];
   for (const { checkpoint } of checkpoints) {
     const needs = finalizedToolResultRecoveryNeeds(checkpoint, evidence);
@@ -289,7 +290,7 @@ async function buildRecoveryAppends(
     }
   }
 
-  const openExchange = openToolExchangeSuffix(await options.tree.getBranch());
+  const openExchange = openToolExchangeSuffix(options.tree.lastExchange());
   const currentToolUseIds = openExchange?.toolUseIds ?? new Set<string>();
   const recoverable = checkpoints
     .map(({ checkpoint }) => checkpoint)

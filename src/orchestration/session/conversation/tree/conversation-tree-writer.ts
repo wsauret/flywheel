@@ -7,7 +7,7 @@ import type { ConversationTree } from "./conversation-tree.js";
 import type { ConversationEntry } from "../conversation-entry-types.js";
 import { notRunToolResult } from "./conversation-history-correction.js";
 import type { QueuedUserInputCell, QueuedUserInputCommitResult } from "../queued-user-inputs.js";
-import { cutRunningToolCall, interruptedTurnEnd, interruptedTurnMessage, questionExchangeOf, turnEndEntryId, type TurnEndEntry, type TurnInterruption } from "../turn-end-record.js";
+import { cutDecision, cutRunningToolCall, interruptedTurnEnd, interruptedTurnMessage, questionExchangeOf, turnEndEntryId, type TurnEndEntry, type TurnInterruption } from "../turn-end-record.js";
 import type { HeldRetainedOperation } from "../../../module-contract/module-seams.js";
 
 /** A swap of one finalized in-flight checkpoint that a canonical flush retires with its turn. */
@@ -210,7 +210,8 @@ export function createConversationTreeWriter(deps: ConversationTreeWriterDeps): 
     // turn end even when the cut's read of the branch is slower.
     const holding = phase !== "idle";
     if (holding) held.push({ turnEnd: by, id });
-    const record = turnEndRecord(by, [...await tree.getBranch(), ...pending.map(({ message }) => tailEntry(message))]);
+    const uncommitted = pending.map(({ message }) => tailEntry(message));
+    const record = turnEndRecord(by, [...await tree.getBranchTail(cutDecision(uncommitted)), ...uncommitted]);
     if (!holding) await tree.appendMessage(record, id);
     return record;
   }
@@ -346,11 +347,14 @@ export function createConversationTreeWriter(deps: ConversationTreeWriterDeps): 
     const releasedHeld = held.slice(0, released);
     const batch = [...turnBatch];
     const ids: (string | undefined)[] = await Promise.all(records.map(({ id }) => id));
+    // The first record's read decides every later record of the batch: the
+    // walk of each later one stops at the record before it.
     let committed: readonly TurnEndEntry[] | undefined;
     for (const notice of releasedHeld) {
       if ("turnEnd" in notice) {
-        committed ??= await tree.getBranch();
-        batch.push(turnEndRecord(notice.turnEnd, [...committed, ...batch.map((message, index) => tailEntry(message, ids[index]))]));
+        const uncommitted = batch.map((message, index) => tailEntry(message, ids[index]));
+        committed ??= await tree.getBranchTail(cutDecision(uncommitted));
+        batch.push(turnEndRecord(notice.turnEnd, [...committed, ...uncommitted]));
       } else {
         batch.push(notice.message);
       }
@@ -459,7 +463,6 @@ function turnEndRecord(by: TurnInterruption, tail: readonly TurnEndEntry[]): Con
   return { kind: "user", content: interruptedTurnMessage(by, cutRunningToolCall(tail)), origin: "system" };
 }
 
-/** An uncommitted message as the turn-end readers see an entry. */
 /** The turn owner closes its own exchange (ARCH-SESSIONS-053): when the
  *  batch places another entry after tool calls that still have no result,
  *  the turn moved on and will never run them, so each gets an explicit
@@ -506,6 +509,7 @@ function unansweredCalls(messages: readonly (ConversationMessage | Extract<Conve
   return open;
 }
 
+/** An uncommitted message as the turn-end readers see an entry. */
 function tailEntry(message: ConversationMessage, id = ""): TurnEndEntry {
   return { kind: "message", id, message };
 }
@@ -526,7 +530,7 @@ function awaitsToolResults(message: MessageTail | undefined): boolean {
 }
 
 async function committedTail(conversationTree: ConversationTree): Promise<MessageTail | undefined> {
-  const tail = (await conversationTree.getBranch()).at(-1);
+  const tail = (await conversationTree.getBranchTail(() => true)).at(-1);
   return tail?.kind === "message" ? tail.message : undefined;
 }
 

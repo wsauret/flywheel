@@ -135,6 +135,14 @@ function childReconciliationIndex(reader: AsyncEventReadSurface, parentSessionId
 
 type ChildReconciliationIndex = ReturnType<typeof childReconciliationIndex>
 
+/** The child bound to this call by the latest completion sweep. A removed
+ *  binding must not turn an abandoned call into a launch acknowledgement. */
+export function reconciledChildOf(reader: AsyncEventStateReadSurface, parentSessionId: string, toolUseId: string): string | undefined {
+  const index = childReconciliationIndex(reader, parentSessionId)
+  const child = index.toolChildren.get(toolUseId)
+  return child && (index.children.has(child) || index.workflows.has(child)) ? child : undefined
+}
+
 /** Reads into `index.pending` every member fact committed after its cursor.
  *  Both reads finish before the batch changes, so a failed catch-up adds
  *  nothing and its retry reads the same range once. */

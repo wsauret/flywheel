@@ -131,11 +131,11 @@ describe("the record of an interrupted turn", () => {
   it("records asked for while the turn runs land in the order they were asked for, however long each one's read of the branch takes, so a person's interrupt after the runtime's cut is the last turn end", async () => {
     await writer.commitUserTurn("fix the parser");
     writer.beginTurn();
-    const readBranch = ConversationTree.prototype.getBranch;
+    const readTail = ConversationTree.prototype.getBranchTail;
     const slowRead = Promise.withResolvers<void>();
-    const branchReads = spyOn(ConversationTree.prototype, "getBranch").mockImplementationOnce(async function (this: ConversationTree) {
+    const branchReads = spyOn(ConversationTree.prototype, "getBranchTail").mockImplementationOnce(async function (this: ConversationTree, decides) {
       await slowRead.promise;
-      return readBranch.call(this);
+      return readTail.call(this, decides);
     });
     const cut = writer.commitTurnEnd("replacement");
     await writer.commitTurnEnd("person");

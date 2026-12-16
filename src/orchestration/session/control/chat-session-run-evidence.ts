@@ -5,7 +5,7 @@ import type { WorkflowView } from "../../../workflows/view/types.js"
 import { loadQueueSnapshotFromReader } from "../../../workflows/vm/recovery/workflow-view.js"
 import { workflowCanceledText } from "../../../workflows/vm/recovery/workflow-completion.js"
 import { parseConversationTreeFact, type ConversationTreeFact } from "../conversation/conversation-facts.js"
-import { chatTurnEndEvidenceOf, isPlannedCut, isProducedInput, isResumableTurnEnd, isSkippedByWalk, pendingTurnEndEntry, restoredWaitReadsOlder, turnEndOfEntry, waitsAtRuntimeInterrupt, waitsForPerson, type ChatTurnEnd, type RestoredAgentWait, type TurnEnd, type TurnEndEntry } from "../conversation/turn-end-record.js"
+import { chatTurnEndEvidenceOf, isPlannedCut, isResumableTurnEnd, pendingTurnEndEntry, questionExchangeOf, restoreDecision, tailDecision, turnEndOfEntry, waitsAtRuntimeInterrupt, waitsForPerson, type ChatTurnEnd, type RestoredAgentWait, type TailDecider, type TurnEnd, type TurnEndEntry } from "../conversation/turn-end-record.js"
 import { isWorkflowResumeCandidate } from "../metadata/resumable.js"
 import { startedAgents, type StartedAgent } from "../../../workflows/vm/host/host-commit-controller.js"
 import { holdsInterruptedGuess, readToolExecution } from "../runtime-facts/tool-execution-projection.js"
@@ -33,7 +33,7 @@ import { readReplyWaits } from "../conversation/reply-wait-cells.js"
  *  as a message with images, never shares a slice with another batch, and the
  *  tail stays inside the state Worker's response budget whatever the batches
  *  around it hold. */
-async function readConversationTail(reader: AsyncEventStateReadSurface, conversationId: string, decides: (tail: readonly TurnEndEntry[]) => boolean = tailDecision(), wholeTail = false): Promise<{ readonly entries: readonly (TurnEndEntry & { readonly timestamp: string })[]; readonly sessionId: string } | undefined> {
+async function readConversationTail(reader: AsyncEventStateReadSurface, conversationId: string, decides: TailDecider = tailDecision()): Promise<{ readonly entries: readonly (TurnEndEntry & { readonly timestamp: string })[]; readonly sessionId: string } | undefined> {
   const entries: (TurnEndEntry & { readonly timestamp: string })[] = []
   let beforePosition: number | undefined
   let sessionId = ""
@@ -49,53 +49,8 @@ async function readConversationTail(reader: AsyncEventStateReadSurface, conversa
     if (fact === undefined) return undefined
     sessionId = batch.sessionId
     if (fact.type === "chat.entries.appended") entries.unshift(...fact.payload.entries)
-    if (fact.type === "chat.entries.appended" && decides(wholeTail ? entries : fact.payload.entries)) return { entries, sessionId }
+    if (fact.type === "chat.entries.appended" && decides(fact.payload.entries, entries)) return { entries, sessionId }
     beforePosition = batch.position
-  }
-}
-
-/** Whether no older entry can change what the tail readers answer: newest
- *  first, the tail reaches an entry at which `chatTurnEndOf`,
- *  `questionExchangeOf`, and `waitsAtRuntimeInterrupt` all stop. Labels,
- *  notices, settled records, produced input, and tool results let those
- *  walks go on to older entries, so they decide nothing alone. A record that
- *  the runtime or an unexpected exit wrote decides only with the last model
- *  step before it, which says whether the turn waited on background work.
- *  Detail reads stop at a second record. Only a one-shot restoration reads
- *  through repeated runtime cuts to the original waiting batch. */
-function tailDecision(restore = false): (tail: readonly TurnEndEntry[]) => boolean {
-  let records = 0
-  return (tail) => {
-    for (let index = tail.length - 1; index >= 0; index -= 1) {
-      const entry = tail[index]
-      if (!entry || isSkippedByWalk(entry)) continue
-      const message = entry.message
-      if (entry.kind !== "message" || !message) return true
-      const end = turnEndOfEntry(entry)
-      if (end !== undefined) {
-        records += 1
-        if (!restore && records > 1) return true
-        if (!isResumableTurnEnd(end) || (end.reason === "paused" && end.pausedBy !== "runtime")) return true
-        continue
-      }
-      if (message.kind === "toolResult" || isProducedInput(message)) continue
-      return true
-    }
-    return false
-  }
-}
-
-/** Whether a restore's tail reaches back to the wait call whose open wait
- *  the turn still holds, past the requests that only re-drove the turn
- *  (`restoredWaitReadsOlder`). That walk reads the whole tail, so it runs
- *  only after the 1st, 2nd, 4th, 8th, and so on page: the folds of one
- *  restore then cost at most twice its entries, and the read stops at most
- *  one doubling past the deciding entry. */
-function restoreDecision(): (tail: readonly TurnEndEntry[]) => boolean {
-  let pages = 0
-  return (tail) => {
-    pages += 1
-    return (pages & (pages - 1)) === 0 && tailDecision(true)(tail) && !restoredWaitReadsOlder(tail)
   }
 }
 
@@ -128,8 +83,8 @@ export async function readChatTurnEnd(reader: AsyncEventStateReadSurface, conver
  * of those waits can change it, and a change of any other waits cannot. */
 export async function readChatTurnEndEvidence(reader: AsyncEventStateReadSurface, conversationId: string, options?: { readonly restoreWait: true }): Promise<(NonNullable<ReturnType<typeof chatTurnEndEvidenceOf>> & { readonly waitsOf?: string }) | undefined> {
   const tail = options?.restoreWait
-    ? await readConversationTail(reader, conversationId, restoreDecision(), true)
-    : await readConversationTail(reader, conversationId, tailDecision())
+    ? await readConversationTail(reader, conversationId, restoreDecision())
+    : await readConversationTail(reader, conversationId)
   if (tail === undefined) return undefined
   let asksWaits = false
   const evidence = chatTurnEndEvidenceOf(tail.entries, () => { asksWaits = true; return false })
@@ -161,7 +116,7 @@ export async function readAuthorizedRestoredWait(reader: AsyncEventStateReadSurf
  *  behind the interrupt waits, which hides it from `readChatTurnEnd`. A
  *  conversation this release cannot read names nobody. */
 export async function readPendingTurnEnd(reader: AsyncEventStateReadSurface, conversationId: string): Promise<TurnEnd | undefined> {
-  const tail = await readConversationTail(reader, conversationId, (entries) => pendingTurnEndEntry(entries) !== undefined, true)
+  const tail = await readConversationTail(reader, conversationId, (_chunk, entries) => pendingTurnEndEntry(entries) !== undefined)
   const entry = tail === undefined ? undefined : pendingTurnEndEntry(tail.entries)
   return entry === undefined ? undefined : turnEndOfEntry(entry)
 }
@@ -233,6 +188,17 @@ function pendingTurnEndOfBatches(newestFirst: readonly (StoredFact | CorruptEven
 export async function readWaitsAtRuntimeInterrupt(reader: AsyncEventStateReadSurface, conversationId: string): Promise<boolean> {
   const tail = await readConversationTail(reader, conversationId)
   return tail !== undefined && waitsAtRuntimeInterrupt(tail.entries)
+}
+
+/** Whether a question can wait for the person at the end of a conversation
+ *  (`questionExchangeOf`), read from the same committed tail. The read waits
+ *  on no deferred repair of the session (ARCH-SUBSTRATE-032). A repair or a
+ *  history correction only gives calls their results, so it never makes a
+ *  question wait: false is final, and true is for the corrected history to
+ *  decide. A conversation this release cannot read can hold one. */
+export async function readQuestionMayWait(reader: AsyncEventStateReadSurface, conversationId: string): Promise<boolean> {
+  const tail = await readConversationTail(reader, conversationId)
+  return tail === undefined || questionExchangeOf(tail.entries) === "waiting"
 }
 
 /** An unfinished started attempt's decisive tail evidence. The timestamp is

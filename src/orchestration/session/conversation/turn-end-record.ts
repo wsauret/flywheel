@@ -379,17 +379,84 @@ export function interruptedTurnMessage(by: TurnInterruption, cutToolCall: boolea
 export function cutRunningToolCall(tail: readonly TurnEndEntry[]): boolean {
   for (let index = tail.length - 1; index >= 0; index -= 1) {
     const entry = tail[index]
-    if (!entry || isSkippedByWalk(entry)) continue
-    if (entry.kind !== "message" || !entry.message || turnEndOfEntry(entry)) return false
-    const { message } = entry
-    if (message.kind === "toolResult") {
-      if (message.interrupted === true) return true
-      continue
-    }
-    if (message.kind === "system" || (message.kind === "user" && message.origin === "system")) continue
-    return false
+    const cut = entry && cutOfEntry(entry)
+    if (cut !== undefined) return cut
   }
   return false
+}
+
+/** What one entry tells the walk of `cutRunningToolCall`: whether the cut
+ *  stopped a running call, or undefined for an entry that the walk reads past. */
+function cutOfEntry(entry: TurnEndEntry): boolean | undefined {
+  if (isSkippedByWalk(entry)) return undefined
+  if (entry.kind !== "message" || !entry.message || turnEndOfEntry(entry)) return false
+  const { message } = entry
+  if (message.kind === "toolResult") return message.interrupted === true ? true : undefined
+  if (message.kind === "system" || (message.kind === "user" && message.origin === "system")) return undefined
+  return false
+}
+
+/** Decides whether the newest entries of a branch suffice for a reader: it
+ *  is asked once for each chunk that a tail read takes, newest first, with
+ *  that chunk and the whole tail read so far, both oldest first. The read
+ *  stops at the first true, or at the start of the branch. */
+export type TailDecider<Entry extends TurnEndEntry = TurnEndEntry> = (chunk: readonly Entry[], tail: readonly Entry[]) => boolean
+
+/** Whether no older entry can change what the tail readers answer: newest
+ *  first, the tail reaches an entry at which `chatTurnEndOf`,
+ *  `questionExchangeOf`, and `waitsAtRuntimeInterrupt` all stop. Labels,
+ *  notices, settled records, produced input, and tool results let those
+ *  walks go on to older entries, so they decide nothing alone. A record that
+ *  the runtime or an unexpected exit wrote decides only with the last model
+ *  step before it, which says whether the turn waited on background work.
+ *  Detail reads stop at a second record, counted across the chunks of one
+ *  read. Only a one-shot restoration reads through repeated runtime cuts to
+ *  the original waiting batch (`restoreDecision`). The tail that decides
+ *  also holds the last exchange (`lastExchangeOf`) and the entry that
+ *  `endsAtTurnEnd` reads. */
+export function tailDecision(restore = false): TailDecider {
+  let records = 0
+  return (chunk) => {
+    for (let index = chunk.length - 1; index >= 0; index -= 1) {
+      const entry = chunk[index]
+      if (!entry || isSkippedByWalk(entry)) continue
+      const message = entry.message
+      if (entry.kind !== "message" || !message) return true
+      const end = turnEndOfEntry(entry)
+      if (end !== undefined) {
+        records += 1
+        if (!restore && records > 1) return true
+        if (!isResumableTurnEnd(end) || (end.reason === "paused" && end.pausedBy !== "runtime")) return true
+        continue
+      }
+      if (message.kind === "toolResult" || isProducedInput(message)) continue
+      return true
+    }
+    return false
+  }
+}
+
+/** Whether a restore's tail reaches back to the wait call whose open wait
+ *  the turn still holds, past the requests that only re-drove the turn
+ *  (`restoredWaitReadsOlder`). The tail then decides `chatTurnEndOf` and
+ *  `chatTurnEndEvidenceOf` with every background wait, also through
+ *  repeated runtime cuts. That walk reads the whole tail, so it runs only
+ *  after the 1st, 2nd, 4th, 8th, and so on chunk: the folds of one restore
+ *  then cost at most twice its entries, and the read stops at most one
+ *  doubling past the deciding entry. */
+export function restoreDecision(): TailDecider {
+  let chunks = 0
+  return (_chunk, tail) => {
+    chunks += 1
+    return (chunks & (chunks - 1)) === 0 && tailDecision(true)(tail, tail) && !restoredWaitReadsOlder(tail)
+  }
+}
+
+/** Whether a tail decides `cutRunningToolCall` over itself followed by
+ *  `after`, such as the messages of a turn that are not committed yet. */
+export function cutDecision(after: readonly TurnEndEntry[] = []): TailDecider {
+  const decided = after.some((entry) => cutOfEntry(entry) !== undefined)
+  return (chunk) => decided || chunk.some((entry) => cutOfEntry(entry) !== undefined)
 }
 
 /** The turn end an entry records, or nothing for an ordinary entry. */
@@ -501,7 +568,7 @@ function restoredWaitOf(finished: { readonly timestamp: string }, opened: Opened
  *  entry of `tail`: nothing in the tail decides whether an older wait call
  *  still holds (`openWaitBefore`), or the tail starts inside the last model
  *  step before a runtime cut. A restore read then pages back further. */
-export function restoredWaitReadsOlder(tail: readonly TurnEndEntry[]): boolean {
+function restoredWaitReadsOlder(tail: readonly TurnEndEntry[]): boolean {
   const decision = chatTurnEndDecision(tail)
   return decision?.readsOlder === true || decision?.wait?.readsOlder === true
     || (decision !== undefined && continuedWaitOf(tail, decision) === "older")
@@ -813,7 +880,7 @@ function toolUses(message: NonNullable<TurnEndEntry["message"]>): readonly { rea
 /** Whether a message is produced input: a user-role message that no person
  *  typed. Notifications and messages from another session preserve the
  *  preceding turn end; an explicit continuation authorizes a request. */
-export function isProducedInput(message: NonNullable<TurnEndEntry["message"]>): boolean {
+function isProducedInput(message: NonNullable<TurnEndEntry["message"]>): boolean {
   return message.kind === "user" && (message.origin === "system" || message.producer?.kind === "session")
 }
 

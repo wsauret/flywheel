@@ -303,9 +303,11 @@ function validatePreparedInput(prepared: PreparedToolCall): void {
   prepared.pendingCoercion = undefined;
 }
 
-/** Performs one tool-owned asynchronous normalization before path admission. */
-async function ensureAdmissionPrepared(prepared: PreparedToolCall, context: ToolAdmissionContext, signal?: AbortSignal): Promise<void> {
+/** Performs one tool-owned asynchronous normalization before path admission. After it, `prepared.input` is the
+ *  input the handler runs with, so a dispatcher awaits it before it commits the input record (ARCH-SUBSTRATE-037). */
+export async function ensureAdmissionPrepared(prepared: PreparedToolCall, context: ToolAdmissionContext, signal?: AbortSignal): Promise<void> {
   if (!prepared.tool?.prepareAdmission || prepared.validationResult) return;
+  const earlierNotice = prepared.repairNotice;
   prepared.admissionPreparation ??= prepared.tool.prepareAdmission(prepared.input, context, signal).then((result) => {
     if (result.repair) {
       // Per call, so DEBUG: the notice leads the durable tool result.
@@ -315,6 +317,9 @@ async function ensureAdmissionPrepared(prepared: PreparedToolCall, context: Tool
     }
     if (result.reservedPaths) prepared.preparedReservedPaths = result.reservedPaths;
     validatePreparedInput(prepared);
+    // Name and JSON-envelope repairs that a caller noted earlier remain true
+    // when final validation discards this preparation's own repairs.
+    if (prepared.validationResult) prepared.repairNotice ??= earlierNotice;
   }).catch((error) => {
     prepared.validationResult = {
       content: signal?.aborted ? `Tool '${prepared.call.name}' was aborted by the user before it could start. No work was done.` : `Tool '${prepared.call.name}' was not executed: ${errorMessage(error)}`,

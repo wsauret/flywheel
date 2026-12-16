@@ -24,7 +24,7 @@ import type { SessionMetadataChange } from "../../session/manager.js"
 import { registerHistoryCorrection, type HistoryCorrectionOutcome } from "../../session/conversation/tree/conversation-history-correction-pass.js"
 import { createProjectStateSessionManager, type ProjectStateSessionManager } from "./project-state-sessions.js"
 import { createProjectStateCommitWindow } from "./project-state-commit-window.js"
-import { createProjectStateFreshness } from "./project-state-freshness.js"
+import { createProjectStateFreshness, deferredConversationGuards } from "./project-state-freshness.js"
 import { recoveryOwnersOf } from "./worker/session-recovery-gate.js"
 import {
   decodeProjectStateResponse,
@@ -175,8 +175,10 @@ export function createProjectStateClient(
     },
     stage: (sessionId, nodes) => writer.stageSessionContentNodes(sessionId, nodes),
   }
+  const deferredGuards = deferredConversationGuards(correctHistory)
   const sessions = createProjectStateSessionManager({
     async request(command) {
+      if (command.kind === "session.defer-recovery") deferredGuards.defer(command.conversationId, command.id)
       const result = await request("control", { kind: "session.control", command })
       if (result.kind === "session-result") return result.result
       throw stateReadError(result)
@@ -278,6 +280,7 @@ export function createProjectStateClient(
   async function correctHistory(conversationId: string, sessionId: string): Promise<HistoryCorrectionOutcome> {
     const result = await request("control", { kind: "history.correct", conversationId, sessionId })
     if (result.kind !== "history-correction") throw stateReadError(result)
+    deferredGuards.settled(conversationId)
     return result.outcome
   }
 
@@ -575,7 +578,10 @@ export function createProjectStateClient(
       if (result.kind !== "count") throw stateReadError(result)
       return result.count
     },
+    settleBefore: deferredGuards.settleBefore,
     async aggregateSeq(aggregateId) {
+      const waiting = deferredGuards.beforeSequence(aggregateId)
+      if (waiting) await waiting
       // A session or workflow sequence goes to the state Worker, which first
       // settles the recovery that sequence may owe (`settlingGuardReads`).
       if (recoveryOwnersOf(aggregateId).length === 0 && commitWindow?.sequence(aggregateId) !== undefined) {

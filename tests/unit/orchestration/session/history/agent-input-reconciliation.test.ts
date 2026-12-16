@@ -109,8 +109,9 @@ function inputFacts() {
 
 type SessionEntry = Awaited<ReturnType<SavePointTestContext["tree"]["getBranch"]>>[number]
 
-function reconcile(exchangeOwner: ExchangeOwner = "gone") {
-  return reconcileAgentInput({
+/** The reconciliation, with the committed branch it leaves. */
+async function reconcile(exchangeOwner: ExchangeOwner = "gone") {
+  const outcome = await reconcileAgentInput({
     conversationId: ctx.conversationId,
     sessionId: ctx.sessionId,
     store: asAsyncEventReadSurface(ctx.store),
@@ -118,10 +119,11 @@ function reconcile(exchangeOwner: ExchangeOwner = "gone") {
     writer: asAsyncEventWriter(ctx.store),
     exchangeOwner,
   })
+  return { ...outcome, entries: await ctx.tree.getBranch() }
 }
 
-function resultIds(entries: readonly SessionEntry[] | null) {
-  return messages(entries ?? []).flatMap((message) => message.kind === "toolResult" ? [message.toolUseId] : [])
+function resultIds(entries: readonly SessionEntry[]) {
+  return messages(entries).flatMap((message) => message.kind === "toolResult" ? [message.toolUseId] : [])
 }
 
 describe("agent input projection", () => {
@@ -150,7 +152,7 @@ describe("agent input reconciliation", () => {
     fact("agent_input.answered", "good", { answers: CONTINUE_ANSWER }, 3)
     const before = inputFacts()
     const outcome = await reconcile()
-    const results = messages(outcome.entries ?? []).filter((message) => message.kind === "toolResult")
+    const results = messages(outcome.entries).filter((message) => message.kind === "toolResult")
     expect(outcome.pendingToolUseIds).toEqual([])
     expect(outcome.completedLeaf).toBe(true)
     expect(results.filter((message) => message.toolUseId === "committed")).toEqual([
@@ -173,7 +175,7 @@ describe("agent input reconciliation", () => {
 
     const first = await reconcile()
     const second = await reconcile()
-    const results = messages(second.entries ?? []).filter((message) => message.kind === "toolResult")
+    const results = messages(second.entries).filter((message) => message.kind === "toolResult")
 
     expect(first.completedLeaf).toBe(true)
     expect(second.completedLeaf).toBe(true)
@@ -216,7 +218,7 @@ describe("agent input reconciliation", () => {
     fact("agent_input.answered", "ask-answered", { answers: CONTINUE_ANSWER }, 3)
 
     const outcome = await reconcile()
-    const results = messages(outcome.entries ?? []).filter((message) => message.kind === "toolResult")
+    const results = messages(outcome.entries).filter((message) => message.kind === "toolResult")
 
     expect(outcome.pendingToolUseIds).toEqual(["ask-pending"])
     expect(results.map((result) => result.kind === "toolResult" ? result.toolUseId : "")).toEqual(["ask-answered"])
@@ -233,7 +235,7 @@ describe("agent input reconciliation", () => {
     fact("agent_input.answered", "ask-approve", { answers }, 2)
 
     const result = await reconcile()
-    const leaf = messages(result.entries ?? []).at(-1)
+    const leaf = messages(result.entries).at(-1)
     const settled = answeredAskUserResult(WORKFLOW_QUESTIONS, answers, decision, "ask-approve")
 
     expect(settled.outcome).toBe(kind === "registered" ? "cancelled" : "ok")
@@ -263,7 +265,7 @@ describe("agent input reconciliation", () => {
     }
 
     const result = await reconcile()
-    const toolResults = messages(result.entries ?? []).filter((message) => message.kind === "toolResult")
+    const toolResults = messages(result.entries).filter((message) => message.kind === "toolResult")
 
     expect(toolResults).toHaveLength(3)
     for (const toolResult of toolResults) {
@@ -292,7 +294,7 @@ describe("agent input reconciliation", () => {
     expect((await loadAgentInputProjection(asAsyncEventReadSurface(ctx.store), ctx.sessionId)).get("ask-launch"))
       .toMatchObject({ kind: "withdrawn", reason: "workflow_launch_retired", decision: WORKFLOW_DECISION })
     const text = "The debug workflow is retired. Flywheel no longer launches it."
-    expect(messages(again.entries ?? []).filter((message) => message.kind === "toolResult"))
+    expect(messages(again.entries).filter((message) => message.kind === "toolResult"))
       .toEqual([{ kind: "toolResult", toolUseId: "ask-launch", content: [{ type: "text", text }], isError: true }])
     expect(inputFacts().filter((event) => event.type === "agent_input.withdrawn")).toHaveLength(1)
     expect(ctx.store.read({ aggregateId: `session:${ctx.sessionId}`, types: ["tool.result.recorded"] }).map((event) => event.payload))
@@ -306,7 +308,7 @@ describe("agent input reconciliation", () => {
     fact("agent_input.cancelled", "ask-1", { reason: "user_cancelled" }, 2)
 
     const result = await reconcile()
-    const leaf = messages(result.entries ?? []).at(-1)
+    const leaf = messages(result.entries).at(-1)
 
     expect(leaf).toEqual({ kind: "toolResult", toolUseId: "ask-1", content: [{ type: "text", text: ASK_USER_CANCELLED_RESULT }], isError: true })
   })
@@ -324,7 +326,7 @@ describe("agent input reconciliation", () => {
     })
 
     expect((await loadAgentInputProjection(asAsyncEventReadSurface(ctx.store), ctx.sessionId)).get("ask-1")).toMatchObject({ kind: "withdrawn", reason: "runtime_interrupted" })
-    const result = messages((await reconcile()).entries ?? []).find((message) => message.kind === "toolResult" && message.toolUseId === "ask-1")
+    const result = messages((await reconcile()).entries).find((message) => message.kind === "toolResult" && message.toolUseId === "ask-1")
     expect(result).toMatchObject({ isError: true })
     expect(JSON.stringify(result)).toContain("interrupted")
     expect(JSON.stringify(result)).not.toContain("message_session")
@@ -368,7 +370,7 @@ describe("agent input reconciliation", () => {
 
     fact("agent_input.answered", "ask-1", { answers: CONTINUE_ANSWER }, 2)
     const settled = await reconcile("gone")
-    const results = messages(settled.entries ?? []).filter((message) => message.kind === "toolResult")
+    const results = messages(settled.entries).filter((message) => message.kind === "toolResult")
     expect(settled.completedLeaf).toBe(true)
     expect(settled.protectedPending).toBe(false)
     expect(results.map((message) => message.kind === "toolResult" ? message.toolUseId : "")).toEqual(["search-1", "search-2", "ask-1"])
@@ -444,7 +446,7 @@ describe("conversation-scoped reconciliation", () => {
     })
 
     expect(outcome.completedLeaf).toBe(true)
-    const tail = messages(outcome.entries ?? []).at(-1)
+    const tail = messages(await ctx.tree.getBranch()).at(-1)
     expect(tail?.kind).toBe("toolResult")
   })
 

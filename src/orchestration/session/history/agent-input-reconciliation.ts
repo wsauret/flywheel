@@ -12,8 +12,9 @@ import type { ConversationMessage } from "../../../infra/providers/llm/conversat
 import { loadAgentInputProjection, type AgentInputEntry } from "../agent-input/agent-input-projection.js"
 import { createSessionFactWriter } from "../persistence/session-fact-writer.js"
 import type { ConversationEntry } from "../conversation/conversation-entry-types.js"
-import { lastExchangeOf, newestFirst } from "../conversation/turn-end-record.js"
-import { tryOpenConversationTree } from "../conversation/tree/conversation-tree-handle.js"
+import { lastExchangeOf, newestFirst, questionExchangeOf } from "../conversation/turn-end-record.js"
+import { persistDanglingToolResults, tryOpenConversationTree } from "../conversation/tree/conversation-tree-handle.js"
+import type { ConversationTree } from "../conversation/tree/conversation-tree.js"
 import { holdQueuedBackgroundNotification } from "../conversation/queued-background-notifications.js"
 import type { AgentInputAnswers } from "../../../protocol/session/question-protocol-types.js"
 
@@ -49,6 +50,8 @@ interface ReconcileAgentInputOptions {
   store: AsyncEventStateReadSurface
   projectionReader?: AsyncEventStateReadSurface
   writer: AsyncEventWriter
+  /** Sibling calls with their own surviving result owner. */
+  protectedToolUseIds?: ReadonlySet<string>
   /** "session" (the default) requires every interaction in the session to
    *  belong to this conversation, which is chat's one-conversation shape.
    *  "conversation" considers only this conversation's interactions, for
@@ -57,7 +60,6 @@ interface ReconcileAgentInputOptions {
 }
 
 export interface AgentInputReconciliation {
-  entries: ConversationEntry[] | null
   protectedPending: boolean
   completedLeaf: boolean
   /** Ask User owns terminal and pending state for these tool calls, so generic
@@ -76,27 +78,55 @@ export interface AgentInputReconciliation {
  *  held turn belongs to whichever process is writing it and is therefore not
  *  visible here by construction. */
 export async function reconcileAgentInput(options: ReconcileAgentInputOptions & { readonly exchangeOwner: ExchangeOwner }): Promise<AgentInputReconciliation> {
-  const interactions = await withdrawRetiredWorkflowLaunches(options, await conversationInteractions(options))
-  const interactionToolUseIds = [...interactions.values()].map((interaction) => interaction.toolUseId)
-  const tree = await tryOpenConversationTree({
-    ...options,
-    store: options.projectionReader ?? options.store,
-  })
-  if (!tree) return {
-    entries: null,
+  const tree = await tryOpenConversationTree({ ...options, store: options.projectionReader ?? options.store })
+  try {
+    return await reconcileQuestions(options, tree)
+  } finally {
+    tree?.dispose()
+  }
+}
+
+/** Reconcile through the recovery owner's committed handle. With no
+ *  interactions there is no reason to walk a single branch entry. */
+export async function recoverQuestions(
+  options: ReconcileAgentInputOptions & { readonly exchangeOwner: ExchangeOwner },
+  tree: ConversationTree,
+): Promise<AgentInputReconciliation> {
+  const questions = await reconcileQuestions(options, tree, true)
+  // An assistant saved before the question request has nobody to answer
+  // it. Only this owner has checked the durable interactions. A tree
+  // alone must leave an apparently waiting question open.
+  if (options.exchangeOwner === "gone" && !questions.protectedPending && questionExchangeOf(tree.lastExchange()) === "waiting") {
+    await persistDanglingToolResults(tree, new Set([...questions.protectedToolUseIds, ...options.protectedToolUseIds ?? []]))
+  }
+  return questions
+}
+
+async function reconcileQuestions(
+  options: ReconcileAgentInputOptions & { readonly exchangeOwner: ExchangeOwner },
+  tree: ConversationTree | null,
+  skipEmpty = false,
+): Promise<AgentInputReconciliation> {
+  const loaded = await conversationInteractions(options)
+  const current = options.exchangeOwner === "live" ? loaded : await withdrawRetiredWorkflowLaunches(options, loaded)
+  // Settlement facts name interactions, but the assistant exchange names calls.
+  const interactions = new Map([...current.values()].map((interaction) => [interaction.toolUseId, interaction]))
+  const interactionToolUseIds = [...interactions.keys()]
+  if (!tree || (skipEmpty && interactions.size === 0)) return {
     protectedPending: false,
     completedLeaf: false,
     protectedToolUseIds: interactionToolUseIds,
     pendingToolUseIds: [],
   }
-  try {
-    const committed = await tree.getBranch()
+    // Every reader below needs only the results that end the branch and the
+    // entry before them; whether a call has a result anywhere on the branch
+    // is the fold's evidence (`BranchEvidence.replies`).
+    const committed = await tree.getBranchTail(endsResultRun)
     const assistantIndex = findOpenAskAssistant(committed, interactions)
     if (assistantIndex < 0) return {
-      entries: committed,
       protectedPending: false,
       completedLeaf: false,
-      protectedToolUseIds: toolUseIdsWithoutResults(interactionToolUseIds, committed),
+      protectedToolUseIds: withoutResults(interactionToolUseIds, tree),
       pendingToolUseIds: [],
     }
     const assistantEntry = committed[assistantIndex]
@@ -135,34 +165,30 @@ export async function reconcileAgentInput(options: ReconcileAgentInputOptions & 
       // Only the calls of a gone owner close as interrupted: an idle owner
       // in this process committed its calls' results, or commits them.
       const abandoned = options.exchangeOwner === "gone"
-        ? abandonedExchangeResults(committed, new Set([...pendingToolUseIds, ...settledAskResults.keys()]))
+        ? abandonedExchangeResults(committed, new Set([...pendingToolUseIds, ...settledAskResults.keys(), ...options.protectedToolUseIds ?? []]))
         : []
       const resultsById = new Map([...abandoned, ...settledMessages].map((result) => [result.toolUseId, result]))
-      const committedResultIds = toolResultIds(committed)
+      const evidence = tree.branchEvidence()
       const results = uses.flatMap((use) => {
         const result = resultsById.get(use.id)
-        return result && !committedResultIds.has(use.id) ? [result] : []
+        return result && !evidence.hasResult(use.id, "branch") ? [result] : []
       })
       if (results.length > 0) {
         const outcome = await tree.appendMessages(results)
         if (outcome.kind === "notCommitted") {
-          const refreshedResultIds = toolResultIds(await tree.getBranch())
-          if (!results.every((result) => refreshedResultIds.has(result.toolUseId))) throw outcome.cause
+          const { branchEvidence } = await tree.getState()
+          if (!results.every((result) => branchEvidence.hasResult(result.toolUseId, "branch"))) throw outcome.cause
         }
       }
     }
-    const refreshed = await tree.getBranch()
+    const refreshed = await tree.getBranchTail(endsResultRun)
     const completedLeaf = pendingToolUseIds.length === 0 && hasCompleteToolResultTail(refreshed, uses.map((use) => use.id))
     return {
-      entries: refreshed,
       protectedPending: pendingToolUseIds.length > 0,
       completedLeaf,
-      protectedToolUseIds: toolUseIdsWithoutResults(interactionToolUseIds, refreshed),
+      protectedToolUseIds: withoutResults(interactionToolUseIds, tree),
       pendingToolUseIds,
     }
-  } finally {
-    tree.dispose()
-  }
 }
 
 /** How a settlement reaches the agent (`settleLateQuestion`). `held`
@@ -296,6 +322,7 @@ async function recordRecoveredToolResults(
   const slice = await options.store.readSlice({
     aggregateId: `session:${options.sessionId}`,
     types: ["tool.input.completed", "tool.result.recorded"],
+    toolUseIds: [...settledAskResults.keys()],
   })
   for (const stored of slice.facts) {
     // oxlint-disable-next-line eslint/no-throw-literal -- boundary: preserve the narrowed durable-row Error and its identity
@@ -340,17 +367,18 @@ async function recordRecoveredToolResults(
   }
 }
 
-function toolResultIds(entries: readonly ConversationEntry[]): Set<string> {
-  const ids = new Set<string>()
-  for (const entry of entries) {
-    if (entry.kind === "message" && entry.message.kind === "toolResult") ids.add(entry.message.toolUseId)
-  }
-  return ids
+/** The calls of `toolUseIds` that have no result on the selected branch, as
+ *  of the tree's last read. */
+function withoutResults(toolUseIds: readonly string[], tree: ConversationTree): string[] {
+  const evidence = tree.branchEvidence()
+  return toolUseIds.filter((toolUseId) => !evidence.hasResult(toolUseId, "branch"))
 }
 
-function toolUseIdsWithoutResults(toolUseIds: readonly string[], entries: readonly ConversationEntry[]): string[] {
-  const results = toolResultIds(entries)
-  return toolUseIds.filter((toolUseId) => !results.has(toolUseId))
+/** Whether a tail holds the run of tool results that ends the branch and
+ *  the entry before it, which is all that `findOpenAskAssistant` and
+ *  `hasCompleteToolResultTail` read. */
+function endsResultRun(chunk: readonly ConversationEntry[]): boolean {
+  return chunk.some((entry) => entry.kind !== "message" || entry.message.kind !== "toolResult")
 }
 
 // A crash-shaped leaf: the results end the branch. A display-only marker

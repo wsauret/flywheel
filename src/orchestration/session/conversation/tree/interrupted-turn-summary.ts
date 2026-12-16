@@ -3,6 +3,7 @@ import type { AsyncEventStateReadSurface, StoredFact } from "../../../../infra/s
 import { parseFileMutationFact } from "../../file-mutations/file-mutation-facts.js"
 import { readProviderRequestAuditFact } from "../../runtime-facts/provider-request-audit-facts.js"
 import { providerRequestIdentityFromPayload } from "../../runtime-facts/provider-request-audit-types.js"
+import { parseStoredSessionRuntimeFact } from "../../runtime-facts/session-runtime-event-types.js"
 import { turnEndEntryId, type TurnEnd } from "../turn-end-record.js"
 
 /** Facts a turn leaves behind that outlive the turn itself. Tool inputs,
@@ -17,8 +18,8 @@ const INTERRUPTED_WORK_FACT_TYPES = [
 
 /** What an interrupted turn actually did, read from durable facts.
  *
- *  `finishedTools` have a recorded result, so they provably executed.
- *  `unconfirmedTools` have only a completed input: the input fact is written
+ *  `finishedTools` have a non-interrupted result. `unconfirmedTools` have
+ *  only a completed input or an interrupted result: the input fact is written
  *  when the provider finishes streaming the call's arguments, before the tool
  *  runs, so a crash in that window leaves a call that may never have executed.
  *  The two must stay separate: telling a resuming model that an edit or a
@@ -41,7 +42,10 @@ export interface InterruptedWorkScope {
    *  accounts for them, and for the nested calls they made, so they are not
    *  interrupted work: a live turn parked on a wait has committed its results
    *  and has no reply after them yet. */
-  readonly answeredToolUseIds: ReadonlySet<string>
+  readonly isAnswered: (toolUseId: string) => boolean
+  /** Calls whose assistant entry committed but whose result did not. Their
+   *  nested actions can fall on either side of that assistant commit. */
+  readonly closingToolUseIds?: readonly string[]
 }
 
 /** Why the turn never reached its save point: the owning process died, or
@@ -54,8 +58,8 @@ interface ToolCall {
   readonly parentToolUseId?: string
 }
 
-/** Reads the work that the scope's conversation committed after
- *  `afterPosition` and that its branch does not answer. A call whose input
+/** Reads the unanswered work after `afterPosition` and the earlier nested
+ *  actions of the exchange being closed. A call whose input
  *  names no provider request belongs to no conversation, so it is not read. */
 export async function readInterruptedWork(store: AsyncEventStateReadSurface, scope: InterruptedWorkScope, afterPosition: number): Promise<InterruptedWork> {
   const aggregateId = `session:${scope.sessionId}`
@@ -70,19 +74,39 @@ export async function readInterruptedWork(store: AsyncEventStateReadSurface, sco
     calls.set(toolUseId, typeof parentToolUseId === "string" ? { toolName, modelRequestId, parentToolUseId } : { toolName, modelRequestId })
     newestCall = Math.max(newestCall, event.position)
   }
-  const recent = await store.readSlice({ aggregateId, types: INTERRUPTED_WORK_FACT_TYPES, afterPosition })
-  for (const event of storedFacts(recent.facts)) {
-    if (event.type === "file.changed") {
-      const change = changedFile(event)
-      if (change) changes.push(change)
-      continue
+  const collect = (events: readonly StoredFact[]) => {
+    for (const event of events) {
+      if (event.type === "file.changed") {
+        const change = changedFile(event)
+        if (change && (event.position > afterPosition || calls.has(change.toolUseId))) changes.push(change)
+        continue
+      }
+      if (event.type === "tool.input.completed") {
+        if (typeof event.payload.toolUseId === "string") named.add(event.payload.toolUseId)
+        addCall(event)
+        continue
+      }
+      const result = parseProjectionFact(event, parseStoredSessionRuntimeFact)
+      if (result.type !== "tool.result.recorded") continue
+      named.add(result.payload.toolUseId)
+      if (result.payload.outcome !== "interrupted") finished.add(result.payload.toolUseId)
     }
-    const toolUseId = event.payload.toolUseId
-    if (typeof toolUseId !== "string") continue
-    named.add(toolUseId)
-    if (event.type === "tool.result.recorded") finished.add(toolUseId)
-    else addCall(event)
   }
+  if (scope.closingToolUseIds?.length) {
+    const beforePosition = afterPosition + 1
+    const nested = storedFacts((await store.readSlice({
+      aggregateId, types: ["tool.input.completed", "tool.result.recorded"], parentToolUseIds: scope.closingToolUseIds, beforePosition,
+    })).facts)
+    collect(nested)
+    // Current file changes carry the call in `origin`, not the indexed
+    // parent field. Only the interval of these earlier calls can name them.
+    const first = nested[0]
+    if (first) collect(storedFacts((await store.readSlice({
+      aggregateId, types: ["file.changed"], afterPosition: first.position, beforePosition,
+    })).facts))
+  }
+  const recent = await store.readSlice({ aggregateId, types: INTERRUPTED_WORK_FACT_TYPES, afterPosition })
+  collect(storedFacts(recent.facts))
   // A call's input commits before the assistant entry that moves the
   // boundary, so a result or file change after it can name a call whose
   // input lies before it.
@@ -95,7 +119,7 @@ export async function readInterruptedWork(store: AsyncEventStateReadSurface, sco
   // A nested call has no result entry of its own: the enclosing call's
   // committed result answers it.
   const isAnswered = (toolUseId: string): boolean => {
-    if (scope.answeredToolUseIds.has(toolUseId)) return true
+    if (scope.isAnswered(toolUseId)) return true
     const parent = calls.get(toolUseId)?.parentToolUseId
     return parent !== undefined && isAnswered(parent)
   }
@@ -103,18 +127,18 @@ export async function readInterruptedWork(store: AsyncEventStateReadSurface, sco
     const call = calls.get(toolUseId)
     return call !== undefined && own.has(call.modelRequestId) && !isAnswered(toolUseId)
   }
-  const finishedTools: string[] = []
-  const unconfirmedTools: string[] = []
+  const finishedTools = new Set<string>()
+  const unconfirmedTools = new Set<string>()
   for (const [toolUseId, call] of calls) {
     if (!named.has(toolUseId) || !isOwn(toolUseId)) continue
     const bucket = finished.has(toolUseId) ? finishedTools : unconfirmedTools
-    if (!bucket.includes(call.toolName)) bucket.push(call.toolName)
+    bucket.add(call.parentToolUseId === undefined ? call.toolName : `${call.toolName} [${toolUseId}]`)
   }
   const paths: string[] = []
   for (const { toolUseId, path } of changes) {
     if (isOwn(toolUseId) && !paths.includes(path)) paths.push(path)
   }
-  return { finishedTools, unconfirmedTools, paths }
+  return { finishedTools: [...finishedTools], unconfirmedTools: [...unconfirmedTools], paths }
 }
 
 /** Requests are read newest first, one page at a time, because the requests
@@ -207,21 +231,4 @@ function summarize(values: readonly string[]): string {
   const shown = values.slice(0, SUMMARY_LIMIT).join(", ")
   const remaining = values.length - SUMMARY_LIMIT
   return remaining > 0 ? `${shown}, and ${remaining} more` : shown
-}
-
-const RECOVERED_RESULT_ENTRY_ID_PREFIX = "ftr-"
-
-/** Whether a conversation entry is a result that finalized-result recovery
- *  committed for a turn whose owner died, rather than one the turn committed
- *  itself. */
-export function isRecoveredToolResultEntryId(entryId: string): boolean {
-  return entryId.startsWith(RECOVERED_RESULT_ENTRY_ID_PREFIX)
-}
-
-/** The entry id of the result that finalized-result recovery commits for `toolUseId`. */
-export function recoveredToolResultEntryId(conversationId: string, toolUseId: string): string {
-  return RECOVERED_RESULT_ENTRY_ID_PREFIX + new Bun.CryptoHasher("sha256")
-    .update(`finalized-tool-result:${conversationId}:${toolUseId}`)
-    .digest("hex")
-    .slice(0, 8)
 }

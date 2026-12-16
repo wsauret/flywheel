@@ -9,16 +9,20 @@ import { createSessionUsageSettlement, recoverSessionUsageSettlements, USAGE_SET
 import { createHeadlessUsageAuthorityOwner } from "../../auth/headless/headless-usage-authority.js"
 import { recoverSessionHistory, workflowRunReader } from "../../../module-contract/module-catalog.js"
 import { installedChildSessionHistory } from "../../../session/control/module-session-operations.js"
-import { reconcileAgentInput } from "../../../session/history/agent-input-reconciliation.js"
+import { recoverQuestions } from "../../../session/history/agent-input-reconciliation.js"
+import { hasUnfinishedExecutions, restoreRecordedReplies } from "../../../session/history/tool-exchange-recovery.js"
 import { parseConversationTreeFact } from "../../../session/conversation/conversation-facts.js"
 import { readReplyWaits } from "../../../session/conversation/reply-wait-cells.js"
-import { tryOpenConversationTree, readReconciledTranscript } from "../../../session/conversation/tree/conversation-tree-handle.js"
+import { tryOpenConversationTree } from "../../../session/conversation/tree/conversation-tree-handle.js"
+import { historyCorrected } from "../../../session/conversation/tree/conversation-history-correction-pass.js"
+import { abandonedExchangeResults } from "../../../session/conversation/tree/conversation-history-correction.js"
+import { createToolExecutionProjection } from "../../../session/runtime-facts/tool-execution-projection.js"
 import { FILE_MUTATION_IN_FLIGHT_KIND } from "../../../session/file-mutations/file-mutation-fact-writers.js"
 import { loadSessionPendingFileMutations, reconcilePendingFileMutations } from "../../../session/file-mutations/file-mutation-recovery.js"
 import { recoverFinalizedToolResultCheckpoints, retireLegacyFinalizedToolResultCheckpoints } from "../../../agent-runtime/loop/tool-calls/finalized-tool-result-checkpoint.js"
 import { FINALIZED_TOOL_RESULT_IN_FLIGHT_KIND } from "../../../session/history/finalized-tool-result-checkpoint-schema.js"
 import { createSessionManager, type SessionManager } from "../../../session/manager.js"
-import { isSessionOwnerGone } from "../../../session/pid-lock.js"
+import { isSessionOwnedBy, isSessionOwnerGone } from "../../../session/pid-lock.js"
 import { workflowMembershipReader } from "../../../session/metadata/workflow-membership.js"
 import { createSessionFactWriter } from "../../../session/persistence/session-fact-writer.js"
 import { createSessionToolExecutionStore, repairInterruptedToolExecutions } from "../../../session/persistence/tool-execution-store.js"
@@ -38,6 +42,7 @@ import { createMutationEvidenceRecovery } from "../../../session/history/mutatio
 import { createSessionRecoveryGate, settlingGuardReads, type OwedRecovery, type SessionRecoveryGate } from "./session-recovery-gate.js"
 import { createProjectStateSessionsService } from "../project-state-sessions.js"
 import { recoverChatTurnStop } from "../../../session/control/chat-turn-stops.js"
+import { recoverProjectionPages } from "../../../../infra/substrate/projection/projection-pages.js"
 
 const log = Log.create({ service: "project-state-recovery" })
 
@@ -106,7 +111,7 @@ export function projectStateComposition(input: {
   return {
     readSurface: projectStateReadSurface(gate),
     open(projectionReader: AsyncEventStateReadSurface, writer: AsyncEventWriter): ProjectStateOwners & { readonly gate: SessionRecoveryGate } {
-      owners = createProjectStateOwners({ ...input, projectionReader, writer })
+      owners = createProjectStateOwners({ ...input, projectionReader, writer, gate })
       return { ...owners, gate }
     },
   }
@@ -119,12 +124,15 @@ function createProjectStateOwners(input: {
   readonly directories: ProjectDirectories
   readonly executionCwd: string
   readonly projectionReader: AsyncEventStateReadSurface
+  readonly gate: SessionRecoveryGate
   readonly writer: AsyncEventWriter
   readonly predecessorPids?: readonly number[]
 }) {
   const { directories, projectionReader: reader, writer } = input
   const manager = createSessionManager({ projectRoot: directories.projectRoot, executionCwd: input.executionCwd, projectionReader: reader, writer })
   const sessions = createProjectStateSessionsService(manager, {
+    deferRecovery: (sessionId, onUse) => input.gate.owe([{ sessionId, cause: "crash", onUse }]),
+    withoutRepair: input.gate.withoutRepair,
     recoverOrphanedRuns: () => recoverOrphanedChildRuns({ directories, reader, writer, manager }),
     // The account asks this while no executor holds the project, so this
     // Worker's writer is the conversation's one writer.
@@ -210,11 +218,19 @@ function createProjectRecovery(input: ProjectRecoveryPorts & {
 
   /** Repairs one owed session and retires its cell. Returns the error that
    *  degraded it, or null. */
-  async function recover({ sessionId, cause }: OwedRecovery): Promise<string | null> {
+  async function recover({ sessionId, cause, onUse }: OwedRecovery): Promise<string | null> {
     const startedAt = performance.now()
     const workflow = (await runReader.read(sessionId)) ?? undefined
     const owner = workflow ? { kind: "workflow" as const, workflowId: sessionId } : { kind: "session" as const, sessionId }
     const row = workflow ? undefined : (await manager.listForIds([sessionId])).sessions[0]
+    // Claim removes the former owner's record. A record that appeared
+    // since then is a new owner, not the predecessor the claim fenced.
+    const mayRecover = () => isSessionOwnerGone(sessionId, directories.projectRoot)
+      || (onUse === "idle" && isSessionOwnedBy(sessionId, directories.projectRoot, process.pid))
+    if (!workflow && !mayRecover()) {
+      log.info("session recovery left to a new owner", { sessionId, cause })
+      return null
+    }
     const facts = createSessionFactWriter({ owner, writer })
     const errors: unknown[] = []
     try {
@@ -234,7 +250,9 @@ function createProjectRecovery(input: ProjectRecoveryPorts & {
       errors.push(...reconcileErrors)
       if (!workflow) {
         const settled = row?.kind === "workflow-agent" && await isSettledMember(projectionReader, row.workflowMembership.workflowId, sessionId)
-        await recoverSessionConversations(sessionId, cause, row?.conversationId, settled, row?.kind === "chat")
+        // A damaged page of a saved fold repeats the conversation repairs
+        // over the facts; each repair reads what an earlier one committed.
+        await recoverProjectionPages(() => recoverSessionConversations(sessionId, cause, row?.conversationId, settled, row?.kind === "chat", mayRecover, onUse !== undefined))
       }
     } catch (error) {
       errors.push(error)
@@ -250,7 +268,7 @@ function createProjectRecovery(input: ProjectRecoveryPorts & {
         log.warn("child completion recovery degraded; the parent stays paused", { sessionId: parentSessionId, error: errorMessage(error) })
       }
     }
-    await writer.dropInFlight(sessionId, SESSION_RECOVERY_OWED_IN_FLIGHT_KIND, OWED_KEY)
+    if (!onUse) await writer.dropInFlight(sessionId, SESSION_RECOVERY_OWED_IN_FLIGHT_KIND, OWED_KEY)
     log.info("owed session recovered", { sessionId, cause, degraded: errors.length > 0, durationMs: Math.round(performance.now() - startedAt) })
     if (errors.length === 0) return null
     const error = errors.map(errorMessage).join("; ")
@@ -260,13 +278,15 @@ function createProjectRecovery(input: ProjectRecoveryPorts & {
 
   /** `rootChat` marks a root chat, whose dead owner may have left out the
    *  stop that its last answered turn owed (ARCH-SESSIONS-051). */
-  async function recoverSessionConversations(sessionId: string, cause: OwedRecovery["cause"], fallbackConversationId: string | undefined, settledMember: boolean, rootChat: boolean): Promise<void> {
+  async function recoverSessionConversations(sessionId: string, cause: OwedRecovery["cause"], fallbackConversationId: string | undefined, settledMember: boolean, rootChat: boolean, mayRecover: () => boolean, onUse: boolean): Promise<void> {
     const owner = { kind: "session" as const, sessionId }
     const facts = createSessionFactWriter({ owner, writer })
-    const tools = createSessionToolExecutionStore({ sessionId, projectionReader })
+    const projection = createToolExecutionProjection(projectionReader, sessionId)
+    const tools = createSessionToolExecutionStore({ sessionId, projectionReader, projection })
     try {
-      const conversationIds = new Set((await readCapturedFacts(projectionReader, { sessionId, types: ["chat.tree.created"] })).map((event) =>
+      const conversationIds = onUse && fallbackConversationId ? new Set([fallbackConversationId]) : new Set((await readCapturedFacts(projectionReader, { sessionId, types: ["chat.tree.created"] })).map((event) =>
         parseProjectionFact(event, parseConversationTreeFact).payload.conversationId))
+      for (const conversationId of conversationIds) await historyCorrected(projectionReader, conversationId, sessionId)
       await retireLegacyFinalizedToolResultCheckpoints({
         sessionId, store: projectionReader, writer, conversationIds,
         openConversation: (conversationId) => tryOpenConversationTree({ sessionId, conversationId, store: projectionReader, writer }),
@@ -295,24 +315,28 @@ function createProjectRecovery(input: ProjectRecoveryPorts & {
       const recovered = new Set<string>()
       for (const conversationId of conversationIds) {
         const options = { conversationId, sessionId, store: projectionReader, writer, projectRoot: directories.projectRoot }
-        const tree = await tryOpenConversationTree({ ...options, store: projectionReader })
+        const tree = await tryOpenConversationTree(options)
         if (!tree) continue
         try {
-          await recoverFinalizedToolResultCheckpoints({ ...options, store: projectionReader, tree })
-          // The claim proved this session's owner gone (ARCH-SESSIONS-054).
-          const interaction = await reconcileAgentInput({ ...options, projectionReader, interactionScope: "conversation", exchangeOwner: "gone" })
+          if (!mayRecover()) return
+          const hadExchange = abandonedExchangeResults(tree.lastExchange()).length > 0
+          await recoverFinalizedToolResultCheckpoints({ ...options, tree })
+          const executions = await projection.replay()
+          if (!mayRecover()) return
+          await restoreRecordedReplies({ ...options, tree, executions, protectedToolUseIds, openReplyWaits })
+          const interaction = await recoverQuestions({ ...options, protectedToolUseIds, interactionScope: "conversation", exchangeOwner: "gone" }, tree)
           for (const id of interaction.protectedToolUseIds) protectedToolUseIds.add(id)
           if (!interaction.protectedPending && !settledMember) {
-            await readReconciledTranscript({ ...options, store: projectionReader })
-            // The owner is gone, so an unanswered message is a turn it never
-            // finished: recorded here, it is what Resume continues.
-            await tree.recordInterruptedTurn(cause, { ownerDead: true, cutsRestoredWait, holdsWait: (id) => openReplyWaits.has(id), protectedToolUseIds })
+            if (!mayRecover()) return
+            // Close the exchange in the record's own batch. A separate
+            // interruption result would hide the work that the cut lost.
+            await tree.recordInterruptedTurn(cause, { ownerDead: !onUse || hadExchange, cutsRestoredWait, holdsWait: (id) => openReplyWaits.has(id), protectedToolUseIds })
             recovered.add(conversationId)
           }
         } finally { tree.dispose() }
       }
       await recoverSessionHistory({ sessionId, reader: projectionReader, projectionReader, writer, projectRoot: directories.projectRoot, fallbackConversationId, protectedToolUseIds })
-      await repairInterruptedToolExecutions(tools, facts, protectedToolUseIds)
+      if (hasUnfinishedExecutions(await projection.replay()) && mayRecover()) await repairInterruptedToolExecutions(tools, facts, protectedToolUseIds)
       if (stopMayBeOwed && protectedToolUseIds.size === 0) {
         // Only the conversation that the newest start names is read, once that
         // start shows that a stop can be owed.
@@ -322,7 +346,7 @@ function createProjectRecovery(input: ProjectRecoveryPorts & {
             if (!recovered.has(conversationId)) return undefined
             const tree = await tryOpenConversationTree({ conversationId, sessionId, store: projectionReader, writer })
             if (!tree) return undefined
-            try { return await tree.getBranch() } finally { tree.dispose() }
+            try { return await tree.getBranchTail() } finally { tree.dispose() }
           },
         })
       }

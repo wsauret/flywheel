@@ -5,6 +5,8 @@ import * as os from "node:os"
 import * as path from "node:path"
 
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store"
+import { attachProjectionFoldCache, openProjectionFoldCache } from "../../../../../src/infra/substrate/projection/projection-fold-cache"
+import { countStateRequests, factsRead } from "../../../../helpers/state-requests"
 import { asAsyncEventReadSurface, type LocalSqliteEventStore } from "../../../../../src/infra/substrate/store/event-store-types"
 import { InvariantViolation } from "../../../../../src/infra/guards/invariant"
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths"
@@ -402,8 +404,8 @@ describe("tool execution projection", () => {
   // tolerated (see the identity-projection tests): durable ledgers exist with
   // identity-less follow-up facts, and a reader that throws on them loses the
   // session. Only conflicting asserted identity fails closed.
-  it("fails closed for conflicting provider aliases and terminal request identity", async () => {
-    const cases: readonly [string, SessionRuntimeFact[]][] = [
+  it("rejects conflicting provider and canonical aliases across a saved prefix", async () => {
+    const cases: readonly [string, [SessionRuntimeFact, SessionRuntimeFact]][] = [
       ["provider alias", [
         inputFactV2("canonical-a", "request", "provider-call", "Bash", "bash"),
         inputFactV2("canonical-b", "request", "provider-call", "Bash", "bash"),
@@ -413,11 +415,27 @@ describe("tool execution projection", () => {
         inputFactV2("canonical", "request-b", "provider-b", "exec", "exec"),
       ]],
     ]
-    for (const [name, facts] of cases) {
-      const caseStore = createSqliteEventStore(resolveEventStoreDbFile(makeTmpDir()))
-      for (const fact of facts) appendFact(caseStore, name, fact)
-      await expect(createToolExecutionProjection(caseStore, name).replay()).rejects.toThrow(InvariantViolation)
-      caseStore.close()
+    for (const [name, [original, collision]] of cases) {
+      const dir = makeTmpDir()
+      const caseStore = createSqliteEventStore(resolveEventStoreDbFile(dir))
+      const saved = Promise.withResolvers<void>()
+      const cache = openProjectionFoldCache(path.join(dir, "folds.sqlite"), "test", {
+        afterFacts: 1, quietMs: 0, onPageSave: () => saved.resolve(),
+      })
+      try {
+        const first = asAsyncEventReadSurface(caseStore)
+        const counter = countStateRequests(first)
+        attachProjectionFoldCache([first, counter.reader], cache, "executor")
+        appendFact(caseStore, name, original)
+        await createAsyncToolExecutionProjection(first, name).replay()
+        await saved.promise
+        appendFact(caseStore, name, collision)
+        await expect(createAsyncToolExecutionProjection(counter.reader, name).replay()).rejects.toThrow(InvariantViolation)
+        expect(factsRead(counter.take())).toBe(1)
+      } finally {
+        cache.close()
+        caseStore.close()
+      }
     }
   })
 
@@ -601,50 +619,3 @@ function inputFactV2(
 function resultFactV2(toolUseId: string, modelRequestId: string): SessionRuntimeFact {
   return { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId, modelRequestId, outcome: "ok" } }
 }
-
-describe("tool execution projection - repeated terminal evidence", () => {
-  const input = (sessionId: string, store: LocalSqliteEventStore): void => appendFact(store, sessionId, {
-    type: "tool.input.completed",
-    version: 1,
-    actor: "agent",
-    payload: { toolUseId: "tool-dup", toolName: "search", input: { pattern: "x" }, inputBytes: 15, inputSha256: "a".repeat(64), inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false },
-  })
-
-  it("lets a real outcome replace the interrupted guess written by crash recovery", async () => {
-    // Incident 2026-09-08: two runtimes shared one store. Crash recovery wrote
-    // "interrupted" for a call that a live writer then finished. The real
-    // outcome is the truth, so it becomes the entry's terminal evidence.
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
-    const sessionId = "tool-dup-interrupted-ok"
-    input(sessionId, store)
-    appendFact(store, sessionId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "tool-dup", outcome: "interrupted", contentPreview: "Interrupted: the session restarted before this tool call completed." } })
-    appendFact(store, sessionId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "tool-dup", outcome: "ok", contentPreview: "3 matches" } })
-
-    const state = await createToolExecutionProjection(store, sessionId).replay()
-    const results = store.read({ aggregateId: `session:${sessionId}`, types: ["tool.result.recorded"] })
-    store.close()
-
-    expect(state.tools["tool-dup"]).toMatchObject({
-      status: "completed",
-      resultOutcome: "ok",
-      contentPreview: "3 matches",
-      resultEventId: results[1]?.id,
-    })
-    expect({ completed: state.completedCount, failed: state.failedCount }).toEqual({ completed: 1, failed: 0 })
-  })
-
-  it("counts a failing outcome that replaces the interrupted guess exactly once", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
-    const sessionId = "tool-dup-interrupted-error"
-    input(sessionId, store)
-    appendFact(store, sessionId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "tool-dup", outcome: "interrupted", contentPreview: "Interrupted: the session restarted before this tool call completed." } })
-    appendFact(store, sessionId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "tool-dup", outcome: "error", contentPreview: "search failed" } })
-
-    const state = await createToolExecutionProjection(store, sessionId).replay()
-    store.close()
-
-    expect(state.tools["tool-dup"]).toMatchObject({ status: "failed", resultOutcome: "error", contentPreview: "search failed" })
-    expect({ completed: state.completedCount, failed: state.failedCount }).toEqual({ completed: 1, failed: 1 })
-  })
-
-})

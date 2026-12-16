@@ -54,7 +54,8 @@ async function nudgingChat(log: string[]): Promise<ChatRunner> {
 }
 
 async function scriptedChat(log: string[], first: FirstReply, updateEntry?: ChatSessionDeps["updateEntry"]): Promise<ChatRunner> {
-  const facts = createSessionFactWriter()
+  const sessionId = "asking-chat"
+  const facts = createSessionFactWriter(sessionId)
   const sessionEventWriter: SessionFactWriter = {
     ...facts,
     record: async (fact, contentRows, inFlight) => {
@@ -106,11 +107,11 @@ async function scriptedChat(log: string[], first: FirstReply, updateEntry?: Chat
       yield { kind: "done", stopReason: "tool_use" } as const
     },
   })
-  const defaults = createTestChatSessionDeps({ sessionId: "asking-chat", createAgent: () => { throw new Error("replaced below") } })
+  const defaults = createTestChatSessionDeps({ sessionId, createAgent: () => { throw new Error("replaced below") } })
   const eventBus = new EventBus()
   eventBus.subscribeToType("agent.turn.parked", () => { log.push("turn-parked") }, { deliveryClass: "ui", label: "test-turn-parked" })
   const session = await createChatSession({ onError: () => {}, onEnded: () => {} }, createTestChatSessionDeps({
-    sessionId: "asking-chat",
+    sessionId,
     createAgent: (options) => newTestRunner(options, createClient),
     eventBus,
     ...(updateEntry ? { updateEntry } : {}),

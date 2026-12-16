@@ -71,6 +71,8 @@ export interface ToolExecutionState {
   failedCount: number
   validationFailureCount: number
   tools: StringMap<ToolExecutionEntry>
+  /** Calls without terminal evidence, in first-seen order. */
+  readonly unfinished: ReadonlySet<string>
   /** Tool-use ids of in-flight child agents whose only viewport is this session:
    *  no inline tools, settled entries, or workflow launches, whose persisted
    *  `childHasOwnViewport` flag gives them their own tab. A non-empty set marks
@@ -82,7 +84,8 @@ export interface ToolExecutionState {
 
 export interface SessionToolExecutionStore {
   applyStoredFact(event: StoredFact): Promise<void>
-  loadTimeline(): Promise<ToolExecutionEntry[]>
+  /** Returns detached entries by first activity. Recovery requests only unfinished calls. */
+  loadTimeline(scope?: "unfinished"): Promise<ToolExecutionEntry[]>
   dispose(): void
 }
 interface StringMap<T> { [key: string]: T }

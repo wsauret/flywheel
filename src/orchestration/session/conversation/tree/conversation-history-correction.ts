@@ -1,6 +1,7 @@
 import { Schema } from "effect"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { runToCompletion } from "../../../../infra/process/task-scheduling.js"
+import { ProjectionPageError } from "../../../../infra/substrate/projection/projection-pages.js"
 import type { ContentBlock, ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js"
 import type { ConversationEntry, MessageEntry } from "../conversation-entry-types.js"
 import { PersistedAgentMessageSchema } from "../conversation-entry-schemas.js"
@@ -80,6 +81,30 @@ export type ConversationCorrectionPlan =
   | { readonly kind: "correct"; readonly corrections: readonly [ConversationCorrection, ...ConversationCorrection[]] }
   | { readonly kind: "unclassified"; readonly reason: string }
 
+/** The selected branch from the newest entry that a pass at `checkedThrough`
+ *  already checked and that no newer exchange can change: a model-visible
+ *  entry that is not a result or a record inside an exchange. Entries that
+ *  folded at or before that position were checked, and every later write
+ *  passed the write gate, so damage can only reach an exchange that a newer
+ *  entry belongs to.
+ *  @throws {Error} When the branch names an entry that the fold does not hold. */
+function branchSince(state: Pick<ConversationTreeProjectionState, "leafId" | "entriesById" | "entrySourcesById">, checkedThrough: number): ConversationEntry[] {
+  const walked: ConversationEntry[] = []
+  const seen = new Set<string>()
+  for (let id = state.leafId; id !== null;) {
+    const entry = state.entriesById[id]
+    if (!entry) throw new Error(walked.length === 0 ? `missing leaf ${id}` : `entry ${walked.at(-1)?.id} names missing parent ${id}`)
+    if (seen.has(id)) throw new Error(`the branch loops at entry ${id}`)
+    seen.add(id)
+    walked.push(entry)
+    const checked = (state.entrySourcesById[id]?.position ?? Number.POSITIVE_INFINITY) <= checkedThrough
+    const insideExchange = entry.kind === "message" && entry.message.kind === "toolResult"
+    if (checked && !insideExchange && isModelVisible(entry)) break
+    id = entry.parentId
+  }
+  return walked.toReversed()
+}
+
 /** The gaps that a writer before 2026-11-30 wrote in place of an exchange
  *  that did not pair (ARCH-SESSIONS-053 ended that): a user message of
  *  origin `system` with no producer, whose body is the JSON of the messages
@@ -119,17 +144,25 @@ const WITHDRAWN_NOTICE = [
  *  (ARCH-SUBSTRATE-048): the legacy notices that it withdraws first, then the
  *  closed tool exchanges that it makes whole on the branch without them. The
  *  corrected branch must pass the strict check a fork applies, or the plan
- *  is `unclassified`. */
-export function planConversationCorrection(state: Pick<ConversationTreeProjectionState, "conversationId" | "leafId" | "entriesById">): ConversationCorrectionPlan {
+ *  is `unclassified`.
+ *  @throws {ProjectionPageError} When a lazy read of the fold's saved pages
+ *  fails. That damage is not the history's: the caller folds the facts
+ *  again and plans again. */
+export function planConversationCorrection(
+  state: Pick<ConversationTreeProjectionState, "conversationId" | "leafId" | "entriesById" | "entrySourcesById">,
+  checkedThrough = 0,
+): ConversationCorrectionPlan {
   let branch: ConversationEntry[]
   try {
-    branch = walkBranchFromLeaf(state.entriesById, state.leafId, (gap) => {
+    branch = checkedThrough > 0 ? branchSince(state, checkedThrough) : walkBranchFromLeaf(state.entriesById, state.leafId, (gap) => {
       throw new Error(gap.kind === "leaf" ? `missing leaf ${gap.leafEntryId}` : `entry ${gap.childId} names missing parent ${gap.parentId}`)
     })
   } catch (error) {
+    if (error instanceof ProjectionPageError) throw error
     return { kind: "unclassified", reason: errorMessage(error) }
   }
-  const entriesById = { ...state.entriesById }
+  // The corrected entries shadow the fold's index without copying it.
+  const entriesById: { [entryId: string]: ConversationEntry } = Object.create(state.entriesById)
   const corrections: ConversationCorrection[] = []
   for (const plan of [withdrawLegacyNotices, makeExchangesWhole]) {
     const correction = plan(branch, entriesById)

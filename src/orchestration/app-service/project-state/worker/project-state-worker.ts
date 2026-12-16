@@ -9,6 +9,9 @@ import { durationMs } from "../../../../infra/diagnostics/operation-log.js"
 import { asAsyncEventReadSurface, CorruptEventRowError, InFlightSwapConflictError, pageReadQuery, type AsyncEventStateReadSurface, type EventStoreReadSurface, type EventStoreWriteItem, type FactQuery, type FoldEvidenceRequest, type GuardedAppendResult, type StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
 import { EventReaderService, EventStoreLive, EventStoreWriterLaneService, EventStoreWriterService, LocalEventStoreService, type LocalEventStoreRuntime } from "../../../../infra/substrate/store/event-store-effect.js"
 import { isStorageFailure } from "../../../../infra/platform/files/system-error.js"
+import { resolveProjectionFoldCacheDbFile } from "../../../../infra/platform/files/paths.js"
+import { attachProjectionFoldCache, openProjectionFoldCache, type ProjectionFoldCache } from "../../../../infra/substrate/projection/projection-fold-cache.js"
+import { runningFoldCodeIdentity } from "../../../../infra/update/distribution/running-build.js"
 import { prepareWorkspaceState, type WorkspaceStatePreparation } from "../../../workspace-state/workspace-state.js"
 import type { SessionMetadataChange } from "../../../session/manager.js"
 import { sessionsWrittenBy, type ProjectStateSessionsService } from "../project-state-sessions.js"
@@ -71,6 +74,10 @@ export function createProjectStateScheduler(
   const maxQueuedItems = limits.maxQueuedItems ?? PROJECT_STATE_MAX_QUEUED_ITEMS
   const maxQueuedBytes = limits.maxQueuedBytes ?? PROJECT_STATE_MAX_BYTES
   const queues: LaneQueues = { control: [], execution: [] }
+  /** The Worker's own tasks of each lane, which run only while that lane
+   *  holds no client item. They hold no client bytes and are bounded by the
+   *  Worker's own work, so lane pressure never refuses them. */
+  const background: LaneQueues = { control: [], execution: [] }
   const totals: LaneTotals = {
     control: { items: 0, bytes: 0 },
     execution: { items: 0, bytes: 0 },
@@ -86,8 +93,12 @@ export function createProjectStateScheduler(
    *  person's message commit on the execution lane for up to 89 s. */
   function nextLane(): ProjectStateLane | undefined {
     const other = lastLane === "control" ? "execution" : "control"
-    if (queues[other].length > 0) return other
-    return queues[lastLane].length > 0 ? lastLane : undefined
+    if (holdsWork(other)) return other
+    return holdsWork(lastLane) ? lastLane : undefined
+  }
+
+  function holdsWork(lane: ProjectStateLane): boolean {
+    return queues[lane].length > 0 || background[lane].length > 0
   }
 
   async function drain(): Promise<void> {
@@ -98,7 +109,7 @@ export function createProjectStateScheduler(
         const lane = nextLane()
         if (!lane) return
         lastLane = lane
-        const entry = queues[lane].shift()
+        const entry = queues[lane].shift() ?? background[lane].shift()
         if (!entry) throw new Error(`project state ${lane} queue became empty before drain`)
         const startedAt = performance.now()
         let served: ProjectStateServed
@@ -123,7 +134,7 @@ export function createProjectStateScheduler(
         // about one millisecond, which capped a backlog near a thousand
         // requests per second while the worker sat mostly idle. Port messages
         // still arrive between transactions.
-        if (queues.control.length === 0 && queues.execution.length === 0) return
+        if (!holdsWork("control") && !holdsWork("execution")) return
         await new Promise<void>((resolve) => { setImmediate(resolve) })
       }
     } finally {
@@ -132,29 +143,32 @@ export function createProjectStateScheduler(
     }
   }
 
-  function admit(lane: ProjectStateLane, work: QueueEntry["work"], admission: ProjectStateAdmission, onServed?: QueueEntry["onServed"]): Promise<ProjectStateServed> {
-    if (closing) return Promise.resolve({ result: { kind: "failed", error: new Error("project state scheduler closed") } })
-    const total = totals[lane]
-    if (total.items + admission.units > maxQueuedItems || total.bytes + admission.bytes > maxQueuedBytes) {
-      return Promise.resolve({ result: { kind: "refused", reason: "pressure" } })
-    }
+  const closed = (): Promise<ProjectStateServed> => Promise.resolve({ result: { kind: "failed", error: new Error("project state scheduler closed") } })
+
+  function push(queue: QueueEntry[], entry: Pick<QueueEntry, "work" | "admission" | "onServed">): Promise<ProjectStateServed> {
     return new Promise<ProjectStateServed>((resolve) => {
-      queues[lane].push({ work, admission, resolve, queuedAt: performance.now(), onServed })
-      total.items += admission.units
-      total.bytes += admission.bytes
+      queue.push({ ...entry, resolve, queuedAt: performance.now() })
       void drain()
     })
   }
 
   return {
     enqueue(lane: ProjectStateLane, operation: ProjectStateOperation, admission: ProjectStateAdmission, onServed?: QueueEntry["onServed"]): Promise<ProjectStateServed> {
-      return admit(lane, { kind: "operation", operation }, admission, onServed)
+      if (closing) return closed()
+      const total = totals[lane]
+      if (total.items + admission.units > maxQueuedItems || total.bytes + admission.bytes > maxQueuedBytes) {
+        return Promise.resolve({ result: { kind: "refused", reason: "pressure" } })
+      }
+      total.items += admission.units
+      total.bytes += admission.bytes
+      return push(queues[lane], { work: { kind: "operation", operation }, admission, onServed })
     },
-    /** Queues the Worker's own work behind the earlier items of its lane. It
-     *  takes turns with queued work of the other lane and never runs beside
-     *  another item. */
+    /** Queues the Worker's own work behind every item of its lane, also the
+     *  client items that arrive while it waits: it runs only when its lane
+     *  holds no client item. It takes turns with work of the other lane and
+     *  never runs beside another item. */
     schedule(lane: ProjectStateLane, run: () => Promise<void>): Promise<ProjectStateServed> {
-      return admit(lane, { kind: "task", run }, { bytes: 0, units: 1 })
+      return closing ? closed() : push(background[lane], { work: { kind: "task", run }, admission: { bytes: 0, units: 0 } })
     },
     close(): Promise<void> {
       closing = true
@@ -407,9 +421,10 @@ export function createProjectStateService(ports: ProjectStateServicePorts) {
     }
   }
   /** Recovers each owed session in the background, one per task on the
-   *  execution lane, behind the earlier items of that lane and in turn with
-   *  control work. A write to an owed session that comes first recovers it
-   *  at once, and its task then finds nothing to do. */
+   *  execution lane, only while that lane holds no client item and in turn
+   *  with control work. So client work waits for at most the one repair that
+   *  runs. A write to an owed session that comes first recovers it at once,
+   *  and its task then finds nothing to do. */
   function scheduleRecoveries(): void {
     for (const sessionId of ports.owedRecoveries()) void scheduler.schedule("execution", () => ports.settleRecovery([sessionId]))
   }
@@ -502,6 +517,7 @@ async function createWorkerProjectStateService(init: ProjectStateWorkerInit) {
   }
   let prepared: WorkspaceStatePreparation | undefined
   let runtime: LocalEventStoreRuntime | undefined
+  let foldCache: ProjectionFoldCache | undefined
   let phase = "workspace preparation"
   try {
     report({ step: "workspace-state" })
@@ -515,6 +531,12 @@ async function createWorkerProjectStateService(init: ProjectStateWorkerInit) {
     const store = await runtime.runPromise(LocalEventStoreService)
     const reader: EventStoreReadSurface = store
     const projectionReader = await runtime.runPromise(EventReaderService)
+    // Recovery folds the same conversations and tool histories that the
+    // executor folds, so both placements share their versioned pages. The
+    // file opens on its first use, so this adds nothing to the start.
+    foldCache = openProjectionFoldCache(resolveProjectionFoldCacheDbFile(init.directories.projectRoot), runningFoldCodeIdentity())
+    attachProjectionFoldCache([projectionReader], foldCache, "state")
+    const ownedFoldCache = foldCache
     const writerLane = await runtime.runPromise(EventStoreWriterLaneService)
     const writer = await runtime.runPromise(EventStoreWriterService)
     phase = "session manager"
@@ -541,7 +563,7 @@ async function createWorkerProjectStateService(init: ProjectStateWorkerInit) {
       recover: async (interruptedSessionIds) => { gate.owe((await owners.claim("closed-generation", interruptedSessionIds)).owed) },
       owedRecoveries: gate.owed,
       settleRecovery: gate.settle,
-      appendWriteItem: (item) => writerLane.appendWriteItem(item),
+      appendWriteItem: (item) => gate.append(item, writerLane.appendWriteItem),
       pruneSupersededEvents: (...args) => store.pruneSupersededEvents(...args),
       pruneSupersededKeyedEvents: (...args) => store.pruneSupersededKeyedEvents(...args),
       // Each step opens its own handle on this thread. Operations run one at a
@@ -568,6 +590,8 @@ async function createWorkerProjectStateService(init: ProjectStateWorkerInit) {
         init.port.postMessage(encodeProjectStateSessionChange(change))
       },
       close: async () => {
+        // Closed first, so no fold is saved while the store shuts down.
+        ownedFoldCache.close()
         try {
           const drained = await writerLane.dispose()
           if (drained.kind === "failed") throw new Error(`event-store writer lane drain failed: ${drained.error.message}`)

@@ -10,6 +10,7 @@ import { InvariantViolation } from "../../guards/invariant.js"
 import { Log } from "../../diagnostics/log.js"
 import { durationMs, logCompletion } from "../../diagnostics/operation-log.js"
 import { foldCacheSlot, type CachedFold, type FoldCacheSlot } from "./projection-fold-cache.js"
+import { openProjectionPages, ProjectionPageError, type ProjectionPages } from "./projection-pages.js"
 import { createReadQueue } from "./read-queue.js"
 import { yieldToNextTask } from "../../process/task-scheduling.js"
 import { NO_CONTENT, type ContentResolver } from "../runtime-facts/tool-content.js"
@@ -63,6 +64,18 @@ interface ResetBoundary {
 
 type ProjectionDefinition<S extends object> = ProjectionScope<S> & {
   name?: string
+  /** A canonical fold with identical semantics in the executor and state
+   * Worker. Its mutable indexes live in the named page collections. Only
+   * the immutable frontier returned by snapshot travels with each save. */
+  pages?: {
+    version: number
+    open(pages: ProjectionPages): S
+    snapshot(state: S): object
+  }
+  /** The format of a saved fold that every build of this version folds the
+   *  same, so a new build reuses it. Change it with any change to the fold
+   *  or its state. Without it a saved fold binds to the code that folded it. */
+  foldVersion?: number
   /** Fold a damaged row of an untyped scope through `reduceCorruptRow`
    *  instead of failing the read. A typed scope always does. */
   tolerateScopedCorruption?: boolean
@@ -195,6 +208,8 @@ export function createEventProjection<S extends object>(
   // this instance folded; until a page proves it, nothing is saved, and
   // after it changes no save of this instance writes.
   let cache: FoldCacheSlot | undefined
+  let pagesKey: string | undefined
+  let savedPages: ProjectionPages | undefined
   let cachedFold: CachedFold | undefined
   let generation: number | undefined
 
@@ -205,6 +220,13 @@ export function createEventProjection<S extends object>(
       state = seed.state
       position = seed.position
       readPosition = seed.position
+    } else if (pagesKey && definition.pages) {
+      savedPages = await openProjectionPages(reader, pagesKey, definition.pages.version, scope, "canonical")
+      if (savedPages) {
+        state = definition.pages.open(savedPages)
+        position = savedPages.position
+        readPosition = savedPages.readPosition
+      }
     } else {
       cachedFold = cache?.load()
     }
@@ -245,7 +267,33 @@ export function createEventProjection<S extends object>(
     return state
   }
 
-  async function catchUpToPosition(pushedPosition?: number, readNextPage: PageSource = readStoredPage): Promise<S> {
+  /** Discards a fold whose pages failed, so the next catch-up folds the
+   *  facts again into new pages. A reader of the state outside a fold, such
+   *  as a lookup that a request makes, finds the failure first. */
+  function retireFailedPages(): void {
+    if (!savedPages?.failed) return
+    state = definition.initialState()
+    position = 0
+    readPosition = 0
+    initialized = false
+    savedPages = undefined
+  }
+
+  // A fold without pages settles in as many turns as one catch-up: an owner
+  // that reads its state right after an awaited write depends on the push
+  // that the write's commit queued folding first.
+  function catchUpToPosition(pushedPosition?: number, readNextPage: PageSource = readStoredPage): Promise<S> {
+    if (!definition.pages) return advance(pushedPosition, readNextPage)
+    retireFailedPages()
+    return advance(pushedPosition, readNextPage).catch((error: unknown) => {
+      // A keyed page can first be needed by a later change.
+      if (!(error instanceof ProjectionPageError) || !savedPages) throw error
+      retireFailedPages()
+      return advance(pushedPosition, readStoredPage)
+    })
+  }
+
+  async function advance(pushedPosition: number | undefined, readNextPage: PageSource): Promise<S> {
     await initialize()
     let upperPosition = pushedPosition
     if (upperPosition !== undefined && upperPosition <= readPosition) return state
@@ -377,6 +425,7 @@ export function createEventProjection<S extends object>(
     const fields = { projection, fromPosition, currentPosition: upperPosition, lastAppliedPosition: position, events: count }
     const elapsed = durationMs(start)
     if (count > 0) cache?.folded(count, foldMs, requestSave)
+    if (count > 0 && savedPages && definition.pages) savedPages.save(position, readPosition, definition.pages.snapshot(state))
     if (fromPosition === 0 && count >= FULL_REPLAY_NOTABLE_EVENTS) log.info("projection catch-up done", { ...fields, durationMs: elapsed, fullReplay: true })
     else logCompletion(log, "projection catch-up done", fields, { durationMs: elapsed, slowMs: SLOW_CATCHUP_MS })
     return state
@@ -409,9 +458,15 @@ export function createEventProjection<S extends object>(
     // the write path, so any other fact must not cost a read.
     const events = "position" in input ? [input] : input
     return reads.run(async () => {
+      retireFailedPages()
       if (definition.foldsPushedFacts) {
         await initialize()
-        foldContiguous(events)
+        try {
+          foldContiguous(events)
+        } catch (error) {
+          if (!(error instanceof ProjectionPageError) || !savedPages) throw error
+          retireFailedPages()
+        }
       }
       const upperPosition = events.reduce((upper, event) =>
         (!definition.aggregateId || event.aggregateId === definition.aggregateId)
@@ -439,7 +494,9 @@ export function createEventProjection<S extends object>(
     foldRead: (pages, upperPosition) => reads.run(() => catchUpToPosition(upperPosition, suppliedPages(pages, upperPosition))),
   }
   heldKeyBinders.set(api, (key) => {
-    if (!definition.seed && definition.aggregatePrefix === undefined) cache = foldCacheSlot(reader, key)
+    if (definition.aggregatePrefix !== undefined) return
+    if (definition.pages) pagesKey = key
+    else if (!definition.seed) cache = foldCacheSlot(reader, key, definition.foldVersion)
   })
   return api
 }

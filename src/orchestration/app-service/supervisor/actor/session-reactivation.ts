@@ -1,7 +1,12 @@
 import { readDisplaySeed } from "../../../session/conversation/transcript/branch-history-builder.js"
-import { readTranscript, readReconciledTranscript } from "../../../session/conversation/tree/conversation-tree-handle.js"
+import { tryOpenConversationTree } from "../../../session/conversation/tree/conversation-tree-handle.js"
+import { historyCorrected } from "../../../session/conversation/tree/conversation-history-correction-pass.js"
+import { abandonedExchangeResults } from "../../../session/conversation/tree/conversation-history-correction.js"
+import { readReplyWaits } from "../../../session/conversation/reply-wait-cells.js"
+import { recoverFinalizedToolResultCheckpoints } from "../../../agent-runtime/loop/tool-calls/finalized-tool-result-checkpoint.js"
+import { hasUnfinishedExecutions, restoreRecordedReplies, type DeferredRecovery } from "../../../session/history/tool-exchange-recovery.js"
 import { recoverSessionHistory } from "../../../module-contract/module-catalog.js"
-import { reconcileAgentInput, type ExchangeOwner } from "../../../session/history/agent-input-reconciliation.js"
+import { recoverQuestions, type ExchangeOwner } from "../../../session/history/agent-input-reconciliation.js"
 import { isSessionOwnedBy, isSessionOwnerGone } from "../../../session/pid-lock.js"
 import { createSessionToolExecutionStore, repairInterruptedToolExecutions } from "../../../session/persistence/tool-execution-store.js"
 import { createToolExecutionProjection } from "../../../session/runtime-facts/tool-execution-projection.js"
@@ -10,6 +15,7 @@ import { recordedExecutionCwd } from "../../../session/metadata/session-executio
 import type { ChatSessionView } from "../../projections/session-view.js"
 import { turnInFlight } from "../../../session-store/activity.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
+import { recoverProjectionPages } from "../../../../infra/substrate/projection/projection-pages.js"
 import { durationMs } from "../../../../infra/diagnostics/operation-log.js"
 import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
 import { isInvocationBoundaryId } from "../../../session/conversation/transcript/invocation-boundary.js"
@@ -18,7 +24,9 @@ import type { SessionRuntimeActorContext } from "./session-runtime-actor-types.j
 
 const log = Log.create({ service: "session-reactivation" })
 
-type ReactivationDeps = Pick<SessionRuntimeActorContext, "sessionStore" | "manager" | "projectionReader" | "eventWriter" | "sessionViewLoader" | "directories" | "sessionOwnerPid" | "transcriptCache" | "reconcileChildSessionCompletions">
+type ReactivationDeps = Pick<SessionRuntimeActorContext, "sessionStore" | "projectionReader" | "eventWriter" | "sessionViewLoader" | "directories" | "sessionOwnerPid" | "transcriptCache" | "reconcileChildSessionCompletions"> & {
+  readonly manager: SessionRuntimeActorContext["manager"] & Partial<DeferredRecovery>
+}
 type DisplaySeedDeps = Pick<SessionRuntimeActorContext, "projectionReader"> & {
   readonly transcriptCache: Pick<SessionRuntimeActorContext["transcriptCache"], "read">
 }
@@ -35,17 +43,27 @@ export type DurableChatActivation =
 
 /** Load a durable chat's view and open its shell with a bounded display tail.
  *  Callers serialize this (the actor mailbox), so the has-check is authoritative
- *  against concurrent activations. */
-export async function activateDurableChat(deps: ReactivationDeps, sessionId: string): Promise<DurableChatActivation> {
+ *  against concurrent activations. An activation that meets a damaged page of
+ *  a saved fold runs again over the facts, as a reopen would: it opens the
+ *  shell only after its last read. */
+export function activateDurableChat(deps: ReactivationDeps, sessionId: string): Promise<DurableChatActivation> {
+  return recoverProjectionPages(() => activateOnce(deps, sessionId))
+}
+
+async function activateOnce(deps: ReactivationDeps, sessionId: string): Promise<DurableChatActivation> {
   // A resident chat is already reconciled: every child-finish path sweeps a
   // resident parent itself, so a reattach or tab switch pays no sweep.
   if (deps.sessionStore.has(sessionId)) return { status: "already-active" }
   const start = performance.now()
+  // The Worker settles a claimed cut before this guard. A child sweep or
+  // display seeded before that cut would read another version of the turn.
+  await deps.projectionReader.aggregateSeq(`session:${sessionId}`)
+  const exchangeOwner = chatExchangeOwner(deps, sessionId)
   // The completion sweep and the repair below read the same calls through
   // this one projection, so a reopen folds the chat's tool history once even
   // when other sessions churn the registry's tool-execution family between them.
   const parentTools = createToolExecutionProjection(deps.projectionReader, sessionId)
-  const childWorkflows = await deps.reconcileChildSessionCompletions(sessionId, { parentTools })
+  const childWorkflows = exchangeOwner === "live" ? undefined : await deps.reconcileChildSessionCompletions(sessionId, { parentTools })
   const reconciliationDurationMs = durationMs(start)
   const view = await deps.sessionViewLoader.load(sessionId)
   if (!view || view.kind !== "chat") return { status: "unavailable" }
@@ -57,34 +75,47 @@ export async function activateDurableChat(deps: ReactivationDeps, sessionId: str
     writer: deps.eventWriter,
     projectRoot: deps.directories.projectRoot,
   }
-  const agentInput = await reconcileAgentInput({ ...treeOptions, exchangeOwner: chatExchangeOwner(deps, sessionId) })
-  const protectedToolUseIds = new Set([
-    ...agentInput.protectedToolUseIds,
-    ...(childWorkflows.linkedNonterminalWorkflowToolUseIds ?? []),
-  ])
-  await recoverSessionHistory({
-    sessionId,
-    reader: deps.projectionReader,
-    projectionReader: deps.projectionReader,
-    writer: deps.eventWriter,
-    projectRoot: deps.directories.projectRoot,
-    fallbackConversationId: view.conversationId,
-    protectedToolUseIds,
-  })
-  const tools = createSessionToolExecutionStore({ sessionId, projectionReader: deps.projectionReader, projection: parentTools })
-  const facts = createSessionFactWriter({ sessionId, writer: deps.eventWriter })
+  const protectedToolUseIds = new Set(childWorkflows?.linkedNonterminalWorkflowToolUseIds)
+  const tree = await tryOpenConversationTree(treeOptions)
+  let completedLeaf = false
+  let protectedPending = false
   try {
-    await repairInterruptedToolExecutions(tools, facts, protectedToolUseIds)
-  } finally {
-    tools.dispose()
-    facts.dispose()
-  }
+    if (tree) {
+      if (exchangeOwner !== "live") await recoverFinalizedToolResultCheckpoints({ ...treeOptions, tree })
+      const executions = await parentTools.replay()
+      await tree.getState()
+      const gaps = abandonedExchangeResults(tree.lastExchange())
+      const pending = hasUnfinishedExecutions(executions)
+      const dirty = gaps.length > 0 || pending
+      const defer = deps.manager.deferRecovery
+      if (exchangeOwner !== "live" && dirty && !defer) {
+        // A local session composition has no state Worker to take a claim.
+        await historyCorrected(deps.projectionReader, view.conversationId, sessionId)
+        const openReplyWaits = new Set((await readReplyWaits(deps.projectionReader, sessionId)).map((wait) => wait.toolUseId))
+        await restoreRecordedReplies({ ...treeOptions, tree, executions, protectedToolUseIds, openReplyWaits })
+      }
+      const interaction = await recoverQuestions({ ...treeOptions, protectedToolUseIds, exchangeOwner: defer && exchangeOwner === "gone" ? "idle" : exchangeOwner }, tree)
+      completedLeaf = interaction.completedLeaf
+      protectedPending = interaction.protectedPending
+      for (const id of interaction.protectedToolUseIds) protectedToolUseIds.add(id)
+      if (exchangeOwner !== "live" && dirty && defer) {
+        await defer(sessionId, view.conversationId, exchangeOwner)
+      } else if (exchangeOwner === "gone" && chatExchangeOwner(deps, sessionId) === "gone") {
+        if (dirty && !protectedPending) await tree.recordInterruptedTurn("crash", { ownerDead: gaps.length > 0, protectedToolUseIds })
+        await recoverSessionHistory({
+          ...treeOptions, reader: deps.projectionReader, projectionReader: deps.projectionReader,
+          fallbackConversationId: view.conversationId, protectedToolUseIds,
+        })
+        if (pending) {
+          const tools = createSessionToolExecutionStore({ sessionId, projectionReader: deps.projectionReader, projection: parentTools })
+          const facts = createSessionFactWriter({ sessionId, writer: deps.eventWriter })
+          try { await repairInterruptedToolExecutions(tools, facts, protectedToolUseIds) }
+          finally { tools.dispose(); facts.dispose() }
+        }
+      }
+    }
+  } finally { tree?.dispose() }
   const transcriptStart = performance.now()
-  if (!agentInput.protectedPending && !agentInput.completedLeaf) {
-    await readReconciledTranscript({ ...treeOptions, protectedToolUseIds })
-  } else {
-    await readTranscript(treeOptions)
-  }
   const seed = await readBoundedChatDisplaySeed(deps, view, executionCwd)
   deps.sessionStore.openSessionRuntime(reactivationShellOptions(
     view,
@@ -99,10 +130,10 @@ export async function activateDurableChat(deps: ReactivationDeps, sessionId: str
     blocks: seed.tail.length,
     durationMs: durationMs(start),
     reconciliationDurationMs,
-    workflowAggregateReads: childWorkflows.workflowAggregateReads,
+    workflowAggregateReads: childWorkflows?.workflowAggregateReads ?? 0,
     transcriptBuildDurationMs: durationMs(transcriptStart),
   })
-  return { status: "opened", completedLeaf: agentInput.completedLeaf, protectedPending: agentInput.protectedPending }
+  return { status: "opened", completedLeaf, protectedPending }
 }
 
 /** Who owns the open tool exchange of a chat's conversation, as this
@@ -124,9 +155,11 @@ export function replaceDisplaySeed(deps: Pick<SessionRuntimeActorContext, "sessi
 }
 
 /** The bounded durable display tail of an open chat, read in its execution directory. */
-export async function readOpenChatDisplaySeed(deps: OpenDisplayDeps, sessionId: string, conversationId: string): Promise<DisplaySeed> {
-  const executionCwd = recordedExecutionCwd(await deps.manager.read(sessionId), deps.directories.projectRoot)
-  return readBoundedChatDisplaySeed(deps, { id: sessionId, conversationId }, executionCwd)
+export function readOpenChatDisplaySeed(deps: OpenDisplayDeps, sessionId: string, conversationId: string): Promise<DisplaySeed> {
+  return recoverProjectionPages(async () => {
+    const executionCwd = recordedExecutionCwd(await deps.manager.read(sessionId), deps.directories.projectRoot)
+    return readBoundedChatDisplaySeed(deps, { id: sessionId, conversationId }, executionCwd)
+  })
 }
 
 /** Puts the bounded durable display tail in place of the open chat's display,

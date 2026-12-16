@@ -18,7 +18,13 @@ import { createSessionStore } from "../../../../src/orchestration/session-store/
 import { createWorkflowHosts } from "../../../../src/orchestration/modules/workflows/host-collection.js"
 import { childSessionProjectionAttachment } from "../../../../src/orchestration/session-store/child-session-projection.js"
 import { createSessionViewLoader } from "../../../../src/orchestration/app-service/projections/session-view.js"
-import { mockRunner, supervisorBaseDeps } from "../../../fixtures/runtime-supervisor-fixtures.js"
+import { createHistoryCorrection, registerHistoryCorrection } from "../../../../src/orchestration/session/conversation/tree/conversation-history-correction-pass.js"
+import { removeOwnerPid } from "../../../../src/orchestration/session/pid-lock.js"
+import { createProjectStateSessionManager } from "../../../../src/orchestration/app-service/project-state/project-state-sessions.js"
+import { ensureSessionRoleSnapshot } from "../../../../src/orchestration/config/models/session-role-resolver.js"
+import { createSupervisorTestContext, disposeSupervisorTestContext, mockRunner, supervisorBaseDeps } from "../../../fixtures/runtime-supervisor-fixtures.js"
+import { testDirectories } from "../../../helpers/directories.js"
+import { openProjectState } from "../../../helpers/project-recovery.js"
 
 const createRuntimeSupervisor = createRuntimeSupervisorBase
 
@@ -211,6 +217,69 @@ describe("RuntimeSupervisor re-activation across SQLite reopen cycles", () => {
       await supervisor.disposeAll()
       await runtime.dispose()
       rmSync(baseDir, { recursive: true, force: true })
+    }
+  })
+
+  // ARCH-SUBSTRATE-032: a session that owes no claimed recovery may defer
+  // its repair until the first use that depends on it.
+  test("activating a chat whose owner is gone writes nothing into its open exchange, and the Resume that depends on it repairs it once", async () => {
+    const ctx = createSupervisorTestContext(mkdtempSync(join(tmpdir(), "flywheel-reactivation-deferred-")))
+    const reader = asAsyncEventReadSurface(ctx.store)
+    const writer = asAsyncEventWriter(ctx.store)
+    const sessionId = await ctx.manager.createChat({ id: "cut-chat", name: "Cut chat", initialState: "inactive" })
+    const session = await ctx.manager.read(sessionId)
+    if (session?.kind !== "chat") throw new Error("missing durable chat")
+    const { conversationId } = session
+    const tree = await openExistingTree({ conversationId, sessionId, store: reader, writer })
+    await tree.appendMessages([{ kind: "user", content: "Inspect", origin: "human" }])
+    await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "cut-read", name: "read", input: {} }] })
+    // Committed before the capture's guard reads the session's sequence.
+    await ctx.store.append({ aggregateId: `session:${sessionId}`, sessionId, type: "tool.input.completed", version: 1, actor: "agent", timestamp: 1,
+      payload: { toolUseId: "cut-read", toolName: "read", input: {}, inputBytes: 2, inputSha256: "input", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false } })
+    removeOwnerPid(sessionId, ctx.baseDir)
+    // The state Worker's composition: its recovery gate, and the history
+    // barrier of its `history.correct`, which settles an owed recovery first.
+    const state = openProjectState({ directories: testDirectories(ctx.baseDir), reader, writer })
+    const correction = createHistoryCorrection({ dbFile: resolveEventStoreDbFile(ctx.baseDir), store: state.projectionReader, writer })
+    registerHistoryCorrection(state.projectionReader, { corrected: async (id, owner) => { await state.gate.settle([owner]); return correction.corrected(id, owner) } })
+    ctx.store.writerLane.admitWritesThrough(state.gate.admission)
+    const manager = {
+      ...ctx.manager,
+      deferRecovery: async (id: string, deferred: string, owner: "idle" | "gone") => { await state.sessions.request({ kind: "session.defer-recovery", id, conversationId: deferred, owner }) },
+    }
+    // A runner that starts captures the role snapshot this chat lacks, through
+    // the Worker's session command, as a chat runner does.
+    const workerSessions = createProjectStateSessionManager(state.sessions)
+    let resumes = 0
+    const supervisor = createRuntimeSupervisor({
+      ...supervisorBaseDeps(ctx, ctx.sessionStore, { reader: state.projectionReader, createRunner: async (deps) => {
+        await ensureSessionRoleSnapshot({ manager: workerSessions, sessionId: deps.sessionId })
+        return mockRunner(deps.sessionId, { resume: () => { resumes += 1; return true } })
+      } }),
+      manager,
+    })
+    const crashRecords = async () => (await tree.getBranch()).filter((entry) => entry.id.startsWith("itb-crash-")).length
+    try {
+      const before = await tree.getBranch()
+      expect((await ctx.manager.read(sessionId))?.roleAssignments).toBeUndefined()
+      expect(await supervisor.activateSession(sessionId, { shown: true })).toBe(true)
+      await supervisor.ensureChatRunner(sessionId)
+      expect(await tree.getBranch()).toEqual(before)
+      expect((await ctx.manager.read(sessionId))?.roleAssignments).toBeDefined()
+      expect(state.gate.owed()).toEqual([sessionId])
+
+      expect(await supervisor.resumeChat(sessionId)).toEqual({ ok: true })
+      expect(resumes).toBe(1)
+      expect(state.gate.owed()).toEqual([])
+      const repaired = await tree.getBranch()
+      expect(repaired.filter((entry) => entry.kind === "message" && entry.message.kind === "toolResult")).toMatchObject([{ message: { toolUseId: "cut-read", interrupted: true } }])
+      expect(await crashRecords()).toBe(1)
+      expect(await supervisor.activateSession(sessionId, { shown: true })).toBe(true)
+      expect(await tree.getBranch()).toEqual(repaired)
+    } finally {
+      tree.dispose()
+      await supervisor.disposeAll()
+      await disposeSupervisorTestContext(ctx)
     }
   })
 

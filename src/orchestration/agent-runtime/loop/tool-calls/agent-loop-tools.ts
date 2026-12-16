@@ -15,7 +15,8 @@
  * before they start external work, and the owner's close awaits them there.
  */
 
-import { Cause, Deferred, Effect, Exit, Fiber, Schema, type Scope } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Schema, Scope } from "effect";
+import { registerToolInput } from "../../../session/persistence/session-fact-writer.js";
 import { PersistenceWriteRefused } from "../../../../infra/substrate/store/event-store-types.js";
 import { errorDetail, errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
@@ -32,10 +33,10 @@ import type { StreamEvent, ToolCall } from "../../llm/types.js";
 import { toTextParts } from "../../../../infra/providers/llm/tool-output-part-schema.js";
 import type { LlmToolOutputPart } from "../../../../infra/providers/llm/tool-output-part-schema.js";
 import { interruptedToolText } from "../../../session/conversation/tree/provider-tool-pairing.js";
-import { prepareToolCall, type ExecutionAdmission, type PreparedToolCall, type ToolExecutionGate } from "../../tools/dispatch/tool-dispatch.js";
+import { ensureAdmissionPrepared, prepareToolCall, type ExecutionAdmission, type PreparedToolCall, type ToolExecutionGate } from "../../tools/dispatch/tool-dispatch.js";
 import { createNestedToolDispatchBatch, createNestedToolFactPublisher, executeDispatchedTool } from "../../tools/dispatch/nested-tool-dispatch.js";
 import { createServedImages, type ServedImages } from "../../llm/image-ids.js";
-import { runtimeToolExecution, type RuntimeTool, type ToolAttributionIdentity, type ToolContext, type ToolDispatchContext, type ToolResult } from "../../tools/types.js";
+import { runtimeToolExecution, type RuntimeTool, type RuntimeToolInput, type ToolAttributionIdentity, type ToolContext, type ToolDispatchContext, type ToolResult } from "../../tools/types.js";
 import { writeToolLifecycleDiagnostic } from "../../tools/dispatch/tool-lifecycle-diagnostics.js";
 import { assertNever } from "../../../../infra/guards/assert-never.js";
 import type { ToolOutcome } from "../../../../infra/substrate/runtime-facts/tool-outcome.js";
@@ -139,8 +140,8 @@ export interface TurnDispatcher {
    *  (name repaired, input coercions stamped) so the caller can emit the
    *  runtime event that matches what actually ran. */
   onToolUse(tc: ToolCall): ToolCall;
-  /** Registers any reported call that was never dispatched, releases the
-   *  stream gate so ordinary queued foreground tools run, then, when a call
+  /** Registers any reported call that was never dispatched and refuses
+   *  calls whose input publication was dropped. When a call
    *  defers on the assistant commit, waits for canonical assistant durability
    *  before opening the commit gate that releases those deferred calls. */
   releaseCalls(allToolCalls: readonly ToolCall[]): Effect.Effect<void>;
@@ -174,6 +175,10 @@ interface ToolEntry {
   /** Awaits real settlement of this call's external work and adopts whatever it
    *  produced. Void for a call that never started any. */
   drain: Effect.Effect<void, PersistenceWriteRefused>;
+  readonly inputCommit: Effect.Effect<void, PersistenceWriteRefused>;
+  /** Gives the call's one input record its input. The first input counts. */
+  readonly admitInput: (input: RuntimeToolInput) => void;
+  readonly closePublication?: () => void;
   result?: ToolResult;
   error?: string;
   content?: LlmToolOutputPart[];
@@ -218,17 +223,11 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
   /** Calls already dispatched during the stream, so `releaseCalls` and a
    *  repeated `onToolUse` never dispatch one twice. */
   const submittedIds = new Set<string>();
-  /** Released by `releaseCalls`, or eagerly by an ordinary call, to fire
-   *  queued foreground tools. */
-  const streamGate = Deferred.makeUnsafe<void>();
-  /** Gate for `deferUntilAssistantCommitted` calls. Only `releaseCalls` opens
-   *  it, after the canonical assistant append is acknowledged, so an ordinary
-   *  call's eager stream-gate open never wakes a deferred call before the
-   *  turn's assistant message (and the loop state derived from it) is
-   *  committed. */
+  /** A deferred call also needs the assistant append and its derived loop
+   *  state. Only `releaseCalls` opens this gate. */
   const commitGate = Deferred.makeUnsafe<void>();
-  /** Foreground calls whose handler has not started: behind the stream
-   *  gate, in admission, or waiting for a concurrency permit. A stop
+  /** Foreground calls whose handler has not started: awaiting input or
+   *  assistant durability, in admission, or waiting for a permit. A stop
    *  withdraws them, and they never run (ARCH-SESSIONS-053). */
   const gated = new Set<ToolEntry>();
   /** Calls a stop withdrew; their turn committed a not-run result for each. */
@@ -237,13 +236,10 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
   /** The calls of the turn's assistant message, known once `releaseCalls` names them. */
   let messageCallCount = 0;
 
-  function openStreamGate(): void {
-    Effect.runSync(Deferred.succeed(streamGate, undefined));
-  }
-
-  function openCommitGate(): void {
-    Effect.runSync(Deferred.succeed(commitGate, undefined));
-  }
+  // A failed assistant append skips releaseCalls. A background dispatch
+  // outlives this scope, so it must not wait on a vanished publisher.
+  const closePublication = () => { for (const entry of entries) entry.closePublication?.(); };
+  Effect.runSync(Scope.addFinalizer(deps.turnScope, Effect.sync(closePublication)));
 
   // A foreground call rides the turn signal; a background call rides its
   // owner's durable signal, so a turn end does not stop it.
@@ -279,21 +275,6 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
     return context;
   }
 
-
-  function record(entry: ToolEntry): void {
-    entries.push(entry);
-    submittedIds.add(entry.tc.id);
-  }
-
-  function registeredEntry(call: ToolCall): ToolEntry {
-    return {
-      tc: call,
-      registrationOrdinal: entries.length,
-      fiber: null,
-      drain: Effect.void,
-      attributionIdentity: call.modelRequestId ? deps.requestAttribution?.resolve(call.modelRequestId) : undefined,
-    };
-  }
 
   /** Terminal private state of one call. The afterToolCall hook runs here,
    *  exactly once, wherever the result came from: the fiber's own completion or
@@ -341,14 +322,25 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
     };
   }
 
-  function startForeground(prepared: PreparedToolCall): void {
+  /** Commits the input that the handler runs with: the tool's own asynchronous
+   *  repair finishes first, so the acknowledged record and the handler see one
+   *  input. A fiber that ends before that records the model's input instead;
+   *  that call never runs. */
+  function commitAdmittedInput(entry: ToolEntry, prepared: PreparedToolCall): Effect.Effect<void, PersistenceWriteRefused> {
+    return Effect.promise(() => ensureAdmissionPrepared(prepared, deps.toolContext)).pipe(
+      Effect.onExit((exit) => Effect.sync(() => entry.admitInput(Exit.isSuccess(exit) ? prepared.input : prepared.call.input))),
+      Effect.andThen(entry.inputCommit),
+    );
+  }
+
+  function startForeground(prepared: PreparedToolCall, entry: ToolEntry): void {
     const call = prepared.call;
-    const entry = registeredEntry(call);
     const deferred = deps.tools.get(call.name)?.deferUntilAssistantCommitted === true;
 
     const body = Effect.gen(function* () {
       writeToolLifecycleDiagnostic(call, "fiber-entered");
-      yield* Deferred.await(deferred ? commitGate : streamGate);
+      yield* commitAdmittedInput(entry, prepared);
+      if (deferred) yield* Deferred.await(commitGate);
       writeToolLifecycleDiagnostic(call, "stream-gate-released");
       if (!gated.has(entry)) return;
       if (deps.signal?.aborted === true) {
@@ -373,14 +365,13 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
     const fiber = Effect.runSync(Effect.forkIn(body, deps.turnScope));
     entry.fiber = fiber;
     entry.drain = drainEntry(entry, fiber);
-    record(entry);
     writeToolLifecycleDiagnostic(call, "registered");
   }
 
-  function startBackground(prepared: PreparedToolCall): void {
+  function startBackground(prepared: PreparedToolCall, entry: ToolEntry): void {
     const call = prepared.call;
-    const entry = registeredEntry(call);
     const fiber = deps.background?.run((signal) => Effect.gen(function* () {
+      yield* commitAdmittedInput(entry, prepared);
       if (signal.aborted) {
         settle(entry, backgroundNotStarted(call));
         return;
@@ -397,12 +388,11 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
       });
     })) ?? null;
     if (fiber === null) {
+      entry.admitInput(call.input);
       settle(entry, backgroundNotStarted(call));
-      record(entry);
       return;
     }
     entry.drain = drainEntry(entry, fiber);
-    record(entry);
   }
 
 
@@ -410,29 +400,30 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
     if (submittedIds.has(tc.id)) return tc;
 
     const prepared = prepareToolCall(tc, deps.tools, deps.executionAdmission);
-    // Publish the call immediately. Async preparation finalizes repairs before
-    // policy and execution; its durable result carries their notices.
+    // Publish the model's call immediately: it is the model's context. Async
+    // preparation finalizes repairs before policy and execution; the durable
+    // input record holds the repaired input, and the result their notices.
     const call = prepared.call;
 
+    // The stream publishes the canonical call only after this function
+    // returns. Only the registered fiber waits here, never the producer.
+    const { sessionEventWriter, sessionId } = deps.toolContext;
+    const receipt = sessionEventWriter && sessionId ? registerToolInput(sessionEventWriter, sessionId, call) : undefined;
+    const entry: ToolEntry = {
+      tc: call, registrationOrdinal: entries.length, fiber: null, drain: Effect.void,
+      inputCommit: receipt ? Effect.promise(() => receipt.committed).pipe(
+        Effect.flatMap((error) => error ? Effect.fail(error) : Effect.void),
+      ) : Effect.void,
+      admitInput: receipt?.admit ?? (() => {}),
+      closePublication: receipt?.close,
+      attributionIdentity: call.modelRequestId ? deps.requestAttribution?.resolve(call.modelRequestId) : undefined,
+    };
+    entries.push(entry);
+    submittedIds.add(call.id);
     const refusal = deps.toolContext.refuseAfterHandoff?.(call);
-    if (refusal) {
-      const entry = registeredEntry(call);
-      record(entry);
-      settle(entry, refusal);
-      return call;
-    }
-    if (runtimeToolExecution(deps.tools.get(call.name)).mode === "background") {
-      startBackground(prepared);
-      return call;
-    }
-    // Open eagerly per tool call (idempotent) instead of waiting for
-    // settlement: a tool_use event already means the model's full JSON input
-    // for that call parsed (content_block_stop-equivalent), so there is nothing
-    // left to wait for. The settlement open remains as a safety net for an
-    // turn with zero tool_use events. Deferred calls wait on the commit
-    // gate instead, so this eager open never releases them.
-    if (deps.tools.get(call.name)?.deferUntilAssistantCommitted !== true) openStreamGate();
-    startForeground(prepared);
+    if (refusal) { entry.admitInput(call.input); settle(entry, refusal); }
+    else if (runtimeToolExecution(prepared.tool).mode === "background") startBackground(prepared, entry);
+    else startForeground(prepared, entry);
     return call;
   }
 
@@ -450,12 +441,12 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
         for (const tc of allToolCalls) {
           if (!submittedIds.has(tc.id)) onToolUse(tc);
         }
-        openStreamGate();
+        closePublication();
         const hasDeferredCall = allToolCalls.some((tc) => deps.tools.get(tc.name)?.deferUntilAssistantCommitted === true);
         if (hasDeferredCall) {
           yield* Effect.promise(() => deps.toolContext.flushCanonicalMessages?.(new Set(allToolCalls.map((tc) => tc.id))) ?? Promise.resolve());
         }
-        openCommitGate();
+        yield* Deferred.succeed(commitGate, undefined);
       });
     },
 
@@ -474,7 +465,13 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
     },
 
     drain(): Effect.Effect<void, PersistenceWriteRefused> {
-      return Effect.suspend(() => Effect.forEach(entries, (entry) => entry.drain, { discard: true }));
+      // Even an interrupted fiber owes its receipt. Join every sibling's
+      // finalization before surfacing the first refusal.
+      return Effect.gen(function* () {
+        const exits = yield* Effect.forEach(entries, (entry) => Effect.exit(Effect.andThen(entry.inputCommit, entry.drain)));
+        const failure = exits.find(Exit.isFailure);
+        if (failure) return yield* failure;
+      });
     },
 
     collect(allToolCalls: readonly ToolCall[]): Effect.Effect<SettledToolBatch> {

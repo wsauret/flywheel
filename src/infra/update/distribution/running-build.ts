@@ -36,3 +36,11 @@ export function runningDisplayBuildId(build: RunningBuild = processRunningBuild(
   if (build.kind === "source") return runningSourceSnapshot()?.digest ?? null
   return build.kind === "installed" ? build.buildId : null
 }
+
+/** The code identity that a projection fold cache binds unversioned folds
+ *  to, or null when the code that runs cannot be named. A fold is reused
+ *  only by the code that folded it. */
+export function runningFoldCodeIdentity(): string | null {
+  const buildId = runningDisplayBuildId()
+  return buildId === null ? null : `${buildId}:${Bun.revision}`
+}

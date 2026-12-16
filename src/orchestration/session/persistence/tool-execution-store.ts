@@ -7,6 +7,7 @@ import {
   toolExecutionTimelineFromProjection,
 } from "../runtime-facts/tool-execution-projection.js"
 import type { EventProjection } from "../../../infra/substrate/projection/event-projection.js"
+import { recoverProjectionPages } from "../../../infra/substrate/projection/projection-pages.js"
 import type { SessionRuntimeFact } from "../runtime-facts/session-runtime-event-types.js"
 import type { SessionToolExecutionStore, ToolExecutionEntry, ToolExecutionState } from "../runtime-facts/tool-execution-types.js"
 import type { SessionFactWriter } from "./session-fact-writer.js"
@@ -40,31 +41,43 @@ export function createSessionToolExecutionStore(
 
   async function applyStoredFact(stored: StoredFact): Promise<void> {
     if (disposed) return
-    reportedActiveSubagentRevision ??= projection.getState().activeSubagentRevision
     // Only a tool fact needs a fold and a trace. The projection reads for no
     // other fact.
-    if (!TOOL_EXECUTION_EVENT_TYPE_SET.has(stored.type)) return
-    // The entry before this fact is read before the fold awaits: another
-    // holder of the shared projection can fold the fact meanwhile, and a
-    // later snapshot would then hide the transition this fact makes. Every
-    // tool fact names its call, and the fold rejects one that does not.
+    if (!TOOL_EXECUTION_EVENT_TYPE_SET.has(stored.type)) {
+      reportedActiveSubagentRevision ??= projection.getState().activeSubagentRevision
+      return
+    }
+    // Whether the fold already holds this fact, decided before the fold
+    // awaits: another holder of the shared projection can fold the fact
+    // meanwhile, and the state after would then hide the transition this
+    // fact makes. Facts fold in position order. Every tool fact names its
+    // call, and the fold rejects one that does not.
+    const foldedBefore = projection.getPosition() >= stored.position
+    reportedActiveSubagentRevision ??= projection.getState().activeSubagentRevision
     const toolUseId = stored.payload.toolUseId
-    const beforeEntry = typeof toolUseId === "string" ? projection.getState().tools[toolUseId] : undefined
-    const after = await projection.apply(stored)
-    if (deps.onActiveSubagentsChanged) notifyActiveSubagents(after)
-    if (!emitter || typeof toolUseId !== "string") return
-    const entry = after.tools[toolUseId]
-    if (!entry || entry === beforeEntry) return
+    // The fact is committed: a fold that meets a failed page folds the facts
+    // again through it, and the trace still follows (ARCH-SUBSTRATE-037).
+    const entry = await recoverProjectionPages(async () => {
+      const after = await projection.apply(stored)
+      if (deps.onActiveSubagentsChanged) notifyActiveSubagents(after)
+      return typeof toolUseId === "string" ? after.tools[toolUseId] : undefined
+    })
+    if (!emitter || !entry || foldedBefore) return
     switch (stored.type) {
       case "tool.input.completed":
       case "tool.runtime_invocation.recorded":
+        if (entry.callEventId !== stored.id) return
         emitTraceStarted(entry)
         return
       case "tool.validation.failed":
+        if (entry.validationEventId !== stored.id) return
         emitTraceStarted(entry)
         emitTraceCompleted(entry)
         return
       case "tool.result.recorded":
+        // A repeat can be the first push after reopening. The first result
+        // remains the evidence, even when the pre-apply state was empty.
+        if (entry.resultEventId !== stored.id) return
         emitTraceCompleted(entry)
         return
       default:
@@ -72,12 +85,15 @@ export function createSessionToolExecutionStore(
     }
   }
 
-  async function loadTimeline(): Promise<ToolExecutionEntry[]> {
-    const state = await projection.replay()
-    // Historical replay establishes the baseline, not newly started child work.
-    reportedActiveSubagentRevision ??= state.activeSubagentRevision
-    if (deps.onActiveSubagentsChanged) notifyActiveSubagents(state)
-    return toolExecutionTimelineFromProjection(state)
+  async function loadTimeline(scope?: "unfinished"): Promise<ToolExecutionEntry[]> {
+    return recoverProjectionPages(async () => {
+      const state = await projection.replay()
+      const timeline = toolExecutionTimelineFromProjection(state, scope)
+      // Historical replay establishes the baseline, not newly started child work.
+      reportedActiveSubagentRevision ??= state.activeSubagentRevision
+      if (deps.onActiveSubagentsChanged) notifyActiveSubagents(state)
+      return timeline
+    })
   }
 
   function notifyActiveSubagents(state: ReturnType<typeof projection.getState>): void {
@@ -155,7 +171,7 @@ export async function repairInterruptedToolExecutions(
   writer: Pick<SessionFactWriter, "record" | "transaction">,
   protectedToolUseIds: ReadonlySet<string> = new Set(),
 ): Promise<void> {
-  const facts = (await store.loadTimeline()).flatMap((entry): SessionRuntimeFact[] => {
+  const facts = (await store.loadTimeline("unfinished")).flatMap((entry): SessionRuntimeFact[] => {
     if (entry.resultEventId || entry.validationEventId) return []
     if (protectedToolUseIds.has(entry.toolUseId)) return []
     return [{
@@ -171,10 +187,11 @@ export async function repairInterruptedToolExecutions(
       },
     }]
   })
+  if (facts.length === 0) return
   await writer.transaction(() => {
     for (const fact of facts) void writer.record(fact)
   })
-  await store.loadTimeline()
+  await store.loadTimeline("unfinished")
 }
 
 function traceIdentity(entry: ToolExecutionEntry) {

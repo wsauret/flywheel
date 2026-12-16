@@ -27,6 +27,9 @@ import type { RuntimeTool } from "../../../../src/orchestration/agent-runtime/to
 import type { AgentFactory, RunnableAgentOptions } from "../../../../src/orchestration/agent-runtime/types.js"
 import type { ProviderRequestAuditFact } from "../../../../src/orchestration/session/runtime-facts/provider-request-audit-facts.js"
 import { createSessionFactWriter } from "../../../../src/orchestration/session/persistence/session-fact-writer.js"
+import { subscribeSessionRuntimeFacts } from "../../../../src/orchestration/session/persistence/create-session-infra.js"
+import { createEmit, EventBus } from "../../../../src/infra/substrate/events/event-bus.js"
+import { createRunnerBusBridge } from "../../../../src/orchestration/agent-runtime/runner/bus-bridge.js"
 import { createOutputSession } from "../../../../src/orchestration/session-store/output-session.js"
 import { fixedRequestToolSurface, RequestToolMap, testRuntimeConfigCapture } from "../../../helpers/request-tool-surface.js"
 import { testCapabilityModules, testProviderEligibility, testProviderRegistry, testProviderSessionLifetime } from "../../../helpers/provider-authority.js"
@@ -126,6 +129,9 @@ async function fixture(scenario: Scenario) {
   const root = mkdtempSync(join(tmpdir(), "request-owned-fallback-"))
   const store = createSqliteEventStore(join(root, "flywheel.sqlite"))
   const writer = createSessionFactWriter({ sessionId: "session", writer: asAsyncEventWriter(store) })
+  const bus = new EventBus()
+  const subscription = subscribeSessionRuntimeFacts(bus, { sessionId: "session", sessionEventWriter: writer, requireWriterBarrier: false })
+  const bridge = createRunnerBusBridge({ sessionId: "session", emit: createEmit(bus) })
   const history: ConversationMessage[] = []
   let leafId: string | null = null
   const audit: ProviderRequestAuditFact[] = []
@@ -224,7 +230,7 @@ async function fixture(scenario: Scenario) {
       if (entry.attribution.kind !== "candidate") throw new Error("Expected candidate usage attribution")
       usage.push(entry); order.push(`usage:${entry.attribution.providerId}`); return { kind: "appended" }
     }, release: async () => {} }) },
-    onEvent: (event) => { events.push(event); output.dispatchRuntimeEvent(event); snapshots.push(JSON.stringify(output.getBlocks())) },
+    onEvent: (event) => { bridge.onEvent(event); events.push(event); output.dispatchRuntimeEvent(event); snapshots.push(JSON.stringify(output.getBlocks())) },
     onNotice: (notice) => { notices.push(notice) }, onSystemMessage: (...message) => { notices.push(message) },
   }
   const signal = new AbortController().signal
@@ -236,7 +242,7 @@ async function fixture(scenario: Scenario) {
     captureModelRuntime: async () => ({ generation: client, createLLMClient: async () => client }),
     createRunner: () => { throw new Error("Unexpected nested dispatch") },
   })
-  const dispose = () => { output.dispose(); writer.dispose(); store.close(); rmSync(root, { recursive: true, force: true }) }
+  const dispose = async () => { subscription.unsubscribe(); await bus.dispose(); output.dispose(); writer.dispose(); store.close(); rmSync(root, { recursive: true, force: true }) }
   let runners = 0
   const createRunner: AgentFactory = (requested) => {
     if (requested.model !== model) throw new ApiError({ message: `No fixture credentials for ${requested.model}`, recovery: { kind: "none" } })
@@ -254,10 +260,10 @@ async function fixture(scenario: Scenario) {
       try {
         if (scenario.eagerTool) await loop.tools.resolve()
         const result = await runAgentLoop({ ...loop, ...(scenario.eagerTool ? { systemPrompt: () => stableSystemPrompt("Use the probe"), tools: await fixedRequestToolSurface(new RequestToolMap([["probe", probe]])) } : {}), flushCanonicalMessages: async () => { order.push("flush") } })
-        await writer.flush?.()
+        await subscription.awaitDurableFacts()
         output.flush()
         return result
-      } finally { dispose() }
+      } finally { await dispose() }
     },
     createRunner, dispose, root, connection, providers, client,
     runners: () => runners,
@@ -522,7 +528,7 @@ describe("request-owned fallback through SDK adapters and runtime settlement", (
         for (const prompt of prompts) expect(prompt.payload).toMatchObject({ parentToolUseId: "parent-call" })
       }
       assertNoVisibleNotice(f.notices)
-    } finally { f.dispose() }
+    } finally { await f.dispose() }
   })
 
   test("session title succeeds through its actual shared host without rebuilding on quota", async () => {
@@ -539,7 +545,7 @@ describe("request-owned fallback through SDK adapters and runtime settlement", (
       expect(f.wires.map((wire) => wire.account)).toEqual(["account-0", "anthropic_api"])
       expect(f.usage).toEqual([])
       assertNoVisibleNotice(f.notices)
-    } finally { generation.abort(); f.dispose() }
+    } finally { generation.abort(); await f.dispose() }
   })
 
   test("learning review uses its admitted runtime and one real shared-host child", async () => {
@@ -560,6 +566,6 @@ describe("request-owned fallback through SDK adapters and runtime settlement", (
       expect(f.runners()).toBe(1)
       expect(f.wires.map((wire) => wire.account)).toEqual(["account-0", "anthropic_api"])
       assertNoVisibleNotice(f.notices)
-    } finally { f.dispose() }
+    } finally { await f.dispose() }
   })
 })

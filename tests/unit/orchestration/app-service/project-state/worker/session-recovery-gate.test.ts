@@ -33,6 +33,42 @@ function fact(sessionId: string, type: string): EventStoreAppend {
 }
 
 describe("session recovery gate", () => {
+  test("a late result informs deferred repair but cannot overtake a replacement's interruption claim", async () => {
+    const { lane, committed } = recordingLane()
+    const gate = createSessionRecoveryGate(async ({ sessionId, cause }) => {
+      await lane.append(fact(sessionId, cause))
+    })
+    lane.admitWritesThrough(gate.admission)
+    for (const sessionId of ["loaded", "replaced"]) {
+      gate.owe([{ sessionId, cause: "crash", onUse: "gone" }])
+      if (sessionId === "replaced") gate.owe([{ sessionId, cause: "interrupted" }])
+      await gate.append({ sessionId, events: [fact(sessionId, "tool.result.recorded")] }, lane.appendWriteItem)
+      await lane.append(fact(sessionId, "next.turn"))
+    }
+    expect(committed).toEqual(["tool.result.recorded", "crash", "next.turn", "interrupted", "tool.result.recorded", "next.turn"])
+  })
+
+  test("a write that depends on no history, guard read included, passes a repair deferred to first use but not a claimed recovery", async () => {
+    const { lane, committed } = recordingLane()
+    const gate = createSessionRecoveryGate(async ({ sessionId, cause }) => {
+      await lane.append(fact(sessionId, cause))
+    })
+    lane.admitWritesThrough(gate.admission)
+    const reader = settlingGuardReads({ aggregateSeq: async (_aggregateId: string) => committed.length }, gate)
+    gate.owe([{ sessionId: "deferred", cause: "crash", onUse: "gone" }, { sessionId: "claimed", cause: "interrupted" }])
+    for (const sessionId of ["deferred", "claimed"]) {
+      await gate.withoutRepair([sessionId], async () => {
+        await reader.aggregateSeq(`session:${sessionId}`)
+        await lane.append(fact(sessionId, "roles.snapshotted"))
+      })
+    }
+    expect(gate.owed()).toEqual(["deferred"])
+
+    await lane.append(fact("deferred", "next.turn"))
+    expect(committed).toEqual(["roles.snapshotted", "interrupted", "roles.snapshotted", "crash", "next.turn"])
+    expect(gate.owed()).toEqual([])
+  })
+
   test("a write to an owed session lands after that session's recovery, and the recovery's own writes pass", async () => {
     const { lane, committed } = recordingLane()
     const recovered: OwedRecovery[] = []

@@ -26,9 +26,11 @@ export function createChatQuestionHold(ports: ChatQuestionHoldPorts) {
      *  messages held behind it into the mailbox, in the order they arrived,
      *  and shows each as a queued message is shown, so a recall can take one
      *  back. The attach runs it on a display that holds the stored
-     *  transcript only, so no held message has a row yet. Reading the
-     *  question opens the writer, so every later gate of the runner reads it
-     *  in its own tick. */
+     *  transcript only, so no held message has a row yet. A question that
+     *  can wait opens the writer, so every later gate of the runner reads it
+     *  in its own tick. With none, the writer stays unopened, its gates read
+     *  no question, and the chat's deferred repair waits for the first use
+     *  that depends on the history (ARCH-SUBSTRATE-032). */
     async adopt(): Promise<void> {
       if (!await treeWriter.awaitsAnswer()) return
       const held = await treeWriter.readHeldMessages()

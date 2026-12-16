@@ -1,13 +1,18 @@
+import { Database } from "bun:sqlite"
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { join } from "node:path"
 import { planSessionContent } from "../../../../src/infra/substrate/session-content"
+import { attachProjectionFoldCache, openProjectionFoldCache } from "../../../../src/infra/substrate/projection/projection-fold-cache"
 import { sessionContentReferencesIn } from "../../../../src/infra/substrate/stored-images"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventStateReadSurface, type LocalSqliteEventStore } from "../../../../src/infra/substrate/store/event-store-types"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store"
 import { createConversationTreeProjection } from "../../../../src/orchestration/session/conversation/conversation-projection"
 import { ConversationTreeStorage } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-storage"
 import { ConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree"
+import { createToolStateAccess } from "../../../../src/orchestration/agent-runtime/loop/tool-calls/finalized-tool-result-checkpoint"
+import { createSessionFactWriter } from "../../../../src/orchestration/session/persistence/session-fact-writer"
 import { temporaryDirectories } from "../../../helpers/directories"
+import { makeContext } from "../agent-runtime/tools/_fixtures"
 import { countStateRequests, factsRead } from "../../../helpers/state-requests"
 
 const temporary = temporaryDirectories()
@@ -26,7 +31,109 @@ function createStorage() {
   return ConversationTreeStorage.create({ sessionId, conversationId, store: reader, writer: asAsyncEventWriter(store) })
 }
 
+/** One call of the `sample` tool whose result sets its state to `n`. */
+function sampleExchange(n: number) {
+  const { reference, nodes } = planSessionContent(JSON.stringify([["key", String(n)]]))
+  store.stageSessionContentNodes(sessionId, nodes)
+  const id = `call-${n}`
+  return [
+    { kind: "assistant" as const, content: [{ type: "tool_use" as const, id, name: "sample", input: {} }] },
+    { kind: "toolResult" as const, toolUseId: id, content: [{ type: "text" as const, text: "ok" }],
+      toolState: { type: "tool_state_reference" as const, owner: "sample", content: reference },
+      ...(n === 0 ? { executionDirectory: "/scratch/moved" } : {}) },
+  ]
+}
+
 describe("conversation tool state", () => {
+  it.each([5, 120])("restores the selected state, old identities and branch after %i changes without folding them again", async (history) => {
+    const writer = asAsyncEventWriter(store)
+    const storage = await createStorage()
+    const tree = new ConversationTree(storage)
+    const path = join(temporary("restored-tool-state-"), "folds.sqlite")
+    const saved = Promise.withResolvers<void>()
+    const first = openProjectionFoldCache(path, "build-a", { quietMs: 0, afterFacts: 1, onPageSave: () => saved.resolve() })
+    const second = openProjectionFoldCache(path, "build-b")
+    try {
+      const key = "subagent-completions:old"
+      const seed = await tree.appendMessages(Array.from({ length: history }, (_, n) => sampleExchange(n)).flat(), [undefined, key])
+      if (seed.kind !== "committed") throw seed.cause
+      const sourceLeafId = await tree.getLeafId()
+      if (!sourceLeafId) throw new Error("Missing reset source")
+      const identity = "c".repeat(64)
+      await tree.appendCompaction({ sourceLeafId, tokensBefore: 100, tokensAfter: 10, opening: [{ message: { kind: "user", content: identity } }] })
+      const cold = countStateRequests(reader)
+      attachProjectionFoldCache([cold.reader], first, "executor")
+      await createConversationTreeProjection(cold.reader, conversationId).replay()
+      await saved.promise
+      first.close()
+      const hot = countStateRequests(reader)
+      attachProjectionFoldCache([hot.reader], second, "state")
+      const resumed = await ConversationTreeStorage.open({ sessionId, conversationId, store: hot.reader, writer })
+      try {
+        const opened = resumed.openedState()
+        expect(opened.completedNotificationRunIds.has("old")).toBe(true)
+        expect(opened.contextIdentities.at(opened.leafId).has(identity)).toBe(true)
+        expect(await resumed.getEntry(key)).toEqual(await tree.getEntry(key))
+        expect(await opened.toolState.snapshot(opened.leafId, "sample")).toEqual([["key", String(history - 1)]])
+        expect(factsRead(hot.take())).toBe(0)
+        await expect(resumed.appendEntry({ kind: "message", id: key, parentId: opened.leafId, timestamp: new Date().toISOString(), message: { kind: "user", content: "duplicate" } })).rejects.toMatchObject({ code: "duplicate_id" })
+        expect((await tree.appendMessages(sampleExchange(history))).kind).toBe("committed")
+        const advanced = await resumed.getState()
+        expect(await advanced.toolState.snapshot(advanced.leafId, "sample")).toEqual([["key", String(history)]])
+        expect(factsRead(hot.take())).toBe(2)
+        await resumed.setLeafId(key)
+        const rewound = await resumed.getState()
+        expect(await rewound.toolState.snapshot(rewound.leafId, "sample")).toEqual([["key", "0"]])
+        expect(rewound.contextIdentities.at(rewound.leafId).has(identity)).toBe(false)
+      } finally { resumed.dispose() }
+    } finally {
+      storage.dispose()
+      first.close()
+      second.close()
+    }
+  })
+
+  it("reads a tool's state from a fresh committed tree when its saved pages are damaged, before its policy starts", async () => {
+    const writer = asAsyncEventWriter(store)
+    const storage = await createStorage()
+    const path = join(temporary("damaged-tool-state-"), "folds.sqlite")
+    const saved = Promise.withResolvers<void>()
+    const first = openProjectionFoldCache(path, "build-a", { quietMs: 0, afterFacts: 1, onPageSave: () => saved.resolve() })
+    const second = openProjectionFoldCache(path, "build-a")
+    const facts = createSessionFactWriter({ sessionId, writer })
+    try {
+      const seed = await new ConversationTree(storage).appendMessages(Array.from({ length: 40 }, (_, n) => sampleExchange(n)).flat())
+      if (seed.kind !== "committed") throw seed.cause
+      const cold = { ...reader }
+      attachProjectionFoldCache([cold], first, "executor")
+      await createConversationTreeProjection(cold, conversationId).replay()
+      await saved.promise
+      first.close()
+      const damage = new Database(path)
+      try {
+        damage.run("update page_block set body = x'00' where hash not in (select hash from page_root where owner = '')")
+      } finally { damage.close() }
+      const hot = { ...reader }
+      attachProjectionFoldCache([hot], second, "executor")
+      const resumed = await ConversationTreeStorage.open({ sessionId, conversationId, store: hot, writer })
+      try {
+        const initialized: unknown[] = []
+        const openToolState = createToolStateAccess(() => resumed.getState(), makeContext({ sessionEventWriter: facts }))?.("sample")
+        const batch = await openToolState?.((snapshot) => {
+          initialized.push(snapshot)
+          return () => true
+        })
+        expect(batch?.snapshot).toEqual([["key", "39"]])
+        expect(initialized).toEqual([[["key", "39"]]])
+      } finally { resumed.dispose() }
+    } finally {
+      facts.dispose()
+      storage.dispose()
+      first.close()
+      second.close()
+    }
+  })
+
   it("proves tool state before storing a hold or committing any part of its result", async () => {
     const storage = await createStorage()
     const { reference, nodes } = planSessionContent('[["key","1"]]')

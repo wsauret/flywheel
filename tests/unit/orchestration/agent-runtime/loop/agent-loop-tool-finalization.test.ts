@@ -27,6 +27,10 @@ import { codeModeServices, codeToolOver } from "../../../../helpers/code-mode-wo
 import { createSavePointContext, disposeSavePointContext } from "../../session/_save-point-fixtures.js"
 import { createConversationTreeWriter } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-writer.js"
 import { runtimeTool } from "../../modules/code-mode/_code-tool-fixtures.js"
+import { EventBus, createEmit } from "../../../../../src/infra/substrate/events/event-bus.js"
+import { subscribeSessionRuntimeFacts } from "../../../../../src/orchestration/session/persistence/create-session-infra.js"
+import { createRunnerBusBridge } from "../../../../../src/orchestration/agent-runtime/runner/bus-bridge.js"
+import { emitToolInputComplete } from "../../../../../src/orchestration/agent-runtime/runner/emit.js"
 
 async function mutationSummary(stage: StageSessionContentNodes = async () => {}) {
   const file = await buildMutationFileEvidence({
@@ -111,10 +115,44 @@ function harness(tools: RuntimeTool | readonly RuntimeTool[], toolContext = make
 }
 
 describe("tool result finalization", () => {
+  it("fails the outer turn without offering the script a catchable nested input refusal", async () => {
+    const refusal = new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 })
+    const sessionId = "session"
+    const bus = new EventBus()
+    const bridge = createRunnerBusBridge({ sessionId, emit: createEmit(bus) })
+    const facts: string[] = []
+    let ran = false
+    const writer = discardingSessionFactWriter({
+      async record(fact) {
+        facts.push(fact.type)
+        if (fact.type === "tool.input.completed" && fact.payload.parentToolUseId) throw refusal
+        return { ...fact, id: `event-${facts.length}`, aggregateId: `session:${sessionId}`, sessionId, seq: facts.length, position: facts.length, timestamp: Date.now() }
+      },
+    })
+    const subscription = subscribeSessionRuntimeFacts(bus, { sessionId, sessionEventWriter: writer })
+    const nested = runtimeTool("effect", async () => { ran = true; return { content: "unexpected", outcome: "ok" } })
+    const code = codeToolOver(new Map([[nested.name, nested]]), codeService(), "one")
+    const turn = harness(code, { ...makeContext(), sessionId, sessionEventWriter: writer })
+    try {
+      const call = turn.onToolUse({ id: "code", modelRequestId: "request", name: code.name, input: { input: `try { await tools.effect({}) } catch {} await tools.effect({})` } })
+      emitToolInputComplete(bridge.onEvent, { ...call, execution: { mode: "foreground", trace_kind: "tool" } })
+      await expect(turn.settle(call)).rejects.toBe(refusal)
+      expect(ran).toBe(false)
+      expect(facts).toEqual(["tool.input.completed", "tool.input.completed"])
+      expect(turn.events.some(event => event.kind === "tool_result")).toBe(false)
+    } finally {
+      subscription.unsubscribe()
+      await bus.dispose()
+    }
+  })
+
   it("shares one snapshot per batch and commits private changes only for successful calls, even with a budget cut", async () => {
     const ctx = await createSavePointContext()
     const writer = createSessionFactWriter({ sessionId: ctx.sessionId, writer: asAsyncEventWriter(ctx.store) })
     const history = createConversationTreeWriter({ tree: ctx.tree })
+    const bus = new EventBus()
+    const bridge = createRunnerBusBridge({ sessionId: ctx.sessionId, emit: createEmit(bus) })
+    const subscription = subscribeSessionRuntimeFacts(bus, { sessionId: ctx.sessionId, sessionEventWriter: writer, requireWriterBarrier: false })
     const nested = runtimeTool("effect", async () => ({ content: "done", outcome: "ok" }))
     const code = codeToolOver(new Map([[nested.name, nested]]), codeService(), "one")
     const run = (id: string, input: string) => ({ kind: "tool_use" as const, toolCall: { id, name: code.name, modelRequestId: "request", input: { input } } })
@@ -149,7 +187,11 @@ describe("tool result finalization", () => {
         },
         seed: { kind: "fresh" }, completeOnIdle: {}, flushCanonicalMessages: history.flushSavePoint,
         afterToolCall: (call, result) => call.id === "overridden" ? { ...result, outcome: "error" } : result,
-        onEvent: event => { events.push(event) },
+        awaitDurableFacts: subscription.awaitDurableFacts,
+        onEvent: event => {
+          events.push(event)
+          if (event.kind === "tool_use") emitToolInputComplete(bridge.onEvent, { ...event.toolCall, execution: { mode: "foreground", trace_kind: "tool" } })
+        },
       })
       await history.endTurn()
       const messages = capturedMessages.at(-1) ?? []
@@ -164,11 +206,14 @@ describe("tool result finalization", () => {
       expect(JSON.stringify(refused)).toContain("effect (ok)")
       expect(reads).toBe(3)
       expect(ctx.store.readInFlight(ctx.sessionId, "finalized-tool-result")).toEqual([])
+      expect(ctx.store.read({ sessionId: ctx.sessionId, types: ["tool.input.completed"] })).toHaveLength(9)
       for (const view of [messages, events, (await ctx.tree.buildContext({ allowAssistantTail: true })).messages]) {
         expect(JSON.stringify(view)).not.toContain("tool_state_reference")
         expect(JSON.stringify(view)).not.toContain("z".repeat(100))
       }
     } finally {
+      subscription.unsubscribe()
+      await bus.dispose()
       writer.dispose()
       await disposeSavePointContext(ctx)
     }

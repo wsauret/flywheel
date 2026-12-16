@@ -236,6 +236,36 @@ describe("RuntimeSupervisor", () => {
     expect((await readSessionDurationFromReader(ctx.runtime.runSync(EventReaderService), sessionId)).accumulatedActiveMs).toBe(folded.accumulatedActiveMs)
   })
 
+  test("opening a live peer's exchange neither interrupts its call nor consumes the peer's saved reply", async () => {
+    const sessionId = await ctx.manager.createChat({ name: "Peer", initialState: "active" })
+    const session = await ctx.manager.read(sessionId)
+    if (session?.kind !== "chat") throw new Error("missing chat")
+    const { conversationId } = session
+    const tree = await tryOpenConversationTree({ sessionId, conversationId, store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store) })
+    if (!tree) throw new Error("missing chat tree")
+    const supervisor = createRuntimeSupervisor({
+      ...supervisorBaseDeps(ctx, ctx.sessionStore, { createRunner: async (deps) => mockRunner(deps.sessionId) }),
+      sessionOwnerPid: process.pid + 1,
+    })
+    try {
+      const toolUseId = "peer-read"
+      await tree.appendMessage({ kind: "user", content: "Inspect", origin: "human" })
+      await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: toolUseId, name: "read", input: {} }] })
+      await ctx.store.append({ aggregateId: `session:${sessionId}`, sessionId, type: "tool.input.completed", version: 1, actor: "agent", timestamp: 1,
+        payload: { toolUseId, toolName: "read", input: {}, inputBytes: 2, inputSha256: "input", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false },
+      })
+      await ctx.store.putInFlight(sessionId, "finalized-tool-result", `${conversationId}:${toolUseId}`, {
+        version: 2, conversationId, toolUseId, toolName: "read", budgetExempt: true, turnBudgetChars: 16_000,
+        registrationOrdinal: 0, content: [{ type: "text", text: "Peer reply" }], outcome: "ok",
+      })
+      const before = await tree.getBranch()
+      expect(await supervisor.activateSession(sessionId)).toBe(true)
+      expect(await tree.getBranch()).toEqual(before)
+      expect(ctx.store.readInFlight(sessionId, "finalized-tool-result")).toHaveLength(1)
+      expect(ctx.store.read({ aggregateId: `session:${sessionId}`, types: ["tool.result.recorded"] })).toEqual([])
+    } finally { tree.dispose(); await supervisor.disposeAll() }
+  })
+
   test("activation starts the runner once; a send and a close while its capabilities load join that start", async () => {
     const sessionId = "held-capabilities-chat"
     await ctx.manager.createChat({ name: "Held", initialState: "inactive", id: sessionId })

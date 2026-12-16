@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import { yieldToNextTask } from "../../../../infra/process/task-scheduling.js"
+import type { ProjectionPages } from "../../../../infra/substrate/projection/projection-pages.js"
 import { resolveSessionContentReference, type ContentResolver } from "../../../../infra/substrate/runtime-facts/tool-content.js"
 import { SESSION_CONTENT_STAGE_BYTES } from "../../../../infra/substrate/session-content.js"
 import { ToolStateChangesSchema, type ToolStateChanges, type ToolStateReference, type ToolStateSnapshot } from "../../../../infra/substrate/session-content-schema.js"
@@ -11,10 +12,37 @@ const decodeDelta = Schema.decodeUnknownSync(ToolStateChangesSchema)
 type Changes = Extract<ConversationTreeFact, { type: "chat.tool_state.changed" }>["payload"]["changes"]
 type Values = Map<string, Map<string, string>>
 
+/** One accepted change. `parent` is the id of the previous change on its ancestry. */
 interface Revision {
-  readonly parent: Revision | undefined
+  readonly parent: string | null
   readonly position: number
   readonly reference: ToolStateReference
+}
+
+/** The scalar part of the fold that its collections do not hold. `current`
+ *  tells whether the value collections hold the values of `selected`. */
+interface ToolStateFrontier {
+  readonly revisions: number
+  readonly selected: string | null
+  readonly current: boolean
+  readonly batch?: { readonly seq: number; readonly ids: readonly string[] }
+}
+
+function cached<T>(cache: Map<string, T>, name: string, create: () => T): T {
+  let value = cache.get(name)
+  if (!value) cache.set(name, value = create())
+  return value
+}
+
+/** One fold's collections. Without pages they live only in memory. */
+function toolCollections(pages: ProjectionPages | undefined) {
+  const values = new Map<string, Map<string, string>>()
+  return {
+    revisions: pages?.map<Revision>("tool-revisions") ?? new Map<string, Revision>(),
+    branches: pages?.map<string>("tool-branches") ?? new Map<string, string>(),
+    owners: pages?.set("tool-owners") ?? new Set<string>(),
+    values: (owner: string) => pages?.map<string>(`tool-values:${owner}`) ?? cached(values, owner, () => new Map()),
+  }
 }
 
 function readDelta(content: ContentResolver, source: StoredFact, reference: ToolStateReference): ToolStateChanges {
@@ -24,39 +52,58 @@ function readDelta(content: ContentResolver, source: StoredFact, reference: Tool
   return decodeDelta(JSON.parse(text))
 }
 
-function applyDelta(values: Values, owner: string, delta: ToolStateChanges): void {
-  const current = values.get(owner) ?? new Map<string, string>()
+function applyDelta(values: Map<string, string>, delta: ToolStateChanges): void {
   for (const [key, value] of delta) {
-    if (value === undefined) current.delete(key)
-    else current.set(key, value)
+    if (value === undefined) values.delete(key)
+    else values.set(key, value)
   }
-  values.set(owner, current)
 }
 
 /** Each entry points to the last accepted change on its ancestry, even
  *  across a context reset. Only the active branch holds expanded values.
- *  Old revisions keep one source reference per save, not one slot per key. */
+ *  Old revisions keep one source reference per save, not one slot per key.
+ *  With pages, every collection and the frontier restore without a fold. */
 export class ConversationToolState {
-  readonly #branches = new Map<string, Revision>()
-  #selected: Revision | undefined
-  #values: Values | undefined = new Map()
-  #batch?: { readonly seq: number; readonly entries: readonly ConversationEntry[] }
+  #collections: ReturnType<typeof toolCollections>
+  /** Set once a correction replaces this fold. The overlay holds the branches
+   *  that the correction relinked, as they were here. Nothing else changes. */
+  #retired?: { readonly overlay: ReadonlyMap<string, string | null>; readonly successor: ConversationToolState }
+  #revisions: number
+  #selected: string | null
+  #current: boolean
+  #batch: ToolStateFrontier["batch"]
 
   readonly #reader: AsyncEventReadSurface
 
-  constructor(reader: AsyncEventReadSurface) {
+  /** `snapshot` is a frontier this fold saved with the same pages. */
+  constructor(reader: AsyncEventReadSurface, pages?: ProjectionPages, snapshot?: ToolStateFrontier) {
     this.#reader = reader
+    this.#collections = toolCollections(pages)
+    this.#revisions = snapshot?.revisions ?? 0
+    this.#selected = snapshot?.selected ?? null
+    this.#current = snapshot?.current ?? true
+    this.#batch = snapshot?.batch
+  }
+
+  /** The immutable scalars that restore this fold together with its pages. */
+  frontier(): ToolStateFrontier {
+    return Object.freeze({
+      revisions: this.#revisions, selected: this.#selected, current: this.#current,
+      ...(this.#batch ? { batch: this.#batch } : {}),
+    })
   }
 
   /** Only this batch can receive the next annotation. */
   append(seq: number, entries: readonly ConversationEntry[]): void {
-    this.#batch = { seq, entries }
+    this.#batch = Object.freeze({ seq, ids: Object.freeze(entries.map(entry => entry.id)) })
     for (const entry of entries) this.#inherit(entry)
   }
 
   /** Bind a sibling fact only to the results accepted in its own batch.
-   *  An unreadable change becomes a gap, not a change to another result. */
-  annotate(event: StoredFact, changes: Changes, content: ContentResolver, gap: (ordinal: number) => void): ConversationEntry[] {
+   *  An unreadable change becomes a gap, not a change to another result.
+   *  `entriesById` holds the accepted batch, also after a restore. */
+  annotate(event: StoredFact, changes: Changes, content: ContentResolver, gap: (ordinal: number) => void,
+    entriesById: { readonly [entryId: string]: ConversationEntry }): ConversationEntry[] {
     const batch = this.#batch
     if (!batch || batch.seq + 1 !== event.seq) {
       gap(0)
@@ -64,13 +111,15 @@ export class ConversationToolState {
     }
     const pending = new Map(changes.map((change, ordinal) => [change.entryId, { ...change, ordinal }]))
     const annotated: ConversationEntry[] = []
-    for (const entry of batch.entries) {
-      const change = pending.get(entry.id)
+    for (const id of batch.ids) {
+      // SAFETY: the fold accepted the batch into entriesById before it appended it here.
+      const entry = entriesById[id]!
+      const change = pending.get(id)
       if (!change) {
         if (annotated.length > 0) this.#inherit(entry)
         continue
       }
-      pending.delete(entry.id)
+      pending.delete(id)
       const { toolState, toolUseId, ordinal } = change
       if (entry.kind !== "message" || entry.message.kind !== "toolResult" || entry.message.toolUseId !== toolUseId || !canChangeToolState(entry)) {
         gap(ordinal)
@@ -93,43 +142,86 @@ export class ConversationToolState {
     return annotated
   }
 
-  /** A correction can change a parent. Relink descendants without changing
-   *  earlier captures or opening any old value trees during the fold. */
+  /** A correction can change a parent. The next fold shares every collection
+   *  and relinks only the descendants. This fold keeps their earlier links in
+   *  memory, so its captures read what they captured. The selected values stay
+   *  current when the selected change is the same, because a change never changes. */
   corrected(descendants: readonly ConversationEntry[], leafId: string | null): ConversationToolState {
     const next = new ConversationToolState(this.#reader)
-    for (const [id, branch] of this.#branches) next.#branches.set(id, branch)
-    for (const entry of descendants) next.#inherit(entry)
+    next.#collections = this.#collections
+    next.#revisions = this.#revisions
+    next.#selected = this.#selected
+    next.#current = this.#current
+    const overlay = new Map<string, string | null>()
+    for (const entry of descendants) {
+      if (!overlay.has(entry.id)) overlay.set(entry.id, this.#collections.branches.get(entry.id) ?? null)
+      next.#link(entry)
+    }
+    this.#retired = { overlay, successor: next }
+    this.#current = false
     next.#select(next.#branch(leafId))
     return next
   }
 
-  #branch(id: string | null): Revision | undefined {
-    return id === null ? undefined : this.#branches.get(id)
+  #branch(id: string | null): string | null {
+    if (id === null) return null
+    const retired = this.#retired
+    if (!retired) return this.#collections.branches.get(id) ?? null
+    const branch = retired.overlay.get(id)
+    return branch === undefined ? retired.successor.#branch(id) : branch
   }
 
-  #select(branch: Revision | undefined): void {
+  #revision(id: string): Revision {
+    // SAFETY: a revision is stored before any branch or child names it.
+    return this.#collections.revisions.get(id)!
+  }
+
+  #select(branch: string | null): void {
     if (branch === this.#selected) return
     this.#selected = branch
-    this.#values = branch ? undefined : new Map()
+    this.#current = branch === null
+    if (this.#current) this.#replaceValues(new Map())
+  }
+
+  #replaceValues(values: Values): void {
+    const { owners } = this.#collections
+    for (const owner of owners) this.#collections.values(owner).clear()
+    owners.clear()
+    for (const [owner, entries] of values) {
+      owners.add(owner)
+      const stored = this.#collections.values(owner)
+      for (const [key, value] of entries) stored.set(key, value)
+    }
   }
 
   #inherit(entry: ConversationEntry, change?: { position: number; delta: ToolStateChanges }): void {
+    const branch = this.#link(entry, change)
+    this.#select(entry.kind === "leaf" ? this.#branch(entry.targetId) : branch)
+  }
+
+  /** Link the entry to the last change on its ancestry, and apply its own
+   *  change to the selected values when it extends the selected branch. */
+  #link(entry: ConversationEntry, change?: { position: number; delta: ToolStateChanges }): string | null {
+    const { branches } = this.#collections
     const parent = this.#branch(entry.parentId)
     const reference = entry.kind === "message" && entry.message.kind === "toolResult" ? entry.message.toolState : undefined
     let branch = parent
     if (reference) {
       // A restatement keeps the annotation's original source position.
-      const position = change?.position ?? this.#branches.get(entry.id)?.position
+      const restated = branches.get(entry.id)
+      const position = change?.position ?? (restated === undefined ? undefined : this.#revision(restated).position)
       if (position === undefined) throw new Error("Missing tool state source")
-      branch = { parent, position, reference }
-      if (change && parent === this.#selected && this.#values) {
-        applyDelta(this.#values, reference.owner, change.delta)
+      branch = String(this.#revisions++)
+      this.#collections.revisions.set(branch, Object.freeze({ parent, position, reference }))
+      if (change && parent === this.#selected && this.#current) {
+        this.#collections.owners.add(reference.owner)
+        applyDelta(this.#collections.values(reference.owner), change.delta)
         this.#selected = branch
       }
     }
-    if (branch) this.#branches.set(entry.id, branch)
-    else this.#branches.delete(entry.id)
-    this.#select(entry.kind === "leaf" ? this.#branch(entry.targetId) : branch)
+    if (branch !== null) branches.set(entry.id, branch)
+    else branches.delete(entry.id)
+    return branch
   }
 
   /** Read the captured branch, not the current provider context. A rewind
@@ -137,19 +229,29 @@ export class ConversationToolState {
    *  read rather than returning an incomplete snapshot. */
   async snapshot(leafId: string | null, owner: string): Promise<ToolStateSnapshot> {
     const branch = this.#branch(leafId)
-    if (!branch) return []
-    let values = branch === this.#selected ? this.#values : undefined
-    if (!values) {
-      values = await this.#reconstruct(branch)
-      // A newer selection can land while the source pages load.
-      if (branch === this.#selected) this.#values = values
+    if (branch === null) return []
+    if (branch === this.#selected && this.#current) {
+      // An owner without a collection has no values. Do not create one to read it.
+      if (!this.#collections.owners.has(owner)) return []
+      return Array.from(this.#collections.values(owner))
+    }
+    const values = await this.#reconstruct(branch)
+    // A newer selection can land while the source pages load. A retired fold
+    // shares its collections with its successor, so it never writes them.
+    if (branch === this.#selected && !this.#current && !this.#retired) {
+      this.#replaceValues(values)
+      this.#current = true
     }
     return Array.from(values.get(owner) ?? [])
   }
 
-  async #reconstruct(branch: Revision): Promise<Values> {
+  async #reconstruct(branch: string): Promise<Values> {
     const path: Revision[] = []
-    for (let current: Revision | undefined = branch; current; current = current.parent) path.push(current)
+    for (let id: string | null = branch; id !== null;) {
+      const revision = this.#revision(id)
+      path.push(revision)
+      id = revision.parent
+    }
     const values: Values = new Map()
     while (path.length > 0) {
       const batch: Revision[] = []
@@ -182,7 +284,8 @@ export class ConversationToolState {
       for (const { position, reference } of batch) {
         const source = sources.get(position)
         if (!source) throw new Error("Missing tool state source")
-        applyDelta(values, reference.owner, readDelta(source.content, source.fact, reference))
+        const owned = cached(values, reference.owner, () => new Map())
+        applyDelta(owned, readDelta(source.content, source.fact, reference))
       }
       if (path.length > 0) await yieldToNextTask()
     }

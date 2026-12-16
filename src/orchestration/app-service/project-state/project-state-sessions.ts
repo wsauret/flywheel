@@ -20,6 +20,8 @@ import { generateSessionId } from "../../../infra/substrate/session-id.js"
 import { fromStateError, StateErrorSchema, toStateError } from "./project-state-errors.js"
 import { createMicrotaskBatch } from "../../../infra/async/microtask-batch.js"
 
+import type { DeferredRecovery } from "../../session/history/tool-exchange-recovery.js"
+
 const Id = Schema.NonEmptyString
 const Natural = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const OptionalString = Schema.optional(Schema.String)
@@ -242,6 +244,7 @@ export function projectStateSessionCommandSchema<W extends Schema.Top, S extends
   Schema.Struct({ kind: Schema.Literal("session.admit-child-deletion"), id: Schema.String, inactiveBefore: Schema.optionalKey(Schema.Number) }),
   Schema.Struct({ kind: Schema.Literal("session.finalize-child-deletion-target"), target: ChildSessionDeletionTargetSchema }),
   Schema.Struct({ kind: Schema.Literal("session.recover-stale") }),
+  Schema.Struct({ kind: Schema.Literal("session.defer-recovery"), id: Id, conversationId: Id, owner: Schema.Literals(["idle", "gone"]) }),
   Schema.Struct({ kind: Schema.Literal("session.interrupt-owed"), id: Id }),
   ])
 }
@@ -252,17 +255,16 @@ export type ProjectStateSessionCommand = typeof ProjectStateSessionCommandSchema
  *  recovery recovers before such a command reads it, so a guard the command
  *  computes from that read stays current. Reads name none: list, detail, and
  *  render append nothing (ARCH-SESSIONS-038). A fork names its source, because it
- *  copies the source's history. */
+ *  copies the source's history. The captures a runner start makes name none
+ *  either: they run beside a deferred repair (`withoutRepair`), and their own
+ *  guard reads settle every other owed recovery. */
 export function sessionsWrittenBy(command: ProjectStateSessionCommand): readonly string[] {
   switch (command.kind) {
     case "session.update-lifecycle":
     case "session.publish-activation":
     case "session.update-label":
     case "session.update-chat-metadata":
-    case "session.capture-roles":
-    case "session.capture-profile":
     case "session.select-profile":
-    case "session.select-profile-roles":
     case "session.replace-roles":
     case "session.update-role":
     case "session.remove-role":
@@ -278,11 +280,15 @@ export function sessionsWrittenBy(command: ProjectStateSessionCommand): readonly
       return [command.input.launchedFrom.parentSessionId]
     case "session.publish-workflow":
     case "session.commit-workflow":
+    case "session.capture-roles":
+    case "session.capture-profile":
+    case "session.select-profile-roles":
     case "session.publish-subagent":
     case "session.create-chat":
     case "session.read-batch":
     case "session.finalize-child-deletion-target":
     case "session.recover-stale":
+    case "session.defer-recovery":
       return []
   }
 }
@@ -330,6 +336,7 @@ export const ProjectStateSessionResultSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("session.update-role.result"), value: Schema.Boolean }),
   Schema.Struct({ kind: Schema.Literal("session.remove-role.result"), value: Schema.Boolean }),
   Schema.Struct({ kind: Schema.Literal("session.recover-stale.result"), value: Natural }),
+  Schema.Struct({ kind: Schema.Literal("session.defer-recovery.result") }),
   Schema.Struct({ kind: Schema.Literal("session.interrupt-owed.result"), value: Schema.Boolean }),
 ])
 export type ProjectStateSessionResult = typeof ProjectStateSessionResultSchema.Type
@@ -363,6 +370,11 @@ interface ProjectStateSessionWork {
    *  earlier process left open, after the manager has settled the sessions
    *  themselves. */
   readonly recoverOrphanedRuns?: () => Promise<number>
+  readonly deferRecovery?: (id: string, owner: "idle" | "gone") => void
+  /** Runs a capture that a runner start makes, of a role snapshot or an auth
+   *  profile, beside a repair deferred to first use: no conversation history
+   *  decides or changes what it writes (`SessionRecoveryGate.withoutRepair`). */
+  readonly withoutRepair?: <T>(sessionIds: readonly string[], run: () => Promise<T>) => Promise<T>
   /** A person's interrupt of a session that no executor holds, which a
    *  successor may owe its continuation (`recordOwedPersonInterrupt`):
    *  whether it recorded the person's turn end over the planned cut. */
@@ -372,9 +384,8 @@ interface ProjectStateSessionWork {
   readonly content?: Pick<AsyncEventStateReadSurface, "readSessionContentText">
 }
 
-/** A session manager as the state Worker's port serves it, with the one
- *  session command that is no manager method. */
-export interface ProjectStateSessionManager extends SessionManager {
+/** A session manager and the session work the state Worker owns beside it. */
+export interface ProjectStateSessionManager extends SessionManager, DeferredRecovery {
   /** Records, through the state Worker's conversation writer, a person's
    *  interrupt of a session that no executor holds and a successor owes its
    *  continuation, and retires the session's row. Whether it recorded one. */
@@ -384,7 +395,7 @@ export interface ProjectStateSessionManager extends SessionManager {
 /** Validates state-worker commands before invoking the sole durable session
  *  manager and the session work the state Worker runs beside it. */
 export function createProjectStateSessionsService(manager: SessionManager, work: ProjectStateSessionWork = {}): ProjectStateSessionsService {
-  const { recoverOrphanedRuns } = work
+  const { recoverOrphanedRuns, withoutRepair = (_sessionIds, run) => run() } = work
   const content = work.content ?? {}
   async function inlineMessages(sessionId: string, messages: readonly ImageReferenceMessage[]): Promise<ConversationMessage[]> {
     return Promise.all(messages.map(async (message) => persistedToConversationMessage(await inlineMessage(sessionId, message))))
@@ -457,10 +468,10 @@ export function createProjectStateSessionsService(manager: SessionManager, work:
         case "session.publish-activation": await manager.publishActivation(command.id, command.facts); return { kind: "session.publish-activation.result" }
         case "session.update-label": return { kind: "session.update-label.result", value: await manager.updateLabel(command.id, command.labels, command.source) }
         case "session.update-chat-metadata": await manager.updateChatMetadata(command.id, command.patch); return { kind: "session.update-chat-metadata.result" }
-        case "session.capture-roles": return { kind: "session.capture-roles.result", value: await manager.captureRolesIfAbsent(command.id, command.roles) }
-        case "session.capture-profile": return { kind: "session.capture-profile.result", value: await manager.captureAuthProfileIfAbsent(command.id, command.authProfileId) }
+        case "session.capture-roles": return { kind: "session.capture-roles.result", value: await withoutRepair([command.id], () => manager.captureRolesIfAbsent(command.id, command.roles)) }
+        case "session.capture-profile": return { kind: "session.capture-profile.result", value: await withoutRepair([command.id], () => manager.captureAuthProfileIfAbsent(command.id, command.authProfileId)) }
         case "session.select-profile": return { kind: "session.select-profile.result", value: await manager.selectAuthProfile(command.id, command.authProfileId) }
-        case "session.select-profile-roles": return { kind: "session.select-profile-roles.result", value: await manager.selectAuthProfileWithRoleSnapshot(command.id, command.authProfileId, command.roles, command.expected === undefined ? undefined : { authProfileId: command.expected.authProfileId }) }
+        case "session.select-profile-roles": return { kind: "session.select-profile-roles.result", value: await withoutRepair([command.id], () => manager.selectAuthProfileWithRoleSnapshot(command.id, command.authProfileId, command.roles, command.expected === undefined ? undefined : { authProfileId: command.expected.authProfileId })) }
         case "session.replace-roles": return { kind: "session.replace-roles.result", value: await manager.replaceRoleSnapshot(command.id, command.roles, command.overrides) }
         case "session.update-role": return { kind: "session.update-role.result", value: await manager.updateRoleAssignment(command.id, command.roleId, command.assignment) }
         case "session.remove-role": return { kind: "session.remove-role.result", value: await manager.removeRoleAssignment(command.id, command.roleId) }
@@ -477,6 +488,11 @@ export function createProjectStateSessionsService(manager: SessionManager, work:
         case "session.recover-stale": {
           const sessions = await manager.recoverStaleSessions()
           return { kind: "session.recover-stale.result", value: sessions + (await recoverOrphanedRuns?.() ?? 0) }
+        }
+        case "session.defer-recovery": {
+          if (!work.deferRecovery) throw new Error("This state Worker has no session recovery gate")
+          work.deferRecovery(command.id, command.owner)
+          return { kind: "session.defer-recovery.result" }
         }
         case "session.interrupt-owed": {
           if (!work.interruptOwed) throw new Error("This state Worker records no person's interrupt of an owed session")
@@ -553,16 +569,12 @@ export function createProjectStateSessionManager(transport: ProjectStateSessions
     if (outcome.kind === "failed") throw fromStateError(outcome.error)
     return outcome.result
   }
-  async function stringValue(command: ProjectStateSessionCommand, kind: "session.publish-workflow.result" | "session.publish-subagent.result" | "session.create-chat.result" | "session.fork-chat.result" | "session.create-chat-from-context.result"): Promise<string> {
+  async function stringValue(command: ProjectStateSessionCommand, kind: Extract<ProjectStateSessionResult, { value: string }>["kind"]): Promise<string> {
     const result = await request(command)
     if (result.kind !== kind || !("value" in result)) throw new Error(`Unexpected session result: ${result.kind}`)
     return result.value
   }
-  async function booleanValue(command: ProjectStateSessionCommand, kind:
-    | "session.adopt-workflow.result"
-    | "session.update-label.result" | "session.capture-roles.result" | "session.capture-profile.result"
-    | "session.select-profile.result" | "session.select-profile-roles.result" | "session.replace-roles.result"
-    | "session.update-role.result" | "session.remove-role.result" | "session.interrupt-owed.result"): Promise<boolean> {
+  async function booleanValue(command: ProjectStateSessionCommand, kind: Extract<ProjectStateSessionResult, { value: boolean }>["kind"]): Promise<boolean> {
     const result = await request(command)
     if (result.kind !== kind || !("value" in result)) throw new Error(`Unexpected session result: ${result.kind}`)
     return result.value
@@ -653,6 +665,7 @@ export function createProjectStateSessionManager(transport: ProjectStateSessions
       return result.value
     },
     interruptOwed: (id) => booleanValue({ kind: "session.interrupt-owed", id }, "session.interrupt-owed.result"),
+    deferRecovery: (id, conversationId, owner) => done({ kind: "session.defer-recovery", id, conversationId, owner }, "session.defer-recovery.result"),
     subscribe(listener) {
       return transport.subscribe((change) => listener(decodeChange(change)))
     },

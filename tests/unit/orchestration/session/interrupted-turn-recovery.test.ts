@@ -14,7 +14,6 @@ import {
   attachingProcess,
   createSavePointContext,
   disposeSavePointContext,
-  readEntries,
   toolResultMessage,
   userMessage,
   type SavePointTestContext,
@@ -27,9 +26,8 @@ import { createSessionFactWriter } from "../../../../src/orchestration/session/p
 import { chatTurnEndOf, turnEndEntryId } from "../../../../src/orchestration/session/conversation/turn-end-record";
 
 // An interrupted turn is reported from the facts its actions already wrote, not
-// from a durable copy of its unfinished prose. These tests hold that line from
-// both ends: the turn in progress costs no fact, and a process attaching after
-// the writer died still learns what that turn did.
+// from a durable copy of its unfinished prose. A process attaching after the
+// writer died still learns what that turn did.
 
 let ctx: SavePointTestContext;
 let tree: ConversationTree;
@@ -42,10 +40,6 @@ beforeEach(async () => {
 afterEach(async () => {
   await disposeSavePointContext(ctx);
 });
-
-function conversationFacts(): string[] {
-  return ctx.store.read({ aggregateId: `conversation:${ctx.conversationId}` }).map((event) => event.type);
-}
 
 async function reopenContextStore(): Promise<ConversationTree> {
   await ctx.tree.dispose();
@@ -106,64 +100,6 @@ function recordToolResult(toolUseId: string): void {
 function recordFileChange(displayPath: string, toolUseId: string): void {
   recordSessionFact("file.changed", { path: `/abs/${displayPath}`, displayPath, changeKind: "modified", before: null, after: null, toolUseId });
 }
-
-describe("a turn in progress", () => {
-  it("costs no durable fact until its save point", async () => {
-    const writer = createConversationTreeWriter({ tree });
-    await writer.commitUserTurn(userMessage("ask"));
-    const afterUserTurn = conversationFacts().length;
-
-    writer.beginTurn();
-    await writer.enqueueMessage(assistantToolUseMessage("t1"));
-    await writer.enqueueMessage(toolResultMessage("t1", "ok"));
-    writer.enqueueMessage(assistantMessage("done"));
-
-    expect(conversationFacts().length).toBe(afterUserTurn);
-    expect(writer.pendingCount()).toBe(3);
-  });
-
-  it("is visible to the process writing it, so a continuing turn sees its own output", async () => {
-    const writer = createConversationTreeWriter({ tree });
-    await writer.commitUserTurn(userMessage("ask"));
-    writer.beginTurn();
-    await writer.enqueueMessage(assistantToolUseMessage("t1"));
-    await writer.enqueueMessage(toolResultMessage("t1", "ok"));
-
-    expect((await tree.buildContext()).messages.map((message) => message.kind)).toEqual(["user", "assistant", "toolResult"]);
-  });
-
-  it("commits as one batch that the branch shows exactly once", async () => {
-    const writer = createConversationTreeWriter({ tree });
-    await writer.commitUserTurn(userMessage("ask"));
-    writer.beginTurn();
-    writer.enqueueMessage(assistantToolUseMessage("t1"));
-    writer.enqueueMessage(toolResultMessage("t1", "ok"));
-    writer.enqueueMessage(assistantMessage("done"));
-
-    await writer.flushSavePoint();
-
-    expect(conversationFacts().filter((type) => type === "chat.entries.appended").length).toBe(2);
-    const branch = await readEntries(tree);
-    expect(branch.map((entry) => (entry.kind === "message" ? entry.message.kind : entry.kind))).toEqual([
-      "user",
-      "assistant",
-      "toolResult",
-      "assistant",
-    ]);
-  });
-
-  it("is dropped, not committed, when the writer suspends", async () => {
-    const writer = createConversationTreeWriter({ tree });
-    await writer.commitUserTurn(userMessage("ask"));
-    writer.beginTurn();
-    writer.enqueueMessage(assistantMessage("half a thought"));
-
-    writer.suspendPending();
-
-    expect(writer.pendingCount()).toBe(0);
-    expect((await tree.buildContext()).messages.map((message) => message.kind)).toEqual(["user"]);
-  });
-});
 
 describe("a turn a dead process left unfinished", () => {
   /** A process that resumes the conversation: it attaches to the store alone
@@ -293,6 +229,36 @@ describe("a turn a dead process left unfinished", () => {
     const text = record?.kind === "message" && record.message.kind === "user" ? String(record.message.content) : "";
     expect(text).toContain("Tools that finished: read_file");
     expect(text).toContain("may not have run: bash");
+  });
+
+  it("keeps each nested call across the assistant save without claiming another request's work", async () => {
+    const writer = createConversationTreeWriter({ tree });
+    await writer.commitUserTurn(userMessage("submit"));
+    writer.beginTurn();
+    const request = recordRequest();
+    recordToolCall("code", "parent", request);
+    const submit = (parentToolUseId: string, index: number, modelRequestId = request) => {
+      const toolUseId = `${parentToolUseId}#${index}`;
+      recordSessionFact("tool.input.completed", { toolUseId, toolName: "submit", parentToolUseId, modelRequestId, input: {} });
+      return toolUseId;
+    };
+    const first = submit("parent", 1);
+    recordFileChange("first.ts", first);
+    recordSessionFact("tool.result.recorded", { toolUseId: first, parentToolUseId: "parent", modelRequestId: request, outcome: "ok" });
+    await writer.enqueueMessage({ kind: "assistant", content: [{ type: "tool_use", id: "parent", name: "code", input: {} }] });
+    await writer.flushSavePoint(new Set(["parent"]));
+    submit("sibling", 1, recordRequest("another-step"));
+    submit("parent", 2);
+
+    const resumed = await reopenContextStore();
+    await resumed.recordInterruptedTurn("crash", { ownerDead: true });
+    const messages = (await resumed.buildContext()).messages;
+    expect(messages.map(message => message.kind)).toEqual(["user", "assistant", "toolResult", "user"]);
+    const notice = String(messages.at(-1)?.content);
+    expect(notice).toContain("Tools that finished: submit [parent#1].");
+    expect(notice).toContain("may not have run: submit [parent#2].");
+    expect(notice).toContain("Files that were already modified: first.ts.");
+    expect(notice).not.toContain("sibling");
   });
 
   it("never claims another conversation's work in the same session", async () => {

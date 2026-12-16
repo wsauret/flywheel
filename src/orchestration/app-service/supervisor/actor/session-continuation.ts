@@ -97,6 +97,8 @@ export function createSessionContinuation(
         return { ok: true }
       }
     }
+    // A deferred cut can be what makes the turn resumable.
+    await ctx.projectionReader.settleBefore?.([sessionId])
     const turnEnd = (await readChatTurnEnd(ctx.projectionReader, entry.conversationId))?.end
     if (!isResumableTurnEnd(turnEnd)) return refused("Nothing to resume: the last turn finished, or the person ended it")
     if ((await owner.backgroundNotifications.drainHeld(entry)).landed) await refreshOpenChatDisplay(ctx, sessionId)

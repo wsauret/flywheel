@@ -164,13 +164,13 @@ export function createSessionBudgetStore(): SessionBudgetStore {
   }
 }
 
-export function createSessionFactWriter(): SessionFactWriter {
+export function createSessionFactWriter(sessionId = "test"): SessionFactWriter {
   let position = 0
   const record = async (fact: Parameters<SessionFactWriter["record"]>[0]): Promise<StoredFact> => {
     position += 1
     const stored: StoredFact = {
       ...fact, position, id: `event-${position}`, seq: position - 1,
-      aggregateId: "session:test", sessionId: "test", timestamp: Date.now(),
+      aggregateId: `session:${sessionId}`, sessionId, timestamp: Date.now(),
     }
     return stored
   }
@@ -190,7 +190,7 @@ export function createSessionFactWriter(): SessionFactWriter {
  *  they do in production. */
 export function inFlightCellsIn(sessionId: string, writer: AsyncEventWriter): SessionFactWriter {
   return {
-    ...createSessionFactWriter(),
+    ...createSessionFactWriter(sessionId),
     putInFlight: (kind, key, payload) => writer.putInFlight(sessionId, kind, key, payload),
     dropInFlight: (kind, key) => writer.dropInFlight(sessionId, kind, key),
     swapInFlight: (kind, key, expectedRaw, payload) => writer.swapInFlight(sessionId, kind, key, expectedRaw, payload),
@@ -292,7 +292,7 @@ export function createTestChatSessionDeps(
     subscribeRoleChanges: () => async () => {},
     infra: {
       budgetStore: createSessionBudgetStore(),
-      sessionEventWriter: createSessionFactWriter(),
+      sessionEventWriter: createSessionFactWriter(overrides.sessionId),
       toolExecutionStore: {
         applyStoredFact: async () => {},
         loadTimeline: async () => [],

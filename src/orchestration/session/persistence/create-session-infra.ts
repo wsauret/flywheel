@@ -5,10 +5,10 @@ import type { WorkflowViewStore } from "../../../workflows/vm/recovery/workflow-
 import type { BudgetMetrics, SessionBudgetStore } from "../runtime-facts/budget-store-types.js"
 import { DebugLog } from "../../../infra/diagnostics/debug-log.js"
 import { toRuntimeEvent, type FlywheelEvent } from "../../../infra/substrate/events/events.js"
-import { DEBUG_RUNTIME_EVENT_TYPES, DURABLE_RUNTIME_EVENT_TYPES } from "../../../infra/substrate/runtime-facts/runtime-event-types.js"
+import { DEBUG_RUNTIME_EVENT_TYPES, DURABLE_RUNTIME_EVENT_TYPES, type RuntimeEvent } from "../../../infra/substrate/runtime-facts/runtime-event-types.js"
 import { mapRuntimeEventToDebugRecords, mapRuntimeEventToSessionRuntimeFacts } from "../../../infra/substrate/runtime-facts/runtime-fact-mapper.js"
 import { extractToolContentFact } from "../../../infra/substrate/runtime-facts/tool-content-extraction.js"
-import type { SessionFactWriter } from "./session-fact-writer.js"
+import { claimToolInput, requireToolInputCommit, toolInputRefusal, type PendingToolInput, type SessionFactWriter } from "./session-fact-writer.js"
 import type { SessionToolExecutionStore } from "../runtime-facts/tool-execution-types.js"
 
 export interface SessionInfra {
@@ -122,9 +122,8 @@ export function subscribeSessionRuntimeFacts(
       })
     }
   }, { deliveryClass: "diagnostic", label: "runtime-debug-records" })
-  const unsubscribeFacts = bus.subscribeToTypes(DURABLE_RUNTIME_EVENT_TYPES, async (event) => {
-    if (options.sessionId !== undefined && event.sessionId !== options.sessionId) return
-    const runtimeEvent = toRuntimeEvent(event)
+  const recordFacts = async (event: FlywheelEvent, runtimeEvent: RuntimeEvent, acknowledge?: PendingToolInput["settle"]): Promise<void> => {
+    let receipt = acknowledge
     try {
       let recordedFacts = 0
       for (const fact of mapRuntimeEventToSessionRuntimeFacts(runtimeEvent)) {
@@ -133,6 +132,11 @@ export function subscribeSessionRuntimeFacts(
         // ride the same record() call so bytes and reference commit together.
         const extracted = extractToolContentFact(fact)
         const stored = await options.sessionEventWriter.record(extracted.fact, extracted.contentRows)
+        if (receipt && fact.type === "tool.input.completed") {
+          requireToolInputCommit(event.sessionId, fact, stored)
+          receipt()
+          receipt = undefined
+        }
         if (!stored) {
           if (options.requireStoredFacts) throw new Error(`${fact.type} was not acknowledged by the session event writer`)
           continue
@@ -142,9 +146,30 @@ export function subscribeSessionRuntimeFacts(
       }
       if (recordedFacts > 0) settle(event, { kind: "stored" })
     } catch (cause) {
-      settle(event, { kind: "lost", error: cause instanceof Error ? cause : new Error(String(cause)) })
+      const error = receipt ? toolInputRefusal(cause) : cause instanceof Error ? cause : new Error(String(cause))
+      if (error instanceof PersistenceWriteRefused) receipt?.(error)
+      settle(event, { kind: "lost", error })
     }
-  }, { deliveryClass: "durable", label: "runtime-fact-persistence" })
+  }
+
+  // Direct delivery enqueues in emission order. The bus tracks each returned
+  // promise for drain without holding later inputs behind an earlier commit.
+  const unsubscribeFacts = bus.subscribeToTypes(DURABLE_RUNTIME_EVENT_TYPES, async (event) => {
+    if (options.sessionId !== undefined && event.sessionId !== options.sessionId) return
+    const runtimeEvent = toRuntimeEvent(event)
+    if (runtimeEvent.type === "tool.input.completed") {
+      const { tool_use: call, model_request_id: modelRequestId } = runtimeEvent.data
+      const receipt = claimToolInput(options.sessionEventWriter, event.sessionId, { id: call.id, modelRequestId })
+      if (receipt) {
+        // The one input record holds what the handler runs with, which the
+        // dispatcher admits after asynchronous repairs. Neither this delivery
+        // nor a durability barrier of a sibling waits for that admission.
+        void receipt.admitted.then((input) => recordFacts(event, { ...runtimeEvent, data: { ...runtimeEvent.data, tool_use: { ...call, input } } }, receipt.settle))
+        return
+      }
+    }
+    await recordFacts(event, runtimeEvent)
+  }, { delivery: "direct", deliveryClass: "durable", label: "runtime-fact-persistence" })
 
   return {
     unsubscribe: () => { unsubscribeDebug(); unsubscribeFacts() },
