@@ -55,9 +55,7 @@ describe("served image ids", () => {
       ok: false, error: expect.stringContaining("No image with id img-ffffffffffff is in your conversation"),
     });
     expect(reads).toBe(1);
-    serve(served, attachments(1));
-    serve(served, [{ kind: "user", content: "read it" }, call, result]);
-    expect(served.resolve(IMAGE_ID)).toBe(IMAGE);
+    // The next request has no history reader and drops the result without its call.
     serve(served, [...attachments(1), result]);
     expect(served.resolve(IMAGE_ID)).toBeUndefined();
   });

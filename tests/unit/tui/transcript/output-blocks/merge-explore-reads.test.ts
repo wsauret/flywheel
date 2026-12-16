@@ -202,9 +202,9 @@ describe("terminal read rows", () => {
       loadSkill("alpha"),
       readResource("alpha", "references/config.md"),
       readResource("beta", "templates/config.md"),
-    ), 1)
+    ), 2)
     expect(frame).toContain("├ Load Skill alpha")
-    expect(frame).toContain("└ Read Skill Resource config.md, config.md")
+    expect(frame).toContain("└ Read Skill Resource config.md, config.md ▾")
     expect(frame).toContain("alpha/references/config.md")
     expect(frame).toContain("beta/templates/config.md")
   })
