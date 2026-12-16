@@ -144,7 +144,7 @@ Recording a user decision always succeeds. The agent removes a decision from the
 
 ## PI-AGENT-088: Agents keep intent, decisions, and skills current
 
-A root chat agent records the user's design intent in the checkpoint from the moment a request arrives, updates it as discussion and experiments change it, and marks it when the user approves it. Each user decision records its date, the user's words, and the decision it replaces. Agents record which loaded skills stay relevant to ongoing work and reload them when they recover context.
+A root chat agent records the user's design intent in the checkpoint when it asks for approval. It marks the intent when the user approves it, and records it again when the user changes it. A draft, and the changes that discussion and experiments make to it, wait for the save round before a compaction. Each user decision records its date, the user's words, and the decision it replaces. Agents record which loaded skills stay relevant to ongoing work and reload them when they recover context.
 
 ## PI-AGENT-089: Executions meet the context limit by how they can recover
 
@@ -156,7 +156,7 @@ Before a planned automatic or manual compaction, including one started from idle
 
 ## PI-AGENT-151: Agents save working state when compaction comes
 
-Agents write working state, such as current state, next step, and notes, to the checkpoint in the save round before a compaction, not during ordinary work. A root chat still records the user's design intent and decisions as they happen. A subagent or workflow agent starts with an empty checkpoint, is told so, and writes it only when a save round asks.
+Agents write working state, such as current state, next step, and notes, to the checkpoint in the save round before a compaction, not during ordinary work. A root chat writes its design intent outside a save round only when it asks for approval, when the user approves it, and when the user changes it. It records each user decision as the user makes it. A subagent or workflow agent starts with an empty checkpoint, is told so, and writes it only when a save round asks.
 
 ## PI-AGENT-091: Compaction of a waiting chat starts no work
 

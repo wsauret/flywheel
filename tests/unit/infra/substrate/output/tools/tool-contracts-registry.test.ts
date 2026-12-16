@@ -7,6 +7,7 @@ import { testBaseTools, testKernelToolDeps } from "../../../../../helpers/reques
 import { NO_MODULE_RUNTIMES } from "../../../../../../src/infra/definitions/modules/module-runtime.js";
 import { bashExecution } from "../../../../orchestration/agent-runtime/tools/bash/_bash-fixtures.js";
 import type { ToolRegistration } from "../../../../../../src/orchestration/module-contract/module-seams.js";
+import type { ToolInput } from "../../../../../../src/infra/substrate/output/tools/detail-helpers.js";
 
 import { createToolRegistry } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-catalog.js";
 import { SHIPPED_MODULES } from "../../../../../../scripts/shipped-modules.js";
@@ -152,11 +153,13 @@ describe("base tool getDetail", () => {
   });
 
   it("recall: query, expand, page, and scope compose; bare call shows recent history", () => {
-    const detail = getToolDisplay("recall").getDetail;
-    if (typeof detail !== "function") throw new Error("Expected an argument-only detail display");
-    expect(detail({ query: "auth bug" }, executionCwd)).toBe("\"auth bug\"");
-    expect(detail({ query: "auth bug", expand: [3, 7], page: 2, scope: "all" }, executionCwd)).toBe("\"auth bug\" expand 3, 7 page 2 (scope: all)");
-    expect(detail({}, executionCwd)).toBe("recent history");
+    const recall = (input: ToolInput) => resolveToolRowPresentation("recall", input, executionCwd).presentation;
+    expect(recall({ query: "auth bug" }).detail).toBe("\"auth bug\"");
+    expect(recall({ query: "auth bug", expand: [3, 7], page: 2, scope: "all" })).toEqual({
+      name: "Recall", detail: "\"auth bug\" expand 3, 7 page 2 (scope: all)",
+    });
+    expect(recall({})).toEqual({ name: "Recall", detail: "recent history", readKind: "history" });
+    expect(recall({ scope: "project", conversation: "a" }).readKind).toBe("history");
   });
 
   it("ask_user: extracts question from input", () => {
@@ -167,7 +170,8 @@ describe("base tool getDetail", () => {
     expect(resolveToolRowPresentation("checkpoint_replace", { section: "nextStep", value: "ship" }, executionCwd).presentation).toEqual({ name: "Update Checkpoint", detail: "Next step" });
     expect(resolveToolRowPresentation("checkpoint_read", { section: "openQuestions" }, executionCwd).presentation).toEqual({ name: "Read Checkpoint", detail: "Open questions" });
     expect(getToolDisplay("checkpoint_read").getDetail?.({}, executionCwd)).toBeNull();
-    expect(getToolDisplay("checkpoint_replace").getDetail?.({ section: "scratchpad", value: "x" }, executionCwd)).toBe("scratchpad");
+    expect(resolveToolRowPresentation("checkpoint_replace", { section: "scratchpad", value: "x" }, executionCwd).presentation).toEqual({ name: "Update Checkpoint", detail: "scratchpad" });
+    expect(resolveToolRowPresentation("checkpoint_replace", { section: "designIntent", value: { text: "x" } }, executionCwd).presentation).toEqual({ name: "Update Design Intent", detail: "" });
   });
 
   it("handoff: reads the first nonempty line of the summary it hands off", () => {
