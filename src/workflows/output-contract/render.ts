@@ -13,17 +13,18 @@ interface StoredOutput {
  *  keys of `fields` (the writer's current contract, in its order), then every
  *  remaining key in stored order, so historical fields stay visible. Only a
  *  value at a `quote` field of `fields` renders as a quote: a value of the
- *  same shape anywhere else is data the agent wrote, shown verbatim. */
-export function renderAgentOutput(payload: StoredOutput, fields: FieldMap): string {
+ *  same shape anywhere else is data the agent wrote, shown verbatim.
+ *  Compact rendering removes only JSON indentation in a bounded completion. */
+export function renderAgentOutput(payload: StoredOutput, fields: FieldMap, json: "pretty" | "compact" = "pretty"): string {
   const keys = ["summary", ...Object.keys(fields), ...Object.keys(payload)].filter((key) => Object.hasOwn(payload, key) && payload[key] !== undefined);
-  return [...new Set(keys)].map((key) => `### ${fieldHeading(key)}\n${renderValue(key, payload[key], Object.hasOwn(fields, key) ? fields[key] : undefined)}`).join("\n\n");
+  return [...new Set(keys)].map((key) => `### ${fieldHeading(key)}\n${renderValue(key, payload[key], Object.hasOwn(fields, key) ? fields[key] : undefined, json)}`).join("\n\n");
 }
 
 function fieldHeading(key: string): string {
   return key.split("_").map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
 }
 
-function renderValue(key: string, value: unknown, field: Field | undefined): string {
+function renderValue(key: string, value: unknown, field: Field | undefined, json: "pretty" | "compact"): string {
   if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value);
   if (isStringList(value)) return value.map((item) => `- ${item}`).join("\n");
   if (field?.type === "quote" && isQuote(value)) return renderQuote(value);
@@ -31,7 +32,7 @@ function renderValue(key: string, value: unknown, field: Field | undefined): str
   // A nested unverified quote reads as one marked string in rendered JSON,
   // so a later agent cannot take its text for evidence.
   const marked = field === undefined ? value : mapQuoteValue(field, value, key, (quote) => isQuote(quote) && !quote.verified ? `UNVERIFIED (this quote ${String(quote.reason)}): ${quote.quote}` : quote);
-  return ["```json", JSON.stringify(marked, null, 2), "```"].join("\n");
+  return ["```json", JSON.stringify(marked, null, json === "pretty" ? 2 : 0), "```"].join("\n");
 }
 
 function isStringList(value: unknown): value is readonly string[] {

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { contentEvidence } from "../../../../src/infra/substrate/runtime-facts/content-evidence.js"
 import { asAsyncEventWriter, asAsyncEventReadSurface } from "../../../../src/infra/substrate/store/event-store-types.js"
+import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { EventReaderService, EventStoreLive, LocalEventStoreService } from "../../../../src/infra/substrate/store/event-store-effect.js"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { createRuntimeSupervisor } from "../../../../src/orchestration/app-service/supervisor/runtime-supervisor.js"
@@ -37,6 +38,9 @@ import {
   QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND,
   type HeldBackgroundNotification,
 } from "../../../../src/orchestration/session/conversation/queued-background-notifications.js"
+import { recordCompletionEntry, recordTerminalResult, setupWorkflowParent } from "./_child-session-reconciliation-fixtures.js"
+import { loadQueueFromEvents } from "../../../../src/workflows/vm/recovery/workflow-view.js"
+import { buildHandoffWrittenFact } from "../../../../src/workflows/output-contract/facts.js"
 
 const directories: string[] = []
 
@@ -428,6 +432,47 @@ describe("fresh-store chat workflow completion recovery", () => {
 
     await live.supervisor.disposeAll()
     await cycle.runtime.dispose()
+  })
+
+  test.each(["result", "entry", "hold", "terminal hold", "earlier entry"] as const)("restores the previous completion text from its %s without redelivery after reopen", async (saved) => {
+    const baseDir = mkdtempSync(join(tmpdir(), "flywheel-completion-words-"))
+    directories.push(baseDir)
+    const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    const { parentSessionId, conversationId, toolUseId, writer } = await setupWorkflowParent(store, baseDir, "completed", "", {})
+    const [attempt] = loadQueueFromEvents(store.read({ aggregateId: "workflow:child" }))?.attempts ?? []
+    if (!attempt) throw new Error("Missing workflow attempt")
+    const detail = { evidence: [{ verified: false, quote: "not found" }] }
+    store.append({ aggregateId: "workflow:child", sessionId: "child", timestamp: Date.now(), ...buildHandoffWrittenFact({
+      attemptId: attempt.id, agentName: "Work", definitionId: "work", workflowDefinitionId: "workflow", content: { summary: "Draft", detail },
+    }) })
+    const body = `## work: completed\n\n### Summary\nDraft\n\n### Detail\n\`\`\`json\n${JSON.stringify(detail, null, 2)}\n\`\`\``
+    const earlier = 'Workflow completed: "Reviewed change" (session child). 1/1 steps finished.'
+    const previous = saved === "terminal hold"
+      ? `${earlier} Review the terminal result and continue the original request.\n\nTerminal handoff from step "Work":\n${JSON.stringify({ summary: "Draft", detail }, null, 2)}`
+      : saved === "earlier entry"
+        ? `${earlier} Review the step results and continue the original request.\n\nStep results, in the order of the workflow:\n\n${body}`
+        : `Workflow completed: "Reviewed change" (workflow child). 1/1 agents finished. Review the agent results and continue the original request.\n\nAgent results, in the order of the workflow:\n\n${body}`
+    const key = "workflow-completion:child"
+    if (saved === "result") await recordTerminalResult(store, parentSessionId, toolUseId, previous)
+    if (saved.endsWith("entry")) await recordCompletionEntry(store, writer, parentSessionId, conversationId, "child", previous, { replyRequired: true })
+    if (saved.endsWith("hold")) store.putInFlight(parentSessionId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND, key, { conversationId, text: previous })
+    store.close()
+    for (let reopen = 0; reopen < 2; ++reopen) {
+      const cycle = openStore(baseDir)
+      try {
+        const reader = asAsyncEventReadSurface(cycle.store)
+        await reconcileChildSessionCompletions({
+          parentSessionId, reader, projectionReader: reader, writer: asAsyncEventWriter(cycle.store),
+          deliverNotification: (notification) => commitDeliveredNotification(cycle, baseDir, parentSessionId, notification),
+        })
+        const tree = await createConversationTreeProjection(reader, conversationId).replay()
+        expect(Object.keys(tree.entriesById).filter((id) => id.startsWith(key))).toEqual([key])
+        expect(tree.entriesById[key]).toMatchObject({ message: { content: previous } })
+        const results = cycle.store.read({ aggregateId: `session:${parentSessionId}`, types: ["tool.result.recorded", "workflow.tool_result.corrected"] })
+        expect(results.map(({ payload }) => payload.contentSha256)).toEqual([contentEvidence(previous).sha256])
+        expect(cycle.store.readInFlight(parentSessionId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND)).toEqual([])
+      } finally { await cycle.runtime.dispose() }
+    }
   })
 
   test("a fresh store reconstructs a terminal child into a reopened parent exactly once without resuming a turn", async () => {

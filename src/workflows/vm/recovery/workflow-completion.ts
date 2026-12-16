@@ -2,7 +2,8 @@ import { PERSON_STOP_INSTRUCTION } from "../../../infra/substrate/runtime-facts/
 import type { AsyncEventReadSurface, AsyncEventStateReadSurface, StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { createEventProjection, parseProjectionFact } from "../../../infra/substrate/projection/event-projection.js"
 import { heldProjection } from "../../../infra/substrate/projection/projection-registry.js"
-import { expandJoinReferences, joinedListNodeId } from "../../context-bundle/context.js"
+import { isRecord } from "../../../infra/guards/record.js"
+import { expandJoinReferences, joinedListNodeId, joinEntryId } from "../../context-bundle/context.js"
 import { accumulatedEntry, parseWorkflowContextFact, type HandoffEntry } from "../../context-bundle/context-facts.js"
 import { attemptNodeIdOf } from "../../control-facts/graph-types.js"
 import { advanceRetryEvidence, NO_RETRY_EVIDENCE, resumesFailedAgentsWith, type FailedAgentRetryEvidence } from "./fact-fold.js"
@@ -11,7 +12,7 @@ import { itemScopeOf } from "../transitions/list-transitions.js"
 import { recoverWorkflowControl } from "./recovery.js"
 import { parseWorkflowSessionFact } from "../facts/session-facts.js"
 import { workflowAggregateId } from "../../run/run-facts.js"
-import type { WorkflowTree, WorkflowTreeAgent, WorkflowTreeNode } from "../../../protocol/session/workflow-view-protocol-types.js"
+import type { WorkflowTree, WorkflowTreeAgent, WorkflowTreeNode, WorkflowTreePhase } from "../../../protocol/session/workflow-view-protocol-types.js"
 import { roundCount, workflowCoverage, workflowProgress } from "../../../protocol/client/work/workflow/workflow-progress.js"
 import { createReplayingWorkflowView } from "./workflow-view.js"
 import type { WorkflowView } from "../../view/types.js"
@@ -55,8 +56,7 @@ function handoffSources(reader: AsyncEventReadSurface, sessionId: string) {
       const entry = workflowJoinEntry(event)
       if (entry) {
         state.latest = { kind: "join", entry }
-        // SAFETY: workflowJoinEntry accepts only entries with a joined list id.
-        state.joins.set(joinedListNodeId(entry.entryId)!, entry.handoff)
+        state.joins.set(entry.entryId, entry.handoff)
       }
       return state
     },
@@ -299,15 +299,14 @@ function failureReasons(events: readonly StoredFact[]): ReadonlyMap<string, stri
   return reasons
 }
 
-/** The latest output of each settled join, keyed by its list node, with
+/** The latest output of each settled join, keyed by its entry id, with
  *  its item handoffs left as references: the completion lists the handoff
  *  of each item on its own. */
 function joinOutputs(events: readonly StoredFact[]): ReadonlyMap<string, { readonly [key: string]: unknown }> {
   const outputs = new Map<string, { readonly [key: string]: unknown }>()
   for (const event of events) {
     const entry = workflowJoinEntry(event)
-    const listNodeId = entry === null ? null : joinedListNodeId(entry.entryId)
-    if (entry !== null && listNodeId !== null) outputs.set(listNodeId, entry.handoff)
+    if (entry) outputs.set(entry.entryId, entry.handoff)
   }
   return outputs
 }
@@ -344,8 +343,7 @@ function placeOf(agent: WorkflowTreeAgent, nodes: ReadonlyMap<string, WorkflowTr
   return parts.length === 0 ? undefined : parts.join(", ")
 }
 
-/** Each agent of the tree in preorder, which is graph order, and the output
- *  of each list's join right after the agents of its last phase. */
+/** Each agent and settled join in graph order, including named phases. */
 function treeResults(tree: WorkflowTree, sources: ResultSources, joins: ReadonlyMap<string, { readonly [key: string]: unknown }>): AgentResult[] {
   const nodes = new Map(tree.nodes.map((node) => [node.id, node]))
   const agents = tree.nodes.filter((node): node is WorkflowTreeAgent => node.kind === "agent")
@@ -356,18 +354,15 @@ function treeResults(tree: WorkflowTree, sources: ResultSources, joins: Readonly
   for (const repeated of repetitions.values()) {
     for (const [index, agent] of repeated.entries()) labels.set(agent.id, repeated.length > 1 ? `${agent.definitionId}, iteration ${index + 1}` : agent.definitionId)
   }
-  const results: AgentResult[] = []
-  for (const phase of tree.nodes) {
-    if (phase.kind !== "phase") continue
-    for (const agent of agents.filter(({ parentId }) => parentId === phase.id)) {
-      const place = placeOf(agent, nodes)
-      const label = labels.get(agent.id) ?? agent.definitionId
-      results.push(attemptResult(place ? `${label}, ${place}` : label, agent.disposition, agent.currentAttemptId, sources, agent.reason))
+  return resultOrder(tree).map((node): AgentResult => {
+    if (node.kind === "phase") {
+      const content = joins.get(joinId(node))
+      return { label: `join of ${node.phaseId}`, status: "completed", ...(content ? { content } : {}) }
     }
-    const content = phase.join === undefined || phase.list === undefined ? undefined : joins.get(phase.list.id)
-    if (content) results.push({ label: `join of ${phase.phaseId}`, status: "completed", content })
-  }
-  return results
+    const place = placeOf(node, nodes)
+    const label = labels.get(node.id) ?? node.definitionId
+    return attemptResult(place ? `${label}, ${place}` : label, node.disposition, node.currentAttemptId, sources, node.reason)
+  })
 }
 
 /** Each agent's result in preorder, with the output of each join after the
@@ -440,7 +435,7 @@ const COMPLETION_AGENT_RESULTS_CAP_BYTES = 65_536
 /** One agent result as the parent reads it: a heading with its label and
  *  status, then its handoff as a later agent reads it, whose commands run
  *  are the checks that the agent recorded, with their exit codes. */
-function agentResultBlock(result: AgentResult): string {
+function agentResultBlock(result: AgentResult, json: "pretty" | "compact"): string {
   const reason = result.reason ? ` (${result.reason})` : ""
   switch (result.status) {
     case "completed": {
@@ -450,7 +445,7 @@ function agentResultBlock(result: AgentResult): string {
         ? ""
         : `, handoff did not pass its contract\n\nProblems that remain:\n${describeOutputIssues(result.issues).map((issue) => `- ${issue}`).join("\n")}`
       return result.content
-        ? `## ${result.label}: completed${contract}\n\n${renderAgentOutput(result.content, {})}`
+        ? `## ${result.label}: completed${contract}\n\n${renderAgentOutput(result.content, {}, json)}`
         : `## ${result.label}: completed, with no recorded handoff`
     }
     case "failed": return `## ${result.label}: failed${reason}`
@@ -459,29 +454,143 @@ function agentResultBlock(result: AgentResult): string {
   }
 }
 
-/** The agent results that fit the cap, latest first, listed in graph order,
- *  and a note that names each one that did not fit and how to read it. */
-function agentResultsSection(sessionId: string, results: readonly AgentResult[]): string {
-  const blocks: string[] = []
-  const omitted: string[] = []
-  let used = 0
-  for (const result of results.toReversed()) {
-    const block = agentResultBlock(result)
-    const bytes = Buffer.byteLength(block, "utf8")
-    if (used + bytes > COMPLETION_AGENT_RESULTS_CAP_BYTES) {
-      omitted.unshift(result.label)
-      continue
-    }
-    used += bytes
-    blocks.unshift(block)
-  }
-  const note = omitted.length === 0
-    ? []
-    : [`These agent results did not fit the ${COMPLETION_AGENT_RESULTS_CAP_BYTES}-byte limit of this message: ${omitted.join("; ")}. Read each handoff with \`flywheel events search --session ${sessionId} --type handoff.written --json\`, which names the agent of each one.`]
-  return ["Agent results, in the order of the workflow:", ...blocks, ...note].join("\n\n")
+interface ResultRow {
+  readonly index: number
+  readonly result: AgentResult
+  readonly node: WorkflowTreeAgent | WorkflowTreePhase | undefined
 }
 
-function completionHead(input: WorkflowCompletionInput, review: string): string {
+/** The same order for reading results and naming the facts behind them. A
+ *  pending join may still have a previous run's entry under the same id. */
+function resultOrder(tree: WorkflowTree): (WorkflowTreeAgent | WorkflowTreePhase)[] {
+  const agents = Map.groupBy(tree.nodes.filter((node) => node.kind === "agent"), (agent) => agent.parentId)
+  const order: (WorkflowTreeAgent | WorkflowTreePhase)[] = []
+  for (const phase of tree.nodes) {
+    if (phase.kind !== "phase") continue
+    order.push(...agents.get(phase.id) ?? [])
+    if (phase.join?.state === "settled") order.push(phase)
+  }
+  return order
+}
+
+function joinId(phase: WorkflowTreePhase): string {
+  return joinEntryId(phase.list?.id ?? phase.id)
+}
+
+/** A selecting reducer copies an object and adds only its branch. Reference
+ *  a run of these copies only when each row has exactly one readable source
+ *  in the same phase. Checks have a special rendering, not JSON rows. */
+function keptReferences(join: AgentResult, sources: readonly ResultRow[]) {
+  const kept = join.content?.kept
+  if (!Array.isArray(kept) || kept.length === 0) return undefined
+  interface Range { source: ResultRow; branch: string; field: string; first: number; last: number }
+  const rows = new Map<string, Range | null>()
+  for (const source of sources) {
+    const { result, node } = source
+    if (node?.kind !== "agent" || result.status !== "completed" || result.issues) continue
+    const branch = node.item?.key ?? node.definitionId
+    for (const [field, items] of Object.entries(result.content ?? {})) {
+      if (field === "commands_run" || !Array.isArray(items)) continue
+      for (const [index, item] of items.entries()) {
+        if (!isRecord(item) || Object.hasOwn(item, "branch")) continue
+        const key = JSON.stringify({ ...item, branch })
+        rows.set(key, rows.has(key) ? null : { source, branch, field, first: index + 1, last: index + 1 })
+      }
+    }
+  }
+  const ranges: Range[] = []
+  for (const item of kept) {
+    const row = rows.get(JSON.stringify(item))
+    if (!row) return undefined
+    const prior = ranges.at(-1)
+    if (prior && prior.source === row.source && prior.field === row.field && prior.last + 1 === row.first) prior.last++
+    else ranges.push({ ...row })
+  }
+  const references = ["Use these exact rows in order, counting from 1. Add the branch to each row.",
+    ...ranges.map(({ branch, source, field, first, last }) => `Branch ${JSON.stringify(branch)}: ${JSON.stringify(source.result.label)}, field ${JSON.stringify(field)}, rows ${first} to ${last}.`)]
+  const block = agentResultBlock({ ...join, content: { ...join.content, kept: references } }, "compact")
+  return { block, sources: ranges.map(({ source }) => source.index) }
+}
+
+/** Reserve the rows already visible before spending the savings, latest
+ *  first. A smaller late row can otherwise displace an earlier one. */
+function fitResults(blocks: readonly (string | undefined)[], reserved: ReadonlySet<number> = new Set()): Set<number> {
+  const shown = new Set(reserved)
+  let left = COMPLETION_AGENT_RESULTS_CAP_BYTES
+  for (const index of reserved) left -= Buffer.byteLength(blocks[index] ?? "")
+  for (let index = blocks.length - 1; index >= 0; index--) {
+    const block = blocks[index]
+    if (block === undefined || shown.has(index)) continue
+    const bytes = Buffer.byteLength(block)
+    if (bytes > left) continue
+    shown.add(index)
+    left -= bytes
+  }
+  return shown
+}
+
+/** Both forms share one graph walk and the prior admission decision. The
+ *  historical text is also a delivery identity, including its omissions. */
+function agentResultsSections({ sessionId, results, tree }: WorkflowCompletionInput) {
+  const nodes = resultOrder(tree)
+  const rows = results.map((result, index) => ({ result, index, node: nodes[index] }))
+  const previous = rows.map(({ result, node }) => node?.kind === "phase" && (node.form === "parallel" || !result.content)
+    ? undefined : agentResultBlock(result, "pretty"))
+  const original = fitResults(previous)
+  const inline = results.map((result) => agentResultBlock(result, "compact"))
+  const visible = fitResults(inline, original)
+  const labels = Map.groupBy(rows, ({ result }) => result.label)
+  const sources = Map.groupBy(rows.filter(({ result, node }) => node?.kind === "agent" && labels.get(result.label)?.length === 1), ({ node }) => node?.parentId)
+  const blocks = inline.slice()
+  const references = new Map<number, number[]>()
+  for (const [index, { result, node }] of rows.entries()) {
+    if (node?.kind !== "phase" || node.join?.selection?.verb !== "kept") continue
+    const reduced = keptReferences(result, sources.get(node.id) ?? [])
+    if (!reduced || Buffer.byteLength(reduced.block) >= Buffer.byteLength(inline[index] ?? "")) continue
+    blocks[index] = reduced.block
+    references.set(index, reduced.sources)
+  }
+  // A shorter join can make room for its own sources. If any trial reference
+  // dangles, keep only those whose sources fit even without the savings.
+  let shown = fitResults(blocks, visible)
+  if (references.entries().some(([index, ids]) => shown.has(index) && ids.some((id) => !shown.has(id)))) {
+    for (const [index, ids] of references) {
+      // SAFETY: Both arrays use the same result order. Only a shorter replacement records an index.
+      if (ids.some((id) => !visible.has(id))) blocks[index] = inline[index]!
+    }
+    shown = fitResults(blocks, visible)
+  }
+  function section(texts: readonly (string | undefined)[], selected: ReadonlySet<number>, historical: boolean): string {
+    const parts: string[] = []
+    const omitted: string[] = []
+    let needsTree = false
+    for (const [index, { result, node }] of rows.entries()) {
+      const block = texts[index]
+      if (block === undefined) continue
+      if (selected.has(index)) parts.push(block)
+      else if (historical) omitted.push(result.label)
+      else {
+        const id = node?.kind === "phase" ? joinId(node) : node?.currentAttemptId ?? node?.id
+        const status = result.status !== "completed" ? result.status
+          : result.issues ? "handoff did not pass its contract" : !result.content ? "no recorded handoff" : undefined
+        const detail = [id, status].filter(Boolean).join(", ")
+        omitted.push(detail ? `${result.label} (${detail})` : result.label)
+        if (!result.content) needsTree = true
+      }
+    }
+    if (omitted.length > 0) {
+      const command = `flywheel events search --session ${sessionId} --type handoff.written`
+      const discovery = historical
+        ? `Read each handoff with \`${command} --json\`, which names the agent of each one.`
+        : `Read the latest matching records with \`${command} --type handoff.validated${needsTree ? " --type queue.tree --type attempt.failed" : ""} --type context.accumulated -n 0 --json\`.`
+      parts.push(`These agent results did not fit the ${COMPLETION_AGENT_RESULTS_CAP_BYTES}-byte limit of this message: ${omitted.join("; ")}. ${discovery}`)
+    }
+    return parts.length === 0 ? "" : `\n\nAgent results, in the order of the workflow:\n\n${parts.join("\n\n")}`
+  }
+  return { current: section(blocks, shown, false), previous: section(previous, original, true) }
+}
+
+function completionHead(input: WorkflowCompletionInput, review: string, earlierTerms = false): string {
   const reason = input.reason ? ` Reason: ${input.reason}.` : ""
   const progress = workflowProgress({ attempts: [], tree: input.tree })
   const coverage = workflowCoverage(progress)
@@ -497,7 +606,9 @@ function completionHead(input: WorkflowCompletionInput, review: string): string 
   const resume = input.resumable
     ? ` A Resume runs the failed agents and the agents that wait on them again, and every finished agent that does not read a failed agent's output keeps its result: use process action "resume" with process_id "${input.sessionId}".`
     : ""
-  return `Workflow ${input.status}: "${input.label}" (workflow ${input.sessionId}). ${progress.done}/${progress.total} agents finished.${failed}${resume}${reason}${survey}${loops} ${review}`
+  const owner = earlierTerms ? "session" : "workflow"
+  const work = earlierTerms ? "steps" : "agents" // stored notification text
+  return `Workflow ${input.status}: "${input.label}" (${owner} ${input.sessionId}). ${progress.done}/${progress.total} ${work} finished.${failed}${resume}${reason}${survey}${loops} ${review}`
 }
 
 /** The result content a parent agent receives when a workflow it launched
@@ -512,8 +623,21 @@ function completionHead(input: WorkflowCompletionInput, review: string): string 
  *  parent-conversation entry both render through this one function so the
  *  two deliveries never disagree. */
 export function workflowCompletionContent(input: WorkflowCompletionInput): string {
+  return workflowCompletionContents(input).current
+}
+
+/** Current delivery and the exact all-agent wording that older builds stored. */
+export function workflowCompletionContents(input: WorkflowCompletionInput) {
   const head = completionHead(input, "Review the agent results and continue the original request.")
-  return input.results.length === 0 ? head : `${head}\n\n${agentResultsSection(input.sessionId, input.results)}`
+  const sections = agentResultsSections(input)
+  return {
+    current: head + sections.current,
+    previous: head + sections.previous,
+    get earlier() {
+      return completionHead(input, "Review the step results and continue the original request.", true) // stored notification text
+        + sections.previous.replace(/^\n\nAgent results,/u, "\n\nStep results,") // stored notification text
+    },
+  }
 }
 
 /** The completion content that builds before 2026-10-11 recorded: the
@@ -522,8 +646,8 @@ export function workflowCompletionContent(input: WorkflowCompletionInput): strin
  *  unchanged run, and never corrects it or delivers the completion again.
  *  It stays while a store can hold a result in these words, which is for as
  *  long as Flywheel reads those stores. */
-export function terminalOnlyCompletionContent(input: WorkflowCompletionInput): string {
-  const head = completionHead(input, "Review the terminal result and continue the original request.")
+export function terminalOnlyCompletionContent(input: WorkflowCompletionInput, earlierTerms = false): string {
+  const head = completionHead(input, "Review the terminal result and continue the original request.", earlierTerms)
   if (!input.handoff?.content) return head
   return `${head}\n\nTerminal handoff from ${handoffBlock(input.handoff)}`
 }

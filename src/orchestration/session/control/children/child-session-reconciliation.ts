@@ -18,7 +18,7 @@ import { containSessionReads } from "../../../../infra/substrate/session-read-co
 import { childSessionResultFact, isCompletionEntry, revisedCompletionEntryId, workflowCompletionEntryId } from "./child-session-completion.js"
 import { historicalCompletionEntryId } from "../../conversation/turn-end-record.js"
 import type { ToolOutcome } from "../../../../infra/substrate/runtime-facts/tool-outcome.js"
-import { terminalOnlyCompletionContent, workflowCompletionContent, type WorkflowCompletionInput } from "../../../../workflows/vm/recovery/workflow-completion.js"
+import { terminalOnlyCompletionContent, workflowCompletionContents } from "../../../../workflows/vm/recovery/workflow-completion.js"
 import { readChildCompletionConversation } from "./child-completion-conversation.js"
 import { createSessionPlacementProjection, createSingleSessionMetadataProjection, sessionMetadataStateOf } from "../../metadata/session-metadata-projection.js"
 import type { ReplayedSession } from "../../metadata/schemas.js"
@@ -529,48 +529,44 @@ async function reconcileChild(
     const tree = await readChildCompletionConversation(context, input.parentSessionId, candidate.conversationId)
     if (!tree) return { wrote: false, durable: false }
     const state = await tree.getState()
-    const completion: WorkflowCompletionInput = {
-      status: candidate.terminal.status,
-      label: candidate.notificationLabel,
-      sessionId: candidate.childSessionId,
-      results: candidate.results,
-      handoff: candidate.handoff,
-      tree: candidate.terminal.tree,
-      failedAgents: candidate.failedAgents,
-      resumable: candidate.resumable,
-      reason: candidate.reason,
-    }
-    const message = workflowCompletionContent(completion)
-    // A result that an earlier build recorded in its own words is current
-    // while the run is unchanged, so only a run that changed since, such as
-    // a resumed one, gets a corrected result and a new completion.
-    const recorded = [message, terminalOnlyCompletionContent(completion)]
-    const isRecordedCompletion = (entry: Parameters<typeof isCompletionEntry>[0]): boolean => recorded.some((words) => isCompletionEntry(entry, words))
     const notificationId = `workflow-completion:${childSessionId}`
-    const expectedOutcome = "ok"
-    const expectedContent = contentEvidence(message)
-    const resultMissing = candidate.tool.status === "called" || candidate.tool.status === "interrupted"
-    const priorResultEventId = candidate.tool.resultEventId
-    const resultCorrection = !resultMissing && !candidate.unchangedSinceResult
-      && priorResultEventId !== undefined
-      && (candidate.tool.resultOutcome !== expectedOutcome || !recorded.some((words) => candidate.tool.contentSha256 === contentEvidence(words).sha256))
     const existingBaseEntry = state.entriesById[notificationId]
     if (candidate.unchangedSinceResult && existingBaseEntry) {
       tree.dispose()
       return { wrote: false, durable: true, terminalSequence: candidate.terminal.aggregateSeq }
     }
-    const entryId = existingBaseEntry && isRecordedCompletion(existingBaseEntry)
-      ? notificationId
+    const held = await reader.readInFlight(input.parentSessionId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND)
+    const heldBase = held.find((row) => row.key === notificationId)
+    const completion = { ...candidate, ...candidate.terminal, label: candidate.notificationLabel, sessionId: childSessionId }
+    const words = workflowCompletionContents(completion)
+    const resultMissing = candidate.tool.status === "called" || candidate.tool.status === "interrupted"
+    const priorResultEventId = candidate.tool.resultEventId
+    const expectedOutcome = "ok"
+    // Restore a missing half in the exact words of the other. A later run
+    // cannot inherit an earlier result merely because the old renderer hid
+    // its changed join. Its revision also separates two outstanding holds.
+    const recorded = candidate.unchangedSinceResult || (resultMissing && (existingBaseEntry || heldBase))
+      ? [words.current, words.previous, words.earlier, terminalOnlyCompletionContent(completion), terminalOnlyCompletionContent(completion, true)]
+      : []
+    if (typeof heldBase?.payload.text === "string" && candidate.unchangedSinceResult) recorded.push(heldBase.payload.text)
+    const message = recorded.find((text) => {
+      if (candidate.unchangedSinceResult) return candidate.tool.contentSha256 === contentEvidence(text).sha256
+      const revision = revisedCompletionEntryId(childSessionId, candidate.terminal.aggregateSeq, text)
+      return isCompletionEntry(existingBaseEntry, text) || isCompletionEntry(state.entriesById[revision], text)
+        || held.some((row) => (row.key === notificationId || row.key === revision) && row.payload.text === text)
+    }) ?? words.current
+    const expectedContent = contentEvidence(message)
+    const resultCorrection = !resultMissing && !candidate.unchangedSinceResult && priorResultEventId !== undefined
+      && (candidate.tool.resultOutcome !== expectedOutcome || candidate.tool.contentSha256 !== expectedContent.sha256)
+    const entryId = !existingBaseEntry && heldBase && heldBase.payload.text !== message
+      ? revisedCompletionEntryId(childSessionId, candidate.terminal.aggregateSeq, message)
       : workflowCompletionEntryId(childSessionId, candidate.terminal.aggregateSeq, message, existingBaseEntry)
     const existingEntry = state.entriesById[entryId]
-    if (existingEntry && !isRecordedCompletion(existingEntry)) {
+    if (existingEntry && !isCompletionEntry(existingEntry, message)) {
       tree.dispose()
       return { wrote: false, durable: false }
     }
-    const notificationHeld = (await input.projectionReader.readInFlight(
-      input.parentSessionId,
-      QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND,
-    )).some((row) => row.key === entryId)
+    const notificationHeld = held.some((row) => row.key === entryId)
     const deliveredAsHistory = state.entriesById[historicalCompletionEntryId(childSessionId)] !== undefined
     const durable = existingEntry !== undefined || deliveredAsHistory
     if (!durable) context.index.pendingWorkflows.set(childSessionId, { conversationId: candidate.conversationId, key: entryId, sequence: candidate.terminal.aggregateSeq })

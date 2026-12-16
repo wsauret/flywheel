@@ -296,7 +296,7 @@ describe("child workflow completion reconciliation", () => {
       "### Summary\nLanded the reviewed change with focused tests.",
       "### Commands Run\n- `bun test tests/unit/store.test.ts` (exit 0): 12 pass, 0 fail",
       "### Decisions\n- Kept the store as the single owner instead of the planned adapter field",
-      `### Contract Result\n\`\`\`json\n${JSON.stringify(handoff.contract_result, null, 2)}\n\`\`\``,
+      `### Contract Result\n\`\`\`json\n${JSON.stringify(handoff.contract_result)}\n\`\`\``,
     ].join("\n\n"))
     if (refusal) expect(content).toContain(`## work, iteration 2: skipped (${refusal})`)
     const tool = parentTools(store).find((candidate) => candidate.toolUseId === toolUseId)

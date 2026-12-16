@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { asAsyncEventReadSurface, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { inMemoryEventReader } from "../../../../helpers/in-memory-event-reader.js"
-import { readWorkflowCompletionEvidence, terminalWorkflow, workflowCompletionContent } from "../../../../../src/workflows/vm/recovery/workflow-completion.js"
+import { agentResults, readWorkflowCompletionEvidence, terminalWorkflow, workflowCompletionContent, workflowCompletionContents } from "../../../../../src/workflows/vm/recovery/workflow-completion.js"
 import { loadQueueFromEvents } from "../../../../../src/workflows/vm/recovery/workflow-view.js"
 import { resolveWorkflowAgents } from "../../../../../src/workflows/definitions/agent-resolution.js"
 import { compileWorkflowControl } from "../../../../../src/workflows/vm/compile/compile.js"
@@ -75,13 +75,25 @@ describe("the workflow completion result", () => {
         expect(terminal).toMatchObject({ completedAgents: 3, totalAgents: 3 })
         expect(workflowCompletionContent({ ...terminal, label: "Chain", sessionId: "session", ...evidence })).toContain("3/3 agents finished.")
       }
-      expect(evidence.results).toEqual([
+      expect<unknown>(evidence.results).toEqual([
         { label: "first", status: "completed", content: { summary: "first" } },
         { label: "second", status: "completed", content: { summary: "second" } },
+        ...(named ? [{ label: "join of pair", status: "completed", content: store.events.find(({ type }) => type === "group.settled")?.payload.output }] : []),
         failed
           ? { label: "last", status: "failed", reason: "last failed" }
           : { label: "last", status: "completed", content: { summary: "last" } },
       ])
+      expect(agentResults(store.events, evidence)).toEqual(evidence.results)
+      if (named && !failed) {
+        const input = { ...evidence, label: "Chain", sessionId: "session", status: "completed" as const }
+        const words = workflowCompletionContents(input)
+        expect(words.current).toBe(workflowCompletionContent(input))
+        expect(words.previous).toBe([
+          'Workflow completed: "Chain" (workflow session). 3/3 agents finished. Review the agent results and continue the original request.',
+          "Agent results, in the order of the workflow:",
+          "## first: completed", "### Summary\nfirst", "## second: completed", "### Summary\nsecond", "## last: completed", "### Summary\nlast",
+        ].join("\n\n"))
+      }
       expect(evidence.failedAgents).toEqual(failed ? [{ name: "last", reason: "last failed" }] : [])
       for (const historical of historicalVariants(store.events, evidence.tree)) {
         const upgraded = await readWorkflowCompletionEvidence(asAsyncEventReadSurface(inMemoryEventReader(historical)), "session")
@@ -450,6 +462,110 @@ describe("the workflow completion result", () => {
     }
   })
 
+  it("references only exact, unique rows of the same phase that survive the budget", async () => {
+    const findings = { type: "list", max: 3, of: { type: "object", fields: { id: { type: "string" }, detail: { type: "string" } } } }
+    const workflow = loadedWorkflow({
+      id: "named", name: "Named",
+      phases: [{
+        phase: "pair", brief: "Review.", agents: ["security", "perf"], output: { fields: { findings } },
+        join: { reducer: "dedupe", with: { items: "findings", by: "id" } },
+      }],
+    })
+    const store = createMemoryStore(initialFacts(workflow))
+    const host = testHost(store, {
+      workflow,
+      attemptRunner: { run: async (input, active) => ({
+        kind: "success", attemptId: input.attemptId, conversationId: active.conversationId, reassessment: null,
+        handoff: {
+          summary: input.definitionId,
+          findings: ["both", input.definitionId].map((id) => ({ id, detail: `${input.definitionId} ${id}: ${"測".repeat(100)}` })),
+        },
+      }) },
+    })
+    try {
+      expect((await host.run()).kind).toBe("completed")
+      const evidence = await readWorkflowCompletionEvidence(asAsyncEventReadSurface(store), "session")
+      const [security, perf, join] = evidence.results
+      if (!security || !perf || !join) throw new Error("Missing named join")
+      const input = { status: "completed" as const, label: "Review", sessionId: "session", ...evidence }
+      const message = workflowCompletionContent(input)
+      expect(message.match(/perf both:/gu)).toHaveLength(1)
+      expect(message).toContain('Branch "perf": "perf", field "findings", rows 1 to 2.')
+      expect(message).toContain('Branch "security": "security", field "findings", rows 2 to 2.')
+      expect(message).toContain('"key":"both","branch":"security","reason":')
+      expect(join.content?.kept).toHaveLength(3)
+      const disputed = workflowCompletionContent({
+        ...input, results: [security, { ...perf, issues: [{ path: "findings", message: "unverified" }] }, join],
+      })
+      expect(disputed).toContain("findings: unverified")
+      expect(disputed).not.toContain('Branch "perf":')
+      // Two fields contain the exact same rows. A different field, or a
+      // source that did not fit, is not evidence for a reference.
+      for (const change of [
+        { other: perf.content?.findings },
+        { findings: [{ id: "both", detail: "different" }] },
+        { summary: "測".repeat(22_000) },
+      ]) {
+        const rendered = workflowCompletionContent({ ...input, results: [security, { ...perf, content: { ...perf.content, ...change } }, join] })
+        expect(rendered.split("## join of pair:")[1]).toContain('"id":"both","detail":"perf both:')
+        expect(rendered).not.toContain('Branch "perf":')
+        if ("summary" in change) {
+          expect(rendered).not.toContain("## perf: completed")
+          expect(rendered).toContain("named:node:1:node:2:attempt:1")
+        }
+      }
+      // Current handoffs stay visible even when the newly reported join
+      // cannot fit beside them. The join's own id locates its saved rows.
+      const oversized = workflowCompletionContent({ ...input, results: [security, perf, { ...join, content: { items: [{ info: "測".repeat(21_780) }] } }] })
+      expect(oversized).toContain("## security: completed")
+      expect(oversized).toContain("## perf: completed")
+      expect(oversized).not.toContain("## join of pair:")
+      expect(oversized).toContain("join of pair (named:node:1:join)")
+      expect(oversized).toContain("--type context.accumulated -n 0 --json")
+      const pending = { nodes: evidence.tree.nodes.map((node) => node.kind === "phase" && node.join
+        ? { ...node, join: { ...node.join, state: "pending" as const } } : node) }
+      expect(agentResults(store.events, { tree: pending })).toEqual([security, perf])
+    } finally {
+      await host.dispose()
+    }
+  })
+
+  it("fits source rows that only become visible when the join refers to them", async () => {
+    const list = { type: "list", max: 2, unique: "id", of: { type: "object", fields: { id: { type: "string" } } } }
+    const workflow = loadedWorkflow({
+      id: "large-list", name: "Large list",
+      phases: [
+        { phase: "source", ...record("source"), output: { fields: { items: list } } },
+        { phase: "review", ...record("review"), over: "source.items", label: "id", output: { fields: { findings: list } },
+          join: { reducer: "dedupe", with: { items: "findings", by: "id" } } },
+      ],
+    })
+    const store = createMemoryStore(initialFacts(workflow))
+    const host = testHost(store, {
+      workflow,
+      attemptRunner: { run: async (input, active) => ({
+        kind: "success", attemptId: input.attemptId, conversationId: active.conversationId, reassessment: null,
+        handoff: input.definitionId === "source"
+          ? { summary: "Two items", items: [{ id: "a" }, { id: "b" }] }
+          : { summary: "Reviewed", findings: [{ id: input.attemptId + "測".repeat(6_000) }] },
+      }) },
+    })
+    try {
+      expect((await host.run()).kind).toBe("completed")
+      const evidence = await readWorkflowCompletionEvidence(asAsyncEventReadSurface(store), "session")
+      const { current, previous } = workflowCompletionContents({ status: "completed", label: "List", sessionId: "session", ...evidence })
+      expect(previous.includes("did not fit")).toBeTrue()
+      expect(current.includes("did not fit")).toBeFalse()
+      for (const key of ["a", "b"]) {
+        expect(current).toContain(`## review, item ${key}: completed`)
+        expect(current).toContain(`Branch "${key}": "review, item ${key}", field "findings", rows 1 to 1.`)
+      }
+      expect(Buffer.byteLength(current)).toBeLessThan(65_536)
+    } finally {
+      await host.dispose()
+    }
+  })
+
   it("states no failed agent when every agent finished", () => {
     const content = workflowCompletionContent({
       status: "completed", label: "Clean", sessionId: "session", results: [], handoff: null,
@@ -478,6 +594,22 @@ describe("the workflow completion result", () => {
     })
 
     expect([...content.matchAll(/^## (.+)$/gmu)].map((match) => match[1])).toEqual(["second: completed", "third: skipped (its input failed)", "report: completed"])
-    expect(content).toEndWith(`These agent results did not fit the ${limitBytes}-byte limit of this message: first. Read each handoff with \`flywheel events search --session session --type handoff.written --json\`, which names the agent of each one.`)
+    expect(content).toEndWith(`These agent results did not fit the ${limitBytes}-byte limit of this message: first. Read the latest matching records with \`flywheel events search --session session --type handoff.written --type handoff.validated --type context.accumulated -n 0 --json\`.`)
+  })
+
+  it("reserves prior evidence when a later result only fits after JSON compaction", () => {
+    const detail = Array.from({ length: 1_000 }, () => ({ value: "測".repeat(15) }))
+    const words = workflowCompletionContents({
+      status: "completed", label: "Large", sessionId: "session", handoff: null, tree: { nodes: [] }, failedAgents: [], resumable: false,
+      results: [
+        { label: "first", status: "completed", content: { summary: "reviewed ".repeat(1_000) } },
+        { label: "report", status: "completed", content: { detail }, issues: [{ path: "detail", message: "not verified" }] },
+      ],
+    })
+    for (const text of [words.previous, words.current]) {
+      expect(text).toContain("## first: completed")
+      expect(text).not.toContain("## report: completed")
+    }
+    expect(words.current).toContain("report (handoff did not pass its contract)")
   })
 })
