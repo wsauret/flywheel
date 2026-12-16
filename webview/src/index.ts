@@ -116,6 +116,7 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
   // again where it was.
   const readingPlace = createReadingPlace(undefined, checkpoint?.reading)
   const initialSessionId = host.initialSessionId ?? (checkpoint?.composer === undefined ? readingPlace.restored?.sessionId : checkpoint.composer.sessionId)
+  const saved = readingPlace.restored
   let shownSession = () => initialSessionId
   const admission = createInputAdmission(root)
   const focus = createInputFocus(root, checkpoint?.focus)
@@ -170,6 +171,8 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
   })
   const stopTouchActivation = installTouchActivation(root)
   const session = createRuntimeSession({
+    // Only a client that pages both ways can start inside the history.
+    initialBlockIndex: host.capabilities.remote && !host.initialAttention && saved && saved.sessionId === initialSessionId && !saved.following ? saved.top?.index : undefined,
     initialNewChat: host.initialSessionId === undefined && checkpoint?.composer !== undefined && checkpoint.composer.sessionId === undefined,
     initialPlaces: checkpoint?.places ?? [],
     connection,

@@ -1,6 +1,9 @@
+import { createSignal, onCleanup, untrack } from "solid-js"
+
 import type { ReadingState } from "../../client/input/reading-state.js"
 import type { SessionMemory } from "../../client/session/residents/session-residents.js"
-import { rowHolding, rowIdentity, type TranscriptViewRow } from "../../client/session/residents/tool-runs.js"
+import { rowBlockIdentities, rowHolding, rowIdentity, type TranscriptViewRow } from "../../client/session/residents/tool-runs.js"
+import { swipeAbandoned } from "../screens/screen-swipe.js"
 
 export interface ReaderExpansionState {
   readonly pending: boolean
@@ -93,6 +96,34 @@ export interface ReaderAnchorRect {
   readonly bottom: number
 }
 
+/** A folded group can hold hundreds of blocks. Keep the prepared screens
+ * above a following reader through live appends, and a screen either side
+ * of a reading position. Only visible rows go to the recovery owner. */
+export function transcriptReader(rendered: Iterable<ReaderAnchorRect>, rows: readonly TranscriptViewRow[], viewport: Pick<DOMRect, "top" | "bottom">, following: boolean, readAhead: boolean): NonNullable<SessionMemory["reader"]> {
+  const margin = readAhead ? (viewport.bottom - viewport.top) * (following ? LEAD_SCREENS : 1) : 0
+  const visible = new Set<string>()
+  let first: string | undefined
+  let last: string | undefined
+  for (const row of rendered) {
+    if (row.top >= viewport.bottom + margin) break
+    if (row.bottom <= viewport.top - margin) continue
+    first ??= row.id
+    last = row.id
+    if (!following && row.bottom > viewport.top && row.top < viewport.bottom) visible.add(row.id)
+  }
+  const blockIds: string[] = []
+  const nearby: string[] = []
+  for (const row of rows) {
+    const key = rowIdentity(row)
+    const boundary = readAhead && (key === first || key === last)
+    if (!boundary && !visible.has(key)) continue
+    const ids = rowBlockIdentities(row)
+    if (visible.has(key)) for (const id of ids) blockIds.push(id)
+    if (boundary && ids.length > 0) nearby.push(ids[0]!, ids.at(-1)!)
+  }
+  return readAhead ? { following, blockIds, nearby } : { following, blockIds }
+}
+
 /** Selects the first transcript row that reaches into the visible viewport.
  *  It reads `rows` only up to that row. */
 export function firstVisibleReaderAnchor<Row extends ReaderAnchorRect>(rows: Iterable<Row>, viewportTop: number, restorableRows?: readonly TranscriptViewRow[]): Row | undefined {
@@ -127,8 +158,10 @@ interface OlderPageScrollOptions {
 }
 
 interface OlderPageScroll {
-  /** Starts a page unless one is pending. */
-  load(): void
+  /** Release the old landing when its window leaves the screen. */
+  reset(): void
+  /** Starts a page unless one is pending, and answers whether it loaded. */
+  load(): Promise<boolean> | undefined
   /** Refreshes a pending page's reading position from `reader`, the row the
    *  scroll measured the reader on, or starts a page if the scroll requests
    *  one. It reads no rows itself. */
@@ -151,7 +184,8 @@ export function createOlderPageScroll(options: OlderPageScrollOptions): OlderPag
     if (pending !== undefined) return
     const rows = [...options.viewport.rows()]
     const anchor = firstVisibleReaderAnchor(rows, options.viewport.top())
-    if (anchor === undefined) return
+    // A whole window of hidden thoughts can have no anchor to protect.
+    if (anchor === undefined) return options.loadOlder()
     const operation = {
       sessionId: options.sessionId(),
       blockIds: options.blockIds(),
@@ -160,16 +194,18 @@ export function createOlderPageScroll(options: OlderPageScrollOptions): OlderPag
       anchor: { id: anchor.id, top: anchor.top },
     }
     pending = operation
-    void options.loadOlder().then((loaded) => {
+    return options.loadOlder().then((loaded) => {
       if (pending === operation && !loaded) pending = undefined
+      return loaded
     })
   }
 
   return {
+    reset() { pending = undefined },
     load,
     onScroll(loadOlder, reader) {
       if (pending === undefined) {
-        if (loadOlder) load()
+        if (loadOlder) void load()
         return
       }
       const anchor = reader()
@@ -200,6 +236,110 @@ export function createOlderPageScroll(options: OlderPageScrollOptions): OlderPag
   }
 }
 
+/** How many screens of rows stay drawn beyond the viewport toward each edge
+ *  while the transcript reads ahead. A folded page can add almost no height,
+ *  so the lead is measured, not counted in blocks. */
+const LEAD_SCREENS = 4
+
+interface HistoryLeadOptions {
+  readonly viewport: { readonly scrollTop: number; readonly scrollHeight: number; readonly clientHeight: number }
+  /** The two absolute edges as drawn. An absent edge has nothing to load. */
+  readonly window: () => { readonly older: number | undefined; readonly newer: number | undefined; readonly following: boolean }
+  /** Pages older history in, or answers nothing while a page is on its way. */
+  readonly older: () => Promise<boolean> | undefined
+  readonly newer: () => Promise<boolean>
+}
+
+interface HistoryLead {
+  /** A clamped swipe can give the direction without a scroll event. */
+  touch(event: TouchEvent): void
+  /** The reader scrolled to `scrollTop`, which sets the direction they read in. */
+  moved(scrollTop: number): void
+  /** The transcript moved its own position to `scrollTop`, as a page's
+   *  correction or the tail pin does. That is not the reader's motion. */
+  rebased(scrollTop: number): void
+  /** Loads a page toward the edge the reader moves to when it is less than
+   *  the lead away from the viewport. The caller calls it after every scroll
+   *  and layout change, so a window too short to scroll fills as well. */
+  fill(): void
+  /** Only a failed read at the current edge offers a retry. Reactive. */
+  stalled(direction: "older" | "newer"): boolean
+  retryNewer(): void
+}
+
+/** Keeps several screens of transcript drawn ahead of the reader, from
+ *  history the transcript store already holds. It pages only toward the
+ *  edge the reader moves to: a page at one edge trims the other at the
+ *  resident bound, so paging both ways would trade pages back and forth.
+ *  A reader who follows the live end reads toward older history, which the
+ *  store adds without trimming the live end. A refused page is not asked for
+ *  again until the window or the reader's mode moves. */
+export function createHistoryLead(options: HistoryLeadOptions): HistoryLead {
+  const [refusedOlder, setRefusedOlder] = createSignal<number>()
+  const [refusedNewer, setRefusedNewer] = createSignal<number>()
+  let newerPending = false
+  let disposed = false
+  onCleanup(() => { disposed = true })
+  let direction: "older" | "newer" = "older"
+  let baseline: number | undefined
+  let finger: Touch | undefined
+  const newer = (edge: number) => {
+    if (newerPending) return
+    newerPending = true
+    void options.newer().then((loaded) => {
+      if (disposed) return
+      newerPending = false
+      if (!loaded) setRefusedNewer(edge)
+      // If the page painted before this read settled, no later mutation
+      // will ask whether the screen still needs more.
+      else if (untrack(options.window).newer !== edge) fill()
+    })
+  }
+  const fill = () => {
+    const { scrollTop, scrollHeight, clientHeight } = options.viewport
+    if (clientHeight <= 0) return
+    const window = untrack(options.window)
+    const lead = LEAD_SCREENS * clientHeight
+    const short = scrollHeight <= clientHeight + 1
+    const forward = window.newer !== undefined && (direction === "newer" || (short && window.older === undefined))
+    if (forward && window.newer !== undefined) {
+      if (untrack(refusedNewer) !== window.newer && scrollHeight - scrollTop - clientHeight < lead) newer(window.newer)
+    } else if (window.older !== undefined && (window.following || direction === "older" || short)
+      && scrollTop < lead && untrack(refusedOlder) !== window.older) {
+      void options.older()?.then((loaded) => { if (!disposed && !loaded) setRefusedOlder(window.older) })
+    }
+  }
+  return {
+    touch(event) {
+      const point = event.touches.length === 1 ? event.touches[0] : undefined
+      if (!finger || !point) { finger = point; return }
+      const dy = point.clientY - finger.clientY
+      if (!swipeAbandoned(point.clientX - finger.clientX, dy)) return
+      const { scrollTop, scrollHeight, clientHeight } = options.viewport
+      if (dy > 0 ? scrollTop <= 1 : scrollHeight - scrollTop - clientHeight <= 1) {
+        direction = dy > 0 ? "older" : "newer"
+        fill()
+      }
+      finger = point
+    },
+    moved(scrollTop) {
+      // A pixel of drift, such as a rounding of a fractional position, is not a direction.
+      if (baseline !== undefined && Math.abs(scrollTop - baseline) > 1) direction = scrollTop < baseline ? "older" : "newer"
+      baseline = scrollTop
+    },
+    rebased(scrollTop) { baseline = scrollTop },
+    fill,
+    stalled(which) {
+      const edge = options.window()[which]
+      return edge !== undefined && edge === (which === "older" ? refusedOlder() : refusedNewer())
+    },
+    retryNewer() {
+      const edge = untrack(options.window).newer
+      if (edge !== undefined) newer(edge)
+    },
+  }
+}
+
 interface RestoreWindow {
   readonly start: number | null
   readonly hasBefore: boolean
@@ -214,8 +354,10 @@ interface ReadingRestoreOptions<Window extends RestoreWindow> {
   /** Scrolls the saved row back to its offset inside the same rendered
    *  window the attempt read. Answers `landed` when it did, `pending` while
    *  the saved index lies inside the window but its row is not in the
-   *  document yet, and `before` while it lies before the window. */
-  readonly land: (window: Window) => "landed" | "pending" | "before"
+   *  document yet, and `before` while it lies before the window. When
+   *  folded rows leave too little height below the target, request the
+   *  next page by the last rendered index, until the position fits. */
+  readonly land: (window: Window, canExtend: boolean) => "landed" | "pending" | "before" | { readonly end: number; readonly load: () => Promise<boolean> }
   readonly loadOlder: () => Promise<boolean>
   /** Asks for another attempt after a page request ends without a page. */
   readonly retry: () => void
@@ -227,29 +369,37 @@ interface ReadingRestore {
   /** Lands the saved place if it is rendered, or reads one more older page
    *  back once the previous page has rendered. */
   attempt(): void
+  /** A hidden or recovering chat loses the read, not the saved place. */
+  pause(): void
 }
 
 /** Owns reading older pages back until a saved reading place is rendered.
  *  Each attempt reads the rendered window, never a request's settlement. */
 export function createReadingRestore<Window extends RestoreWindow>(options: ReadingRestoreOptions<Window>): ReadingRestore {
   let pagesLeft = options.pages
-  // The window start a requested page has to move. The client paints a
-  // committed page after the request settles, so until the rendered start
-  // moves, the page is still on its way even though the request is done.
-  let requestedFrom: { readonly start: number | null } | undefined
+  // A committed page can paint after its request settles. Only a change
+  // at the requested edge means the page has reached the screen.
+  let requestedFrom: { readonly start: number | null } | { readonly end: number } | undefined
   return {
+    pause() {
+      if (requestedFrom) pagesLeft += 1
+      requestedFrom = undefined
+    },
     attempt() {
       const window = options.window()
-      if (window === undefined || options.land(window) !== "before" || window.start === requestedFrom?.start) return
-      if (!window.hasBefore || pagesLeft === 0) {
-        options.settleAtTail()
-        return
-      }
+      if (!window) return
+      const result = options.land(window, pagesLeft > 0)
+      if (result === "landed" || result === "pending") return
+      const request = result === "before" ? { start: window.start, load: options.loadOlder } : result
+      if ("start" in request) {
+        if (requestedFrom && "start" in requestedFrom && request.start === requestedFrom.start) return
+        if (!window.hasBefore || pagesLeft === 0) { options.settleAtTail(); return }
+      } else if (requestedFrom && "end" in requestedFrom && request.end === requestedFrom.end) return
       pagesLeft -= 1
-      const request = { start: window.start }
       requestedFrom = request
-      void options.loadOlder().then((loaded) => {
+      void request.load().then((loaded) => {
         if (loaded || requestedFrom !== request) return
+        if ("end" in request) pagesLeft = 0
         requestedFrom = undefined
         options.retry()
       })
@@ -314,6 +464,7 @@ export function preserveReaderAnchor(scrollTop: number, currentTop: number, anch
 }
 
 interface ReaderAnchor {
+  readonly place: ReadingState["top"]
   reconcile(): void
   /** Accepts a position already restored by another scroll owner. */
   rebase(): void
@@ -333,6 +484,7 @@ export function captureReaderAnchor(
     scrollTo(options: ScrollToOptions): void
   },
   row: { readonly isConnected: boolean; getBoundingClientRect(): Pick<DOMRect, "top"> },
+  index?: number,
 ): ReaderAnchor {
   const contentTop = () => row.getBoundingClientRect().top - viewport.getBoundingClientRect().top + viewport.scrollTop
   let previousTop = contentTop()
@@ -347,6 +499,9 @@ export function captureReaderAnchor(
     return current >= viewport.scrollHeight - viewport.clientHeight ? Math.max(current, previousScrollTop) : current
   }
   return {
+    // A browser can change the page's input and layout metrics on unload.
+    // Save the position that held through the last visible layout instead.
+    get place() { return index === undefined ? undefined : { index, offset: previousTop - previousScrollTop } },
     reconcile() {
       if (!row.isConnected) return
       const top = contentTop()

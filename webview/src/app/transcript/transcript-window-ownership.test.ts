@@ -249,6 +249,7 @@ describe("a window that opened inside a turn", () => {
     const mounted = mountToolGroup(blocks)
     let reading
     try {
+      mounted.readAhead(true)
       mounted.publish({ ...rest, startBlockIndex: 0 })
       const viewport = mounted.viewport()
       assert.ok(viewport)
@@ -266,8 +267,14 @@ describe("a window that opened inside a turn", () => {
       work.node.properties.rectTop = 40
       work.node.properties.rectHeight = 50
       scroll()
+      // The browser can drop its touch layout while unloading the page.
+      // Keep the offset that the reader saw before that change.
+      mounted.readAhead(false)
+      mounted.setPaneInert(true)
+      work.node.properties.rectTop = 85
       reading = mounted.reading()
       assert.equal(reading?.following, false)
+      assert.deepEqual(reading?.top, { index: 1, offset: 40 })
     } finally { mounted.dispose() }
     const reloaded = mountToolGroup(blocks, reading)
     try {
@@ -281,6 +288,45 @@ describe("a window that opened inside a turn", () => {
       assert.equal(viewport.scrollTop, 500)
     } finally { reloaded.dispose() }
   })
+
+  test("a saved row inside folded history waits for enough rows below it before landing", async () => {
+    const mounted = mountToolGroup(whole, { sessionId: "render-ownership", following: false, top: { index: 40, offset: -15 }, open: [] })
+    try {
+      mounted.readAhead(false)
+      mounted.setPaneInert(true)
+      mounted.publish({ ...rest, startBlockIndex: 40, atTail: false, hasNewer: true })
+      const viewport = mounted.viewport()
+      assert.ok(viewport)
+      viewport.clientHeight = 600
+      viewport.scrollHeight = 600
+      const target = mounted.rows()[0]!.node
+      target.properties.rectHeight = 40
+      target.properties.rectTop = 30
+      for (let turn = 0; turn < 10; turn++) await Promise.resolve()
+      assert.equal(viewport.scrollTop, 0, "the hidden chat cannot settle for a clamped position")
+      assert.equal(mounted.newerRequests(), 0)
+      mounted.readAhead(true)
+      mounted.setPaneInert(false)
+      for (let turn = 0; turn < 10; turn++) await Promise.resolve()
+      mounted.mutate()
+      assert.equal(mounted.newerRequests(), 1)
+      mounted.readAhead(false)
+      mounted.settleNewer(false)
+      for (let turn = 0; turn < 10; turn++) await Promise.resolve()
+      assert.equal(viewport.scrollTop, 0, "hiding the page cancels the request, not the restore")
+      mounted.readAhead(true)
+      for (let turn = 0; turn < 10; turn++) await Promise.resolve()
+      assert.equal(mounted.newerRequests(), 2)
+      mounted.settleNewer(true)
+      viewport.scrollHeight = 1200
+      mounted.publish({ blocks: [...whole, { ...answer, id: "next" }] })
+      mounted.mutate()
+      for (let turn = 0; turn < 10; turn++) await Promise.resolve()
+      assert.equal(viewport.scrollTop, 45)
+      assert.equal(mounted.rows()[0]!.node, target)
+    } finally { mounted.dispose() }
+  })
+
 })
 
 describe("an opened tool stretch", () => {

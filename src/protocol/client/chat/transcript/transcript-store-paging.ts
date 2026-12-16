@@ -246,8 +246,18 @@ interface BoundedTranscriptWindow {
   readonly droppedHead: number
 }
 
+/** What paging reads of one page: a page read and a page of held history
+ *  answer the same shape. */
+export interface TranscriptPage {
+  readonly blocks: readonly FrontendOutputBlock[]
+  readonly window: { readonly startBlockIndex: number | null; readonly endBlockIndex: number | null; readonly hasBefore: boolean; readonly hasAfter: boolean }
+  readonly consistencyToken: string | null
+  readonly tailPosition?: RuntimePosition | null
+  readonly streamingToolText?: TranscriptView["streamingToolText"]
+}
+
 /** History ends at the furthest derived read; a live window has no settled rows. */
-export function historicalThrough(range: Extract<HydratedOutputRange, { readonly kind: "ok" }>, previous: number): number {
+export function historicalThrough(range: TranscriptPage, previous: number): number {
   return range.consistencyToken === null ? -1 : Math.max(previous, range.window.endBlockIndex ?? -1)
 }
 
@@ -276,6 +286,21 @@ export function unchangedOwner(view: TranscriptView, index: ReadonlyMap<string, 
   const prior = offset === undefined ? undefined : view.blocks[offset]
   if (prior?.kind === "tool" && next.kind === "tool") return sameToolBody(prior, next)
   return prior !== undefined && (prior === next || JSON.stringify(prior) === JSON.stringify(next))
+}
+
+/** When many calls fold into one row, an entire new page can be smaller than
+ *  one screen. Keep the requested edge and room to change direction. The
+ *  ordinary block budget applies again outside that measured span. */
+export function protectedWindow(reader: TranscriptReader | undefined, next: TranscriptView, page?: "older" | "newer"): readonly string[] {
+  const visible = reader?.following === false ? reader.blockIds : []
+  if (!reader?.nearby) return visible
+  const ids = [...visible, ...reader.nearby]
+  // SAFETY: pageSplice refuses a page with no new blocks.
+  if (page === "older") ids.push(blockIdentity(next.blocks[0]!))
+  // A live append can extend a folded screen beyond the block budget too.
+  const last = next.blocks.at(-1)
+  if (last && (page === "newer" || (reader.following && next.atTail))) ids.push(blockIdentity(last))
+  return ids
 }
 
 /** Bound one window and retain only payloads still owned by its resident blocks. */
@@ -371,6 +396,31 @@ export function retainPayloads<T>(payloads: { readonly [id: string]: T }, keep: 
   return retained ?? payloads
 }
 
+/** The window after one spliced page joins `view` at the edge it was read
+ *  toward. A newer page that reaches the live end attaches the window to it. */
+export function withPage(direction: "older" | "newer", view: TranscriptView, splice: { readonly blocks: readonly FrontendOutputBlock[]; readonly pageStart: number; readonly pageEnd: number }, page: TranscriptPage, heldPosition: RuntimePosition | null): TranscriptView {
+  const paged = { consistencyToken: page.consistencyToken, historicalThroughIndex: historicalThrough(page, view.historicalThroughIndex) }
+  if (direction === "older") return { ...view, ...paged, blocks: [...splice.blocks, ...view.blocks], startBlockIndex: splice.pageStart, hasBefore: page.window.hasBefore }
+  const reachesTail = !page.window.hasAfter
+  // Other domains advance the workspace watermark too. A newer tail covers
+  // the held position but cannot advance coverage of the earlier pages.
+  const appliedOutputPosition = reachesTail && heldPosition !== null && page.tailPosition != null && page.tailPosition >= heldPosition ? heldPosition : null
+  const streamingToolText = appliedOutputPosition === null ? view.streamingToolText : page.streamingToolText ?? view.streamingToolText
+  return { ...view, ...paged, blocks: [...view.blocks, ...splice.blocks], totalBlocks: Math.max(view.totalBlocks, splice.pageEnd + 1), atTail: reachesTail, hasNewer: !reachesTail, appliedOutputPosition, streamingToolText }
+}
+
+/** A fresh tail read as the upserts it amounts to over a resident window
+ *  that ends before `end`. A live end that ends before the resident one is a
+ *  repave. Saying so lets the upserts replace the identities the repave changed. */
+export function tailUpserts(tail: ReadWindow, freshStart: number, end: number): OutputDelta {
+  const freshEnd = freshStart + tail.range.blocks.length
+  return {
+    visibleMessageCount: tail.visibleMessageCount,
+    ...(freshEnd < end ? { truncateTo: freshEnd } : {}),
+    blocks: tail.range.blocks.map((block, offset) => ({ kind: "upsert" as const, index: freshStart + offset, blockId: blockIdentity(block), block })),
+  }
+}
+
 /** Whether one page meets the resident window, and which of its blocks are
  *  new. Live writes can evict the requested anchor during the read, so only
  *  the response's overlap with the current window is a duplicate, and every
@@ -380,7 +430,7 @@ export function retainPayloads<T>(payloads: { readonly [id: string]: T }, keep: 
  *  diagnostic sink, instead of the splice. */
 export function pageSplice(
   direction: "older" | "newer",
-  page: Extract<HydratedOutputRange, { readonly kind: "ok" }>,
+  page: TranscriptPage,
   resident: { readonly startBlockIndex: number | null; readonly blocks: readonly FrontendOutputBlock[] },
   residentIndex: ReadonlyMap<string, number>,
 ): { readonly kind: "splice"; readonly blocks: readonly FrontendOutputBlock[]; readonly pageStart: number; readonly pageEnd: number } | { readonly kind: "refused"; readonly reason: string } {

@@ -566,7 +566,7 @@ export function createOutputTranscriptCache(deps: {
       // when its read failed, came back unavailable, or did not meet the
       // window. Only the second leaves the same window offering that edge.
       const offered = store.view.blocks.length > 0 && (direction === "older" ? store.view.hasBefore : !store.view.atTail)
-      if (!offered || store.windowGeneration !== generation || residents.get(id)?.store !== store) return "skipped"
+      if (!offered || !store.windowCurrent || store.windowGeneration !== generation || residents.get(id)?.store !== store) return "skipped"
       throw new Error(`Could not load ${direction === "older" ? "earlier" : "later"} transcript rows.`)
     })
   }

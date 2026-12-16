@@ -84,6 +84,9 @@ export interface ClientActions {
    *  Reactive. */
   sessionWorking(sessionId: string): boolean
   loadOlder(): Promise<boolean>
+  loadNewer(): Promise<boolean>
+  /** Whether the shown chat reads the rest of its history in the background. */
+  readAhead(on: boolean): void
   jumpToLatest(): void
   searchTranscripts(request: TranscriptSearchRequest): Promise<TranscriptSearchResult>
   searchChats(request: ChatSearchRequest, signal?: AbortSignal): Promise<ChatSearchResult>
@@ -196,7 +199,12 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
       // oxlint-disable-next-line typescript/consistent-type-assertions -- one key always names one action, whose call started this work with this result type
       return joined.work as Promise<T>
     }
-    const begun = ahead.length === 0 ? start() : Promise.allSettled(ahead.map((entry) => entry.work)).then(start)
+    return track(key, ahead.length === 0 ? start() : Promise.allSettled(ahead.map((entry) => entry.work)).then(start), queue)
+  }
+
+  /** Paging shares work in the store, where the current window is known.
+   * The same control can ask for a different page after a jump. */
+  function track<T>(key: string, begun: Promise<T>, queue?: string): Promise<T> {
     const work: Promise<T> = begun.finally(() => {
       if (ledger.get(key)?.work === work) ledger.delete(key)
       publish()
@@ -329,10 +337,15 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
     // read, and the person hears why the row stayed as it was.
     markUnread: (sessionId) => perform(actionKey("mark-unread", sessionId), () => mark({ type: "chat.mark_unread", sessionId })),
     sessionWorking: (sessionId) => SESSION_ACTIONS.some((action) => isRunning(actionKey(action, sessionId))),
-    loadOlder: () => join(actionKey("load-older", selected()), () => session.loadOlder().catch((cause: unknown) => {
+    loadOlder: () => track(actionKey("load-older", selected()), session.loadOlder().catch((cause: unknown) => {
       reportFailure(cause)
       return false
     })),
+    loadNewer: () => track(actionKey("load-newer", selected()), session.loadNewer().catch((cause: unknown) => {
+      reportFailure(cause)
+      return false
+    })),
+    readAhead: (on) => session.readAhead(on),
     searchTranscripts: (request) => session.searchTranscripts(request),
     searchChats: (request, signal) => session.searchChats(request, signal),
     projectFiles: async (query, limit) => {

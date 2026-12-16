@@ -318,6 +318,10 @@ Before the shared store commits or trims a window, the client supplies whether t
 
 After the first tail read, the terminal loads the remaining pages of a mounted chat that fits its resident window. For a larger chat it reads ahead in the direction of scrolling, farther for slow reads. Background and requested pages share the same store and pending reads.
 
+## ARCH-PROTOCOL-080: The phone prepares history beyond the rendered window
+
+While the phone shows a chat, the shared transcript store reads the remaining history into memory in bounded pages. Scrolling uses the same pending reads and current pages in both directions. The client draws nearby rows ahead of the reader without moving the reading position or losing the live end. The store discards stale results. A hidden chat starts no further background pages. Detailed bodies still load on expansion.
+
 ## ARCH-PROTOCOL-061: Headless machine output is an ephemeral stream, not a projection
 
 A direct task's machine-output stream is an ephemeral, process-attached stream derived from selected runtime events and ending in exactly one terminal result. It has no replay, resume, or durable sequence authority and is never a projection; durable facts remain the authority for post-run inspection.

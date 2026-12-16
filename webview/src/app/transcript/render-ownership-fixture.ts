@@ -91,15 +91,19 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
     const deliveries = new Map<string, ReturnType<typeof createUnreadWatches>["receive"]>()
     let jumps = 0
     const pageRequests: ((loaded: boolean) => void)[] = []
+    const newerRequests: ((loaded: boolean) => void)[] = []
+    const [readAhead, setReadAhead] = createSignal<boolean>()
     const openedFiles: string[] = []
     const detached: string[] = []
     const terminated: string[] = []
     let requestedPages = 0
+    let requestedNewer = 0
     const actions = fakeClientActions({
       canOpenFiles, openFile: (path) => { openedFiles.push(path) }, working: () => false, hydrateBody: id => { hydrationRequests.push(id) }, hydrateGroup: noop, mutationEvidence: evidenceReader,
       openAround: async (_session, id, mode) => { watchRequests.push(id); return mode === "block" ? id : `tool:${id}` },
       detachBash: id => { detached.push(id) }, terminateBackground: (_session, id) => { terminated.push(id) },
       loadOlder: () => new Promise<boolean>(resolve => { pageRequests.push(resolve); requestedPages += 1 }), jumpToLatest: () => { jumps++ },
+      loadNewer: () => new Promise<boolean>(resolve => { newerRequests.push(resolve); requestedNewer += 1 }),
     })
     const memories = new Map<string, SessionMemory>()
     const residents = fakeRuntimeSession({
@@ -124,12 +128,15 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
     insert(root, createComponent(ClientContext.Provider, {
       value: client,
       get children() {
-        if (!find) return createComponent(Transcript, {})
+        const transcript = () => createComponent(Transcript, {
+          get paging() { return readAhead() === undefined ? "manual" : readAhead() ? "ahead" : "paused" },
+        })
+        if (!find) return transcript()
         return createComponent(FindProvider, {
           get children() { return [createComponent(FindBar, {
             query: "", onClose: noop,
             onTranscriptChange(listener) { change = listener; return () => { change = undefined } },
-          }), createComponent(Transcript, {})] },
+          }), transcript()] },
         })
       },
     }))
@@ -159,6 +166,14 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
       pageRequests: () => requestedPages,
       /** Settles the oldest page request still open. */
       settlePage: (loaded: boolean) => pageRequests.shift()?.(loaded),
+      /** Whether the transcript reads ahead, as the chat a phone shows does. */
+      readAhead: setReadAhead,
+      /** How many newer pages the transcript asked for, and settling the oldest open one. */
+      newerRequests: () => requestedNewer,
+      settleNewer: (loaded: boolean) => newerRequests.shift()?.(loaded),
+      /** The control that asks for earlier messages, when it shows. */
+      loadControl: () => withClass("load-older")[0],
+      laterControl: () => withClass("load-newer")[0],
       /** The reading place a reload saves now. */
       reading: () => readPlace(),
       /** Reports a transcript mutation to its observers, as the browser does after a render. */

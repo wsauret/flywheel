@@ -8,6 +8,7 @@ import { Socket } from "effect/socket"
 import { Layer } from "effect"
 import { headlessClient } from "../../../session-host-loader-fixture.js"
 import { selectionConnection, waitForSelection } from "../session-selection-fixture.js"
+import { recordedQuery } from "../../../../../tests/helpers/runtime-dispatch.js"
 
 test("replacement restores the new-chat surface instead of opening the catalog's default chat", async () => {
   const connection = selectionConnection()
@@ -58,13 +59,21 @@ test("host initial selection overrides the reload place and resolves unlisted or
   Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: storage })
   try {
     for (const requested of ["cold-workflow", "deleted-chat", undefined]) {
-      saveReadingState(storage, { sessionId: "cold-subagent", following: true, open: [] })
+      saveReadingState(storage, { sessionId: "cold-subagent", following: false, top: { index: 584, offset: -7 }, open: [] })
       const read = Promise.withResolvers<string>()
       const connection = selectionConnection([], undefined, async id => { read.resolve(id) })
-      headlessClient.setConnection(connection)
+      const anchors: unknown[] = []
+      headlessClient.setConnection({ ...connection, query: recordedQuery(request => {
+        if (request.type === "outputWindow") anchors.push(request.request.range.anchor)
+      }, connection.query) })
       const host = {
         socket: Socket.layerWebSocket("ws://localhost").pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal)),
-        capabilities: {}, ...(requested === undefined ? {} : { initialSessionId: requested }),
+        capabilities: { remote: {
+          deviceId: "phone",
+          snapshot: () => ({ deviceLabel: "Phone", selected: undefined, pairing: { status: "idle" as const }, runtimes: [] }),
+          onChange: () => () => {}, pair: async () => {}, setLabel: async () => {}, select() {}, forget: async () => {},
+          createProject: async (runtimeId: string) => ({ runtimeId, placementId: "created" }),
+        } }, ...(requested === undefined ? {} : { initialSessionId: requested }),
       }
       const handle = headlessClient.mountForTest(host)
       try {
@@ -72,6 +81,7 @@ test("host initial selection overrides the reload place and resolves unlisted or
         const expected = requested === undefined ? "cold-subagent" : requested === "deleted-chat" ? "cold-chat" : requested
         await waitForSelection(headlessClient.session, expected)
         assert.equal(headlessClient.session.sessionId, expected)
+        assert.deepEqual(anchors[0], requested === undefined ? { kind: "atIndex", blockIndex: 584 } : { kind: "tail" })
         assert.deepEqual(headlessClient.session.sessions.map(row => row.id), ["cold-chat"])
         if (requested) assert.equal(connection.detailReads[0], requested)
       } finally {

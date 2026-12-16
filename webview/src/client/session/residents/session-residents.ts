@@ -97,6 +97,7 @@ export interface ResidentSessionOptions {
   readonly connection: Pick<RuntimeConnection, "query" | "dispatch" | "watchOutput" | "reportDiagnostic">
   readonly lanes: ResidentLanes
   readonly sessionId: string
+  readonly initialBlockIndex?: number
   readonly roles?: Pick<HeldRoles, "get" | "subscribe">
   /** The session was just created, so its transcript is empty. */
   readonly knownEmpty?: boolean
@@ -122,6 +123,7 @@ export function createResidentSession(options: ResidentSessionOptions): Resident
   const { receive, seen, unread } = createUnreadWatches(setFirst)
   const memory: SessionMemory = { watches: { first, seen, unread } }
   const transcript = createTranscriptStore({
+    initialBlockIndex: options.initialBlockIndex,
     onWatchLines: receive,
     connection, sessionId, reader: () => memory.reader, ...(options.knownEmpty === true ? { knownEmpty: true } : {}), ...diagnostic,
     onRejoin: (rejoin) => { if (isNotableRejoin(rejoin)) options.connection.reportDiagnostic({ kind: "transcript_rejoin", sessionId, ...rejoin }) },

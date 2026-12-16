@@ -69,4 +69,7 @@ export interface BlockReplacement {
 export interface TranscriptReader {
   readonly following: boolean
   readonly blockIds: readonly string[]
+  /** The measured edges of the local scroll buffer. Only the visible
+   *  blockIds above cross the connection when a read needs recovery. */
+  readonly nearby?: readonly string[]
 }

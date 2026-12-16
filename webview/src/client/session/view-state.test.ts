@@ -45,6 +45,7 @@ function transcript(view: Partial<TranscriptView>): TranscriptStore {
     openAround: unused,
     loadOlder: unused,
     loadNewer: unused,
+    readAhead: unused,
     dropBefore: unused,
     onChange: unused,
     dispose: unused,

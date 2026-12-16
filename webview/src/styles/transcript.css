@@ -58,7 +58,7 @@
   .pane { --fw-pane-inset: var(--fw-s5); }
 }
 
-.load-older {
+.load-older, .load-newer {
   align-self: center;
   background: transparent;
   color: var(--fw-link);

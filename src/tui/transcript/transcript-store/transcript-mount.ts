@@ -1,5 +1,5 @@
-import { createEffect, onCleanup, untrack } from "solid-js"
-import type { MountedTranscript, OutputTranscriptCache, TranscriptMount } from "./output-transcript-cache-types.js"
+import { createEffect, createMemo, on, onCleanup, untrack } from "solid-js"
+import { snapshotSeeded, type MountedTranscript, type OutputTranscriptCache, type TranscriptMount } from "./output-transcript-cache-types.js"
 
 /** How a mounted surface keeps the transcript of the session it shows
  *  resident and current; `TranscriptResidency.mount` states the contract.
@@ -9,6 +9,7 @@ export function mountTranscript(
   session: TranscriptMount,
 ): MountedTranscript {
   const { sessionId } = session
+  const view = transcripts.bindSession(sessionId)
   createEffect(() => {
     const id = sessionId()
     if (!id) return
@@ -18,11 +19,18 @@ export function mountTranscript(
       mounted = false
       retention.release()
     })
-    untrack(() => {
-      void transcripts.open(id)
-        .then(() => mounted ? session.hydrateToHead(id, () => mounted && untrack(sessionId) === id) : undefined)
-        .catch((cause: unknown) => { if (mounted) session.onFailure(id, cause) })
+    const failed = (cause: unknown) => { if (mounted) session.onFailure(id, cause) }
+    untrack(() => { void transcripts.open(id).catch(failed) })
+    // A rebase can cancel the very first page. The replacement tail needs
+    // its own fill, but each page that extends it keeps the same generation.
+    const generation = createMemo(() => {
+      const snapshot = view.visibleRange()
+      return snapshotSeeded(snapshot) ? snapshot?.generation : undefined
     })
+    createEffect(on(generation, current => {
+      if (current === undefined || view.visibleRange()?.window.hasAfter) return
+      void session.hydrateToHead(id, () => mounted && untrack(sessionId) === id).catch(failed)
+    }))
   })
 
   createEffect(() => {
@@ -44,7 +52,6 @@ export function mountTranscript(
     const id = sessionId()
     return id ? read(id) : undefined
   }
-  const view = transcripts.bindSession(sessionId)
   return {
     view: {
       ...view,

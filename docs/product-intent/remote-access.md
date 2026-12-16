@@ -54,6 +54,10 @@ A paired phone that is slow to draw or on a slow link stays attached to its mach
 
 Switching away from the phone app and back keeps the chat's scroll position, opened rows, and loaded history on screen while the phone reattaches, and reattaching starts the moment the app returns. Switching between open sessions does not reload the app, and a recently shown session appears at once with no loading screen and its draft as the person left it. Output that arrived while the reader was away appears in place. The selected session, the reader's place, and opened rows survive a runtime replacement and a switch between sessions of different runtime versions.
 
+## PI-REMOTE-043: A chat loads ahead of the reader
+
+On a phone, a chat opens at recent messages or the reader's saved place without waiting for the whole transcript. While the chat is on screen, the rest loads in the background without waiting for the person to scroll. Reading through messages that have loaded needs no tap or further wait for the connection.
+
 ## PI-REMOTE-009: A paired phone can open an asleep known project
 
 When the machine's account service is installed and the machine is awake, a paired phone lists every project this machine has opened from any local or remote surface. It shows each project as open or asleep and opens an asleep project with one tap. The row says Flywheel is starting until the project reports open, and says when Flywheel could not open it. A device is offered only projects the machine has opened and never names a path on the machine.

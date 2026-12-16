@@ -1,6 +1,6 @@
 import { computeBackoffMs, type BackoffOptions } from "../../../../infra/timing/backoff.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
-import type { OutputWindowSnapshot, TranscriptUnavailable } from "../../../transcript/transcript-protocol-types.js"
+import type { TranscriptUnavailable } from "../../../transcript/transcript-protocol-types.js"
 import { lostWithLane } from "../../runtime/connection-failures.js"
 
 /** What one transcript rejoin reports when it ends: what asked for it, how
@@ -26,10 +26,11 @@ export function isNotableRejoin(rejoin: TranscriptRejoin): boolean {
   return rejoin.outcome === "failed" || rejoin.queueWaitMs + rejoin.readMs >= SLOW_REJOIN_MS
 }
 
-/** Retry one authoritative window read. A lost lane waits for its successor;
- * exhausted reads return a failure without changing the resident presentation. */
-export async function readTranscriptWindow(options: {
-  readonly read: () => Promise<OutputWindowSnapshot>
+/** Retry one transcript read: a window, or a page of history. A lost lane
+ * waits for its successor; exhausted reads return a failure without changing
+ * the resident presentation. */
+export async function readTranscriptWindow<T>(options: {
+  readonly read: () => Promise<T>
   readonly disposed: () => boolean
   readonly lane: () => number
   readonly waitForLane: (lane: number) => Promise<void>
@@ -37,7 +38,7 @@ export async function readTranscriptWindow(options: {
   readonly maxAttempts: number
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- diagnostic sink: callers pass any caught value or context record for logging
   readonly onDiagnostic?: (message: string, detail?: unknown) => void
-}): Promise<{ readonly snapshot: OutputWindowSnapshot } | { readonly failure: TranscriptUnavailable } | undefined> {
+}): Promise<{ readonly snapshot: T } | { readonly failure: TranscriptUnavailable } | undefined> {
   for (let attempt = 0; ; attempt += 1) {
     const lane = options.lane()
     try {

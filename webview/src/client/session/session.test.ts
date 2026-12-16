@@ -213,6 +213,36 @@ test("selected session recovers an opaque settlement barrier before its view all
   } finally { gate.resolve(); session.dispose() }
 })
 
+test("settlement received during reload does not replace the window at the saved reading position", async () => {
+  const base = selectionConnection()
+  const first = Promise.withResolvers<void>()
+  const reads: string[] = []
+  const status = { ...statusView(), settledOutputPosition: 9 }
+  const query = runtimeQuery({
+    statusSnapshot: async request => ({ snapshotPosition: 10, views: request.sessionIds.map(sessionId => ({ sessionId, view: status })) }),
+    outputWindow: async ({ request }) => {
+      const { anchor } = request.range
+      reads.push(anchor.kind)
+      await first.promise
+      return { snapshotPosition: 10, totalBlocks: 320, visibleMessageCount: 320, range: {
+        kind: "ok", consistencyToken: "fixture", anchor, streamingToolText: {}, streamingOutputChars: 0,
+        blocks: [{ kind: "text", id: "reading", content: "Saved place", timestamp: 0 }],
+        window: { startBlockIndex: 120, endBlockIndex: 120, hasBefore: true, hasAfter: true, contentBytes: 0 },
+      } }
+    },
+  }, base.query)
+  const session = createRuntimeSession({ connection: { ...base, query }, initialSessionId: "cold-chat", initialBlockIndex: 120 })
+  try {
+    await settle()
+    assert.equal(session.statuses.get("cold-chat")?.settledOutputPosition, 9)
+    assert.equal(session.transcript?.windowCurrent, false)
+    first.resolve()
+    await settle()
+    assert.equal(session.transcript?.view.atTail, false)
+    assert.deepEqual(reads, ["atIndex"])
+  } finally { first.resolve(); session.dispose() }
+})
+
 test("only the client missing final public output recovers a numeric idle barrier", async () => {
   const gate = Promise.withResolvers<void>()
   const mounted = mountActivityStatus({

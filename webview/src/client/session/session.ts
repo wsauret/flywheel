@@ -136,6 +136,12 @@ export interface RuntimeSession extends SessionState, SessionInput {
    *  front of, or null to send it to the end. */
   reorder(sessionId: string, beforeSessionId: string | null): Promise<void>
   loadOlder(): Promise<boolean>
+  /** Pages the shown window forwards from where it left the live end. */
+  loadNewer(): Promise<boolean>
+  /** Whether the shown chat reads the rest of its history in the background
+   *  (`TranscriptStore.readAhead`). It applies to whichever chat is shown:
+   *  a chat that stops showing stops reading ahead. */
+  readAhead(on: boolean): void
   onChange(listener: () => void): () => void
   dispose(): void
 }
@@ -151,6 +157,8 @@ export interface RuntimeSessionOptions {
    *  open that fails says why in the pane. The reload never shows another
    *  session on its way back. */
   readonly initialSessionId?: string
+  /** The row the first read of the addressed session should include. */
+  readonly initialBlockIndex?: number
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- diagnostic sink: callers pass any caught value or context record for logging
   readonly onDiagnostic?: (message: string, detail?: unknown) => void
   /** The browser's notification surface. The page's own browser when absent. */
@@ -191,6 +199,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
   /** The shown session's resident views and the handle that keeps them. */
   let shown: { readonly id: string; readonly resident: ResidentSession; readonly handle: { release(): void } } | undefined
   const visible = (): ResidentSession | undefined => shown?.resident
+  let readingAhead = false
   // The seat a new chat takes, which the defaults decide.
   const defaultsSeat = createSeatReading({ connection, sessionId: undefined, slot: () => CHAT_SLOT, changed: () => emit() })
   const currentSeat = (): SeatReading => visible()?.seat ?? defaultsSeat
@@ -202,7 +211,9 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
   const emit = (): void => {
     const transcript = visible()?.transcript
     const barrier = sessionId === undefined ? undefined : readings.statuses.get(sessionId)?.settledOutputPosition
-    if (barrier !== undefined && barrier !== null && transcript?.view.atTail) {
+    // The empty view reports atTail before a reload reads the saved position.
+    // Only a current window can tell whether the live end needs recovery.
+    if (barrier !== undefined && barrier !== null && transcript?.windowCurrent && transcript.view.atTail) {
       transcript.recoverSettlement(typeof barrier === "object" ? barrier.recovery : barrier)
     }
     for (const listener of listeners) listener()
@@ -347,6 +358,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
       const kept = residents.get(next) !== undefined
       const resident = residents.use(next, (lanes) => createResidentSession({
         connection, lanes, sessionId: next, roles,
+        initialBlockIndex: open.address && next === options.initialSessionId ? options.initialBlockIndex : undefined,
         // A chat the runtime just created is empty, so its intro shows without a read.
         ...(open.created === true ? { knownEmpty: true } : {}),
         transcriptChanged(change, store) {
@@ -365,6 +377,8 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
       if (kept) void resident.transcript.open()
     }
     left?.handle.release()
+    if (left !== undefined && left.resident !== shown?.resident) left.resident.transcript.readAhead(false)
+    shown?.resident.transcript.readAhead(readingAhead)
     if (left !== undefined && left.id !== next) left.resident.show(false)
     defaultsSeat.show(next === undefined)
     shown?.resident.show(true)
@@ -713,6 +727,13 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     projectFiles: (request) => connection.query({ type: "projectFiles", request }),
     async loadOlder() {
       return await visible()?.transcript.loadOlder() ?? false
+    },
+    async loadNewer() {
+      return await visible()?.transcript.loadNewer() ?? false
+    },
+    readAhead(on) {
+      readingAhead = on
+      visible()?.transcript.readAhead(on)
     },
     submissions,
     onTranscriptChange(listener) { transcriptListeners.add(listener); return () => { transcriptListeners.delete(listener) } },

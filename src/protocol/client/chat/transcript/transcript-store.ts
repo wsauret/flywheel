@@ -9,9 +9,10 @@ import type { OutputRangeAnchor, TranscriptUnavailable } from "../../../transcri
 import { cursorKey, type RuntimePosition } from "../../../runtime/runtime-ui-protocol-types.js"
 import { createCursorIntake, isLaneBreak, type CursorIntake } from "../../runtime/cursor-intake.js"
 import type { RuntimeConnection } from "../../runtime/connection.js"
-import { bodyId, boundedWindow, coversResidentSpan, detachedDelta, detachedWindowFromRead, EMPTY_TRANSCRIPT_VIEW, showsNothingOfOutput, historicalThrough, aroundAnchor, residentTarget, notifyWatchLines, pageSplice, protectedCut, readerAccepts, recoveryAnchor, retainPayloads, rewrittenWindow, unchangedOwner, foldHydratedGroups, totalAfterDelta, transcriptRangeRequest, unheldUserMessages, windowFromRead, type AroundTarget, type ReadWindow, type WatchLineListener } from "./transcript-store-paging.js"
+import { bodyId, boundedWindow, coversResidentSpan, detachedDelta, detachedWindowFromRead, EMPTY_TRANSCRIPT_VIEW, showsNothingOfOutput, historicalThrough, aroundAnchor, residentTarget, notifyWatchLines, pageSplice, protectedCut, protectedWindow, readerAccepts, recoveryAnchor, retainPayloads, rewrittenWindow, unchangedOwner, foldHydratedGroups, tailUpserts, totalAfterDelta, transcriptRangeRequest, unheldUserMessages, windowFromRead, withPage, type AroundTarget, type ReadWindow, type TranscriptPage, type WatchLineListener } from "./transcript-store-paging.js"
+import { createTranscriptHistory } from "./paging/history.js"
 import type { BlockReplacement, TranscriptReader, TranscriptStatus, TranscriptView } from "./transcript-view.js"
-import { readTranscriptGroupChildren } from "./transcript-group-children.js"
+import { readTranscriptGroupChildren } from "./paging/group-children.js"
 import { createEmptyRenderEpisodes } from "./transcript-empty-render.js"
 import { createMutationEvidenceReader, type MutationEvidenceReader } from "./mutation-evidence.js"
 import { retainTranscriptEvidence } from "./transcript-evidence-lifetime.js"
@@ -126,6 +127,13 @@ export interface TranscriptStore {
   /** Page forwards from a window that left the tail. Same contract as
    *  `loadOlder`; a window that reaches the live end reattaches to it. */
   loadNewer(): Promise<boolean>
+  /** While on, reads the rest of the transcript's history in the background,
+   *  one page at a time back to its start, and keeps it with every block the
+   *  window trims, so paging through it waits for no read. Paging adopts held
+   *  pages only through the same splice proof as a read. The measured scroll
+   *  buffer and the live end of a following reader survive the window bound.
+   *  Off stops the walk; what is held stays while it is current. */
+  readAhead(on: boolean): void
   /** Drop resident blocks before an absolute index. Absolute indices stand,
    *  `hasBefore` flips so paging back re-fetches on demand: a client with a
    *  viewport keeps residency near what the reader sees. */
@@ -146,8 +154,11 @@ export interface TranscriptStoreOptions {
    *  watching would show a transcript that never moves. */
   readonly connection: Pick<RuntimeConnection, "query" | "subscribe" | "onLane" | "watchOutput">
   readonly sessionId: string
+  /** Open the first window around a saved reading position. A position no
+   *  longer in the transcript resolves to the live end. */
+  readonly initialBlockIndex?: number
   /** How many blocks a page asks for. Kept modest: the first paint should be
-   *  fast, and older pages arrive on demand. */
+   *  fast, independently of how many older pages remain. */
   readonly pageBlocks?: number
   readonly pageBytes?: number
   readonly maxResidentBlocks?: number
@@ -210,19 +221,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
   // read ends without a seed, unless live output stopped applying meanwhile.
   let parked: { readonly held: RuntimePosition; readonly applied: RuntimePosition | null } | undefined
   const cursorId = cursorKey(cursor)
-  // Overlapping calls in one direction share one read.
-  const pendingPages = new Map<"older" | "newer", Promise<boolean>>()
   const pendingBodies = new Map<string, { owner: FrontendOutputBlock; promise: Promise<void> }>()
-  const pageToward = (direction: "older" | "newer"): Promise<boolean> => {
-    const pending = pendingPages.get(direction)
-    if (pending !== undefined) return pending
-    let loaded = false
-    const operation = enqueue(async () => { loaded = await loadPage(direction) }).then(() => loaded).finally(() => {
-      if (pendingPages.get(direction) === operation) pendingPages.delete(direction)
-    })
-    pendingPages.set(direction, operation)
-    return operation
-  }
 
   const emit = (change: TranscriptChange): void => {
     if (change.kind === "deltas" && seedingAdopted !== undefined) {
@@ -230,6 +229,8 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
       return
     }
     for (const listener of listeners) listener(change)
+    // A live change can drop held history, so the walk refills it unasked.
+    if (change.kind === "window" || change.kind === "status" || change.kind === "deltas") history.pump()
   }
 
   /** Runs one read-and-write operation after every earlier one. An operation
@@ -252,6 +253,27 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
   }
 
   const rangeRequest = (anchor: OutputRangeAnchor) => transcriptRangeRequest(anchor, pageBlocks, pageBytes, options.includeThinkingContent)
+  const retried = <T>(read: () => Promise<T>) => readTranscriptWindow({
+    read, disposed: () => disposed, lane: () => lane,
+    waitForLane: async (readLane) => { if (lane === readLane) await laneOpened.promise },
+    backoff: recoveryBackoff, maxAttempts: recoveryMaxAttempts, onDiagnostic: options.onDiagnostic,
+  })
+  const queryRange = async (anchor: OutputRangeAnchor, readingAhead: boolean, signal: AbortSignal) => {
+    const request = rangeRequest(anchor)
+    // A forward page can rejoin the live end while the reader is still
+    // several screens away. A second read around the reader would drop it.
+    if (readingAhead && anchor.kind === "afterBlock") {
+      const { range, snapshotPosition } = await options.connection.query({ type: "outputWindow", sessionId: options.sessionId, request: { range: request } }, { signal })
+      return { ...range, tailPosition: snapshotPosition }
+    }
+    return options.connection.query({ type: "outputRange", sessionId: options.sessionId, request }, { signal })
+  }
+  const history = createTranscriptHistory({
+    pageBlocks, window: () => view, ready: () => !disposed && status === "ready" && intake.heldPosition !== null && intake.pendingCount === 0,
+    enqueue, adopt: adoptPage, query: queryRange,
+    failed: (direction, cause) => options.onDiagnostic?.(`${direction} transcript page failed`, cause),
+    connection: options.connection,
+  })
 
   const settlement = createTranscriptSettlementRecovery({
     disposed: () => disposed,
@@ -301,12 +323,18 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
    *  commits without the whole-window pass while each rewrite keeps its slot's
    *  identity: at the residency bound that pass is most of what a streaming
    *  delta costs, and a client applies deltas for every session it keeps. */
-  function commitWindow(next: TranscriptView, keep: "newest" | "oldest" = "newest", preparedIndex?: Map<string, number>, rewrites?: readonly BlockReplacement[], protect = true): number {
+  function commitWindow(next: TranscriptView, settings: {
+    keep?: "newest" | "oldest"; page?: "older" | "newer"; protect?: boolean; read?: ReadWindow
+    index?: Map<string, number>; rewrites?: readonly BlockReplacement[]
+  } = {}): number {
+    const { keep = "newest", page, protect = true, index: preparedIndex, rewrites } = settings
     const previous = view
     const rewritten = rewrites && rewrittenWindow(next, view, blockIndex, rewrites)
     if (rewritten) { view = rewritten; retainTranscriptEvidence(mutationEvidence, previous, view, rewrites); return 0 }
     const reader = protect ? options.reader?.() : undefined
-    const bounded = boundedWindow(next, view, blockIndex, maxResident, keep, reader?.following === false ? reader.blockIds : [])
+    const bounded = boundedWindow(next, view, blockIndex, maxResident, keep, protectedWindow(reader, next, page))
+    if (settings.read) history.snapshot(settings.read, next)
+    else history.trim(next, bounded.droppedHead, bounded.view.blocks.length)
     // While detached the window shows no live output, so each crossing is the
     // first thing to read when a pane stops following its session.
     if (bounded.view.atTail !== view.atTail) options.onDiagnostic?.(`transcript window ${bounded.view.atTail ? "rejoined" : "detached from"} the live end`, { start: bounded.view.startBlockIndex, count: bounded.view.blocks.length, total: bounded.view.totalBlocks, hasNewer: bounded.view.hasNewer, keep })
@@ -318,6 +346,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
 
   function applyDelta(input: OutputDelta, position: RuntimePosition, previousPosition: RuntimePosition): void {
     if (options.onWatchLines) notifyWatchLines(input, view.totalBlocks, options.onWatchLines)
+    history.apply(input, position)
     let delta = input
     const visibleMessageCount = delta.visibleMessageCount ?? view.visibleMessageCount
     const streamingOutputChars = delta.streamingOutputChars ?? view.streamingOutputChars
@@ -376,7 +405,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
       hasNewer: view.hasNewer,
       consistencyToken: view.consistencyToken,
       historicalThroughIndex: view.historicalThroughIndex,
-    }, "newest", draftIndex, slotsOnly ? replaced : undefined)
+    }, { index: draftIndex, rewrites: slotsOnly ? replaced : undefined })
     const structural = delta.truncateTo !== undefined || droppedHead > 0 || displaced || draft.blocks.length !== view.blocks.length
     emit({ kind: "deltas", replaced, structural, streamingChanged })
     // A patch that a seed drains belongs to that read's render.
@@ -389,18 +418,13 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
    *  the window stays and the next attach reads again. */
   async function readWindow(anchor: OutputRangeAnchor = { kind: "tail" }, purpose: "window" | "proof" = "window"): Promise<ReadWindow | undefined> {
     const settlementRecovery = anchor.kind === "tail" ? settlement.requestedBarrier : undefined
-    const result = await readTranscriptWindow({
-      read: () => options.connection.query({ type: "outputWindow", sessionId: options.sessionId, request: { range: rangeRequest(anchor) } }),
-      disposed: () => disposed, lane: () => lane,
-      waitForLane: async (readLane) => { if (lane === readLane) await laneOpened.promise },
-      backoff: recoveryBackoff, maxAttempts: recoveryMaxAttempts, onDiagnostic: options.onDiagnostic,
-    })
+    const result = await retried(() => options.connection.query({ type: "outputWindow", sessionId: options.sessionId, request: { range: rangeRequest(anchor) } }))
     if (result === undefined) return undefined
     if ("failure" in result) {
       if (purpose === "window") setStatus("recovery-failed", result.failure)
       return undefined
     }
-    const { snapshot } = result
+    const snapshot = result.snapshot
     const range = snapshot.range
     if (range.kind === "unavailable") {
       if (purpose === "window") setStatus("unavailable", range.unavailable)
@@ -432,7 +456,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
   /** Adopt authoritative coordinates before draining pending deltas. Anchored
    * recovery preserves the presentation generation; explicit navigation does not. */
   function install(tail: ReadWindow, reason: "install" | "around" | "merge" = "install"): void {
-    commitWindow(windowFromRead(tail, view, blockIndex), "newest", undefined, undefined, reason === "merge")
+    commitWindow(windowFromRead(tail, view, blockIndex), { protect: reason === "merge", read: tail })
     // Seeding after the view is installed, never before: the position and
     // the bytes it describes have to become resident together, or a patch
     // arriving between them applies to a window that is not there yet.
@@ -453,18 +477,10 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
     if (start === null || freshStart === null) return false
     const end = start + view.blocks.length
     if (freshStart < start || freshStart > end) return false
-    const freshEnd = freshStart + tail.range.blocks.length
     const draft: MutableOutputView = { blocks: [...view.blocks], streamingToolText: tail.range.streamingToolText }
     const draftIndex = new Map(blockIndex)
     let groups = view.groups
-    const delta: OutputDelta = {
-      visibleMessageCount: tail.visibleMessageCount,
-      // A live end that ends before the resident one is a repave. Saying so
-      // lets the upserts replace the identities the repave changed.
-      ...(freshEnd < end ? { truncateTo: freshEnd } : {}),
-      blocks: tail.range.blocks.map((block, offset) => ({ kind: "upsert" as const, index: freshStart + offset, blockId: blockIdentity(block), block })),
-    }
-    const applied = applyOutputDelta(draft, delta, draftIndex, start, (_index, _prior, next) => {
+    const applied = applyOutputDelta(draft, tailUpserts(tail, freshStart, end), draftIndex, start, (_index, _prior, next) => {
       groups = foldHydratedGroups(groups, next)
     })
     if (!applied) return false
@@ -484,7 +500,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
       hasNewer: false,
       consistencyToken: tail.range.consistencyToken,
       historicalThroughIndex: historicalThrough(tail.range, view.historicalThroughIndex),
-    })
+    }, { read: tail })
     settlement.recordTailProof(tail.settlementRecovery)
     publishSeededWindow(tail, "merge")
     return true
@@ -514,6 +530,8 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
    * work, such as a slow page, and the intake holds only while the read runs:
    * a read that ends without a seed puts the anchor back that it set aside. */
   function rejoin(cause: "attach" | "repair" | "latest" | "repave", holdLive = false): Promise<void> {
+    // Moved coordinates and missed live output leave no held page current.
+    if (cause === "repave" || cause === "repair") history.reset()
     retainRejoinIntent(cause)
     if (holdLive) unanchorLive()
     if (rejoinPending) {
@@ -533,7 +551,9 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
           if (view.blocks.length === 0 && status !== "ready") setStatus("loading")
           const intent = rejoinIntent
           rejoinIntent = "merge"
-          const anchor = recoveryAnchor(view, blockIndex, options.reader?.(), intent === "latest")
+          const anchor: OutputRangeAnchor = windowGeneration === 0 && options.initialBlockIndex !== undefined && intent !== "latest"
+            ? { kind: "atIndex", blockIndex: options.initialBlockIndex }
+            : recoveryAnchor(view, blockIndex, options.reader?.(), intent === "latest")
           // From here the read's seed answers for what arrives, and drains the
           // hold in position order. A read that ends without a seed puts back
           // the anchor set aside here, or, with none, gives the hold its
@@ -562,6 +582,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
           else if (intent === "repave" || (intent === "latest" && !view.atTail)) install(tail)
           else if (!view.atTail) {
             view = { ...view, hasNewer: view.hasNewer || tail.totalBlocks > view.totalBlocks, visibleMessageCount: tail.visibleMessageCount, streamingOutputChars: tail.range.streamingOutputChars }
+            history.snapshot(tail, windowFromRead(tail, view, blockIndex))
             intake.seed(tail.snapshotPosition)
             emit({ kind: "status" })
             record.outcome = "seeded"
@@ -589,77 +610,41 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
     intake.seed(resumed.held)
   }
 
-  /** One page toward an edge, spliced onto the resident window when it meets
-   *  it. The runtime resolves a block anchor against `blockIdentity`, the
-   *  kind-prefixed form; a raw id matches nothing and the affordance would
-   *  stay offered forever with nothing ever loading. */
-  async function loadPage(direction: "older" | "newer"): Promise<boolean> {
+  /** Only a stale splice (undefined) calls for another read. Refusing to
+   *  move a following reader past the live end needs no further work. */
+  function adoptPage(direction: "older" | "newer", page: TranscriptPage, held: boolean, readingAhead: boolean): boolean | undefined {
     if (disposed) return false
-    if (direction === "older" ? !view.hasBefore : view.atTail) return false
-    const edge = direction === "older" ? view.blocks[0] : view.blocks.at(-1)
-    if (!edge) return false
-    const anchorId = blockIdentity(edge)
-    try {
-      const page = await options.connection.query({
-        type: "outputRange",
-        sessionId: options.sessionId,
-        request: rangeRequest({ kind: direction === "older" ? "beforeBlock" : "afterBlock", blockId: anchorId }),
-      })
-      if (disposed || page.kind === "unavailable") return false
-      const splice = pageSplice(direction, page, view, blockIndex)
-      if (splice.kind === "refused") {
-        // Saying so beats leaving the affordance offered forever with no explanation.
-        options.onDiagnostic?.(splice.reason, { anchor: anchorId })
-        // A runtime splice can move this seam while the page is pending.
-        // Recover the reader's span before a later page uses new coordinates.
-        if (direction === "newer") void rejoin("repave")
-        return false
-      }
-      if (direction === "older") {
-        commitWindow({
-          ...view,
-          blocks: [...splice.blocks, ...view.blocks],
-          startBlockIndex: splice.pageStart,
-          hasBefore: page.window.hasBefore,
-          consistencyToken: page.consistencyToken,
-          historicalThroughIndex: historicalThrough(page, view.historicalThroughIndex),
-        }, "oldest")
-        emit({ kind: "window", reason: "older", adopted: splice.blocks })
-        return true
-      }
-      // A page that reaches the live end reattaches the window to it. This read
-      // carries no position, so the window keeps the detached window's null
-      // live coverage until the tail read below merges what arrived since and
-      // seeds the intake, which holds every patch until then.
-      const reachesTail = !page.window.hasAfter
-      commitWindow({
-        ...view,
-        blocks: [...view.blocks, ...splice.blocks],
-        totalBlocks: Math.max(view.totalBlocks, splice.pageEnd + 1),
-        atTail: reachesTail,
-        hasNewer: !reachesTail,
-        consistencyToken: page.consistencyToken,
-        historicalThroughIndex: historicalThrough(page, view.historicalThroughIndex),
-      }, "newest")
-      emit({ kind: "window", reason: "newer", adopted: splice.blocks })
-      if (reachesTail) void rejoin("attach", true)
-      return true
-    } catch (cause) {
-      options.onDiagnostic?.(`${direction} transcript page failed`, cause)
-      return false
+    const reader = options.reader?.()
+    const keepLive = direction === "older" && view.atTail && readingAhead && reader?.following && !reader.nearby
+    if (keepLive && view.blocks.length >= maxResident) return false
+    const splice = pageSplice(direction, page, view, blockIndex)
+    if (splice.kind === "refused") {
+      const edge = direction === "older" ? view.blocks[0] : view.blocks.at(-1)
+      options.onDiagnostic?.(splice.reason, { anchor: edge && blockIdentity(edge), held })
+      // A runtime splice can move this seam while the page is pending.
+      if (!held && direction === "newer") void rejoin("repave")
+      return undefined
     }
+    commitWindow(withPage(direction, view, splice, page, intake.heldPosition), { keep: direction === "newer" || keepLive ? "newest" : "oldest", page: direction })
+    emit({ kind: "window", reason: direction, adopted: splice.blocks })
+    // A trimmed tail can return with its original, uninterrupted coverage.
+    // A fresh range has no such position and needs an authoritative read.
+    if (direction === "newer" && view.atTail && view.appliedOutputPosition === null) void rejoin("attach", true)
+    return true
   }
 
   const unsubscribe = options.connection.subscribe((event) => {
     if (disposed || event.type !== "patch") return
     const { patch } = event
-    intake.accept(patch)
+    // The intake also answers "gap" for patches belonging to other cursors.
+    if (intake.accept(patch) === "gap" && cursorKey(patch.cursor) === cursorId) history.cancel()
     if (rejoining !== undefined) rejoining.heldPatches = Math.max(rejoining.heldPatches, intake.pendingCount)
     const carried = isOutputPayload(patch.payload) && cursorKey(patch.cursor) === cursorId ? unheldUserMessages(patch.payload.delta, blockIndex) : []
     if (carried.length > 0) emit({ kind: "carried", blocks: carried })
     // The intake forgot its position with the lane, so the window proves no
     // live coverage until the next lane's tail read seeds it again.
     if (isLaneBreak(patch)) {
+      history.reset()
       unanchorLive()
       emit({ kind: "status" })
     }
@@ -672,6 +657,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
   const stopLanes = options.connection.onLane((next) => {
     const first = lane === 0
     lane = next
+    history.reset()
     releaseWatch()
     releaseWatch = options.connection.watchOutput(options.sessionId)
     laneOpened.resolve()
@@ -688,14 +674,17 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
     get status() { return status },
     get windowCurrent() { return status === "ready" && intake.heldPosition !== null },
     get unavailable() { return unavailable },
-    loadOlder: () => pageToward("older"),
-    loadNewer: () => pageToward("newer"),
+    loadOlder: () => history.load("older"),
+    loadNewer: () => history.load("newer"),
+    readAhead: history.readAhead,
     dropBefore(blockIndexToKeep) {
       const start = view.startBlockIndex
       const cut = protectedCut(blockIndexToKeep, start, blockIndex, options.reader?.())
       if (start === null || cut <= start || cut - start >= view.blocks.length) return
       const blocks = view.blocks.slice(cut - start)
-      commitWindow({ ...view, blocks, startBlockIndex: cut, hasBefore: true }, "oldest")
+      const kept = { ...view, blocks, startBlockIndex: cut, hasBefore: true }
+      history.trim(view, cut - start, kept.blocks.length)
+      commitWindow(kept, { keep: "oldest" })
       emit({ kind: "window", reason: "drop", adopted: [] })
     },
     hydrateBody(blockId) {
@@ -806,7 +795,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
           if (range.anchor.kind === "tail" || !range.window.hasAfter) {
             install(window, range.anchor.kind === "tail" ? "install" : "around")
           } else {
-            commitWindow(detachedWindowFromRead(window, view))
+            commitWindow(detachedWindowFromRead(window, view), { read: window })
             // Seeded at the read's own position even though the window is not
             // the tail: the intake then counts the live end as newer rather
             // than as a gap that would resnapshot away from where the person
@@ -826,6 +815,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
       disposed = true
       mutationEvidence.dispose()
       settlement.dispose()
+      history.reset()
       stopLanes()
       releaseWatch()
       laneOpened.resolve()

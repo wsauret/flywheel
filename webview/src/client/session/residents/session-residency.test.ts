@@ -30,8 +30,9 @@ const text = (id: string): FrontendOutputBlock => ({ kind: "text", id, content: 
 
 interface Read { readonly type: string; readonly sessionId?: string }
 
-/** A runtime with `count` live chats whose lanes and output the test controls. */
-function residentConnection(count: number, bodyBytes = BODY_BYTES) {
+/** A runtime with `count` live chats whose lanes and output the test controls.
+ *  With `history`, each tail sits after one older block that a page read answers. */
+function residentConnection(count: number, bodyBytes = BODY_BYTES, history = false) {
   const listeners = new Set<(event: FrontendEvent) => void>()
   const lanes = fakeLanes()
   const reads: Read[] = []
@@ -70,8 +71,12 @@ function residentConnection(count: number, bodyBytes = BODY_BYTES) {
         failingWindows.set(request.sessionId, failures - 1)
         throw new Error("the window read failed")
       }
-      return tailWindow([...tails.get(request.sessionId) ?? []], { snapshotPosition: position })
+      return tailWindow([...tails.get(request.sessionId) ?? []], { snapshotPosition: position, startBlockIndex: history ? 1 : 0 })
     },
+    outputRange: async (request) => ({
+      kind: "ok", consistencyToken: "fixture", anchor: request.request.anchor, streamingToolText: {}, streamingOutputChars: 0,
+      blocks: [text(`${request.sessionId}-0`)], window: { startBlockIndex: 0, endBlockIndex: 0, hasBefore: false, hasAfter: true, contentBytes: 0 },
+    }),
     outputBlockBody: async (request) => ({ blockId: request.request.blockId, content: "x".repeat(bodyBytes) }),
     mutationFiles: async (request) => ({
       kind: "available", sessionId: request.sessionId, manifest: request.manifest, requestedOffset: request.offset, offset: request.offset,
@@ -521,5 +526,32 @@ test("a move off a shown session asks the surfaces for their state while the pan
     assert.equal(session.memory("chat-0")?.place?.reading.sessionId, "chat-0")
     assert.equal(session.memory("chat-1")?.place, undefined)
     assert.equal(session.memory("never-shown"), undefined)
+  } finally { session.dispose() }
+})
+
+test("only the shown chat reads its history ahead, the chat shown next takes over, and what it held pages back with no read", async () => {
+  const fake = residentConnection(2, BODY_BYTES, true)
+  const session = createRuntimeSession({ connection: fake.connection })
+  try {
+    await settle()
+    await session.select("chat-1")
+    await session.select("chat-0")
+    await settle()
+    const ranges = (from: number) => fake.readsSince(from).filter((read) => read.startsWith("outputRange"))
+    const from = fake.reads.length
+    session.readAhead(true)
+    await settle()
+    assert.deepEqual(ranges(from), ["outputRange chat-0"], "the hidden resident reads nothing")
+    await session.select("chat-1")
+    await settle()
+    assert.deepEqual(ranges(from), ["outputRange chat-0", "outputRange chat-1"], "the chat shown next reads ahead in its place")
+    session.readAhead(false)
+    await session.select("chat-0")
+    await session.select("chat-1")
+    await settle()
+    assert.equal(session.transcript?.view.hasBefore, true)
+    const paged = fake.reads.length
+    assert.equal(await session.loadOlder(), true)
+    assert.deepEqual(ranges(paged), [], "what it held stays, so paging back reads nothing")
   } finally { session.dispose() }
 })

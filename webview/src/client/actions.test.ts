@@ -55,6 +55,27 @@ function actionsFixture(session: Partial<RuntimeSession> = {}, connection: Runti
 const flush = async () => { for (let index = 0; index < 20; index += 1) await Promise.resolve() }
 
 describe("action owner", () => {
+  test("paging at a new position in the same chat does not join the abandoned page", async () => {
+    for (const method of ["loadOlder", "loadNewer"] as const) {
+      const previous = Promise.withResolvers<boolean>()
+      const next = Promise.withResolvers<boolean>()
+      let request = previous
+      const { actions } = actionsFixture({ [method]: () => request.promise })
+      const key = actionKey(method === "loadOlder" ? "load-older" : "load-newer", "chat-1")
+      try {
+        const old = actions[method]()
+        request = next
+        const current = actions[method]()
+        previous.resolve(false)
+        assert.equal(await old, false)
+        assert.equal(actions.working(key), true, "only the new window can finish its own page")
+        next.resolve(true)
+        assert.equal(await current, true)
+        assert.equal(actions.working(key), false)
+      } finally { next.resolve(false); actions.dispose() }
+    }
+  })
+
   test("delayed command surfaces retain their placement and yield to newer opening intent", async () => {
     for (const scenario of ["matching", "switch", "return", "sheet", "invocation", "global", "global-sheet", "mismatch"] as const) {
       const gate = Promise.withResolvers<CommandOutcome>()
