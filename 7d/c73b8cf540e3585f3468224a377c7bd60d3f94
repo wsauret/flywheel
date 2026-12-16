@@ -1,0 +1,16 @@
+bench/shared/runtime.ts
+  h_4b47e9e4a8b456 191
+tests/unit/bench/runtime.test.ts
+  h_4b47e9e4a8b456 82,90-102
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7dc73b8cf540e3585f3468224a377c7bd60d3f94",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
