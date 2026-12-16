@@ -79,7 +79,7 @@ function composition(
 describe("benchmark process runtime", () => {
   const directory = temporaryDirectories();
 
-  it("restricts the captured registry and shares one transport budget across benchmark clients", async () => {
+  it("keeps code mode available while restricting the provider registry and sharing one benchmark transport budget", async () => {
     const root = realpathSync(directory("benchmark-guard-"));
     const modelsClient = getSharedModelsClient(join(root, ".flywheel"));
     using _refresh = spyOn(modelsClient, "refresh").mockResolvedValue(undefined);
@@ -87,6 +87,19 @@ describe("benchmark process runtime", () => {
     writeFileSync(authSnapshot, JSON.stringify({ profile: "fixture", credentials: {} }), { mode: 0o600 });
     const includedChatGPT = { models: [COST_INFO.id], maxRequests: 1 };
     await using runtime = await createBenchmarkRuntime(root, { accountHome: root, authProfile: "fixture", authSnapshot, includedChatGPT });
+    const has = await runtime.deps.planCapabilities({
+      purpose: { kind: "persona-benchmark" },
+      conversation: { kind: "stateless" },
+      lifecycle: { kind: "one-shot" },
+      executionCwd: root,
+      projectRoot: root,
+      accountHome: runtime.deps.accountHome,
+      userDataRoot: runtime.deps.userDataRoot,
+      toolNames: ["read", "code"],
+      onEvent: () => {},
+    });
+    expect(has("read")).toBe(true);
+    expect(has("code")).toBe(true);
     const { providers, connection } = await runtime.deps.captureProviderConnection();
     expect([...providers.factories.keys()]).toEqual(["chatgpt"]);
     expect(providers.selection.definitions[0]).toMatchObject({ billing: "subscription", paidModes: [] });

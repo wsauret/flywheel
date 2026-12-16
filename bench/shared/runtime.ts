@@ -188,6 +188,7 @@ const PRODUCTION_COMPOSITION: BenchmarkRuntimeComposition = {
         ...directories,
         definitions,
         moduleSelection,
+        moduleServices: moduleServices.services,
         launcher: launcher.scope,
         resolveKey,
         ...(snapshot ? { overrides: { connection: snapshot.connection } } : {}),
