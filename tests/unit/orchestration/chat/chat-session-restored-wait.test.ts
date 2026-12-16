@@ -21,6 +21,7 @@ import { dropReplyWait, holdReplyWait } from "../../../../src/orchestration/sess
 import { readChatTurnEndEvidence } from "../../../../src/orchestration/session/control/chat-session-run-evidence.js"
 import { messageDisposition } from "../../../../src/orchestration/session/message-disposition.js"
 import { SILENT_REPLY_NUDGE } from "../../../../src/orchestration/agent-runtime/loop/reply-nudge.js"
+import { entryActivity } from "../../../../src/orchestration/session-store/activity.js"
 
 describe("a restored background wait", () => {
   const temporary = temporaryDirectories()
@@ -72,6 +73,52 @@ describe("a restored background wait", () => {
       await chat.dispose()
       store.close()
     }
+  })
+
+  it("resumes activity and counts only work time when /restart interrupts an unanswered follow-up", async () => {
+    await using cleanup = new AsyncDisposableStack()
+    const ctx = cleanup.adopt(createSupervisorTestContext(), disposeSupervisorTestContext)
+    const sessionId = "chat-followup"
+    const conversationId = "conversation-followup"
+    const savedMs = 5_000
+    const resumedAt = Date.now() + 60_000
+    const followUp = "Send the second answer."
+    ctx.sessionStore.openSessionRuntime({ sessionId, conversationId, accumulatedActiveMs: savedMs })
+    let generatingSince: number | null | undefined
+    const { chat, calls, parked } = await createStoredChatSession({
+      sessionId, conversationId, projectRoot: ctx.baseDir, reader: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store),
+      seed: async (tree) => {
+        await tree.appendMessage({ kind: "user", content: "Send the first answer.", origin: "human" })
+        await tree.appendMessage({ kind: "assistant", content: [{ type: "text", text: "First answer." }] })
+        await tree.appendMessage({ kind: "user", content: followUp, origin: "human" })
+        await appendTurnEnd(tree, interruptedTurnEnd("replacement"))
+      },
+      overrides: {
+        updateEntry: (patch) => {
+          ctx.sessionStore.updateChatEntry(sessionId, patch)
+          const entry = ctx.sessionStore.get(sessionId)!
+          if (entryActivity(entry) === "generating") {
+            generatingSince = entry.streamingStartedAt
+            setSystemTime(new Date(resumedAt + 1_000))
+          }
+        },
+      },
+    })
+    cleanup.defer(() => chat.dispose())
+    cleanup.defer(() => { setSystemTime() })
+    setSystemTime(new Date(resumedAt))
+    await chat.hold()
+    await parked(1)
+    await chat.awaitLogicalTurnDurability()
+    expect(calls).toHaveLength(1)
+    const inputs = calls[0]!.flatMap(message => message.kind === "user" ? [message.content] : [])
+    expect(inputs.filter(input => input === followUp)).toHaveLength(1)
+    expect(inputs).not.toContain(CONTINUATION_MESSAGES.resumed)
+    expect(generatingSince).toBe(resumedAt)
+    const finished = ctx.sessionStore.get(sessionId)!
+    expect(entryActivity(finished)).toBe("idle")
+    expect(finished.streamingStartedAt).toBeNull()
+    expect(finished.accumulatedActiveMs).toBe(savedMs + 1_000)
   })
 
   it("waits for an owed child to register before deciding whether anything is pending", async () => {

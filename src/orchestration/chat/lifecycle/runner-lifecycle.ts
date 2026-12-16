@@ -237,9 +237,12 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
     const restoredWait = maintenance && !maintenance.personWait ? restored?.restoredWait : undefined
     const continuedWait = maintenance?.personWait || turn.resumes ? restored?.continuedWait : undefined
     if (!isLiveTurn(turn)) throw new AgentTurnAborted()
-    // Input that landed while a planned cut held the wait continues the turn
-    // with a request and no logical start.
-    if (firstBuild && restoredWait?.requestOwed) turnStops.started()
+    // The loop answers input already in history without a logical turn start.
+    // Resume the activity clock here, as for a live wait that woke on input.
+    if (firstBuild && restoredWait?.requestOwed) {
+      turnStops.started()
+      emit("agent.turn.resumed", { sessionId, data: {} })
+    }
     await moduleHosts.replay(treeContext.messages)
 
     const busBridge = createRunnerBusBridge({ emit, sessionId, isLive: () => isLiveTurn(turn) })
