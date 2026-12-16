@@ -1,0 +1,26 @@
+AGENTS.md
+  h_4b47e9e4a8b456 147-154
+tests/unit/cli/subcommand-help.test.ts
+  h_4b47e9e4a8b456 10,118-120,129-130
+tests/unit/orchestration/modules/provider-google-antigravity/acp/errors.test.ts
+  h_4b47e9e4a8b456 1,15,33,67
+tests/unit/orchestration/modules/provider-google-antigravity/catalog/catalog.test.ts
+  h_4b47e9e4a8b456 2,191,241,265
+tests/unit/orchestration/modules/provider-google-antigravity/request/bridge.test.ts
+  h_4b47e9e4a8b456 233
+tests/unit/orchestration/modules/provider-google-antigravity/stream-map.test.ts
+  h_4b47e9e4a8b456 13,186,198
+tests/unit/orchestration/modules/provider-google-antigravity/usage/conversation-usage.test.ts
+  h_4b47e9e4a8b456 2,9,79,111,137
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "707b7b7c0fd61f33550a13f622d2a7df6225e229",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
