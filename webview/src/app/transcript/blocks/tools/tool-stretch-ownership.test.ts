@@ -2,7 +2,6 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import { mountToolGroup } from "../../render-ownership-loader-fixture.js"
-import { mutationEvidenceFixture } from "../../../../../../tests/fixtures/mutation-evidence-fixture.js"
 
 const call = (id: string, status: "streaming" | "completed"): FrontendToolEntry => ({
   kind: "tool", id, name: "bash", action: "shell_exec", status, timestamp: 0,
@@ -61,7 +60,7 @@ test("an unrelated processor hold updates the command without rereading file lab
   }))
   const mounted = mountToolGroup([...files, call("command", "streaming")])
   try {
-    assert.match(mounted.text(), /Readone\.ts.*Readtwo\.ts/)
+    assert.match(mounted.text(), /Readone\.ts, two\.ts/)
     assert.ok(reads > 0)
     reads = 0
     mounted.publish({ processStatus: { activeForegroundBashToolCallIds: ["command"], processorHeldToolCallIds: ["command"], activeBackgroundCommands: [] } })
@@ -281,25 +280,105 @@ test("a jump reveals every call of a closed group after reload", () => {
   } finally { mounted.dispose() }
 })
 
-test("consecutive reads have separate details that survive updates and close independently", () => {
+test("a read grows into one disclosure without losing its open preview or the individual results", () => {
+  const read = (id: string, path: string): FrontendToolEntry => ({
+    ...call(id, "completed"), name: "read", action: "file_read", linkUri: `file:///repo/src/${path}`,
+    presentation: { name: "Read", detail: `src/${path}:2-40` },
+    content: Array.from({ length: 39 }, (_, i) => `${id}_${i}`).join("\n"),
+  })
+  const first = read("one", "index.ts")
+  const second = { ...read("two", "index.ts"), runCategoryOverride: "execute" as const, linkUri: "file:///repo/src/index.ts:2-40" }
+  const mounted = mountToolGroup([first], undefined, false, true)
+  try {
+    assert.equal(mounted.details()[0]?.textContent, "index.ts")
+    const header = childButtons(mounted)[0]
+    toggleChild(mounted)
+    const preview = mounted.elements().find(node => node.tag === "pre")
+    assert.ok(preview)
+    assert.match(mounted.text(), /one_19/)
+    assert.doesNotMatch(mounted.text(), /one_20/)
+    const more = mounted.elements().find(node => node.textContent === "Show all" && node.tag === "button")?.properties.onClick
+    if (typeof more !== "function") throw new Error("Missing preview disclosure")
+    more()
+    const blocks = [first, second, call("stop", "completed"), read("three", "later.ts")]
+    mounted.publish({ blocks })
+    assert.equal(childButtons(mounted)[0], header)
+    assert.equal(mounted.details()[0]?.textContent, "index.ts, index.ts")
+    assert.equal(childButtons(mounted).length, 3)
+    assert.ok(mounted.elements().includes(preview))
+    assert.match(mounted.text(), /one_38/)
+    assert.match(mounted.text(), /two_19/)
+    assert.doesNotMatch(mounted.text(), /two_20|three_0/)
+    assert.deepEqual(mounted.fileLinks().map(node => node.textContent), ["index.ts:2-40", "index.ts:2-40"])
+    for (const link of mounted.fileLinks()) {
+      const click = link.properties.onClick
+      assert.ok(typeof click === "function")
+      click()
+    }
+    assert.deepEqual(mounted.openedFiles(), ["/repo/src/index.ts", "/repo/src/index.ts"])
+    assert.match(mounted.text(), /Ran a command, used 3 tools/)
+    toggleChild(mounted)
+    assert.doesNotMatch(mounted.text(), /one_0|two_0/)
+    toggleChild(mounted)
+    assert.match(mounted.text(), /two_0/)
+    const secondPreview = mounted.elements().filter(node => node.tag === "pre")[1]
+    assert.ok(secondPreview)
+    mounted.publish({ blocks, startBlockIndex: 1, hasBefore: true })
+    mounted.publish({ blocks: [read("prior", "older.ts"), ...blocks], startBlockIndex: 0, hasBefore: false })
+    mounted.frame()
+    assert.equal(mounted.details()[0]?.textContent, "older.ts, index.ts, index.ts")
+    assert.ok(mounted.elements().includes(secondPreview))
+    toggleChild(mounted)
+    assert.doesNotMatch(mounted.text(), /prior_0|one_0|two_0/)
+    assert.equal(mounted.reading()?.open.includes("tool:one"), false)
+  } finally { mounted.dispose() }
+})
+
+test("a read run fetches omitted bodies only in view or on a search landing", () => {
+  const reads = ["a", "b", "c"].map(id => ({
+    ...call(id, "completed"), name: "skill", action: "file_read" as const, content: undefined, contentOmittedLines: 80,
+    presentation: { name: "Load Skill", detail: id },
+  }))
+  const streaming = { ...reads[1]!, status: "streaming" as const, contentOmittedLines: 0 }
+  const mounted = mountToolGroup([reads[0]!, streaming, reads[2]!])
+  try {
+    assert.equal(mounted.details()[0]?.textContent, "a, b, c")
+    toggleChild(mounted)
+    const bodies = mounted.elements().filter(node => node.properties.class === "tool-body")
+    assert.equal(bodies.length, 3)
+    assert.deepEqual(mounted.hydrationRequests, [])
+    mounted.show(bodies[0]!)
+    assert.deepEqual(mounted.hydrationRequests, ["a"])
+    mounted.markBlock("tool:c")
+    assert.deepEqual(mounted.hydrationRequests, ["a", "c"])
+    mounted.publish({ blocks: [...reads, { ...reads[0]!, id: "failed", status: "error", errorMessage: "Not found" }] })
+    assert.match(mounted.text(), /Not found/)
+    assert.deepEqual(mounted.hydrationRequests, ["a", "c"])
+    mounted.show(bodies[1]!)
+    assert.deepEqual(mounted.hydrationRequests, ["a", "c", "b"])
+  } finally { mounted.dispose() }
+})
+
+test("a read run keeps each file action through updates and restores its shared disclosure", () => {
   const reads = ["one", "two"].map(id => ({
     ...call(id, "completed"), name: "read", action: "file_read" as const,
     presentation: { name: "Read", detail: `src/${id}.ts` }, linkUri: `file:///repo/src/${id}.ts`, content: `source_${id}`,
   }))
   const mounted = mountToolGroup(reads, undefined, false, true)
   try {
-    assert.equal(mounted.details().length, 2)
+    assert.equal(mounted.details()[0]?.textContent, "one.ts, two.ts")
     assert.equal(mounted.groupOpen(), true)
     const buttons = childButtons(mounted)
-    assert.deepEqual(buttons.map(node => node.properties["aria-expanded"]), [false, false])
+    assert.deepEqual(buttons.map(node => node.properties["aria-expanded"]), [false])
     toggleChild(mounted)
-    toggleChild(mounted, 1)
     const bodies = mounted.elements().filter(node => node.properties.class === "tool-body")
     assert.equal(bodies.length, 2)
-    const open = mounted.elements().find(node => node.properties.class === "tool-file-path")?.properties.onClick
-    if (typeof open !== "function") throw new Error("Missing read file action")
-    open()
-    assert.deepEqual(mounted.openedFiles(), ["/repo/src/one.ts"])
+    for (const link of mounted.fileLinks()) {
+      const open = link.properties.onClick
+      assert.ok(typeof open === "function")
+      open()
+    }
+    assert.deepEqual(mounted.openedFiles(), ["/repo/src/one.ts", "/repo/src/two.ts"])
     mounted.publish({ blocks: structuredClone(reads) })
     const next = [
       { ...call("list", "completed"), name: "list", action: "list" as const },
@@ -308,20 +387,15 @@ test("consecutive reads have separate details that survive updates and close ind
     ]
     mounted.publish({ blocks: [...structuredClone(reads), ...next] })
     assert.ok([...buttons, ...bodies].every(node => mounted.elements().includes(node)))
-    assert.deepEqual(childButtons(mounted).map(node => node.properties["aria-expanded"]), [true, true, false, false, false])
-    toggleChild(mounted)
-    assert.equal(mounted.groupOpen(), true)
-    assert.deepEqual(childButtons(mounted).map(node => node.properties["aria-expanded"]), [false, true, false, false, false])
-    mounted.markBlock("tool:one")
-    assert.match(mounted.text(), /source_two/)
-    assert.doesNotMatch(mounted.text(), /source_one/)
+    assert.deepEqual(childButtons(mounted).map(node => node.properties["aria-expanded"]), [true, false, false, false])
     const reloaded = mountToolGroup([...reads, ...next], mounted.reading())
     try {
-      assert.deepEqual(childButtons(reloaded).map(node => node.properties["aria-expanded"]), [false, true, false, false, false])
+      assert.deepEqual(childButtons(reloaded).map(node => node.properties["aria-expanded"]), [true, false, false, false])
+      assert.match(reloaded.text(), /source_one.*source_two/)
     } finally { reloaded.dispose() }
     mounted.toggle()
     mounted.toggle()
-    assert.deepEqual(childButtons(mounted).map(node => node.properties["aria-expanded"]), [false, false, false, false, false])
+    assert.deepEqual(childButtons(mounted).map(node => node.properties["aria-expanded"]), [false, false, false, false])
   } finally { mounted.dispose() }
 })
 
@@ -414,7 +488,7 @@ test("a settled read keeps its stretch header and ordinary file navigation", () 
   } finally { mounted.dispose() }
 })
 
-test("opening a saved read hydrates only its call and previews the first 20 lines", () => {
+test("opening saved reads hydrates each visible call and previews the first 20 lines", () => {
   const calls = ["first", "second"].map((id): FrontendToolEntry => ({
     ...call(id, "completed"), action: "file_read", name: "read",
     presentation: { name: "Read", detail: "file.ts" },
@@ -428,6 +502,8 @@ test("opening a saved read hydrates only its call and previews the first 20 line
     const read = childButtons(mounted)[0]
     assert.equal(read?.properties["data-expansion-pending"], true)
     toggleChild(mounted)
+    const bodies = mounted.elements().filter(node => node.properties.class === "tool-body")
+    mounted.show(bodies[0]!)
     assert.deepEqual(mounted.hydrationRequests, ["first"])
     assert.equal(read?.properties["data-expansion-pending"], true)
     const lines = Array.from({ length: 21 }, (_, i) => `old-${i}`)
@@ -437,7 +513,7 @@ test("opening a saved read hydrates only its call and previews the first 20 line
     assert.equal(read?.properties["data-expansion-pending"], undefined)
     const first = outputs()[0]
     assert.equal(first?.innerHTML, lines.slice(0, 20).join("\n"))
-    toggleChild(mounted, 1)
+    mounted.show(bodies[1]!)
     const longLine = "x".repeat(100_000)
     mounted.publish({ bodies: { first: { blockId: "first", content }, second: { blockId: "second", content: longLine } } })
     const second = outputs()[1]
@@ -515,55 +591,4 @@ test("a failed command keeps the error and patches the output in place when the 
     assert.match(mounted.text(), /Lint failedparser.ts:4\nparser.ts:9/)
     assert.ok(mounted.elements().includes(output))
   } finally { mounted.dispose() }
-})
-
-test("a standalone file change keeps its file choice through settlement and subsequent work", async () => {
-  const lines = Array.from({ length: 45 }, (_, index) => `source_line_${index}`)
-  const stored = await mutationEvidenceFixture({
-    version: 1, files: [{ path: "src/new.ts", change: "added", unifiedDiff: `@@ -0,0 +1,45 @@\n${lines.map(line => `+${line}`).join("\n")}\n` }], omissions: [],
-  })
-  const running: FrontendToolEntry = {
-    ...call("write-one", "streaming"), name: "write", action: "file_write", fileChangeKind: "create", content: undefined,
-    presentation: { name: "Write", detail: "" },
-    proposedDiff: { files: [{ id: "file-0", path: "src/new.ts", action: "add", hunks: [{
-      id: "hunk-0", newStart: 1, omittedBefore: 0, omittedAfter: 0,
-      lines: lines.map((text, index) => ({ id: `line-${index}`, kind: "add", text, partial: false })),
-    }] }] },
-  }
-  const alias = "tool:write-one"
-  const script: FrontendToolEntry = { ...call("script", "streaming"), name: "code", action: undefined }
-  const mounted = mountToolGroup([script, running], { sessionId: "render-ownership", following: true, open: [alias] }, false, true, stored.reader)
-  try {
-    const wrapper = mounted.rows()[0]?.node
-    const header = mounted.header()
-    assert.ok(wrapper)
-    assert.ok(header)
-    const body = mounted.elements().find(node => String(node.properties.class).split(" ").includes("tool-body"))
-    assert.ok(body)
-    assert.equal(mounted.wrapper(), undefined)
-    const expand = mounted.elements().find(node => node.tag === "button" && node.properties["aria-expanded"] === false)
-    const click = expand?.properties.onClick
-    assert.equal(typeof click, "function")
-    if (typeof click === "function") click()
-    const handle = stored.reader.open(running.id, stored.evidence.manifest)
-    await handle.loadFiles()
-    for (const entry of handle.files.files) await handle.patch(entry)?.continue(1000, 1000)
-    mounted.publish({ blocks: [{ ...script, status: "completed" }, { ...running, status: "completed", mutationEvidence: stored.evidence }, boundary] })
-    assert.equal(mounted.rows()[0]?.node, wrapper)
-    assert.equal(mounted.header(), header)
-    assert.ok(mounted.elements().includes(body))
-    assert.match(mounted.text(), /Writesrc\/new\.ts/)
-    assert.equal(mounted.elements().filter(node => node.properties.class === "tool-title").length, 1)
-    assert.ok(mounted.elements().some(node => String(node.properties.innerHTML).includes("source_line_44")))
-    assert.deepEqual(mounted.reading()?.open, [alias, `${alias}#diff:path:src/new.ts`])
-    const path = mounted.elements().find(node => node.tag === "button" && node.properties.class === "diff-file-path")
-    const open = path?.properties.onClick
-    if (typeof open !== "function") throw new Error("Missing ordinary diff file action")
-    open()
-    assert.deepEqual(mounted.openedFiles(), ["src/new.ts"])
-    mounted.publish({ blocks: [{ ...script, status: "completed" }, { ...running, status: "completed", mutationEvidence: stored.evidence }, call("second", "streaming")] })
-    assert.ok(mounted.elements().includes(body), "file content survives a second call")
-    assert.ok(mounted.elements().some(node => String(node.properties.innerHTML).includes("source_line_44")))
-    assert.deepEqual(mounted.reading()?.open, [alias, `${alias}#diff:path:src/new.ts`])
-  } finally { mounted.dispose(); stored.reader.dispose() }
 })

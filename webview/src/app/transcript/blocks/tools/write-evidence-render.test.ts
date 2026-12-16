@@ -4,6 +4,7 @@ import type { FrontendToolEntry } from "../../../../../../src/protocol/runtime/a
 import type { MutationEvidenceReader, MutationFilesView, MutationPatchView } from "../../../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
 import { mutationEvidenceFixture } from "../../../../../../tests/fixtures/mutation-evidence-fixture.js"
 import { rendered } from "../blocks-render-loader-fixture.js"
+import { mountToolGroup } from "../../render-ownership-loader-fixture.js"
 
 const { renderBlock, tool } = rendered
 const proposedDiff = {
@@ -120,4 +121,78 @@ test("reference evidence keeps Write palettes, display paths, and actual failure
     const closed = renderBlock(entry, { mutationEvidence: reader, collapsed: true })
     assert.doesNotMatch(closed, /class="file-diff"|Change evidence is unavailable|hljs-keyword/)
   }
+})
+
+test("a standalone file change keeps its file choice through settlement and subsequent work", async () => {
+  const lines = Array.from({ length: 45 }, (_, index) => `source_line_${index}`)
+  const stored = await mutationEvidenceFixture({
+    version: 1, files: [{ path: "src/new.ts", change: "added", unifiedDiff: `@@ -0,0 +1,45 @@\n${lines.map(line => `+${line}`).join("\n")}\n` }], omissions: [],
+  })
+  const running: FrontendToolEntry = {
+    ...tool({ id: "write-one", action: "file_write" }),
+    presentation: { name: "Write", detail: "" },
+    proposedDiff: { files: [{ id: "file-0", path: "src/new.ts", action: "add", hunks: [{
+      id: "hunk-0", newStart: 1, omittedBefore: 0, omittedAfter: 0,
+      lines: lines.map((text, index) => ({ id: `line-${index}`, kind: "add", text, partial: false })),
+    }] }] },
+  }
+  const alias = "tool:write-one"
+  const script = tool({ id: "script", name: "code", fileChangeKind: undefined, presentation: { name: "Code", detail: "" } })
+  const boundary = { kind: "text" as const, id: "boundary", timestamp: 2000, content: "Next step" }
+  const mounted = mountToolGroup([script, running], { sessionId: "render-ownership", following: true, open: [alias] }, false, true, stored.reader)
+  try {
+    const wrapper = mounted.rows()[0]?.node
+    const header = mounted.header()
+    assert.ok(wrapper)
+    assert.ok(header)
+    const body = mounted.elements().find(node => String(node.properties.class).split(" ").includes("tool-body"))
+    assert.ok(body)
+    assert.equal(mounted.wrapper(), undefined)
+    assert.equal(mounted.details()[0]?.textContent, "new.ts")
+    const expand = mounted.elements().find(node => node.tag === "button" && node.properties["aria-expanded"] === false)
+    const click = expand?.properties.onClick
+    assert.equal(typeof click, "function")
+    if (typeof click === "function") click()
+    const handle = stored.reader.open(running.id, stored.evidence.manifest)
+    await handle.loadFiles()
+    for (const entry of handle.files.files) await handle.patch(entry)?.continue(1000, 1000)
+    mounted.publish({ blocks: [{ ...script, status: "completed" }, { ...running, status: "completed", mutationEvidence: stored.evidence }, boundary] })
+    assert.equal(mounted.rows()[0]?.node, wrapper)
+    assert.equal(mounted.header(), header)
+    assert.ok(mounted.elements().includes(body))
+    assert.match(mounted.text(), /Writenew\.ts/)
+    assert.equal(mounted.details()[0]?.textContent, "new.ts")
+    assert.match(mounted.text(), /src\/new\.ts/)
+    assert.equal(mounted.elements().filter(node => node.properties.class === "tool-title").length, 1)
+    assert.ok(mounted.elements().some(node => String(node.properties.innerHTML).includes("source_line_44")))
+    assert.deepEqual(mounted.reading()?.open, [alias, `${alias}#diff:path:src/new.ts`])
+    const path = mounted.elements().find(node => node.tag === "button" && node.properties.class === "diff-file-path")
+    const open = path?.properties.onClick
+    if (typeof open !== "function") throw new Error("Missing ordinary diff file action")
+    open()
+    assert.deepEqual(mounted.openedFiles(), ["src/new.ts"])
+    mounted.publish({ blocks: [{ ...script, status: "completed" }, { ...running, status: "completed", mutationEvidence: stored.evidence }, tool({ id: "second", name: "bash", fileChangeKind: undefined, action: "shell_exec", presentation: { name: "Bash", detail: "second" } })] })
+    assert.ok(mounted.elements().includes(body), "file content survives a second call")
+    assert.ok(mounted.elements().some(node => String(node.properties.innerHTML).includes("source_line_44")))
+    assert.deepEqual(mounted.reading()?.open, [alias, `${alias}#diff:path:src/new.ts`])
+  } finally { mounted.dispose(); stored.reader.dispose() }
+})
+
+test("file headings shorten individual paths without splitting names, losing totals or changing prose", async () => {
+  const paths = ["one/a, b.ts", "two/a.ts", "three/c.ts", "four/d.ts"]
+  const stored = await mutationEvidenceFixture(paths.map(path => ({ path })))
+  const edit: FrontendToolEntry = {
+    ...tool({ id: "patch", name: "edit", action: "file_edit", fileChangeKind: "patch" }),
+    presentation: { name: "Edit", detail: "" },
+    proposedDiff: { files: paths.map(path => ({ id: path, path, action: "update", hunks: [] })) },
+  }
+  const command: FrontendToolEntry = {
+    ...tool({ id: "shell", name: "bash", action: "shell_exec", fileChangeKind: undefined }), declaresMutation: true, presentation: { name: "Bash", detail: "run", summary: "Check one/two" },
+  }
+  const mounted = mountToolGroup([edit, command])
+  try {
+    assert.deepEqual(mounted.details().map(node => node.textContent), ["a, b.ts, a.ts, c.ts, d.ts", "Check one/two"])
+    mounted.publish({ blocks: [edit, { ...command, status: "completed", mutationEvidence: stored.evidence }] })
+    assert.equal(mounted.details()[1]?.textContent, "a, b.ts, a.ts, c.ts, and 1 more file")
+  } finally { mounted.dispose(); stored.reader.dispose() }
 })

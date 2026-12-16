@@ -2,6 +2,7 @@ import { describe, it, expect } from "bun:test";
 import { newestCall } from "../../../../../../src/infra/substrate/output/newest-call.js";
 import { OutputProjector } from "../../../../../../src/infra/substrate/output/projector/output-projector.js";
 import { getToolDisplay, resolveToolRowPresentation } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry.js";
+import type { ToolInput } from "../../../../../../src/infra/substrate/output/tools/detail-helpers.js";
 
 import { createToolRegistry } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-catalog.js";
 import { SHIPPED_MODULES } from "../../../../../../scripts/shipped-modules.js";
@@ -9,9 +10,9 @@ import { DEVELOPMENT_MODULES } from "../../../../../../src/orchestration/develop
 
 describe("workflow call headers", () => {
   it.each([
-    ["read", { path: "src/tui/workflow-card.tsx", offset: 27, limit: 423 }, "Read", "workflow-card.tsx:28-450"],
+    ["read", { path: "src/tui/workflow-card.tsx", offset: 27, limit: 423 }, "Read", "workflow-card.tsx"],
     ["edit", { path: "src/tui/workflow-card.tsx" }, "Edit", "workflow-card.tsx"],
-    ["apply_patch", { input: "*** Begin Patch\n*** Update File: src/a.ts\n@@\n-a\n+b\n*** Update File: src/b.ts\n@@\n-a\n+b\n*** End Patch" }, "Edit", ""],
+    ["apply_patch", { input: "*** Begin Patch\n*** Update File: src/a.ts\n@@\n-a\n+b\n*** Update File: src/b.ts\n@@\n-a\n+b\n*** End Patch" }, "Edit", "a.ts, b.ts"],
     ["write", { path: "notes/checkpoint.md" }, "Write", "checkpoint.md"],
     ["search", { pattern: "workflowSeatPair", path: "src/tui", limit: 5 }, "Search", '"workflowSeatPair" in src/tui | head -5'],
     ["list", { path: "src/tui", limit: 5 }, "List", "src/tui"],
@@ -99,10 +100,12 @@ describe("base tool getDetail", () => {
   });
 
   it("recall: query, expand, page, and scope compose; bare call shows recent history", () => {
-    const detail = getToolDisplay("recall").getDetail;
-    if (typeof detail !== "function") throw new Error("Expected an argument-only detail display");
-    expect(detail({ query: "auth bug", expand: [3, 7], page: 2, scope: "all" }, executionCwd)).toBe("\"auth bug\" expand 3, 7 page 2 (scope: all)");
-    expect(detail({}, executionCwd)).toBe("recent history");
+    const recall = (input: ToolInput) => resolveToolRowPresentation("recall", input, executionCwd).presentation;
+    expect(recall({ query: "auth bug", expand: [3, 7], page: 2, scope: "all" })).toEqual({
+      name: "Recall", detail: "\"auth bug\" expand 3, 7 page 2 (scope: all)",
+    });
+    expect(recall({})).toEqual({ name: "Recall", detail: "recent history", readKind: "history" });
+    expect(recall({ scope: "project", conversation: "a" }).readKind).toBe("history");
   });
 
   it("ask_user: extracts question from input", () => {
@@ -114,7 +117,8 @@ describe("base tool getDetail", () => {
     expect(resolveToolRowPresentation("checkpoint_replace", { section: "nextStep", value: "ship" }, executionCwd).presentation).toEqual({ name: "Update Checkpoint", detail: "Next step" });
     expect(resolveToolRowPresentation("checkpoint_read", { section: "openQuestions" }, executionCwd).presentation).toEqual({ name: "Read Checkpoint", detail: "Open questions" });
     expect(getToolDisplay("checkpoint_read").getDetail?.({}, executionCwd)).toBeNull();
-    expect(getToolDisplay("checkpoint_replace").getDetail?.({ section: "scratchpad", value: "x" }, executionCwd)).toBe("scratchpad");
+    expect(resolveToolRowPresentation("checkpoint_replace", { section: "scratchpad", value: "x" }, executionCwd).presentation).toEqual({ name: "Update Checkpoint", detail: "scratchpad" });
+    expect(resolveToolRowPresentation("checkpoint_replace", { section: "designIntent", value: { text: "x" } }, executionCwd).presentation).toEqual({ name: "Update Design Intent", detail: "" });
   });
 
   it("handoff: reads the first nonempty line of the summary it hands off", () => {

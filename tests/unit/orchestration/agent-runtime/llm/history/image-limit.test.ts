@@ -12,7 +12,7 @@ import { applyHistoryLowering, lowerProviderHistory, planHistoryLowering, type P
 import { stableSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import type { ConversationMessage } from "../../../../../../src/infra/providers/llm/conversation/conversation-message.js";
 import { chatCompletionsRequestBody } from "../_wire-fixtures.js";
-import { createServedImages, imageLabel } from "../../../../../../src/orchestration/agent-runtime/llm/image-ids.js";
+import { createServedImages, imageLabel, type ReadConversationImages } from "../../../../../../src/orchestration/agent-runtime/llm/image-ids.js";
 import { chatCompletionsTarget, toChatCompletionsMessages } from "../../../../../../src/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions-messages.js";
 import type { StreamOptions } from "../../../../../../src/orchestration/agent-runtime/llm/types.js";
 
@@ -141,7 +141,7 @@ describe("replayed images past the model's image limit", () => {
     }
   });
 
-  test("the calls of a request resolve the ids of the images that it sent, never of the images that its limit replaced", async () => {
+  test("a limit removes images from the request but their ids still resolve from the saved conversation", async () => {
     const client = asModelClient({
       ...fakeAttempt("openrouter", "deepseek-v4.1-flash"),
       async *streamWithTools(options: StreamOptions) {
@@ -151,17 +151,28 @@ describe("replayed images past the model's image limit", () => {
     });
     const servedImages = createServedImages();
     const messages = screenshots(31);
-    await streamAssistantTurn({
+    const send = (readConversationImages?: ReadConversationImages) => streamAssistantTurn({
       client, executionCwd: "/scratch", interactionProfile: DEFAULT_MODEL_INTERACTION_PROFILE,
       messages, tools: [], systemPrompt: stableSystemPrompt("system"),
       reasoningEffort: undefined, signal: undefined, cacheRetention: undefined,
       providerSessionKey: undefined, promptCacheKey: undefined, providerOptions: undefined, requestAudit: undefined,
       staleMasking: undefined, turn: 1, messageCount: messages.length,
       estimatedContextTokens: 0, onEvent: () => {}, servedImages,
+      ...(readConversationImages ? { readConversationImages } : {}),
     });
     const idOf = (index: number) => /img-[0-9a-f]{12}/.exec(imageLabel({ type: "image", mediaType: "image/png", data: `image-${index}` }))?.[0] ?? "";
+    await send();
     expect(servedImages.resolve(idOf(15))).toBeUndefined();
     expect(servedImages.resolve(idOf(16))).toEqual({ type: "image", mediaType: "image/png", data: "image-16" });
+    let reads = 0;
+    await send(async () => {
+      reads++;
+      return keptImages(messages).map((data) => ({ type: "image" as const, mediaType: "image/png", data }));
+    });
+    expect(servedImages.resolve(idOf(16))).toEqual({ type: "image", mediaType: "image/png", data: "image-16" });
+    expect(reads).toBe(0);
+    expect(await servedImages.resolve(idOf(15))).toEqual({ type: "image", mediaType: "image/png", data: "image-15" });
+    expect(reads).toBe(1);
   });
 
   test.skipIf(!existsSync(UPSTREAM_MODEL_REQUEST))("the note is the upstream IMAGE_REMOVED text with only the recorded replacement", () => {

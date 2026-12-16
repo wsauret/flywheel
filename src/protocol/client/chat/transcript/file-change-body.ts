@@ -1,5 +1,5 @@
 import type { MutationEvidence, MutationFileEvidence, MutationDisplayFileEvidence } from "../../../../infra/substrate/file-mutations/mutation-evidence.js"
-import { mutationFileNames, mutationPresentation, mutationRunning } from "../../../../infra/substrate/output/tools/tool-row-header.js"
+import { changeHeading, mutationFileNames, mutationPresentation, mutationRunning, proposedFileNames } from "../../../../infra/substrate/output/tools/tool-row-header.js"
 import { formatConflictMarkers, formatNotAppliedFiles } from "../../../../infra/substrate/file-mutations/not-applied-files.js"
 import { TOOL_PREVIEW_LINE_LIMIT, type ProvisionalDiff, type ProvisionalDiffFile, type ToolPresentation } from "../../../../infra/substrate/events/output-blocks.js"
 import type { FrontendToolEntry, FrontendToolStreamingText } from "../../../runtime/app-service-types.js"
@@ -200,10 +200,14 @@ export function mutationEvidenceNotices(evidence: MutationEvidence | undefined):
  *  unavailable body names none. */
 export function fileChangeDetail(body: FileChangeBody): string | undefined {
   if (body.kind === "actual") return mutationFileNames(body.mutationEvidence)
-  const paths = body.kind === "proposed"
-      ? body.proposedDiff.files.flatMap((file) => (file.path === undefined ? [] : [file.path]))
-      : []
-  return paths.length > 0 ? paths.join(", ") : undefined
+  return body.kind === "proposed" ? proposedFileNames(body.proposedDiff) : undefined
+}
+
+/** The names on a closed file change, or undefined to keep the ordinary
+ * heading. Compact rows retain evidence even when they omit the body. */
+export function fileChangeHeading(tool: FrontendToolEntry, body: FileChangeBody): string | undefined {
+  const evidence = body.kind === "actual" ? body.mutationEvidence : tool.mutationEvidence
+  return changeHeading(tool, evidence, body.kind === "proposed" ? body.proposedDiff : undefined)
 }
 
 type RemovedDirectoryEntry = Extract<MutationFilesEntry, { kind: "removed_directory" }>

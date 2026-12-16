@@ -3,7 +3,7 @@ import { createEffect, createMemo, createRenderEffect, createSignal, For, Index,
 import { fileDiffFiles, OMISSION_REASON_TEXT, removedDirectoryGroups, type FileChangeBody, type FileDiffFile, type FileWritePolicy } from "../../../../../../src/protocol/client/chat/transcript/file-change-body.js"
 import { renderCode } from "./markdown.js"
 import { patchMarkdownChildren } from "./markdown-dom.js"
-import { previewClick } from "./tool-output.js"
+import { observeVisibility, previewClick } from "./tool-output.js"
 import { writeSyntaxPresentation } from "./write-syntax.js"
 import type { WriteSyntaxThemeId } from "../../../../../../src/protocol/settings/write-syntax-theme.js"
 import type { MutationEvidenceHandle, MutationEvidenceReader, MutationFilesView, MutationPatchView } from "../../../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
@@ -98,13 +98,6 @@ function ownerRevision(reader: () => MutationEvidenceReader | undefined, owner: 
   return revision
 }
 
-/** Observe the browser's clipped viewport, including the transcript's scroll region. */
-function visibleDiff(element: Element, change: (visible: boolean) => void): void {
-  const observer = new IntersectionObserver(entries => change(entries.some(entry => entry.isIntersecting)))
-  observer.observe(element)
-  onCleanup(() => observer.disconnect())
-}
-
 function EvidenceDiff(props: FileDiffProps & { body: Extract<FileChangeBody, { mutationEvidence: object }> }) {
   const [actualStarted, setActualStarted] = createSignal(false)
   const reader = () => props.evidenceReader
@@ -124,7 +117,7 @@ function EvidenceDiff(props: FileDiffProps & { body: Extract<FileChangeBody, { m
   const files = createMemo(() => { revision(); return handle()?.files })
   const [visible, setVisible] = createSignal(false)
   let list!: HTMLDivElement
-  onMount(() => visibleDiff(list, setVisible))
+  onMount(() => observeVisibility(list, setVisible))
   createEffect(on([handle, visible], ([current, shown]) => {
     if (shown && current?.files.status === "idle") void current.loadFiles()
   }))
@@ -206,7 +199,7 @@ function EvidenceFile(props: FileDiffProps & {
   let section!: HTMLElement
   // A collapsed file renders its page preview; only an expanded file reads its patch.
   onMount(() => {
-    visibleDiff(section, visible => {
+    observeVisibility(section, visible => {
       if (visible && file().expanded && patch()?.view.status === "idle") void patch()?.continue(20, 120)
     })
   })
@@ -216,7 +209,7 @@ function EvidenceFile(props: FileDiffProps & {
 
 function DiffContinuation(props: { onContinue: () => void }) {
   let element!: HTMLDivElement
-  onMount(() => visibleDiff(element, visible => { if (visible) untrack(props.onContinue) }))
+  onMount(() => observeVisibility(element, visible => { if (visible) untrack(props.onContinue) }))
   return <div ref={mounted => { element = mounted }} class="omitted">Loading...</div>
 }
 

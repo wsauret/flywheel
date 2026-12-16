@@ -1,6 +1,6 @@
 import { canonicalize } from "../../../../infra/providers/canonical-name.js"
 import type { ToolEntry } from "../../../../infra/substrate/events/output-blocks.js"
-import { mutationEvidenceSummaryDisplayPaths } from "../../../../infra/substrate/output/display-paths.js"
+import { mutationEvidenceSummaryDisplayPaths, provisionalDiffDisplayPaths } from "../../../../infra/substrate/output/display-paths.js"
 import { agentCallHeader } from "../../../../infra/substrate/output/newest-call.js"
 import { deferredAgentMeta } from "../../../../infra/substrate/output/projector/deferred-agent-meta.js"
 import { extractFilePath } from "../../../../infra/substrate/output/projector/structured-event-tool-materializer.js"
@@ -76,17 +76,18 @@ function childHeader(tool: ToolExecutionEntry, name: string, executionCwd: strin
   const external = nested ? nestedExecutePresentation(name, input) : undefined
   if (external) return { presentation: external }
   const rawPath = extractFilePath(input)
-  const proposal = contract.fileChangeKind && tool.resultOutcome === undefined
-    ? (() => {
-        const fileChangeKind = typeof contract.fileChangeKind === "function" ? contract.fileChangeKind(input) : contract.fileChangeKind
-        const diffInput = createProvisionalDiffInput(fileChangeKind)
-        diffInput.complete(input)
-        return { fileChangeKind, proposedDiff: diffInput.snapshot() }
-      })() : {}
+  const fileChangeKind = typeof contract.fileChangeKind === "function" ? contract.fileChangeKind(input) : contract.fileChangeKind
+  // The proposal ends at settlement, but the change still owns a standalone diff row.
+  const proposal = fileChangeKind && tool.resultOutcome === undefined ? createProvisionalDiffInput(fileChangeKind) : undefined
+  proposal?.complete(input)
   return {
     // The call carries only a session id; its result names the session, as the live row shows it.
     ...resolveToolRowPresentation(name, input, executionCwd, { targetDescription: meta?.targetName }),
-    ...(rawPath ? { linkUri: toFileUri(rawPath, executionCwd) } : {}), ...proposal, ...declaredMutationField(name, input), ...targetSessionField(name, input),
+    action: contract.action,
+    ...(fileChangeKind ? { fileChangeKind, executionCwd } : {}),
+    ...(proposal ? { proposedDiff: provisionalDiffDisplayPaths(proposal.snapshot(), executionCwd) } : {}),
+    ...(rawPath ? { linkUri: toFileUri(rawPath, executionCwd) } : {}),
+    ...declaredMutationField(name, input), ...targetSessionField(name, input),
   }
 }
 

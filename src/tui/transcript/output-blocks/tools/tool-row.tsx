@@ -3,7 +3,7 @@
 import { MessageImages } from "../message-images.js"
 import { TOOL_PREVIEW_LINE_LIMIT, type ToolStreamingText } from "@infra/substrate/events/output-blocks"
 import { getToolDisplay } from "@infra/substrate/output/tools/tool-display-registry.js"
-import { StyledText, blink, bold as stBold, fg as stFg, type BoxRenderable, type MouseEvent, type TextChunk, type TextRenderable } from "@opentui/core"
+import { ScrollBoxRenderable, StyledText, blink, bold as stBold, fg as stFg, type BoxRenderable, type MouseEvent, type Renderable, type TextChunk, type TextRenderable } from "@opentui/core"
 import { displayWidth } from "@tui/terminal/text.js"
 import { highlightExecuteInputs, highlightToolDetail, linkifyChunks } from "@tui/adapters/tool-detail-highlight.js"
 import { isStretchNoticeEntry, watchDeliveryWindow } from "../../../../protocol/transcript/notice-rows.js"
@@ -28,6 +28,7 @@ import { processControlChunks, processorWaitChunks, rowProcessControl, rowWaitsF
 import { LIVE_EXECUTION_OUTPUT_TAIL_LIMIT, tailExecutionOutputLines, type ToolRenderEntry } from "../tool-entry-helpers.js"
 import { syntaxBodyStyledText } from "@tui/components/syntax-code.js"
 import { disclosedCommand, fileChangeDetail, isShellMutationRunning, rowPresentation, rowWritePolicy } from "../../../../protocol/client/chat/transcript/file-change-body.js"
+import { mergeableRead, readRowLabel, readSummaryLabel } from "../../../../protocol/client/chat/transcript/tool-run-category.js"
 import { splitLines } from "../markdown/format-token.js"
 import { liveExecutionOutput, toolRowBody } from "./tool-row-body.js"
 import { MutationEvidencePreview } from "./diff-preview.js"
@@ -38,6 +39,8 @@ const BULLET = "•"
 interface StreamingToolTextById { readonly [toolUseId: string]: ToolStreamingText }
 interface ToolRowProps {
   tool: ToolRenderEntry
+  /** The shared heading owns disclosure. This row only toggles its preview. */
+  readSection?: boolean
   streamingToolText?: StreamingToolTextById
   interrupted?: boolean
   connector?: string
@@ -81,7 +84,6 @@ export function ToolRow(props: ToolRowProps) {
   const isWrite = () => props.tool.fileChangeKind === "create" || action() === "file_write"
   const activeProcessControl = () => rowProcessControl(props.rowControls, props.tool.id)
   const active = createMemo(() => props.live === true || toolActivity(props.tool, toolProcess(props.rowControls?.status(), props.tool.id)).active)
-  const presentation = createMemo(() => props.tool.watchCommand ? props.tool.presentation : rowPresentation(props.tool, active()))
   const runningLine = () => isShellMutationRunning(props.tool, active())
   // A row that shows its call's summary shows the command it hides when it opens (PI-INTERACTION-198).
   const command = createMemo(() => props.hideOutput ? undefined : disclosedCommand(props.tool))
@@ -101,15 +103,21 @@ export function ToolRow(props: ToolRowProps) {
   const disclosure = useBlockDisclosure()
   const reportWatch = useContext(WatchVisibilityContext)
   const landingBackground = useLandingBackground(() => [props.tool.id])
-  const outputExpanded = () => disclosure.disclosure(outputKey()) === true
+  const outputExpanded = () => props.readSection || disclosure.disclosure(outputKey()) === true
   const contentKey = () => `${identity()}#content`
   const contentExpanded = () => disclosure.disclosure(contentKey()) === true
+  const presentation = createMemo(() => {
+    const tool = props.tool
+    if (tool.watchCommand) return tool.presentation
+    if (!mergeableRead(tool)) return rowPresentation(tool, active())
+    return { name: props.readSection ? "" : tool.presentation.name, detail: outputExpanded() ? readRowLabel(tool) : readSummaryLabel(tool) }
+  })
   const outputLines = createMemo(() => {
     if (!hasExpandableOutput() || !outputExpanded()) return { before: [], match: undefined }
     const liveContent = liveOutput()
     const content = authored() ? props.tool.invocationBody?.content : liveContent ?? props.tool.content
     const watch = props.tool.watchCommand
-    if (!watch && liveContent === undefined) {
+    if (!watch && (liveContent === undefined || props.readSection)) {
       const text = !authored() && content?.endsWith("\n") ? content.slice(0, -1) : content
       const before = text ? text.split("\n", contentExpanded() ? undefined : TOOL_PREVIEW_LINE_LIMIT + 1) : []
       return { before, match: undefined }
@@ -127,6 +135,7 @@ export function ToolRow(props: ToolRowProps) {
     return { before: lines, match: undefined }
   })
 
+  let hydrateOnPaint: { id: string; hydrate: (id: string) => void } | undefined
   // Hydration keys off the disclosed state, not the expanding click: a repave
   // can strip an already-expanded row's body down to a wire-omitted count
   // (e.g. the tool completes and the durable view replaces the live block),
@@ -134,10 +143,30 @@ export function ToolRow(props: ToolRowProps) {
   // count, so a successful fetch never refires; a failed one retries on the
   // next toggle.
   createEffect(() => {
+    hydrateOnPaint = undefined
     if (!outputExpanded() || !hasExpandableOutput()) return
     const omitted = authored() ? props.tool.invocationBodyOmittedBytes : props.tool.contentOmittedLines
-    if ((omitted ?? 0) > 0) props.onHydrateBody?.(identity())
+    if (!omitted || !props.onHydrateBody) return
+    const hydrate = props.onHydrateBody
+    if (!props.readSection || contentExpanded()) {
+      hydrate(identity())
+      return
+    }
+    // A read fetch returns the entire result. Wait for the section to reach
+    // the viewport, except when Find has already expanded its full content.
+    hydrateOnPaint = { id: identity(), hydrate }
   })
+  function acquireVisible(this: Renderable) {
+    if (!hydrateOnPaint || this.screenY >= renderer.height || this.screenY + this.height <= 0) return
+    for (let parent = this.parent; parent; parent = parent.parent) {
+      if (!(parent instanceof ScrollBoxRenderable)) continue
+      const view = parent.viewport
+      if (this.screenY >= view.screenY + view.height || this.screenY + this.height <= view.screenY) return
+    }
+    const { id, hydrate } = hydrateOnPaint
+    hydrateOnPaint = undefined
+    hydrate(id)
+  }
   createEffect(() => {
     if (outputExpanded() && (props.tool.imageCount ?? 0) > 0 && props.tool.images === undefined) props.onHydrateBody?.(identity())
   })
@@ -155,7 +184,7 @@ export function ToolRow(props: ToolRowProps) {
     if (uri && navigateUri) navigateUri(uri)
   }
 
-  const isClickable = () => hasExpandableOutput() || navigableLinkUri() != null
+  const isClickable = () => !props.readSection && (hasExpandableOutput() || navigableLinkUri() != null)
   // Nested rows light their connector. A standalone Watch has no connector
   // and uses the same background as the other top-level entries.
   const toggle = useUnifiedToggle(isClickable, handleHeaderClick, () => hasExpandableOutput() && outputExpanded(), (event) => controlAt(event) !== undefined || hitsDrawnContent(event))
@@ -181,7 +210,7 @@ export function ToolRow(props: ToolRowProps) {
       runningLine: runningLine(),
       // Inline invocation rows carry their chevron after the source body;
       // disclosure-only invocation rows use the ordinary header chevron.
-      expandable: hasExpandableOutput() && !hasInlineInvocationBody(),
+      expandable: !props.readSection && hasExpandableOutput() && !hasInlineInvocationBody(),
       expanded: outputExpanded(),
       hovered: toggle.hovered(),
       linkUri: navigableLinkUri(),
@@ -261,7 +290,7 @@ export function ToolRow(props: ToolRowProps) {
     // A row in a run hangs its output at the connector, under the first column
     // of its tool name, so a long name never pushes the output to the right
     // and every row of the run lines its output up in one column.
-    const hangWidth = props.connector ? displayWidth(props.connector) : prefixWidth()
+    const hangWidth = props.readSection ? 4 : props.connector ? displayWidth(props.connector) : prefixWidth()
     const pad = " ".repeat(Math.max(0, hangWidth - chunkDisplayWidth(rail)))
     return pad.length > 0 ? [...rail, stFg(theme.textMuted)(pad)] : [...rail]
   })
@@ -284,7 +313,7 @@ export function ToolRow(props: ToolRowProps) {
   const outputPreview = createMemo(() => {
     const lines = outputLines().before
     if (!lines.length) return { lines: [], truncated: false }
-    const bounded = !contentExpanded() && !props.tool.watchCommand && liveOutput() === undefined
+    const bounded = !contentExpanded() && !props.tool.watchCommand && (liveOutput() === undefined || props.readSection)
     const visible = bounded ? lines.slice(0, TOOL_PREVIEW_LINE_LIMIT) : lines
     const wrapped = authored()
       ? wrapBodyLines(splitLines(syntaxBodyStyledText({ content: visible.join("\n"), filetype: props.tool.invocationBody?.filetype, theme }).chunks))
@@ -362,6 +391,7 @@ export function ToolRow(props: ToolRowProps) {
   return (
     <box
       flexDirection="column"
+      ref={(box: BoxRenderable) => { box.renderAfter = acquireVisible }}
       backgroundColor={landingBackground() ?? (props.connector ? undefined : toggle.background())}
       {...toggle.handlers}
       onMouseUp={handleMouseUp}
@@ -392,7 +422,8 @@ export function ToolRow(props: ToolRowProps) {
       <Show when={hasExpandableOutput() && outputExpanded()}>
         {/* Hover lights the whole rail, but the inner toggle owns every body click. */}
         <box ref={(box: BoxRenderable) => { toggle.body(box); bodyToggle.body(box) }}
-          {...bodyToggle.handlers} paddingLeft={props.padLeft ?? 1} flexDirection="column">
+          {...bodyToggle.handlers} backgroundColor={props.readSection ? bodyToggle.background() : undefined}
+          paddingLeft={props.padLeft ?? 1} flexDirection="column">
           <Show when={rowBody().disclosesEvidence ? props.tool.mutationEvidence : undefined} fallback={<>
             <Show when={!outputLines().match || outputContent().chunks.length}>
               <text ref={bindSelectableStyledTextContent(outputContent)} wrapMode="word" />
@@ -432,7 +463,8 @@ function toolBodyChunks(
 ) {
   // A running shell mutation's detail is a status line, and a summary shown in
   // place of a command is plain words: neither is a command to highlight.
-  const plain = tool.presentation.summary ?? (state.runningLine ? tool.presentation.detail : undefined)
+  // Read labels already distinguish a linked file from a linked skill resource.
+  const plain = tool.presentation.summary ?? (state.runningLine || mergeableRead(tool) ? tool.presentation.detail : undefined)
   const detail = plain !== undefined ? [stFg(theme.text)(plain)] : toolDetailChunks(tool, theme, state.linkUri, detailFallback)
   const status: TextChunk[] = []
   const watch = tool.watchCommand

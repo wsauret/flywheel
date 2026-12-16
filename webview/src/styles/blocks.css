@@ -325,6 +325,22 @@ pre.code.tool-command { white-space: pre-wrap; overflow-wrap: anywhere; }
 .tool.compact .disclosure { align-items: flex-start; }
 .tool.compact .chevron { height: 1lh; }
 .tool.compact .tool-detail { white-space: nowrap; flex: 1; }
+.tool.compact .tool-detail:has(.tool-file-link) { overflow-x: auto; text-overflow: clip; }
+.group-body > .tool.read-continuation::before { height: 100%; }
+.group-body > .tool.read-continuation::after { content: none; }
+.read-continuation:not(.open) > .tool-head { display: none; }
+.read-continuation > .tool-head > .inline-time { position: absolute; right: 0; top: var(--fw-s1); background: var(--fw-bg); pointer-events: none; }
+.file-heading .tool-title, .tool.compact .tool-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60%; }
+/* A date and duration can consume an entire editor pane. */
+@container pane (width < 40rem) {
+  .file-heading > .tool-head > .inline-time, .tool.compact > .disclosure > .inline-time {
+    position: absolute;
+    top: var(--fw-s1);
+    right: 0;
+    background: var(--fw-bg);
+    pointer-events: none;
+  }
+}
 
 .tool.execute-summary .disclosure, .tool.handoff .disclosure { align-items: flex-start; }
 .tool.execute-summary .tool-detail {
@@ -486,6 +502,38 @@ pre.code.tool-command { white-space: pre-wrap; overflow-wrap: anywhere; }
    each get space to be a thing of their own. */
 .block.assistant, .block.agent-group-block, .block.question-record, .block.tool-group, .divider { margin: var(--fw-s2) 0; }
 .block.assistant + .block.tool, .block.tool + .block.assistant { margin-top: var(--fw-s2); }
+
+@media (pointer: coarse) {
+  @container pane (width < 40rem) {
+    .row > .tool-group, .row > .timed-block:has(> .tool) {
+      --disclosure-pad-y: 2px;
+      margin-block: 0;
+      padding-top: 0;
+    }
+    .tool-group > .group-body { padding-left: var(--fw-s3); }
+    .tool-head > .disclosure {
+      min-height: var(--fw-s5);
+      gap: var(--fw-s1);
+      padding-inline-end: var(--fw-s1);
+    }
+    .group-body > .tool.chain::after { top: calc(var(--fw-s4) + 1px); bottom: 0; }
+    .group-body > .tool.chain:not(.read-continuation)::before { height: calc(var(--fw-s2) - 1px); }
+    .group-body > .tool .tool-body { padding-inline-start: calc(var(--fw-gutter) - var(--fw-s1)); }
+    .file-heading .tool-file-path { padding: 0; color: var(--fw-fg); }
+    .file-heading .tool-body pre.code { margin-block: 0; padding: var(--fw-s2); }
+
+    /* Reveal times over the tail, without wrapping or moving the row. */
+    .tool-group > .row-meta, .timed-block:has(> .tool) > .row-meta, .tool-head > .inline-time {
+      position: absolute;
+      top: var(--fw-s1);
+      right: 0;
+      padding: 0 var(--fw-s1);
+      background: var(--fw-bg);
+      pointer-events: none;
+      z-index: var(--fw-z-popover);
+    }
+  }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .block, .marker-dot.live { animation: none; }

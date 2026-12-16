@@ -118,13 +118,30 @@ describe("shell mutation card", () => {
     } finally { result.renderer.destroy() }
   })
 
+  it("reads added-file evidence with the Write syntax palette and suppresses shell output", async () => {
+    const fixture = await mutationEvidenceFixture([{ path: "src/new.ts", change: "added", lines: 1,
+      patch: "--- /dev/null\n+++ b/src/new.ts\n@@ -0,0 +1 @@\n+const generated = 3\n" }])
+    const result = await renderToolEntry(bash("generate", { mutationEvidence: fixture.evidence }), {
+      height: 32, evidenceReader: fixture.reader,
+    })
+    try {
+      await openMutation(result)
+      for (let frame = 0; frame < 3; frame++) { await result.renderOnce(); await fixture.settle() }
+      expect(result.captureCharFrame()).toContain("Write new.ts")
+      expect(result.captureCharFrame()).not.toContain("+const generated")
+      expect(result.captureCharFrame()).not.toContain("command output line")
+      const keyword = result.captureSpans().lines.flatMap(line => line.spans).find(span => span.text.includes("const"))
+      expect(keyword?.fg.equals(RGBA.fromHex(getWriteSyntaxColors("nord", "dark").keyword))).toBe(true)
+    } finally { result.renderer.destroy(); fixture.reader.dispose() }
+  })
+
   it("shows added files as syntax, modified files as diffs, and no shell output", async () => {
     for (const fixture of [addition, multiple]) {
       const result = await renderToolEntry(bash("generate", { mutationEvidence: fixture.evidence }), { width: 100, height: 40 })
       try {
         await openMutation(result)
         const lines = await frameLines(result)
-        expect(lines.join("\n")).toContain(fixture === addition ? "Write src/c.ts" : "Edit src/a.ts, src/c.ts")
+        expect(lines.join("\n")).toContain(fixture === addition ? "Write c.ts" : "Edit a.ts, c.ts")
         expect(lines.join("\n")).not.toContain("command output line")
         expect(lines.some((line) => line.includes("+const c"))).toBe(false)
         const addedLine = result.captureSpans().lines.find((line) => line.spans.map((span) => span.text).join("").includes("const c = "))
@@ -145,7 +162,7 @@ describe("shell mutation card", () => {
     }), { width: 100, height: 64 })
     try {
       const folded = await frameLines(result)
-      const header = folded.findIndex((line) => line.includes("Edit src/a.ts"))
+      const header = folded.findIndex((line) => line.includes("Edit a.ts"))
       expect(header).toBeGreaterThanOrEqual(0)
       expect(folded.some((line) => line.includes("python3") || line.includes("Bash"))).toBe(false)
       // Both notices wrap at the card width, even inside a path, so the lines join without spaces before the match.
@@ -181,7 +198,7 @@ describe("shell mutation card", () => {
       await openMutation(result)
       for (let frame = 0; frame < 3; frame++) { await result.renderOnce(); await fixture.settle() }
       const folded = await frameLines(result)
-      expect(folded.some((line) => line.includes("Edit scratch/dl/ (2 files), src/a.ts"))).toBe(true)
+      expect(folded.some((line) => line.includes("Edit dl/ (2 files), a.ts"))).toBe(true)
       const row = folded.findIndex((line) => line.includes("scratch/dl/ (delete, 2 files, 2 KB)"))
       expect(row).toBeGreaterThanOrEqual(0)
       expect(folded.some((line) => line.includes("held a.txt") || line.includes("scratch/dl/a.txt"))).toBe(false)
@@ -299,7 +316,7 @@ describe("shell mutation card", () => {
       })
       try {
         const lines = await frameLines(result)
-        await result.mockMouse.click(4, lines.findIndex((line) => line.includes(landed ? "Edit src/a.ts" : "Bash reshape")))
+        await result.mockMouse.click(4, lines.findIndex((line) => line.includes(landed ? "Edit a.ts" : "Bash reshape")))
         await frameLines(result)
         expect(hydrated).toEqual(landed ? [] : ["tool:reshape"])
       } finally {
@@ -316,7 +333,7 @@ describe("shell mutation card", () => {
     }), { width: 100, height: 24 })
     try {
       const lines = await frameLines(result)
-      expect(lines.some((line) => line.includes("Edit src/a.ts") && line.includes("(exit 124)") && line.includes("Command timed out after 5s"))).toBe(true)
+      expect(lines.some((line) => line.includes("Edit a.ts") && line.includes("(exit 124)") && line.includes("Command timed out after 5s"))).toBe(true)
       expect(lines.some((line) => line.includes("+const a = 2"))).toBe(false)
       expect(spanColor(result, "(exit 124)")?.equals(theme.textMuted)).toBe(true)
       expect(spanColor(result, "Command timed out")?.equals(theme.textMuted)).toBe(true)

@@ -4,6 +4,10 @@ import { tmpdir } from "node:os"
 import { describe, expect, it } from "bun:test"
 
 import { runAgentLoop } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop.js"
+import { resolveForwardedImages } from "../../../../../src/orchestration/agent-runtime/tools/read/forwarded-images.js"
+import type { ConversationEntry } from "../../../../../src/orchestration/session/conversation/conversation-entry-types.js"
+import { buildSessionContext } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-context.js"
+import { nextTimestamp } from "../../session/_conversation-tree-entries.js"
 import { createBackgroundExecutionOwner } from "../../../../../src/orchestration/agent-runtime/background-execution/background-execution-owner.js"
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js"
 import { createForegroundBashHoldController } from "../../../../../src/orchestration/session/control/background-work/foreground-bash-hold.js"
@@ -14,7 +18,7 @@ import { FUNCTION_TOOL_PRESENTATION, type AdmittedModelRequest, type LLMClient, 
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js"
 import type { ProviderRequestAuditWriter } from "../../../../../src/orchestration/agent-runtime/llm/provider-request-audit.js"
 import type { RuntimeTool, ToolAttributionIdentity } from "../../../../../src/orchestration/agent-runtime/tools/types.js"
-import { asModelClient, ownHistoryTarget } from "../_model-client.js"
+import { asModelClient, fakeAttempt, ownHistoryTarget } from "../_model-client.js"
 import { NO_MODULE_RUNTIMES } from "../../../../../src/infra/definitions/modules/module-runtime.js"
 import { composeFirstPartyModules } from "../../../../../src/orchestration/module-contract/module-composition.js"
 import { RequestToolMap, testCapabilityModules, testKernelToolDeps, testRuntimeConfigCapture, plannedRequest } from "../../../../helpers/request-tool-surface.js"
@@ -296,8 +300,15 @@ describe("per-request persistent-process policy", () => {
     expect(results).toContain("Persistent execution is disabled. Enable allow_persistent_processes or start the runtime with --allow-persistent-processes.")
   })
 
-  it("persists canonical calls and copies request attribution before response retirement, and each call resolves the image ids of its request", async () => {
+  it("persists canonical calls with attribution and lets the tool forward current and pre-reset images together", async () => {
     const image = { type: "image" as const, mediaType: "image/png", data: "AAAA" }
+    const earlier = { ...image, data: "AQID" }
+    const entries: ConversationEntry[] = [
+      { kind: "message", id: "old", parentId: null, timestamp: nextTimestamp(), message: { kind: "user", content: [earlier] } },
+      { kind: "compaction", mode: "reset", id: "reset", parentId: "old", sourceLeafId: "old", tokensBefore: 100, tokensAfter: 0, timestamp: nextTimestamp() },
+      { kind: "message", id: "open", parentId: "reset", timestamp: nextTimestamp(), message: { kind: "user", content: [{ type: "text", text: "Look." }, image] } },
+    ]
+    const tree = { leafId: "open", entriesById: Object.fromEntries(entries.map(entry => [entry.id, entry])) }
     const resolved: unknown[] = []
     const bash: RuntimeTool = {
       name: "bash",
@@ -305,32 +316,24 @@ describe("per-request persistent-process policy", () => {
       description: "bash tool",
       inputSchema: { type: "object", properties: { command: { type: "string" } } },
       isConcurrencySafe: true,
-      execute: async (_input, context) => { resolved.push(context.servedImages?.resolve("img-709e80c88487")); return { content: "ran", outcome: "ok" } },
+      execute: async (_input, context) => {
+        resolved.push(await resolveForwardedImages(["img-709e80c88487", "img-039058c6f2c0"], context))
+        return { content: "ran", outcome: "ok" }
+      },
     }
-    const surface = await createRequestToolSurface(
-      () => ({
-        eligibleTools: new RequestToolMap([["bash", bash]]),
-        tools: new RequestToolMap([["bash", bash]]),
-        omitted: [],
-        usable: new Set(["bash"]), turnedOff: [],
-        registrationIds: new Map([["bash", "bash"]]),
-        registrationIdentities: new Map([["bash", "bash"]]),
-        kernel: testKernelToolDeps(),
-      }),
-      testCapabilityModules,
-      testRuntimeConfigCapture,
-    )
+    const tools = new RequestToolMap([[bash.name, bash]])
+    const registrations = new Map([[bash.name, bash.name]])
+    const surface = await createRequestToolSurface(() => ({
+      eligibleTools: tools, tools, omitted: [], usable: new Set(tools.keys()), turnedOff: [],
+      registrationIds: registrations, registrationIdentities: registrations, kernel: testKernelToolDeps(),
+    }), testCapabilityModules, testRuntimeConfigCapture)
     let request = 0
-    const client: LLMClient = { historyTarget: ownHistoryTarget,
-      accessProvider: "openai_api",
-      modelFamily: "openai",
-      model: "gpt-6-luna",
+    const client: LLMClient = {
+      ...fakeAttempt("openai_api", "gpt-6-luna"),
       toolPresentation: OPENAI_RESPONSES_TOOL_PRESENTATION,
-      contextLimit: 100_000,
-      outputLimit: 8_000,
-      supportsReasoning: false,
       async *streamWithTools(options: StreamOptions): AsyncGenerator<ProviderStreamEvent> {
         // The conversion of a real route labels the images that the request sends.
+        expect(options.messages).not.toContainEqual({ kind: "user", content: [earlier] })
         toChatCompletionsMessages(options.messages, true, chatCompletionsTarget("openai_api", "gpt-6-luna"), undefined, options.labelImage)
         if (request++ === 0) {
           yield { kind: "tool_use", toolCall: { id: "tc_bash", name: "Bash", input: { command: "pwd" } } }
@@ -341,7 +344,6 @@ describe("per-request persistent-process policy", () => {
         yield { kind: "text_delta", text: "done", blockKey: "text" }
         yield { kind: "done", stopReason: "end_turn" }
       },
-      priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" } as const),
     }
     const canonical: ConversationMessage[] = []
     const events: StreamEvent[] = []
@@ -373,8 +375,8 @@ describe("per-request persistent-process policy", () => {
       instruction: "work",
       executionCwd: tmpdir(),
       userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(),
-      persistence: { history: { append: (message) => { canonical.push(message) } } },
-      seed: { kind: "resume", priorMessages: [{ kind: "user", content: [{ type: "text", text: "Look." }, image] }] },
+      persistence: { history: { append: (message) => { canonical.push(message) } }, committedTree: async () => tree },
+      seed: { kind: "resume", priorMessages: buildSessionContext(entries).messages },
       onEvent: (event) => { events.push(event) },
       providerSessionKey: "provider-session", promptCacheKey: "provider-session",
       artifactScopeId: "artifact-scope",
@@ -403,7 +405,10 @@ describe("per-request persistent-process policy", () => {
     expect(events.find((event) => event.kind === "tool_result" && event.toolUseId === "tc_bash")).toMatchObject({ outcome: "ok", content: [{ type: "text", text: "ran" }] })
     expect(interactionProfileIds).toEqual(["default", "default"])
     expect(attributionAdmissions).toEqual(["request-1", "request-1"])
-    expect(resolved).toEqual([image])
+    expect(resolved).toEqual([{ ok: true, attachments: [
+      { marker: "[Image #1]", mediaType: image.mediaType, data: image.data },
+      { marker: "[Image #2]", mediaType: earlier.mediaType, data: earlier.data },
+    ] }])
   })
 
   it("refuses a repaired call to a tool that needs a module that the request's captured module set disables", async () => {

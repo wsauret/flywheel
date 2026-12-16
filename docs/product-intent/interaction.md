@@ -14,6 +14,10 @@ Flywheel text fields provide consistent, discoverable terminal editing controls 
 
 In the terminal, every editable chat, subagent, and workflow agent prompt offers the same editing controls, history, command completion, and file mentions. A leading slash lists only commands available in that view. Enter completes and executes the highlighted command. Tab completes it without executing it. When no suggestion is available, Enter submits the command text as typed. An open list handles its keys before the surrounding view, so Escape dismisses the list and keeps the draft.
 
+## PI-INTERACTION-216: The terminal shows an inline hint for the highlighted command
+
+While the command list is open for a leading slash, the hint follows the highlighted command. If its name or alias starts with the text typed after the slash, the rest appears in muted text after the caret. A hint appears only where no text follows the caret on its line. Right Arrow accepts the hint once. Escape hides the list and the hint.
+
 ## PI-INTERACTION-002: Transcript selection follows edge dragging
 
 While a user extends a mouse selection beyond the visible transcript, the transcript scrolls in that direction and keeps extending the selection until the user releases the mouse or reaches the transcript boundary.
@@ -64,7 +68,7 @@ On every client, edits and writes start as closed rows outside routine tool grou
 
 ## PI-INTERACTION-211: Tool headers control visibility and bodies control preview length
 
-On every client, the tool header opens or closes its details. Clicking a shortened body expands it. Clicking it again restores the preview. A body click never closes the tool or its group. Each file in a change expands independently. Selecting text does not toggle a preview.
+On every client, the tool header opens or closes its details. Clicking a shortened body expands it. Clicking it again restores the preview. A body click never closes the tool or its group. Each file in a change expands independently. Selecting text does not toggle a preview. A shared read heading lists names separated by commas. Opening it shows each result under its own name, with a preview that expands independently.
 
 ## PI-INTERACTION-143: Terminal previews show a bounded first part
 
@@ -84,7 +88,7 @@ Write calls use language syntax highlighting, and edit and patch calls use diff 
 
 ## PI-INTERACTION-147: Tool paths read against the session's directory
 
-Tool calls display typed filesystem paths relative to the execution directory and keep canonical paths for navigation and file identity. Paths in a session's tool rows, links, and diffs resolve against the session's working directory in effect when the call ran, never the client's launch directory. Its history therefore reads and opens the same after a restart or from another directory.
+Tool calls display typed filesystem paths relative to the execution directory and keep canonical paths for navigation and file identity. Paths in a session's tool rows, links, and diffs resolve against the session's working directory in effect when the call ran, never the client's launch directory. Its history therefore reads and opens the same after a restart or from another directory. Read, Edit and Write headings show only file names. Expanded reads show any line ranges, and expanded changes keep their relative paths.
 
 ## PI-INTERACTION-148: Failures read as plain explanations
 
@@ -124,15 +128,15 @@ Every client shows the same messages, calls, results, subagents, and selected th
 
 ## PI-INTERACTION-157: Tool calls gather under headings
 
-On every client, consecutive reads, listings, searches, shell commands, benchmarks, bookkeeping calls and compact session messages gather under one counting heading. A group of one keeps its heading: Ran a command or Used 1 tool. Edit, Write and Handoff appear as standalone tool rows. Handoff shows the first nonempty line of its summary when present. Conversation messages, visible thoughts, questions, agent cards and standalone tool rows separate groups. Each call inside an open group names its tool. The terminal heading shows no duration.
+On every client, consecutive reads, listings, searches, shell commands, benchmarks, bookkeeping calls and compact session messages gather under one counting heading. A group of one keeps its heading: Ran a command or Used 1 tool. Edit, Write and Handoff appear as standalone tool rows. Handoff shows the first nonempty line of its summary when present. Conversation messages, visible thoughts, questions, agent cards and standalone tool rows separate groups. Each row inside an open group names its tool. The terminal heading shows no duration.
 
 ## PI-INTERACTION-200: Tool groups collapse from their heading
 
-On every client, a group's heading opens or closes the group. An open group lists every call as its own row. A group starts open while it can grow or has work running. It collapses when finished unless the person opened it or opened a call in it. A group that the person opened or closed stays that way. Closed groups keep their live marker during work. Nested controls act independently. Searches and jumps reveal the target call. Closing the group closes its calls.
+On every client, a group's heading opens or closes the group. On every client, consecutive reads of the same kind share one line. Other calls keep separate rows. A group starts open while it can grow or has work running. It collapses when finished unless the person opened it or opened a call in it. A group that the person opened or closed stays that way. Closed groups keep their live marker during work. Nested controls act independently. Searches and jumps reveal the target call. Closing the group closes its calls.
 
-## PI-INTERACTION-201: Terminal tool rows stay compact
+## PI-INTERACTION-201: Tool rows stay compact
 
-In a terminal tool group, single-line rows sit directly under each other. Opening any row keeps its header in place and adds no space above it. Exactly one blank line separates a visible body from the next row. The last row has no trailing blank line.
+In a terminal tool group, single-line rows sit directly under each other. Opening any row keeps its header in place and adds no space above it. Exactly one blank line separates a visible body from the next row. The last row has no trailing blank line. On narrow touch screens, tool rows sit close together, with no space reserved for hidden times.
 
 ## PI-INTERACTION-202: Skill changes appear as tool calls
 
@@ -588,7 +592,7 @@ Only a message from the session's direct parent shows as a fully visible message
 
 ## PI-INTERACTION-193: Agents pass images to other agents as images
 
-An agent can pass any image that it sees, or an image file that it may read, to another agent. It can send them with a subagent's brief, to every agent of a workflow it launches, or in a message to another session. The recipient sees each one as an image and its transcript shows a preview. A message too large to deliver is refused with its reason.
+An agent can pass any image that it sees or saw earlier in its own conversation, or an image file that it may read, to another agent. An image that left its active context, such as a masked tool result, still passes by its id. It can send them with a subagent's brief, to every agent of a workflow it launches, or in a message to another session. The recipient sees each one as an image and its transcript shows a preview. A message too large to deliver is refused with its reason.
 
 ## PI-INTERACTION-135: Peer messages cannot keep sessions working
 

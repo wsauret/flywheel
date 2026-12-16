@@ -1,7 +1,7 @@
 import { numField, singleLine, strField, type ToolInput } from "../detail-helpers.js";
 import type { ToolDisplay } from "../types.js";
 
-function recallDetail(input: ToolInput): string | null {
+function recallDetail(input: ToolInput): string {
   const parts: string[] = [];
   if (strField(input, "action") === "list") parts.push("list chats");
   const query = singleLine(strField(input, "query"));
@@ -23,10 +23,21 @@ function recallDetail(input: ToolInput): string | null {
   return parts.length > 0 ? parts.join(" ") : "recent history";
 }
 
+/** A bare recall reads recent history except in the project chat list.
+ * Search takes precedence over an implicit range, as in resolveRecallOperation. */
+function readsHistory(input: ToolInput): boolean {
+  if (strField(input, "query")?.trim()) return false;
+  const range = input.from !== undefined || (Array.isArray(input.expand) && input.expand.length > 0);
+  if (input.action !== undefined) return input.action === "read" && range;
+  return range || input.scope !== "project" || input.conversation !== undefined;
+}
+
 export const recallDisplay: ToolDisplay = {
   name: "recall",
   action: "search",
   displayName: "Recall",
   isOptimistic: true,
-  getDetail: recallDetail,
+  getPresentation: (input) => ({
+    name: "Recall", detail: recallDetail(input), ...(readsHistory(input) ? { readKind: "history" as const } : {}),
+  }),
 };

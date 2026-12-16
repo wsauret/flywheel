@@ -40,11 +40,11 @@ describe("tool entry multi-file disclosure", () => {
     const { block, fixture } = await canonicalMultiFileEditEntry()
     const result = await renderToolEntry(block, { height: 96, evidenceReader: fixture.reader })
     try {
-      expect(await restingFrameLines(result)).toEqual(["• Edit src/first.ts, src/second.ts ▸"])
+      expect(await restingFrameLines(result)).toEqual(["• Edit first.ts, second.ts ▸"])
       await result.mockMouse.click(4, 0)
       for (let frame = 0; frame < 3; frame++) { await result.renderOnce(); await fixture.settle() }
       const collapsed = await restingFrameLines(result)
-      expect(collapsed[0]).toBe("• Edit src/first.ts, src/second.ts ▾")
+      expect(collapsed[0]).toBe("• Edit first.ts, second.ts ▾")
       expect(collapsed.slice(1).filter((line) => line.includes("src/first.ts"))).toHaveLength(1)
       expect(collapsed.slice(1).filter((line) => line.includes("src/second.ts"))).toHaveLength(1)
       expect(collapsed.filter((line) => line.includes("const filler16 = 16"))).toHaveLength(2)

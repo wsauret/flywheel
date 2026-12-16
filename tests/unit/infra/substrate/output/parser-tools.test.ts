@@ -27,7 +27,7 @@ describe("RuntimeEventProjector — tool rendering", () => {
       projector.apply({ type: "tool-result", toolUseId: "save", outcome: "ok", content: [{ type: "text", text: "Saved" }], source: "render", timestamp: 3 });
       const [row] = projector.getBlocks();
       if (row?.kind !== "tool") throw new Error("Expected a checkpoint row");
-      expect(row.presentation.detail).toBe("Design intent");
+      expect(row.presentation).toEqual({ name: "Update Design Intent", detail: "" });
       expect(row.content).toBeUndefined();
       expect(row.invocationBody?.presentation).toBe("disclosure");
       expect(row.invocationBody?.content).toBe("Approved\n\nKeep the summary\nShow the details");

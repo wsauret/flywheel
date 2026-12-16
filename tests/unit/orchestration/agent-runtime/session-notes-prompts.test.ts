@@ -98,7 +98,8 @@ describe("session notes prompt adaptations", () => {
       expect(rendered).toContain("When the task changes, remove intent and decisions that no longer apply");
       expect(rendered).toContain("Keep what still applies, including rejected alternatives and replaced decisions");
       expect(rendered).toContain("Never shorten what still applies just to save space");
-      expect(rendered).toContain("update it as discussion, inspection, and experiments change the understood intent, and mark the version the user approved as approved");
+      expect(rendered).toContain("Write it when you ask the user to approve a design, mark it approved when the user approves it or tells you to go ahead, and write it again when the user changes it");
+      expect(rendered).toContain("Write a draft, and the changes that discussion, inspection, and experiments make to the understood intent, only in the save round before a compaction.");
       expect(rendered).toContain("this section is the exact design intent you revise drafts against");
     }
   });

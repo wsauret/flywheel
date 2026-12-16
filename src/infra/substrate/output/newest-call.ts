@@ -1,6 +1,6 @@
 import type { AgentGroupBlock, AnyBlock, ToolEntry, ToolPresentation } from "../events/output-blocks.js"
 import { truncateUtf8Prefix } from "./text/truncate-output.js"
-import { linkedToolDetail, mutationPresentation } from "./tools/tool-row-header.js"
+import { changeHeading, mutationPresentation, readHeading } from "./tools/tool-row-header.js"
 import { getToolDisplay } from "./tools/tool-display-registry.js"
 
 /** A line draws at most 100 columns. Bound long shell commands before they
@@ -18,9 +18,9 @@ function toolHeader(call: ToolEntry): ToolPresentation {
   const row = call.declaresMutation && !call.watchCommand ? mutationPresentation(call, active) : call.presentation
   const name = call.watchCommand ? "Watch" : row.name
   if (row.summary !== undefined) return { name, detail: row.summary }
-  // Execute rows show their inputs on one line without abbreviating paths.
-  if (call.runCategoryOverride === "execute") return { name, detail: row.detail.replace(/\s+/g, " ") }
-  return { name, detail: linkedToolDetail(call.action ?? getToolDisplay(call.name).action, row.detail, call.linkUri) }
+  const detail = call.watchCommand ? row.detail
+    : changeHeading(call, call.mutationEvidence, call.proposedDiff) ?? readHeading(call) ?? row.detail
+  return { name, detail: call.runCategoryOverride === "execute" ? detail.replace(/\s+/g, " ") : detail }
 }
 
 /** Keep the previous call while input streams. Code is a hidden carrier:

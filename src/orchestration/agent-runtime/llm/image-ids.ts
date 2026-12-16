@@ -60,32 +60,38 @@ function labelText(id: string): string {
   return `[image id ${id}]`;
 }
 
-/**
- * The images of one served request, by id. A provider conversion labels exactly the images that its request sends
- * (an image that a model without image input receives as a placeholder, a tool result that pairing drops, or a route
- * that sends text alone labels none), so the labeler of the request is the record of what it sent. The calls of the
- * response resolve the ids that they name only against this request.
- */
+/** Loads the images of the calling agent's committed conversation, independent of the provider's context. */
+export type ReadConversationImages = () => Promise<Iterable<ImagePart>>;
+
+/** Tools can name an image even after masking, an image limit or a context reset removed it (PI-INTERACTION-193). */
 export interface ServedImages {
-  /** Starts the record of a request as it goes out and returns the labeler that its conversion calls for each image
-   *  that it sends. The images of the request before are forgotten. */
-  request(): ImageLabeler;
-  /** The image with `id` that the request sent, or undefined. */
-  resolve(id: string): ImagePart | undefined;
+  /** Starts a fresh lookup. The conversion labels only the images sent to the model. */
+  request(readConversationImages?: ReadConversationImages): ImageLabeler;
+  /** A sent image resolves at once. Other ids share one lazy history read per request, when available. */
+  resolve(id: string): ImagePart | undefined | Promise<ImagePart | undefined>;
 }
 
+/** Keeps the labeler and history lookup scoped to the same request, including across retries. */
 export function createServedImages(ids: ImageIds = IMAGE_IDS): ServedImages {
-  let served = new Map<string, ImagePart>();
+  let resolve: ServedImages["resolve"] = () => undefined;
   return {
-    request() {
+    request(readConversationImages) {
       const current = new Map<string, ImagePart>();
-      served = current;
+      let loaded: Promise<void> | undefined;
+      resolve = (id) => {
+        const image = current.get(id);
+        if (image || !readConversationImages) return image;
+        loaded ??= readConversationImages().then((images) => {
+          for (const part of images) current.set(ids.of(part), part);
+        });
+        return loaded.then(() => current.get(id));
+      };
       return (image) => {
         const id = ids.of(image);
         current.set(id, image);
         return labelText(id);
       };
     },
-    resolve: (id) => served.get(id),
+    resolve: (id) => resolve(id),
   };
 }

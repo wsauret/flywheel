@@ -17,6 +17,7 @@ import { ProviderAttemptFailure, type ProviderFailure } from "../../llm/stream/p
 import { type AssistantMetadata, type LLMClient, type ProviderRequestAttribution, providerRequestAttribution, presentToolHistory, type ProviderStreamEvent, type RepetitionGuard, type ServingAttempt, type StreamOptions } from "../../llm/types.js";
 import { type LlmStopReason, modelFamilyApi } from "../../../../infra/providers/llm/conversation/messages.js";
 import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
+import type { ReadConversationImages, ServedImages } from "../../llm/image-ids.js";
 import { ContextLengthExceededError, StreamIdleTimeoutError } from "../../llm/errors.js";
 import { renderSystemPrompt, type SystemPromptTiers } from "../../llm/system-prompt-tiers.js";
 import type { ProviderRequestAuditHandle, ProviderRequestAuditWriter } from "../../llm/provider-request-audit.js";
@@ -101,9 +102,10 @@ export interface AssistantAttemptInput {
   canonicalizeToolCall?: (toolCall: import("../../llm/types.js").ToolCall) => import("../../llm/types.js").ToolCall;
   /** The owners of the request's tool output (`StreamOptions.executionCwd`, `artifactScopeId`, `savedOutputPath`). */
   toolOutputs?: import("../../llm/types.js").ToolOutputOwners;
-  /** Records the images that this attempt's conversion sends (`StreamOptions.labelImage`), so the calls of its
-   *  response resolve the image ids of exactly this request. Absent for a request whose calls take no image ids. */
-  servedImages?: import("../../llm/image-ids.js").ServedImages;
+  /** Records the images that this attempt sends so its tools can resolve them without reading history. */
+  servedImages?: ServedImages;
+  /** Available to the response's tools only. Never included in the model request. */
+  readConversationImages?: ReadConversationImages;
 }
 
 function publishToConsumers(input: AssistantAttemptInput, event: ProviderStreamEvent, signal: AbortSignal | undefined): void | Promise<void> {
@@ -261,7 +263,7 @@ export function createAssistantAttempt(candidate: Readonly<{ attempt: ServingAtt
         const options: StreamOptions = {
           ...request,
           messages,
-          ...(input.servedImages === undefined ? {} : { labelImage: input.servedImages.request() }),
+          ...(input.servedImages === undefined ? {} : { labelImage: input.servedImages.request(input.readConversationImages) }),
           telemetry: streamTelemetry,
           onDispatch: () => {
             dispatched = true;

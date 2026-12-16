@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js";
+import { maskToolResultsById } from "../../../../../src/orchestration/agent-runtime/compaction/stale-tool-result-masker.js";
 import { chatCompletionsTarget, toChatCompletionsMessages } from "../../../../../src/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions-messages.js";
 import { createImageIds, createServedImages, type ServedImages } from "../../../../../src/orchestration/agent-runtime/llm/image-ids.js";
+import { resolveForwardedImages } from "../../../../../src/orchestration/agent-runtime/tools/read/forwarded-images.js";
 
 const TARGET = chatCompletionsTarget("openrouter", "vision-model");
 const IMAGE = { type: "image" as const, mediaType: "image/png", data: "AAAA" };
@@ -33,10 +35,27 @@ describe("served image ids", () => {
     }
   });
 
-  test("an id stops resolving when the next request drops the result as an orphan", () => {
-    const served = createServedImages();
+  test("parallel calls share one history lookup for a masked tool image and none for a sent image", async () => {
     const call: ConversationMessage = { kind: "assistant", content: [{ type: "tool_use", id: "call-1", name: "read", input: {} }] };
     const result: ConversationMessage = { kind: "toolResult", toolUseId: "call-1", content: [IMAGE] };
+    const messages: ConversationMessage[] = [{ kind: "user", content: "read it" }, call, result];
+    const served = createServedImages();
+    let reads = 0;
+    const readImages = async () => { reads++; return [IMAGE]; };
+    toChatCompletionsMessages(messages, true, TARGET, undefined, served.request(readImages));
+    expect(served.resolve(IMAGE_ID)).toBe(IMAGE);
+    toChatCompletionsMessages(maskToolResultsById(messages, ["call-1"]), true, TARGET, undefined, served.request(readImages));
+    expect(reads).toBe(0);
+    const context = { servedImages: served, executionCwd: "/scratch" };
+    const send = () => resolveForwardedImages([IMAGE_ID], context);
+    const expected = { ok: true, attachments: [{ marker: "[Image #1]", mediaType: IMAGE.mediaType, data: IMAGE.data }] } as const;
+    expect(await Promise.all([send(), send()])).toEqual([expected, expected]);
+    expect(reads).toBe(1);
+    expect(await resolveForwardedImages(["img-ffffffffffff"], context)).toMatchObject({
+      ok: false, error: expect.stringContaining("No image with id img-ffffffffffff is in your conversation"),
+    });
+    expect(reads).toBe(1);
+    serve(served, attachments(1));
     serve(served, [{ kind: "user", content: "read it" }, call, result]);
     expect(served.resolve(IMAGE_ID)).toBe(IMAGE);
     serve(served, [...attachments(1), result]);

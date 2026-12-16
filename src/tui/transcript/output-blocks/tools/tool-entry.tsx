@@ -3,7 +3,7 @@
 import type { ToolEntry as ToolEntryType, ToolStreamingText, UserMessageImage } from "@infra/substrate/events/output-blocks"
 import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
 import { toolActivity, toolProcess } from "../../../../protocol/client/chat/transcript/transcript-model.js"
-import { disclosedCommand, fileChangeDetail, isShellMutationEntry, isShellMutationRunning, mutationEvidenceNotices, presentsAsFileChange, rowHeadline, rowPresentation, rowWritePolicy, selectFileChangeBody, shellMutationFiles, showsShellMutationOutput } from "../../../../protocol/client/chat/transcript/file-change-body.js"
+import { disclosedCommand, fileChangeDetail, fileChangeHeading, isShellMutationEntry, isShellMutationRunning, mutationEvidenceNotices, presentsAsFileChange, rowHeadline, rowPresentation, rowWritePolicy, selectFileChangeBody, shellMutationFiles, showsShellMutationOutput } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { totalDiffOmittedLines } from "../../../../protocol/transcript/diff-omission.js"
 import { getToolDisplay } from "@infra/substrate/output/tools/tool-display-registry.js"
 import { StyledText, bold as stBold, fg as stFg, type MouseEvent, type TextChunk, type TextRenderable } from "@opentui/core"
@@ -157,7 +157,7 @@ export function ToolEntry(props: ToolEntryProps) {
   const hasRemoteBody = () => remoteDiffOmitted() > 0 || remoteContentOmitted() > 0 || (props.block.invocationBodyOmittedBytes ?? 0) > 0
   const activeRowPresentation = createMemo(() => rowPresentation(props.block, activeProcessControl() !== undefined))
   // A row that shows its call's summary shows the command it hides in its body (PI-INTERACTION-198).
-  const headline = createMemo(() => rowHeadline(activeRowPresentation()) || fileChangeDetail(selectedFileBody()))
+  const headline = createMemo(() => fileChangeHeading(props.block, selectedFileBody()) ?? (rowHeadline(activeRowPresentation()) || fileChangeDetail(selectedFileBody())))
   // Keyed by the command's text, so an update of the row's output never highlights it again.
   const command = createMemo(() => props.block.watchCommand ? undefined : disclosedCommand(props.block))
   const commandChunks = createMemo(() => {

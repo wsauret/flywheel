@@ -1,8 +1,7 @@
-import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch, useContext, type JSX } from "solid-js"
+import { createMemo, For, Match, Show, Switch, useContext, type JSX } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
 import { useClientExtensions } from "../../client-extensions.js"
-import { sameToolBody } from "../../../../../src/protocol/client/chat/transcript/transcript-store-paging.js"
 import { ClientContext } from "../../client-context.js"
 import { PROCESSOR_WAIT_NOTE, toolActivity, toolProcess, waitsForProcessor, type ProcessStatus } from "../../../../../src/protocol/client/chat/transcript/transcript-model.js"
 import { reviewNoticeEntry, watchDeliveryWindow, watchRowView } from "../../../../../src/protocol/transcript/notice-rows.js"
@@ -13,7 +12,7 @@ import { isReturnedInputNotice } from "../../../../../src/protocol/transcript/co
 import { actionKey } from "../../../client/action-key.js"
 import type { FrontendOutputBlock, FrontendToolEntry, FrontendToolStreamingText } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { totalDiffOmittedLines } from "../../../../../src/protocol/transcript/diff-omission.js"
-import { disclosedCommand, fileChangeDetail, isShellMutationEntry, mutationEvidenceNotices, rowPresentation, rowWritePolicy, selectFileChangeBody, showsShellMutationOutput, type FileChangeBody } from "../../../../../src/protocol/client/chat/transcript/file-change-body.js"
+import { disclosedCommand, isShellMutationEntry, mutationEvidenceNotices, rowPresentation, rowWritePolicy, selectFileChangeBody, showsShellMutationOutput, type FileChangeBody } from "../../../../../src/protocol/client/chat/transcript/file-change-body.js"
 import type { WriteSyntaxThemeId } from "../../../../../src/protocol/settings/write-syntax-theme.js"
 
 import type { HydratedOutputBlockBody } from "../../../../../src/protocol/transcript/transcript-protocol-types.js"
@@ -22,13 +21,13 @@ import type { BlockDisclosure } from "./block-disclosure.js"
 import { FileDiff } from "./text/file-diff.js"
 import { questionRecordRows } from "../../../client/questions/question-answer.js"
 import { QuestionImage } from "./message/question-image.js"
-import { readRowPath } from "../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
-import { toolRowDetail } from "./compact-tool-row.js"
+import { mergeableRead, readRowLabel, readRowPath } from "../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
+import { ToolOutcome, toolRowDetail } from "./compact-tool-row.js"
 import type { PresentedWebBlock, TurnFold } from "../../../client/session/residents/tool-runs.js"
 import { turnFoldSummary } from "../../../client/session/residents/turn-folds.js"
 import type { SessionReadingSource } from "./agents/session-reading.js"
 import { renderDiff } from "./text/markdown.js"
-import { ToolText } from "./text/tool-output.js"
+import { createToolHydration, ToolText } from "./text/tool-output.js"
 import { Markdown } from "./text/markdown-view.js"
 import { MessageImagePreviews, UserMessage } from "./message/message.js"
 import { formatClock } from "../../../client/format/format-time.js"
@@ -343,24 +342,13 @@ function InjectedMessage(props: { content: string; disclosure: BlockDisclosure; 
   )
 }
 
-export interface ToolProps {
+export interface ToolProps extends Pick<BlockProps,
+  | "sessionId" | "disclosure" | "body" | "mutationEvidence" | "streaming" | "processStatus" | "writeSyntaxTheme"
+  | "canOpenFiles" | "onOpenFile" | "onSelectSession" | "onHydrate" | "onTerminateBackground" | "onDetachBash" | "working"
+> {
+  readRun?: { id: string; detail: string; active: boolean; open: () => boolean; toggle: () => void } | undefined
   meta?: JSX.Element
   entry: FrontendToolEntry
-  sessionId: string
-  disclosure: BlockDisclosure
-  body?: HydratedOutputBlockBody | undefined
-  mutationEvidence?: MutationEvidenceReader | undefined
-  canOpenFiles: boolean
-  onOpenFile: (path: string, executionCwd: string | undefined) => void
-  onSelectSession: (sessionId: string, label: string) => void
-  onHydrate: (blockId: string) => void
-  /** Stops or cancels the call `toolUseId` of the session `sessionId`. */
-  onTerminateBackground: (sessionId: string, toolUseId: string) => void
-  onDetachBash: (toolUseId: string) => void
-  working: (key: string) => boolean
-  streaming?: FrontendToolStreamingText | undefined
-  processStatus?: BlockProps["processStatus"]
-  writeSyntaxTheme: WriteSyntaxThemeId
   disclosureId?: string
 }
 
@@ -381,13 +369,16 @@ export function ToolRow(props: {
   }
   return (
     <div class="block tool chain" data-find-block={blockIdentity(props.entry)}
-      classList={{ open: props.tool.open(), [`status-${props.entry.status}`]: true, "execute-summary": props.entry.runCategoryOverride === "execute", handoff: props.entry.action === "handoff_write" }}>
-      <div class="tool-head">
-        <button class="disclosure" classList={{ static: props.tool.static() }} aria-expanded={props.tool.expanded()} title={props.tool.hint()} onClick={activate}
-          data-expansion-pending={props.tool.expansionPending() || undefined}
-          data-watch-tool={props.entry.watchCommand && props.entry.id} data-watch-lines={props.entry.watchCommand?.lineCount}>
-          {props.tool.marker}{props.tool.label}
-        </button>
+      classList={{ open: props.tool.open(), [`status-${props.entry.status}`]: true, "execute-summary": props.entry.runCategoryOverride === "execute" && !props.tool.fileHeading(),
+        "read-continuation": props.tool.continuation(), "file-heading": props.tool.fileHeading(), handoff: props.entry.action === "handoff_write" }}>
+      <div class="tool-head" data-expansion-pending={(props.tool.continuation() && props.tool.expansionPending()) || undefined}>
+        <Show when={!props.tool.continuation()}>
+          <button class="disclosure" classList={{ static: props.tool.static() }} aria-expanded={props.tool.expanded()} title={props.tool.hint()} onClick={activate}
+            data-expansion-pending={props.tool.expansionPending() || undefined}
+            data-watch-tool={props.entry.watchCommand && props.entry.id} data-watch-lines={props.entry.watchCommand?.lineCount}>
+            {props.tool.marker}{props.tool.label}
+          </button>
+        </Show>
         {props.meta}
         {props.tool.actions}
       </div>
@@ -404,18 +395,15 @@ export function createToolPresentation(props: ToolProps) {
   const client = useContext(ClientContext)
   const disclosureKey = () => props.disclosureId ?? `tool:${props.entry.id}`
   const disclosure = () => props.disclosure.state(props.sessionId, disclosureKey())()
-  const open = () => disclosure().open
+  const open = () => props.readRun?.open() ?? disclosure().open
+  const continuation = () => props.readRun !== undefined && props.readRun.id !== disclosureKey()
   const watch = () => props.entry.watchCommand
   const title = () => watch() ? "Watch" : rowPresentation(props.entry, activity().active).name
   // The command a summary stands in for, which the open row shows above its output (PI-INTERACTION-198).
   const command = () => disclosedCommand(props.entry)
   const linkedSession = () => parseSessionLink(props.entry.linkUri)?.sessionId
   const readPath = () => props.canOpenFiles ? readRowPath(props.entry) : undefined
-  // A file tool's presentation carries no detail; its paths sit in the diff,
-  // which every row here keeps folded. So the row names the files itself, the
-  // way a subagent's compact rows do in the terminal, and a three-file patch
-  // reads as more than a bare "Edit".
-  const detail = () => toolRowDetail(props.entry, activity().active) || fileChangeDetail(fileChangeBody())
+  const detail = () => props.readRun?.detail ?? toolRowDetail(props.entry, activity().active, fileChangeBody())
   // A summary is prose, so it reads in the body face; a command, a path, or a running line keeps the code face.
   const summarized = () => (watch() ? props.entry.presentation : rowPresentation(props.entry, activity().active)).summary !== undefined
   // The disclosure entry of a session message carries the number of its images (`messageDisclosureEntry`).
@@ -479,32 +467,21 @@ export function createToolPresentation(props: ToolProps) {
   // The reader checks the button before the click opens the row and requests its body.
   const expansionPending = () => needsBody() && (anyOmitted() || imageCount() > 0) && hasBody()
 
-  // While the expansion's own hydration request is in flight, the omission
-  // notice stays hidden: rendering "Load the rest" for the beat before the
-  // rest arrives flashed a control nobody could meaningfully use. The notice
-  // resurfaces only if the request produces nothing, so a truncated body is
-  // still never passed off as whole.
-  const [awaitingHydration, setAwaitingHydration] = createSignal(false)
-  let retryTimer: ReturnType<typeof setTimeout> | undefined
-  const requestHydration = () => {
-    props.onHydrate(props.entry.id)
-    setAwaitingHydration(true)
-    clearTimeout(retryTimer)
-    retryTimer = setTimeout(() => setAwaitingHydration(false), 4000)
-  }
-
   // A row with nothing to open is static, never disabled: a disabled button
   // dims, and a dimmed row reads as work that failed or was skipped. Running
   // work is the one thing the marker column signals: a pulsing dot while the
   // call is in flight, then the chevron or the resting dot the row settles to.
   return {
     open,
+    continuation,
+    fileHeading: () => mergeableRead(props.entry) || title() === "Edit" || title() === "Write",
     expansionPending,
-    static: () => !hasBody() && linkedSession() === undefined && readPath() === undefined,
-    expanded: () => linkedSession() === undefined && hasBody() ? open() : undefined,
-    hint: () => linkedSession() !== undefined ? "Open this run's own session"
+    static: () => !props.readRun && !hasBody() && linkedSession() === undefined && readPath() === undefined,
+    expanded: () => props.readRun || (linkedSession() === undefined && hasBody()) ? open() : undefined,
+    hint: () => props.readRun ? undefined : linkedSession() !== undefined ? "Open this run's own session"
       : !hasBody() && readPath() !== undefined ? "Open this file in the editor" : undefined,
     activate: () => {
+      if (props.readRun) return props.readRun.toggle()
       const uri = props.entry.linkUri
       if (uri !== undefined && extensions.some(extension => extension.openUri(uri))) return
       const target = linkedSession()
@@ -517,7 +494,7 @@ export function createToolPresentation(props: ToolProps) {
       props.disclosure.setOpen(props.sessionId, disclosureKey(), !open())
     },
     get marker() {
-      return <span class="chevron">{activity().active ? <span class="marker-dot live" /> : linkedSession() !== undefined ? "\u2197" : open() ? "▾" : <Show when={hasBody()} fallback={<span class="marker-dot" />}>▸</Show>}</span>
+      return <span class="chevron">{(props.readRun?.active ?? activity().active) ? <span class="marker-dot live" /> : linkedSession() !== undefined ? "\u2197" : open() ? "▾" : <Show when={props.readRun || hasBody()} fallback={<span class="marker-dot" />}>▸</Show>}</span>
     },
     get label() { return <>
       <span class="tool-title">{title()}</span>
@@ -528,7 +505,7 @@ export function createToolPresentation(props: ToolProps) {
       <Show when={!watch()?.outcome && props.entry.exitCode !== undefined && props.entry.exitCode !== 0}>
         <span class="exit-code">exit {props.entry.exitCode}</span>
       </Show>
-      <Show when={props.entry.status === "interrupted" && !watch()?.outcome}><span>Interrupted</span></Show>
+      <Show when={!props.readRun && props.entry.status === "interrupted" && !watch()?.outcome}><span>Interrupted</span></Show>
     </> },
     /* Controls sit beside the disclosure button, never inside it, and cover
        the command tail so that they do not add a second line. */
@@ -564,16 +541,17 @@ export function createToolPresentation(props: ToolProps) {
           </div>
         </Show> },
     get notices() { return <>
+      <Show when={props.readRun && !open()}><ToolOutcome entry={props.entry} named /></Show>
       <Show when={watch()?.dropped}>{count => <div class="tool-notice">{count()} dropped</div>}</Show>
       <Show when={watch()?.outcome}>{outcome =>
         <div class="watch-outcome" classList={{ "tool-error": props.entry.status === "error" || (props.entry.exitCode ?? 0) !== 0 }}>{outcome()}</div>
       }</Show>
-      <Show when={props.entry.status === "error" && props.entry.name !== "message_session"}>
+      <Show when={!props.readRun && props.entry.status === "error" && props.entry.name !== "message_session"}>
         <div class="tool-error">{"errorMessage" in props.entry ? props.entry.errorMessage : ""}</div>
       </Show>
       {/* A call whose work waits, such as a held message, did not fail: its
           line is a notice, as the terminal colors it. */}
-      <Show when={props.entry.status === "blocked" && props.entry.name !== "message_session"}>
+      <Show when={!props.readRun && props.entry.status === "blocked" && props.entry.name !== "message_session"}>
         <div class="tool-notice">{"statusMessage" in props.entry ? props.entry.statusMessage : ""}</div>
       </Show>
       <Show when={fileBodyMode().advisory}>
@@ -584,11 +562,18 @@ export function createToolPresentation(props: ToolProps) {
       </For>
     </> },
     get body() {
-      const pending = createMemo(() => open() && expansionPending() ? props.entry : undefined, undefined, { equals: sameToolBody })
-      createEffect(on(pending, owner => { if (owner) requestHydration() }))
-      onCleanup(() => clearTimeout(retryTimer))
-      return <Show when={open() && hasBody()}>
-        <div class="tool-body" classList={{ "write-syntax": writeSyntax().class !== undefined }} style={writeSyntax().style}>
+      const hydration = createToolHydration(
+        () => open() && expansionPending() ? props.entry : undefined,
+        () => props.readRun !== undefined && client?.markedBlock() !== disclosureKey(),
+        props.onHydrate,
+      )
+      const readHeading = () => mergeableRead(props.entry) ? readRowLabel(props.entry) : undefined
+      return <Show when={open() && (props.readRun || hasBody())}>
+        <div ref={hydration.observe} class="tool-body" classList={{ "write-syntax": writeSyntax().class !== undefined }} style={writeSyntax().style}>
+          <Show when={readPath()} fallback={<Show when={readHeading()}>{label => <span class="tool-file-path">{label()}</span>}</Show>}>
+            {(path) => <button class="tool-file-path" title="Open this file in the editor" onClick={() => props.onOpenFile(path(), props.entry.executionCwd)}>{readHeading() ?? props.entry.presentation.detail}</button>}
+          </Show>
+          <Show when={props.readRun}><ToolOutcome entry={props.entry} named={false} /></Show>
           <Show when={props.entry.name === "message_session" && props.entry.status === "error"}>
             <div class="tool-error">{"errorMessage" in props.entry ? props.entry.errorMessage : ""}</div>
           </Show>
@@ -625,11 +610,6 @@ export function createToolPresentation(props: ToolProps) {
               return <div innerHTML={html()} />
             }}
           </Show>
-          {/* A read's file opens from the path above what it read, as a
-              diff's file opens from its own header. */}
-          <Show when={readPath()}>
-            {(path) => <button class="tool-file-path" title="Open this file in the editor" onClick={() => props.onOpenFile(path(), props.entry.executionCwd)}>{props.entry.presentation.detail}</button>}
-          </Show>
           <Show when={watch()}>{current => {
             const selectedText = createMemo(() => {
               if (!client || client.markedBlock() !== blockIdentity(props.entry)) return
@@ -656,12 +636,12 @@ export function createToolPresentation(props: ToolProps) {
           </Show>
           {/* What is missing is stated where the reader is looking, not left to
               be inferred from a body that simply stops. */}
-          <Show when={needsBody() && anyOmitted() && !awaitingHydration()}>
+          <Show when={hydration.retryable() && anyOmitted()}>
             <div class="omitted">
               <Show when={omitted().diffLines > 0}><span>{omitted().diffLines} more diff lines</span></Show>
               <Show when={omitted().contentLines > 0}><span>{omitted().contentLines} more output lines</span></Show>
               <Show when={omitted().invocationBytes > 0}><span>{omitted().invocationBytes} more bytes</span></Show>
-              <button class="hydrate" onClick={requestHydration}>Load the rest</button>
+              <button class="hydrate" onClick={hydration.request}>Load the rest</button>
             </div>
           </Show>
         </div>

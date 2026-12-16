@@ -89,7 +89,7 @@ describe("tool entry proposed diff", () => {
     const result = await renderToolEntry(block, { height: 64, evidenceReader: fixture.reader })
     try {
       await result.renderOnce()
-      expect(result.captureCharFrame().split("\n")[0]).toContain("Write src/created.ts ▸")
+      expect(result.captureCharFrame().split("\n")[0]).toContain("Write created.ts ▸")
       await result.mockMouse.click(4, 0)
       await result.renderOnce()
       await result.renderOnce()
@@ -99,7 +99,7 @@ describe("tool entry proposed diff", () => {
       for (let frame = 0; frame < 3; frame++) { await result.renderOnce(); await fixture.settle() }
       const lines = result.captureCharFrame().split("\n")
       expect(lines.join("\n")).toContain("const short = 1")
-      expect(lines[0]).toContain("Write src/created.ts ▾")
+      expect(lines[0]).toContain("Write created.ts ▾")
       expect(lines.join("\n")).not.toContain("click to expand")
     } finally {
       result.renderer.destroy()
@@ -117,7 +117,7 @@ describe("tool entry proposed diff", () => {
     try {
       await result.renderOnce()
       const frame = result.captureCharFrame()
-      expect(frame).toContain("Write src/failed.ts write failed")
+      expect(frame).toContain("Write failed.ts write failed")
       const error = result.captureSpans().lines[0]?.spans.find(span => span.text.includes("write failed"))
       expect(error?.fg.equals(theme.textMuted)).toBe(true)
       expect(frame).not.toContain("Proposed changes")

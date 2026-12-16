@@ -4,7 +4,7 @@ import { isRecord } from "../../../../guards/record.js";
 import { readJsonValue } from "../../../../providers/llm/json-parse.js";
 import { numField, singleLine, strField, type ToolInput } from "../detail-helpers.js";
 import { authoredText } from "../invocation-body.js";
-import type { ToolDisplay } from "../types.js";
+import type { ToolDisplay, ToolPresentationResolution } from "../types.js";
 import { readDetail, readDisplay } from "./read.js";
 
 function mutationDisplay(name: string, displayName: string): ToolDisplay {
@@ -73,6 +73,13 @@ function sectionDetail(input: ToolInput): string | null {
   return known === undefined ? section : CHECKPOINT_SECTION_TITLES[known];
 }
 
+/** A root chat writes its design intent outside a save round only at an approval point (PI-AGENT-151), so that
+ *  write names itself instead of reading as checkpoint bookkeeping. */
+function replacementPresentation(input: ToolInput): ToolPresentationResolution {
+  if (input.section === "designIntent") return { name: "Update Design Intent", detail: "" };
+  return { name: "Update Checkpoint", detail: sectionDetail(input) ?? "" };
+}
+
 // Historical note calls still render after the executable surface moves to checkpoints.
 const mutationDisplays = [
   mutationDisplay("note_write", "Write Note"),
@@ -81,7 +88,7 @@ const mutationDisplays = [
 
 export const sessionNoteDisplays: readonly ToolDisplay[] = [
   { name: "checkpoint_read", action: "ui_meta", displayName: "Read Checkpoint", isOptimistic: false, formatResult: readCheckpoint, getDetail: sectionDetail },
-  { name: "checkpoint_replace", action: "ui_meta", displayName: "Update Checkpoint", isOptimistic: false, invocationBody: replacementBody, getDetail: sectionDetail },
+  { name: "checkpoint_replace", action: "ui_meta", displayName: "Update Checkpoint", isOptimistic: false, invocationBody: replacementBody, getPresentation: replacementPresentation },
   { name: "checkpoint_decide", action: "ui_meta", displayName: "Record Decision", isOptimistic: false, invocationBody: (input) => authoredText(strField(input, "words")), getDetail: (input) => strField(input, "date") ?? null },
   {
     ...readDisplay,

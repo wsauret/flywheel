@@ -6,6 +6,7 @@ import { diffOmittedLinesForFile } from "../../../../protocol/transcript/diff-om
 import { RGBA, ScrollBoxRenderable, StyledText, bg as stBg, fg as stFg, type BoxRenderable, type TextChunk } from "@opentui/core"
 import { renderHunk, renderTypedDiffRows, type DiffSyntaxHighlighter } from "@tui/adapters/color-diff"
 import { parseUnifiedDiff, type Hunk, type TypedDiffRow } from "@tui/adapters/diff-parser"
+import { fileName } from "@infra/substrate/output/tools/tool-row-header.js"
 import { fileDiffFiles, OMISSION_REASON_TEXT, removedDirectoryGroups, type FileChangeBody, type FileDiffFile, type FileWritePolicy } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { useBlockDisclosure } from "@tui/context/transcript/block-disclosure.js"
 import type { MutationEvidence } from "../../../../infra/substrate/file-mutations/mutation-evidence.js"
@@ -428,7 +429,8 @@ export function MutationEvidencePreview(props: {
           ...model, ...(props.showActions === true ? { action } : {}), ...shown,
           visibleLines: fileExpanded ? model.renderedLines : model.rows.length,
           omittedLines: model.sourceOmittedLines,
-          hideHeading: props.hideSingleHeading === true && props.evidence.applied === 1 && props.evidence.removedDirectories === undefined,
+          hideHeading: props.hideSingleHeading === true && props.evidence.applied === 1 && props.evidence.removedDirectories === undefined
+            && fileName(entry.file.displayPath) === entry.file.displayPath,
           moreBytes: patchView !== undefined && !patchView.complete,
         }
       })

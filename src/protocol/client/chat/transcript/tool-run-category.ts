@@ -1,5 +1,7 @@
 import type { ToolEntry, ToolPresentation } from "../../../../infra/substrate/events/output-blocks.js"
 import type { ToolAction } from "../../../../infra/definitions/workflow/workflow-types.js"
+import { canonicalize } from "../../../../infra/providers/canonical-name.js"
+import { fileName, readHeading, SKILL_ROW_NAMES, withoutSelector } from "../../../../infra/substrate/output/tools/tool-row-header.js"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../runtime/app-service-types.js"
 import { blockIdentity } from "../../../transcript/block-identity.js"
 import { isShellMutationEntry, presentsAsFileChange } from "./file-change-body.js"
@@ -38,38 +40,54 @@ export function toolRunCategoryFor(tool: GroupTool): ToolRunCategory | null {
   return tool.name === "code" ? "execute" : "exec"
 }
 
-/** A read that names something can merge with its neighbours. An eager read
- *  also merges before its name arrives so the existing row grows in place.
- *  Completed argument-less rows have nothing to fold. */
-export function mergeableRead(tool: {
+interface ReadEntry {
+  readonly name?: string
   readonly action?: ToolAction | undefined
   readonly presentation: ToolPresentation
+  readonly linkUri?: string | undefined
+}
+
+/** A read can merge as soon as it names its target. Eager file reads can
+ * join before their path arrives. A checkpoint without a section reads the overview. */
+export function mergeableRead(tool: ReadEntry & {
   readonly status: ToolEntry["status"]
 }): boolean {
-  return tool.action === "file_read" && (tool.presentation.detail !== "" || tool.status === "streaming")
+  if (tool.presentation.readKind !== undefined || tool.name === "checkpoint_read") return true
+  if (tool.presentation.detail === "" && tool.status !== "streaming") return false
+  if (tool.name === "note_read") return true
+  if (tool.action !== "file_read") return false
+  return tool.presentation.name !== SKILL_ROW_NAMES.list && tool.presentation.name !== SKILL_ROW_NAMES.family
 }
 
-/** A file-linked row abbreviates to its basename; a row that names a resource
- *  (skill ids, `skill_id/path`) carries no link and keeps its identifier whole. */
-export function readRowLabel(tool: { readonly presentation: ToolPresentation; readonly linkUri?: string | undefined }): string {
-  const detail = tool.presentation.detail
-  return tool.linkUri ? detail.slice(detail.lastIndexOf("/") + 1) : detail
+function readsFile(tool: ReadEntry): boolean {
+  if (tool.name === undefined) return tool.linkUri !== undefined
+  return canonicalize(tool.name) === "read" || tool.name === "note_read"
 }
 
-/** The absolute path of the file a read row read, from the file link the
- *  runtime put on it, so a client can open that file. A read that names a
- *  resource, such as a skill, carries no file link and has no path. */
-export function readRowPath(tool: { readonly action?: ToolAction | undefined; readonly linkUri?: string | undefined }): string | undefined {
+/** The expanded target retains line ranges and the full skill resource id. */
+export function readRowLabel(tool: ReadEntry): string {
+  const { detail } = tool.presentation
+  if (tool.name === "checkpoint_read" && !detail) return "Overview"
+  return readsFile(tool) ? fileName(detail) : detail
+}
+
+/** The closed target, without a file selector or a skill resource's directory. */
+export function readSummaryLabel(tool: FrontendToolEntry): string {
+  return readHeading(tool) ?? tool.presentation.detail
+}
+
+/** Only file reads link to project files. Skill resource calls also supply
+ * a path, but that path is relative to the package, not the project. */
+export function readRowPath(tool: Pick<ReadEntry, "name" | "action" | "linkUri">): string | undefined {
   if (tool.action !== "file_read" || tool.linkUri?.startsWith("file:") !== true) return undefined
-  const path = decodeURIComponent(new URL(tool.linkUri).pathname)
+  if (tool.name !== undefined && canonicalize(tool.name) !== "read") return undefined
+  const path = withoutSelector(decodeURIComponent(new URL(tool.linkUri).pathname))
   // A Windows file URL keeps a slash before its drive letter.
   return /^\/[A-Za-z]:/.test(path) ? path.slice(1) : path
 }
 
-/** Two or more consecutive reads by one tool, shown as one row that names
- *  each thing read, so a card that read twelve files in a row is one
- *  line of file names and not twelve rows of "Read". A repeated file with
- *  different ranges shows each range, which is why the agent read it twice. */
+/** Consecutive reads of one kind. Repeated targets retain separate members
+ * and reveal their individual ranges when the row opens. */
 export interface ReadRun {
   readonly kind: "readRun"
   /** The first member's identity, so a single read and the run it grows into
@@ -100,7 +118,8 @@ export function foldReadRuns<Entry extends FrontendOutputBlock>(children: readon
     const members: FrontendToolEntry[] = []
     for (let cursor = index; cursor < children.length; cursor += 1) {
       const candidate = children[cursor]
-      if (candidate?.kind !== "tool" || !mergeableRead(candidate) || candidate.presentation.name !== first.presentation.name) break
+      if (candidate?.kind !== "tool" || !mergeableRead(candidate) || candidate.presentation.name !== first.presentation.name
+        || candidate.presentation.readKind !== first.presentation.readKind) break
       members.push(candidate)
     }
     index += members.length
@@ -115,7 +134,7 @@ export function foldReadRuns<Entry extends FrontendOutputBlock>(children: readon
     rows.push({
       kind: "readRun",
       id: blockIdentity(first),
-      presentation: { name: first.presentation.name, detail: members.map(readRowLabel).join(", ") },
+      presentation: { name: first.presentation.name, detail: members.map(readSummaryLabel).join(", ") },
       status,
       ...(failed?.status === "error" ? { errorMessage: failed.errorMessage } : {}),
       members,
