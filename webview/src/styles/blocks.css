@@ -505,11 +505,12 @@ pre.code.tool-command { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 @media (pointer: coarse) {
   @container pane (width < 40rem) {
-    .row > .tool-group, .row > .timed-block:has(> .tool) {
-      --disclosure-pad-y: 2px;
-      margin-block: 0;
-      padding-top: 0;
-    }
+    /* The transcript holds the one blank line between entries, so an entry
+       adds no margin and no room for its metadata of its own. */
+    .timed-block:has(> .row-meta), .tool-group, .agent-group-block,
+    .timed-block:has(> .message > .block.assistant) { padding-top: 0; }
+    .block.user, .block.assistant, .block.agent-group-block, .block.question-record, .block.tool-group, .divider { margin-block: 0; }
+    .row > .tool-group, .row > .timed-block:has(> .tool) { --disclosure-pad-y: 2px; }
     .tool-group > .group-body { padding-left: var(--fw-s3); }
     .tool-head > .disclosure {
       min-height: var(--fw-s5);
@@ -522,8 +523,11 @@ pre.code.tool-command { white-space: pre-wrap; overflow-wrap: anywhere; }
     .file-heading .tool-file-path { padding: 0; color: var(--fw-fg); }
     .file-heading .tool-body pre.code { margin-block: 0; padding: var(--fw-s2); }
 
-    /* Reveal times over the tail, without wrapping or moving the row. */
-    .tool-group > .row-meta, .timed-block:has(> .tool) > .row-meta, .tool-head > .inline-time {
+    /* An entry reveals its time and Copy in the blank line above it. A call
+       inside a group has no such line, so its time covers the tail of its
+       own row, without wrapping or moving the row. */
+    .row-meta:not(.inline-time) { top: auto; bottom: 100%; }
+    .tool-head > .inline-time {
       position: absolute;
       top: var(--fw-s1);
       right: 0;

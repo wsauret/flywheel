@@ -166,7 +166,10 @@ button:is(.workflow-card-phase, .workflow-card-agent):focus-visible { outline: 1
    over the tail of the header without adding a line. */
 .agent-group-head { display: flex; align-items: center; gap: var(--fw-s2); min-width: 0; }
 .agent-group-head > .disclosure { flex: 1 1 var(--agent-disclosure-basis, auto); min-width: 0; }
-.card-action-header { --card-action-size: 32px; position: relative; min-width: 0; }
+/* The block owns the trigger's size, because its activity line keeps clear
+   of the trigger too. */
+.agent-group-block { --card-action-size: 32px; }
+.card-action-header { position: relative; min-width: 0; }
 .card-inline-actions { display: flex; flex: 0 0 auto; align-items: center; gap: var(--fw-s2); }
 .card-inline-actions:empty { display: none; }
 .card-inline-actions > .workflow-action { min-height: 24px; }
@@ -230,11 +233,20 @@ button:is(.workflow-card-phase, .workflow-card-agent):focus-visible { outline: 1
   .workflow-card .workflow-card-bar-part.active { order: 1; }
 }
 @media (pointer: coarse) {
-  .card-action-header { --card-action-size: 44px; }
+  .agent-group-block { --card-action-size: 44px; }
   :is(.workflow-card-phase, .workflow-card-agent, .workflow-card-fold, .workflow-card-follow-up) { min-height: 44px; }
   .workflow-card-screen-head > .workflow-action, .card-inline-actions > .workflow-action, .card-action-menu .panel-row { min-width: 44px; min-height: 44px; }
   @container pane (max-width: 40rem) {
-    .card-action-header > .agent-group-head:has(.card-actions-overlay) { min-height: var(--card-action-size); }
+    .agent-group-head:has(> .card-actions-overlay) { min-height: var(--card-action-size); }
+  }
+  @container pane (width < 40rem) {
+    /* A subagent's header stays one row, so its activity is the next line.
+       The header's tap area reaches up into the blank line above it, and the
+       actions trigger reaches down over the end of the activity line, which
+       keeps its text clear of the trigger. */
+    .card-action-header > .subagent-head { min-height: 0; overflow: visible; }
+    .subagent-head > .disclosure { min-height: var(--fw-s6); margin-top: calc(-1 * var(--fw-s2)); padding-block: var(--fw-s2) 0; }
+    .card-action-header:has(.card-actions-overlay) + .subagent-line { padding-right: var(--card-action-size); }
   }
 }
 @media (hover: none) {

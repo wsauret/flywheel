@@ -34,3 +34,11 @@
 .subagent-header-parts > .subagent-header-goal { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--fw-font); }
 .subagent-head { flex-wrap: wrap; --agent-disclosure-basis: min-content; }
 .subagent-header-dropped { position: absolute; visibility: hidden; width: max-content; }
+/* A narrow touch transcript reads the activity as one row, the height of a
+   tool row, directly under its header. The line is not a control, so it
+   takes no touch target height from the agent line whose cells it borrows. */
+@media (pointer: coarse) {
+  @container pane (width < 40rem) {
+    .subagent-line.workflow-card-agent { min-height: var(--fw-s5); }
+  }
+}

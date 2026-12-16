@@ -136,7 +136,7 @@ On every client, a group's heading opens or closes the group. On every client, c
 
 ## PI-INTERACTION-201: Tool rows stay compact
 
-In a terminal tool group, single-line rows sit directly under each other. Opening any row keeps its header in place and adds no space above it. Exactly one blank line separates a visible body from the next row. The last row has no trailing blank line. On narrow touch screens, tool rows sit close together, with no space reserved for hidden times.
+In a terminal tool group, single-line rows sit directly under each other. Opening any row keeps its header in place and adds no space above it. Exactly one blank line separates a visible body from the next row. The last row has no trailing blank line. On narrow touch screens, one blank line separates top-level transcript entries. Calls inside an open group stay close together. A subagent's activity or result sits directly below its header. Hidden times add no space.
 
 ## PI-INTERACTION-202: Skill changes appear as tool calls
 
