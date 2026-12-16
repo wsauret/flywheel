@@ -13,7 +13,7 @@ import { testKernelToolDeps } from "../../../../helpers/request-tool-surface.js"
 import { composeFirstPartyModules } from "../../../../../src/orchestration/module-contract/module-composition.js";
 import type { ModuleId } from "../../../../../src/orchestration/module-contract/module-catalog.js";
 import type { RuntimeToolInput, DispatchedToolContext } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
-import { WebSearchError, type WebSearchCommand, type WebSearchPort, type WebSearchProvider, type WebSearchResponse } from "../../../../../src/orchestration/agent-runtime/web-search/types.js";
+import { WebSearchError, type WebSearchPort, type WebSearchProvider, type WebSearchResponse } from "../../../../../src/orchestration/agent-runtime/web-search/types.js";
 import { createChatGptWebSearch } from "../../../../../src/orchestration/agent-runtime/web-search/chatgpt.js";
 import { createWebSearch } from "../../../../../src/orchestration/agent-runtime/web-search/select.js";
 import { temporaryDirectories, testDirectories } from "../../../../helpers/directories.js";
@@ -52,7 +52,7 @@ function plan(port?: WebSearchPort, selected?: ReadonlySet<string>, disabled: re
 }
 
 describe("web tool exposure", () => {
-  it("is advertised when a ChatGPT login exists", async () => {
+  it("is advertised when the web provider is available", async () => {
     expect((await plan(capability())).tools.has("web")).toBe(true);
   });
 
@@ -68,7 +68,7 @@ describe("web tool exposure", () => {
     expect((await plan(unavailable, undefined, ["web-chatgpt", "web-exa"])).omitted).toContainEqual({ name: "web", reason: "no web search provider available (turn on a web retrieval backend in Settings)" });
   });
 
-  it("is omitted when a selected allowlist does not name it, even with a login", async () => {
+  it("is omitted when a selected allowlist does not name it, even with an available provider", async () => {
     const planned = await plan(capability(), new Set<string>());
     expect(planned.tools.has("web")).toBe(false);
     expect(planned.omitted).toContainEqual({ name: "web", reason: "not in selected allowlist" });
@@ -82,25 +82,11 @@ describe("web tool execution", () => {
     expect(result.content).toContain("at least one operation");
   });
 
-  it("passes the dedicated retrieval scope to the capability", async () => {
-    let seen: { command: WebSearchCommand; options: Parameters<WebSearchPort["run"]>[1] } | undefined;
-    const tool = createWebTool(capability({
-      run: async (command, options) => {
-        seen = { command, options };
-        return { results: [] };
-      },
-    }));
-    const toolContext = Object.assign(context(), { artifactScopeId: "artifact-1", retrievalSessionId: "retrieval-1" });
-    await tool.execute({ search_query: [{ q: "bun releases" }] }, toolContext);
-    expect(seen?.options.retrievalSessionId).toBe("retrieval-1");
-    expect(seen?.command.search_query).toEqual([{ q: "bun releases" }]);
-  });
-
-  it("formats results with ref_ids so later operations can reference them", async () => {
+  it("shows the top ten results with reference IDs and reports omitted hits", async () => {
     const response: WebSearchResponse = {
       results: [
         { refId: "turn0search0", title: "Bun", url: "https://bun.com/", snippet: "A fast runtime" },
-        { url: "https://bun.sh/" },
+        ...Array.from({ length: 11 }, (_, i) => ({ url: `https://r${i}/` })),
       ],
     };
     const tool = createWebTool(capability({ run: async () => response }));
@@ -109,41 +95,9 @@ describe("web tool execution", () => {
     expect(result.content).toContain("1. Bun [turn0search0]");
     expect(result.content).toContain("https://bun.com/");
     expect(result.content).toContain("A fast runtime");
-    expect(result.content).toContain("2. https://bun.sh/");
-  });
-
-  it("caps the result list at 10 and notes the omission", async () => {
-    const many: WebSearchResponse = {
-      results: Array.from({ length: 33 }, (_, i) => ({ refId: `search${i}`, url: `https://r${i}/` })),
-    };
-    const tool = createWebTool(capability({ run: async () => many }));
-    const result = await tool.execute({ search_query: [{ q: "x" }] }, context());
-    expect(result.content).toContain("10. https://r9/");
-    expect(result.content).not.toContain("https://r10/");
-    expect(result.content).toContain("(23 lower-ranked results omitted; refine the query to surface others)");
-  });
-
-  it("returns document output for open operations", async () => {
-    const tool = createWebTool(capability({ run: async () => ({ results: [], output: "L0: page content" }) }));
-    const result = await tool.execute({ open: [{ ref_id: "turn0search0" }] }, context());
-    expect(result.outcome).toBe("ok");
-    expect(result.content).toBe("L0: page content");
-  });
-
-  it("reports an empty search plainly", async () => {
-    const tool = createWebTool(capability());
-    const result = await tool.execute({ search_query: [{ q: "nothing" }] }, context());
-    expect(result.outcome).toBe("ok");
-    expect(result.content).toBe('No results for "nothing".');
-  });
-
-  it("maps WebSearchError to an error outcome instead of throwing", async () => {
-    const tool = createWebTool(capability({
-      run: async () => { throw new WebSearchError("the ChatGPT login was rejected"); },
-    }));
-    const result = await tool.execute({ search_query: [{ q: "x" }] }, context());
-    expect(result.outcome).toBe("error");
-    expect(result.content).toContain("the ChatGPT login was rejected");
+    expect(result.content).toContain("10. https://r8/");
+    expect(result.content).not.toContain("https://r9/");
+    expect(result.content).toContain("(2 lower-ranked results omitted; refine the query to surface others)");
   });
 });
 
@@ -180,7 +134,8 @@ describe("web provider request capture", () => {
       ],
     });
 
-    await expect(search.run({ search_query: [{ q: "x" }] }, { retrievalSessionId: "s" })).rejects.toThrow("exa request failed");
+    const result = await createWebTool(search).execute({ search_query: [{ q: "x" }] }, context());
+    expect(result).toEqual({ outcome: "error", content: "web search failed: exa request failed" });
     expect(fallbackCalls).toBe(0);
   });
 });
@@ -193,7 +148,7 @@ describe("chatgpt web search boundary", () => {
     // profile directory keeps those locks inside the temporary directory.
     const dir = join(temporaryDirectory("web-search-auth-"), "default");
     await mkdir(dir);
-    await appendCredentialInstanceWithReceipt("chatgpt", { id: "chatgpt-account", identity: "acct-1", credential: { type: "oauth", access: "test-access", refresh: "test-refresh", expires: Date.now() + 3_600_000, accountId: "acct-1" } }, dir, (providerId) => providerId === "chatgpt" ? "subscription" : "metered");
+    await appendCredentialInstanceWithReceipt("chatgpt", { id: "chatgpt-account", identity: "acct-1", credential: { type: "oauth", access: "test-access", refresh: "test-refresh", expires: Date.now() + 3_600_000, accountId: "acct-1" } }, dir, classifySlot);
     return dir;
   }
 
@@ -205,28 +160,32 @@ describe("chatgpt web search boundary", () => {
     expect(createChatGptWebSearch("/scratch/does-not-exist", classifySlot).available()).toBe(false);
   });
 
-  it("reports available with a stored ChatGPT OAuth credential", async () => {
-    expect(createChatGptWebSearch(await authDirWithLogin(), classifySlot).available()).toBe(true);
-  });
-
-  it("uses an injected ChatGPT credential without an auth file", async () => {
+  function injectedSearch(fetchResponse: (url: RequestInfo | URL, init?: RequestInit) => Promise<Response>) {
     const connection = captureProviderConnection({
       authDir: "/profile-must-not-be-read",
       auth: authContext(true),
       subscriptionCredentials: new Map([["chatgpt", [{ instanceId: "injected-account", credential: { type: "oauth", access: Redacted.make("injected-access"), refresh: Redacted.make("injected-refresh"), expires: Date.now() + 3_600_000, accountId: "injected-account" } }]]]),
       oauthPersistence: "memory-only",
     });
-    const authorizations: Array<string | null> = [];
-    const search = createChatGptWebSearch(connection.authDir, classifySlot, {
-      fetchImpl: Object.assign(async (_url: RequestInfo | URL, init?: RequestInit) => {
-        authorizations.push(new Headers(init?.headers).get("authorization"));
-        return jsonResponse({ results: [] });
-      }, { preconnect: () => {} }),
+    return createChatGptWebSearch(connection.authDir, classifySlot, {
+      fetchImpl: Object.assign(fetchResponse, { preconnect: () => {} }),
+      retryDelayMs: 1,
     }, connection);
+  }
+
+  it("sends a scoped query with an injected credential and names the empty result", async () => {
+    let request: RequestInit | undefined;
+    const search = injectedSearch(async (_url, init) => {
+      request = init;
+      return jsonResponse({ results: [] });
+    });
 
     expect(search.available()).toBe(true);
-    await search.run({ search_query: [{ q: "x" }] }, { retrievalSessionId: "injected" });
-    expect(authorizations.at(-1)).toBe("Bearer injected-access");
+    const toolContext = Object.assign(context(), { artifactScopeId: "artifact-1", retrievalSessionId: "retrieval-1" });
+    const result = await createWebTool(search).execute({ search_query: [{ q: "bun releases" }] }, toolContext);
+    expect(new Headers(request?.headers).get("authorization")).toBe("Bearer injected-access");
+    expect(JSON.parse(String(request?.body))).toMatchObject({ id: "retrieval-1", commands: { search_query: [{ q: "bun releases" }] } });
+    expect(result).toEqual({ outcome: "ok", content: 'No results for "bun releases".' });
   });
 
   it("never falls back to a stored credential when the injected connection has none", async () => {
@@ -267,14 +226,15 @@ describe("chatgpt web search boundary", () => {
     await expect(search.run({ search_query: [{ q: "x" }] }, { retrievalSessionId: "ambiguous" })).rejects.toThrow("requires exactly one saved ChatGPT account");
   });
 
-  it("sends the bearer token, account id, and stable session id", async () => {
+  it("authenticates a stored account, sends the session ID and keeps only readable hits", async () => {
     let seen: { url: string; init: RequestInit } | undefined;
     const search = createChatGptWebSearch(await authDirWithLogin(), classifySlot, {
       fetchImpl: Object.assign(async (url: RequestInfo | URL, init?: RequestInit) => {
         seen = { url: String(url), init: init ?? {} };
-        return jsonResponse({ results: [{ ref_id: "turn0search0", title: "T", url: "https://x/", snippet: "s" }] });
+        return jsonResponse({ results: [null, { unrelated: true }, { ref_id: "turn0search0", title: "T", url: "https://x/", snippet: "s" }, { url: "https://keep/" }] });
       }, { preconnect: () => {} }),
     });
+    expect(search.available()).toBe(true);
     const response = await search.run({ search_query: [{ q: "x" }] }, { retrievalSessionId: "sess-9" });
     expect(seen?.url).toBe(`${CHATGPT_BACKEND_API_BASE}/alpha/search`);
     const headers = seen?.init.headers;
@@ -283,42 +243,30 @@ describe("chatgpt web search boundary", () => {
     expect(headerFields.Authorization).toBe("Bearer test-access");
     expect(headerFields["ChatGPT-Account-ID"]).toBe("acct-1");
     expect(JSON.parse(String(seen?.init.body))).toEqual({ id: "sess-9", model: "gpt-4o", commands: { search_query: [{ q: "x" }] } });
-    expect(response.results).toEqual([{ refId: "turn0search0", title: "T", url: "https://x/", snippet: "s" }]);
+    expect(response.results).toEqual([{ refId: "turn0search0", title: "T", url: "https://x/", snippet: "s" }, { url: "https://keep/" }]);
   });
 
-  it("retries transient 5xx and succeeds", async () => {
+  it("returns the opened document after transient 5xx retries", async () => {
     const statuses = [503, 502];
-    const search = createChatGptWebSearch(await authDirWithLogin(), classifySlot, {
-      retryDelayMs: 1,
-      fetchImpl: Object.assign(async () => {
-        const status = statuses.shift();
-        return status ? new Response("busy", { status }) : jsonResponse({ results: [], output: "ok" });
-      }, { preconnect: () => {} }),
+    const search = injectedSearch(async () => {
+      const status = statuses.shift();
+      return status ? new Response("busy", { status }) : jsonResponse({ results: [], output: "ok" });
     });
-    const response = await search.run({ open: [{ ref_id: "https://x/" }] }, { retrievalSessionId: "s" });
-    expect(response.output).toBe("ok");
+    const response = await createWebTool(search).execute({ open: [{ ref_id: "https://x/" }] }, context());
+    expect(response).toEqual({ outcome: "ok", content: "ok" });
     expect(statuses).toHaveLength(0);
   });
 
-  it("maps auth rejection and rate limiting to WebSearchError", async () => {
+  it("reports auth rejection and rate limiting as web tool errors", async () => {
     for (const [status, fragment] of [[401, "login was rejected"], [429, "rate-limited"]] as const) {
-      const search = createChatGptWebSearch(await authDirWithLogin(), classifySlot, { fetchImpl: Object.assign(async () => new Response("", { status }), { preconnect: () => {} }) });
-      expect(search.run({ search_query: [{ q: "x" }] }, { retrievalSessionId: "s" })).rejects.toThrow(fragment);
+      const search = injectedSearch(async () => new Response("", { status }));
+      const result = await createWebTool(search).execute({ search_query: [{ q: "x" }] }, context());
+      expect(result, `HTTP ${status}`).toMatchObject({ outcome: "error", content: expect.stringContaining(fragment) });
     }
   });
 
   it("throws on a 2xx body that is not a response instead of faking an empty result", async () => {
-    const search = createChatGptWebSearch(await authDirWithLogin(), classifySlot, {
-      fetchImpl: Object.assign(async () => new Response("<html>gateway</html>", { status: 200 }), { preconnect: () => {} }),
-    });
-    expect(search.run({ search_query: [{ q: "x" }] }, { retrievalSessionId: "s" })).rejects.toThrow("unreadable response body");
-  });
-
-  it("drops unreadable result entries but keeps readable ones", async () => {
-    const search = createChatGptWebSearch(await authDirWithLogin(), classifySlot, {
-      fetchImpl: Object.assign(async () => jsonResponse({ results: [null, 42, { unrelated: true }, { url: "https://keep/" }] }), { preconnect: () => {} }),
-    });
-    const response = await search.run({ search_query: [{ q: "x" }] }, { retrievalSessionId: "s" });
-    expect(response.results).toEqual([{ url: "https://keep/" }]);
+    const search = injectedSearch(async () => new Response("<html>gateway</html>", { status: 200 }));
+    await expect(search.run({ search_query: [{ q: "x" }] }, { retrievalSessionId: "s" })).rejects.toThrow("unreadable response body");
   });
 });

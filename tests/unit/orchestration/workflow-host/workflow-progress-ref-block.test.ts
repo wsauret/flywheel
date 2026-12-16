@@ -11,15 +11,13 @@ import { loadQueueFromEvents } from "../../../../src/workflows/vm/recovery/workf
 import { queueFactsForState } from "../../../../src/workflows/view/view-diff.js"
 import { createWorkflowRunReader } from "../../../../src/orchestration/modules/workflows/runs/run-record.js"
 
-afterEach(() => {
-  cleanupProjectRoots()
-})
+afterEach(cleanupProjectRoots)
 
 function modelOrigin() {
   return modelWorkflowLaunchOrigin("chat-1", { conversationId: "conv-chat-1", toolUseId: "tool-1", confirmation: { kind: "absent" }, authority: fullAuthority() })
 }
 
-async function fixture() {
+async function launch(description: string) {
   const hosts = createMockWorkflowHosts()
   const deps = createDeps({
     workflowHosts: hosts,
@@ -29,18 +27,16 @@ async function fixture() {
     }),
   })
   await deps.manager.createChat({ id: "chat-1", conversationId: "conv-chat-1", name: "Parent" })
-  return { deps, hosts }
+  const result = await createWorkflowController(deps).startWorkflow({ source: fixtureSource(deps, "chat-1"), description, origin: modelOrigin() })
+  if ("error" in result) throw new Error(result.error)
+  const startCall = hosts._startCalls[0]
+  if (!startCall?.onCoreCompleted || !startCall.onRunnerError) throw new Error("workflow start did not capture completion callbacks")
+  return { deps, result, onCoreCompleted: startCall.onCoreCompleted, onRunnerError: startCall.onRunnerError, onRunnerDone: startCall.onRunnerDone }
 }
 
 describe("workflow progress ref block", () => {
-  it("done promise resolves with completed status and each step's handoff on runner success", async () => {
-    const { deps, hosts } = await fixture()
-    const controller = createWorkflowController(deps)
-
-    const result = await controller.startWorkflow({ source: fixtureSource(deps, "chat-1"), description: "Create a file", origin: modelOrigin() })
-    if ("error" in result) throw new Error(result.error)
-    const startCall = hosts._startCalls[0]
-    if (!startCall?.onCoreCompleted) throw new Error("workflow start did not capture core-completion callback")
+  it("returns the completed step's handoff followed by the unrun review", async () => {
+    const { deps, result, onCoreCompleted, onRunnerDone } = await launch("Create a file")
 
     // Each step's handoff is the parent's input for revising the draft, so it
     // rides in the result as a subagent's handoff does.
@@ -67,8 +63,9 @@ describe("workflow progress ref block", () => {
       payload: { stepId: work.id, stepName: "Work", definitionId: "work", workflowDefinitionId: "host-sequential", content: handoff, ...evidence },
     })
 
-    await startCall.onCoreCompleted(result.workflowId, { completed: true, attemptsCompleted: 3, attemptsTotal: 3, cost: 0, tokens: 0 })
-    await startCall.onRunnerDone?.(result.workflowId, { completed: true, attemptsCompleted: 3, attemptsTotal: 3, cost: 0, tokens: 0 })
+    const completed = { completed: true, attemptsCompleted: 3, attemptsTotal: 3, cost: 0, tokens: 0 }
+    await onCoreCompleted(result.workflowId, completed)
+    await onRunnerDone?.(result.workflowId, completed)
 
     const doneResult = await result.done
     expect(doneResult.status).toBe("completed")
@@ -78,17 +75,13 @@ describe("workflow progress ref block", () => {
   })
 
   it("done promise names a survey's incomplete coverage beside the completed verdict", async () => {
-    const { deps, hosts } = await fixture()
-    const result = await createWorkflowController(deps).startWorkflow({ source: fixtureSource(deps, "chat-1"), description: "Survey", origin: modelOrigin() })
-    if ("error" in result) throw new Error(result.error)
-    const startCall = hosts._startCalls[0]
-    if (!startCall?.onCoreCompleted) throw new Error("workflow start did not capture core-completion callback")
+    const { deps, result, onCoreCompleted } = await launch("Survey")
     // The run's tree carries the coverage its join folded.
     for (const fact of await completedSurveyFacts([{ id: "a", priority: "required", report: "surveyed" }, { id: "b", priority: "required", report: "inaccessible" }])) {
       await deps.eventWriter.append({ aggregateId: `workflow:${result.workflowId}`, sessionId: result.workflowId, timestamp: Date.now(), ...fact })
     }
 
-    await startCall.onCoreCompleted(result.workflowId, { completed: true, attemptsCompleted: 6, attemptsTotal: 6, cost: 0, tokens: 0 })
+    await onCoreCompleted(result.workflowId, { completed: true, attemptsCompleted: 6, attemptsTotal: 6, cost: 0, tokens: 0 })
 
     const doneResult = await result.done
     expect(doneResult.status).toBe("completed")
@@ -113,16 +106,12 @@ describe("workflow progress ref block", () => {
     { detectStuck: false, count: 9, stop: 'The loop "Investigate → Fix" stopped at its bound of 5 rounds without a dry evaluation.' },
     { detectStuck: true, count: 4, stop: 'The loop "Investigate → Fix" stopped as stuck in round 2: its last evaluation found the same work as the one before.' },
   ])("done promise names a stopped loop beside the completed verdict (detectStuck $detectStuck)", async ({ detectStuck, count, stop }) => {
-    const { deps, hosts } = await fixture()
-    const result = await createWorkflowController(deps).startWorkflow({ source: fixtureSource(deps, "chat-1"), description: "Repair", origin: modelOrigin() })
-    if ("error" in result) throw new Error(result.error)
-    const startCall = hosts._startCalls[0]
-    if (!startCall?.onCoreCompleted) throw new Error("workflow start did not capture core-completion callback")
+    const { deps, result, onCoreCompleted } = await launch("Repair")
     for (const fact of await stoppedStepLoopFacts(detectStuck)) {
       await deps.eventWriter.append({ aggregateId: `workflow:${result.workflowId}`, sessionId: result.workflowId, timestamp: Date.now(), ...fact })
     }
 
-    await startCall.onCoreCompleted(result.workflowId, { completed: true, attemptsCompleted: count, attemptsTotal: count, cost: 0, tokens: 0 })
+    await onCoreCompleted(result.workflowId, { completed: true, attemptsCompleted: count, attemptsTotal: count, cost: 0, tokens: 0 })
 
     const doneResult = await result.done
     expect(doneResult.status).toBe("completed")
@@ -130,16 +119,10 @@ describe("workflow progress ref block", () => {
   })
 
   it("done promise carries the verdict and unrun step when no step handed off", async () => {
-    const { deps, hosts } = await fixture()
-    const controller = createWorkflowController(deps)
-
-    const result = await controller.startWorkflow({ source: fixtureSource(deps, "chat-1"), description: "Create a file", origin: modelOrigin() })
-    if ("error" in result) throw new Error(result.error)
-    const startCall = hosts._startCalls[0]
-    if (!startCall?.onCoreCompleted) throw new Error("workflow start did not capture core-completion callback")
+    const { deps, result, onCoreCompleted } = await launch("Create a file")
 
     await seedWorkflowQueue(deps, result.workflowId)
-    await startCall.onCoreCompleted(result.workflowId, { completed: false, attemptsCompleted: 1, attemptsTotal: 3, reason: "budget exhausted", cost: 0, tokens: 0 })
+    await onCoreCompleted(result.workflowId, { completed: false, attemptsCompleted: 1, attemptsTotal: 3, reason: "budget exhausted", cost: 0, tokens: 0 })
 
     const doneResult = await result.done
     expect(doneResult.status).toBe("failed")
@@ -147,18 +130,11 @@ describe("workflow progress ref block", () => {
   })
 
   it("done promise resolves with failed status on runner error", async () => {
-    const { deps, hosts } = await fixture()
-    const controller = createWorkflowController(deps)
-
-    const result = await controller.startWorkflow({ source: fixtureSource(deps, "chat-1"), description: "Create a file", origin: modelOrigin() })
-    if ("error" in result) throw new Error(result.error)
-    const startCall = hosts._startCalls[0]
-    if (!startCall?.onRunnerError) throw new Error("workflow start did not capture error callback")
-
-    await startCall.onRunnerError(result.workflowId, new Error("Budget exhausted"))
+    const { result, onRunnerError } = await launch("Create a file")
+    await onRunnerError(result.workflowId, new Error("Budget exhausted"))
 
     const doneResult = await result.done
     expect(doneResult.status).toBe("failed")
-    expect(doneResult.content).toContain("Budget exhausted")
+    expect(doneResult.content).toBe('Workflow "Repair" failed: Budget exhausted')
   })
 })

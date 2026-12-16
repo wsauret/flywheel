@@ -71,10 +71,16 @@ afterEach(() => {
 })
 
 describe("createPromptAttachments", () => {
-  it("inserts image markers and returns image content on submit", () => {
+  it("ignores text paste and submits an image paste with its marker", () => {
     const { textarea } = createFakeTextarea("explain")
     const images = createPromptAttachments(syntax, () => "chat-1", noClipboard)
     images.attach(textarea)
+
+    const event = new PasteEvent(Buffer.from("/scratch/image.png"), { mimeType: "text/plain" })
+
+    expect(images.handlePaste(event)).toBe(false)
+    expect(event.defaultPrevented).toBe(false)
+    expect(textarea.plainText).toBe("explain")
 
     const handled = images.handlePaste(new PasteEvent(Buffer.from("image-bytes"), { mimeType: "image/png" }))
 
@@ -86,58 +92,37 @@ describe("createPromptAttachments", () => {
     })
   })
 
-  it("attaches a terminal-dragged macOS screenshot path without submitting the path", async () => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "prompt-image-path-"))
-    temporaryDirectories.push(directory)
-    const file = path.join(directory, "Screenshot 2026-09-22 at 12.24.53\u202FPM.png")
-    fs.writeFileSync(file, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"))
+  it("resolves a dragged screenshot and a second image in reserved order before submission", async () => {
+    const file = path.resolve("/scratch", "Screenshot 2026-09-22 at 12.24.53\u202FPM.png")
+    const otherFile = path.resolve("/scratch/second.jpg")
     const dragged = `${file.replaceAll(" ", "\\ ")} `
-    const { textarea } = createFakeTextarea("inspect")
-    const data = Buffer.from("image-bytes").toString("base64")
-    const read = Promise.withResolvers<{ attachment: { mediaType: string; data: string; name: string } }>()
-    const attachments = createPromptAttachments(syntax, () => "chat-1", noClipboard, {
-      findImagePath: async (paths) => paths.find((candidate) => candidate === file),
-      readPathAttachment: () => read.promise,
-    })
-    attachments.attach(textarea)
-    const handled = attachments.claimPasteText(dragged)
-
-    expect(handled).toBe(true)
-    expect(textarea.plainText).toBe("inspect[Image #1]")
-    read.resolve({ attachment: { mediaType: "image/png", data, name: path.basename(file) } })
-    for (let index = 0; index < 8; index += 1) await Promise.resolve()
-
-    expect(attachments.toSubmission(textarea.plainText).text).not.toContain("Screenshot")
-    expect(attachments.serialize(textarea.plainText)).toMatchObject([{ marker: "[Image #1]", mediaType: "image/png", name: path.basename(file) }])
-  })
-
-  it("waits for pending image bytes and preserves the reserved ordinal", async () => {
     const first = Promise.withResolvers<{ attachment: { mediaType: string; data: string; name: string } }>()
     const second = Promise.withResolvers<{ attachment: { mediaType: string; data: string; name: string } }>()
-    const reads = [first, second]
+    const reads = new Map([[file, first.promise], [otherFile, second.promise]])
     const { textarea } = createFakeTextarea("compare ")
     const attachments = createPromptAttachments(syntax, () => "chat-1", noClipboard, {
-      findImagePath: async (paths) => paths[0],
-      readPathAttachment: () => reads.shift()!.promise,
+      findImagePath: async (paths) => paths.find((candidate) => reads.has(candidate)),
+      readPathAttachment: (candidate) => reads.get(candidate)!,
     })
     attachments.attach(textarea)
 
-    expect(attachments.claimPasteText("/scratch/first.png")).toBe(true)
+    expect(attachments.claimPasteText(dragged)).toBe(true)
     expect(attachments.claimPasteText("/scratch/second.jpg")).toBe(true)
     expect(textarea.plainText).toBe("compare [Image #1][Image #2]")
     const submission = attachments.prepareSubmission(textarea.plainText, "chat-1")
     let settled = false
     void submission.then(() => { settled = true })
-    await Promise.resolve()
-    expect(settled).toBe(false)
 
     second.resolve({ attachment: { mediaType: "image/jpeg", data: "dHdv", name: "second.jpg" } })
-    first.resolve({ attachment: { mediaType: "image/png", data: "b25l", name: "first.png" } })
+    const secondOnly = await attachments.prepareSubmission("[Image #2]", "chat-1")
+    expect(secondOnly?.attachments?.map(({ marker }) => marker)).toEqual(["[Image #2]"])
+    expect(settled).toBe(false)
+    first.resolve({ attachment: { mediaType: "image/png", data: "b25l", name: path.basename(file) } })
 
     expect(await submission).toEqual({
       text: "compare [Image #1][Image #2]",
       attachments: [
-        { marker: "[Image #1]", mediaType: "image/png", data: "b25l", name: "first.png" },
+        { marker: "[Image #1]", mediaType: "image/png", data: "b25l", name: path.basename(file) },
         { marker: "[Image #2]", mediaType: "image/jpeg", data: "dHdv", name: "second.jpg" },
       ],
     })
@@ -156,10 +141,14 @@ describe("createPromptAttachments", () => {
     attachments.attach(textarea)
 
     expect(attachments.claimPasteText(pasted)).toBe(true)
-    for (let index = 0; index < 8; index += 1) await Promise.resolve()
+    const submission = await attachments.prepareSubmission(textarea.plainText, "chat-1")
+    const expectedAttachments = [
+      { marker: "[Image #1]", mediaType: "image/png", data: "aGVsbG8=", name: path.basename(resolved) },
+    ]
 
     expect(textarea.plainText).toBe("[Image #1]")
-    expect(attachments.serialize(textarea.plainText)).toHaveLength(1)
+    expect(submission).toEqual({ text: "[Image #1]", attachments: expectedAttachments })
+    expect(attachments.serialize(textarea.plainText)).toEqual(expectedAttachments)
   })
 
   it("attaches each image of a multi-file terminal drop and keeps other paths as text", async () => {
@@ -218,32 +207,11 @@ describe("createPromptAttachments", () => {
     attachments.attach(textarea)
 
     attachments.claimPasteText("/scratch/kept.png /scratch/gone\\ now/gone.png ")
-    for (let index = 0; index < 8; index += 1) await Promise.resolve()
+    expect(await attachments.prepareSubmission(textarea.plainText, "chat-1")).toBeUndefined()
 
     expect(textarea.plainText).toBe("[Image #1] /scratch/gone\\ now/gone.png ")
     expect(warnings).toEqual(["Could not attach gone.png. The file is no longer readable. The path remains in the draft."])
     expect(attachments.serialize(textarea.plainText)).toMatchObject([{ marker: "[Image #1]", name: "kept.png" }])
-  })
-
-  it("leaves a pasted text-file path as ordinary text", async () => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "prompt-text-path-"))
-    temporaryDirectories.push(directory)
-    const file = path.join(directory, "notes.txt")
-    fs.writeFileSync(file, "notes")
-    const { textarea } = createFakeTextarea()
-    const attachments = createPromptAttachments(syntax, () => "chat-1", noClipboard, {
-      findImagePath: async () => undefined,
-    })
-    attachments.attach(textarea)
-    const handled = attachments.claimPasteText(file)
-    if (!handled) textarea.insertText(file)
-
-    expect(textarea.plainText).toBe(file)
-    for (let index = 0; index < 4; index += 1) await Promise.resolve()
-
-    expect(handled).toBe(false)
-    expect(textarea.plainText).toBe(file)
-    expect(attachments.serialize(textarea.plainText)).toEqual([])
   })
 
   it("does not claim slash commands or ordinary pasted text", () => {
@@ -251,16 +219,14 @@ describe("createPromptAttachments", () => {
     const attachments = createPromptAttachments(syntax, () => "chat-1", noClipboard)
     attachments.attach(textarea)
     for (const text of ["/help", "/scratch/notes.txt", "some ordinary text", "/scratch/photo.png and more"]) {
-      expect(attachments.claimPasteText(text)).toBe(false)
+      expect(attachments.claimPasteText(text), text).toBe(false)
     }
     expect(textarea.plainText).toBe("")
+    expect(attachments.serialize(textarea.plainText)).toEqual([])
   })
 
   it("restores a dragged path when the image cannot be read", async () => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "prompt-failed-image-"))
-    temporaryDirectories.push(directory)
-    const file = path.join(directory, "missing later.png")
-    fs.writeFileSync(file, "image")
+    const file = path.resolve("/scratch", "missing later.png")
     const dragged = `${file.replaceAll(" ", "\\ ")} `
     const warnings: string[] = []
     const { textarea } = createFakeTextarea("inspect")
@@ -273,11 +239,10 @@ describe("createPromptAttachments", () => {
 
     attachments.claimPasteText(dragged)
     const submission = attachments.prepareSubmission(textarea.plainText, "chat-1")
-    for (let index = 0; index < 4; index += 1) await Promise.resolve()
+    expect(await submission).toBeUndefined()
 
     expect(textarea.plainText).toBe(`inspect${dragged}`)
     expect(warnings).toEqual([`Could not attach ${path.basename(file)}. The file is no longer readable. The path remains in the draft.`])
-    expect(await submission).toBeUndefined()
   })
 
   it("refuses decoder rejection without submitting the pending marker", async () => {
@@ -301,10 +266,7 @@ describe("createPromptAttachments", () => {
   })
 
   it("drops a dragged image that resolves after the textarea is replaced", async () => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "prompt-stale-image-"))
-    temporaryDirectories.push(directory)
-    const file = path.join(directory, "stale.png")
-    fs.writeFileSync(file, "image")
+    const file = "/scratch/stale.png"
     const pending = Promise.withResolvers<{ attachment: { mediaType: string; data: string; name: string } }>()
     const first = createFakeTextarea("first")
     const replacement = createFakeTextarea("replacement")
@@ -314,53 +276,20 @@ describe("createPromptAttachments", () => {
     })
     attachments.attach(first.textarea)
 
-    attachments.claimPasteText(file)
+    expect(attachments.claimPasteText(file)).toBe(true)
+    const submission = attachments.prepareSubmission(first.textarea.plainText, "chat-1")
     first.destroy()
     attachments.attach(replacement.textarea)
     pending.resolve({ attachment: { mediaType: "image/png", data: "abc", name: path.basename(file) } })
-    for (let index = 0; index < 4; index += 1) await Promise.resolve()
+    await submission
 
     expect(replacement.textarea.plainText).toBe("replacement")
     expect(first.textarea.plainText).toBe("first[Image #1]")
     expect(attachments.serialize(replacement.textarea.plainText)).toEqual([])
   })
 
-  it("keeps literal path text when the same draft is replaced before detection settles", async () => {
-    const file = "/scratch/stale.png"
-    const pending = Promise.withResolvers<{ attachment: { mediaType: string; data: string; name: string } }>()
-    const { textarea } = createFakeTextarea()
-    const attachments = createPromptAttachments(syntax, () => "chat-1", noClipboard, {
-      findImagePath: async () => file,
-      readPathAttachment: () => pending.promise,
-    })
-    attachments.attach(textarea)
-    attachments.claimPasteText(file)
-    attachments.invalidateClaims()
-    textarea.plainText = "replacement"
-
-    pending.resolve({ attachment: { mediaType: "image/png", data: "abc", name: "stale.png" } })
-    for (let index = 0; index < 4; index += 1) await Promise.resolve()
-
-    expect(textarea.plainText).toBe("replacement")
-    expect(attachments.serialize(textarea.plainText)).toEqual([])
-  })
-
-  it("handles only image MIME paste events", () => {
-    const { textarea } = createFakeTextarea()
-    const attachments = createPromptAttachments(syntax, () => "chat-1", noClipboard)
-    attachments.attach(textarea)
-    const event = new PasteEvent(Buffer.from("/scratch/image.png"), { mimeType: "text/plain" })
-
-    expect(attachments.handlePaste(event)).toBe(false)
-    expect(event.defaultPrevented).toBe(false)
-    expect(textarea.plainText).toBe("")
-  })
-
   it("drops a dragged image that resolves after the current draft is cleared", async () => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "prompt-cleared-image-"))
-    temporaryDirectories.push(directory)
-    const file = path.join(directory, "cleared.png")
-    fs.writeFileSync(file, "image")
+    const file = "/scratch/cleared.png"
     const pending = Promise.withResolvers<{ attachment: { mediaType: string; data: string; name: string } }>()
     const { textarea } = createFakeTextarea("sent")
     const attachments = createPromptAttachments(syntax, () => "chat-1", noClipboard, {
@@ -369,11 +298,13 @@ describe("createPromptAttachments", () => {
     })
     attachments.attach(textarea)
 
-    attachments.claimPasteText(file)
+    expect(attachments.claimPasteText(file)).toBe(true)
+    const submission = attachments.prepareSubmission(textarea.plainText, "chat-1")
     textarea.plainText = ""
     attachments.clear()
+    expect(attachments.hasPending("sent[Image #1]", "chat-1")).toBe(false)
     pending.resolve({ attachment: { mediaType: "image/png", data: "abc", name: path.basename(file) } })
-    for (let index = 0; index < 4; index += 1) await Promise.resolve()
+    expect(await submission).toBeUndefined()
 
     expect(textarea.plainText).toBe("")
     expect(attachments.serialize(textarea.plainText)).toEqual([])

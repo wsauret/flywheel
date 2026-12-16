@@ -70,31 +70,10 @@ function memoryPage() {
   return { frames, listeners, observers, removed, cancelled, viewport, mount, flush, scroll }
 }
 
-test("scroll edges mark only content beyond the viewport", async () => {
-  for (const [scrollTop, scrollHeight, clientHeight, above, below] of [
-    [0, 400, 100, false, true],
-    [150, 400, 100, true, true],
-    [300, 400, 100, true, false],
-    [0, 100, 100, false, false],
-    [299.6, 400, 100, true, false],
-  ] as const) {
-    const page = memoryPage()
-    const shown = page.viewport({ scrollTop, scrollHeight, clientHeight })
-    const dispose = await page.mount(shown.element)
-    try {
-      page.flush()
-      assert.equal(shown.classes.has("scroll-above"), above)
-      assert.equal(shown.classes.has("scroll-below"), below)
-    } finally {
-      dispose()
-    }
-  }
-})
-
-test("owned scroll edges coalesce, observe content, share resources, and remount after teardown", async () => {
+test("shared scroll observers mark each viewport's edges, coalesce updates and remount after teardown", async () => {
   const { frames, listeners, observers, removed, cancelled, viewport, mount, flush, scroll } = memoryPage()
   const first = viewport()
-  const second = viewport()
+  const second = viewport({ scrollTop: 300, scrollHeight: 400, clientHeight: 100 })
   const disposeFirst = await mount(first.element)
   const disposeSecond = await mount(second.element)
   let disposeRemount: (() => void) | undefined
@@ -104,13 +83,15 @@ test("owned scroll edges coalesce, observe content, share resources, and remount
     assert.equal(observers[0]!.targets.size, 4)
     flush()
     assert.equal(first.updates(), 2)
+    assert.deepEqual(first.classes, new Set(["scroll-below"]), "at the top")
+    assert.deepEqual(second.classes, new Set(["scroll-above"]), "at the bottom")
     first.element.scrollTop = 150
     scroll(first.element); scroll(first.element); scroll(first.element)
     assert.equal(frames.size, 1)
     assert.equal(first.updates(), 2)
     flush()
     assert.equal(first.updates(), 4)
-    assert.deepEqual([...first.classes], ["scroll-below", "scroll-above"])
+    assert.deepEqual(first.classes, new Set(["scroll-above", "scroll-below"]))
     first.element.scrollTop = 0
     Object.defineProperty(first.element, "scrollHeight", { value: 100, writable: true })
     observers[0]!.resize(first.element.children[0]!)
@@ -124,7 +105,11 @@ test("owned scroll edges coalesce, observe content, share resources, and remount
     second.element.scrollTop = 20
     scroll(second.element)
     flush()
-    assert.ok(second.classes.has("scroll-above"))
+    assert.deepEqual(second.classes, new Set(["scroll-above", "scroll-below"]))
+    second.element.scrollTop = 299.6
+    scroll(second.element)
+    flush()
+    assert.deepEqual(second.classes, new Set(["scroll-above"]), "a fractional last pixel counts as the bottom")
     scroll(second.element)
     const pendingFrame = [...frames.keys()][0]!
     disposeSecond()

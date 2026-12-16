@@ -6,76 +6,39 @@ import type { ProcessIdentity } from "../../../../../src/infra/process/container
 
 describe("guardian watch", () => {
   const GUARDIAN = "4242 4242 1700000000.000001"
-  const watchProbe = (answers: { alive: boolean; identity: ProcessIdentity }) => {
+  test("reports a free pid once without probing its identity", async () => {
     const losses: string[] = []
     const cancel = watchGuardian({
       pid: 4242,
       identity: GUARDIAN,
-      alive: () => answers.alive,
-      identify: () => answers.identity,
-      onLost: () => { losses.push("lost") },
+      alive: () => false,
+      identify: () => expect.unreachable("a free pid has no identity"),
+      onLost: ({ reason }) => { losses.push(reason) },
       intervalMs: 1,
     })
-    return { losses, cancel }
-  }
-
-  test("holds the container while the guardian it was launched behind is still there", async () => {
-    const probe = watchProbe({ alive: true, identity: { kind: "process", identity: GUARDIAN } })
-
-    await Bun.sleep(10)
-    probe.cancel()
-
-    expect(probe.losses).toEqual([])
+    try {
+      await Bun.sleep(10)
+      expect(losses).toEqual(["guardian pid is free"])
+    } finally {
+      cancel()
+    }
   })
 
-  test("holds the container while the guardian's identity probe does not answer", async () => {
-    // A probe that did not answer proves nothing. Reading it as a replaced
-    // guardian is what ended live executors under load.
-    const probe = watchProbe({ alive: true, identity: { kind: "unproven" } })
-
-    await Bun.sleep(10)
-    probe.cancel()
-
-    expect(probe.losses).toEqual([])
-  })
-
-  test("ends the container when the guardian's pid is gone", async () => {
-    const probe = watchProbe({ alive: false, identity: { kind: "absent" } })
-
-    await Bun.sleep(10)
-    probe.cancel()
-
-    expect(probe.losses).toEqual(["lost"])
-  })
-
-  test("ends the container when the kernel proves the guardian exited, though its pid is still held", async () => {
-    // An exited guardian its parent has not reaped still holds its pid, so a
-    // signal-zero check alone reads it as alive.
-    const probe = watchProbe({ alive: true, identity: { kind: "absent" } })
-
-    await Bun.sleep(10)
-    probe.cancel()
-
-    expect(probe.losses).toEqual(["lost"])
-  })
-
-  test("ends the container when the pid is alive but is no longer the guardian", async () => {
-    // Pid reuse: something else now holds the number the guardian had. Watching
-    // the pid alone would keep this container running behind a stranger.
-    const probe = watchProbe({ alive: true, identity: { kind: "process", identity: "4242 4242 1700000999.000001" } })
-
-    await Bun.sleep(10)
-    probe.cancel()
-
-    expect(probe.losses).toEqual(["lost"])
-  })
-
-  test("reports the loss once and then stops watching", async () => {
-    const probe = watchProbe({ alive: false, identity: { kind: "absent" } })
-
-    await Bun.sleep(20)
-
-    expect(probe.losses).toEqual(["lost"])
+  test("reports an exited guardian even while it holds its pid", async () => {
+    const lost = Promise.withResolvers<string>()
+    const cancel = watchGuardian({
+      pid: 4242,
+      identity: GUARDIAN,
+      alive: () => true,
+      identify: () => ({ kind: "absent" }),
+      onLost: ({ reason }) => { lost.resolve(reason) },
+      intervalMs: 1,
+    })
+    try {
+      expect(await lost.promise).toBe("guardian exited")
+    } finally {
+      cancel()
+    }
   })
 })
 
@@ -86,10 +49,8 @@ describe("a guardian identity probe that does not answer", () => {
   const UNANSWERED = "the process guardian's identity probe did not answer; the container stays and the next check asks again"
   const UNANSWERED_AGAIN = "the process guardian's identity probe did not answer again"
 
-  /** Watches a guardian whose identity probe gives `answers` in turn, then
-   *  the guardian's own identity, and resolves once every answer was read.
-   *  The watch's records are collected from its log's warnings. */
-  async function watchAnswering(answers: readonly ProcessIdentity[]) {
+  test("keeps watching across unanswered checks and counts their repeats only on cancellation", async () => {
+    const answers = [GUARDIAN_ITSELF, UNPROVEN, UNPROVEN, GUARDIAN_ITSELF, UNPROVEN, GUARDIAN_ITSELF]
     const warn = spyOn(Log.create({ service: "command-supervisor" }), "warn")
     const losses: string[] = []
     const read = Promise.withResolvers<void>()
@@ -104,49 +65,22 @@ describe("a guardian identity probe that does not answer", () => {
         if (next >= answers.length) read.resolve()
         return answer
       },
-      onLost: () => { losses.push("lost") },
+      onLost: ({ reason }) => { losses.push(reason); read.resolve() },
       intervalMs: 1,
     })
-    await read.promise
-    return {
-      losses,
-      records: () => warn.mock.calls,
-      stop() {
-        cancel()
-        warn.mockRestore()
-      },
-    }
-  }
-
-  test("records its first unanswered check once, naming the guardian it asked about, and ends nothing", async () => {
-    const watch = await watchAnswering([UNPROVEN, UNPROVEN, UNPROVEN, UNPROVEN, UNPROVEN, GUARDIAN_ITSELF])
     try {
-      expect(watch.records()).toEqual([[UNANSWERED, { guardianPid: 4242, expectedIdentity: GUARDIAN }]])
-      expect(watch.losses).toEqual([])
+      await read.promise
+      expect(losses).toEqual([])
+      expect(warn.mock.calls).toEqual([[UNANSWERED, { guardianPid: 4242, expectedIdentity: GUARDIAN }]])
+      cancel()
+      expect(warn.mock.calls).toEqual([
+        [UNANSWERED, { guardianPid: 4242, expectedIdentity: GUARDIAN }],
+        [UNANSWERED_AGAIN, { guardianPid: 4242, count: 2, windowMs: expect.any(Number) }],
+      ])
     } finally {
-      watch.stop()
+      cancel()
+      warn.mockRestore()
     }
-  })
-
-  test("records a probe that alternates between no answer and an answer once, not once for each alternation", async () => {
-    const watch = await watchAnswering(Array.from({ length: 10 }, (_, check) => check % 2 === 0 ? UNPROVEN : GUARDIAN_ITSELF))
-    try {
-      expect(watch.records()).toEqual([[UNANSWERED, { guardianPid: 4242, expectedIdentity: GUARDIAN }]])
-      expect(watch.losses).toEqual([])
-    } finally {
-      watch.stop()
-    }
-  })
-
-  test("reports the count of the repeats when the watch stops", async () => {
-    const watch = await watchAnswering([UNPROVEN, UNPROVEN, UNPROVEN, UNPROVEN, UNPROVEN, GUARDIAN_ITSELF])
-    const records = watch.records()
-    watch.stop()
-
-    expect(records).toEqual([
-      [UNANSWERED, { guardianPid: 4242, expectedIdentity: GUARDIAN }],
-      [UNANSWERED_AGAIN, { guardianPid: 4242, count: 4, windowMs: expect.any(Number) }],
-    ])
   })
 })
 

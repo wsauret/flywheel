@@ -7,7 +7,7 @@ import { RUNTIME_PROTOCOL_VERSION } from "../../../../../../src/protocol/runtime
 import { RuntimeProtocolRpc } from "../../../../../../src/protocol/rpc/runtime-protocol-schemas.js"
 
 describe("output watches", () => {
-  test("the union counts each session once however many connections watch it, and changes only when a session enters or leaves it", () => {
+  test("shared sessions stay in the union until the last connection replaces or drops its watch", () => {
     const unions: string[][] = []
     const watches = createOutputWatches({ onUnionChange: (sessionIds) => { unions.push([...sessionIds].sort()) } })
     const terminal = new Rpc.ServerClient(1)
@@ -16,24 +16,14 @@ describe("output watches", () => {
     watches.state(browser, ["b"])
     watches.state(terminal, ["b", "a"])
     watches.state(terminal, ["a"])
-    watches.state(browser, ["c"])
-    expect(unions).toEqual([["a", "b"], ["a", "c"]])
-  })
-
-  test("a connection that ends leaves the union at once", () => {
-    const unions: string[][] = []
-    const watches = createOutputWatches({ onUnionChange: (sessionIds) => { unions.push([...sessionIds].sort()) } })
-    const terminal = new Rpc.ServerClient(1)
-    const browser = new Rpc.ServerClient(2)
-    watches.state(terminal, ["a"])
-    watches.state(browser, ["a", "b"])
-    expect(watches.watches(browser, "b")).toBe(true)
-    expect(watches.watches(terminal, "b")).toBe(false)
+    watches.state(browser, ["a", "c"])
+    expect(watches.watches(browser, "c")).toBe(true)
+    expect(watches.watches(terminal, "c")).toBe(false)
     watches.drop(browser)
     expect(watches.watches(browser, "a")).toBe(false)
     watches.drop(terminal)
     watches.drop(terminal)
-    expect(unions).toEqual([["a"], ["a", "b"], ["a"], []])
+    expect(unions).toEqual([["a", "b"], ["a", "c"], ["a"], []])
   })
 
   test("a connection that watches sessions the union already holds states nothing to the executor", () => {

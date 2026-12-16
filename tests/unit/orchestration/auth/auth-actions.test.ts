@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "bun:test";
+import { describe, it, expect, beforeEach } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { Schema } from "effect";
@@ -14,15 +14,9 @@ import { refusingLauncher } from "../../../helpers/launcher-fake.js";
 // directory nested inside it.
 const ACCOUNT_HOME = fileTemporaryDirectory("flywheel-test-auth-actions-");
 const AUTH_DIR = `${ACCOUNT_HOME}/.flywheel/auth`;
-const TEST_DIR = AUTH_DIR;
 
 const resolveKey = async (value: string) => (await import("effect")).Redacted.make(value);
 const settleCatalog = async (): Promise<void> => {};
-
-function ensureCleanDir(dir: string): void {
-  if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true });
-  fs.mkdirSync(dir, { recursive: true });
-}
 
 function authJsonPath(dir: string): string {
   return path.join(dir, "auth.json");
@@ -47,21 +41,8 @@ function subscriptionInstances(providerId: string): readonly CredentialInstance[
 
 describe("auth-actions", () => {
   beforeEach(() => {
-    ensureCleanDir(ACCOUNT_HOME);
+    fs.rmSync(ACCOUNT_HOME, { recursive: true, force: true });
     fs.mkdirSync(AUTH_DIR, { recursive: true });
-  });
-
-  afterEach(() => {
-    if (fs.existsSync(ACCOUNT_HOME)) fs.rmSync(ACCOUNT_HOME, { recursive: true });
-  });
-
-  it("stores api_key credential and reads it back", () => {
-    writeStore(TEST_DIR, { anthropic_api: { type: "api_key", key: "test-key" } });
-    const store = readStore(TEST_DIR);
-    const value = store.anthropic_api;
-    if (typeof value !== "object" || value === null || !("type" in value) || !("key" in value)) throw new Error("expected API key credential");
-    expect(value.type).toBe("api_key");
-    expect(value.key).toBe("test-key");
   });
 
   it("writes through manager-issued access after the profile display name changes", async () => {
@@ -81,11 +62,10 @@ describe("auth-actions", () => {
     expect(readStore(path.join(ACCOUNT_HOME, "auth", "profiles", "work"))).toEqual({
       anthropic_api: { type: "api_key", key: "profile-key", lineageId: expect.any(String) },
     });
-    expect(fs.existsSync(path.join(ACCOUNT_HOME, "auth", "profiles", "work"))).toBe(true);
     expect(settlementOrder).toEqual(["anthropic_api:true"]);
   });
 
-  it("mints a new opaque lineage on every direct credential login", async () => {
+  it("rotates direct credential lineage on login and restores the last settled key and lineage on rejection", async () => {
     await loginWithApiKey("anthropic_api", "first-key", AUTH_DIR, resolveKey, undefined, settleCatalog);
     const first = Schema.decodeUnknownSync(MeteredCredentialRecordSchema)(readStore(AUTH_DIR).anthropic_api);
     await loginWithApiKey("anthropic_api", "second-key", AUTH_DIR, resolveKey, undefined, settleCatalog);
@@ -93,6 +73,10 @@ describe("auth-actions", () => {
     expect(first.lineageId).toMatch(/^[0-9a-f-]{36}$/);
     expect(second.lineageId).not.toBe(first.lineageId);
     expect(second).toEqual({ type: "api_key", key: "second-key", lineageId: expect.any(String) });
+    await expect(loginWithApiKey("anthropic_api", "third-key", AUTH_DIR, resolveKey, undefined, async () => {
+      throw new Error("catalog rejected");
+    })).rejects.toThrow("catalog rejected");
+    expect(Schema.decodeUnknownSync(MeteredCredentialRecordSchema)(readStore(AUTH_DIR).anthropic_api)).toEqual(second);
   });
 
   it("keeps the old model default off for the previous login but not a new provider before first discovery", async () => {
@@ -141,21 +125,6 @@ describe("auth-actions", () => {
     }
   });
 
-  it("restores the old direct key when catalog settlement rejects", async () => {
-    await loginWithApiKey("anthropic_api", "first-key", AUTH_DIR, resolveKey, undefined, settleCatalog);
-    const before = Schema.decodeUnknownSync(MeteredCredentialRecordSchema)(readStore(AUTH_DIR).anthropic_api);
-
-    await expect(loginWithApiKey("anthropic_api", "second-key", AUTH_DIR, resolveKey, undefined, async () => {
-      throw new Error("catalog rejected");
-    })).rejects.toThrow("catalog rejected");
-
-    expect(Schema.decodeUnknownSync(MeteredCredentialRecordSchema)(readStore(AUTH_DIR).anthropic_api)).toEqual({
-      type: "api_key",
-      key: "first-key",
-      lineageId: before.lineageId,
-    });
-  });
-
   it("removes a new direct key when catalog settlement rejects", async () => {
     await expect(loginWithApiKey("anthropic_api", "first-key", AUTH_DIR, resolveKey, undefined, async () => {
       throw new Error("catalog rejected");
@@ -187,25 +156,19 @@ describe("auth-actions", () => {
 
   it("appends OpenCode Go accounts using the resolved key tail without storing the resolved value", async () => {
     const resolveCalls: string[] = [];
+    let settledAccount: unknown;
     const command = "!security find-generic-password -w -s go-api-key";
     await loginWithApiKey("opencode_go", command, AUTH_DIR, async (value) => {
       resolveCalls.push(value);
       return (await import("effect")).Redacted.make("resolved-secret-1234");
-    }, undefined, settleCatalog);
+    }, undefined, async (account) => { settledAccount = account; });
 
     const instances = readStore(AUTH_DIR).opencode_go;
     expect(resolveCalls).toEqual([command]);
+    const [instance] = subscriptionInstances("opencode_go");
+    expect(settledAccount).toEqual({ kind: "subscription", providerId: "opencode_go", instanceId: instance?.id });
     expect(instances).toEqual([expect.objectContaining({ identity: "••••1234", credential: { type: "api_key", key: command } })]);
   });
-
-  it("settles a new subscription credential against its canonical exact account", async () => {
-    let settledAccount: unknown
-    await loginWithApiKey("opencode_go", "secret-tail", AUTH_DIR, resolveKey, undefined, async (account) => {
-      settledAccount = account
-    })
-    const [instance] = subscriptionInstances("opencode_go")
-    expect(settledAccount).toEqual({ kind: "subscription", providerId: "opencode_go", instanceId: instance?.id })
-  })
 
   it("writes nothing when an OpenCode Go credential cannot resolve", async () => {
     await expect(loginWithApiKey("opencode_go", "!missing", AUTH_DIR, async () => undefined, undefined, settleCatalog)).rejects.toThrow("could not be resolved");
@@ -266,38 +229,26 @@ describe("auth-actions", () => {
     expect(readStore(AUTH_DIR).opencode_go).toEqual([]);
   });
 
-  describe("web search providers", () => {
-    it("reports exa as unconfigured when nothing is stored, even with EXA_API_KEY exported", () => {
-      const original = process.env.EXA_API_KEY;
-      process.env.EXA_API_KEY = "exa_0123456789abcdef";
-      try {
-        const statuses = getAuthStatus(AUTH_DIR);
-        const exa = statuses.find((s) => s.providerId === "exa");
-        expect(exa?.source).toBe("unconfigured");
-      } finally {
-        if (original === undefined) delete process.env.EXA_API_KEY;
-        else process.env.EXA_API_KEY = original;
-      }
-    });
-
-    it("stores an exa key through loginWithApiKey and reports stored_key", async () => {
+  it("reports only the stored Exa key between login and logout, ignoring EXA_API_KEY", async () => {
+    const original = process.env.EXA_API_KEY;
+    process.env.EXA_API_KEY = "exa_0123456789abcdef";
+    const source = () => getAuthStatus(AUTH_DIR).find((s) => s.providerId === "exa")?.source;
+    try {
+      expect(source()).toBe("unconfigured");
       const auth = await loginWithApiKey("exa", "exa_stored", AUTH_DIR, resolveKey, undefined, settleCatalog);
       expect(apiKey(auth, "exa")).toBeDefined();
-      const exa = getAuthStatus(AUTH_DIR).find((s) => s.providerId === "exa");
-      expect(exa?.source).toBe("stored_key");
-    });
-
-    it("logout removes the stored exa key and falls back to unconfigured", async () => {
-      await loginWithApiKey("exa", "exa_stored", AUTH_DIR, resolveKey, undefined, settleCatalog);
+      expect(source()).toBe("stored_key");
       await logoutProvider("exa", AUTH_DIR, resolveKey, { launcher: refusingLauncher });
-      const exa = getAuthStatus(AUTH_DIR).find((s) => s.providerId === "exa");
-      expect(exa?.source).toBe("unconfigured");
-    });
+      expect(source()).toBe("unconfigured");
+    } finally {
+      if (original === undefined) delete process.env.EXA_API_KEY;
+      else process.env.EXA_API_KEY = original;
+    }
   });
 
   describe("getAuthStatus", () => {
     it("names a stored key by its masked tail and a helper by its indirection", () => {
-      writeStore(TEST_DIR, { anthropic_api: { type: "api_key", key: "sk-ant-abcd1234wxyz" }, openrouter: { type: "api_key", key: "!op read op://vault/openrouter" } });
+      writeStore(AUTH_DIR, { anthropic_api: { type: "api_key", key: "sk-ant-abcd1234wxyz" }, openrouter: { type: "api_key", key: "!op read op://vault/openrouter" } });
       const statuses = getAuthStatus(AUTH_DIR);
       expect(statuses.find((s) => s.providerId === "anthropic_api")).toEqual(expect.objectContaining({ source: "stored_key", keyHint: "••••wxyz" }));
       expect(statuses.find((s) => s.providerId === "openrouter")).toEqual(expect.objectContaining({ source: "stored_key", keyHint: "!command" }));

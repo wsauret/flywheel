@@ -1,7 +1,5 @@
 import { parseSchema } from "../../../../helpers/schema-assertions.js";
 import { describe, expect, it } from "bun:test";
-import { mkdir } from "node:fs/promises";
-import { dirname } from "node:path";
 import { modelsSnapshotFile } from "../../../../../src/infra/platform/files/paths.js";
 import type { ModelFamily } from "../../../../../src/infra/providers/llm/models/model-family.js";
 import { codedRolePreference, reachableRoleModelDefaults, roleModelDefault, selectRoleModelDefault } from "../../../../../src/orchestration/config/models/role-model-defaults.js";
@@ -55,12 +53,10 @@ describe("role model defaults", () => {
   it("selects the first preference in the requested family even when it is third overall", () => {
     expect(codedRolePreference("chat", "openai")).toEqual({ model: "gpt-6.3-astra", effort: "medium" });
     expect(codedRolePreference("chat", "anthropic")).toEqual({ model: "claude-opus-5.5", effort: "high" });
-    expect(codedRolePreference("advisor", "openai")).toEqual({ model: "gpt-6.3-astra", effort: "high" });
   });
 
   it("returns undefined without a listed preference", () => {
     expect(selectRoleModelDefault("reviewer", undefined)).toBeUndefined();
-    expect(selectRoleModelDefault("reviewer", new Map())).toBeUndefined();
     expect(selectRoleModelDefault("reviewer-design", sonnetOnly)).toBeUndefined();
   });
 
@@ -83,13 +79,13 @@ describe("role model defaults", () => {
     expect(selectRoleModelDefault("chat", solOnly)).toEqual({ model: "gpt-6.2-sol", effort: "xhigh", family: "openai" });
   });
 
-  it("resolveRoles falls back to each role's tier and effort", async () => {
+  it("resolves each fallback tier and effort, using bundled pricing for a missing archive row", async () => {
     const config = parseSchema(installedConfigSchema(), {});
     const noCandidates = new Map<ModelFamily, ReadonlySet<string>>([
       ["openai", new Set(["gpt-5.5", "gpt-5.4", "gpt-5-mini"])],
     ]);
     await withTempDir(async (userDataRoot) => {
-      // tierOptions prices the reachable models. The account catalog prices each unavailable first preference.
+      // Omit Luna so title generation needs the bundled price instead of the archive.
       const snapshot = combinedModelsDevProviders({
         ...modelsDevDocument(),
         openai: {
@@ -97,7 +93,6 @@ describe("role model defaults", () => {
           models: {
             "gpt-6.3-astra": { id: "gpt-6.3-astra", cost: { input: 5, output: 30 } },
             "gpt-6.2-sol": { id: "gpt-6.2-sol", cost: { input: 2, output: 10 } },
-            "gpt-6-luna": { id: "gpt-6-luna", cost: { input: 0.5, output: 2 } },
           },
         },
         anthropic: {
@@ -125,19 +120,6 @@ describe("role model defaults", () => {
       expect(roles.get("chat")).toMatchObject({ model: "gpt-5.5", effort: "medium" });
       expect(roles.get("advisor")).toMatchObject({ model: "gpt-5.4", effort: "high" });
       expect(roles.get("learning-review")).toMatchObject({ model: "gpt-5.4", effort: "high" });
-    });
-  });
-
-  it("prices a coded model from the bundled document when the admitted archive has no row for it", async () => {
-    await withTempDir(async (userDataRoot) => {
-      // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: each JSON value that JSON.parse visits
-      const withoutLuna: unknown = JSON.parse(await Bun.file("src/infra/providers/llm/models/models-bundled.txt").text(), (key, value: unknown) => key === "gpt-6-luna" ? undefined : value);
-      await mkdir(dirname(modelsSnapshotFile(userDataRoot)), { recursive: true });
-      await Bun.write(modelsSnapshotFile(userDataRoot), JSON.stringify(withoutLuna));
-
-      const roles = await resolveRoles(parseSchema(installedConfigSchema(), {}), new Map<ModelFamily, ReadonlySet<string>>([
-        ["openai", new Set(["gpt-5.5", "gpt-5.4", "gpt-5-mini"])],
-      ]), { ...tierOptions, userDataRoot });
       expect(roles.get("title-generation")).toMatchObject({ model: "gpt-5-mini", effort: "low" });
     });
   });
@@ -148,29 +130,21 @@ describe("role model defaults", () => {
         reviewer: { model: "claude-sonnet-4-6", effort: "max" },
         explorer: { effort: "low" },
         advisor: { model: "lost-model", effort: "low", provider_options: { openai: { text_verbosity: "high" } } },
-        "title-generation": { model: "lost-model", effort: "low" },
+        "title-generation": { model: "lost-model", effort: "high" },
       } } },
     });
     const roles = await resolveRoles(config, allProviders, tierOptions, "personal");
-    const defaults = await resolveRoles(parseSchema(installedConfigSchema(), {}), allProviders, tierOptions, "personal");
     expect(roles.get("reviewer")).toMatchObject({ model: "claude-sonnet-4.6", effort: "high" });
     expect(roles.get("explorer")).toMatchObject({ model: "gpt-6.2-sol", effort: "low" });
     expect(roles.get("advisor")).toMatchObject({
       model: "lost-model", effort: "low", providerOptions: { openai: { text_verbosity: "high" } },
     });
-    expect(roles.get("title-generation")).toMatchObject({ model: defaults.get("title-generation")?.model, effort: defaults.get("title-generation")?.effort });
-  });
-
-  it("resolves a persona from a person's parent setting before the persona's shipped default", async () => {
-    const config = parseSchema(installedConfigSchema(), { profiles: { personal: { roles: { reviewer: { model: "claude-sonnet-4-6", effort: "low" } } } } });
-    const roles = await resolveRoles(config, allProviders, tierOptions, "personal");
-
-    expect(roles.get("reviewer-quality")).toMatchObject({ model: "claude-sonnet-4.6", effort: "low" });
-    expect(roles.get("reviewer-design")).toMatchObject({ model: "claude-sonnet-4.6", effort: "low" });
+    expect(roles.get("title-generation")).toMatchObject({ model: "gpt-6-luna", effort: "low" });
+    expect(roles.get("reviewer-quality")).toMatchObject({ model: "claude-sonnet-4.6", effort: "high" });
+    expect(roles.get("reviewer-design")).toMatchObject({ model: "claude-sonnet-4.6", effort: "high" });
   });
 
   it.each([
-    { models: ["gpt-6.2-sol"], kind: "selected", model: "gpt-6.2-sol" },
     { models: ["gpt-6.2-sol", "gpt-6.3-sol", "gpt-7-sol", "gpt-6.4-luna"], kind: "selected", model: "gpt-6.3-sol" },
     { models: ["gpt-6.1-sol", "gpt-6.2-sol"], kind: "selected", model: "gpt-6.1-sol" },
     { models: ["gpt-6-sol", "gpt-7-sol", "gpt-6.2-luna"], kind: "unserved", model: "gpt-6.1-sol" },

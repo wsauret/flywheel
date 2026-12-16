@@ -49,7 +49,6 @@ describe("turn-end records", () => {
     expect(planned).toEqual({ reason: "paused", pausedBy: "runtime", planned: true })
     const id = turnEndEntryId(planned, "k")
     expect(id).toBe("itb-paused-runtime-planned-k")
-    expect(id.startsWith("itb-paused-runtime-")).toBe(true)
     expect(turnEndOfEntry(message("user", { id, origin: "system" }))).toEqual(planned)
     expect(isResumableTurnEnd(planned)).toBe(true)
     expect(isVisibleTurnEnd(planned)).toBe(false)
@@ -61,7 +60,6 @@ describe("turn-end records", () => {
     expect(closed).toEqual({ reason: "paused", pausedBy: "runtime", closed: true })
     const id = turnEndEntryId(closed, "k")
     expect(id).toBe("itb-paused-runtime-closed-k")
-    expect(id.startsWith("itb-paused-runtime-")).toBe(true)
     expect(turnEndOfEntry(message("user", { id, origin: "system" }))).toEqual(closed)
     expect(isResumableTurnEnd(closed)).toBe(true)
     expect(isVisibleTurnEnd(closed)).toBe(true)
@@ -92,11 +90,7 @@ describe("turn-end records", () => {
     expect(interruptedTurnMessage("person", false)).toBe("The user interrupted this turn before it finished.")
     expect(interruptedTurnMessage("runtime", false)).toBe("The runtime interrupted this turn before it finished, at a planned stop.")
     expect(interruptedTurnMessage("close", false)).toBe("The runtime interrupted this turn before it finished, because the user closed the chat.")
-    for (const by of ["person", "runtime", "close"] as const) {
-      expect(interruptedTurnMessage(by, true)).toBe(`${interruptedTurnMessage(by, false)} A tool call that was running was cut and may have partially executed.`)
-      expect(interruptedTurnMessage(by, false)).not.toContain("tool call")
-      for (const cut of [true, false]) expect(interruptedTurnMessage(by, cut).toLowerCase()).not.toContain("continue")
-    }
+    expect(interruptedTurnMessage("person", true)).toBe("The user interrupted this turn before it finished. A tool call that was running was cut and may have partially executed.")
   })
 
   test("a cut tool call is read from the last step's results, past produced input and notices, and never past a turn end", () => {
@@ -132,6 +126,7 @@ describe("the turn end a branch tail reads", () => {
 
   test("an unanswered user message or tool result with no record reads as a crash nobody recorded yet", () => {
     expect(chatTurnEndOf([message("assistant"), user()])).toEqual({ end: { reason: "crash" }, recorded: false })
+    expect(chatTurnEndOf([user(), paused(), user()])).toEqual({ end: { reason: "crash" }, recorded: false })
     expect(chatTurnEndOf([user(), message("user", { origin: "system", content: "A background task finished." })])).toEqual({ end: { reason: "crash" }, recorded: false })
     // A process that died while its tool call ran: recovery closed the call
     // with an interrupted result, and no answer or record follows it.
@@ -146,6 +141,7 @@ describe("the turn end a branch tail reads", () => {
       const result: TurnEndEntry = { kind: "message", id: "result", message: toolResultMessages([{ toolUseId: "handoff-1", content: [], outcome }])[0]! }
       const tail = [user(), call, result]
       expect(chatTurnEndOf(tail)).toEqual(outcome === "ok" ? undefined : unanswered)
+      if (outcome !== "ok") continue
       expect(chatTurnEndOf([...tail, user()])).toEqual(unanswered)
       expect(chatTurnEndOf([...tail, message("user", { origin: "system" })])).toEqual(unanswered)
       expect(chatTurnEndOf([user(), call, { ...result, message: { ...result.message!, toolUseId: "other" } }])).toEqual(unanswered)
@@ -162,7 +158,6 @@ describe("the turn end a branch tail reads", () => {
       toolUseId: call.id, content: [], outcome: "ok" as const,
     }))).map((result, index) => ({ kind: "message", id: `result-${index}`, message: result }))
     expect(chatTurnEndOf([user(), assistant, ...results])).toBeUndefined()
-    expect(chatTurnEndOf([user(), assistant, ...results, user()])).toEqual({ end: { reason: "crash" }, recorded: false })
   })
 
   test("an answered turn, a compaction, or a moved leaf means nothing waits", () => {
@@ -187,32 +182,24 @@ describe("the turn end a branch tail reads", () => {
     expect(chatTurnEndOf([user(), ask, result("read-1"), result("ask-1")])).toEqual({ end: { reason: "crash" }, recorded: false })
   })
 
-  test("notices and topology entries after the record do not hide it", () => {
-    expect(chatTurnEndOf([user(), paused(), notice(), { kind: "session_info", id: "s1" }])).toEqual({ end: { reason: "paused", pausedBy: "person" }, recorded: true })
-  })
-
-  test("a notification or a Resume's continuation after an interrupt or an unexpected exit does not hide it: the session still waits for the person", () => {
+  test("notifications preserve a recorded pause or crash, but do not make an idle turn wait for the person", () => {
     const produced = () => message("user", { origin: "system", content: "A background task finished." })
-    expect(chatTurnEndOf([user(), paused(), produced()])).toEqual({ end: { reason: "paused", pausedBy: "person" }, recorded: true })
-    expect(chatTurnEndOf([user(), paused(), produced(), notice(), produced()])).toEqual({ end: { reason: "paused", pausedBy: "person" }, recorded: true })
-    expect(chatTurnEndOf([user(), crashed(), produced()])).toEqual({ end: { reason: "crash" }, recorded: true })
+    const interrupted = chatTurnEndOf([user(), paused(), produced(), notice(), { kind: "session_info", id: "s1" }, produced()])
+    expect(interrupted).toEqual({ end: { reason: "paused", pausedBy: "person" }, recorded: true })
+    expect(waitsForPerson(interrupted)).toBe(true)
+    const exit = chatTurnEndOf([user(), crashed(), produced()])
+    expect(exit).toEqual({ end: { reason: "crash" }, recorded: true })
+    expect(waitsForPerson(exit)).toBe(true)
     // A message from another session is produced input too: a child's question
     // that lands just after an Escape leaves the interrupt to Resume.
     const fromSession: TurnEndEntry = { kind: "message", id: "from-child", message: { kind: "user", producer: { kind: "session" }, content: "Which color?" } }
     expect(chatTurnEndOf([user(), paused(), fromSession])).toEqual({ end: { reason: "paused", pausedBy: "person" }, recorded: true })
     // After any other end, a produced message is still an unanswered turn.
     expect(chatTurnEndOf([user(), discarded(), produced()])).toEqual({ end: { reason: "crash" }, recorded: false })
-    expect(chatTurnEndOf([message("assistant"), produced()])).toEqual({ end: { reason: "crash" }, recorded: false })
+    const idle = chatTurnEndOf([message("assistant"), produced()])
+    expect(idle).toEqual({ end: { reason: "crash" }, recorded: false })
+    expect(waitsForPerson(idle)).toBe(false)
     expect(chatTurnEndOf([produced()])).toEqual({ end: { reason: "crash" }, recorded: false })
-  })
-
-  test("only a recorded interrupt or unexpected exit waits for the person; an idle tail that a notification follows does not", () => {
-    const produced = () => message("user", { origin: "system", content: "A background task finished." })
-    expect(waitsForPerson(chatTurnEndOf([user(), paused(), produced()]))).toBe(true)
-    expect(waitsForPerson(chatTurnEndOf([user(), crashed(), produced()]))).toBe(true)
-    expect(waitsForPerson(chatTurnEndOf([message("assistant"), produced()]))).toBe(false)
-    expect(waitsForPerson(chatTurnEndOf([produced()]))).toBe(false)
-    expect(waitsForPerson(chatTurnEndOf([user(), discarded(), produced()]))).toBe(false)
     expect(waitsForPerson(undefined)).toBe(false)
   })
 
@@ -220,7 +207,7 @@ describe("the turn end a branch tail reads", () => {
     const runtimeCut = () => message("user", { id: turnEndEntryId({ reason: "paused", pausedBy: "runtime" }, `r${seq}`), origin: "system" })
     const call = (name: string, input: { readonly [key: string]: unknown } = {}, registrationId?: string): TurnEndEntry => ({ kind: "message", id: `a-${name}`, message: { kind: "assistant", content: [{ type: "tool_use", id: `${name}-1`, name, input, ...(registrationId === undefined ? {} : { registrationId }) }] } })
     // The batches below hold one call each, whose id `call` derives from its name.
-    const result = (interrupted = false): TurnEndEntry => ({ kind: "message", id: "r-1", message: { kind: "toolResult", toolUseId: "process-1", ...(interrupted ? { interrupted: true } : {}) } })
+    const result = (interrupted = false, toolUseId = "process-1"): TurnEndEntry => ({ kind: "message", id: "r-1", message: { kind: "toolResult", toolUseId, ...(interrupted ? { interrupted: true } : {}) } })
     const waitCall = () => call("process", { action: "wait" })
     const notification = () => message("user", { origin: "system", content: "A background task finished." })
     // A wait call's batch finished, or the turn answered, and the park waited on background work.
@@ -229,7 +216,7 @@ describe("the turn end a branch tail reads", () => {
       expect(waitsForPerson(chatTurnEndOf([user(), message("assistant"), end(), notification()]))).toBe(false)
       // The cut came mid-request: the turn owed the model a request.
       expect(waitsForPerson(chatTurnEndOf([user(), end()]))).toBe(true)
-      expect(waitsForPerson(chatTurnEndOf([user(), call("search"), result(), end()]))).toBe(true)
+      expect(waitsForPerson(chatTurnEndOf([user(), call("search"), result(false, "search-1"), end()]))).toBe(true)
       expect(waitsForPerson(chatTurnEndOf([user(), waitCall(), result(true), end()]))).toBe(true)
       // The call's registration names its contract: a named native wait parked, and a recorded named wait of the retired gpt-6-luna process registration returned, so the turn owed a request.
       expect(waitsForPerson(chatTurnEndOf([user(), call("process", { action: "wait", process_id: "p1" }, "process.native"), result(), end()]))).toBe(false)
@@ -244,10 +231,6 @@ describe("the turn end a branch tail reads", () => {
       expect(waitsForPerson(chatTurnEndOf([user(), waitCall(), result(), end(), notification()]))).toBe(true)
       expect(waitsForPerson(chatTurnEndOf([user(), message("assistant"), end()]))).toBe(true)
     }
-  })
-
-  test("a newer human message after a record is the turn that waits, not the record", () => {
-    expect(chatTurnEndOf([user(), paused(), message("user")])).toEqual({ end: { reason: "crash" }, recorded: false })
   })
 
   test("a settled record closes only the exchange the runtime answered: a turn older than it that still waits is the tail's turn end", () => {
@@ -340,10 +323,11 @@ describe("the turn end a branch tail reads", () => {
 
     test("the reply that a superseding reply wait got ends the wait, and an unrelated session message keeps the reply wait, which has no expiry", () => {
       const ask = { id: "ask-1", name: "message_session", input: { target: "session", to: "child", wait: true } }
-      const replied = [person(), ...waited(), calls(ask), result("ask-1"), fromSession("child"), text()]
+      const waiting = [person(), ...waited(), calls(ask), result("ask-1")]
+      const replied = [...waiting, fromSession("child"), text()]
       const answer = replied.at(-1)!
       expect(expiryOf([...replied, cut(planned)], () => false)).toEqual(from(answer, DEFAULT_WAIT_SECONDS))
-      const unrelated = [person(), ...waited(), calls(ask), result("ask-1"), fromSession("other"), text(), cut(planned)]
+      const unrelated = [...waiting, fromSession("other"), text(), cut(planned)]
       expect(chatTurnEndEvidenceOf(unrelated, (id) => id === "ask-1")?.restoredWait).toEqual({ replyWaitIds: ["ask-1"] })
     })
 

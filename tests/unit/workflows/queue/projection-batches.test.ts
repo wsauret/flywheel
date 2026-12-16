@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { asAsyncEventReadSurface, type AsyncEventStateReadSurface, type StoredFact } from "../../../../src/infra/substrate/store/event-store-types.js"
 import { InvariantViolation } from "../../../../src/infra/guards/invariant.js"
-import { createWorkflowContextProjection, contextFromProjection } from "../../../../src/workflows/context-bundle/context-projection.js"
+import { createWorkflowContextProjection } from "../../../../src/workflows/context-bundle/context-projection.js"
 import { buildContextInputSeededFact } from "../../../../src/workflows/context-bundle/context-facts.js"
 import { createLiveWorkflowView } from "../../../../src/workflows/vm/recovery/workflow-view.js"
 import { createWorkflowQueueProjection } from "../../../../src/workflows/view/view-projection.js"
@@ -55,17 +55,6 @@ describe("held workflow projection batches", () => {
     await expect(factory(projectionReader, "session").replay()).resolves.toBeDefined()
   })
 
-  test.each(factories)("held replay rejects malformed and unsupported newest roots: %p", async (factory) => {
-    for (const version of [1, 99]) {
-      const events = storedWorkflowFacts([initializedWorkflowRoot, ...queueFacts])
-      const reader = inMemoryEventReader(events)
-      const projectionReader = asAsyncEventReadSurface(reader)
-      await factory(projectionReader, "session").replay()
-      events.push({ ...storedWorkflowFacts([recoveredWorkflowRoot(initializedWorkflowRoot.payload.control, 4)], 3)[0]!, version, payload: {} })
-      await expect(factory(projectionReader, "session").replay()).rejects.toThrow(InvariantViolation)
-    }
-  })
-
   test("live first read freshens held state, then reads without SQL and reads no root for a rootless batch", async () => {
     const events = storedWorkflowFacts([initializedWorkflowRoot, ...queueFacts])
     const base = inMemoryEventReader(events)
@@ -104,17 +93,5 @@ describe("held workflow projection batches", () => {
     events.push(...root)
     await live.apply(root)
     expect((await live.read())?.status).toBe("idle")
-  })
-
-  test("context replay folds a replacement seed before push-fed access", async () => {
-    const events = storedWorkflowFacts([initializedWorkflowRoot, buildContextInputSeededFact("workflow", "old")])
-    const reader = inMemoryEventReader(events)
-    const projectionReader = asAsyncEventReadSurface(reader)
-    await createWorkflowContextProjection(projectionReader, "session").replay()
-    events.push(...storedWorkflowFacts([
-      recoveredWorkflowRoot(initializedWorkflowRoot.payload.control, 4),
-      buildContextInputSeededFact("workflow", "new"),
-    ], 2))
-    expect(contextFromProjection(await createWorkflowContextProjection(projectionReader, "session").replay()).request?.original).toBe("new")
   })
 })

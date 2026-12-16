@@ -55,7 +55,7 @@ async function macArtifact(bytes = ENGINE): Promise<Uint8Array> {
 const checkoutCopy = (root: string, platformArch: string, file: string) => join(root, "node_modules", ".cache", "antigravity-engine", VERSION, platformArch, file);
 
 describe("the pinned Antigravity CLI of a checkout", () => {
-  test("is fetched once into an empty cache and verified, and a second preparation fetches nothing", async () => {
+  test("fetches once, reuses the verified cache and downloads again only after the copy changes", async () => {
     const artifact = await macArtifact();
     const root = await checkout(artifact);
     const fetches = serveArtifacts(new Map([[MAC_URL, artifact]]));
@@ -67,20 +67,12 @@ describe("the pinned Antigravity CLI of a checkout", () => {
     expect(readFileSync(path)).toEqual(Buffer.from(ENGINE));
     if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o755);
     expect(fetches).toEqual([MAC_URL]);
-  });
 
-  test("replaces a cached copy that the pin does not state with a fresh download", async () => {
-    const artifact = await macArtifact();
-    const root = await checkout(artifact);
-    const cached = checkoutCopy(root, "darwin-arm64", "agy");
-    mkdirSync(dirname(cached), { recursive: true });
-    writeFileSync(cached, "a changed agy", { mode: 0o755 });
-    const fetches = serveArtifacts(new Map([[MAC_URL, artifact]]));
-
+    writeFileSync(path, "a changed agy");
     await prepareAntigravityEngine(root, "darwin-arm64");
 
-    expect(readFileSync(cached)).toEqual(Buffer.from(ENGINE));
-    expect(fetches).toEqual([MAC_URL]);
+    expect(readFileSync(path)).toEqual(Buffer.from(ENGINE));
+    expect(fetches).toEqual([MAC_URL, MAC_URL]);
   });
 
   test("refuses a download whose sha512 is not the pinned one, and places nothing", async () => {
@@ -132,7 +124,7 @@ describe("the pinned Antigravity CLI of a checkout", () => {
 });
 
 describe("the Antigravity CLI of a release archive", () => {
-  test("stages the pinned executable of each target under its target's name, executable, and it verifies", async () => {
+  test("verifies each target's staged executable and rejects a one-byte change", async () => {
     const artifact = await macArtifact();
     const root = await checkout(artifact);
     serveArtifacts(new Map([[MAC_URL, artifact], [WINDOWS_URL, ENGINE]]));
@@ -146,14 +138,6 @@ describe("the Antigravity CLI of a release archive", () => {
     if (process.platform !== "win32") expect(statSync(join(native, "agy")).mode & 0o777).toBe(0o755);
     await expect(verifyAntigravityEngine(root, native, "darwin-arm64")).resolves.toBeUndefined();
     await expect(verifyAntigravityEngine(root, native, "win32-x64")).resolves.toBeUndefined();
-  });
-
-  test("refuses a staged executable that changed by one byte after staging", async () => {
-    const artifact = await macArtifact();
-    const root = await checkout(artifact);
-    serveArtifacts(new Map([[MAC_URL, artifact]]));
-    const native = temporaryDirectory("antigravity-engine-native-");
-    await stageAntigravityEngine(root, native, "darwin-arm64");
 
     writeFileSync(join(native, "agy"), "the pinned agz", { mode: 0o755 });
 

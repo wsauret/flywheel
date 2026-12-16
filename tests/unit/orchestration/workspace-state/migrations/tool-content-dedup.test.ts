@@ -220,9 +220,11 @@ function payloadOf(row: EventRowSnapshot | undefined): JsonObject {
 }
 
 describe("dedupToolContent", () => {
-  test("converts all three field sites, matches shas per row, and keeps reads byte-identical", async () => {
+  test("converts all three field sites, matches shas per row, and preserves reads and indexed recall", async () => {
     seedInlineSession("session-a", "conv-a")
     const before = await readSurfaces("session-a", "conv-a")
+    const hits = await recallHits("conv-a", "search-before")
+    expect(hits).toEqual(["e3"])
 
     const result = migrate()
 
@@ -238,6 +240,8 @@ describe("dedupToolContent", () => {
     expect(result.payloadBytesMoved).toBeGreaterThan(0)
 
     expect(await readSurfaces("session-a", "conv-a")).toBe(before)
+    expect(primaryTableNames().some((name) => name.startsWith(CONVERSATION_FTS_TABLE))).toBe(false)
+    expect(await recallHits("conv-a", "search-after")).toEqual(hits)
 
     const contentBySha = new Map(readContentRows().map((row) => [row.sha256, row]))
     expect(contentBySha.size).toBe(5)
@@ -289,8 +293,9 @@ describe("dedupToolContent", () => {
     })
   })
 
-  test("leaves small-text version-1 rows, non-tool facts, and small sessions untouched", () => {
+  test("converts only sessions with large tool text once and leaves unrelated rows untouched", () => {
     seedInlineSession("session-a", "conv-a")
+    seedInlineSession("session-b", "conv-b")
     append("session-small", "session:session-small", "tool.execution_output.recorded", { toolUseId: "t9", output: "tiny" })
     const smallBefore = readEventRows("where session_id = ?1", ["session-small"])
     const nonToolBefore = readEventRows("where type in (?1, ?2)", ["handoff.written", "chat.tree.created"])
@@ -298,25 +303,25 @@ describe("dedupToolContent", () => {
 
     const result = migrate()
 
-    expect(result.sessions.map((session) => session.sessionId)).toEqual(["session-a"])
+    expect(result.sessions.map((session) => session.sessionId).sort()).toEqual(["session-a", "session-b"])
     expect(readEventRows("where session_id = ?1", ["session-small"])).toEqual(smallBefore)
     expect(readEventRows("where type in (?1, ?2)", ["handoff.written", "chat.tree.created"])).toEqual(nonToolBefore)
     // The all-small chat turn was a candidate by payload size but holds no
     // extractable text, so it keeps its version-1 inline shape.
     expect(readEventRows("where type = ?1 and json_extract(payload, '$.entries[0].id') = ?2", ["chat.entries.appended", "e4"])).toEqual(smallEntriesBefore)
-  })
 
-  test("recall from a derived index built over the migrated facts answers as it did before", async () => {
-    seedInlineSession("session-a", "conv-a")
-    const before = await recallHits("conv-a", "search-before")
-    expect(before).toEqual(["e3"])
+    const eventRows = readEventRows()
+    const contentRows = readContentRows()
 
-    migrate()
+    const secondRun = migrate()
 
-    // The primary carries facts and content only; the search index is derived
-    // by its execution owner and never lives in flywheel.sqlite.
-    expect(primaryTableNames().some((name) => name.startsWith(CONVERSATION_FTS_TABLE))).toBe(false)
-    expect(await recallHits("conv-a", "search-after")).toEqual(before)
+    expect(secondRun.sessions).toEqual([])
+    expect(secondRun.skipped).toEqual([])
+    expect(secondRun.factsRewritten).toBe(0)
+    expect(secondRun.contentRowsWritten).toBe(0)
+    expect(secondRun.payloadBytesMoved).toBe(0)
+    expect(readEventRows()).toEqual(eventRows)
+    expect(readContentRows()).toEqual(contentRows)
   })
 
   test("resumes after a kill between sessions: converged run leaves the converted session byte-identical", async () => {
@@ -326,6 +331,7 @@ describe("dedupToolContent", () => {
 
     // The kill-between-sessions state: one session converted, one still inline.
     seedInlineSession("session-b", "conv-b")
+    const before = await readSurfaces("session-b", "conv-b")
     const convertedRows = readEventRows("where session_id = ?1", ["session-a"])
 
     const secondRun = migrate()
@@ -333,7 +339,7 @@ describe("dedupToolContent", () => {
     expect(secondRun.sessions.map((session) => session.sessionId)).toEqual(["session-b"])
     expect(secondRun.factsRewritten).toBe(4)
     expect(readEventRows("where session_id = ?1", ["session-a"])).toEqual(convertedRows)
-    expect(await readSurfaces("session-b", "conv-b")).toBeTruthy()
+    expect(await readSurfaces("session-b", "conv-b")).toBe(before)
   })
 
   test("converts a store that predates the tool_content table", () => {
@@ -348,23 +354,5 @@ describe("dedupToolContent", () => {
 
     expect(result.sessions.map((session) => session.sessionId)).toEqual(["session-a"])
     expect(readContentRows()).toHaveLength(5)
-  })
-
-  test("a second full run is a no-op", () => {
-    seedInlineSession("session-a", "conv-a")
-    seedInlineSession("session-b", "conv-b")
-    migrate()
-    const eventRows = readEventRows()
-    const contentRows = readContentRows()
-
-    const secondRun = migrate()
-
-    expect(secondRun.sessions).toEqual([])
-    expect(secondRun.skipped).toEqual([])
-    expect(secondRun.factsRewritten).toBe(0)
-    expect(secondRun.contentRowsWritten).toBe(0)
-    expect(secondRun.payloadBytesMoved).toBe(0)
-    expect(readEventRows()).toEqual(eventRows)
-    expect(readContentRows()).toEqual(contentRows)
   })
 })

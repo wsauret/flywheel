@@ -25,25 +25,6 @@ describe("mounted activity settlement", () => {
     }
   })
 
-  test("initial idle never invents an activity row", () => {
-    const mounted = mountActivityStatus({
-      sessionId: "session-a",
-      activity: "idle",
-      transcriptAvailable: true,
-      atTail: true,
-      settledOutputPosition: 1,
-      appliedOutputPosition: 1,
-      transcriptText: "Transcript",
-    })
-    try {
-      assert.equal(mounted.text(), "Transcript")
-      assert.equal(mounted.statusExiting(), true)
-      assert.equal(mounted.pendingFrames(), 0)
-    } finally {
-      mounted.dispose()
-    }
-  })
-
   test("a session parked on a reply shows what it waits on, and the row exits when the wait ends", () => {
     const parked = { sessionId: "session-a", activity: "idle", transcriptAvailable: true, atTail: true, settledOutputPosition: 1, appliedOutputPosition: 1, transcriptText: "" } as const
     const mounted = mountActivityStatus({ ...parked, waitingOn: "Waiting on parent" })
@@ -59,10 +40,16 @@ describe("mounted activity settlement", () => {
     }
   })
 
-  test("settled idle holds until the transcript applies its causal anchor, then exits once", () => {
-    const mounted = mountActivityStatus()
+  test("idle shows no activity until a turn starts, then holds its verb until the transcript applies the causal anchor", () => {
+    const idle = { sessionId: "session-a", activity: "idle", transcriptAvailable: true, atTail: true, settledOutputPosition: 1, appliedOutputPosition: 1, transcriptText: "Transcript" } as const
+    const mounted = mountActivityStatus(idle)
     try {
-      assert.equal(mounted.text(), "Generating…")
+      assert.equal(mounted.text(), "Transcript")
+      assert.equal(mounted.statusExiting(), true)
+      assert.equal(mounted.pendingFrames(), 0)
+
+      mounted.setFrame({ ...idle, activity: "generating", settledOutputPosition: null })
+      assert.equal(mounted.text(), "TranscriptGenerating…")
       mounted.setFrame({
         sessionId: "session-a",
         activity: "idle",

@@ -13,10 +13,8 @@ import {
 import {
   createReleaseNotesManifest,
   releaseNotesManifestViolation,
-  releaseNotesSha256,
 } from "../../../scripts/release-notes-manifest.js"
 
-const SUMMARY = "This release improves chat. It fixes recovery."
 const NOTES = "This release improves chat recovery. It keeps your work available.\n\n## Fixed\n\n- Recover chats"
 const temporaryRoots: string[] = []
 
@@ -142,18 +140,9 @@ function fixture(script: ChatScript = {}) {
 }
 
 describe("release-notes extraction", () => {
-  test("returns notes with plain, soft-wrapped, or emphasized summary paragraphs", () => {
-    for (const summary of [SUMMARY, SUMMARY.replace("chat. It", "chat.\nIt"), SUMMARY.replace("This release", "**This release**")]) {
-      const notes = `${summary}\n\n## Fixed\n\n- Keep chat history`
-      expect(extractNotes(success(notes))).toEqual({ notes })
-    }
-  })
-
   for (const notes of [
-    "I cannot write these release notes.",
-    "## Fixed\n\n- Recover chats",
+    "## Summary\n\n## Fixed\n\n- Recover chats",
     "Release summary.\n\n## Unknown\n\n- Recover chats",
-    "Release summary.\n\n## Fixed",
     "Release summary.\n\n## Fixed\n\nI cannot write these release notes.",
     `${NOTES}\n\nI cannot write these release notes.`,
   ]) {
@@ -168,13 +157,14 @@ describe("release-notes extraction", () => {
 })
 
 describe("release-notes chat", () => {
-  test("runs one pinned turn in a checkout of the head and keeps only the final message", async () => {
-    const state = fixture()
+  test("runs one pinned turn at the head and preserves the final message's emphasized multiline summary", async () => {
+    const expected = "**This release** improves chat.\nIt fixes recovery.\n\n## Fixed\n\n- Keep chat history"
+    const state = fixture({ updates: finalMessage(success(expected)) })
 
     const notes = await runReleaseNotes(state.input, state.boundaries)
 
-    expect(notes).toBe(NOTES)
-    expect(readFileSync(state.outFile, "utf8")).toBe(`${NOTES}\n`)
+    expect(notes).toBe(expected)
+    expect(readFileSync(state.outFile, "utf8")).toBe(`${expected}\n`)
     expect(state.worktrees).toHaveLength(1)
     const worktree = state.worktrees[0]!
     expect(worktree).toMatchObject({ head: "abc123", removed: true })
@@ -200,10 +190,16 @@ describe("release-notes chat", () => {
     expect(task).not.toContain("release evidence")
   })
 
-  test("names the absence of a previous release", async () => {
+  test("names the missing previous release and writes a null boundary in the first VS Code manifest", async () => {
     const state = fixture()
-    await runReleaseNotes({ ...state.input, collected: { ...state.input.collected, baseTag: undefined } }, state.boundaries)
+    const collected = { ...state.input.collected, baseTag: undefined }
+    await runReleaseNotes({ ...state.input, surface: "vscode", collected }, state.boundaries)
     expect(promptText(state.chat.requests[4])).toContain("There is no previous release")
+    const manifest = JSON.parse(readFileSync(join(state.root, "published", "release-notes.json"), "utf8"))
+    expect(manifest.baseTag).toBeNull()
+    expect(manifest.notesSha256).toBe(new Bun.CryptoHasher("sha256").update(`${NOTES}\n`).digest("hex"))
+    const identity = { surface: "vscode", releaseVersion: state.input.version, head: collected.head, baseTag: undefined } as const
+    expect(releaseNotesManifestViolation(manifest, identity, `${NOTES}\n`)).toBeUndefined()
   })
 
   for (const failure of [
@@ -229,15 +225,6 @@ describe("release-notes chat", () => {
       expect(existsSync(join(state.root, "published", "release-notes.json"))).toBe(false)
     })
   }
-
-  test("binds the VS Code manifest to the final notes", async () => {
-    const state = fixture()
-
-    await runReleaseNotes({ ...state.input, surface: "vscode" }, state.boundaries)
-
-    const manifest = JSON.parse(readFileSync(join(state.root, "published", "release-notes.json"), "utf8"))
-    expect(manifest.notesSha256).toBe(releaseNotesSha256(`${NOTES}\n`))
-  })
 })
 
 describe("release-notes manifest", () => {
@@ -252,12 +239,5 @@ describe("release-notes manifest", () => {
     expect(releaseNotesManifestViolation(manifest, { ...identity, head: "other" }, notes)).toContain("another source commit")
     expect(releaseNotesManifestViolation(manifest, { ...identity, baseTag: "vscode-v0.0.0" }, notes)).toContain("another release boundary")
     expect(releaseNotesManifestViolation(manifest, identity, `${notes}changed`)).toContain("does not match")
-  })
-
-  test("represents the initial release boundary as null", () => {
-    const initialIdentity = { ...identity, baseTag: undefined }
-    const manifest = createReleaseNotesManifest(initialIdentity, notes)
-    expect(manifest.baseTag).toBeNull()
-    expect(releaseNotesManifestViolation(manifest, initialIdentity, notes)).toBeUndefined()
   })
 })

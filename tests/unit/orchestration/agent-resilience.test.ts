@@ -1,5 +1,4 @@
 import { describe, it, expect } from "bun:test"
-import { fileURLToPath } from "node:url"
 import { runWithResilience } from "../../../src/orchestration/agent-runtime/runner/agent-resilience.js"
 import { workerOutcome } from "../../../src/orchestration/workflow-host/attempt/worker-outcome.js"
 import type { AgentRunResult } from "../../../src/orchestration/agent-runtime/types.js"
@@ -53,8 +52,8 @@ describe("workerOutcome", () => {
 })
 
 describe("runWithResilience", () => {
-  function ok(providerSessionKey?: string): AgentRunResult {
-    return { servedRequests: 0, durationMs: 100, providerSessionKey, terminal: { kind: "completed" } }
+  function ok(): AgentRunResult {
+    return { servedRequests: 0, durationMs: 100, terminal: { kind: "completed" } }
   }
   function makeDeps() {
     const states: ConnectionState[] = []
@@ -68,26 +67,6 @@ describe("runWithResilience", () => {
       },
     }
   }
-
-  it("returns final provider failures after one runner invocation", async () => {
-    const failures: AgentRunResult["terminal"][] = [
-      { kind: "api_error", message: "quota exhausted", recovery: { kind: "none" } },
-      { kind: "api_overloaded", message: "overloaded" },
-      { kind: "transient_disconnect", message: "stream timeout" },
-      { kind: "api_error", message: "unknown provider failure", recovery: { kind: "none" } },
-    ]
-    for (const terminal of failures) {
-      const { states, deps } = makeDeps()
-      let runs = 0
-      const result = await runWithResilience(async () => {
-        runs += 1
-        return { servedRequests: 0, durationMs: 50, terminal }
-      }, deps)
-      expect(runs).toBe(1)
-      expect(result.terminal).toEqual(terminal)
-      expect(states).toEqual(["connected"])
-    }
-  })
 
   it("runs the turn again while the caller's recovery asks, and publishes only the failure it declines", async () => {
     const { messages, states, deps } = makeDeps()
@@ -142,7 +121,7 @@ describe("runWithResilience", () => {
     const result = await runWithResilience(() => {
       runs += 1
       return Promise.resolve<AgentRunResult>({ servedRequests: 0, durationMs: 50, terminal: { kind: "aborted" } })
-    }, deps)
+    }, { ...deps, recover: async () => { throw new Error("an aborted turn cannot recover") } })
     expect(runs).toBe(1)
     expect(result.terminal.kind).toBe("aborted")
     expect(states).toEqual([])
@@ -191,14 +170,6 @@ describe("runWithResilience", () => {
     expect(runs).toBe(1)
     expect(result.terminal.kind).toBe("aborted")
     expect(states).toEqual([])
-  })
-
-  it("returns result and restores 'connected' on success (clears prior 'down' state)", async () => {
-    const { states, messages, deps } = makeDeps()
-    const result = await runWithResilience(() => Promise.resolve(ok("s1")), deps)
-    expect(result.providerSessionKey).toBe("s1")
-    expect(states).toEqual(["connected"])
-    expect(messages).toEqual([])
   })
 })
 
@@ -251,17 +222,4 @@ describe("describeAgentFailure (via runWithResilience pushSystemMessage)", () =>
     expect(last?.text).not.toBe("Failed to connect to model provider: 520 status code (no body)")
     expect(last?.level).toBe("error")
   })
-})
-
-describe("agent-resilience module boundaries", () => {
-  it("has zero imports from chat-session, chat-types, agent-callback, or step-runner", async () => {
-    const source = await Bun.file(
-      fileURLToPath(new URL("../../../src/orchestration/agent-runtime/runner/agent-resilience.ts", import.meta.url)),
-    ).text()
-    expect(source).not.toContain("chat-session")
-    expect(source).not.toContain("chat-types")
-    expect(source).not.toContain("agent-callback")
-    expect(source).not.toContain("step-runner")
-  })
-
 })

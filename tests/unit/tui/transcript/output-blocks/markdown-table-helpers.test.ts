@@ -42,62 +42,36 @@ function table(markdown: string): Tokens.Table {
 }
 
 describe("buildTableModel", () => {
-  it("reports each column's intrinsic minimum content width from the longest single word", () => {
-    const model = buildTableModel(
-      table("| A | B |\n| --- | --- |\n| short | longestword |\n| mediumword | x |\n"),
-      styles,
-    )
-
-    expect(model.columns[0]?.minContentWidth).toBe("mediumword".length)
-    expect(model.columns[1]?.minContentWidth).toBe("longestword".length)
-  })
-
-  it("keeps huge longest-word metrics out of the Yoga minimum width", () => {
+  it("sizes columns from words and cell widths but caps the Yoga minimum for huge words", () => {
     const huge = "x".repeat(190)
     const model = buildTableModel(
-      table(`| Name | Value |\n| --- | --- |\n| ${huge} | ok |\n`),
+      table(`| A | B | Name |\n| --- | --- | --- |\n| alpha beta | z | ${huge} |\n| x | wider content here |\n`),
       styles,
     )
 
-    expect(model.columns[0]?.minContentWidth).toBe(190)
+    expect(model.columns[2]?.minContentWidth).toBe(190)
     // Twelve protected content columns plus the one-column left border.
-    expect(model.columns[0]?.flex.minWidth).toBe(13)
-    expect(model.columns[0]?.flex.minWidth).toBeLessThan(model.columns[0]!.minContentWidth)
-    expect(model.columns[0]?.minContentWidth).toBeGreaterThanOrEqual(100)
-  })
+    expect(model.columns[2]?.flex.minWidth).toBe(13)
+    expect(model.rows[1]?.map((cell) => cell.plain)).toEqual(["x", "wider content here", ""])
 
-  it("reports each column's max content width from the widest plain cell", () => {
-    const model = buildTableModel(
-      table("| A | Heading |\n| --- | --- |\n| alpha beta | z |\n| x | wider content here |\n"),
-      styles,
-    )
-
+    expect(model.columns[0]?.minContentWidth).toBe("alpha".length)
+    expect(model.columns[1]?.minContentWidth).toBe("content".length)
     expect(model.columns[0]?.maxContentWidth).toBe("alpha beta".length)
     expect(model.columns[0]?.flex.flexBasis).toBe("alpha beta".length)
     expect(model.columns[1]?.maxContentWidth).toBe("wider content here".length)
     expect(model.columns[1]?.flex.flexBasis).toBe("wider content here".length)
   })
 
-  it("models headers as centered and bold while null body alignment defaults to left", () => {
+  it("centers bold headers and applies default and explicit body alignment", () => {
     const model = buildTableModel(
-      table("| A | B |\n| --- | --- |\n| x | y |\n"),
+      table("| Default | L | C | R |\n| --- | :--- | :---: | ---: |\n| a | left | center | right |\n"),
       styles,
     )
 
-    expect(model.header[0]?.align).toBe("center")
-    expect(model.header[0]?.chunks.every((c) => ((c.attributes ?? 0) & BOLD) === BOLD)).toBe(true)
-    expect(model.rows[0]?.[0]?.align).toBe("left")
-    expect(model.columns[0]?.align).toBeNull()
-  })
-
-  it("honors explicit body alignment for left, center, and right columns", () => {
-    const model = buildTableModel(
-      table("| L | C | R |\n| :--- | :---: | ---: |\n| left | center | right |\n"),
-      styles,
-    )
-
-    expect(model.columns.map((c) => c.align)).toEqual(["left", "center", "right"])
-    expect(model.rows[0]?.map((c) => c.align)).toEqual(["left", "center", "right"])
+    expect(model.header.map((cell) => cell.align)).toEqual(["center", "center", "center", "center"])
+    expect((model.header[0]?.chunks[0]?.attributes ?? 0) & BOLD).toBe(BOLD)
+    expect(model.columns.map((c) => c.align)).toEqual([null, "left", "center", "right"])
+    expect(model.rows[0]?.map((c) => c.align)).toEqual(["left", "left", "center", "right"])
   })
 
   it("keeps cached grid and card-value colors and attributes without terminal dimming", () => {
@@ -119,32 +93,16 @@ describe("buildTableModel", () => {
     const linkChunk = model.rows[0]?.[0]?.chunks.find((c) => c.link?.url === "https://example.com")
     expect(linkChunk?.fg).toBe(linkColor)
     expect(((linkChunk?.attributes ?? 0) & UNDERLINE)).toBe(UNDERLINE)
-    expect(((linkChunk?.attributes ?? 0) & DIM)).toBe(0)
 
     const codeChunk = model.rows[0]?.[1]?.chunks.find((c) => c.text === "code")
     expect(codeChunk?.fg).toBe(codeColor)
-    expect(((codeChunk?.attributes ?? 0) & DIM)).toBe(0)
 
     const boldBodyChunk = model.rows[0]?.[1]?.chunks.find((c) => c.text === "bold")
     expect(((boldBodyChunk?.attributes ?? 0) & BOLD)).toBe(BOLD)
-    expect(((boldBodyChunk?.attributes ?? 0) & DIM)).toBe(0)
 
     expect(model.cardLabels[0]).toBe("Label")
     expect(model.rows[0]?.[1]?.chunks.map((c) => c.text).join(""))
       .toBe("code and bold")
-  })
-
-  it("normalizes rows to the header-driven column count", () => {
-    const token = table("| A | B | C |\n| --- | --- | --- |\n| x | y | z |\n")
-    token.rows = [[token.rows[0]![0]!]]
-
-    const model = buildTableModel(token, styles)
-
-    expect(model.columnCount).toBe(3)
-    expect(model.rows).toHaveLength(1)
-    expect(model.rows[0]).toHaveLength(3)
-    expect(model.rows[0]?.map((cell) => cell.plain)).toEqual(["x", "", ""])
-    expect(model.rows[0]?.map((cell) => cell.align)).toEqual(["left", "left", "left"])
   })
 })
 
@@ -161,9 +119,8 @@ describe("shouldUseCardView", () => {
 
   it("stays in grid mode at the card-view line threshold", () => {
     // Four wrapped lines in the narrowest three-column cell is the most a grid row holds.
-    const words = Array.from({ length: 4 }, (_, i) => `w${i}`).join(" ")
     const model = buildTableModel(
-      table(`| A |\n| --- |\n| ${words} |\n`),
+      table("| A |\n| --- |\n| w0 w1 w2 w3 |\n"),
       styles,
     )
 

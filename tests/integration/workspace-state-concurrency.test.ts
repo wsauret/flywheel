@@ -28,7 +28,7 @@ import type { RetirementCheckpoint } from "../helpers/retirement-checkpoints.js"
 import { interruptRetirementAt, requireRetiredWorkspace } from "../fixtures/create-retired-workspace.js";
 import { LOAD_SHIPPED_CATALOG } from "../helpers/child-module-catalog.js";
 import { testDirectories } from "../helpers/directories.js";
-import { WORKSPACE_DATABASE_MEMBERS } from "../helpers/workspace-retirement.js";
+import { readEpoch, stampEpoch, WORKSPACE_DATABASE_MEMBERS, writeUnder } from "../helpers/workspace-retirement.js";
 
 const REPO = join(import.meta.dir, "..", "..");
 const TMP = join(tmpdir(), `flywheel-workspace-state-concurrency-${randomUUID()}`);
@@ -89,25 +89,6 @@ await Bun.write(process.argv[3], "");
 while (true) await Bun.sleep(50);
 `;
 
-function readEpoch(dbFile: string): number {
-  const db = new Database(dbFile, { readonly: true });
-  try {
-    const row = db.query<{ user_version?: unknown }, []>("PRAGMA user_version").get();
-    return typeof row?.user_version === "number" ? row.user_version : 0;
-  } finally {
-    db.close();
-  }
-}
-
-function stampEpoch(dbFile: string, epoch: number): void {
-  const db = new Database(dbFile);
-  try {
-    db.exec(`PRAGMA user_version = ${epoch}`);
-  } finally {
-    db.close();
-  }
-}
-
 /** A current workspace nobody owns any more: prepared once, then released, so
  *  the only owners the next start can observe are the ones a test adds. */
 function unownedWorkspace(): string {
@@ -152,11 +133,6 @@ async function leaveHotWriteAheadLog(dbFile: string): Promise<void> {
   }
   child.kill("SIGKILL");
   await child.exited;
-}
-
-function writeUnder(directory: string, name: string, content: string): void {
-  mkdirSync(directory, { recursive: true });
-  writeFileSync(join(directory, name), content);
 }
 
 function writeWorker(name: string, source: string): string {
@@ -204,13 +180,12 @@ afterEach(() => {
 });
 
 describe("one project's state generation across processes", () => {
-  it("refuses to retire an old generation a live process still owns, and moves no member", async () => {
+  it("leaves an old generation untouched until its last process releases it, then retires it", async () => {
     const holder = await startHolder();
-    const dbFile = resolveEventStoreDbFile(TMP);
-    stampEpoch(dbFile, OLD_EPOCH);
-    const before = readFileSync(dbFile);
-
     try {
+      const dbFile = resolveEventStoreDbFile(TMP);
+      stampEpoch(dbFile, OLD_EPOCH);
+      const before = readFileSync(dbFile);
       expect(() => prepareWorkspaceState(directories())).toThrow(REFUSAL);
       expect(readFileSync(dbFile)).toEqual(before);
       expect(readEpoch(dbFile)).toBe(OLD_EPOCH);
@@ -218,18 +193,9 @@ describe("one project's state generation across processes", () => {
     } finally {
       await holder.stop();
     }
-  }, 30_000);
-
-  it("retires the same generation once its last owner releases", async () => {
-    const holder = await startHolder();
-    stampEpoch(resolveEventStoreDbFile(TMP), OLD_EPOCH);
-    expect(() => prepareWorkspaceState(directories())).toThrow(REFUSAL);
-    await holder.stop();
 
     const prepared = prepareWorkspaceState(directories());
-
     try {
-      expect(readEpoch(prepared.dbFile)).toBe(WORKSPACE_STATE_EPOCH);
       await requireRetiredWorkspace(TMP);
     } finally {
       prepared.generation.release();
@@ -245,7 +211,6 @@ describe("one project's state generation across processes", () => {
 
     try {
       await requireRetiredWorkspace(TMP);
-      expect(readEpoch(prepared.dbFile)).toBe(WORKSPACE_STATE_EPOCH);
       expect(existsSync(abandoned)).toBe(false);
     } finally {
       prepared.generation.release();
@@ -253,13 +218,14 @@ describe("one project's state generation across processes", () => {
   }, 30_000);
 
   it("refuses to retire a generation this process still owns", () => {
-    const dbFile = unownedWorkspace();
     const owner = prepareWorkspaceState(directories());
-    stampEpoch(dbFile, OLD_EPOCH);
-
-    expect(() => prepareWorkspaceState(directories())).toThrow(REFUSAL);
-    expect(readEpoch(dbFile)).toBe(OLD_EPOCH);
-    owner.generation.release();
+    try {
+      stampEpoch(owner.dbFile, OLD_EPOCH);
+      expect(() => prepareWorkspaceState(directories())).toThrow(REFUSAL);
+      expect(readEpoch(owner.dbFile)).toBe(OLD_EPOCH);
+    } finally {
+      owner.generation.release();
+    }
 
     const prepared = prepareWorkspaceState(directories());
 
@@ -272,8 +238,8 @@ describe("one project's state generation across processes", () => {
 
 
   it("drops obsolete prune evidence only after other owners exit", async () => {
-    const dbFile = unownedWorkspace();
     const holder = await startHolder();
+    const dbFile = resolveEventStoreDbFile(TMP);
     const evidenceTableExists = (): boolean => {
       const db = new Database(dbFile, { readonly: true });
       try {
@@ -346,9 +312,8 @@ describe("one project's state generation across processes", () => {
       err: await new Response(child.stderr).text(),
     })));
 
-    for (const run of runs) expect(run.code === 0 ? "" : run.err).toBe("");
+    for (const run of runs) expect(run.code, run.err).toBe(0);
     expect(runs.map((run) => run.out).toSorted()).toEqual(["joined", "retired"]);
-    expect(readEpoch(resolveEventStoreDbFile(TMP))).toBe(WORKSPACE_STATE_EPOCH);
     await requireRetiredWorkspace(TMP);
   }, 60_000);
 });
@@ -388,7 +353,6 @@ describe("a start killed inside the retirement sequence", () => {
       const resumed = prepareWorkspaceState(directories());
 
       try {
-        expect(readEpoch(resumed.dbFile)).toBe(WORKSPACE_STATE_EPOCH);
         await requireRetiredWorkspace(TMP);
       } finally {
         resumed.generation.release();

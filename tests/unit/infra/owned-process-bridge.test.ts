@@ -11,6 +11,7 @@ const GUARDIAN_PID = 4_242
  *  could not have produced can be seen to end it. */
 function fakeGuardian() {
   const commands: GuardianCommand[] = []
+  const closed = Promise.withResolvers<void>()
   let closes = 0
   const generation: GuardianGeneration = {
     pid: () => Promise.resolve(GUARDIAN_PID),
@@ -20,6 +21,7 @@ function fakeGuardian() {
     },
     close: () => {
       closes += 1
+      closed.resolve()
       return Promise.resolve({ settled: true })
     },
   }
@@ -29,6 +31,7 @@ function fakeGuardian() {
       pid: () => Promise.resolve(GUARDIAN_PID),
     },
     commands,
+    closed: closed.promise,
     closes: () => closes,
   }
 }
@@ -47,35 +50,28 @@ describe("owned-process bridge frames", () => {
     expect(await bridge.close()).toEqual({ settled: true })
   })
 
-  test("forwards a lease command the peer states exactly", async () => {
+  test("forwards an exact lease frame but ends the generation when the next has an extra key", async () => {
     const guardian = fakeGuardian()
     const channel = new MessageChannel()
     serveOwnedProcessBridge({ port: channel.port1, guardian: guardian.control, closeDeadlineMs: 5 })
-    channel.port2.start()
+    const command = { kind: "release", token: "owned:1" } satisfies GuardianCommand
+    try {
+      const reply = Promise.withResolvers<unknown>()
+      channel.port2.addEventListener("message", (event) => reply.resolve(event.data), { once: true })
+      channel.port2.start()
+      channel.port2.postMessage({ v: 1, kind: "lease", id: 1, command })
+      expect(await reply.promise).toMatchObject({ kind: "lease", id: 1 })
+      expect(guardian.commands).toEqual([command])
+      expect(guardian.closes()).toBe(0)
 
-    channel.port2.postMessage({ v: 1, kind: "lease", id: 1, command: { kind: "release", token: "owned:1" } })
-    await Bun.sleep(10)
-
-    expect(guardian.commands).toEqual([{ kind: "release", token: "owned:1" }])
-    expect(guardian.closes()).toBe(0)
-    channel.port2.close()
-  })
-
-  test("ends the generation when the peer sends a frame it could not have produced", async () => {
-    const guardian = fakeGuardian()
-    const channel = new MessageChannel()
-    serveOwnedProcessBridge({ port: channel.port1, guardian: guardian.control, closeDeadlineMs: 5 })
-    channel.port2.start()
-
-    // Every key this frame defines, and one more: a peer that adds a key is not
-    // the peer this bridge speaks to, and its containers must not be left
-    // running on the strength of the keys it happened to get right.
-    channel.port2.postMessage({ v: 1, kind: "lease", id: 1, command: { kind: "release", token: "owned:1" }, extra: 1 })
-    await Bun.sleep(20)
-
-    expect(guardian.commands).toEqual([])
-    expect(guardian.closes()).toBe(1)
-    channel.port2.close()
+      channel.port2.postMessage({ v: 1, kind: "lease", id: 2, command, extra: 1 })
+      await guardian.closed
+      expect(guardian.commands).toEqual([command])
+      expect(guardian.closes()).toBe(1)
+    } finally {
+      channel.port1.close()
+      channel.port2.close()
+    }
   })
 
   test("ends its lifetime and what it launched when the answering peer sends a frame it could not have produced", async () => {

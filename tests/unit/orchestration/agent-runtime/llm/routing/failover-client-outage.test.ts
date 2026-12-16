@@ -28,56 +28,12 @@ import {
 } from "../_provider-chain-harness.js";
 
 describe("terminal outage failover", () => {
-  test("lets local failures escape the callback without advancing", async () => {
-    const visits: AccessProviderId[] = [];
-    const local = new TypeError("local");
-    const request = await chain({ availability: fakeAvailability({}).availability }).admitRequest();
-    await expect(request.run({
-      prepare: preparedRequest,
-      execute: async ({ attempt }) => {
-        visits.push(attempt.accessProvider);
-        throw local;
-      },
-    })).rejects.toBe(local);
-    expect(visits).toEqual(["chatgpt"]);
-  });
-  test("restarts the request on the next candidate after a terminal outage, recording the outage and no exhaustion", async () => {
-    const availability = fakeAvailability({});
-    const built: AccessProviderId[] = [];
-    const client = chain({
-      candidates: ["openai_api", "openrouter"],
-      build: async (provider) => {
-        built.push(provider);
-        return fakeClient(
-          provider,
-          provider === "openai_api"
-            ? throwingStream(providerOutageError("502 bad gateway"))
-            : textStream("served"),
-        );
-      },
-      availability: availability.availability,
-    });
-
-    expect(await run(client)).toEqual([textDelta("served")]);
-    expect(built).toEqual(["openai_api", "openrouter"]);
-    // The outage is the service row's fact, never the quota's: the account
-    // can still pay the moment the provider answers again.
-    expect(availability.genericEntryCount()).toBe(0);
-    expect(availability.serviceEntryCount()).toBe(1);
-    expect(availability.availability.serviceStanding("openai_api").kind).toBe("suppressed");
-
-    // The next request reads the recorded outage and skips the downed
-    // candidate before asking the injected adapter owner for the fallback.
-    expect(await run(client)).toEqual([textDelta("served")]);
-    expect(built).toEqual(["openai_api", "openrouter", "openrouter"]);
-  });
-
-  test("an outage advances from subscription to the next configured candidate", async () => {
+  test("an inferred outage tries the next subscription before billing and leaves the first live for the next request", async () => {
     const availability = fakeAvailability({});
     const built: AccessProviderId[] = [];
     let healthy = false;
     const client = chain({
-      candidates: [subscriptionCandidate("chatgpt"), singletonCandidate("openrouter")],
+      candidates: [subscriptionCandidate("chatgpt"), subscriptionCandidate("opencode_go"), singletonCandidate("openrouter")],
       build: async (provider) => {
         built.push(provider);
         return fakeClient(provider, provider === "chatgpt"
@@ -85,61 +41,19 @@ describe("terminal outage failover", () => {
             if (!healthy) throw new LlmStreamError("stream idle timeout", "transient");
             yield textDelta("subscription resumed");
           }
-          : textStream("metered fallback"));
-      },
-      availability: availability.availability,
-    });
-
-    expect(await run(client)).toEqual([textDelta("metered fallback")]);
-    expect(built).toEqual(["chatgpt", "openrouter"]);
-
-    healthy = true;
-    expect(await run(client)).toEqual([textDelta("subscription resumed")]);
-    expect(built).toEqual(["chatgpt", "openrouter", "chatgpt"]);
-  });
-
-  test("an outage advances to the next subscription before metered billing", async () => {
-    const built: AccessProviderId[] = [];
-    const client = chain({
-      candidates: [
-        subscriptionCandidate("chatgpt"),
-        subscriptionCandidate("opencode_go"),
-        singletonCandidate("openrouter"),
-      ],
-      build: async (provider) => {
-        built.push(provider);
-        return fakeClient(provider, provider === "chatgpt"
-          ? throwingStream(new LlmStreamError("stream idle timeout", "transient"))
           : textStream(provider));
       },
-      availability: fakeAvailability({}).availability,
+      availability: availability.availability,
     });
 
     expect(await run(client)).toEqual([textDelta("opencode_go")]);
     expect(built).toEqual(["chatgpt", "opencode_go"]);
-  });
+    expect(availability.serviceEntryCount()).toBe(0);
+    expect(availability.availability.serviceStanding("chatgpt").kind).toBe("live");
 
-  test("a suppressed subscription cannot prevent a ready configured fallback", async () => {
-    const availability = fakeAvailability({});
-    availability.availability.markUnreachable("chatgpt");
-    const built: AccessProviderId[] = [];
-    const resetsAtSeconds = Math.floor(Date.now() / 1000) + 3_600;
-    const client = chain({
-      candidates: [subscriptionCandidate("chatgpt"), singletonCandidate("openrouter")],
-      build: async (provider) => {
-        built.push(provider);
-        return fakeClient(provider, provider === "chatgpt"
-          ? async function* () {
-            availability.availability.observeChatGptQuotaExhausted(subscriptionCandidate("chatgpt"), resetsAtSeconds);
-            throw new QuotaExhaustedError("usage limit reached");
-          }
-          : textStream("metered fallback"));
-      },
-      availability: availability.availability,
-    });
-
-    expect(await run(client)).toEqual([textDelta("metered fallback")]);
-    expect(built).toEqual(["openrouter"]);
+    healthy = true;
+    expect(await run(client)).toEqual([textDelta("subscription resumed")]);
+    expect(built).toEqual(["chatgpt", "opencode_go", "chatgpt"]);
   });
 
   test("reports the classified outage that caused pre-evidence abandonment", async () => {
@@ -236,39 +150,21 @@ describe("terminal outage failover", () => {
     expect(availability.serviceEntryCount()).toBe(0);
   });
 
-  test("a local defect is unattributable: no failover, no outage record", async () => {
+  test("a local defect escapes unchanged without failover or an outage record", async () => {
+    const local = new TypeError("undefined is not an object (evaluating 'this.enqueue')");
     const availability = fakeAvailability({});
     const built: AccessProviderId[] = [];
     const client = chain({
       candidates: ["openai_api", "openrouter"],
       build: async (provider) => {
         built.push(provider);
-        return fakeClient(provider, throwingStream(new TypeError("undefined is not an object (evaluating 'this.enqueue')")));
+        return fakeClient(provider, throwingStream(local));
       },
       availability: availability.availability,
     });
 
-    await expect(run(client)).rejects.toThrow(TypeError);
+    await expect(run(client)).rejects.toBe(local);
     expect(built).toEqual(["openai_api"]);
-    expect(availability.serviceEntryCount()).toBe(0);
-    expect(availability.availability.serviceStanding("openai_api").kind).toBe("live");
-  });
-
-  test("an unattributed outage-shaped failure advances the walk but records no durable suppression", async () => {
-    const availability = fakeAvailability({});
-    const client = chain({
-      candidates: ["openai_api", "openrouter"],
-      build: async (provider) => fakeClient(
-        provider,
-        provider === "openai_api"
-          // An adapter inference from silence: no wrapped wire error.
-          ? throwingStream(new LlmStreamError("stream closed before response.completed", "transient"))
-          : textStream("served"),
-      ),
-      availability: availability.availability,
-    });
-
-    expect(await run(client)).toEqual([textDelta("served")]);
     expect(availability.serviceEntryCount()).toBe(0);
     expect(availability.availability.serviceStanding("openai_api").kind).toBe("live");
   });
@@ -431,11 +327,9 @@ describe("sole-source availability", () => {
       availability: availability.availability,
     });
 
-    const error = await requestEvents(client).then(
-      () => { throw new Error("expected the request to reject") },
-      (thrown) => thrown,
-    );
-    expect(error).toBeInstanceOf(AllCandidatesExhaustedError);
+    await expect(client.plannedAttempt()).rejects.toBeInstanceOf(AllCandidatesExhaustedError);
+    expect(availability.livePublishes).toEqual([]);
+    const error = await requestEvents(client).catch((thrown: unknown) => thrown);
     if (!(error instanceof AllCandidatesExhaustedError)) throw new Error("expected aggregate exhaustion");
     expect(error.message).toContain("OpenAI: unreachable; one request will recheck it");
     const standing = availability.availability.serviceStanding("openai_api");
@@ -461,30 +355,6 @@ describe("sole-source availability", () => {
     expect(calls).toBe(1);
     expect(availability.livePublishes).toEqual(["openai_api"]);
     expect(availability.availability.serviceStanding("openai_api").kind).toBe("live");
-  });
-
-  test("planning reports aggregate exhaustion while the sole provider is suppressed", async () => {
-    const availability = fakeAvailability({});
-    availability.availability.markUnreachable("openai_api");
-    const client = chain({
-      candidates: ["openai_api"],
-      availability: availability.availability,
-    });
-
-    await expect(client.plannedAttempt()).rejects.toBeInstanceOf(AllCandidatesExhaustedError);
-    expect(availability.availability.serviceStanding("openai_api").kind).toBe("suppressed");
-    expect(availability.livePublishes).toEqual([]);
-  });
-
-  test("planning prefers a live fallback over the downed provider's last resort", async () => {
-    const availability = fakeAvailability({});
-    availability.availability.markUnreachable("openai_api");
-    const client = chain({
-      candidates: ["openai_api", "openrouter"],
-      availability: availability.availability,
-    });
-
-    expect((await client.plannedAttempt()).accessProvider).toBe("openrouter");
   });
 
   test("a dead end with a quota-spent fallback names the failed provider and why the fallback cannot serve", async () => {
@@ -607,48 +477,40 @@ describe("sole-source availability", () => {
     expect(built).toEqual(["openai_api"]);
   });
 
-  test("with a live fallback the cooldown holds: the downed provider is skipped, not retried", async () => {
+  test("outage recovery with a fallback is one probe after the suppression bound", async () => {
     const availability = fakeAvailability({});
-    availability.availability.markUnreachable("openai_api");
+    let healthy = false;
     const built: AccessProviderId[] = [];
     const client = chain({
-      candidates: ["openai_api", "openrouter"],
+      candidates: [subscriptionCandidate("chatgpt"), singletonCandidate("openrouter")],
       build: async (provider) => {
         built.push(provider);
-        return fakeClient(provider, textStream(provider));
+        return fakeClient(provider, provider === "openrouter"
+          ? textStream("openrouter")
+          : async function* () {
+            if (!healthy) throw providerOutageError("502 bad gateway");
+            yield textDelta(provider);
+          });
       },
       availability: availability.availability,
     });
 
     expect(await requestEvents(client)).toEqual([textDelta("openrouter")]);
-    expect(built).toEqual(["openrouter"]);
-  });
-
-  test("outage recovery with a fallback is one probe after the suppression bound", async () => {
-    const availability = fakeAvailability({});
-    let healthy = false;
-    const client = chain({
-      candidates: ["openai_api", "openrouter"],
-      build: async (provider) => fakeClient(provider, provider === "openrouter"
-        ? textStream("openrouter")
-        : async function* () {
-          if (!healthy) throw providerOutageError("502 bad gateway");
-          yield textDelta("openai_api");
-        }),
-      availability: availability.availability,
-    });
-
-    expect(await requestEvents(client)).toEqual([textDelta("openrouter")]);
-    expect(availability.availability.serviceStanding("openai_api").kind).toBe("suppressed");
-
-    // Inside the bound the fallback serves without touching the sub.
-    expect(await requestEvents(client)).toEqual([textDelta("openrouter")]);
+    expect(built).toEqual(["chatgpt", "openrouter"]);
+    expect(availability.genericEntryCount()).toBe(0);
+    expect(availability.availability.chatGptStanding(subscriptionCandidate("chatgpt")).kind).toBe("live");
+    expect(availability.serviceEntryCount()).toBe(1);
+    expect(availability.availability.serviceStanding("chatgpt").kind).toBe("suppressed");
 
     healthy = true;
+    expect((await client.plannedAttempt()).accessProvider).toBe("openrouter");
+    expect(await requestEvents(client)).toEqual([textDelta("openrouter")]);
+    expect(built).toEqual(["chatgpt", "openrouter", "openrouter", "openrouter"]);
+
     availability.advance(SAFE_RECHECK_MS + 1);
-    expect(await requestEvents(client)).toEqual([textDelta("openai_api")]);
-    expect(availability.livePublishes).toEqual(["openai_api"]);
-    expect(availability.availability.serviceStanding("openai_api").kind).toBe("live");
+    expect(await requestEvents(client)).toEqual([textDelta("chatgpt")]);
+    expect(availability.livePublishes).toEqual(["chatgpt"]);
+    expect(availability.availability.serviceStanding("chatgpt").kind).toBe("live");
   });
 
   test("a failed outage probe renews the bound and the request falls over to the fallback", async () => {

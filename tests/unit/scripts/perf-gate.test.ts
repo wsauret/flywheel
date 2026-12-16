@@ -16,19 +16,15 @@ const temporary = temporaryDirectories()
 
 describe("perf gate suite launch", () => {
   test("runs only the published comparison unless a pinned driver is supplied", () => {
-    expect(comparisonPlan().comparisons).toEqual(["published"])
-    expect(comparisonPlan().driver).toBeUndefined()
+    const plan = comparisonPlan()
+    expect(plan.comparisons).toEqual(["published"])
+    expect(plan.driver).toBeUndefined()
   })
 
-  test("resolves the published driver override before the per-tag cache", () => {
-    const cache = join("/cache", "baselines", "v0.0.12-darwin-arm64")
-    expect(publishedDriverPath(cache, "/explicit/driver.json")).toBe("/explicit/driver.json")
-    expect(publishedDriverPath(cache)).toBe(join(cache, "driver", "published-driver.json"))
-  })
-
-  test("reuses only a valid published driver and rematerializes a stale cache", () => {
+  test("uses an explicit driver before the published cache and rematerializes a stale cache", () => {
     const cache = temporary("perf-published-driver-")
     const manifestPath = publishedDriverPath(cache)
+    expect(manifestPath).toBe(join(cache, "driver", "published-driver.json"))
     const archivePath = join(cache, "archive")
     const entrypoint = join(cache, "driver", "published-driver.js")
     const dependency = join(cache, "driver", "dependency.js")
@@ -170,9 +166,9 @@ describe("perf gate suite launch", () => {
     writeFileSync(path, "{}")
     expect(() => comparisonPlan(path)).toThrow()
     writeFileSync(path, JSON.stringify(manifest))
-    expect(readRevisionDriver(path).archivePath).toBe(archivePath)
-    expect(comparisonPlan(path).comparisons).toEqual(["published", "workflow"])
-    expect(comparisonPlan(path).driver?.archivePath).toBe(archivePath)
+    const plan = comparisonPlan(path)
+    expect(plan.comparisons).toEqual(["published", "workflow"])
+    expect(plan.driver?.archivePath).toBe(archivePath)
     writeFileSync(path, JSON.stringify({ ...manifest, sourceRevision: "9a4b264de790cc309908c957dba1e8057ef00fbb", releaseTag: "v0.0.12" }))
     expect(readRevisionDriver(path, "v0.0.12").releaseTag).toBe("v0.0.12")
     expect(() => readRevisionDriver(path, "v0.0.13")).toThrow("release tag")
@@ -181,7 +177,6 @@ describe("perf gate suite launch", () => {
     expect(() => readRevisionDriver(path)).toThrow("pinned")
     writeFileSync(path, JSON.stringify(manifest))
     writeFileSync(archivePath, "different")
-    expect(() => readRevisionDriver(path)).toThrow("archive hash")
     expect(() => comparisonPlan(path)).toThrow("archive hash")
     unlinkSync(archivePath)
     expect(() => comparisonPlan(path)).toThrow()

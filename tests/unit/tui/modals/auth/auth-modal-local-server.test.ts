@@ -40,8 +40,6 @@ function createModal(providers: readonly AuthProviderStatus[], suggestion: Promi
   return { modal, modals, add, remove, sent, showToast, moveTo }
 }
 
-const settle = async () => { for (let i = 0; i < 10; i++) await Bun.sleep(0) }
-
 describe("auth modal Add local server", () => {
   it("prefills the suggested server, adds it on Enter, and reports the id and model count", async () => {
     await createRoot(async (dispose) => {
@@ -49,12 +47,12 @@ describe("auth modal Add local server", () => {
       moveTo("add-local")
       modals.input({ name: "return" })
       expect(modal.localServer()).toEqual({ kind: "add", phase: "searching", found: false })
-      await settle()
+      await Bun.sleep(0)
       expect(modal.localServer()).toEqual({ kind: "add", phase: "ready", found: true })
       expect(modal.authInputPresentation().value).toBe("http://localhost:11434")
       modals.input({ name: "return" })
       expect(modal.localServer()).toMatchObject({ phase: "checking" })
-      await settle()
+      await Bun.sleep(0)
       expect(sent("auth.local.add")).toEqual([{ type: "auth.local.add", address: "http://localhost:11434" }])
       expect(modal.localServer()).toBeUndefined()
       expect(showToast.mock.calls.map(([toast]) => toast.message)).toEqual(["Added ollama: 1 model at http://localhost:11434/v1"])
@@ -63,64 +61,58 @@ describe("auth modal Add local server", () => {
     })
   })
 
-  it("clears the found line when the person edits the prefilled address", async () => {
+  it("clears the found line on edit and ignores Escape while checking the edited server", async () => {
     await createRoot(async (dispose) => {
-      const { modal, modals, moveTo } = createModal([], Promise.resolve({ address: "http://localhost:11434" }))
+      const { modal, modals, add, sent, moveTo, showToast } = createModal([], Promise.resolve({ address: "http://localhost:11434" }))
+      add.mockResolvedValueOnce({ ok: true, id: "ollama", baseUrl: "http://localhost:11435/v1", models: [] })
       moveTo("add-local")
       modals.input({ name: "return" })
-      await settle()
+      await Bun.sleep(0)
       expect(modal.localServer()).toEqual({ kind: "add", phase: "ready", found: true })
-      modals.paste("0")
+      modals.input({ name: "backspace" })
+      modals.paste("5")
       expect(modal.localServer()).toEqual({ kind: "add", phase: "ready", found: false })
-      dispose()
-    })
-  })
-
-  it("ignores Esc while the runtime checks the server and still reports the result", async () => {
-    await createRoot(async (dispose) => {
-      let finish: () => void = () => {}
-      const { modal, modals, add, moveTo, showToast } = createModal([], Promise.resolve({ address: "http://localhost:11434" }))
-      add.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve({ ok: true, id: "ollama", baseUrl: "http://localhost:11434/v1", models: [] }) }))
-      moveTo("add-local")
-      modals.input({ name: "return" })
-      await settle()
       modals.input({ name: "return" })
       modals.input({ name: "escape" })
       expect(modal.localServer()).toMatchObject({ kind: "add", phase: "checking" })
-      finish()
-      await settle()
+      expect(sent("auth.local.add")).toEqual([{ type: "auth.local.add", address: "http://localhost:11435" }])
+      await Bun.sleep(0)
       expect(modal.localServer()).toBeUndefined()
-      expect(showToast.mock.calls.map(([toast]) => toast.message)).toEqual(["Added ollama: 0 models at http://localhost:11434/v1"])
+      expect(showToast.mock.calls.map(([toast]) => toast.message)).toEqual(["Added ollama: 0 models at http://localhost:11435/v1"])
       dispose()
     })
   })
 
-  it("keeps an empty field when no usual port answers and keeps what the person typed over a late suggestion", async () => {
+  it("keeps what the person typed over a late suggestion", async () => {
     await createRoot(async (dispose) => {
-      let answer: (suggestion: LocalProviderSuggestion) => void = () => {}
-      const { modal, modals, moveTo } = createModal([], new Promise((resolve) => { answer = resolve }))
+      const { promise, resolve: answer } = Promise.withResolvers<LocalProviderSuggestion>()
+      const { modal, modals, moveTo } = createModal([], promise)
       moveTo("add-local")
       modals.input({ name: "return" })
       modals.paste("gpu:8000")
       answer({ address: "http://localhost:11434" })
-      await settle()
+      await Bun.sleep(0)
       expect(modal.authInputPresentation().value).toBe("gpu:8000")
       expect(modal.localServer()).toEqual({ kind: "add", phase: "ready", found: false })
       dispose()
     })
   })
 
-  it("shows the runtime's reason, keeps the field open, and clears the reason on the next edit", async () => {
+  it("accepts a manual address after suggestion failure and clears a refused address's error on edit", async () => {
     await createRoot(async (dispose) => {
-      const { modal, modals, add, moveTo, showToast } = createModal([], Promise.resolve({ address: null }))
+      const suggestion = Promise.withResolvers<LocalProviderSuggestion>()
+      const { modal, modals, add, moveTo, sent, showToast } = createModal([], suggestion.promise)
       add.mockResolvedValueOnce({ ok: false, error: "Could not connect to http://box:1/v1/models." })
       moveTo("add-local")
       modals.input({ name: "return" })
-      await settle()
+      suggestion.reject(new Error("Suggestion unavailable"))
+      await Bun.sleep(0)
+      expect(modal.localServer()).toEqual({ kind: "add", phase: "ready", found: false })
       expect(modal.authInputPresentation().value).toBe("")
       modals.paste("box:1")
       modals.input({ name: "return" })
-      await settle()
+      await Bun.sleep(0)
+      expect(sent("auth.local.add")).toEqual([{ type: "auth.local.add", address: "box:1" }])
       expect(modal.localServer()).toEqual({ kind: "add", phase: "ready", found: false, error: "Could not connect to http://box:1/v1/models." })
       expect(showToast).not.toHaveBeenCalled()
       modals.paste("0")
@@ -143,7 +135,7 @@ describe("auth modal Add local server", () => {
       expect(modal.localServer()).toBeUndefined()
       modals.input({ name: "d" })
       modals.input({ name: "y" })
-      await settle()
+      await Bun.sleep(0)
       expect(sent("auth.local.remove")).toEqual([{ type: "auth.local.remove", id: "ollama" }])
       expect(sent("auth.account.disconnect")).toEqual([])
       expect(modal.localServer()).toBeUndefined()
@@ -159,7 +151,7 @@ describe("auth modal Add local server", () => {
       modals.input({ name: "d" })
       expect(modal.localServer()).toEqual({ kind: "remove", id: "box", label: "[local_providers.box] (rejected)", removing: false })
       modals.input({ name: "y" })
-      await settle()
+      await Bun.sleep(0)
       expect(sent("auth.local.remove")).toEqual([{ type: "auth.local.remove", id: "box" }])
       dispose()
     })

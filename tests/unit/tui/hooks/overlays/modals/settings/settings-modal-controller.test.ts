@@ -15,37 +15,20 @@ function openEdit(controller: ReturnType<typeof createHarness>["controller"]): v
 }
 
 describe("settings modal controller activation", () => {
-  it("routes every interactive row kind to its own callback", () => {
+  it("routes list actions and keeps Settings open under picker and navigation destinations", () => {
     createRoot((dispose) => {
-      const { controller, calls } = createHarness()
+      const { controller, modals, calls } = createHarness()
       controller.open()
 
       controller.activateRow(ROW.cycle)
       controller.activateRow(ROW.action)
       controller.activateRow(ROW.picker)
+      expect(modals.stack).toHaveLength(1)
+      expect(controller.view().kind).toBe("list")
       controller.activateRow(ROW.navigation)
       expect(calls).toEqual(["cycle", "action", "picker", "navigation"])
-
-      controller.activateRow(ROW.edit)
-      expect(controller.view().kind).toBe("edit")
-      controller.activateRow(ROW.multiselect)
-      expect(controller.view().kind).toBe("multiselect")
-      dispose()
-    })
-  })
-
-  it("keeps Settings open under picker and navigation destinations", () => {
-    createRoot((dispose) => {
-      const { controller, modals, calls } = createHarness()
-      controller.open()
-
-      controller.activateRow(ROW.picker)
-
-      // The settings-tree child pushes itself above this entry; the settings
-      // entry stays on the stack so the left arrow can return to it.
-      expect(modals.stack.length).toBe(1)
+      expect(modals.stack).toHaveLength(1)
       expect(controller.view().kind).toBe("list")
-      expect(calls).toEqual(["picker"])
       dispose()
     })
   })
@@ -64,7 +47,7 @@ describe("settings modal controller activation", () => {
     })
   })
 
-  it("ignores every key while a durable write is pending", () => {
+  it("blocks keyboard and mouse activation while a durable write is pending", () => {
     createRoot((dispose) => {
       const [blocked, setBlocked] = createSignal(false)
       const { controller, modals, calls } = createHarness({ blocked })
@@ -75,6 +58,7 @@ describe("settings modal controller activation", () => {
       controller.activateRow(ROW.cycle)
       controller.activateRow(ROW.multiselect)
       controller.toggleOption(0)
+      expect(controller.view().kind).toBe("list")
       expect(calls).toEqual([])
       dispose()
     })
@@ -103,66 +87,37 @@ describe("settings modal controller groups", () => {
     return { calls, controller, modals, setGroupRows }
   }
 
-  it("enters a group and shows only its labeled rows", () => {
+  it("keeps group rows active through a toggle and directional steps", () => {
     createRoot((dispose) => {
-      const { controller } = createGroupHarness()
-      controller.open()
+      try {
+        const { controller, calls, modals } = createGroupHarness()
+        controller.open()
 
-      controller.activateRow(1)
+        controller.activateRow(1)
 
-      const view = controller.view()
-      expect(view.kind).toBe("list")
-      if (view.kind === "list") {
-        expect(view.label).toBe("Model providers")
-        expect(view.rows?.map((row) => row.id)).toEqual(["provider-a", "provider-b"])
+        const view = controller.view()
+        expect(view.kind).toBe("list")
+        if (view.kind === "list") {
+          expect(view.label).toBe("Model providers")
+          expect(view.rows?.map((row) => row.id)).toEqual(["provider-a", "provider-b"])
+        }
+        controller.activateRow(0)
+
+        expect(calls).toEqual(["provider-a"])
+        expect(controller.view()).toMatchObject({ kind: "list", label: "Model providers" })
+
+        modals.input({ name: "right" })
+        modals.input({ name: "left" })
+
+        expect(calls).toEqual(["provider-a", "provider-a:1", "provider-a:-1"])
+        expect(controller.view()).toMatchObject({ kind: "list", label: "Model providers" })
+      } finally {
+        dispose()
       }
-      dispose()
     })
   })
 
-  it("keeps the group open after a child toggle", () => {
-    createRoot((dispose) => {
-      const { calls, controller } = createGroupHarness()
-      controller.open()
-      controller.activateRow(1)
-
-      controller.activateRow(0)
-
-      expect(calls).toEqual(["provider-a"])
-      expect(controller.view()).toMatchObject({ kind: "list", label: "Model providers" })
-      dispose()
-    })
-  })
-
-  it("steps a directional cycle before applying group back navigation", () => {
-    createRoot((dispose) => {
-      const { calls, controller, modals } = createGroupHarness()
-      controller.open()
-      controller.activateRow(1)
-
-      modals.input({ name: "right" })
-      modals.input({ name: "left" })
-
-      expect(calls).toEqual(["provider-a:1", "provider-a:-1"])
-      expect(controller.view()).toMatchObject({ kind: "list", label: "Model providers" })
-      dispose()
-    })
-  })
-
-  it("closes the whole modal on Escape from inside a group", () => {
-    createRoot((dispose) => {
-      const { controller, modals } = createGroupHarness()
-      controller.open()
-      controller.activateRow(1)
-
-      modals.input({ name: "escape" })
-
-      expect(modals.stack.length).toBe(0)
-      dispose()
-    })
-  })
-
-  it("backs out of a group on empty-query Backspace but stays inert at the root", () => {
+  it("uses Backspace to go up one level and Escape to close the whole group modal", () => {
     createRoot((dispose) => {
       const { controller, modals } = createGroupHarness()
       controller.open()
@@ -178,6 +133,10 @@ describe("settings modal controller groups", () => {
 
       expect(controller.view()).toMatchObject({ kind: "list", presentation: { value: "" } })
       expect(modals.stack.length).toBe(1)
+      controller.activateRow(1)
+      expect(controller.view()).toMatchObject({ kind: "list", label: "Model providers" })
+      modals.input({ name: "escape" })
+      expect(modals.stack).toHaveLength(0)
       dispose()
     })
   })
@@ -214,55 +173,22 @@ describe("settings modal controller editing", () => {
       const { controller, modals, submitted } = createHarness()
       openEdit(controller)
 
-      const opened = controller.view()
-      expect(opened.kind).toBe("edit")
-      if (opened.kind === "edit") {
-        expect(opened.label).toBe("Edit")
-        expect(opened.hint).toBe("Type a number.")
-        expect(opened.presentation.value).toBe("<7>")
-        expect(opened.current).toBe("42")
-      }
+      expect(controller.view()).toMatchObject({
+        kind: "edit", label: "Edit", hint: "Type a number.", current: "42",
+        presentation: { value: "<7>", cursor: 3, selection: { start: 0, end: 3 } },
+      })
 
       // The rejected "x" must not consume the prefill; the first accepted key
       // replaces it, and later input appends.
       modals.input({ name: "x", raw: "x" })
       modals.input({ name: "9", raw: "9" })
+      expect(controller.view()).toMatchObject({ kind: "edit", presentation: { value: "<9>", cursor: 3, selection: null } })
       modals.paste("1a2")
-      const typed = controller.view()
-      if (typed.kind === "edit") expect(typed.presentation.value).toBe("<912>")
+      expect(controller.view()).toMatchObject({ kind: "edit", presentation: { value: "<912>" } })
 
       modals.input({ name: "return" })
       expect(submitted).toEqual(["912"])
       expect(controller.view().kind).toBe("list")
-      dispose()
-    })
-  })
-
-  it("replaces the prefill with the first accepted paste", () => {
-    createRoot((dispose) => {
-      const { controller, modals } = createHarness()
-      openEdit(controller)
-
-      modals.paste("1a2")
-      const pasted = controller.view()
-      if (pasted.kind === "edit") expect(pasted.presentation.value).toBe("<12>")
-      dispose()
-    })
-  })
-
-  it("publishes the shared editor selection and replaces it with typed input", () => {
-    createRoot((dispose) => {
-      const { controller, modals } = createHarness()
-      openEdit(controller)
-
-      const opened = controller.view()
-      if (opened.kind !== "edit") throw new Error("Expected edit view")
-      expect(opened.presentation).toMatchObject({ value: "<7>", cursor: 3, selection: { start: 0, end: 3 } })
-
-      modals.input({ name: "9", raw: "9" })
-      const typed = controller.view()
-      if (typed.kind !== "edit") throw new Error("Expected edit view")
-      expect(typed.presentation).toMatchObject({ value: "<9>", cursor: 3, selection: null })
       dispose()
     })
   })
@@ -286,12 +212,10 @@ describe("settings modal controller editing", () => {
       openEdit(controller)
 
       modals.paste("abc")
-      const rejected = controller.view()
-      if (rejected.kind === "edit") expect(rejected.presentation.value).toBe("<7>")
+      expect(controller.view()).toMatchObject({ kind: "edit", presentation: { value: "<7>" } })
 
-      modals.input({ name: "9", raw: "9" })
-      const typed = controller.view()
-      if (typed.kind === "edit") expect(typed.presentation.value).toBe("<9>")
+      modals.paste("1a2")
+      expect(controller.view()).toMatchObject({ kind: "edit", presentation: { value: "<12>" } })
       dispose()
     })
   })
@@ -303,14 +227,13 @@ describe("settings modal controller editing", () => {
       openEdit(controller)
 
       modals.input({ name: "return" })
-      const refused = controller.view()
-      expect(refused.kind).toBe("edit")
-      if (refused.kind === "edit") expect(refused.error).toBe("too small")
+      expect(controller.view()).toMatchObject({ kind: "edit", error: "too small" })
 
       // Typing clears the reported error.
       modals.input({ name: "5", raw: "5" })
       const retyped = controller.view()
-      if (retyped.kind === "edit") expect(retyped.error).toBeUndefined()
+      if (retyped.kind !== "edit") throw new Error("Expected edit view")
+      expect(retyped.error).toBeUndefined()
       dispose()
     })
   })
@@ -381,24 +304,15 @@ describe("settings modal controller editing", () => {
     })
   })
 
-  it("commits a typed setting when the frame closes", () => {
-    createRoot((dispose) => {
-      const { controller, modals, submitted } = createHarness()
-      openEdit(controller)
-      modals.paste("14")
-      modals.clear()
-      expect(submitted).toEqual(["14"])
-      dispose()
-    })
-  })
-  it("reports a durable refusal after the frame closes", async () => {
+  it("commits a typed setting on frame close and reports a durable refusal", async () => {
     await createRoot(async (dispose) => {
       const pending = Promise.withResolvers<SettingsEditResult>()
-      const { controller, modals, errors, setSubmitResult } = createHarness()
+      const { controller, modals, submitted, errors, setSubmitResult } = createHarness()
       setSubmitResult(pending.promise)
       openEdit(controller)
       modals.paste("14")
       modals.clear()
+      expect(submitted).toEqual(["14"])
       pending.resolve({ ok: false, error: "disk unavailable" })
       await pending.promise
       await Promise.resolve()
@@ -447,42 +361,36 @@ describe("settings modal controller multiselect", () => {
     })
   })
 
-  it("writes the focused option immediately from Space and Enter and keeps the subview open", () => {
+  it("writes each toggle immediately from Space, Enter and clicks and keeps the subview open", () => {
     createRoot((dispose) => {
-      const { controller, modals, calls, selected } = createHarness()
-      controller.open()
-      controller.activateRow(ROW.multiselect)
+      try {
+        const { controller, modals, calls, selected } = createHarness()
+        controller.open()
+        controller.activateRow(ROW.multiselect)
 
-      modals.input({ name: "space" })
-      expect(calls).toEqual(["toggle:alpha"])
-      expect(selected()).toEqual([])
-      expect(controller.view().kind).toBe("multiselect")
+        modals.input({ name: "space" })
+        expect(calls).toEqual(["toggle:alpha"])
+        expect(selected()).toEqual([])
+        expect(controller.view().kind).toBe("multiselect")
 
-      modals.input({ name: "down" })
-      modals.input({ name: "return" })
-      expect(calls).toEqual(["toggle:alpha", "toggle:beta"])
-      expect(selected()).toEqual(["beta"])
-      const after = controller.view()
-      expect(after.kind).toBe("multiselect")
-      if (after.kind === "multiselect") {
-        expect(after.cursor).toBe(1)
-        expect(after.selectedIds).toEqual(["beta"])
+        modals.input({ name: "down" })
+        modals.input({ name: "return" })
+        expect(calls).toEqual(["toggle:alpha", "toggle:beta"])
+        expect(selected()).toEqual(["beta"])
+        const after = controller.view()
+        expect(after.kind).toBe("multiselect")
+        if (after.kind === "multiselect") {
+          expect(after.cursor).toBe(1)
+          expect(after.selectedIds).toEqual(["beta"])
+        }
+
+        controller.toggleOption(2)
+
+        expect(calls).toEqual(["toggle:alpha", "toggle:beta", "toggle:gamma"])
+        expect(controller.view().kind).toBe("multiselect")
+      } finally {
+        dispose()
       }
-      dispose()
-    })
-  })
-
-  it("toggles the clicked option through the same path as the keyboard", () => {
-    createRoot((dispose) => {
-      const { controller, calls } = createHarness()
-      controller.open()
-      controller.activateRow(ROW.multiselect)
-
-      controller.toggleOption(2)
-
-      expect(calls).toEqual(["toggle:gamma"])
-      expect(controller.view().kind).toBe("multiselect")
-      dispose()
     })
   })
 

@@ -439,14 +439,16 @@ describe("createOutputScrollController remount restore", () => {
 })
 
 describe("createMountedRowRegistry", () => {
-  it("reports each mounted row's height from its current layout", () => {
+  it("reports current heights only for mounted rows with a reporter", () => {
     const registry = createMountedRowRegistry()
-    const index = createHeightIndex({ itemCount: 4, estimatedRows: 2 })
+    const index = createHeightIndex({ itemCount: 5, estimatedRows: 2 })
     registry.register(fakeRow(5), () => 0, measuredAt(0))
     registry.register(fakeRow(6), () => 1, (heights, height) => heights.reportEstimated(1, height)) // the row holds its height
     index.recordMeasuredBatch([[2, 9]])
     registry.register(fakeRow(4), () => 2, measuredAt(2)) // measured but laid out anew: re-reported
-    registry.register(fakeRow(), () => 3) // a row without a report records no height
+    registry.register(fakeRow(), () => 3)
+    const unregister = registry.register(fakeRow(7), () => 4, measuredAt(4))
+    unregister()
     registry.reportHeights(index)
     index.flushMeasurements()
     expect(index.hasMeasured(0)).toBe(true)
@@ -455,16 +457,7 @@ describe("createMountedRowRegistry", () => {
     expect(index.blockIndexToRowOffset(2)).toBe(5 + 6)
     expect(index.blockIndexToRowOffset(3)).toBe(5 + 6 + 4)
     expect(index.hasMeasured(3)).toBe(false)
-  })
-
-  it("stops reporting an unregistered row", () => {
-    const registry = createMountedRowRegistry()
-    const index = createHeightIndex({ itemCount: 1, estimatedRows: 2 })
-    const unregister = registry.register(fakeRow(7), () => 0, measuredAt(0))
-    unregister()
-    registry.reportHeights(index)
-    index.flushMeasurements()
-    expect(index.hasMeasured(0)).toBe(false)
+    expect(index.hasMeasured(4)).toBe(false)
   })
 })
 
@@ -518,52 +511,36 @@ describe("createOutputScrollController same-frame measurement", () => {
 })
 
 describe("createOutputScrollController same-frame tail growth", () => {
-  it("pins the tail in the frame live growth lays out (no push-down/pop-back flicker)", () => {
+  it("pins the tail in the frame live growth lays out and through a transient shrink", () => {
     // 20 blocks x 2 rows = 40 content rows; viewport 10 => maxScrollTop 30.
     const slot: TranscriptLayoutSlot = {}
     const [snap] = createSignal<TranscriptSnapshot | undefined>(snapshotFor("gen-1", 20))
     createRoot((dispose) => {
-      const controller = mountController(slot, snap)
-      const box = fakeScrollBox()
-      controller.attach(asScrollBox(box))
-      box.scrollHeight = 40
-      box.frame(16) // fresh generation tails to the bottom
-      expect(box.scrollTop).toBe(30)
-      // A subagent preview grows one row: native layout holds 41 rows THIS
-      // frame. The pin must land in the same frame, pushing the transcript up
-      // with the tail pinned instead of painting pushed down and popping back.
-      box.scrollHeight = 41
-      box.frame(16)
-      expect(box.scrollTop).toBe(31)
-      dispose()
-    })
-  })
+      try {
+        const controller = mountController(slot, snap)
+        const box = fakeScrollBox()
+        controller.attach(asScrollBox(box))
+        box.scrollHeight = 40
+        box.frame(16)
+        expect(box.scrollTop).toBe(30)
+        box.scrollHeight = 41
+        box.frame(16)
+        expect(box.scrollTop).toBe(31)
 
-  it("keeps the tail pinned across a transient extent shrink", () => {
-    // 20 blocks x 2 rows = 40 content rows; viewport 10 => maxScrollTop 30.
-    const slot: TranscriptLayoutSlot = {}
-    const [snap] = createSignal<TranscriptSnapshot | undefined>(snapshotFor("gen-1", 20))
-    createRoot((dispose) => {
-      const controller = mountController(slot, snap)
-      const box = fakeScrollBox()
-      controller.attach(asScrollBox(box))
-      box.scrollHeight = 40
-      box.frame(16) // fresh generation tails to the bottom
-      controller.page("half-page-up") // explicit input captures an anchor
-      controller.toBottom() // back at the tail, anchor stays captured
-      box.frame(16)
-      expect(box.scrollTop).toBe(30)
-      // A block above re-measures smaller: the extent shrinks for a frame.
-      // The tail pin follows down and must adopt the shrunken extent as the
-      // new bottom -- preserving the stale bottom would classify the next
-      // frame as off-tail and drop the follow for good.
-      box.scrollHeight = 34
-      box.frame(16)
-      expect(box.scrollTop).toBe(24)
-      box.scrollHeight = 44 // appended output must tail as before
-      box.frame(16)
-      expect(box.scrollTop).toBe(34)
-      dispose()
+        controller.page("half-page-up") // explicit input captures an anchor
+        controller.toBottom() // back at the tail, anchor stays captured
+        box.frame(16)
+        expect(box.scrollTop).toBe(31)
+        // Keeping the stale bottom would classify the next frame as off-tail.
+        box.scrollHeight = 34
+        box.frame(16)
+        expect(box.scrollTop).toBe(24)
+        box.scrollHeight = 44
+        box.frame(16)
+        expect(box.scrollTop).toBe(34)
+      } finally {
+        dispose()
+      }
     })
   })
 

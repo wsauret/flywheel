@@ -53,29 +53,25 @@ test("replays a saved pair on resume, keeps it when lost (PI-MODEL-087), and fol
   } finally { store.close() }
 })
 
-test("chooses the first whole session object before profile settings", async () => {
-  const roles = await resolveSessionRoles({ defaults: {}, overrides: {
-    "workflow-agent": { model: "saved-model", providerOptions: { openai: { text_verbosity: "low" } } },
-  } }, roleCapture(["saved-model", "profile-model"], {
-    "brief.review": { model: "profile-model", effort: "low", provider_options: { openai: { text_verbosity: "high" } } },
-  }), "/scratch", ["brief.review"])
-  expect(roles.get("brief.review")).toMatchObject({
-    model: "saved-model", effort: "medium", providerOptions: { openai: { text_verbosity: "low" } },
-  })
-})
-
 test("ignores profile brief settings but resolves authored record settings at each request", async () => {
   const profile = {
     "workflow-agent": { model: "gpt-6.1-sol", effort: "medium" as const },
-    "brief.plan": { model: "retired-profile-model", effort: "low" as const },
+    "brief.plan": { model: "retired-profile-model", effort: "low" as const, provider_options: { openai: { text_verbosity: "high" as const } } },
     "brief.plan.at.worker": { model: "retired-profile-model", effort: "low" as const },
   }
   const snapshot = { defaults: {}, overrides: {} }
   const slots = ["brief.plan", "brief.plan.at.worker"]
   const roles = await resolveSessionRoles(snapshot, roleCapture(["gpt-6.1-sol", "retired-profile-model"], profile), "/scratch", slots)
   for (const slot of slots) expect(roles.get(slot)).toMatchObject({ model: "gpt-6.1-sol", effort: "medium" })
-  const saved = { defaults: {}, overrides: { "brief.plan.at.worker": { model: "saved-model", effort: "high" } } }
-  expect((await resolveSessionRoles(saved, roleCapture(["saved-model"], profile), "/scratch", slots)).get("brief.plan.at.worker")).toMatchObject({ model: "saved-model", effort: "high" })
+  const saved = { defaults: {}, overrides: {
+    "workflow-agent": { model: "session-model", providerOptions: { openai: { text_verbosity: "low" as const } } },
+    "brief.plan.at.worker": { model: "saved-model", effort: "high" },
+  } }
+  const resolved = await resolveSessionRoles(saved, roleCapture(["session-model", "saved-model"], profile), "/scratch", slots)
+  expect(resolved.get("brief.plan")).toMatchObject({
+    model: "session-model", effort: "medium", providerOptions: { openai: { text_verbosity: "low" } },
+  })
+  expect(resolved.get("brief.plan.at.worker")).toMatchObject({ model: "saved-model", effort: "high" })
   expect((await resolveSessionRoles(saved, roleCapture(["claude-opus-5.5"], profile), "/scratch", slots)).get("brief.plan.at.worker")).toMatchObject({ model: "saved-model", effort: "high" })
 })
 

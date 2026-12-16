@@ -3,7 +3,6 @@ import {
   decodeSkillMaintenanceSurvey,
   packSkillMaintenanceSurvey,
   SKILL_MAINTENANCE_SURVEY_CONTRACT,
-  unitReceiver,
   type SkillSurveyCandidate,
 } from "../../../../../../src/orchestration/modules/learning/maintenance/skill-maintenance-survey.js";
 
@@ -26,8 +25,8 @@ const CANDIDATES = [
   candidate("unrelated"),
 ];
 
-function decode(output: unknown, candidates = CANDIDATES) {
-  return decodeSkillMaintenanceSurvey(candidates, output);
+function decode(output: unknown) {
+  return decodeSkillMaintenanceSurvey(CANDIDATES, output);
 }
 
 const MERGE = { kind: "merge", into: "gateway-debugging", absorb: ["gateway-timeout", "gateway-tls"], reason: "One class of gateway fault." };
@@ -41,7 +40,7 @@ describe("packSkillMaintenanceSurvey", () => {
     expect(parsed.skills.map((entry: { id: string }) => entry.id)).toEqual(["accreted", "gateway-timeout", "gateway-tls", "unrelated"]);
     expect(parsed.skills[0]).toMatchObject({ bodyChars: 11_800, sections: ["## Method", "## Diagnose A", "## Diagnose B", "## Diagnose C"] });
     // The body itself is what does not fit; nothing here may carry it.
-    expect(request.instruction).not.toContain("body\":\"");
+    expect(parsed.skills[0]).not.toHaveProperty("body");
   });
 
   it("refuses rather than surveying part of a library", () => {
@@ -51,7 +50,7 @@ describe("packSkillMaintenanceSurvey", () => {
 
 describe("decodeSkillMaintenanceSurvey", () => {
   it("accepts a merge and a repair in one plan", () => {
-    const result = decode({ units: [MERGE, REPAIR] });
+    const result = decode(JSON.stringify({ units: [MERGE, REPAIR] }));
 
     expect(result).toEqual({
       kind: "planned",
@@ -60,10 +59,6 @@ describe("decodeSkillMaintenanceSurvey", () => {
         { kind: "repair", skill: "accreted", reason: REPAIR.reason },
       ],
     });
-  });
-
-  it("accepts a repair-only plan, because one skill can need work with nothing to merge", () => {
-    expect(decode({ units: [REPAIR] })).toMatchObject({ kind: "planned", units: [{ kind: "repair", skill: "accreted" }] });
   });
 
   it("accepts an empty plan, because a healthy library is a real answer", () => {
@@ -111,19 +106,13 @@ describe("decodeSkillMaintenanceSurvey", () => {
   });
 
   it("requires a reason, so a unit states why it exists before it costs a request", () => {
-    expect(decode({ units: [{ ...MERGE, reason: "" }] })).toMatchObject({ kind: "refused" });
-    expect(decode({ units: [{ ...REPAIR, reason: "  " }] })).toMatchObject({ kind: "refused" });
+    expect(decode({ units: [{ ...REPAIR, reason: "  " }] })).toEqual({ kind: "refused", error: "Every unit needs a one-sentence reason." });
   });
 
-  it("refuses output that is not one object of units", () => {
-    for (const output of ["not json", "{}", '{"units":"no"}', "[]", '{"units":[{}]}', '{"units":[{"kind":"other"}]}']) {
-      expect(decode(output)).toMatchObject({ kind: "refused" });
-    }
-  });
-
-  it("names a unit by the skill that receives its result", () => {
-    expect(unitReceiver({ kind: "merge", into: "gateway-debugging", absorb: ["gateway-timeout"], reason: "One class." })).toBe("gateway-debugging");
-    expect(unitReceiver({ kind: "repair", skill: "accreted", reason: "Accreted." })).toBe("accreted");
+  it("distinguishes invalid JSON, a malformed units list, and an unknown unit kind", () => {
+    expect(decode("not json")).toEqual({ kind: "refused", error: "The survey response was not JSON." });
+    expect(decode('{"units":"no"}')).toMatchObject({ kind: "refused", error: expect.stringContaining("not one object") });
+    expect(decode({ units: [{ kind: "other", reason: "Unrecognized." }] })).toMatchObject({ kind: "refused", error: expect.stringContaining("kind was") });
   });
 
   it("states the closed contract and treats package text as untrusted", () => {

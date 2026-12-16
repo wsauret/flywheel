@@ -139,21 +139,19 @@ it("retains the exact filtered patch in the result and callback", async () => {
   expect(notice.reach).toBe("global");
 });
 
-it("refuses recognized credentials before persisting a global operation", async () => {
+it("blocks a global patch until a recognized credential is replaced with an opaque value", async () => {
   const dir = installGlobalSkill();
   mkdirSync(join(dir, "references"));
-  writeFileSync(join(dir, "references/keys.md"), ["sk", "proj", "aB3".repeat(12)].join("-"));
-  const result = await skillManage().execute({ action: "patch", name: input.name, old_string: "Alpha.", new_string: "Beta." }, context("secret"));
+  const path = join(dir, "references/keys.md");
+  const patch = { action: "patch", name: input.name, old_string: "Alpha.", new_string: "Beta." };
+  writeFileSync(path, ["sk", "proj", "aB3".repeat(12)].join("-"));
+  const result = await skillManage().execute(patch, context("secret"));
   expect(result.outcome).toBe("error");
   expect(result.content).toContain("contains a recognized credential value");
   expect(existsSync(join(roots().user, ".operations"))).toBe(false);
-});
 
-it("allows an unrecognized opaque value", async () => {
-  const dir = installGlobalSkill();
-  mkdirSync(join(dir, "references"));
-  writeFileSync(join(dir, "references/opaque.md"), "credential: aB3dE5fG7hJ9kLmN2pQrS4tUvW6xYz8+");
-  expect((await skillManage().execute({ action: "patch", name: input.name, old_string: "Alpha.", new_string: "Beta." }, context("opaque"))).outcome).toBe("ok");
+  writeFileSync(path, "credential: aB3dE5fG7hJ9kLmN2pQrS4tUvW6xYz8+");
+  expect((await skillManage().execute(patch, context("opaque"))).outcome).toBe("ok");
 });
 
 it("keeps journal evidence when the session cannot record a landed write", async () => {

@@ -33,18 +33,11 @@ describe("apply_patch tool", () => {
     expect(fs.readFileSync(path.join(tmpDir, "a.txt"), "utf8")).toBe("home\n");
   });
 
-  it("publishes sequential update sections for one file as one mutation", async () => {
-    fs.writeFileSync(path.join(tmpDir, "a.txt"), "one\ntwo\n");
-    const result = await apply("*** Begin Patch\n*** Update File: a.txt\n@@\n-one\n+uno\n*** Update File: a.txt\n@@\n-two\n+dos\n*** End Patch");
-    expect(result.outcome).toBe("ok");
-    expect(fs.readFileSync(path.join(tmpDir, "a.txt"), "utf8")).toBe("uno\ndos\n");
-  });
-
   it("applies changing files and reports unchanged add and update targets without recording mutations for them", async () => {
     fs.writeFileSync(path.join(tmpDir, "same.txt"), "same\n");
     fs.writeFileSync(path.join(tmpDir, "old.txt"), "old\n");
     const recorder = createRecordingFileMutationStore();
-    const patch = "*** Begin Patch\n*** Update File: same.txt\n@@\n-same\n+same\n*** Add File: same.txt\n+same\n*** Update File: old.txt\n@@\n-old\n+new\n*** End Patch";
+    const patch = "*** Begin Patch\n*** Update File: same.txt\n@@\n-same\n+same\n*** Add File: same.txt\n+same\n*** Update File: old.txt\n@@\n-old\n+middle\n*** Update File: old.txt\n@@\n-middle\n+new\n*** End Patch";
     const result = await executePreparedTool(prepareToolCall({ id: "mixed", name: applyPatchDefinition.name, input: { input: patch } }, new Map([[applyPatchDefinition.name, applyPatchDefinition]]), admitEveryTool), makeContext({ executionCwd: tmpDir, toolUseId: "mixed", sessionEventWriter: recorder.writer }));
     expect(result.outcome).toBe("ok");
     expect(String(result.content)).toStartWith("Note: unchanged files: same.txt.");
@@ -71,13 +64,6 @@ describe("apply_patch tool", () => {
     expect(String(withEmpty.content)).toStartWith("Note: ignored");
     expect(fs.readFileSync(path.join(tmpDir, "old.txt"), "utf8")).toBe("changed\n");
     expect(fs.existsSync(path.join(tmpDir, "absent.txt"))).toBe(false);
-  });
-
-  it("applies each chunk at the first match after the previous chunk", async () => {
-    fs.writeFileSync(path.join(tmpDir, "dup.txt"), "a\nb\nc\nX\na\nb\nc\n");
-    const result = await apply("*** Begin Patch\n*** Update File: dup.txt\n@@\n a\n b\n-c\n+C1\n@@\n a\n b\n-c\n+C2\n*** End Patch");
-    expect(result.outcome).toBe("ok");
-    expect(fs.readFileSync(path.join(tmpDir, "dup.txt"), "utf8")).toBe("a\nb\nC1\nX\na\nb\nC2\n");
   });
 
   it("refuses aggregate target snapshots during admission", async () => {

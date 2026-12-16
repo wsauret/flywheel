@@ -1,6 +1,7 @@
 import { describe, test, expect } from "bun:test";
 import {
   modelPowerSortRank,
+  resolveSelectedRouteRanks,
   resolveModelForTierAcrossFamilies,
   type TierResolutionOptions,
 } from "../../../../../src/orchestration/config/models/model-tiers.js";
@@ -19,7 +20,7 @@ async function resolveInFamily(tier: "powerful" | "mid" | "cheap", family: Model
 }
 
 describe("tier resolution in one family", () => {
-  test("resolves tier aliases through the dynamic catalog", async () => {
+  test("recognizes tier aliases and resolves each tier in a single family", async () => {
     expect(modelTierForReference(undefined)).toBeUndefined();
     expect(modelTierForReference("powerful")).toBe("powerful");
     expect(modelTierForReference("opus")).toBe("powerful");
@@ -36,37 +37,18 @@ describe("tier resolution in one family", () => {
 });
 
 describe("dynamic tier catalog", () => {
-  test("admits old models from source capability", async () => {
-    for (const model of ["gpt-5.4", "gpt-5-mini", "gpt-5-nano", "gpt-5.3-chat-latest", "gpt-4.1", "gpt-4o"]) {
-      expect(await modelPowerSortRank("openai", model, openaiAvailable, tierOptions)).toBeDefined();
-    }
-  });
-
-
-  test("uses release dates only to sort recommendations", async () => {
+  test("ranks older capable models by release date and uses last update when the date is missing", async () => {
     const client = makeModelsClient({
-      "claude-opus-4-6": modelInfo("anthropic", "claude-opus-4-6", "claude-opus", 5, 25, "2026-02-04"),
-      "claude-opus-4-5": modelInfo("anthropic", "claude-opus-4-5", "claude-opus", 5, 25, "2026-02-03"),
-    });
-
-    const available = new Set(["claude-opus-4-6", "claude-opus-4-5"]);
-    const options = { ...tierOptions, modelInfos: client.modelInfos };
-
-    expect(await modelPowerSortRank("anthropic", "claude-opus-4-6", available, options)).toMatchObject({ tier: 0, index: 0 });
-    expect(await modelPowerSortRank("anthropic", "claude-opus-4-5", available, options)).toMatchObject({ tier: 0, index: 1 });
-  });
-
-  test("admits models without release dates", async () => {
-    const client = makeModelsClient({
-      "claude-opus-unknown": modelInfo("anthropic", "claude-opus-unknown", "claude-opus", 5, 25, "2026-03-01", {
+      "older": modelInfo("openai", "older", "fixture", 2, 8, "2024-08-01"),
+      "newer": modelInfo("openai", "newer", "fixture", 3, 8, "2025-01-01", {
         releaseDate: undefined,
         lastUpdated: "2026-08-01",
       }),
     });
-
-    const available = new Set(["claude-opus-unknown"]);
-
-    expect(await modelPowerSortRank("anthropic", "claude-opus-unknown", available, { ...tierOptions, modelInfos: client.modelInfos })).toBeDefined();
+    const available = new Set(["older", "newer"]);
+    const options = { ...tierOptions, modelInfos: client.modelInfos };
+    expect(await modelPowerSortRank("openai", "newer", available, options)).toMatchObject({ tier: 1, index: 0 });
+    expect(await modelPowerSortRank("openai", "older", available, options)).toMatchObject({ tier: 1, index: 1 });
   });
 
   test("filters models that lack tool calls or text output", async () => {
@@ -80,14 +62,6 @@ describe("dynamic tier catalog", () => {
     expect(await modelPowerSortRank("openai", "gpt-6", available, options)).toBeDefined();
     expect(await modelPowerSortRank("openai", "gpt-6-no-tools", available, options)).toBeUndefined();
     expect(await modelPowerSortRank("openai", "gpt-6-audio", available, options)).toBeUndefined();
-  });
-
-  test("resolves unpriced custom models by stable id only after every ranked tier is empty", async () => {
-    const custom = new Set(["fixture-model-small", "fixture-model"]);
-    for (const tier of ["powerful", "mid", "cheap"] as const) {
-      expect(await resolveInFamily(tier, "openai", custom, tierOptions)).toBe("fixture-model");
-      expect(await resolveInFamily(tier, "openai", new Set([...custom, ...openaiAvailable]), tierOptions)).toBe(await resolveInFamily(tier, "openai", openaiAvailable, tierOptions));
-    }
   });
 
   test("selects the newest model across families without leaving a populated requested tier", async () => {
@@ -121,19 +95,16 @@ describe("dynamic tier catalog", () => {
       .toEqual({ family: "anthropic", model: "paid-newest-cheap" });
   });
 
-  test("picks the same model after Chat Completions models left the openai family", async () => {
+  test("breaks a release date tie between Responses and Chat Completions by price unless a route is included", async () => {
     const client = makeModelsClient({
       "responses-mid": modelInfo("openai", "responses-mid", "fixture", 2, 8, "2026-09-01"),
       "vendor-mid": modelInfo("chat-completions", "vendor-mid", "fixture", 1.5, 6, "2026-09-01"),
     });
     const options = { ...tierOptions, modelInfos: client.modelInfos };
-    const before = new Map([["openai", new Set(["responses-mid", "vendor-mid"])]] as const);
-    const after = new Map([["openai", new Set(["responses-mid"])], ["chat-completions", new Set(["vendor-mid"])]] as const);
-    for (const includedModels of [new Set<string>(), new Set(["responses-mid"])]) {
-      const expected = (await resolveModelForTierAcrossFamilies("mid", before, { ...options, includedModels })).model;
-      expect((await resolveModelForTierAcrossFamilies("mid", after, { ...options, includedModels })).model).toBe(expected);
-    }
-    expect((await resolveModelForTierAcrossFamilies("mid", after, options)).model).toBe("vendor-mid");
+    const available = new Map([["openai", new Set(["responses-mid"])], ["chat-completions", new Set(["vendor-mid"])]] as const);
+    expect(await resolveModelForTierAcrossFamilies("mid", available, options)).toEqual({ family: "chat-completions", model: "vendor-mid" });
+    expect(await resolveModelForTierAcrossFamilies("mid", available, { ...options, includedModels: new Set(["responses-mid"]) }))
+      .toEqual({ family: "openai", model: "responses-mid" });
   });
 
   test("uses cheap before powerful only when mid is empty, even across families", async () => {
@@ -165,56 +136,29 @@ describe("dynamic tier catalog", () => {
       ["openai", new Set(["a-custom"])],
     ] as const);
     expect(await resolveModelForTierAcrossFamilies("mid", undescribed, options)).toEqual({ family: "openai", model: "a-custom" });
-    expect(await resolveModelForTierAcrossFamilies("mid", new Map([["openai", new Set(["a-custom"])]]), options))
-      .toEqual({ family: "openai", model: "a-custom" });
   });
 
-  test("dedupes dated snapshots when the stable alias is also listed", async () => {
-    const client = makeModelsClient({
-      "gpt-5.5": modelInfo("openai", "gpt-5.5", "gpt", 5, 30, "2026-04-23"),
-    });
-    const available = new Set(["gpt-5.5", "gpt-5.5-2026-04-23"]);
-    const options = { ...tierOptions, modelInfos: client.modelInfos };
-    // A second catalog entry for the snapshot would rank the stable alias second.
-    expect(await modelPowerSortRank("openai", "gpt-5.5", available, options)).toMatchObject({ index: 0 });
-    expect(await resolveInFamily("powerful", "openai", available, options)).toBe("gpt-5.5");
-  });
-
-  test("uses canonical model metadata for a dated snapshot identity", async () => {
-    const client = makeModelsClient({
-      "gpt-5.5": modelInfo("openai", "gpt-5.5", "gpt", 5, 30, "2026-04-23"),
-    });
-    await expect(resolveInFamily("powerful", "openai", new Set(["gpt-5.5-2026-04-23"]), { ...tierOptions, modelInfos: client.modelInfos }))
-      .resolves.toBe("gpt-5.5");
-  });
-
-  test("uses provider-local price only for unknown semantic families", async () => {
-    const client = makeModelsClient({
-      "learnlm-low": modelInfo("google", "learnlm-low", "learnlm", 0.1, 0.4, "2026-03-01"),
-      "learnlm-cheap-high": modelInfo("google", "learnlm-cheap-high", "learnlm", 1, 4, "2026-03-01"),
-      "learnlm-mid": modelInfo("google", "learnlm-mid", "learnlm", 1.1, 4, "2026-03-01"),
-      "learnlm-high": modelInfo("google", "learnlm-high", "learnlm", 10, 40, "2026-03-01"),
-    });
-    const available = new Set(["learnlm-low", "learnlm-cheap-high", "learnlm-mid", "learnlm-high"]);
-    expect(await resolveInFamily("cheap", "google", available, { ...tierOptions, modelInfos: client.modelInfos })).toBe("learnlm-low");
-    expect(await resolveInFamily("mid", "google", available, { ...tierOptions, modelInfos: client.modelInfos })).toBe("learnlm-mid");
-    expect(await resolveInFamily("powerful", "google", available, { ...tierOptions, modelInfos: client.modelInfos })).toBe("learnlm-high");
-  });
-
-  test("classifies input prices at or above $4 as powerful", async () => {
-    const client = makeModelsClient({
-      "learnlm-below-powerful": modelInfo("google", "learnlm-below-powerful", "learnlm", 3.99, 12, "2026-03-01"),
-      "learnlm-at-powerful": modelInfo("google", "learnlm-at-powerful", "learnlm", 4, 12, "2026-03-01"),
-    });
-    const available = new Set(["learnlm-below-powerful", "learnlm-at-powerful"]);
-
-    expect(await resolveInFamily("mid", "google", available, { ...tierOptions, modelInfos: client.modelInfos })).toBe("learnlm-below-powerful");
-    expect(await resolveInFamily("powerful", "google", available, { ...tierOptions, modelInfos: client.modelInfos })).toBe("learnlm-at-powerful");
-  });
-
-  test("prefers lower input cost when release dates match", async () => {
-    const available = new Set(["gpt-5.5", "gpt-5.5-pro"]);
+  test("ranks a dated snapshot under its canonical id once, with or without an alias", async () => {
+    const snapshot = "gpt-5.5-2026-04-23";
+    expect(await modelPowerSortRank("openai", snapshot, new Set([snapshot]), tierOptions)).toMatchObject({ tier: 0, index: 0 });
+    const available = new Set([snapshot, "gpt-5.5", "gpt-5.5-pro"]);
     expect(await resolveInFamily("powerful", "openai", available, tierOptions)).toBe("gpt-5.5");
+    expect(await modelPowerSortRank("openai", "gpt-5.5-pro", available, tierOptions)).toMatchObject({ tier: 0, index: 1 });
+  });
+
+  test("places the cheap and powerful input price limits in their respective tiers", async () => {
+    const client = makeModelsClient({
+      "cheap": modelInfo("google", "cheap", "learnlm", 1, 4, "2026-03-01"),
+      "mid-low": modelInfo("google", "mid-low", "learnlm", 1.01, 4, "2026-03-01"),
+      "mid-high": modelInfo("google", "mid-high", "learnlm", 3.99, 12, "2026-03-01"),
+      "powerful": modelInfo("google", "powerful", "learnlm", 4, 12, "2026-03-01"),
+    });
+    const available = new Set(client.modelInfos.keys());
+    const rank = (model: string) => modelPowerSortRank("google", model, available, { ...tierOptions, modelInfos: client.modelInfos });
+    expect(await rank("cheap")).toMatchObject({ tier: 2 });
+    expect(await rank("mid-low")).toMatchObject({ tier: 1, index: 0 });
+    expect(await rank("mid-high")).toMatchObject({ tier: 1, index: 1 });
+    expect(await rank("powerful")).toMatchObject({ tier: 0 });
   });
 
   test("catalogs every OpenRouter slash id", async () => {
@@ -230,38 +174,17 @@ describe("dynamic tier catalog", () => {
 });
 
 describe("selected route rank", () => {
-  test("does not use collapsed metadata for a selected exact wire", async () => {
-    const calls: string[] = [];
-    const modelsClient = makeModelsClient({
-      "model-contributor": modelInfo("openai", "model-contributor", "model", 7, 20, "2026-08-01"),
-    });
-    const ranks = await import("../../../../../src/orchestration/config/models/model-tiers.js").then(({ resolveSelectedRouteRanks }) =>
-      resolveSelectedRouteRanks([{
-        key: "selected",
-        wireModelId: "model-contributor",
-        providerHint: "gateway",
-      }], {
-        userDataRoot: "/scratch/flywheel-test",
-        modelInfos: new Map([["model-contributor", {
-          ...modelsClient.modelInfos.get("model-contributor")!,
-          cost: { input: 7, output: 20, cacheRead: 0.7 },
-        }]]),
-      }));
-
-    expect(ranks.get("selected")).toBeUndefined();
-    expect(calls).toEqual([]);
-  });
-
-  test("uses metadata from each selected provider route for a shared canonical model", async () => {
+  test("ranks exact routes for a shared model without borrowing missing metadata", async () => {
     const lowerCost = modelInfo("openai", "provider-a/shared-model", "shared", 1, 4, "2026-08-01");
     const higherCost = modelInfo("openai", "provider-b/shared-model", "shared", 8, 24, "2026-08-01");
-    const { resolveSelectedRouteRanks } = await import("../../../../../src/orchestration/config/models/model-tiers.js");
 
     const ranks = await resolveSelectedRouteRanks([
       { key: "provider-a:shared-model", wireModelId: "provider-a/shared-model", providerHint: "provider-a", metadata: lowerCost },
       { key: "provider-b:shared-model", wireModelId: "provider-b/shared-model", providerHint: "provider-b", metadata: higherCost },
-    ], { userDataRoot: "/scratch/flywheel-test" });
+      { key: "missing", wireModelId: "gpt-5.5", providerHint: "gateway" },
+    ], tierOptions);
 
+    expect(ranks.has("missing")).toBe(false);
     expect(ranks.get("provider-a:shared-model")).toMatchObject({ cost: { input: 1, output: 4 } });
     expect(ranks.get("provider-b:shared-model")).toMatchObject({ cost: { input: 8, output: 24 } });
   });

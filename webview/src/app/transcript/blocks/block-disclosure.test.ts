@@ -10,6 +10,7 @@ test("the choices of a session are the rows and files the reader opened or close
   disclosure.setOpen("chat-1", "tool-31", false)
   disclosure.setFileExpanded("chat-1", "tool-32", { id: "file-0", path: "src/a.ts" }, true)
   disclosure.setOpen("chat-2", "tool-40", true)
+  assert.equal(disclosure.state("chat-2", "tool-30")().open, false)
   const saved = disclosure.choices("chat-1")
   assert.deepEqual([...saved.open].sort(), ["tool-30", "tool-32#diff:path:src/a.ts"])
   assert.deepEqual(saved.closed, ["tool-31"])

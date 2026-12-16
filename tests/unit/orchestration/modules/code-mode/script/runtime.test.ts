@@ -82,16 +82,22 @@ describe("Code Mode host failure boundary", () => {
 describe("Code Mode tool paths", () => {
   test("dotted names nest, and a dotted bracket segment names the same tool", async () => {
     const names = ["api.issues.list"]
-    expect(await value(`return [await tools.api.issues.list({}), await tools.api["issues.list"]({}), await tools["api.issues"].list({})]`, names))
-      .toEqual(["api.issues.list", "api.issues.list", "api.issues.list"])
-    expect(await value(`return [Object.keys(tools.api), Object.keys(tools.api.issues), Object.keys(tools["api.issues"])]`, names))
-      .toEqual([["issues"], ["list"], ["list"]])
+    expect(await value(`return {
+      calls: [await tools.api.issues.list({}), await tools.api["issues.list"]({}), await tools["api.issues"].list({})],
+      keys: [Object.keys(tools.api), Object.keys(tools.api.issues), Object.keys(tools["api.issues"])]
+    }`, names)).toEqual({
+      calls: ["api.issues.list", "api.issues.list", "api.issues.list"],
+      keys: [["issues"], ["list"], ["list"]],
+    })
   })
 
   test("enumerates namespaces and tools in catalog order through Object.keys and for...in", async () => {
     const names = ["github.list_issues", "github.get_issue", "memory.search", "playwright.navigate"]
-    expect(await value(`return Object.keys(tools)`, names)).toEqual(["github", "memory", "playwright"])
-    expect(await value(`const names = []; for (const ns in tools) for (const name in tools[ns]) names.push(ns + "." + name); return names`, names)).toEqual(names)
+    expect(await value(`
+      const names = []
+      for (const ns in tools) for (const name in tools[ns]) names.push(ns + "." + name)
+      return { namespaces: Object.keys(tools), names }
+    `, names)).toEqual({ namespaces: ["github", "memory", "playwright"], names })
   })
 
   test("an unknown namespace fails to enumerate with UnknownTool", async () => {
@@ -173,17 +179,19 @@ test("each execution reads its own snapshot and only a success returns private c
 describe("Code Mode tool-call budget and searchCatalog", () => {
   test("every call, searchCatalog included, spends the per-run budget, and a new run starts with a full one", async () => {
     const script = runtime(["host.echo"], { maxToolCalls: 2 })
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const result = await Effect.runPromise(script.execute(`searchCatalog({}); await tools.host.echo({}); return await tools.host.echo({})`))
-      expect(result).toStrictEqual({ ok: false, error: { kind: "ToolCallLimitExceeded", message: "Execution exceeded its tool-call limit of 2." } })
-    }
+    const result = await Effect.runPromise(script.execute(`searchCatalog({}); await tools.host.echo({}); return await tools.host.echo({})`))
+    expect(result).toStrictEqual({ ok: false, error: { kind: "ToolCallLimitExceeded", message: "Execution exceeded its tool-call limit of 2." } })
+    expect(await Effect.runPromise(script.execute(`searchCatalog({}); return await tools.host.echo({})`)))
+      .toStrictEqual({ ok: true, value: "host.echo" })
   })
 
   test("searchCatalog is a synchronous, shadowable global", async () => {
-    expect(await value(`return [typeof searchCatalog, searchCatalog({ query: "echo" }).items.map((item) => item.path)]`, ["host.echo", "host.other"]))
-      .toEqual(["function", ["tools.host.echo"]])
+    expect(await value(`return {
+      type: typeof searchCatalog,
+      matches: searchCatalog({ query: "echo" }).items.map((item) => item.path),
+      all: searchCatalog({ query: undefined }).items.length
+    }`, ["host.echo", "host.other"])).toEqual({ type: "function", matches: ["tools.host.echo"], all: 2 })
     expect(await value(`const searchCatalog = () => "local"; return searchCatalog()`)).toBe("local")
-    expect(await value(`return searchCatalog({ query: undefined }).items.length`, ["host.echo"])).toBe(1)
   })
 
   test("only renders signatures on the requested page and reuses them across runs", async () => {
@@ -221,23 +229,21 @@ describe("Code Mode tool-call budget and searchCatalog", () => {
 describe("Code Mode console retention", () => {
   test("a log-only budget keeps a whole-line prefix and leaves a large return value and warnings whole", async () => {
     const result = await run(
-      `console.log("first"); console.log("oversized"); console.log("x"); Promise.reject(new Error("boom")); return "r".repeat(100_000)`,
+      `console.log("é"); console.log("é"); console.log(""); Promise.reject(new Error("boom")); return "r".repeat(100_000)`,
       [],
-      { maxLogBytes: 8 },
+      { maxLogBytes: 5 },
     )
     expect(result).toMatchObject({
       ok: true,
       value: "r".repeat(100_000),
       truncated: true,
-      logs: ["first", "[2 more console lines dropped after the 8-byte retention budget]"],
+      logs: ["é", "[2 more console lines dropped after the 5-byte retention budget]"],
       warnings: [{ kind: "ExecutionFailure", message: "Unhandled rejection from an un-awaited promise: Error: boom" }],
     })
   })
 
   test.each<{ maxLogBytes: number; lines: string[]; kept: string[]; dropped: number }>([
-    { maxLogBytes: 5, lines: ["é", "é", ""], kept: ["é"], dropped: 2 },
     { maxLogBytes: 0, lines: ["", "a", ""], kept: [], dropped: 3 },
-    { maxLogBytes: 3, lines: ["long", "a", ""], kept: [], dropped: 3 },
     { maxLogBytes: 4, lines: ["é", ""], kept: ["é", ""], dropped: 0 },
   ])("retains a UTF-8 whole-line prefix: $maxLogBytes bytes, $lines", async ({ maxLogBytes, lines, kept, dropped }) => {
     const streamed: string[] = []
@@ -282,8 +288,6 @@ describe("Code Mode console retention", () => {
     })
     expect(streamed).toEqual(["first", '{"a":[1,"x"]}', "x".repeat(20), "late"])
     expect(result).toStrictEqual({ ok: true, value: 1, texts: ["first", '{"a":[1,"x"]}', "[2 more text() items dropped after the 20-byte retention budget]"] })
-    // A failed run keeps the items it wrote before the failure.
-    expect(await run(`text("partial"); throw new Error("boom")`)).toMatchObject({ ok: false, texts: ["partial"] })
   })
 
   test("formats console values with the interpreter's own formatting", async () => {
@@ -305,14 +309,14 @@ describe("Code Mode TypeScript input", () => {
     expect(error.message).toStartWith("Failed to parse TypeScript: ")
   })
 
-  test("accepts top-level await, return, and an implicit final expression", async () => {
-    expect(await value(`const r: number = await Promise.resolve(1)\nreturn r + 1`)).toBe(2)
-    expect(await value(`const x: number = 6\nx * 7`)).toBe(42)
+  test("accepts typed top-level await with an implicit final expression", async () => {
+    expect(await value(`const x: number = await Promise.resolve(6)\nx * 7`)).toBe(42)
   })
 })
 
 describe("Code Mode confinement", () => {
   test("exposes no host escape capability", async () => {
+    expect((await run("globalCounter = 1; return globalCounter")).ok).toBe(false)
     expect(await value(`return [typeof globalThis, typeof process, typeof eval]`)).toEqual(["undefined", "undefined", "undefined"])
     for (const escape of [`require("fs")`, `Function("return process")()`]) {
       expect((await run(`return ${escape}`)).ok).toBe(false)

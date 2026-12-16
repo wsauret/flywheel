@@ -19,7 +19,7 @@ import type { RuntimeAuthView } from "../../../../../src/protocol/auth/auth-stat
 import { LOGIN_ACCOUNTS_DIRECTORY, LOGIN_PROGRAM_LABEL } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/names.js"
 import { appendCredentialInstanceWithReceipt } from "../../../../../src/infra/providers/auth/store/auth-store-mutations.js"
 import { accessProviderAccountKey } from "../../../../../src/infra/providers/auth/provider-account.js"
-import { createProviderModelPreferenceService, type ProviderModelInventoryCandidate } from "../../../../../src/orchestration/app-service/auth/models/provider-model-preference-service.js"
+import { createProviderModelPreferenceService } from "../../../../../src/orchestration/app-service/auth/models/provider-model-preference-service.js"
 import { AuthProfileStore } from "../../../../../src/infra/providers/auth/store/auth-profile-store.js"
 import { openExistingContainedDirectory } from "../../../../../src/infra/platform/files/descriptor-directory.js"
 import { authDir } from "../../../../../src/infra/platform/files/paths.js"
@@ -143,10 +143,11 @@ describe("auth status projection", () => {
     }
     let composition = composeFirstPartyModules()
     const projection = createAuthStatusProjection({ initialProfile: profile, moduleSelection: () => composition, subscriptionSpendConsent: emptyConsent })
-    expect((await projection.snapshot()).providers.find((provider) => provider.providerId === "chatgpt")).toEqual(expect.objectContaining({ loginMethod: "browser-auth", statusRank: 60, group: "model" }))
-    expect((await projection.snapshot()).providers.find((provider) => provider.providerId === "exa")).toEqual(expect.objectContaining({ loginMethod: "api-key", group: "web" }))
+    const { providers } = await projection.snapshot()
+    expect(providers.find((provider) => provider.providerId === "chatgpt")).toEqual(expect.objectContaining({ loginMethod: "browser-auth", statusRank: 60, group: "model" }))
+    expect(providers.find((provider) => provider.providerId === "exa")).toEqual(expect.objectContaining({ loginMethod: "api-key", group: "web" }))
     // The program that owns an external login names each account by its email, so its accounts take no label.
-    expect((await projection.snapshot()).providers.find((provider) => provider.providerId === "claude_agent_sdk")).toEqual(expect.objectContaining({ loginMethod: "browser-auth", loginProgram: LOGIN_PROGRAM_LABEL, group: "model" }))
+    expect(providers.find((provider) => provider.providerId === "claude_agent_sdk")).toEqual(expect.objectContaining({ loginMethod: "browser-auth", loginProgram: LOGIN_PROGRAM_LABEL, group: "model" }))
 
     composition = composeFirstPartyModules(undefined, ["provider-anthropic-api", "web-exa"])
     const filtered = projection.replace(profile)
@@ -177,6 +178,20 @@ describe("auth status projection", () => {
     expect(initial.providers.find((provider) => provider.providerId === "openai_api")?.source).toBe("stored_key")
     expect(initial.warnings).toEqual([
       'Credential provider "removed_provider" is not installed. Remove its entry from auth.json.',
+    ])
+    expect(await attentionOf(initial)).toEqual([
+      { type: "reconcile", profileId: "default", prefix: "runtime:auth-attention:default:", desired: [] },
+      {
+        type: "raise",
+        profileId: "default",
+        occurrence: {
+          sourceId: "runtime:auth-status-warning:default",
+          title: "Authentication needs attention",
+          message: "The authentication file names a provider that Flywheel does not recognize.",
+          severity: "warning",
+          action: { kind: "open-auth" },
+        },
+      },
     ])
 
     const loggedIn = await loginWithApiKey("anthropic_api", "[redacted new secret]", directory, async (key) => Redacted.make(key), undefined, async () => {})
@@ -292,44 +307,10 @@ describe("auth status projection", () => {
     }
   })
 
-  test("an idle free-plan account stays connected, its row says why, and the person gets one notice (PI-MODEL-038)", async () => {
-    const directory = join(temporaryDirectory("fw-auth-free-plan-"), "auth")
-    mkdirSync(directory)
-    const credential = { type: "oauth" as const, access: "at", refresh: "rt", expires: Date.now() + 60_000 }
-    await appendCredentialInstanceWithReceipt("chatgpt", { id: "11111111-0000-4000-8000-00000000000a", identity: "paid@example.com", credential }, directory, installedCredentialSlotClassifier())
-    await appendCredentialInstanceWithReceipt("chatgpt", { id: "11111111-0000-4000-8000-00000000000b", identity: "free@example.com", credential }, directory, installedCredentialSlotClassifier())
-    const service = createProviderModelPreferenceService({ ...unusedProviderModelWrites(), displayName: (id) => id, allowTrainingRoutes: () => false, persist: async () => "next", persistAllDeselected: async () => "next" })
-    const candidate = (instanceId: string) => ({ kind: "subscription", providerId: "chatgpt", instanceId, spendMode: "included" }) as const
-    const entry = (instanceId: string, idle: boolean): [string, ProviderModelInventoryCandidate] => [accessProviderAccountKey(candidate(instanceId)), {
-      candidate: candidate(instanceId), configured: true, currentConnection: true, enabledOfferings: new Map(), inventoryOfferings: new Map(),
-      catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" }, ...(idle ? { idleFreePlan: {} } : {}),
-    }]
-    const instances = ["11111111-0000-4000-8000-00000000000a", "11111111-0000-4000-8000-00000000000b"]
-    const models = { catalog: new Set<string>(), curatedDefault: new Set<string>(), enabled: new Set<string>(), disabled: new Set<string>(), effective: new Set<string>() }
-    const state = service.prepare({
-      profileId: "default", manualProviders: new Set<string>(), inputRevision: { auth: "a", preferences: "p" }, catalogs: new Map(), releaseDates: new Map(),
-      accountCatalogs: new Map(instances.map((instanceId) => [accessProviderAccountKey(candidate(instanceId)), models])),
-      inventoryCandidates: new Map([entry(instances[0] ?? "", false), entry(instances[1] ?? "", true)]),
-    })
-    const profile = { id: "default", displayName: "Default", source: "default" as const, directory, availableProfiles: [{ id: "default", displayName: "Default" }], persistedId: "default", projectBinding: undefined, retirements: {} }
-    const view = await createAuthStatusProjection({ initialProfile: profile, moduleSelection: completeModuleSelection, subscriptionSpendConsent: emptyConsent, eligibilityState: () => state }).snapshot()
-    const accounts = view.providers.find((provider) => provider.providerId === "chatgpt")?.accounts ?? []
-
-    expect(accounts.map(({ identity, expired, attention }) => ({ identity, expired, kind: attention?.kind }))).toEqual([
-      { identity: "paid@example.com", expired: false, kind: undefined },
-      { identity: "free@example.com", expired: false, kind: "free-plan" },
-    ])
-    const message = accounts[1]?.attention?.message ?? ""
-    expect(message).toContain("only paid accounts rotate")
-    const notices = (await attentionOf(view)).flatMap((episode) => episode.type === "reconcile" ? episode.desired : [])
-    expect(notices.map((notice) => notice.message)).toEqual([message])
-    await service.dispose()
-  })
-
   // Each executor start publishes the auth view before the profile's first
   // eligibility result, which alone marks a free-plan account idle. A restart
   // with the account still idle keeps the episode the person dismissed.
-  test("a dismissed free-plan account notice stays the same dismissed episode across a restart (PI-INTERACTION-072)", async () => {
+  test("an idle free-plan account stays connected with one notice that stays dismissed across restart (PI-MODEL-038, PI-INTERACTION-072)", async () => {
     const root = temporaryDirectory("fw-auth-free-plan-restart-")
     const directory = join(root, "auth")
     mkdirSync(directory)
@@ -352,47 +333,69 @@ describe("auth status projection", () => {
       })
       const projection = createAuthStatusProjection({ initialProfile: profile, moduleSelection: completeModuleSelection, subscriptionSpendConsent: emptyConsent, eligibilityState: (profileId) => models.state(profileId) })
       const deliveries: Promise<void>[] = []
-      const deliver = (episode: NotificationEpisodeInput) => { const delivery = notifications.sink.apply(episode); deliveries.push(delivery); return delivery }
+      const desiredMessages: string[] = []
+      const deliver = (episode: NotificationEpisodeInput) => {
+        if (episode.type === "reconcile") desiredMessages.push(...episode.desired.map(({ message }) => message))
+        const delivery = notifications.sink.apply(episode)
+        deliveries.push(delivery)
+        return delivery
+      }
       const publisher = createAuthAttentionPublisher({ eligibilityKnown: (profileId) => models.state(profileId) !== undefined, deliver })
       return {
         notifications,
+        desiredMessages,
         /** Offers the current view and waits until every delivery it caused landed. */
         publish: async () => {
-          publisher.state(await projection.snapshot())
+          const view = await projection.snapshot()
+          publisher.state(view)
           for (let settled = -1; settled !== deliveries.length;) {
             settled = deliveries.length
             await Promise.all(deliveries)
             await new Promise<void>((resolve) => { setImmediate(resolve) })
           }
+          return view
         },
         prepare: () => models.publish(models.prepare({
           profileId: "default", manualProviders: new Set<string>(), inputRevision: { auth: "a", preferences: "p" }, catalogs: new Map(), releaseDates: new Map(),
           accountCatalogs: new Map(instances.map((instanceId) => [accessProviderAccountKey(candidate(instanceId)), { catalog: new Set<string>(), curatedDefault: new Set<string>(), enabled: new Set<string>(), disabled: new Set<string>(), effective: new Set<string>() }])),
           inventoryCandidates: new Map(instances.map((instanceId, index) => [accessProviderAccountKey(candidate(instanceId)), { candidate: candidate(instanceId), configured: true, currentConnection: true, enabledOfferings: new Map(), inventoryOfferings: new Map(), catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" }, ...(index === 1 ? { idleFreePlan: {} } : {}) }])),
         })),
-        stop: async () => { await publisher.dispose(); await notifications.dispose(); await models.dispose() },
+        [Symbol.asyncDispose]: async () => { await publisher.dispose(); await notifications.dispose(); await models.dispose() },
       }
     }
     const episodes = async (executor: ReturnType<typeof start>) => (await executor.notifications.snapshot(() => 0)).notifications
     try {
-      const first = start()
-      await first.publish()
-      expect(await episodes(first)).toEqual([])
-      first.prepare()
-      await first.publish()
-      const [notice] = await episodes(first)
-      if (!notice) throw new Error("expected the free-plan notice")
-      expect(notice.message).toContain("only paid accounts rotate")
-      await first.notifications.dismiss(notice.sourceId, notice.id)
-      await first.stop()
+      let noticeId: string
+      {
+        await using first = start()
+        await first.publish()
+        expect(await episodes(first)).toEqual([])
+        first.prepare()
+        const view = await first.publish()
+        const accounts = view.providers.find((provider) => provider.providerId === "chatgpt")?.accounts ?? []
 
-      const second = start()
-      await second.publish()
-      second.prepare()
-      await second.publish()
-      await second.stop()
+        expect(accounts.map(({ identity, expired, attention }) => ({ identity, expired, kind: attention?.kind }))).toEqual([
+          { identity: "paid@example.com", expired: false, kind: undefined },
+          { identity: "free@example.com", expired: false, kind: "free-plan" },
+        ])
+        const message = accounts[1]?.attention?.message ?? ""
+        expect(message).toContain("only paid accounts rotate")
+        expect(first.desiredMessages).toEqual([message])
+        const notices = await episodes(first)
+        expect(notices.map((notice) => notice.message)).toEqual([message])
+        const [notice] = notices
+        if (!notice) throw new Error("expected the free-plan notice")
+        await first.notifications.dismiss(notice.sourceId, notice.id)
+        noticeId = notice.id
+      }
+      {
+        await using second = start()
+        await second.publish()
+        second.prepare()
+        await second.publish()
+      }
       const history = projectProjectNotifications(accountStore.read({ aggregateId: "profile:default:notifications" }), Date.now(), "profile:default:notifications")
-      expect(history.episodes.map(({ id, dismissedAt, resolvedAt }) => ({ id, dismissed: dismissedAt !== undefined, resolvedAt }))).toEqual([{ id: notice.id, dismissed: true, resolvedAt: undefined }])
+      expect(history.episodes.map(({ id, dismissedAt, resolvedAt }) => ({ id, dismissed: dismissedAt !== undefined, resolvedAt }))).toEqual([{ id: noticeId, dismissed: true, resolvedAt: undefined }])
     } finally {
       projectStore.close()
       accountStore.close()
@@ -439,30 +442,6 @@ describe("auth status projection", () => {
     ])
   })
 
-  test("keeps the generic warning source for legacy diagnostics only", async () => {
-    const directory = temporaryDirectory("fw-auth-legacy-warning-")
-    writeFileSync(join(directory, "auth.json"), JSON.stringify({ removed_provider: { type: "api_key", key: "not-exposed" } }))
-    const view = await createAuthStatusProjection({
-      initialProfile: { id: "default", displayName: "Default", source: "default", directory, availableProfiles: [{ id: "default", displayName: "Default" }], persistedId: "default", projectBinding: undefined, retirements: {} },
-      moduleSelection: completeModuleSelection,
-      subscriptionSpendConsent: emptyConsent,
-    }).snapshot()
-    expect(await attentionOf(view)).toEqual([
-      { type: "reconcile", profileId: "default", prefix: "runtime:auth-attention:default:", desired: [] },
-      {
-        type: "raise",
-        profileId: "default",
-        occurrence: {
-          sourceId: "runtime:auth-status-warning:default",
-          title: "Authentication needs attention",
-          message: "The authentication file names a provider that Flywheel does not recognize.",
-          severity: "warning",
-          action: { kind: "open-auth" },
-        },
-      },
-    ])
-  })
-
   test("an invalid instance raises only its provider episode", async () => {
     const directory = temporaryDirectory("fw-auth-invalid-instance-")
     writeFileSync(join(directory, "auth.json"), JSON.stringify({ chatgpt: [{ id: "", identity: "bad", credential: { type: "oauth", access: "x", expires: 1 } }] }))
@@ -497,14 +476,8 @@ describe("auth status projection", () => {
       ...snapshot, auth: { ...snapshot.auth, loginQuestions: [{ ...question, authDir: "/private/auth" }] },
     }, { onExcessProperty: "error" })).toThrow()
     expect(() => Schema.decodeUnknownSync(RuntimeAuthStatusSnapshotResultSchema)({
-      snapshotPosition: 7,
-      auth: {
-        providers: [{ providerId: "openai_api", kind: "singleton", source: "stored_key", expired: false, modelCapable: true, loginMethod: "api-key", statusRank: 20, group: "model", displayName: "OpenAI API Key", accounts: [], key: "secret" }],
-        warnings: [],
-        authFilePath: "/profiles/default/auth.json",
-        profile: { id: "default", displayName: "Default", source: "default", availableProfiles: [{ id: "default", displayName: "Default" }] },
-        subscriptionSpendConsent: emptyConsent("default"),
-      },
+      ...snapshot,
+      auth: { ...snapshot.auth, providers: [{ ...snapshot.auth.providers[0], source: "stored_key", key: "secret" }] },
     }, { onExcessProperty: "error" })).toThrow()
     expect(() => Schema.decodeUnknownSync(RuntimeAuthStatusSnapshotResultSchema)({
       ...snapshot,

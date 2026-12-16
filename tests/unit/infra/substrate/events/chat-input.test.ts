@@ -30,23 +30,17 @@ describe("chatInputContent", () => {
     } satisfies RuntimeUiPatch
     expect(decodeRuntimeUiPatch(patch)).toEqual(patch)
   })
-  it("converts image attachments to runtime image blocks", () => {
-    expect(chatInputContent({
-      text: "look [Image #1]",
-      attachments: [{ marker: "[Image #1]", mediaType: "image/png", data: "abc" }],
-    })).toEqual([
-      { type: "text", text: "look [Image #1]" },
-      { type: "image", mediaType: "image/png", data: "abc" },
-    ])
-  })
-
-  it("converts a text file attachment to a named text block holding its decoded contents", () => {
+  it("keeps mixed image and decoded file blocks in attachment order", () => {
     const csv = "a,b\n1,2\n"
     expect(chatInputContent({
-      text: "sum these [File #1 rows.csv]",
-      attachments: [{ marker: "[File #1 rows.csv]", mediaType: "text/csv", data: Buffer.from(csv).toString("base64"), name: "rows.csv" }],
+      text: "compare [Image #1] and [File #1 rows.csv]",
+      attachments: [
+        { marker: "[Image #1]", mediaType: "image/png", data: "abc" },
+        { marker: "[File #1 rows.csv]", mediaType: "text/csv", data: Buffer.from(csv).toString("base64"), name: "rows.csv" },
+      ],
     })).toEqual([
-      { type: "text", text: "sum these [File #1 rows.csv]" },
+      { type: "text", text: "compare [Image #1] and [File #1 rows.csv]" },
+      { type: "image", mediaType: "image/png", data: "abc" },
       { type: "text", text: `<attachment name="rows.csv" type="text/csv">\n${csv}\n</attachment>` },
     ])
   })

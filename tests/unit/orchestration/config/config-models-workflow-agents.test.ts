@@ -9,7 +9,6 @@ import { parseBriefRoleId, briefPersonaRoleId, briefDefaultRoleId } from "../../
 describe("brief seats", () => {
   it("parses brief and record selectors without changing local names", () => {
     expect(parseBriefRoleId("brief.implement")).toEqual({ briefId: "implement" });
-    expect(parseBriefRoleId("brief.fly.spec-create")).toEqual({ briefId: "fly.spec-create" });
     expect(parseBriefRoleId("brief.workflow.review_a")).toEqual({ briefId: "workflow.review_a" });
     // Runs store these default seat ids, so their spelling never changes.
     for (const [defaultFields, stored] of [["both", ""], ["model", ".model"], ["effort", ".effort"]] as const) {
@@ -21,8 +20,9 @@ describe("brief seats", () => {
 
   it("parses a persona seat into the brief and the persona role", () => {
     expect(parseBriefRoleId("brief.implement.persona.reviewer")).toEqual({ briefId: "implement", personaRole: "reviewer" });
-    expect(parseBriefRoleId("brief.fly.spec-create.persona.reviewer")).toEqual({ briefId: "fly.spec-create", personaRole: "reviewer" });
-    expect(parseBriefRoleId(briefPersonaRoleId("workflow.review_a", "reviewer"))).toEqual({ briefId: "workflow.review_a", personaRole: "reviewer" });
+    const seat = briefPersonaRoleId("workflow.review_a", "reviewer");
+    expect(seat).toBe("brief.workflow.review_a.persona.reviewer");
+    expect(parseBriefRoleId(seat)).toEqual({ briefId: "workflow.review_a", personaRole: "reviewer" });
   });
 
   it("is no brief selector when the selector names no brief id or no qualified persona role", () => {

@@ -102,7 +102,7 @@ function project(store: LocalSqliteEventStore, reader: Reader = asAsyncEventRead
   const patches: RuntimeUiPatchInput[] = []
   const projection = createUnreadChatsProjection<Connection>({
     reader, readNewest: newestThrough(reader), writer, onStored: store.onStored,
-    bus: { publish: (patch) => { patches.push(patch) }, snapshotPosition: () => 0 },
+    bus: { publish: (patch) => { patches.push(patch) }, snapshotPosition: () => patches.length },
   })
   /** The stopped and unread view; `turns` answers the latest turn times. */
   const view = async () => {
@@ -160,7 +160,7 @@ describe("unread chats projection", () => {
     appended(store, "chat")
     const stop = stopped(store, "chat", ANSWER)
     expect(await view()).toEqual({ stopped: [], unread: [] })
-    expect(receipts(store)).toEqual([{ sessionId: "chat", readThrough: expect.any(Number), finalEntryId: "answer-1", cause: "stopped_under_presence" }])
+    expect(receipts(store)).toEqual([{ sessionId: "chat", readThrough: stop.position, finalEntryId: "answer-1", cause: "stopped_under_presence" }])
     // The stop moves no place, so clients hear only its time.
     expect(patches).toEqual([{ cursor: { scope: "workspace", domain: "unreadChats" }, payload: { kind: "unreadChats.changed", turns: { chat: stop.timestamp }, newStops: [] } }])
     projection.dispose()
@@ -169,12 +169,19 @@ describe("unread chats projection", () => {
   test("a presence that a connection reports before any read holds for a stop that lands under it, and its receipt is recorded", async () => {
     const { store } = openStore()
     started(store, "chat")
-    const { projection, view } = project(store)
+    const written = Promise.withResolvers<void>()
+    const { projection, view } = project(store, asAsyncEventReadSurface(store), {
+      append: async (event) => {
+        const receipt = store.append(event)
+        written.resolve()
+        return receipt
+      },
+    })
     await presence(projection, {}, "chat")
-    stopped(store, "chat", ANSWER)
+    const stop = stopped(store, "chat", ANSWER)
     // The presence alone reads the set: the receipt needs no snapshot.
-    for (let tick = 0; tick < 20 && receipts(store).length === 0; tick += 1) await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(receipts(store)).toEqual([{ sessionId: "chat", readThrough: expect.any(Number), finalEntryId: "answer-1", cause: "stopped_under_presence" }])
+    await written.promise
+    expect(receipts(store)).toEqual([{ sessionId: "chat", readThrough: stop.position, finalEntryId: "answer-1", cause: "stopped_under_presence" }])
     expect(await view()).toEqual({ stopped: [], unread: [] })
     projection.dispose()
   })
@@ -201,7 +208,7 @@ describe("unread chats projection", () => {
     projection.dispose()
   })
 
-  test("a connection at a chat makes it read for every connection until it leaves or ends", async () => {
+  test("presence reads a chat for every connection, but marking unread overrides it until the next report", async () => {
     const { store } = openStore()
     started(store, "chat")
     stopped(store, "chat", ANSWER)
@@ -212,6 +219,10 @@ describe("unread chats projection", () => {
     expect(await stoppedIds()).toEqual(["chat"])
     await presence(projection, phone, "chat")
     // One view for every connection: the desktop no longer lists it either.
+    expect(await stoppedIds()).toEqual([])
+    await mark(projection, "chat", false)
+    expect(await stoppedIds()).toEqual(["chat"])
+    await presence(projection, phone, "chat")
     expect(await stoppedIds()).toEqual([])
 
     projection.disconnect(phone)
@@ -272,20 +283,6 @@ describe("unread chats projection", () => {
     await marking
     expect(await stoppedIds()).toEqual(["chat"])
     expect(receipts(store).map((receipt) => [receipt.cause, receipt.finalEntryId])).toEqual([["marked_read", "answer-1"]])
-    projection.dispose()
-  })
-
-  test("a chat marked unread while a connection is at it stays unread until a connection is at it again", async () => {
-    const { store } = openStore()
-    started(store, "chat")
-    stopped(store, "chat", ANSWER)
-    const { projection, stoppedIds } = project(store)
-    const connection = {}
-    await presence(projection, connection, "chat")
-    await mark(projection, "chat", false)
-    expect(await stoppedIds()).toEqual(["chat"])
-    await presence(projection, connection, "chat")
-    expect(await stoppedIds()).toEqual([])
     projection.dispose()
   })
 
@@ -392,7 +389,10 @@ describe("unread chats projection", () => {
     let during = true
     const reader = { ...surface, capturePosition: async () => { const position = await surface.capturePosition(); if (during) { during = false; stopped(store, "chat", ANSWER) } return position } }
     const { projection, patches, view } = project(store, reader)
-    await view()
+    const snapshot = await projection.snapshot()
+    expect(snapshot.stopped.map((chat) => chat.sessionId)).toEqual(["chat", "earlier"])
+    expect(patches).toHaveLength(1)
+    expect(snapshot.snapshotPosition).toBe(1)
     const announced = () => patches.flatMap((patch) => patch.payload.kind === "unreadChats.changed" ? patch.payload.newStops.map((chat) => `${chat.sessionId}:${chat.stopKey}`) : [])
     expect(announced()).toEqual(["chat:answer-1"])
 
@@ -401,9 +401,10 @@ describe("unread chats projection", () => {
     // A turn that says nothing new records the same stop again.
     started(store, "chat")
     stopped(store, "chat", ANSWER)
-    await presence(projection, {}, "watched")
+    const connection = {}
+    await presence(projection, connection, "watched")
     stopped(store, "watched", { entryId: "answer-w", firstLine: "Seen." })
-    await presence(projection, {}, undefined)
+    await presence(projection, connection, undefined)
     const failure = stopped(store, "earlier", undefined, { kind: "failed", failure: "api_error" })
     await view()
     expect(announced()).toEqual(["chat:answer-1", `earlier:stop:${failure.position}`])
@@ -432,24 +433,6 @@ describe("unread chats projection", () => {
     expect(before.stopped.map((chat) => chat.sessionId)).toEqual(["marked", "unread"])
     expect(await second.view()).toEqual(before)
     second.projection.dispose()
-  })
-
-  test("a snapshot covers every patch that its view holds, also one published while its baseline read ran", async () => {
-    const { store } = openStore()
-    started(store, "chat")
-    const surface = asAsyncEventReadSurface(store)
-    // The stop lands while the baseline read runs.
-    const reader = { ...surface, capturePosition: async () => { const position = await surface.capturePosition(); stopped(store, "chat", ANSWER); return position } }
-    const patches: RuntimeUiPatchInput[] = []
-    const projection = createUnreadChatsProjection<Connection>({
-      reader, readNewest: newestThrough(reader), writer: { append: async (event) => store.append(event) }, onStored: store.onStored,
-      bus: { publish: (patch) => { patches.push(patch) }, snapshotPosition: () => patches.length },
-    })
-    const snapshot = await projection.snapshot()
-    expect(snapshot.stopped.map((chat) => chat.sessionId)).toEqual(["chat"])
-    expect(patches).toHaveLength(1)
-    expect(snapshot.snapshotPosition).toBe(1)
-    projection.dispose()
   })
 
   test("a chat whose read state cannot be decoded is left out and recorded once with no stored content", async () => {

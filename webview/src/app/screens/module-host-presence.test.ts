@@ -84,22 +84,18 @@ describe("module host presence ownership", () => {
     } finally { h.dispose() }
   })
 
-  it("does not acquire a disabled module or its browser navigation", async () => {
-    let acquired = 0
-    const module: WebModule = { id: "development", hostPresence: () => { acquired += 1; throw new Error("Must not acquire") } }
-    const h = createRoot((dispose) => ({ dispose, presence: createModuleHostPresence([module], host, () => [], () => { throw new Error("Must not report") }) }))
-    try { await tick(); expect(acquired).toBe(0); expect(h.presence.stack()).toBeUndefined() }
-    finally { h.dispose() }
-  })
-
-  it("releases a failed stack factory once, preserves other slots, and retries after readmission", async () => {
+  it("waits for admission, releases a failed stack once, preserves other slots, and retries after readmission", async () => {
+    let requests = 0
     let acquired = 0
     let released = 0
     const reports: { module: ModuleId; error: unknown }[] = []
     const failure = new Error("stack failed")
     const Stage = () => "independent stage"
     const modules: readonly WebModule[] = [
-      { id: "development", hostPresence: () => ({ stage: () => undefined, placement: () => undefined, navigation: "stack" }) },
+      { id: "development", hostPresence: () => {
+        requests += 1
+        return { stage: () => undefined, placement: () => undefined, navigation: "stack" }
+      } },
       { id: "mcp", hostPresence: () => ({ stage: () => Stage, placement: () => ({ project: "workspace", machine: "host" }) }) },
     ]
     const createStack = (placement: ScreenStack["placement"]): ScreenStack => {
@@ -109,10 +105,16 @@ describe("module host presence ownership", () => {
       return { placement, screen: () => "sessions", canForward: () => false, dragX: () => undefined, openChat() {}, showSessions() {}, back() {}, forward() {}, bindSwipe: () => () => {} }
     }
     const h = createRoot((dispose) => {
-      const [enabled, setEnabled] = createSignal<readonly ModuleId[] | undefined>(["development", "mcp"])
+      const [enabled, setEnabled] = createSignal<readonly ModuleId[]>([])
       return { dispose, setEnabled, presence: createModuleHostPresence(modules, host, enabled, (module, error) => { reports.push({ module: module.id, error }) }, { createStack }) }
     })
     try {
+      await tick()
+      expect(requests).toBe(0)
+      expect(acquired).toBe(0)
+      expect(h.presence.stack()).toBeUndefined()
+      expect(reports).toEqual([])
+      h.setEnabled(["development", "mcp"])
       await tick()
       expect(h.presence.stack()).toBeUndefined()
       expect(h.presence.stage()).toBe(Stage)

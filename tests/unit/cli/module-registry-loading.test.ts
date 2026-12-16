@@ -213,6 +213,15 @@ function withPlanted<Result>(path: string, source: string, check: (entry: string
   }
 }
 
+test("only supervised and persistent process launchers request detachment", () => {
+  const owners = filesUnder(["src"]).filter((file) => /\bdetached\s*:\s*true\b/.test(sourceOf(file)));
+  expect(owners.map(repoPath).toSorted()).toEqual([
+    "src/infra/process-supervisor.ts",
+    "src/infra/supervision/launch/owned-subprocess-backend.ts",
+    "src/infra/supervision/persistent/persistent-subprocess.ts",
+  ]);
+});
+
 describe("module registry loading", () => {
   for (const entry of BINARY_ENTRIES) {
     test(`${entry} loads the module registries before it reads the module catalog`, () => {

@@ -102,8 +102,16 @@ describe("FlywheelAppService capability settings", () => {
     expect(harness.text()).toContain(moduleSelection(["subagents", "learning"]).trim())
   })
 
-  test("settings.set_modules replaces the whole selection with the named preset, which every client reads back as that preset", async () => {
-    const harness = await capabilityHarness(`${FULL_SELECTION}require_workflow_confirmation = true\n`)
+  test("switching from On to Ask publishes a custom selection once until a named preset replaces it", async () => {
+    const harness = await capabilityHarness(`${FULL_SELECTION}require_workflow_confirmation = false\n`)
+    const before = harness.published.length
+
+    await expect(harness.service.dispatch({ type: "settings.set_workflow_mode", expected: "on", mode: "ask" })).resolves.toEqual({ ok: true })
+
+    expect(harness.published.length).toBe(before + 1)
+    expect(harness.published.at(-1)?.workflowsMode).toBe("ask")
+    expect(harness.published.at(-1)?.capabilities).toEqual(DEFAULT_MODULE_IDS)
+    expect(harness.text()).toContain("require_workflow_confirmation = true")
     expect(capabilityPreset(harness.capabilities.view())).toBe("custom")
 
     await expect(harness.service.dispatch({ type: "settings.set_modules", preset: "minimal", expected: harness.capabilities.view() })).resolves.toEqual({ ok: true })
@@ -118,30 +126,28 @@ describe("FlywheelAppService capability settings", () => {
 
   test("invalid parseable selection permits only explicit complete replacement", async () => {
     const invalid = 'disabled_modules = ["unknown-uat"]\n'
-    const memberHarness = await capabilityHarness(invalid)
-    const member = await memberHarness.service.dispatch({ type: "settings.set_module", moduleId: "skills", expected: true, enabled: true })
-    expect(member.ok).toBe(false)
-    expect(memberHarness.text()).toBe(invalid)
-    expect(memberHarness.published).toEqual([])
+    const harness = await capabilityHarness(invalid)
+    const member = await harness.service.dispatch({ type: "settings.set_module", moduleId: "skills", expected: true, enabled: true })
+    expect(member).toEqual({ ok: false, error: expect.stringContaining("disabled_modules") })
+    expect(harness.text()).toBe(invalid)
+    expect(harness.published).toEqual([])
 
-    const minimalHarness = await capabilityHarness(invalid)
-    await expect(minimalHarness.service.dispatch({ type: "settings.set_modules", preset: "minimal", expected: minimalHarness.capabilities.view() })).resolves.toEqual({ ok: true })
-    expect(minimalHarness.text()).toContain(moduleSelection(DEFAULT_MODULE_IDS).trim())
+    await expect(harness.service.dispatch({ type: "settings.set_modules", preset: "minimal", expected: harness.capabilities.view() })).resolves.toEqual({ ok: true })
+    expect(harness.text()).toContain(moduleSelection(DEFAULT_MODULE_IDS).trim())
 
-    const fullHarness = await capabilityHarness(invalid)
-    await expect(fullHarness.service.dispatch({ type: "settings.set_modules", preset: "full", expected: fullHarness.capabilities.view() })).resolves.toEqual({ ok: true })
-    expect(fullHarness.published.at(-1)?.moduleIds).toEqual(DEFAULT_MODULE_IDS)
+    // Full matches the fallback IDs, so the repair must publish even when the IDs do not change.
+    const full = await capabilityHarness(invalid)
+    await expect(full.service.dispatch({ type: "settings.set_modules", preset: "full", expected: full.capabilities.view() })).resolves.toEqual({ ok: true })
+    expect(full.published.at(-1)?.moduleIds).toEqual(DEFAULT_MODULE_IDS)
   })
 
   test("mixed capability authorities refuse presets without publication", async () => {
     const mixed = 'modules = []\nfeatures = []\n'
-    for (const preset of ["minimal", "full"] as const) {
-      const harness = await capabilityHarness(mixed)
-      const result = await harness.service.dispatch({ type: "settings.set_modules", preset, expected: harness.capabilities.view() })
-      expect(result.ok).toBe(false)
-      expect(harness.text()).toBe(mixed)
-      expect(harness.published).toEqual([])
-    }
+    const harness = await capabilityHarness(mixed)
+    const result = await harness.service.dispatch({ type: "settings.set_modules", preset: "full", expected: harness.capabilities.view() })
+    expect(result).toEqual({ ok: false, error: expect.stringContaining('cannot state both "modules" and legacy "features"') })
+    expect(harness.text()).toBe(mixed)
+    expect(harness.published).toEqual([])
   })
 
   test("settings.set_workflow_mode writes the capability and its confirmation preference in one commit", async () => {
@@ -156,21 +162,6 @@ describe("FlywheelAppService capability settings", () => {
     await expect(harness.service.dispatch({ type: "settings.set_workflow_mode", expected: "on", mode: "off" })).resolves.toEqual({ ok: true })
     expect(harness.text()).toContain(moduleSelection(DEFAULT_MODULE_IDS.filter((id) => id !== "skills")).trim())
     expect(harness.published.at(-1)?.workflowsMode).toBe("off")
-  })
-
-  test("ON to ASK publishes one view whose only change is the derived mode", async () => {
-    // The selection does not move: only the confirmation preference does, and
-    // the mode is derived from the one committed descriptor, so the change
-    // publishes exactly once rather than once per source it could be read from.
-    const harness = await capabilityHarness(`${FULL_SELECTION}require_workflow_confirmation = false\n`)
-    const before = harness.published.length
-
-    await expect(harness.service.dispatch({ type: "settings.set_workflow_mode", expected: "on", mode: "ask" })).resolves.toEqual({ ok: true })
-
-    expect(harness.published.length).toBe(before + 1)
-    expect(harness.published.at(-1)?.workflowsMode).toBe("ask")
-    expect(harness.published.at(-1)?.capabilities).toEqual(DEFAULT_MODULE_IDS)
-    expect(harness.text()).toContain("require_workflow_confirmation = true")
   })
 
   test("Workflows chosen while Skills is off stays off until Skills is on", async () => {
@@ -198,21 +189,25 @@ describe("FlywheelAppService capability settings", () => {
   })
 
   test("stale capability commands preserve the newer persisted view", async () => {
-    const moduleHarness = await capabilityHarness(FULL_SELECTION)
-    writeFileSync(moduleHarness.configPath, moduleSelection(["learning"]))
-    await expect(moduleHarness.service.dispatch({ type: "settings.set_module", moduleId: "learning", expected: true, enabled: false }))
-      .resolves.toEqual(expect.objectContaining({ ok: false, kind: "stale" }))
-    expect(moduleHarness.text()).toBe(moduleSelection(["learning"]))
+    const harness = await capabilityHarness(FULL_SELECTION)
+    const selection = moduleSelection(["learning"])
+    writeFileSync(harness.configPath, selection)
 
-    const workflowHarness = await capabilityHarness(FULL_SELECTION)
-    writeFileSync(workflowHarness.configPath, `${FULL_SELECTION}require_workflow_confirmation = false\n`)
-    await expect(workflowHarness.service.dispatch({ type: "settings.set_workflow_mode", expected: "ask", mode: "off" }))
+    await expect(harness.service.dispatch({ type: "settings.set_module", moduleId: "learning", expected: true, enabled: false }))
       .resolves.toEqual(expect.objectContaining({ ok: false, kind: "stale" }))
+    expect(harness.text()).toBe(selection)
 
-    const processHarness = await capabilityHarness(FULL_SELECTION)
-    writeFileSync(processHarness.configPath, `${FULL_SELECTION}allow_persistent_processes = true\n`)
-    await expect(processHarness.service.dispatch({ type: "settings.set_persistent_processes", expected: false, enabled: false }))
+    const workflow = `${selection}require_workflow_confirmation = false\n`
+    writeFileSync(harness.configPath, workflow)
+    await expect(harness.service.dispatch({ type: "settings.set_workflow_mode", expected: "ask", mode: "off" }))
       .resolves.toEqual(expect.objectContaining({ ok: false, kind: "stale" }))
+    expect(harness.text()).toBe(workflow)
+
+    const changed = `${workflow}allow_persistent_processes = true\n`
+    writeFileSync(harness.configPath, changed)
+    await expect(harness.service.dispatch({ type: "settings.set_persistent_processes", expected: false, enabled: false }))
+      .resolves.toEqual(expect.objectContaining({ ok: false, kind: "stale" }))
+    expect(harness.text()).toBe(changed)
   })
 
   test("a stale preset cannot repair a selection changed after publication", async () => {

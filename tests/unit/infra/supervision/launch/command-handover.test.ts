@@ -62,20 +62,17 @@ describe("command outcome record", () => {
     expect(readOutcomeRecord(recordAt(`{"version":1,"handedOverAtMs":1758800000000,"supervisorIdentity":"7070 7070 1758800000.000001"}`))).toEqual({
       kind: "record", record: { version: 1, handedOverAtMs: 1758800000000, supervisorIdentity: "7070 7070 1758800000.000001" },
     })
-    expect(readOutcomeRecord(recordAt(RECORD_ENDED))).toEqual({
-      kind: "record",
-      record: { version: 1, handedOverAtMs: 1758800000000, outcome: { code: 3, signal: null, deadlineExpired: false, endedAtMs: 1758800004000 } },
-    })
     expect(readOutcomeRecord(recordAt(RECORD_KILLED_AT_DEADLINE))).toEqual({
       kind: "record",
       record: { version: 1, handedOverAtMs: 1758800000000, outcome: { code: null, signal: "SIGTERM", deadlineExpired: true, endedAtMs: 1758800060000 } },
     })
   })
 
-  test("writes a record that reads back as itself, readable by its owner only", () => {
+  test("reads an absent outcome until the owner writes a private version 1 record", () => {
     const file = join(temporary("command-handover-"), "command.outcome.json")
     const record = { version: 1, handedOverAtMs: 1758800000000, outcome: { code: 3, signal: null, deadlineExpired: false, endedAtMs: 1758800004000 } } as const
 
+    expect(readOutcomeRecord(file)).toEqual({ kind: "absent" })
     writeOutcomeRecord(file, record)
 
     expect(readFileSync(file, "utf8")).toBe(RECORD_ENDED)
@@ -103,9 +100,6 @@ describe("command outcome record", () => {
     expect(value.kind).toBe("unreadable")
   })
 
-  test("reads a missing record as absent: the command was never handed over", () => {
-    expect(readOutcomeRecord(join(temporary("command-handover-"), "never.outcome.json"))).toEqual({ kind: "absent" })
-  })
 })
 
 describe("supervisor channel words", () => {

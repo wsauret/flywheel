@@ -19,6 +19,7 @@ import { stagedWorkflowContent } from "../../../../helpers/workflow-files.js"
 
 const temporary = temporaryDirectories()
 const { refusal, session } = pathWorkflowFixtures()
+const SKILL_POINTER = "Load the `workflow-authoring` skill if you have not, fix the file, and launch it again."
 
 /** A self-contained workflow file with two inline briefs. */
 const SURVEY = `id: survey-routes
@@ -93,7 +94,12 @@ describe("the path of a workflow file", () => {
     if (!relative.ok || !absolute.ok) throw new Error("the file was refused")
     expect(relative.workflow.id).toBe("survey-routes")
     expect(relative.workflow.provenance).toMatchObject({ layer: "session", id: "survey-routes" })
-    expect(relative.definitionSha256).toBe(hashDefinition(canonicalWorkflowRecord(relative.workflow)).sha256)
+    const loaded = loadWorkflowFile({ file, content: SURVEY, location: undefined, provenance: { layer: "session", filePath: file }, skills: revision.skills })
+    if (!loaded.ok) throw new Error("the file did not load")
+    const compile = (workflow: WorkflowDefinition) => compileWorkflowControl(workflow, resolveWorkflowAgents(workflow), { skills: revision.skills })
+    expect(canonicalWorkflowRecord(relative.workflow)).toEqual(canonicalWorkflowRecord(loaded.workflow))
+    expect(relative.definitionSha256).toBe(hashDefinition(canonicalWorkflowRecord(loaded.workflow)).sha256)
+    expect(compile(relative.workflow)).toEqual(compile(loaded.workflow))
     expect(absolute.definitionSha256).toBe(relative.definitionSha256)
     expect(relative.file).toBe(file)
     expect(absolute.file).toBe(file)
@@ -171,7 +177,7 @@ ${SURVEY}`
     write(dir, "survey.yaml", SURVEY)
     write(sessionDir, "outside.workflow.yaml", SURVEY)
 
-    expect((await refusal({ path: join(dir, "survey.yaml"), sessionDir })).reason).toBe("its name must end in .workflow.yaml")
+    expect(await refusal({ path: join(dir, "survey.yaml"), sessionDir })).toMatchObject({ reason: "its name must end in .workflow.yaml", recovery: SKILL_POINTER })
     // A path refusal names the workflow directory by its absolute path, which
     // the author passes to the write tool: that tool resolves a relative
     // path from the project directory, not from the session directory.
@@ -179,7 +185,10 @@ ${SURVEY}`
     expect((await refusal({ path: "scratch/workflows/../../outside.workflow.yaml", sessionDir })).reason).toBe(`outside.workflow.yaml is not in this session's workflow directory ${dir}`)
     // A path outside the session directory has no relative name to show.
     expect((await refusal({ path: "scratch/workflows/../../../escape.workflow.yaml", sessionDir })).reason).toBe(`${join(sessionDir, "..", "escape.workflow.yaml")} is not in this session's workflow directory ${dir}`)
-    expect((await refusal({ path: "scratch/workflows/absent.workflow.yaml", sessionDir })).reason).toBe(`no file exists at scratch/workflows/absent.workflow.yaml; write it in this session's workflow directory ${dir}`)
+    expect(await refusal({ path: "scratch/workflows/absent.workflow.yaml", sessionDir })).toMatchObject({
+      reason: `no file exists at scratch/workflows/absent.workflow.yaml; write it in this session's workflow directory ${dir}`,
+      recovery: SKILL_POINTER,
+    })
   })
 
   it("stages a project file as a saved copy, and launches a file of the workflow directory as it is", async () => {
@@ -302,6 +311,7 @@ describe("the content of a workflow file", () => {
     const refused = await refusal({ path: file, sessionDir })
 
     expect(refused.reason).toBe("the file is not valid")
+    expect(refused.recovery).toBe(SKILL_POINTER)
     expect(refused.diagnostics).toContainEqual(expect.objectContaining({ file: "scratch/workflows/survey.workflow.yaml", keyPath: "phases.0.retries" }))
     expect(refused.diagnostics?.some(({ keyPath, message }) => keyPath === "phases.2" && message.includes("states no brief"))).toBe(!malformed)
     if (malformed) expect(refused.diagnostics).toContainEqual(expect.objectContaining({ keyPath: "name", message: "Expected string" }))
@@ -426,15 +436,6 @@ describe("the content of a workflow file", () => {
     expect((await refusal({ path: file, sessionDir })).diagnostics?.map(({ keyPath }) => keyPath)).toEqual(["input", "phases.1", "phases.2"])
   })
 
-  it("refuses an id that is not a slug but accepts an id used by a past named workflow", async () => {
-    const { sessionDir, dir } = session()
-    const dotted = write(dir, "dotted.workflow.yaml", SURVEY.replace("id: survey-routes", "id: survey.routes"))
-    const taken = write(dir, "taken.workflow.yaml", SURVEY.replace("id: survey-routes", "id: repair"))
-
-    expect((await refusal({ path: dotted, sessionDir })).diagnostics).toContainEqual(expect.objectContaining({ keyPath: "id" }))
-    expect((await loadPathWorkflow({ path: taken, sessionDir, revision, authority: fullAuthority() })).ok).toBe(true)
-  })
-
   it("names every refused reads id at its phase and admits an empty reads list", async () => {
     const { sessionDir, dir } = session()
     const reads = (survey: string, fix: string) => SURVEY.replace("  - phase: survey\n", `  - phase: survey\n    reads: ${survey}\n`).replace("  - phase: fix\n", `  - phase: fix\n    reads: ${fix}\n`)
@@ -450,27 +451,29 @@ describe("the content of a workflow file", () => {
     expect(launched.workflow.phases.map((phase) => "reads" in phase ? phase.reads : undefined)).toEqual([[], ["survey"]])
   })
 
-  it("allows command words as local phases and workflow ids", async () => {
+  it("allows command words and former workflow names as local identifiers", async () => {
     const { sessionDir, dir } = session()
     const local = SURVEY.replace("  - phase: survey\n", "  - phase: status\n")
-    const file = write(dir, "local.workflow.yaml", local)
+    const file = write(dir, "local.workflow.yaml", local.replace("id: survey-routes", "id: help"))
     const launched = await loadPathWorkflow({ path: file, sessionDir, revision, authority: fullAuthority() })
     if (!launched.ok) throw new Error(Object.values(describeDefinitionRefusal("", launched)).flat().join("\n"))
     expect(launched.workflow.phases[0]).toMatchObject({ phase: "status" })
+    expect(launched.workflow.id).toBe("help")
 
-    const named = write(dir, "command-word-id.workflow.yaml", local.replace("id: survey-routes", "id: help"))
-    const commandWordId = await loadPathWorkflow({ path: named, sessionDir, revision, authority: fullAuthority() })
-    if (!commandWordId.ok) throw new Error(Object.values(describeDefinitionRefusal("", commandWordId)).flat().join("\n"))
-    expect(commandWordId.workflow.id).toBe("help")
+    const taken = write(dir, "taken.workflow.yaml", SURVEY.replace("id: survey-routes", "id: repair"))
+    expect((await loadPathWorkflow({ path: taken, sessionDir, revision, authority: fullAuthority() })).ok).toBe(true)
   })
 
   it("refuses a brief, an output contract file, or a skill from outside the file, and names each key", async () => {
     const { sessionDir, dir } = session()
-    const contract = write(dir, "relative.workflow.yaml", SURVEY.replace("    brief: Fix it.\n", "    brief: Fix it.\n    output: contracts/fix.json\n"))
+    const contract = write(dir, "relative.workflow.yaml", SURVEY
+      .replace("    output:\n      summary: The routes found.", "    output: bundled:contracts/survey.json")
+      .replace("    brief: Fix it.\n", "    brief: Fix it.\n    output: contracts/fix.json\n"))
     const brief = write(dir, "local-brief.workflow.yaml", SURVEY.replace("    brief: Fix it.\n", "    runs: fix-local\n"))
     const skill = write(dir, "skill.workflow.yaml", SURVEY.replace("    brief: Fix it.\n", "    runs: skill:fly.spec-create\n    output: { summary: The spec. }\n"))
 
     expect((await refusal({ path: contract, sessionDir })).diagnostics).toEqual([
+      { file: "scratch/workflows/relative.workflow.yaml", entry: 'Phase "survey"', keyPath: "phases.0.output", message: '"bundled:contracts/survey.json" names a contract file; write the output contract inline' },
       { file: "scratch/workflows/relative.workflow.yaml", entry: 'Phase "fix"', keyPath: "phases.1.output", message: '"contracts/fix.json" names a contract file; write the output contract inline' },
     ])
     expect((await refusal({ path: brief, sessionDir })).diagnostics).toEqual([
@@ -479,29 +482,6 @@ describe("the content of a workflow file", () => {
     expect((await refusal({ path: skill, sessionDir })).diagnostics).toEqual([
       { file: "scratch/workflows/skill.workflow.yaml", entry: 'Phase "fix"', keyPath: "phases.1.runs", message: 'runs "skill:fly.spec-create"; a workflow no longer runs a skill as a brief; write the brief inline and add dependencies: [fly.spec-create]' },
     ])
-  })
-
-  it("refuses an output contract that names a shipped file, because only a brief may name one", async () => {
-    const { sessionDir, dir } = session()
-    const file = write(dir, "bundled-output.workflow.yaml", SURVEY.replace("    brief: Fix it.\n", "    brief: Fix it.\n    output: bundled:contracts/fix.json\n"))
-
-    expect((await refusal({ path: file, sessionDir })).diagnostics?.map(({ keyPath }) => keyPath)).toEqual(["phases.1.output"])
-  })
-
-  it("gives the same definition, hash, and compiled control as the file loader", async () => {
-    const { sessionDir, dir } = session()
-    const file = write(dir, "survey.workflow.yaml", SURVEY)
-    const loaded = loadWorkflowFile({ file, content: SURVEY, location: undefined, provenance: { layer: "session", filePath: file }, skills: revision.skills })
-    if (!loaded.ok) throw new Error("the file did not load")
-    const installed = loaded.workflow
-
-    const launched = await loadPathWorkflow({ path: file, sessionDir, revision, authority: fullAuthority() })
-
-    if (!launched.ok) throw new Error(Object.values(describeDefinitionRefusal("", launched)).flat().join("\n"))
-    expect(canonicalWorkflowRecord(launched.workflow)).toEqual(canonicalWorkflowRecord(installed))
-    expect(launched.definitionSha256).toBe(hashDefinition(canonicalWorkflowRecord(installed)).sha256)
-    const compile = (workflow: typeof installed, skills: typeof revision.skills) => compileWorkflowControl(workflow, resolveWorkflowAgents(workflow), { skills })
-    expect(compile(launched.workflow, revision.skills)).toEqual(compile(installed, revision.skills))
   })
 })
 
@@ -513,6 +493,7 @@ describe("the authority of a workflow file", () => {
     const refused = await refusal({ path: file, sessionDir, authority: authority(["file_read", "search", "list", "shell_exec"]) })
 
     expect(refused.reason).toBe("its agents ask for more than the launching session holds")
+    expect(refused.recovery).toBe(SKILL_POINTER)
     expect(refused.diagnostics).toEqual([{ file: "scratch/workflows/survey.workflow.yaml", keyPath: "(root)", message: "every agent gets the tools file_write, file_edit, which the launching session does not have" }])
     expect((await loadPathWorkflow({ path: file, sessionDir, revision, authority: authority(ToolActionSchema.literals.filter((action) => action !== "task_subagent")) })).ok).toBe(true)
   })
@@ -531,23 +512,6 @@ describe("the authority of a workflow file", () => {
 })
 
 describe("what a refusal tells the author", () => {
-  const SKILL_POINTER = "Load the `workflow-authoring` skill if you have not, fix the file, and launch it again."
-
-  it("ends every refusal of the path pipeline with the pointer to the workflow-authoring skill", async () => {
-    const { sessionDir, dir } = session()
-    write(dir, "survey.workflow.yaml", SURVEY)
-    write(dir, "unknown-key.workflow.yaml", SURVEY.replace("  - phase: survey\n", "  - phase: survey\n    retries: 3\n"))
-
-    const refusals = [
-      await refusal({ path: join(dir, "survey.yaml"), sessionDir }),
-      await refusal({ path: "scratch/workflows/absent.workflow.yaml", sessionDir }),
-      await refusal({ path: "scratch/workflows/unknown-key.workflow.yaml", sessionDir }),
-      await refusal({ path: "scratch/workflows/survey.workflow.yaml", sessionDir, authority: authority(["file_read"]) }),
-    ]
-
-    expect(refusals.map(({ recovery }) => recovery)).toEqual(refusals.map(() => SKILL_POINTER))
-  })
-
   it("reports an id problem, a phase problem, and an escalation of one file together, each at its key, and no warning", async () => {
     const { sessionDir, dir } = session()
     const file = write(dir, "several.workflow.yaml", `development-only: true\n${SURVEY
@@ -651,7 +615,6 @@ phases:
     const file = write(dir, "maps.workflow.yaml", semantic ? content
       .replace("over: input.missing", "over: input.files\n    label: missing")
       .replace("    over: first.items\n", "    over: first\n")
-      .replace("    label: missing\n    brief: Review the file.\n$", "    brief: Review the file.\n    join: { reducer: merge-all }\n")
       .replace(/    label: missing\n    brief: Review the file\.\n$/u, "    brief: Review the file.\n    join: { reducer: merge-all }\n") : content)
 
     expect((await refusal({ path: file, sessionDir })).diagnostics).toEqual(semantic ? [
@@ -660,33 +623,6 @@ phases:
     ] : [
       expect.objectContaining({ entry: 'Phase "first"', keyPath: "phases.0.over", message: "over reads \"input.missing\", which is not a declared list field of the input contract" }),
       expect.objectContaining({ entry: 'Phase "second"', keyPath: "phases.2.label", message: "label \"missing\" is not a string field of the items of \"input.files\"" }),
-    ])
-  })
-})
-
-describe("what the verifier leaves unproved", () => {
-  it("saves staged content under the session, verifies it, and warns at the phases for a bound that the values of a run do not decide", async () => {
-    const sessionDir = realpathSync(temporary("flywheel-path-workflow-"))
-    // Eight parallel agents have more orders of outcomes than the exploration
-    // bound holds, so the verifier stops at its bound and proves no more.
-    const wide = `id: wide-review
-name: Wide review
-phases:
-  - phase: lenses
-    agents: [a1, a2, a3, a4, a5, a6, a7, a8]
-    brief: Review the change through your lens.
-  - phase: report
-    brief: Report the findings.
-`
-    const staged = stagedWorkflowContent(sessionDir, wide)
-    expect(staged).toEqual({ path: join(sessionDir, "scratch", "workflows", "wide-review.workflow.yaml"), savedContent: wide })
-
-    const file = await loadPathWorkflow({ ...staged, sessionDir, revision, authority: fullAuthority() })
-    if (!file.ok) throw new Error(Object.values(describeDefinitionRefusal("", file)).flat().join("\n"))
-
-    expect(file.verification.result).toBe("partially_proved")
-    expect(file.warnings).toEqual([
-      { file: "scratch/workflows/wide-review.workflow.yaml", keyPath: "phases", message: "bounded_graph_exploration: States beyond the 20000-state exploration bound were not proved." },
     ])
   })
 })

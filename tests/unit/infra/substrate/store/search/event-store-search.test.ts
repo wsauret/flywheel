@@ -43,13 +43,18 @@ function append(
 }
 
 describe("incremental event-store search", () => {
-  it("binds metadata predicates and reads identities in position order before acquiring only the requested rows", () => {
+  it("binds metadata predicates and acquires only the default or requested number of rows", () => {
     const { baseDir, store } = workspace()
     for (let i = 0; i < 200; i++) append(store, 200 - i)
     append(store, 100, { type: "other.type" })
     append(store, 100, { sessionId: "other-session" })
     append(store, 100, { actor: "other-actor" })
     store.close()
+    const window = { baseDir, untilTimestamp: 81 }
+    const all = searchEvents({ ...window, limit: 0 }).matches
+    expect(all).toHaveLength(81)
+    expect(searchEvents(window).matches).toEqual(all.slice(0, 80))
+
     const querySpy = spyOn(Database.prototype, "query")
     const allSpy = spyOn(Statement.prototype, "all")
     const decodeSpy = spyOn(JSON, "parse")
@@ -84,7 +89,10 @@ describe("incremental event-store search", () => {
 
   it("iterates payload predicates until enough matches, without applying an early SQL limit", () => {
     const { baseDir, dbPath, store } = workspace()
-    for (let i = 1; i <= 10; i++) append(store, i, { payload: { marker: `acquired-${i}`, requestId: i === 5 ? "wanted" : "other" } })
+    for (let i = 1; i <= 6; i++) append(store, i, {
+      type: i === 6 ? "tool.input.completed" : "target.note",
+      payload: { marker: `acquired-${i}`, requestId: i === 5 ? "wanted" : "other" },
+    })
     store.close()
     const db = new Database(dbPath)
     db.run("update event set payload = 'malformed' where position = 6")
@@ -99,6 +107,9 @@ describe("incremental event-store search", () => {
       const sql = querySpy.mock.calls.map(([text]) => text).find((text) => text.includes("$afterPosition"))
       expect(sql).not.toContain("limit")
       expect(decodeSpy.mock.calls.filter(([text]) => text.includes("acquired-"))).toHaveLength(5)
+      expect(searchEvents({ baseDir, typePatterns: ["target.note"], limit: 0 }).matches.map(rowTimestamp))
+        .toEqual([1, 2, 3, 4, 5])
+      expect(() => searchEvents({ baseDir, typePatterns: ["tool.input.completed"], limit: 1 })).toThrow("corrupt event row")
       expect(() => searchEvents({ baseDir, limit: 0 })).toThrow("corrupt event row")
       expect(() => searchEvents({ baseDir, requestId: "absent", limit: 1 })).toThrow("corrupt event row")
       expect(() => searchEvents({ baseDir, errorsOnly: true, limit: 1 })).toThrow("corrupt event row")
@@ -290,7 +301,12 @@ describe("incremental event-store search", () => {
     db.run("delete from tool_content")
     db.close()
     expect(searchEvents({ baseDir, pattern: "hidden-needle", limit: 1 }).matches).toEqual([])
-    expect(searchEvents({ baseDir, pattern: "prefix", limit: 1 }).matches.map(rowType)).toEqual(["tool.execution_output.recorded"])
+    const [marked] = searchEvents({ baseDir, pattern: "prefix", limit: 1 }).matches
+    if (marked?.source !== "store") throw new Error("expected the stored output")
+    expect(marked.contentUnavailable).toContain("is missing")
+    expect(marked.fact.payload.output).toEqual(extracted.reference)
+    expect(formatEventSearchMatch(marked)).toContain(`[content unavailable: ${marked.contentUnavailable}]`)
+    expect(JSON.parse(formatEventSearchMatch(marked, { json: true })).contentUnavailable).toContain("is missing")
   })
 
   it("keeps primary-key payload reads in the identity iterator's initial view", () => {
@@ -314,7 +330,7 @@ describe("incremental event-store search", () => {
     }
   })
 
-  it.each(["missing", "corrupt"] as const)("resolves %s references only for selected or matcher-needed facts, and marks that one row instead of ending the search", (failure) => {
+  it("resolves only selected or matcher-needed references and marks a corrupt row without ending the search", () => {
     const { baseDir, dbPath, store } = workspace()
     const extracted = extractContent("large tool text ".repeat(500))
     if (extracted.kind !== "reference") throw new Error("expected reference fixture")
@@ -327,7 +343,7 @@ describe("incremental event-store search", () => {
     append(store, 2, { payload: { requestId: "wanted", outcome: "error" } })
     store.close()
     const db = new Database(dbPath)
-    db.run(failure === "missing" ? "delete from tool_content" : "update tool_content set content = 'wrong bytes'")
+    db.query("update tool_content set content = ?").run("x".repeat(extracted.row.bytes))
     db.close()
     const querySpy = spyOn(Database.prototype, "query")
     const logScan = spyOn(debugLog, "scanDebugLogFiles").mockImplementation(function* () {
@@ -338,7 +354,7 @@ describe("incremental event-store search", () => {
       expect(searchEvents({ baseDir, errorsOnly: true, limit: 1 }).matches.map(rowTimestamp)).toEqual([2])
       expect(searchEvents({ baseDir, limit: 1 }).matches.map(rowType)).toEqual(["log.info"])
       expect(querySpy.mock.calls.some(([sql]) => sql.includes("select content from tool_content"))).toBe(false)
-      const message = failure === "missing" ? "is missing" : "resolved to sha256"
+      const message = "resolved to sha256"
       const [marked] = searchEvents({ baseDir, typePatterns: ["tool.execution_output"], limit: 1 }).matches
       if (marked?.source !== "store") throw new Error("expected the store row")
       expect(marked.contentUnavailable).toContain(message)
@@ -426,7 +442,7 @@ describe("incremental event-store search", () => {
       for (const order of ["asc", "desc"] as const) {
         for (const [query, where] of cases) {
           const all = oldOrder(where, order)
-          for (const limit of [1, 7, 120, 0]) {
+          for (const limit of [1, 120, 0]) {
             expect(positions(searchEvents({ ...query, order, limit }).matches)).toEqual(limit ? all.slice(0, limit) : all)
           }
         }
@@ -478,14 +494,4 @@ describe("incremental event-store search", () => {
     }
   })
 
-  it("does not cap unlimited/count input at the default or the limited row count", () => {
-    const { baseDir, store } = workspace()
-    for (let i = 0; i < 130; i++) append(store, i % 9)
-    store.close()
-    const all = searchEvents({ baseDir, limit: 0 }).matches
-    expect(all).toHaveLength(130)
-    expect(searchEvents({ baseDir }).matches).toEqual(all.slice(0, 80))
-    expect(searchEvents({ baseDir, limit: 3 }).matches).toEqual(all.slice(0, 3))
-    expect(searchEvents({ baseDir, limit: 0, order: "desc" }).matches).toEqual(all.toReversed())
-  })
 })

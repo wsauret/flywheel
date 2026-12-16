@@ -3,32 +3,20 @@ import { createOrderedLane } from "../../../../src/infra/async/ordered-lane.js"
 import { createBackgroundLane } from "../../../../src/infra/diagnostics/operation-log.js"
 
 describe("createOrderedLane", () => {
-  test("starts each task after the tasks queued before it, and a failure stops none of them", async () => {
-    const lane = createOrderedLane()
+  test("runs queued tasks in order after failure and signals idle only after the last rejection", async () => {
     const observed: string[] = []
+    const lane = createOrderedLane(() => { observed.push("idle") })
     const gate = Promise.withResolvers<void>()
     const first = lane.run(async () => { observed.push("first start"); await gate.promise; observed.push("first end"); throw new Error("first failed") })
     const second = lane.run(() => { observed.push("second"); return "second" })
+    const last = lane.run(() => { observed.push("last"); throw new Error("last failed") })
     gate.resolve()
 
     await expect(first).rejects.toThrow("first failed")
     expect(await second).toBe("second")
+    await expect(last).rejects.toThrow("last failed")
     await lane.settled()
-    expect(observed).toEqual(["first start", "first end", "second"])
-  })
-
-  test("calls onIdle once when the last queued task settles, so a keyed owner can evict the lane", async () => {
-    const onIdle = mock(() => {})
-    const lane = createOrderedLane(onIdle)
-    const gate = Promise.withResolvers<void>()
-    const first = lane.run(() => gate.promise)
-    const second = lane.run(() => Promise.reject(new Error("second failed")))
-    gate.resolve()
-    await first
-    await expect(second).rejects.toThrow("second failed")
-    await lane.settled()
-    await Promise.resolve()
-    expect(onIdle).toHaveBeenCalledTimes(1)
+    expect(observed).toEqual(["first start", "first end", "second", "last", "idle"])
   })
 })
 

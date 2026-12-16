@@ -166,15 +166,7 @@ describe("applySkillLifecycleTransitions", () => {
     expect(existsSync(join(ownedSkillStoreDirs(DIRS).project, "ancient"))).toBe(true);
   });
 
-  it("dry run reports the plan without moving anything", async () => {
-    writeSkill("ancient", "flywheel", 120);
-    const report = await prune([], { dryRun: true });
-
-    expect(report.archived).toEqual(["ancient"]);
-    expect(existsSync(join(ownedSkillStoreDirs(DIRS).project, "ancient"))).toBe(true);
-  });
-
-  it("ignores the pruner's own lifecycle facts when anchoring activity", async () => {
+  it("dry run ignores prior prune activity and reports the archive without moving the package", async () => {
     writeSkill("boomerang", "flywheel", 120);
     // A prior prune archived it recently; the user then restored it. The
     // pruner-origin fact must not read as fresh activity, or a restored
@@ -203,5 +195,6 @@ describe("applySkillLifecycleTransitions", () => {
     };
     const report = await prune([prunerFact], { dryRun: true });
     expect(report.archived).toEqual(["boomerang"]);
+    expect(existsSync(join(ownedSkillStoreDirs(DIRS).project, "boomerang"))).toBe(true);
   });
 });

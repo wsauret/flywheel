@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, setSystemTime, test } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
 import { createProjectStateSessionManager, createProjectStateSessionsService, type ProjectStateSessionCommand } from "../../../../../src/orchestration/app-service/project-state/project-state-sessions.js"
 import { createSessionManager, ParentPublicationContendedError, type SessionManager, type SessionMetadataChange } from "../../../../../src/orchestration/session/manager.js"
 import { cleanupTmpRoot, makeDeps, makeTmpDir } from "../../session/_session-manager-fixtures.js"
@@ -8,7 +8,7 @@ const assignment = roles.worker
 const catalog = { sessions: [], errors: [] }
 const returnedNotice = { senderSessionId: "sender", notification: { key: "returned:c:msg:sender:ask-1", text: "<returned_messages session_id=\"c\" reason=\"deleted\">" } }
 
-function fakeManager() {
+function fakeManager(rows: Awaited<ReturnType<SessionManager["listMetadata"]>> = catalog) {
   const calls: unknown[][] = []
   let subscriber: ((change: SessionMetadataChange) => void) | undefined
   const record = (name: string, ...args: unknown[]) => { calls.push([name, ...args]) }
@@ -21,9 +21,9 @@ function fakeManager() {
     async createChat(input) { record("createChat", input); return "chat-id" },
     async forkChat(id) { record("forkChat", id); return "fork-id" },
     async createChatFromContext(id, messages) { record("createChatFromContext", id, messages); return "context-chat-id" },
-    async listMetadata() { record("listMetadata"); return catalog },
-    async listActive() { record("listActive"); return catalog },
-    async listForIds(ids) { record("listForIds", ids); return catalog },
+    async listMetadata() { record("listMetadata"); return rows },
+    async listActive() { record("listActive"); return rows },
+    async listForIds(ids) { record("listForIds", ids); return rows },
     async read(id) { record("read", id); return null },
     async updateLifecycleState(id, state) { record("updateLifecycleState", id, state) },
     async publishActivation(id, facts) { record("publishActivation", id, facts) },
@@ -53,15 +53,13 @@ function fakeManager() {
 
 function connected(manager: SessionManager, work: Parameters<typeof createProjectStateSessionsService>[1] = {}) {
   const service = createProjectStateSessionsService(manager, work)
-  let changeListener: ((change: SessionMetadataChange) => void) | undefined
   const client = createProjectStateSessionManager({
     request: (command) => service.request(structuredClone(command)),
     subscribe(listener) {
-      changeListener = listener
-      return service.subscribe((change) => changeListener?.(structuredClone(change)))
+      return service.subscribe((change) => listener(structuredClone(change)))
     },
   })
-  return { service, client, close: () => {} }
+  return { client }
 }
 
 afterEach(() => cleanupTmpRoot())
@@ -74,35 +72,6 @@ describe("project state session boundary", () => {
     await expect(service.request({ kind: "session.admit-child-deletion", id: "s", extra: true })).rejects.toThrow()
     await expect(service.request({ kind: "session.update-lifecycle", id: "s", lifecycleState: "paused" })).rejects.toThrow()
     expect(fake.calls).toEqual([])
-  })
-
-  test("converts the project-state launchedFrom tool identity", async () => {
-    const fake = fakeManager()
-    const service = createProjectStateSessionsService(fake.manager)
-
-    await service.request({
-      kind: "session.publish-workflow",
-      input: {
-        id: "w",
-        description: "work",
-        workflowDefinitionId: "implementation",
-        initialRoles: roles,
-        facts: [],
-        launchedFrom: { parentSessionId: "parent", conversationId: "conversation", toolUseId: "tool-use" },
-      },
-    })
-
-    expect(fake.calls).toEqual([[
-      "publishWorkflow",
-      {
-        id: "w",
-        description: "work",
-        workflowDefinitionId: "implementation",
-        initialRoles: roles,
-        facts: [],
-        launchedFrom: { parentSessionId: "parent", conversationId: "conversation", toolUseId: "tool-use" },
-      },
-    ]])
   })
 
   test("carries a fork's history, assignment, and parent conversation through the state worker boundary", async () => {
@@ -145,12 +114,11 @@ describe("project state session boundary", () => {
   })
 
   test("preserves launchedFrom tool identity across catalog responses", async () => {
-    const fake = fakeManager()
     const launchedCatalogRow = {
       id: "w",
       kind: "workflow-agent" as const,
       workflowMembership: { kind: "attempt" as const, workflowId: "run", attemptId: "attempt" },
-      lifecycleState: "inactive" as const,
+      lifecycleState: "active" as const,
       createdAt: "2026-09-17T00:00:00.000Z",
       lastUpdated: "2026-09-17T00:00:00.000Z",
       label: "work",
@@ -159,26 +127,17 @@ describe("project state session boundary", () => {
       conversationId: "agent-conversation",
       launchedFrom: { parentSessionId: "parent", toolUseId: "tool-use" },
     }
-    fake.manager.listMetadata = async () => ({ sessions: [launchedCatalogRow], errors: [] })
-    fake.manager.listActive = async () => ({ sessions: [launchedCatalogRow], errors: [] })
-    fake.manager.listForIds = async () => ({ sessions: [launchedCatalogRow], errors: [] })
+    const launched = { sessions: [launchedCatalogRow], errors: [] }
+    const fake = fakeManager(launched)
     const { client } = connected(fake.manager)
 
-    expect((await client.listMetadata()).sessions[0]?.launchedFrom).toEqual({
-      parentSessionId: "parent",
-      toolUseId: "tool-use",
-    })
-    expect((await client.listActive()).sessions[0]?.launchedFrom).toEqual({
-      parentSessionId: "parent",
-      toolUseId: "tool-use",
-    })
-    expect((await client.listForIds(["w"])).sessions[0]?.launchedFrom).toEqual({
-      parentSessionId: "parent",
-      toolUseId: "tool-use",
-    })
+    expect(await client.listMetadata()).toEqual(launched)
+    expect(await client.listActive()).toEqual(launched)
+    expect(await client.listForIds(["w", "missing"])).toEqual(launched)
+    expect(fake.calls).toEqual([["listMetadata"], ["listActive"], ["listForIds", ["w", "missing"]]])
   })
 
-  test("maps every asynchronous manager method with exact parameters and results", async () => {
+  test("forwards manager commands, including workflow launch identity, with exact parameters and results", async () => {
     const fake = fakeManager()
     const { client } = connected(fake.manager, {
       async interruptOwed(sessionId) { fake.calls.push(["interruptOwed", sessionId]); return true },
@@ -203,9 +162,6 @@ describe("project state session boundary", () => {
       { kind: "assistant" as const, content: "side answer" },
     ]
     expect(await client.createChatFromContext("source", capturedContext)).toBe("context-chat-id")
-    expect(await client.listMetadata()).toEqual(catalog)
-    expect(await client.listActive()).toEqual(catalog)
-    expect(await client.listForIds(["a", "b"])).toEqual(catalog)
     expect(await client.read("c")).toBeNull()
     await client.updateLifecycleState("c", "active")
     const activationFacts = [{
@@ -243,7 +199,7 @@ describe("project state session boundary", () => {
       ["adoptWorkflow", adoption],
       ["createChat", { id: "c", initialState: "inactive", initialRoles: roles }],
       ["forkChat", "source"], ["createChatFromContext", "source", capturedContext],
-      ["listMetadata"], ["listActive"], ["listForIds", ["a", "b"]], ["read", "c"],
+      ["read", "c"],
       ["updateLifecycleState", "c", "active"],
       ["publishActivation", "c", activationFacts],
       ["updateLabel", "c", { label: "Long", shortLabel: "Short" }, "user"],
@@ -271,7 +227,9 @@ describe("project state session boundary", () => {
     })
     const { client } = connected(fake.manager)
 
-    expect((await client.read("legacy"))?.executionCwd).toBeUndefined()
+    expect(await client.read("legacy")).toEqual({
+      kind: "chat", command: "chat", conversationId: "legacy", label: "Legacy", lastUpdated: "then", lifecycleState: "inactive",
+    })
     expect(await client.listMetadata()).toEqual(await fake.manager.listMetadata())
   })
 
@@ -346,25 +304,6 @@ describe("project state session boundary", () => {
       expect(fake.calls.filter(([name]) => name === "listForIds")).toEqual(ids.map((id) => ["listForIds", [id]]))
       expect(fake.calls.filter(([name]) => name === "listActive")).toHaveLength(1)
     }
-  })
-
-  test("gives each catalog reader of a batch what its own read returns, even for sessions updated in the same millisecond", async () => {
-    const real = createSessionManager(makeDeps(makeTmpDir()))
-    const { client } = connected(real)
-    setSystemTime(new Date("2026-10-25T00:00:00.000Z"))
-    const [a, b, c] = [await real.createChat({ name: "a" }), await real.createChat({ name: "b" }), await real.createChat({ name: "c" })]
-    setSystemTime()
-    // The manager orders sessions of one timestamp by the order in which their
-    // reads finish, so every session is read once before the comparison: then
-    // that order is the order of the ids the manager receives.
-    await real.listForIds([a, b, c])
-    const requests = [[b, a, b, "missing"], [a, b], [c, a], [b, a, b, "missing"]]
-    const alone = []
-    for (const ids of requests) alone.push(await real.listForIds(ids))
-
-    const batched = await Promise.all(requests.map((ids) => client.listForIds(ids)))
-
-    expect(batched).toEqual(alone)
   })
 
   test("never lets a write overtake a read issued before it, and a read after a write sees it", async () => {

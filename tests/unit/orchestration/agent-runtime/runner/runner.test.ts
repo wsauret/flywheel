@@ -18,6 +18,8 @@ import { createForegroundBashHoldController } from "../../../../../src/orchestra
 import { capabilityAccessHolding, testGrant } from "../tools/_fixtures.js"
 import { composeRealmModuleSnapshot } from "../../../../../src/orchestration/module-contract/module-composition.js"
 import { ProviderRuntimeCache } from "../../../../../src/orchestration/agent-runtime/request/provider-runtime-cache.js"
+import type { ProviderErrorCopy } from "../../../../../src/infra/providers/llm/errors/provider-error-copy"
+import { describeAgentFailure, formatAgentFailure } from "../../../../../src/orchestration/agent-runtime/runner/failure-message"
 import { AllCandidatesExhaustedError } from "../../../../../src/orchestration/agent-runtime/llm/errors.js"
 import { renderSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js"
 import { ChatTurnMailbox } from "../../../../../src/orchestration/chat/turn-mailbox.js"
@@ -46,16 +48,17 @@ function streamingClientFactory(streamWithTools: (options: StreamOptions) => Asy
   })
 }
 
-function withProviderCleanup(create: LLMClientFactory, cleanup: () => Promise<void>): LLMClientFactory {
+function withProviderCleanup(create: LLMClientFactory, cleanup: (end: "interrupt" | "normal") => Promise<void>): LLMClientFactory {
   return async (...args) => {
     const lifetime = args[3]
-    if (lifetime) await Effect.runPromise(Scope.addFinalizer(lifetime.scope, Effect.promise(cleanup)))
+    if (lifetime) await Effect.runPromise(Scope.addFinalizerExit(lifetime.scope, (exit) =>
+      Effect.promise(() => cleanup(Exit.hasInterrupts(exit) ? "interrupt" : "normal"))))
     return create(...args)
   }
 }
 
 describe("LiveAgent RunnerPhase + Deferred", () => {
-  test("send() preserves execution identity", async () => {
+  test("a second send leaves the running request and its execution identity intact", async () => {
     const requests: StreamOptions[] = []
     const runner = newTestRunner(
       makeOptions({
@@ -70,6 +73,7 @@ describe("LiveAgent RunnerPhase + Deferred", () => {
     )
 
     runner.send("hello")
+    runner.send("ignored")
     const result = await runner.done
     expect(result.terminal).toEqual({ kind: "completed" })
     expect(result.providerSessionKey).toBe(runner.providerSessionKey)
@@ -110,10 +114,7 @@ describe("LiveAgent RunnerPhase + Deferred", () => {
 
     runner.send("use recall")
     await entered.promise
-    let eventLoopProgressed = false
-    queueMicrotask(() => { eventLoopProgressed = true })
-    await Promise.resolve()
-    expect(eventLoopProgressed).toBe(true)
+    expect(requests).toBe(1)
     release.resolve({
       hits: [{ index: 0, entryId: "entry", role: "user", summary: "found", snippet: "Unique [lockneedle] survives." }],
       totalMatches: 1,
@@ -123,7 +124,7 @@ describe("LiveAgent RunnerPhase + Deferred", () => {
     expect(toolResult).toContain("Unique [lockneedle] survives.")
   })
 
-  test("successful completion releases provider resources after turn finalization, before done", async () => {
+  test("successful completion releases the provider normally after turn finalization, before done", async () => {
     let unsubscribeCalls = 0
     const order: string[] = []
     const releasing = Promise.withResolvers<void>()
@@ -132,11 +133,11 @@ describe("LiveAgent RunnerPhase + Deferred", () => {
     const runner = newTestRunner(
       makeOptions({
         agentRegistry: new Map(), agentsMd: "",
-        lifecycle: { kind: "one-shot", onTurnEnded: async () => { await Promise.resolve(); order.push("turn finalized") } },
+        lifecycle: { kind: "one-shot", signal: new AbortController().signal, onTurnEnded: async () => { await Promise.resolve(); order.push("turn finalized") } },
       }),
       withProviderCleanup(
         streamingClientFactory(async function* () { yield { kind: "done", stopReason: "end_turn" } }),
-        async () => { releasing.resolve(); await release.promise; order.push("provider released") },
+        async (end) => { releasing.resolve(); await release.promise; order.push(`provider released: ${end}`) },
       ),
       cache,
     )
@@ -154,7 +155,7 @@ describe("LiveAgent RunnerPhase + Deferred", () => {
     runner.abort()
 
     expect(unsubscribeCalls).toBe(1)
-    expect(order).toEqual(["turn finalized", "provider released", "done"])
+    expect(order).toEqual(["turn finalized", "provider released: normal", "done"])
   })
 
   test("releases a client that a request-time model change replaces before the replacement serves", async () => {
@@ -188,48 +189,18 @@ describe("LiveAgent RunnerPhase + Deferred", () => {
     expect(released).toEqual(["model-a", "model-b"])
   })
 
-  test("send() on running phase is a no-op (idempotent)", async () => {
-    let streamCalls = 0
-    const runner = newTestRunner(
-      makeOptions({
-        agentRegistry: new Map(),
-        agentsMd: "",
-      }),
-      streamingClientFactory(async function* () {
-        streamCalls++
-        yield { kind: "done", stopReason: "end_turn" }
-      }),
-    )
-
-    runner.send("first")
-    runner.send("second") // should be no-op
-    const result = await runner.done
-    expect(result.terminal).toEqual({ kind: "completed" })
-    // Only one stream call — the second send() did not fork a new loop
-    expect(streamCalls).toBe(1)
-  })
-
-  test("abort() on idle phase completes the Deferred with AgentAborted immediately", async () => {
-    const runner = newTestRunner(makeOptions(), makeFakeClientFactory())
-
-    // Do NOT call send() — abort before starting
-    runner.abort()
-
-    const result = await runner.done
-    expect(result.terminal.kind).toBe("aborted")
-    expect(result.providerSessionKey).toBe(runner.providerSessionKey)
-    expect(result.durationMs).toBe(0)
-  })
-
-  test("abort before start disposes its provider cache once", async () => {
+  test("abort before start returns the idle result and disposes its provider cache once", async () => {
     let unsubscribeCalls = 0
     const cache = new ProviderRuntimeCache<ModelClient>(() => () => { unsubscribeCalls += 1 })
     const runner = newTestRunner(makeOptions(), makeFakeClientFactory(), cache)
 
     runner.abort()
-    await runner.done
+    const result = await runner.done
     runner.abort()
 
+    expect(result.terminal.kind).toBe("aborted")
+    expect(result.providerSessionKey).toBe(runner.providerSessionKey)
+    expect(result.durationMs).toBe(0)
     expect(unsubscribeCalls).toBe(1)
   })
 
@@ -255,7 +226,8 @@ describe("LiveAgent RunnerPhase + Deferred", () => {
     expect(result.providerSessionKey).toBe(runner.providerSessionKey)
   })
 
-  test("done promise resolves with AgentRunResult containing failure on error", async () => {
+  test("provider failure releases the client and preserves its error copy in the completed result", async () => {
+    const copy: ProviderErrorCopy = { presentation: "provider.rate_limited", title: "Rate limited", message: "The provider throttled this request." }
     let releases = 0
     const runner = newTestRunner(
       makeOptions({
@@ -264,7 +236,7 @@ describe("LiveAgent RunnerPhase + Deferred", () => {
       }),
       withProviderCleanup(
         streamingClientFactory(async function* () {
-          throw new AllCandidatesExhaustedError({ message: "kaboom", recovery: { kind: "none" } })
+          throw new AllCandidatesExhaustedError({ message: "socket dropped", copy, recovery: { kind: "none" } })
         }),
         async () => { releases += 1 },
       ),
@@ -272,7 +244,10 @@ describe("LiveAgent RunnerPhase + Deferred", () => {
 
     runner.send("test")
     const result = await runner.done
-    expect(result.terminal.kind).toBe("api_error")
+    expect(result.terminal).toEqual({ kind: "api_error", message: "socket dropped", copy, recovery: { kind: "none" }, candidatesExhausted: true })
+    if (result.terminal.kind !== "api_error") throw new Error("expected api_error")
+    expect(describeAgentFailure(result.terminal)).toEqual(copy)
+    expect(formatAgentFailure(result.terminal)).toBe("Rate limited: The provider throttled this request.")
     expect(result.providerSessionKey).toBe(runner.providerSessionKey)
     runner.abort()
     expect(releases).toBe(1)
@@ -320,33 +295,25 @@ describe("LiveAgent RunnerPhase + Deferred", () => {
   // A hosted provider names the end of its lifetime from this exit: an
   // interrupt is a stop, anything else is an ordinary end. A workflow stops
   // its agents through their lifecycle signal, never through abort().
-  test.each([
-    ["abort()", "interrupt"],
-    ["the lifecycle signal", "interrupt"],
-    ["an ordinary end", "normal"],
-  ] as const)("the provider lifetime ends after %s as %s", async (stop, expected) => {
+  test.each(["abort()", "the lifecycle signal"] as const)("%s interrupts the provider lifetime", async (stop) => {
     const streamed = Promise.withResolvers<void>()
     const lifecycleStop = new AbortController()
-    const ended = Promise.withResolvers<"interrupt" | "normal">()
+    const ends: string[] = []
     const create = streamingClientFactory(async function* (options) {
       streamed.resolve()
-      if (stop !== "an ordinary end") await new Promise<void>((resolve) => { options.signal?.addEventListener("abort", () => resolve(), { once: true }) })
+      await new Promise<void>((resolve) => { options.signal?.addEventListener("abort", () => resolve(), { once: true }) })
       yield { kind: "done", stopReason: "end_turn" }
     })
     const runner = newTestRunner(
       makeOptions({ agentRegistry: new Map(), agentsMd: "", lifecycle: { kind: "one-shot", signal: lifecycleStop.signal } }),
-      async (...args) => {
-        const lifetime = args[3]
-        if (lifetime) await Effect.runPromise(Scope.addFinalizerExit(lifetime.scope, (exit) => Effect.sync(() => { ended.resolve(Exit.hasInterrupts(exit) ? "interrupt" : "normal") })))
-        return create(...args)
-      },
+      withProviderCleanup(create, async (end) => { ends.push(end) }),
     )
     runner.send("test")
     await streamed.promise
     if (stop === "abort()") runner.abort()
-    if (stop === "the lifecycle signal") lifecycleStop.abort()
+    else lifecycleStop.abort()
     await runner.done
-    expect(await ended.promise).toBe(expected)
+    expect(ends).toEqual(["interrupt"])
   })
 
   test("abort keeps done pending until the run's own unwind really settles", async () => {
@@ -452,9 +419,10 @@ describe("ordinary runtime request", () => {
       return prompt;
     };
 
-    expect(await promptFor(false, capabilityAccessHolding([]))).not.toContain("PINNED SNAPSHOT");
+    const disabled = await promptFor(false, capabilityAccessHolding([]));
+    expect(disabled).not.toContain("PINNED SNAPSHOT");
+    expect(disabled).not.toContain("Before making tool calls, send a brief preamble to the user explaining what you are about to do.");
     expect(await promptFor(true, capabilityAccessHolding([], testGrant("admitted review", ["learning"])))).toContain("PINNED SNAPSHOT");
-    expect(await promptFor(false, capabilityAccessHolding([]))).not.toContain("Before making tool calls, send a brief preamble to the user explaining what you are about to do.");
   });
 
 describe("prompt sources take effect at the person's message", () => {

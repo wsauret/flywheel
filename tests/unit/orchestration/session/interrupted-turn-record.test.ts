@@ -3,7 +3,7 @@ import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../src/inf
 import type { ConversationMessage } from "../../../../src/infra/providers/llm/conversation/conversation-message.js";
 import { createConversationTreeWriterController, type ConversationTreeWriterController } from "../../../../src/orchestration/chat/tree-writer";
 import { ConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree";
-import { interruptedTurnEnd, turnEndOfEntry, type TurnInterruption } from "../../../../src/orchestration/session/conversation/turn-end-record";
+import { turnEndOfEntry, type TurnEnd } from "../../../../src/orchestration/session/conversation/turn-end-record";
 import {
   assistantToolUseMessage,
   attachingProcess,
@@ -43,15 +43,13 @@ function interruptedResult(toolUseId: string): ConversationMessage {
   return { kind: "toolResult", toolUseId, content: [{ type: "text", text: "Tool 'search' was interrupted before a result was recorded." }], interrupted: true };
 }
 
-/** The turn's committed record text, read back as a successor would, after
- *  checking that the record saves the turn end `by` records. */
-async function landedRecord(by: TurnInterruption): Promise<string> {
+async function landedRecord(expected: TurnEnd): Promise<string> {
   const branch = await (await attachingProcess(ctx)).getBranch();
   const records = branch.filter((entry) => entry.kind === "message" && turnEndOfEntry(entry) !== undefined);
   expect(records).toHaveLength(1);
   const record = records[0];
   if (record?.kind !== "message") throw new Error("no turn-end record landed");
-  expect(turnEndOfEntry(record)).toEqual(interruptedTurnEnd(by));
+  expect(turnEndOfEntry(record)).toEqual(expected);
   return typeof record.message.content === "string" ? record.message.content : "";
 }
 
@@ -63,59 +61,16 @@ async function runToolTurn(result: ConversationMessage): Promise<void> {
   await writer.recordCanonicalMessage(result);
 }
 
-const INTERRUPTERS: TurnInterruption[] = ["person", "runtime", "replacement", "close"];
-
-describe.each(INTERRUPTERS)("the record of a turn interrupted by the %s", (by) => {
-  const who = by === "person" ? "The user interrupted this turn"
-    : by === "close" ? "The runtime interrupted this turn before it finished, because the user closed the chat."
-    : "The runtime interrupted this turn";
-
-  it("a cut running tool call is stated, in the loop's copy and the tree alike (chat, step, and follow-up park)", async () => {
-    await runToolTurn(interruptedResult("call-1"));
-    const held = await writer.commitTurnEnd(by);
-    await writer.flushSavePoint();
-    expect(held.content).toContain(who);
-    expect(held.content).toContain(CUT_CLAIM);
-    expect(await landedRecord(by)).toBe(String(held.content));
-  });
-
-  it("a cut model stream after every command finished states only who interrupted (chat, step, and follow-up park)", async () => {
-    await runToolTurn(toolResultMessage("call-1", "done"));
-    await writer.flushSavePoint();
-    const held = await writer.commitTurnEnd(by);
-    await writer.flushSavePoint();
-    expect(held.content).toContain(who);
-    expect(held.content).not.toContain(CUT_CLAIM);
-    expect(await landedRecord(by)).toBe(String(held.content));
-  });
-
-  it("a record written while the cut turn still settles reads the results that land ahead of it (runtime cut)", async () => {
-    await writer.commitUserTurn("fix the parser");
-    writer.beginTurn();
-    await writer.recordCanonicalMessage(assistantToolUseMessage("call-1"));
-    await writer.commitTurnEnd(by);
-    // The cut tool settles after the record was asked for.
-    await writer.recordCanonicalMessage(interruptedResult("call-1"));
-    await writer.endTurn();
-    const landed = await landedRecord(by);
-    expect(landed).toContain(who);
-    expect(landed).toContain(CUT_CLAIM);
-  });
-
-  it("a record written after the turn ended reads its committed results (subagent pause)", async () => {
-    await runToolTurn(toolResultMessage("call-1", "done"));
-    await writer.endTurn();
-    const record = await writer.commitTurnEnd(by);
-    expect(record.content).not.toContain(CUT_CLAIM);
-    expect(await landedRecord(by)).toBe(String(record.content));
-  });
-});
-
 describe("the record of an interrupted turn", () => {
-  it("a finished tool batch of an earlier, resumed turn is not this turn's cut", async () => {
+  it("reports the user's tool cut live and on disk without carrying it into the resumed turn", async () => {
     await runToolTurn(interruptedResult("call-1"));
-    await writer.commitTurnEnd("person");
+    const { content } = await writer.commitTurnEnd("person");
     await writer.flushSavePoint();
+    if (typeof content !== "string") throw new Error("expected a text turn-end record");
+    expect(content).toContain("The user interrupted this turn");
+    expect(content).toContain(CUT_CLAIM);
+    expect(content).toBe(await landedRecord({ reason: "paused", pausedBy: "person" }));
+
     await writer.endTurn();
     await writer.commitSystemTurn("Continue the interrupted turn.");
     writer.beginTurn();
@@ -124,11 +79,42 @@ describe("the record of an interrupted turn", () => {
     const branch = await (await attachingProcess(ctx)).getBranch();
     const records = branch.flatMap((entry) => entry.kind === "message" && turnEndOfEntry(entry) !== undefined ? [String(entry.message.content)] : []);
     expect(records).toHaveLength(2);
-    expect(records[0]).toContain(CUT_CLAIM);
+    expect(records[0]).toBe(content);
     expect(records[1]).not.toContain(CUT_CLAIM);
   });
 
-  it("records asked for while the turn runs land in the order they were asked for, however long each one's read of the branch takes, so a person's interrupt after the runtime's cut is the last turn end", async () => {
+  it("names the chat closure without claiming a finished command was cut", async () => {
+    await runToolTurn(toolResultMessage("call-1", "done"));
+    await writer.flushSavePoint();
+    const held = await writer.commitTurnEnd("close");
+    await writer.flushSavePoint();
+    expect(held.content).toBe("The runtime interrupted this turn before it finished, because the user closed the chat.");
+    expect(held.content).not.toContain(CUT_CLAIM);
+    expect(held.content).toBe(await landedRecord({ reason: "paused", pausedBy: "runtime", closed: true }));
+  });
+
+  it("records an interrupted result that settles after the runtime asks for a planned stop", async () => {
+    await writer.commitUserTurn("fix the parser");
+    writer.beginTurn();
+    await writer.recordCanonicalMessage(assistantToolUseMessage("call-1"));
+    await writer.commitTurnEnd("replacement");
+    await writer.recordCanonicalMessage(interruptedResult("call-1"));
+    await writer.endTurn();
+    const landed = await landedRecord({ reason: "paused", pausedBy: "runtime", planned: true });
+    expect(landed).toContain("The runtime interrupted this turn");
+    expect(landed).toContain(CUT_CLAIM);
+  });
+
+  it("reads committed results when the runtime interrupts after the turn ends", async () => {
+    await runToolTurn(toolResultMessage("call-1", "done"));
+    await writer.endTurn();
+    const record = await writer.commitTurnEnd("runtime");
+    expect(record.content).toContain("The runtime interrupted this turn");
+    expect(record.content).not.toContain(CUT_CLAIM);
+    expect(record.content).toBe(await landedRecord({ reason: "paused", pausedBy: "runtime" }));
+  });
+
+  it("keeps the user interrupt last even when the earlier replacement reads the branch more slowly", async () => {
     await writer.commitUserTurn("fix the parser");
     writer.beginTurn();
     const readBranch = ConversationTree.prototype.getBranch;
@@ -138,13 +124,16 @@ describe("the record of an interrupted turn", () => {
       return readBranch.call(this);
     });
     const cut = writer.commitTurnEnd("replacement");
-    await writer.commitTurnEnd("person");
-    slowRead.resolve();
+    try {
+      await writer.commitTurnEnd("person");
+    } finally {
+      slowRead.resolve();
+      branchReads.mockRestore();
+    }
     await cut;
-    branchReads.mockRestore();
     await writer.endTurn();
     const branch = await (await attachingProcess(ctx)).getBranch();
     const ends = branch.flatMap((entry) => entry.kind === "message" ? [turnEndOfEntry(entry)].filter((end) => end !== undefined) : []);
-    expect(ends).toEqual([interruptedTurnEnd("replacement"), interruptedTurnEnd("person")]);
+    expect(ends).toEqual([{ reason: "paused", pausedBy: "runtime", planned: true }, { reason: "paused", pausedBy: "person" }]);
   });
 });

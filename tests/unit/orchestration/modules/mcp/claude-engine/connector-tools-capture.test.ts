@@ -37,12 +37,13 @@ async function refusal(answer: Promise<unknown>): Promise<ConnectorToolsRefusal 
 }
 
 describe("createDebugToolCapture", () => {
-  test("reads the connector's tools from the real count block exactly", async () => {
+  test("ignores credentials before capture and reads the real count block exactly", async () => {
     const headers = FIXTURE.filter((line) => /^\s*"?(?:proxy-authorization|authorization|x-api-key|api-key|set-cookie|cookie)"?:/iu.test(line));
     expect(headers.length).toBeGreaterThan(0);
     for (const line of headers) expect(line.trim()).toBe("authorization: \"***\",");
 
     const capture = createDebugToolCapture();
+    capture.onLine("    authorization: \"abc123\",");
     const tools = await capture.capture(SERVER, feeding(capture, FIXTURE));
 
     expect(tools.map((tool) => tool.name)).toEqual(["batch", "create", "delete", "export", "guide", "query", "read", "update"].map((name) => `mcp__${SERVER}__${name}`));
@@ -94,12 +95,6 @@ describe("createDebugToolCapture", () => {
     const tool = { name: `mcp__${SERVER}__fidelity`, description, input_schema: { type: "object", properties: { "with-dash": { type: "number", minimum: -1, maximum: 1e21 }, flag: { type: "boolean", default: false }, empty: { type: "object", properties: {}, required: [] }, nothing: { default: null } } } };
     const capture = createDebugToolCapture();
     expect(await capture.capture(SERVER, feeding(capture, countBlock([tool, { name: "mcp__other__tool", input_schema: { type: "object" } }])))).toStrictEqual([tool]);
-  });
-
-  test("drops lines that arrive while no capture runs", async () => {
-    const capture = createDebugToolCapture();
-    capture.onLine("    authorization: \"abc123\",");
-    expect((await capture.capture(SERVER, feeding(capture, FIXTURE))).length).toBe(8);
   });
 
   test("refuses when no count block with the server's tools closes in time", async () => {

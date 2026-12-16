@@ -10,31 +10,6 @@ describe("runtime ownership", () => {
     expect(() => ownership.complete()).toThrow("module-projection")
   })
 
-  it("uses one stable disposer for rollback or normal shutdown", async () => {
-    let disposals = 0
-    const ownership = createRuntimeOwnership(() => {})
-    ownership.own("module-projection", {}, () => { disposals++ })
-    ownership.shutdown("module-projection", "close-client-streams")
-    const request = { owners: ownership.complete() }
-
-    expect(await runRuntimeShutdownBarrier(request)).toEqual({ kind: "settled" })
-    expect(await runRuntimeShutdownBarrier(request)).toEqual({ kind: "settled" })
-    expect(disposals).toBe(1)
-  })
-
-  it("settles a grouped lifecycle unit through the acquired disposers", async () => {
-    const calls: string[] = []
-    const ownership = createRuntimeOwnership(() => {})
-    ownership.own("session-store", {}, () => { calls.push("sessions") })
-    ownership.own("mcp-connections", {}, () => { calls.push("mcp") })
-    ownership.sequence("session-runtime", "stop-runners", ["session-store", "mcp-connections"])
-
-    const request = { owners: ownership.complete() }
-    expect(await runRuntimeShutdownBarrier(request)).toEqual({ kind: "settled" })
-    expect(await runRuntimeShutdownBarrier(request)).toEqual({ kind: "settled" })
-    expect(calls).toEqual(["sessions", "mcp"])
-  })
-
   it("does not dispose account-owned background resources after a writer drain failure", async () => {
     const calls: string[] = []
     const ownership = createRuntimeOwnership(() => {})

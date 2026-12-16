@@ -33,17 +33,14 @@ describe("conversation checkpoint tools", () => {
     const plan = () => planToolExposure({ kernel: testKernelToolDeps({ userDataRoot: root, checkpoint: owner }), modules: NO_MODULE_RUNTIMES, selected: new Set<string>() });
     return { root, store, reader, writer, owner, plan };
   }
-  it("exposes only own-conversation checkpoint tools independently of file selection", async () => {
-    const { plan } = fixture();
+  it("exposes checkpoint tools without file selection and isolates writes to the owning conversation", async () => {
+    const { root, owner, reader, plan } = fixture();
     const tools = (await plan()).tools;
     expect([...tools.keys()].filter((name) => name.startsWith("checkpoint_"))).toEqual(["checkpoint_read", "checkpoint_replace", "checkpoint_decide"]);
     expect([...tools.keys()].some((name) => name.startsWith("note_"))).toBe(false);
     const absent = await planToolExposure({ kernel: testKernelToolDeps(), modules: NO_MODULE_RUNTIMES });
     expect(absent.tools.has("checkpoint_replace")).toBe(false);
-  });
-  it("replaces one typed section, records exact decisions, and isolates another conversation", async () => {
-    const { root, owner, reader, plan } = fixture();
-    const tools = (await plan()).tools;
+
     const context = makeContext({ executionCwd: root, capabilities: promptCapabilities([{ name: "skill" }]) });
     const run = (name: string, input: { [key: string]: unknown }) => executePreparedTool(prepareToolCall({ id: name, name, input }, tools, admitEveryTool), context);
     expect((await run("checkpoint_replace", { section: "designIntent", value: { text: "Keep all decisions.", approved: true } })).outcome).toBe("ok");
@@ -167,7 +164,8 @@ describe("conversation checkpoint tools", () => {
     const tools = (await plan()).tools;
     const run = (name: string, input: { [key: string]: unknown }) => executePreparedTool(prepareToolCall({ id: name, name, input }, tools, admitEveryTool), makeContext({ executionCwd: root, capabilities: promptCapabilities([{ name: "skill" }]) }));
     await owner.replace("designIntent", { text: "Keep every decision.", approved: true });
-    const decisions = Array.from({ length: 110 }, (_, index) => ({ date: "2026-12-12", words: `[d${index}] ${"Keep the exact words of the user. ".repeat(6)}`, replaces: index === 0 ? null : `[d${index - 1}]` }));
+    // Cross both byte budgets with a few large entries rather than hundreds of writes.
+    const decisions = Array.from({ length: 9 }, (_, index) => ({ date: "2026-12-12", words: `[d${index}] ${"Keep the exact words of the user. ".repeat(64)}`, replaces: index === 0 ? null : `[d${index - 1}]` }));
     const last = { date: "2026-12-13", words: "[last] Page every decision.", replaces: null };
     for (const decision of decisions) expect(await run("checkpoint_decide", decision)).toMatchObject({ outcome: "ok", content: expect.stringMatching(SAVED) });
     const intentBytes = Number(/intent and decisions ([\d,]+) of/.exec(String((await run("checkpoint_decide", last)).content))?.[1]?.replaceAll(",", ""));
@@ -190,9 +188,9 @@ describe("conversation checkpoint tools", () => {
     expect(older).toBeGreaterThan(0);
     expect(overview.content).not.toContain(`[d${older - 1}] `);
     expect(overview.content).toContain(`[d${older}] `);
-    expect(overview.content).toContain("[d109] ");
+    expect(overview.content).toContain("[d8] ");
     expect(overview.content).toContain(last.words);
-    expect(overview.content.indexOf(last.words)).toBeLessThan(overview.content.indexOf("[d109] "));
+    expect(overview.content.indexOf(last.words)).toBeLessThan(overview.content.indexOf("[d8] "));
     // The opening after a reset has no output cap, and it still shows only the newest decisions within the intent limit.
     const stored = await owner.read();
     if (!stored) throw new Error("expected a saved checkpoint");

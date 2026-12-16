@@ -35,53 +35,31 @@ test("unchanged retained reads do not traverse history and advancing reads inspe
   for (const probe of probes) expect(probe).not.toHaveBeenCalled()
 })
 
-test.each([false, true])("ownership transfers are independent of catalog order (reverse=%s)", async (reverse) => {
-  let left = snapshot(2, [summary("transfer")])
+test.each([false, true])("ownership transfers preserve published summaries and measurements in either catalog order (reverse=%s)", async (reverse) => {
+  const original = summary("moved")
+  const kept = summary("kept")
+  let left = snapshot(2, [original, kept], [], async (run) => ({ ...run, totalToolCount: 4 }))
   let right = snapshot(5, [])
   const sources = [{ replay: async () => left }, { replay: async () => right }]
   const reader = createModuleToolHistoryReader(reverse ? sources.toReversed() : sources)
-  expect((await reader.replay()).position).toBe(7)
-  left = snapshot(3, [], ["transfer"])
-  const transferred = summary("transfer", 9)
-  right = snapshot(6, [transferred], ["transfer"])
-  const next = await reader.replay()
-  expect(next.position).toBe(9)
-  expect(next.summaries.get("transfer")).toBe(transferred)
-  expect([...next.changedToolUseIds]).toEqual(["transfer"])
-})
-
-test("a merged snapshot measures each summary through the owner that published it", async () => {
-  const counted = summary("counted")
-  const plain = summary("plain")
-  const reader = createModuleToolHistoryReader([
-    { replay: async () => snapshot(1, [counted], [], async (run) => ({ ...run, totalToolCount: 4 })) },
-    { replay: async () => snapshot(1, [plain]) },
-  ])
-  const merged = await reader.replay()
-  expect(await merged.measure(counted)).toEqual({ ...counted, totalToolCount: 4 })
-  expect(await merged.measure(plain)).toBe(plain)
-  const unowned = summary("unowned")
-  expect(await merged.measure(unowned)).toBe(unowned)
-})
-
-test("a published snapshot keeps its summaries and their owners when a later replay moves them", async () => {
-  const original = summary("moved")
-  const kept = summary("kept")
-  let left = snapshot(1, [original, kept], [], async (run) => ({ ...run, totalToolCount: 4 }))
-  let right = snapshot(1, [])
-  const reader = createModuleToolHistoryReader([{ replay: async () => left }, { replay: async () => right }])
   const published = await reader.replay()
+  expect(published.position).toBe(7)
   const transferred = summary("moved", 2)
   const added = summary("added")
-  left = snapshot(2, [kept], ["moved"], left.measure)
-  right = snapshot(2, [transferred, added], ["moved", "added"])
+  left = snapshot(3, [kept], ["moved"], left.measure)
+  right = snapshot(6, [transferred, added], ["moved", "added"])
   const next = await reader.replay()
+  expect(next.position).toBe(9)
+  expect([...next.changedToolUseIds].sort()).toEqual(["added", "moved"])
   expect([...next.summaries.keys()]).toEqual(["moved", "kept", "added"])
   expect(next.summaries.get("moved")).toBe(transferred)
   expect(published.summaries.get("moved")).toBe(original)
   expect([...published.summaries.entries()]).toEqual([["moved", original], ["kept", kept]])
   expect(await published.measure(original)).toEqual({ ...original, totalToolCount: 4 })
+  expect(await next.measure(kept)).toEqual({ ...kept, totalToolCount: 4 })
   expect(await next.measure(transferred)).toBe(transferred)
+  const unowned = summary("unowned")
+  expect(await next.measure(unowned)).toBe(unowned)
   // A replay that moves nothing answers the revision it already published.
   const unchanged = await reader.replay()
   expect(unchanged.summaries).toBe(next.summaries)

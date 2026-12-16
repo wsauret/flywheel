@@ -1,5 +1,4 @@
 import { describe, expect, it } from "bun:test";
-import { searchSignature } from "../../../../../src/orchestration/modules/code-mode/script/tool-catalog.js";
 import { boundedStringCodeModeOutput, type RuntimeTool, type RuntimeToolInput } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
 import { createCatalogRenderer } from "../../../../../src/orchestration/modules/code-mode/catalog.js";
 import { describeCodeModeTools } from "../../../../../src/orchestration/modules/code-mode/descriptors.js";
@@ -30,8 +29,9 @@ function catalogOf(runtime: ReturnType<typeof codeModeRuntimeOver>, revision: st
 
 const GOLDEN_TOOLS = eligible(
   tool("lookup", "Look things up\nsecond line", { type: "object", properties: { query: { type: "string", description: "Words" }, limit: { type: "number" } }, required: ["query"] }),
-  tool("linear.issue_get", "x".repeat(200), { type: "object", properties: { id: { type: "string" } }, required: ["id"] }),
-  tool("github.create-issue", "Create an issue", { type: "object", properties: { title: { type: "string" }, labels: { type: "array", items: { type: "string" } } } }),
+  tool("linear.issue_get", "Get issue"),
+  tool("github.nested.expensive", "x".repeat(200)),
+  tool("github.create-issue", "Create an issue"),
 );
 
 /** Recorded from the build before the catalog was held per revision, with the discovery rule moved to the tool
@@ -78,35 +78,11 @@ tools.lookup(input: {
 - slack`;
 
 describe("createCatalogRenderer", () => {
-  it("renders top-level signatures and a namespace index with discovery instructions", () => {
-    const text = render(eligible(
-      tool("zeta.issue", "Get issue\nwith details"),
-      tool("read", "Read a file", { type: "object", properties: { path: { type: "string" } } }),
-      tool("alpha.create-issue", "Create issue"),
-    ));
-    expect(text).toStartWith("The Code Mode catalog below lists available namespaces, not their individual tools.");
-    expect(text).toContain(`- ${searchSignature}\n\n## Top-level tools\n\ntools.read(input: {\n  path?: string,\n}): Promise<{`);
-    expect(text).toEndWith("}> // Read a file\n\n## Namespaces\n\n- alpha\n- zeta");
-  });
-
-  it("keeps every tool discoverable without advertising individual names or descriptions", () => {
-    const text = render(eligible(tool("alpha.nested.expensive", "x".repeat(200)), tool("alpha.cheap", "c"), tool("beta.cheap", "b")));
-    expect(text).toContain("## Namespaces\n\n- alpha\n- beta");
-    expect(text).not.toContain("expensive");
-    expect(text).not.toContain("cheap");
-    expect(text).not.toContain("x".repeat(120));
-  });
-
   it("names a declared namespace before its tools arrive, with the same text after", () => {
     const connecting = render(eligible(), ["linear"]);
     expect(connecting).toContain("## Namespaces\n\n- linear");
+    expect(connecting).not.toContain("## Top-level tools");
     expect(render(eligible(tool("linear.issue", "Get issue")), ["linear"])).toBe(connecting);
-  });
-
-  it("renders no catalog without code-only tools or namespaces, and no empty section", () => {
-    expect(render(eligible())).toBeUndefined();
-    expect(render(eligible(), ["linear"])).not.toContain("## Top-level tools");
-    expect(render(eligible(tool("lookup", "Look up")))).not.toContain("## Namespaces");
   });
 
   it("lists only code-only tools: the model is offered the direct tools themselves", () => {
@@ -119,13 +95,18 @@ describe("createCatalogRenderer", () => {
     expect(text).not.toContain("tools.read(");
   });
 
-  it("The held catalog text is byte-equal to a cold preparation for the same tools, and to the golden catalog text", () => {
+  it("matches the golden catalog cold and held, but renders each unrevisioned request afresh", () => {
     const runtime = codeModeRuntimeOver();
     const cold = catalogOf(runtime, "mcp:1", GOLDEN_TOOLS, ["slack", "linear"]);
     const held = catalogOf(runtime, "mcp:1", GOLDEN_TOOLS, ["slack", "linear"]);
     expect(cold).toBe(GOLDEN_CATALOG);
     expect(held).toBe(GOLDEN_CATALOG);
-    expect(catalogOf(codeModeRuntimeOver(), undefined, GOLDEN_TOOLS, ["slack", "linear"])).toBe(GOLDEN_CATALOG);
+    const live = codeModeRuntimeOver();
+    expect(catalogOf(live, undefined, eligible())).toBeUndefined();
+    expect(catalogOf(live, undefined, GOLDEN_TOOLS, ["slack", "linear"])).toBe(GOLDEN_CATALOG);
+    const topLevel = catalogOf(live, undefined, eligible(tool("write", "Write a file")));
+    expect(topLevel).toContain("// Write a file");
+    expect(topLevel).not.toContain("## Namespaces");
   });
 
   it("Ten hops at one MCP generation with 300 tools prepare the catalog once; a new generation prepares it once more", () => {
@@ -158,11 +139,5 @@ describe("createCatalogRenderer", () => {
     catalogOf(runtime, "mcp:2", tools);
     expect(preparedReads).toBe(2 * perPreparation);
     expect(nestedReads).toBe(0);
-  });
-
-  it("A surface without a revision renders each request's own tools", () => {
-    const runtime = codeModeRuntimeOver();
-    expect(catalogOf(runtime, undefined, eligible(tool("read", "Read a file")))).toContain("// Read a file");
-    expect(catalogOf(runtime, undefined, eligible(tool("write", "Write a file")))).toContain("// Write a file");
   });
 });

@@ -193,14 +193,9 @@ describe("a map loop with a latest record", () => {
     // each mapped item.
     const report = [...seen.entries()].find(([id]) => id.startsWith("map-loop:node:3"))?.[1];
     expect(JSON.stringify(report).match(/"round":4,"failed"/g)).toHaveLength(1);
-    expect(vm.freshViews().control.graph.nodes.filter(({ kind, ownership }) => kind === "item" && ownership._tag === "list" && ownership.parentNodeId === "map-loop:node:4").map((node) => node.kind === "item" ? node.key : "")).toEqual(["A", "B", "C", "D", "E", "F"]);
-  });
-
-  // Strict replay folds every join again and compares it with the recorded
-  // output, so a cold start reads the same record.
-  it("replays the run cold to the same control", async () => {
-    const { vm } = await run(mapLoop, scenario, AREAS);
-    expect(replayWorkflowControl(vm.events())).toEqual(vm.freshViews().control);
+    const cold = vm.freshViews().control;
+    expect(cold).toEqual(replayWorkflowControl(vm.events()));
+    expect(cold.graph.nodes.filter(({ kind, ownership }) => kind === "item" && ownership._tag === "list" && ownership.parentNodeId === "map-loop:node:4").map((node) => node.kind === "item" ? node.key : "")).toEqual(["A", "B", "C", "D", "E", "F"]);
   });
 
   // A Resume that runs a failed sweep agent again changes the seed, so the
@@ -312,12 +307,12 @@ describe("a reader outside a repeat", () => {
   // report, so an item that the reader runs on would have no identity.
   it("refuses to run over a keyed list that every round adds to, naming latest", () => {
     expect(() => compile(mapLoopWith("sweep.kept", "plan.targets"))).toThrow('Phase "test" over reads "plan.targets" from outside its repeat, which joins the list of every round, so a key that two rounds report repeats; join the phase with latest');
-    expect(compile(mapLoop).graph.nodes.find(({ id }) => id === "map-loop:node:2:round:1:node:2")).toMatchObject({ reducer: { id: "latest", seed: { nodeId: "map-loop:node:1", field: "kept" } } });
   });
 
   it("sizes the record for the seed and every round, and reads it whole without a rounds multiple", () => {
     const control = compile(mapLoop);
     const deepen = control.graph.nodes.find(({ id }) => id === "map-loop:node:2:round:1:node:2");
+    expect(deepen).toMatchObject({ reducer: { id: "latest", seed: { nodeId: "map-loop:node:1", field: "kept" } } });
     // The seed keeps at most 2 areas x 3 entries; each of 3 rounds adds at
     // most 3 targets x 3 entries.
     expect(deepen?.kind === "list" ? deepen.reducer.contract["items"]?.max : undefined).toBe(2 * 3 + 3 * 3 * 3);

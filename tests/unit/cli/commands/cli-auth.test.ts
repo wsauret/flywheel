@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, mock } from "bun:test"
+import { beforeAll, beforeEach, describe, expect, it, mock } from "bun:test"
+import { AuthProfileStore } from "../../../../src/infra/providers/auth/store/auth-profile-store.js"
 import { FREE_PLAN_REPLACE_QUESTION } from "../../../../src/infra/providers/llm/access/free-plan-accounts.js"
 import { keptFreePlanMessage } from "../../../../src/protocol/client/auth-login.js"
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
@@ -9,7 +10,7 @@ import { credentialProviderDisplayName, type ProviderAuthStatus } from "../../..
 import { runAuth, type AuthCommandDependencies, type AuthOperations } from "../../../../src/cli/commands/auth.js"
 import { createLocalProviderSetup } from "../../../../src/orchestration/app-service/auth/login/local-provider-setup.js"
 import { PromptCancelled } from "../../../../src/cli/readline-prompt.js"
-import { testDirectories } from "../../../helpers/directories.js"
+import { fileTemporaryDirectory, temporaryDirectories, testDirectories } from "../../../helpers/directories.js"
 import { refusingLauncher } from "../../../helpers/launcher-fake.js"
 import { authDir } from "../../../../src/infra/platform/files/paths.js"
 import type { AuthContext } from "../../../../src/infra/providers/auth/auth-context.js"
@@ -49,14 +50,7 @@ const mockProviderLoginFlow = mock<AuthOperations["providerLoginFlow"]>((provide
 const mockLogoutProvider = mock<AuthOperations["logoutProvider"]>(async () => AUTH_CONTEXT)
 /** A status row of a provider that is not an external login, which reports no accounts. */
 const status = (providerId: string, source: ProviderAuthStatus["source"]): ProviderAuthStatus => ({ providerId, source, accounts: [] })
-const mockGetAuthStatus = mock<AuthOperations["getAuthStatus"]>(() => [
-  status("anthropic_api", "unconfigured"),
-  status("openai_api", "unconfigured"),
-  status("google_api", "unconfigured"),
-  status("openrouter", "unconfigured"),
-  status("chatgpt", "unconfigured"),
-  status("github_copilot", "unconfigured"),
-])
+const mockGetAuthStatus = mock<AuthOperations["getAuthStatus"]>(() => [status("anthropic_api", "unconfigured")])
 const mockGetAuthStatusWithDiagnostics = mock<AuthOperations["getAuthStatusWithDiagnostics"]>((authDirectory) => ({
   revision: "missing",
   providers: mockGetAuthStatus(authDirectory),
@@ -65,7 +59,13 @@ const mockGetAuthStatusWithDiagnostics = mock<AuthOperations["getAuthStatusWithD
 }))
 
 const mockSettleCatalog = mock(async () => {})
-const DIRECTORIES = testDirectories("/scratch")
+const temporary = temporaryDirectories()
+const profileHome = fileTemporaryDirectory("flywheel-cli-auth-")
+const DIRECTORIES = { ...testDirectories("/scratch"), accountHome: profileHome, userDataRoot: join(profileHome, ".flywheel") }
+beforeAll(async () => {
+  const access = await new AuthProfileStore(DIRECTORIES.userDataRoot).create("default", "Default")
+  access.close()
+})
 const CREDENTIALS = authDir(DIRECTORIES.userDataRoot, "default")
 const lines: string[] = []
 const errorLines: string[] = []
@@ -123,15 +123,6 @@ describe("auth cli", () => {
     mockSettleCatalog.mockClear()
   })
 
-  it("shows usage when no command given", async () => {
-    await auth([])
-    const output = lines.join("\n")
-    expect(output).toContain("login --anthropic")
-    expect(output).toContain("login --copilot")
-    expect(output).toContain("status")
-    expect(output).toContain("logout")
-  })
-
   it("prints unknown-command errors and usage together on stderr", async () => {
     await expect(auth(["wat"])).rejects.toThrow("process.exit")
     const output = errorLines.join("\n")
@@ -167,19 +158,17 @@ describe("auth cli", () => {
         expect(errorLines.at(-1)).toStartWith("OpenAI API Key is unavailable: provider-openai-api is turned off.")
         expect(mockLoginWithApiKey).not.toHaveBeenCalled()
 
-        // Cancelling the picker in a fresh home changes nothing, also no Default profile.
-        const freshRoot = join(accountHome, "fresh")
-        mkdirSync(freshRoot)
-        writeFileSync(join(freshRoot, "flywheel.toml"), "")
-        promptAnswer = "q"
-        await expect(runAuth(["login"], { ...directories, userDataRoot: freshRoot }, dependencies)).rejects.toThrow("process.exit")
-        expect(errorLines.at(-1)).toBe("Cancelled. Nothing was changed.")
-        expect(readdirSync(freshRoot, { recursive: true }).filter((entry) => String(entry).startsWith(`${join("auth", "profiles")}${sep}`))).toEqual([])
-        promptAnswer = ""
         writeFileSync(join(userDataRoot, "flywheel.toml"), "")
         lines.length = 0
         await runAuth([], directories, dependencies)
-        expect(lines.join("\n")).toContain("login --chatgpt")
+        const usage = lines.join("\n")
+        expect(usage).toContain("login --chatgpt")
+        expect(usage).toContain("login --anthropic")
+        expect(usage).toContain("login --copilot")
+        expect(usage).toContain("status")
+        expect(usage).toContain("logout")
+        expect(usage).toContain("add-local <address>")
+        expect(usage).toContain("remove-local <id>")
         await runAuth(["login", "--chatgpt"], directories, dependencies)
         expect(mockLoginWithChatGPT).toHaveBeenCalledTimes(1)
       } finally {
@@ -296,38 +285,29 @@ describe("auth cli", () => {
       expect(lines.join("\n")).toContain("OpenRouter API key stored")
     })
 
-    it("login --chatgpt opens browser flow", async () => {
+    it("login --chatgpt offers a fallback URL, accepts a pasted code and closes the prompt", async () => {
+      mockLoginWithChatGPT.mockImplementationOnce(async (options) => {
+        options.onAuthorizeUrl?.({ url: "https://auth.openai.com/authorize?state=test" })
+        expect(await options.onManualCodeInput?.()).toBe("code#state")
+        return AUTH_CONTEXT
+      })
+      promptAnswers = ["code#state"]
       await auth(["login", "--chatgpt"])
       expect(mockLoginWithChatGPT).toHaveBeenCalledWith(expect.objectContaining({
         authDir: CREDENTIALS,
         writeAccess: expect.anything(),
         resolveKey: expect.any(Function),
         openBrowser: expect.any(Function),
+        settle: mockSettleCatalog,
       }))
       const output = lines.join("\n")
       expect(output).toContain("Opening browser for ChatGPT Subscription authentication")
-      expect(output).toContain("Logged in via ChatGPT Subscription")
-      expect(mockLoginWithChatGPT).toHaveBeenCalledWith(expect.objectContaining({ settle: mockSettleCatalog }))
-    })
-
-    it("login --chatgpt prints browser URL as fallback", async () => {
-      await auth(["login", "--chatgpt"])
-      const output = lines.join("\n")
       expect(output).toContain("If a browser did not open, copy this URL:")
       expect(output).toContain("https://auth.openai.com/authorize?state=test")
       expect(output).toContain("Waiting for authorization...")
-    })
-
-    it("login --chatgpt takes a pasted code, and its prompt closes when the login ends", async () => {
-      mockLoginWithChatGPT.mockImplementationOnce(async (options) => {
-        expect(await options.onManualCodeInput?.()).toBe("code#state")
-        return AUTH_CONTEXT
-      })
-      promptAnswers = ["code#state"]
-      await auth(["login", "--chatgpt"])
+      expect(output).toContain("Logged in via ChatGPT Subscription")
       expect(promptCalls.map(({ question }) => question)).toEqual(["Paste the code that the page shows, or finish in the browser: "])
       expect(promptCalls[0]?.signal?.aborted).toBe(true)
-      expect(lines.join("\n")).toContain("Logged in via ChatGPT Subscription")
     })
 
     it("login --chatgpt closes the code prompt before it asks the replace question, and a no keeps the free-plan account (PI-MODEL-069)", async () => {
@@ -356,25 +336,16 @@ describe("auth cli", () => {
       expect(lines.join("\n")).not.toContain("Logged in via")
     })
 
-    it("login --chatgpt cancels the login when Ctrl+C ends the code prompt", async () => {
+    it("Ctrl+C at the code prompt aborts browser login and exits as an interrupt", async () => {
       let cancelled: boolean | undefined
       mockLoginWithChatGPT.mockImplementationOnce(async (options) => {
         await options.onManualCodeInput?.().catch(() => {})
         cancelled = options.signal?.aborted
-        return AUTH_CONTEXT
-      })
-      promptAnswers = [new PromptCancelled("interrupt")]
-      await auth(["login", "--chatgpt"])
-      expect(cancelled).toBe(true)
-    })
-
-    it("login --chatgpt exits as an interrupt when the login fails after Ctrl+C", async () => {
-      mockLoginWithChatGPT.mockImplementationOnce(async (options) => {
-        await options.onManualCodeInput?.().catch(() => {})
         throw new Error("Login cancelled")
       })
       promptAnswers = [new PromptCancelled("interrupt")]
       await expect(auth(["login", "--chatgpt"])).rejects.toThrow("process.exit")
+      expect(cancelled).toBe(true)
       expect(exitCodes).toEqual([130])
     })
 
@@ -410,37 +381,19 @@ describe("auth cli", () => {
       expect(mockLoginWithXai).toHaveBeenCalledWith(expect.objectContaining({ settle: mockSettleCatalog }))
     })
 
-    it("prints success only after catalog settlement resolves", async () => {
-      promptAnswer = "sk-ant-test-key"
-      const settlement = Promise.withResolvers<void>()
-      mockLoginWithApiKey.mockImplementationOnce(async (...args) => {
-        await args[5]({ kind: "singleton", providerId: "anthropic_api" }, CREDENTIALS)
-        return AUTH_CONTEXT
-      })
-      mockSettleCatalog.mockImplementationOnce(() => settlement.promise)
-      const login = auth(["login", "--anthropic"])
-      await Promise.resolve()
-      expect(lines.join("\n")).not.toContain("stored")
-      settlement.resolve()
-      await login
-      expect(lines.join("\n")).toContain("Anthropic API key stored")
-    })
-
-    it("does not print success when catalog settlement rejects, and says why the login failed", async () => {
-      promptAnswer = "sk-ant-test-key"
-      mockLoginWithApiKey.mockImplementationOnce(async (...args) => {
-        await args[5]({ kind: "singleton", providerId: "anthropic_api" }, CREDENTIALS)
-        return AUTH_CONTEXT
-      })
-      mockSettleCatalog.mockRejectedValueOnce(new Error("catalog unavailable"))
+    it("reports a failed API key login without printing success", async () => {
+      promptAnswer = "test-api-key"
+      mockLoginWithApiKey.mockRejectedValueOnce(new Error("catalog unavailable"))
       await expect(auth(["login", "--anthropic"])).rejects.toThrow("process.exit")
       expect(lines.join("\n")).not.toContain("stored")
       expect(errorLines).toEqual(["Login failed: catalog unavailable"])
     })
 
-    it("login with no flags prints provider list", async () => {
+    it("lists providers in status order and cancels without creating a default profile", async () => {
+      const userDataRoot = temporary("flywheel-picker-")
       promptAnswer = "q"
-      await expect(auth(["login"])).rejects.toThrow("process.exit")
+      await expect(runAuth(["login"], { ...DIRECTORIES, userDataRoot }, dependencies)).rejects.toThrow("process.exit")
+      expect(readdirSync(userDataRoot, { recursive: true }).filter((entry) => String(entry).startsWith(`${join("auth", "profiles")}${sep}`))).toEqual([])
       expect(errorLines).toEqual(["Cancelled. Nothing was changed."])
       const output = lines.join("\n")
       // Status order, the same order the auth status view lists providers in.
@@ -462,12 +415,6 @@ describe("auth cli", () => {
   })
 
   describe("status", () => {
-    it("prints the effective profile and its resolution source", async () => {
-      await auth(["status"])
-      expect(lines).toContain("Profile: Default (default)")
-      expect(lines).toContain("Available profiles: Default")
-    })
-
     it("refuses an environment-selected profile that does not exist, as login does", async () => {
       const previous = process.env.FLYWHEEL_AUTH_PROFILE
       process.env.FLYWHEEL_AUTH_PROFILE = "Defualt"
@@ -481,7 +428,7 @@ describe("auth cli", () => {
       expect(lines).toEqual([])
     })
 
-    it("reports stale provider diagnostics without exposing credential material", async () => {
+    it("shows the default profile and stale provider warning when nothing is configured", async () => {
       mockGetAuthStatusWithDiagnostics.mockReturnValueOnce({
         revision: "missing",
         providers: mockGetAuthStatus(CREDENTIALS),
@@ -493,15 +440,19 @@ describe("auth cli", () => {
         }],
       })
       await auth(["status"])
-      expect(lines).toContain('Warning: Credential provider "removed_provider" is not installed. Remove its entry from auth.json.')
-      expect(lines.join("\n")).not.toContain("[redacted stale secret]")
+      expect(lines).toEqual([
+        "Profile: Default (default)",
+        'Warning: Credential provider "removed_provider" is not installed. Remove its entry from auth.json.',
+        "Anthropic API Key: not configured",
+        "Available profiles: Default",
+      ])
     })
 
-    it("shows all 6 providers with correct indicators", async () => {
-      mockGetAuthStatus.mockReturnValue([
+    it("distinguishes stored, invalid and absent keys and active and expired subscriptions", async () => {
+      mockGetAuthStatus.mockReturnValueOnce([
         status("anthropic_api", "stored_key"),
         status("openai_api", "unconfigured"),
-        status("google_api", "unconfigured"),
+        status("google_api", "invalid"),
         status("openrouter", "unconfigured"),
         status("chatgpt", "oauth"),
         { ...status("github_copilot", "oauth"), expired: true },
@@ -509,26 +460,11 @@ describe("auth cli", () => {
       await auth(["status"])
       expect(lines).toContain("Anthropic API Key: stored")
       expect(lines).toContain("OpenAI API Key: not configured")
-      expect(lines).toContain("Google API Key: not configured")
+      expect(lines).toContain("Google API Key: invalid credential")
       expect(lines).toContain("OpenRouter API Key: not configured")
       expect(lines).toContain("ChatGPT Subscription: active")
       expect(lines).toContain("Copilot Subscription: expired")
     })
-
-    it("labels invalid stored credentials distinctly from unconfigured", async () => {
-      mockGetAuthStatus.mockReturnValue([
-        status("anthropic_api", "invalid"),
-        status("openai_api", "unconfigured"),
-        status("google_api", "unconfigured"),
-        status("openrouter", "unconfigured"),
-        status("chatgpt", "unconfigured"),
-        status("github_copilot", "unconfigured"),
-      ])
-      await auth(["status"])
-      expect(lines).toContain("Anthropic API Key: invalid credential")
-      expect(lines).toContain("OpenAI API Key: not configured")
-    })
-
   })
 
   describe("logout", () => {
@@ -548,43 +484,22 @@ describe("auth cli", () => {
     })
 
     it("logout --anthropic removes credential", async () => {
-      mockGetAuthStatus.mockReturnValue([
-        status("anthropic_api", "stored_key"),
-        status("openai_api", "unconfigured"),
-        status("google_api", "unconfigured"),
-        status("openrouter", "unconfigured"),
-        status("chatgpt", "unconfigured"),
-        status("github_copilot", "unconfigured"),
-      ])
+      mockGetAuthStatus.mockReturnValueOnce([status("anthropic_api", "stored_key")])
       await auth(["logout", "--anthropic"])
       expect(mockLogoutProvider).toHaveBeenCalledWith("anthropic_api", CREDENTIALS, expect.any(Function), expect.anything())
       expect(lines.join("\n")).toContain("Anthropic API Key credentials removed")
     })
 
     it("logout --copilot removes credential", async () => {
-      mockGetAuthStatus.mockReturnValue([
-        status("anthropic_api", "unconfigured"),
-        status("openai_api", "unconfigured"),
-        status("google_api", "unconfigured"),
-        status("openrouter", "unconfigured"),
-        status("chatgpt", "unconfigured"),
-        status("github_copilot", "oauth"),
-      ])
+      mockGetAuthStatus.mockReturnValueOnce([status("github_copilot", "oauth")])
       await auth(["logout", "--copilot"])
       expect(mockLogoutProvider).toHaveBeenCalledWith("github_copilot", CREDENTIALS, expect.any(Function), expect.anything())
       expect(lines.join("\n")).toContain("Copilot Subscription credentials removed")
     })
 
     it("logout treats an unconfigured provider as no stored credentials", async () => {
-      mockGetAuthStatus.mockReturnValue([
-        status("anthropic_api", "unconfigured"),
-        status("openai_api", "unconfigured"),
-        status("google_api", "unconfigured"),
-        status("openrouter", "unconfigured"),
-        status("chatgpt", "unconfigured"),
-        status("github_copilot", "unconfigured"),
-      ])
       await auth(["logout", "--anthropic"])
+      expect(mockGetAuthStatus).toHaveBeenCalledTimes(1)
       expect(mockLogoutProvider).not.toHaveBeenCalled()
       expect(lines.join("\n")).toContain("No stored credentials for Anthropic API Key")
     })

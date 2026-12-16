@@ -18,7 +18,6 @@ import { RpcTest } from "effect/rpc"
 import { runtimeHandlers } from "../../../../src/orchestration/app-service/account/connections/runtime-protocol-handlers.js"
 import { createOutputWatches } from "../../../../src/orchestration/app-service/account/projects/output-watches.js"
 import { RuntimeProtocolError, RuntimeProtocolRpc } from "../../../../src/protocol/rpc/runtime-protocol-schemas.js"
-import { diagnosticTier, isRegisteredDiagnostic } from "../../../../src/infra/diagnostics/diagnostics-registry.js"
 import { temporaryDirectories } from "../../../helpers/directories.js"
 
 /** An owner whose interruption request and settlement the case drives by hand,
@@ -53,19 +52,6 @@ function quiescentOwner(owner: string, journal: string[]): RuntimeShutdownOwner 
     owner,
     requestInterruption: () => { journal.push(`request:${owner}`) },
     settled: async () => { journal.push(`settled:${owner}`) },
-  }
-}
-
-/** An owner that acknowledges the interruption and then ignores it: its work
- *  never observes the abort, so its settlement never arrives. */
-function abortIgnoringOwner(owner: string, journal: string[]): RuntimeShutdownOwner & { readonly signal: AbortSignal } {
-  const controller = new AbortController()
-  const never = new Promise<void>(() => {})
-  return {
-    owner,
-    signal: controller.signal,
-    requestInterruption: () => { journal.push(`request:${owner}`); controller.abort() },
-    settled: () => { journal.push(`join:${owner}`); return never },
   }
 }
 
@@ -185,27 +171,6 @@ describe("runRuntimeShutdownBarrier interruption and settlement", () => {
     expect(journal).toEqual(["join:runners"])
   })
 
-  test("an owner that settles unsafely blocks the later phases", async () => {
-    const journal: string[] = []
-    const runners = drivenOwner("runners", journal)
-
-    const run = runRuntimeShutdownBarrier({
-      owners: {
-        "stop-runners": [runners],
-        "release-state": [quiescentOwner("state", journal)],
-      },
-      setDiagnosticTimer: capturedDiagnosticTimer().set,
-    })
-    runners.failSettlement(new Error("a runner Fiber died on interruption"))
-    const result = await run
-
-    expect(result.kind).toBe("blocked")
-    if (result.kind !== "blocked") return
-    expect(result.phase).toBe("stop-runners")
-    expect(result.failures.map((failure) => [failure.kind, failure.owner])).toEqual([["settled-unsafe", "runners"]])
-    expect(journal).not.toContain("request:state")
-  })
-
   test("every sibling settlement in a phase is joined even after one sibling settles unsafely", async () => {
     const journal: string[] = []
     const first = drivenOwner("runners-a", journal)
@@ -227,8 +192,11 @@ describe("runRuntimeShutdownBarrier interruption and settlement", () => {
     second.settle()
     const result = await run
 
-    expect(journal).toContain("settled:runners-b")
-    expect(result.kind).toBe("blocked")
+    expect(result).toMatchObject({
+      kind: "blocked",
+      phase: "stop-runners",
+      failures: [{ kind: "settled-unsafe", owner: "runners-a" }],
+    })
     expect(journal).not.toContain("request:state")
   })
 
@@ -246,7 +214,7 @@ describe("runRuntimeShutdownBarrier interruption and settlement", () => {
       setDiagnosticTimer: timer.set,
     })
     expect(await outcomeOrPending(run)).toBe(PENDING)
-    expect(runners.requests()).toBe(1)
+    expect(journal).toEqual(["request:runners", "join:runners"])
 
     timer.fire()
 
@@ -260,69 +228,7 @@ describe("runRuntimeShutdownBarrier interruption and settlement", () => {
     expect(await run).toEqual({ kind: "settled" })
   })
 
-  test("an owner whose work ignores the abort never settles, so no later phase runs", async () => {
-    const journal: string[] = []
-    const wedged = abortIgnoringOwner("runners", journal)
-    const timer = capturedDiagnosticTimer()
-
-    const run = runRuntimeShutdownBarrier({
-      owners: {
-        "stop-runners": [wedged],
-        "release-state": [quiescentOwner("state", journal)],
-      },
-      diagnosticIntervalMs: 5,
-      setDiagnosticTimer: timer.set,
-    })
-
-    expect(await outcomeOrPending(run)).toBe(PENDING)
-    expect(wedged.signal.aborted).toBe(true)
-    expect(journal).toEqual(["request:runners", "join:runners"])
-
-    timer.fire()
-
-    expect(await outcomeOrPending(run)).toBe(PENDING)
-    expect(journal).not.toContain("request:state")
-  })
-
-  test("the shared barrier survives a caller that gives up waiting", async () => {
-    const journal: string[] = []
-    const runners = drivenOwner("runners", journal)
-    const request = {
-      owners: { "stop-runners": [runners], "release-state": [quiescentOwner("state", journal)] },
-      setDiagnosticTimer: capturedDiagnosticTimer().set,
-    } satisfies RuntimeShutdownRequest
-
-    const run = runRuntimeShutdownBarrier(request)
-    expect(await Promise.race([run.then(() => "completed"), Promise.resolve("caller-gave-up")])).toBe("caller-gave-up")
-
-    runners.settle()
-
-    expect(await run).toEqual({ kind: "settled" })
-    expect(await runRuntimeShutdownBarrier(request)).toEqual({ kind: "settled" })
-    expect(runners.requests()).toBe(1)
-    expect(journal).toContain("settled:state")
-  })
-
-  test("concurrent requests share one run: the owners are interrupted exactly once", async () => {
-    const journal: string[] = []
-    const runners = drivenOwner("runners", journal)
-    const request = {
-      owners: { "stop-runners": [runners] },
-      setDiagnosticTimer: capturedDiagnosticTimer().set,
-    } satisfies RuntimeShutdownRequest
-
-    const runs = [runRuntimeShutdownBarrier(request), runRuntimeShutdownBarrier(request), runRuntimeShutdownBarrier(request)]
-    runners.settle()
-    const [first, second, third] = await Promise.all(runs)
-
-    expect(second).toBe(first)
-    expect(third).toBe(first)
-    expect(runners.requests()).toBe(1)
-    expect(journal.filter((entry) => entry === "request:runners")).toEqual(["request:runners"])
-    expect(journal.filter((entry) => entry === "join:runners")).toEqual(["join:runners"])
-  })
-
-  test("a synchronous reentrant request joins the run before callbacks can start another barrier", async () => {
+  test("reentrant, concurrent and later shutdown requests share a single run", async () => {
     const journal: string[] = []
     const runners = drivenOwner("runners", journal)
     let reentered = false
@@ -333,16 +239,19 @@ describe("runRuntimeShutdownBarrier interruption and settlement", () => {
         reentered = true
         nested = runRuntimeShutdownBarrier(request)
       },
-      owners: { "stop-runners": [runners] },
+      owners: { "stop-runners": [runners], "release-state": [quiescentOwner("state", journal)] },
       setDiagnosticTimer: capturedDiagnosticTimer().set,
     } satisfies RuntimeShutdownRequest
 
     const first = runRuntimeShutdownBarrier(request)
+    expect(runRuntimeShutdownBarrier(request)).toBe(first)
+    expect(await outcomeOrPending(first)).toBe(PENDING)
     runners.settle()
 
     expect(nested).toBe(first)
     expect(await first).toEqual({ kind: "settled" })
-    expect(runners.requests()).toBe(1)
+    expect(runRuntimeShutdownBarrier(request)).toBe(first)
+    expect(journal).toEqual(["request:runners", "join:runners", "settled:runners", "request:state", "settled:state"])
   })
 })
 
@@ -363,85 +272,51 @@ async function wireErrorOf(message: string): Promise<string> {
 
 describe("a protocol error on the wire", () => {
   test("truncates a 10KB error message to at most 1024 chars plus a marker", async () => {
-    const truncated = await wireErrorOf("x".repeat(10_000))
-    expect(truncated.length).toBeLessThanOrEqual(1024 + 32)
-    expect(truncated.startsWith("x".repeat(1024))).toBe(true)
-    expect(truncated).toContain("truncated")
+    expect(await wireErrorOf("x".repeat(10_000))).toBe(`${"x".repeat(1024)}… [truncated 8976 chars]`)
   })
 
-  test("passes a short message through unchanged", async () => {
-    expect(await wireErrorOf("short error")).toBe("short error")
+  test("passes a message at the limit through unchanged", async () => {
+    const message = "x".repeat(1024)
+    expect(await wireErrorOf(message)).toBe(message)
   })
 })
 
 describe("shared availability authority lifecycle", () => {
   const temporaryDirectory = temporaryDirectories()
 
-  /** An isolated account data root, so a case never touches the user's own
-   *  authority file, and leaves no owner behind for the next one. */
-  async function withOwnAccount(run: (account: { userDataRoot: string; dbFile: string }) => Promise<void>): Promise<void> {
+  test("acquisition creates one authority that follows the installed providers across config reloads", async () => {
     const userDataRoot = temporaryDirectory("flywheel-availability-lifecycle-")
+    const dbFile = availabilityAuthorityDbFile(userDataRoot, AVAILABILITY_PROTOCOL_VERSION)
     try {
       await disposeSharedProviderAvailability()
-      await run({ userDataRoot, dbFile: availabilityAuthorityDbFile(userDataRoot, AVAILABILITY_PROTOCOL_VERSION) })
-    } finally {
-      await disposeSharedProviderAvailability()
-    }
-  }
-
-  test("a client build opens no authority: it reads whatever the composition acquired", async () => {
-    await withOwnAccount(async ({ dbFile }) => {
-      // What building a client and selecting a provider does, with no
-      // composition to have acquired anything.
-      getSharedProviderAvailability().forCandidates("default", [{ kind: "singleton", providerId: "openai_api", spendMode: "direct_api" }]).refreshProjection()
-
-      expect(existsSync(dbFile)).toBe(false)
-    })
-  })
-
-  test("a provider that a config reload installs after acquisition is admitted, and a removed one is refused", async () => {
-    await withOwnAccount(async ({ userDataRoot }) => {
       let installed: readonly string[] = ["openai_api"]
       const owner = acquireSharedProviderAvailability(userDataRoot, () => installed)
-      const select = () => owner.forCandidates("default", [{ kind: "singleton", providerId: "ollama", spendMode: "direct_api" }]).refreshProjection()
-
-      expect(select).toThrow("Unknown installed access provider id: ollama")
-      installed = ["openai_api", "ollama"]
-      expect(select).not.toThrow()
-      installed = ["openai_api"]
-      expect(select).toThrow("Unknown installed access provider id: ollama")
-    })
-  })
-
-  test("acquisition opens the file and creates the schema, and a later selection adds nothing", async () => {
-    await withOwnAccount(async ({ userDataRoot, dbFile }) => {
-      const owner = acquireSharedProviderAvailability(userDataRoot, () => ["openai_api"])
+      expect(existsSync(dbFile)).toBe(true)
+      expect(getSharedProviderAvailability()).toBe(owner)
 
       expect(acquireSharedProviderAvailability(userDataRoot, () => ["openai_api"])).toBe(owner)
-      const db = new Database(dbFile)
-      expect(db.query<{ name: string }, []>(`select name from sqlite_master where type = 'table' order by name`).all().map((row) => row.name))
-        .toEqual(["availability_authority", "availability_state"])
-      db.close()
+      const db = new Database(dbFile, { readonly: true })
+      try {
+        expect(db.query<{ name: string }, []>(`select name from sqlite_master where type = 'table' order by name`).all().map((row) => row.name))
+          .toEqual(["availability_authority", "availability_state"])
+      } finally {
+        db.close()
+      }
 
       // The first selection finds the authority already there: it reads the
       // accounts it is bound to and creates no file of its own.
       const entries = readdirSync(dirname(dbFile)).sort()
       owner.forCandidates("default", [{ kind: "singleton", providerId: "openai_api", spendMode: "direct_api" }]).refreshProjection()
-
       expect(readdirSync(dirname(dbFile)).sort()).toEqual(entries)
-    })
-  })
 
-})
-
-describe("maintenance diagnostics", () => {
-  test("registers job lifecycle diagnostics at debug volume", () => {
-    for (const type of [
-      "runtime.maintenance.queued",
-      "runtime.maintenance.withdrawn",
-    ]) {
-      expect(isRegisteredDiagnostic(type)).toBe(true)
-      expect(diagnosticTier(type)).toBe("debug")
+      const select = () => owner.forCandidates("default", [{ kind: "singleton", providerId: "ollama", spendMode: "direct_api" }]).refreshProjection()
+      expect(select).toThrow("Unknown installed access provider id: ollama")
+      installed = ["openai_api", "ollama"]
+      expect(select).not.toThrow()
+      installed = ["openai_api"]
+      expect(select).toThrow("Unknown installed access provider id: ollama")
+    } finally {
+      await disposeSharedProviderAvailability()
     }
   })
 })

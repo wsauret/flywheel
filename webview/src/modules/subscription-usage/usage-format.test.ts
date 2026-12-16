@@ -32,7 +32,8 @@ describe("describeMetric", () => {
   })
 })
 
-const subscription = (observation: Extract<UsageAccountSource, { kind: "subscription" }>["observation"]): UsageAccountSource => ({
+type Subscription = Extract<UsageAccountSource, { kind: "subscription" }>
+const subscription = (observation: Subscription["observation"]): Subscription => ({
   kind: "subscription",
   activity: { state: "available", startMs: 1, endMs: 2, trackingStartMs: 1, partial: false, incomplete: true, attempts: 8, unmeasuredAttempts: 0, partialAttempts: 0, cacheComplete: true, tokens: { input: 10, output: 5, cacheRead: 2, cacheWrite: 1, reasoning: 3, total: 18 }, estimatedBilledUsd: 4, includedValueUsd: 12, priceUnavailable: true },
   sourceId: "acct-1",
@@ -45,19 +46,23 @@ const subscription = (observation: Extract<UsageAccountSource, { kind: "subscrip
 })
 
 describe("accountStatus", () => {
-  test("a supported reading is the first window's use, toned by the provider's status", () => {
-    const status = accountStatus(subscription({ state: "supported", plan: "Pro", tier: "individual", providerStatus: "warning", observedAtMs: 0, metrics: [metric("Weekly", { usedFraction: 0.9 })], spendSources: [] }))
-    assert.deepEqual(status, { text: "90% used", tone: "warn" })
+  test("a banked reset does not displace the first window's use or provider warning", () => {
+    const source = {
+      ...subscription({ state: "supported", providerStatus: "warning", observedAtMs: 0, metrics: [
+        { ...metric("Monthly", { usedFraction: 0.1 }), rank: 1 },
+        metric("Weekly", { usedFraction: 0.9 }),
+      ], spendSources: [] }),
+      bankedResets: { availableCount: 1, credits: [{ expiresAtMs: 3 * 86_400_000 }] },
+    }
+    assert.deepEqual(accountStatus(source), { text: "90% used", tone: "warn" })
+    assert.equal(providerNotice(source), undefined)
   })
 
-  test("an available banked reset does not displace the reading; it belongs to the open account", () => {
-    const source = { ...subscription({ state: "supported", providerStatus: "ok", observedAtMs: 0, metrics: [metric("Weekly", { usedFraction: 0.1 })], spendSources: [] }), bankedResets: { availableCount: 1, credits: [{ expiresAtMs: 3 * 86_400_000 }] } }
-    assert.deepEqual(accountStatus(source), { text: "10% used" })
-  })
-
-  test("a signed-out account says so and is not painted as healthy", () => {
+  test("sign-out warns, but a failed reading reports the provider's error", () => {
     assert.deepEqual(accountStatus(subscription({ state: "expired-auth" })), { text: "Signed out", tone: "warn" })
-    assert.deepEqual(accountStatus(subscription({ state: "failure", message: "boom" })), { text: "Reading failed", tone: "error" })
+    const failed = subscription({ state: "failure", message: "request failed" })
+    assert.deepEqual(accountStatus(failed), { text: "Reading failed", tone: "error" })
+    assert.deepEqual(providerNotice(failed), { label: "Reading failed", detail: "request failed", tone: "error" })
   })
 
   test("a metered account is metered, with its route beneath and never its id", () => {
@@ -83,54 +88,32 @@ describe("accountStatus", () => {
     assert.deepEqual(prepaidBalanceLines(source), [{ label: left(1234.5, "CNY"), tone: "warn" }, { label: left(20, "USD"), tone: "warn" }])
     assert.deepEqual(providerNotice(source), { label: "Stale reading", detail: "older reading", tone: "warn" })
   })
-
-  test("the subtitle is the plan, the identity, and the consent, joined", () => {
-    assert.equal(accountSubtitle(subscription({ state: "supported", plan: "Pro", tier: "individual", providerStatus: "ok", observedAtMs: 0, metrics: [], spendSources: [] }), undefined), "Pro individual · octocat")
-  })
 })
 
 describe("metricBars", () => {
-  const window = (label: string, key: string, detail = false) => ({ ...metric(label, { usedFraction: 0 }), metricKey: key, ...(detail ? { detail: true as const } : {}) })
-  const chatgpt = (): UsageAccountSource => ({ ...subscription({ state: "supported", providerStatus: "ok", observedAtMs: 0, metrics: [window("Primary window", "primary"), window("Spark primary", "spark_primary", true), window("Spark secondary", "spark_secondary", true)], spendSources: [] }), providerId: "chatgpt" })
-
-  test("hides the windows the provider marked as detail until asked, and counts them", () => {
-    assert.deepEqual(metricBars(chatgpt(), 0, false).map((bar) => bar.label), ["Primary window"])
-    assert.equal(metricBars(chatgpt(), 0, true).length, 3)
-    assert.equal(detailMetricCount(chatgpt()), 2)
-  })
-
-  test("reads a fraction as a percentage with its reset, and a full window as an error", () => {
-    const source = subscription({ state: "supported", providerStatus: "ok", observedAtMs: 0, metrics: [{ ...metric("Weekly", { usedFraction: 1 }), timing: { kind: "unavailable", resetAtMs: 5 * 3_600_000 } }], spendSources: [] })
+  test("the full primary window shows its reset and error before revealing detail windows", () => {
+    const source = subscription({ state: "supported", providerStatus: "ok", observedAtMs: 0, metrics: [
+      { ...metric("Weekly", { usedFraction: 1 }), timing: { kind: "unavailable", resetAtMs: 5 * 3_600_000 } },
+      { ...metric("Spark primary", { usedFraction: 0 }), detail: true },
+      { ...metric("Spark secondary", { usedFraction: 0 }), detail: true },
+    ], spendSources: [] })
     assert.deepEqual(metricBars(source, 0, false), [{ label: "Weekly", reading: "100% used", fraction: 1, note: "Resets in 5 hours", tone: "error" }])
+    assert.equal(detailMetricCount(source), 2)
+    assert.deepEqual(metricBars(source, 0, true).map(bar => bar.label), ["Weekly", "Spark primary", "Spark secondary"])
   })
 })
 
-describe("providerNotice and activityLines", () => {
-  test("a failed reading is named above the allowance in the provider's words", () => {
-    assert.deepEqual(providerNotice(subscription({ state: "failure", message: "request failed" })), { label: "Reading failed", detail: "request failed", tone: "error" })
-    assert.equal(providerNotice(subscription({ state: "supported", providerStatus: "ok", observedAtMs: 0, metrics: [], spendSources: [] })), undefined)
-  })
-
-  test("shows this month separately from all current provider windows", () => {
-    const lines = activityLines(subscription({ state: "pending" }))
-    assert.equal(lines[0]?.label, "This month")
-    assert.deepEqual(lines.slice(1), [
-        { label: "Estimated billed", value: "$4.00" },
-        { label: "Included value", value: "$12.00", detail: "8 measured requests" },
-        { label: "Tokens", value: "18", detail: "cache read 2 · cache write 1 · reasoning 3" },
-        { label: "Some ended requests are not counted yet", tone: "warn" },
-        { label: "Some model prices are unavailable", tone: "warn" },
-        { label: "Current usage windows" },
-        { label: "Usage ledger unavailable", tone: "warn" },
-      ])
-  })
-
+describe("activityLines", () => {
   test("marks partial month coverage independently of unsettled usage", () => {
     const source = subscription({ state: "pending" })
     if (source.activity.state !== "available") throw new Error("Expected activity fixture")
     const lines = activityLines({ ...source, activity: { ...source.activity, partial: true, incomplete: false, trackingStartMs: new Date(2026, 8, 5).getTime() } })
     assert.ok(lines.some((line) => line.label === "Tracked from Sep 5 · partial month" && line.tone === "warn"))
     assert.ok(lines.every((line) => line.label !== "Some ended requests are not counted yet"))
+    assert.deepEqual(lines.slice(-2), [
+      { label: "Current usage windows" },
+      { label: "Usage ledger unavailable", tone: "warn" },
+    ])
   })
   test("keeps this month named when the ledger is unavailable", () => {
     const lines = activityLines({ ...subscription({ state: "pending" }), activity: { state: "ledger-unavailable" } })
@@ -139,13 +122,19 @@ describe("providerNotice and activityLines", () => {
   })
   test("keeps distinct current-window subtotals below this month", () => {
     const source = subscription({ state: "pending" })
-    assert.equal(source.kind, "subscription")
-    if (source.kind !== "subscription") throw new Error("Expected subscription fixture")
     const lines = activityLines({ ...source, quotaAccounting: { state: "available", windows: [
       { state: "available", metricKey: "weekly", startMs: 1, endMs: 2, trackingStartMs: 1, partial: false, attempts: 2, unmeasuredAttempts: 1, partialAttempts: 0, cacheComplete: true, tokens: { input: 2, output: 1, cacheRead: 0, cacheWrite: 0, reasoning: 0, total: 3 }, includedValueUsd: 3, priceUnavailable: false },
       { state: "window-unavailable", metricKey: "monthly" },
     ] } })
-    assert.ok(lines.some((line) => line.label === "Included value" && line.value === "$12.00"))
+    assert.equal(lines[0]?.label, "This month")
+    assert.deepEqual(lines.slice(1, 7), [
+      { label: "Estimated billed", value: "$4.00" },
+      { label: "Included value", value: "$12.00", detail: "8 measured requests" },
+      { label: "Tokens", value: "18", detail: "cache read 2 · cache write 1 · reasoning 3" },
+      { label: "Some ended requests are not counted yet", tone: "warn" },
+      { label: "Some model prices are unavailable", tone: "warn" },
+      { label: "Current usage windows" },
+    ])
     // An unmeasured request is a counted coverage gap, not a warning or a tracking gap: the window stays fully tracked.
     assert.ok(lines.some((line) => line.label === "weekly included" && line.value === "$3.00" && line.detail === "2 measured requests · 1 unmeasured" && line.tone === undefined))
     assert.ok(lines.every((line) => !line.label.endsWith("partial window")))
@@ -177,7 +166,9 @@ describe("consentStatus", () => {
         }],
       },
     }
-    assert.equal(consentStatus(auth, "copilot", "acct-1"), "Review required")
+    const source = subscription({ state: "supported", plan: "Pro", tier: "individual", providerStatus: "ok", observedAtMs: 0, metrics: [], spendSources: [] })
+    assert.equal(accountSubtitle(source, auth), "Pro individual · octocat · Review required")
+    assert.equal(accountSubtitle(source, undefined), "Pro individual · octocat")
     assert.equal(consentStatus(auth, "copilot", "other"), undefined)
   })
 })
@@ -224,26 +215,20 @@ describe("spendGroups", () => {
     const [source] = spend.sources
     if (source === undefined) throw new Error("Expected a spend source")
     const unreported = spendGroups({ ...spend, sources: [{ ...source, cacheComplete: false, models: source.models.map((model) => ({ ...model, cacheComplete: false })) }] })
-    assert.equal(unreported[0]?.lines.find((line) => line.label === "Reported cache hit rate")?.value, "Unavailable")
+    const totals = unreported[0]?.lines
+    assert.deepEqual(totals?.find(line => line.label === "Reported cache hit rate"), { label: "Reported cache hit rate", value: "Unavailable", detail: "not reported for every request" })
+    assert.equal(totals?.find(line => line.label === "Input tokens")?.value, "10")
+    assert.equal(totals?.find(line => line.label === "Cached input")?.value, "Unavailable")
+    assert.equal(totals?.find(line => line.label === "Uncached input")?.value, "Unavailable")
+    assert.equal(totals?.find(line => line.label === "Cache writes")?.value, "Unavailable")
     assert.equal(unreported[1]?.lines.at(-1)?.detail, "2 measured requests · $0.00 billed · $3.00 subscription-equivalent value · cache detail not reported for every request · 10 input · 5 output")
   })
   test("weights cache hit rate by reported tokens and marks empty input", () => {
     const tokens = { input: 20, output: 6, cacheRead: 70, cacheWrite: 10, reasoning: 3, total: 106 }
-    const measured = { attempts: 2, unmeasuredAttempts: 0, partialAttempts: 0, cacheComplete: true }
-    assert.deepEqual(tokenLines(tokens, measured).map((line) => line.value), ["70.0%", "100", "70", "30", "10", "6", "2"])
-    assert.equal(tokenLines({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, total: 0 }, { ...measured, attempts: 0 })[0]?.value, "No usage yet")
-  })
-  test("counts unmeasured and partially measured requests beside the measured count", () => {
-    const tokens = { input: 20, output: 6, cacheRead: 70, cacheWrite: 10, reasoning: 3, total: 106 }
-    // The total sits in the narrow value column; the breakdown wraps in the detail.
-    assert.deepEqual(tokenLines(tokens, { attempts: 12, unmeasuredAttempts: 2, partialAttempts: 1, cacheComplete: true }).at(-1), { label: "Requests", value: "14", detail: "12 measured requests (1 partial) · 2 unmeasured" })
-  })
-  test("does not present unknown cache buckets as zero", () => {
-    const lines = tokenLines({ input: 50, output: 10, cacheRead: 0, cacheWrite: 0, reasoning: 0, total: 60 }, { attempts: 0, unmeasuredAttempts: 0, partialAttempts: 0, cacheComplete: false })
-    assert.deepEqual(lines[0], { label: "Reported cache hit rate", value: "Unavailable", detail: "not reported for every request" })
-    assert.equal(lines[1]?.value, "50")
-    assert.equal(lines[2]?.value, "Unavailable")
-    assert.equal(lines[3]?.value, "Unavailable")
-    assert.equal(lines[4]?.value, "Unavailable")
+    const measured = { attempts: 12, unmeasuredAttempts: 2, partialAttempts: 1, cacheComplete: true }
+    const lines = tokenLines(tokens, measured)
+    assert.deepEqual(lines.slice(0, -1).map(line => line.value), ["70.0%", "100", "70", "30", "10", "6"])
+    assert.deepEqual(lines.at(-1), { label: "Requests", value: "14", detail: "12 measured requests (1 partial) · 2 unmeasured" })
+    assert.equal(tokenLines({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, total: 0 }, { attempts: 0, partialAttempts: 0, unmeasuredAttempts: 0, cacheComplete: true })[0]?.value, "No usage yet")
   })
 })

@@ -4,7 +4,7 @@ import { createMcpManager } from "../../../../../../src/orchestration/modules/mc
 import { AUTH_DIR, fakeConnection, settlement } from "../_manager-fixtures.js";
 
 describe("MCP manager diagnostics", () => {
-  it("settles a ready attempt even when a status subscriber throws", async () => {
+  it("settles and notifies later subscribers even when a listener and diagnostics throw", async () => {
     const connection = fakeConnection();
     const manager = createMcpManager({
       executionCwd: "/scratch",
@@ -13,25 +13,12 @@ describe("MCP manager diagnostics", () => {
       connect: async () => connection,
       log: (message) => { if (message === "MCP status listener failed") throw new Error("diagnostics failed"); },
     });
+    const observed: string[] = [];
     manager.subscribe(() => { throw new Error("projection failed"); });
+    manager.subscribe(() => { for (const row of manager.status()) observed.push(row.status); });
 
     expect(await settlement(manager.acquire("test"), 20)).toBe("resolved");
     expect(manager.entries()[0]?.state.tag).toBe("ready");
-    await manager.dispose();
-  });
-
-  it("notifies every status subscriber when tools change and one subscriber throws", async () => {
-    const connection = fakeConnection();
-    const observed: string[] = [];
-    const manager = createMcpManager({
-      executionCwd: "/scratch",
-      authDir: AUTH_DIR,
-      servers: { test: { command: "bun", args: [], env: {}, enabled: true } },
-      connect: async () => connection,
-    });
-    manager.subscribe(() => { throw new Error("projection failed"); });
-    manager.subscribe(() => { for (const row of manager.status()) observed.push(row.status); });
-    await manager.acquire("test");
     observed.length = 0;
 
     connection.toolsChanged();

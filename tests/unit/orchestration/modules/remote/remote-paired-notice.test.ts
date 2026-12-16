@@ -68,30 +68,12 @@ describe("the paired-device notice", () => {
     await viewWhere(remote, (view) => view.devices.some((device) => device.label === label))
   }
 
-  test("a device that the account relay service writes to the pairing store raises one 'Remote device paired' warning in an open project", async () => {
-    const remote = createRemote({ connectWebSocket: () => new PendingRelaySocket() })
-    await loaded(remote)
-    await writeDevice(phone("phone-a"))
-    await viewWhere(remote, (view) => view.devices.length === 1)
-    await settled(remote, "phone-a")
-    expect(pairedNotices(notifications)).toEqual([{ sourceId: "remote.paired.phone-a", title: "Remote device paired", message: `Phone phone-a can now open this account's projects through ${stub.url}.`, severity: "warning", action: { kind: "open-settings" } }])
-  })
-
   test("a pairing through the project's own window raises exactly one", async () => {
     const remote = createRemote()
     const { device } = await pairDevice(stub.url, remote)
     await viewWhere(remote, (view) => view.devices.length === 1)
     await settled(remote, device.id)
     expect(pairedNotices(notifications).map((notice) => notice.sourceId)).toEqual([`remote.paired.${device.id}`])
-  })
-
-  test("starting with two paired devices raises none", async () => {
-    await writeDevice(phone("phone-a"))
-    await writeDevice(phone("phone-b"))
-    const remote = createRemote({ connectWebSocket: () => new PendingRelaySocket() })
-    await viewWhere(remote, (view) => view.devices.length === 2)
-    await settled(remote, "phone-a")
-    expect(pairedNotices(notifications)).toEqual([])
   })
 
   test("with two open projects, one pairing raises one warning in each project's list", async () => {
@@ -104,17 +86,20 @@ describe("the paired-device notice", () => {
     }))
     for (const placement of placements) await loaded(placement)
     await writeDevice(phone("phone-a"))
+    const warning = { sourceId: "remote.paired.phone-a", title: "Remote device paired", message: `Phone phone-a can now open this account's projects through ${stub.url}.`, severity: "warning", action: { kind: "open-settings" } } as const
+    for (const placement of placements) await viewWhere(placement, (view) => view.devices.length === 1)
     for (const placement of placements) await settled(placement, "phone-a")
-    expect(lists.map((list) => pairedNotices(list).map((notice) => notice.sourceId))).toEqual([["remote.paired.phone-a"], ["remote.paired.phone-a"]])
+    expect(lists.map(pairedNotices)).toEqual([[warning], [warning]])
   })
 
-  test("a device paired while no project was open raises no warning when the project opens", async () => {
+  test("reopening a project raises no warning for devices paired while it was closed", async () => {
     const closed = createRemote({ connectWebSocket: () => new PendingRelaySocket() })
     await loaded(closed)
     await closed.dispose()
     await writeDevice(phone("phone-a"))
+    await writeDevice(phone("phone-b"))
     const remote = createRemote({ connectWebSocket: () => new PendingRelaySocket() })
-    await viewWhere(remote, (view) => view.devices.length === 1)
+    await viewWhere(remote, (view) => view.devices.length === 2)
     await settled(remote, "phone-a")
     expect(pairedNotices(notifications)).toEqual([])
   })

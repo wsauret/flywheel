@@ -87,19 +87,24 @@ describe("account runtime attach at a protocol boundary", () => {
     })
   });
 
-  test("follows the service it launched when that service speaks another protocol", async () => {
+  test("launches when no registration answers and follows the launched service across a protocol change", async () => {
     const root = mkdtempSync(join(tmpdir(), "flywheel-attach-boundary-launch-"))
     const followed: TerminalSuccessor[] = []
-    let launched = false
+    const events: string[] = []
     try {
       const attach = boundaryAttach(root, {
-        isRuntimeListening: async () => launched,
-        readRuntimeIdentity: () => launched ? serving : undefined,
-        launchRuntime: async () => { launched = true },
+        isRuntimeListening: async () => events.includes("launch"),
+        readRuntimeIdentity: () => events.includes("launch") ? serving : undefined,
+        startRegisteredService: async () => {
+          events.push("service-start")
+          return false
+        },
+        launchRuntime: async () => { events.push("launch") },
       }, followed)
 
       await expect(attach.ensure(() => {})).rejects.toThrow("followed")
 
+      expect(events).toEqual(["service-start", "launch"])
       expect(followed).toHaveLength(1)
       expect(followed[0]?.command.at(-1)).toEndWith(join("scripts", "dev.ts"))
     } finally { rmSync(root, { recursive: true, force: true }) }

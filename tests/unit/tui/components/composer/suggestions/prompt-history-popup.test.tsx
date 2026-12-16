@@ -38,61 +38,23 @@ async function renderPopup(entries: readonly string[]) {
 }
 
 describe("ComposerHistoryPopup", () => {
-  it("renders entries oldest-first with the newest on the bottom row", async () => {
-    const { result, dispose } = await renderPopup(["oldest", "middle", "newest"])
+  it("highlights the newest entry and activates the pressed clipped row by index", async () => {
+    const { result, activations, dispose } = await renderPopup(["oldest\n  entry", "x".repeat(WIDTH + 1), "newest entry"])
     try {
       const lines = result.captureCharFrame().split("\n")
-      expect(lines[0]).toContain("oldest")
-      expect(lines[1]).toContain("middle")
-      expect(lines[2]).toContain("newest")
-    } finally {
-      result.renderer.destroy()
-      dispose()
-    }
-  })
-
-  it("flattens multiline entries to one presentation row", async () => {
-    const { result, dispose } = await renderPopup(["line one\n  line two"])
-    try {
-      const frame = result.captureCharFrame()
-      expect(frame).toContain("line one line two")
-    } finally {
-      result.renderer.destroy()
-      dispose()
-    }
-  })
-
-  it("ellipsizes rows wider than the popup", async () => {
-    const { result, dispose } = await renderPopup(["x".repeat(WIDTH + 20)])
-    try {
-      expect(result.captureCharFrame()).toContain("…")
-    } finally {
-      result.renderer.destroy()
-      dispose()
-    }
-  })
-
-  it("activates the absolute row index on row press", async () => {
-    const { result, activations, dispose } = await renderPopup(["a", "b", "c"])
-    try {
-      await result.mockMouse.pressDown(2, 1)
-      await result.mockMouse.release(2, 1)
-      expect(activations).toEqual([1])
-    } finally {
-      result.renderer.destroy()
-      dispose()
-    }
-  })
-
-  it("colors the selected row differently from unselected rows", async () => {
-    const { result, dispose } = await renderPopup(["older entry", "newest entry"])
-    try {
+      expect(lines[0]).toContain("oldest entry")
+      expect(lines[1]).toMatch(/x+…/)
+      expect(lines[2]).toContain("newest entry")
       const spans = result.captureSpans().lines.flatMap((line) => line.spans)
       const selected = spans.find((span) => span.text.includes("newest entry"))
-      const unselected = spans.find((span) => span.text.includes("older entry"))
+      const unselected = spans.find((span) => span.text.includes("oldest entry"))
       expect(selected).toBeDefined()
       expect(unselected).toBeDefined()
       expect(selected?.fg).not.toEqual(unselected?.fg)
+
+      await result.mockMouse.pressDown(2, 1)
+      await result.mockMouse.release(2, 1)
+      expect(activations).toEqual([1])
     } finally {
       result.renderer.destroy()
       dispose()

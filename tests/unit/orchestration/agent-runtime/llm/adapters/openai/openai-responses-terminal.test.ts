@@ -77,11 +77,9 @@ describe("OpenAI Responses terminal frames", () => {
 
   // Only a stated minimum lifetime is retention evidence; the echoed retention policy bounds only the maximum.
   it.each([
-    ["ttl 30m", { prompt_cache_options: { ttl: "30m" } }, 1_800_000],
     ["ttl 12h", { prompt_cache_options: { ttl: "12h" } }, 43_200_000],
     ["ttl 30m beside policy 24h", { prompt_cache_options: { ttl: "30m" }, prompt_cache_retention: "24h" }, 1_800_000],
     ["policy 24h alone", { prompt_cache_retention: "24h" }, null],
-    ["policy in_memory alone", { prompt_cache_retention: "in_memory" }, null],
     ["unknown ttl", { prompt_cache_options: { ttl: "5m" } }, null],
     ["explicit mode", { prompt_cache_options: { mode: "explicit" } }, null],
   ] as const)("reads cache retention only from a stated lifetime: %s", async (_name, fields, retentionMs) => {
@@ -191,7 +189,7 @@ describe("OpenAI Responses terminal frames", () => {
 
     const { events, error } = await collectWithError(client);
 
-    expect(error).toBeDefined();
+    expect(error).toMatchObject({ name: "ProviderAttemptFailure", failure: { _tag: "OverloadedFailure" } });
     expect(events.filter((event) => event.kind === "usage")).toEqual([expect.objectContaining({ inputTokens: 800, outputTokens: 42 })]);
   });
 

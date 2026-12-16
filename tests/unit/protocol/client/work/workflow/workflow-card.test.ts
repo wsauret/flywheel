@@ -90,18 +90,20 @@ describe("the workflow card", () => {
   it("uses the same newest-call sentence on a running agent and a phase of one agent", () => {
     const call = { name: "Searched", detail: "workflowSeatPair in src/tui" }
     const before: WorkflowAgentLive = { attemptId: "lanes:1:probe-1", sessionId: "probe-session", operations: 0, duration: 0, revision: 0, runtimeActivity: "thinking" }
-    const thinking = workflowCardLines(fanout(FANOUT.lanes), { status: "active", live: [before] })
-    expect(thinking.find((line) => line.kind === "agent" && line.agentNodeId === "lanes:1:probe")).toMatchObject({ detail: { kind: "state", text: "Thinking" } })
-    const singleBefore = workflowCardLines(fanout(FANOUT.scout), { status: "active", live: [{ ...before, attemptId: "scout-1" }] })
-    expect(singleBefore.find((line) => line.kind === "phase")).toMatchObject({ detail: { text: "Thinking", tone: "muted" } })
-    const single = workflowCardLines(fanout(FANOUT.scout), { status: "active", live: [{ attemptId: "scout-1", sessionId: "scout-session", operations: 1, duration: 0, revision: 1, activity: call }] })
-    expect(single.find((line) => line.kind === "phase")).toMatchObject({ activity: call })
-    const parallel = workflowCardLines(fanout(FANOUT.lanes), { status: "active", live: [{ attemptId: "lanes:1:probe-1", sessionId: "probe-session", operations: 1, duration: 0, revision: 1, activity: call }] })
-    expect(parallel.find((line) => line.kind === "agent" && line.agentNodeId === "lanes:1:probe")).toMatchObject({ detail: { kind: "activity", tool: "Searched", text: "workflowSeatPair in src/tui" } })
     const outline = workflowOutline(fanoutView(FANOUT.lanes))
+    const lanes = workflowCard(outline, { settled: false })
+    const scout = fanout(FANOUT.scout)
+    const thinking = workflowCardLines(lanes, { status: "active", live: [before] })
+    expect(thinking.find((line) => line.kind === "agent" && line.agentNodeId === "lanes:1:probe")).toMatchObject({ detail: { kind: "state", text: "Thinking" } })
+    const singleBefore = workflowCardLines(scout, { status: "active", live: [{ ...before, attemptId: "scout-1" }] })
+    expect(singleBefore.find((line) => line.kind === "phase")).toMatchObject({ detail: { text: "Thinking", tone: "muted" } })
+    const single = workflowCardLines(scout, { status: "active", live: [{ attemptId: "scout-1", sessionId: "scout-session", operations: 1, duration: 0, revision: 1, activity: call }] })
+    expect(single.find((line) => line.kind === "phase")).toMatchObject({ activity: call })
+    const parallel = workflowCardLines(lanes, { status: "active", live: [{ attemptId: "lanes:1:probe-1", sessionId: "probe-session", operations: 1, duration: 0, revision: 1, activity: call }] })
+    expect(parallel.find((line) => line.kind === "agent" && line.agentNodeId === "lanes:1:probe")).toMatchObject({ detail: { kind: "activity", tool: "Searched", text: "workflowSeatPair in src/tui" } })
     const full = workflowCardLines(workflowCard(outline, { settled: false, size: "full" }), { status: "active", outline, live: [] })
     expect(full.find((line) => line.kind === "phase" && line.title === "probe")).toMatchObject({ count: "2/3", detail: { text: "1 running", tone: "muted" } })
-    const inlineWithSeats = workflowCardLines(workflowCard(outline, { settled: false }), { status: "active", outline, live: [] })
+    const inlineWithSeats = workflowCardLines(lanes, { status: "active", outline, live: [] })
     expect(inlineWithSeats.find((line) => line.kind === "phase" && line.title === "probe")).toMatchObject({ count: "2/3", agentNames: ["api", "cli", "web"] })
   })
 
@@ -137,9 +139,10 @@ describe("the workflow card", () => {
   it("lets a person choose the pair of an agent that has not started while its run can start it, and not once the run ended (PI-INTERACTION-170)", () => {
     const configures = (outline: WorkflowCard, status: Status) => workflowCardLines(outline, { status, live: [] })
       .flatMap((line) => (line.kind === "phase" || line.kind === "agent") && line.configures ? [line.kind === "phase" ? line.title : line.label] : [])
-    expect(configures(fanout(FANOUT.launched), "active")).toEqual(["scout", "report"])
+    const launched = fanout(FANOUT.launched)
+    expect(configures(launched, "active")).toEqual(["scout", "report"])
     expect(configures(fanout(FANOUT.lanes), "error")).toContain("api")
-    for (const ended of ["completed", "stopped", "cancelled"] as const) expect(configures(fanout(FANOUT.launched), ended)).toEqual([])
+    for (const ended of ["completed", "stopped", "cancelled"] as const) expect(configures(launched, ended)).toEqual([])
   })
 
   it("shows at most six agent lines for a phase, then a counted line of the rest by state", () => {
@@ -172,8 +175,9 @@ describe("the workflow card", () => {
 
   it("parks the agents an interrupt holds, in their lines and in the counted line, and the card's live status wins over the fold", () => {
     const interrupted = fanout(FANOUT.reviews, { cut: "interrupted" })
-    expect(lines(interrupted, "paused").slice(3, 5)).toEqual([`parked review | 3/14 | ${REVIEW_KEYS.join(" · ")}`, `  ├ parked ${REVIEW_KEYS[3]} | interrupted`])
-    expect(lines(interrupted, "paused")[10]).toBe("  └ +8 more · 3 done · 5 interrupted")
+    const paused = lines(interrupted, "paused")
+    expect(paused.slice(3, 5)).toEqual([`parked review | 3/14 | ${REVIEW_KEYS.join(" · ")}`, `  ├ parked ${REVIEW_KEYS[3]} | interrupted`])
+    expect(paused[10]).toBe("  └ +8 more · 3 done · 5 interrupted")
     expect(bar(interrupted, "paused").label.map(({ text }) => text)).toEqual(["10/24 done", "11 interrupted"])
     // Once the cut settles, every agent it cut still reads parked.
     const settledCut = fanout(FANOUT.reviewsCut, { cut: "interrupted" })
@@ -184,13 +188,13 @@ describe("the workflow card", () => {
     // In a run that goes on, an agent that its own interrupt holds counts
     // as interrupted on the bar, as on its phase line and in the agent
     // view's band, and the rest count as running.
-    const held = { ...fanout(FANOUT.reviews), running: 10, parked: 1 }
-    expect(bar(held, "active").counts).toMatchObject({ running: 10, parked: 1 })
-    expect(bar(held, "active").label.map(({ text }) => text)).toEqual(["10/24 done", "10 running", "1 interrupted"])
+    const reviews = fanout(FANOUT.reviews)
+    const held = bar({ ...reviews, running: 10, parked: 1 }, "active")
+    expect(held.counts).toMatchObject({ running: 10, parked: 1 })
+    expect(held.label.map(({ text }) => text)).toEqual(["10/24 done", "10 running", "1 interrupted"])
     const review = "reviews:4:review"
-    expect(agentState(fanout(FANOUT.reviews), "paused", review)).toBe("parked")
-    expect(agentState(fanout(FANOUT.reviews), "active", review)).toBe("running")
-    expect(agentState(interrupted, "active", review)).toBe("running")
+    expect(agentState(reviews, "paused", review)).toBe("parked")
+    expect(agentState(reviews, "active", review)).toBe("running")
     // An agent that its own interrupt holds stays parked in a running card.
     const own: WorkflowAgentLive = { attemptId: `${review}-1`, sessionId: "review-session", duration: 0, revision: 1, interruptedAt: 1 }
     expect(agentState(interrupted, "active", review, [own])).toBe("parked")
@@ -207,13 +211,14 @@ describe("the workflow card", () => {
     // The run worked from launch until an interrupt at 600s and was resumed at 4000s.
     const timed = (streamingStartedAt: number | null) => workflowCard(workflowOutline(fanoutView(FANOUT.gates), undefined, undefined, { activeIntervals: [{ start: 0, end: 600_000 }], streamingStartedAt }), { settled: false })
     const phase = (outline: WorkflowCard, id: string) => workflowCardLines(outline, { status: "active", live: [] }).find((line): line is Extract<WorkflowCardLine, { readonly kind: "phase" }> => line.kind === "phase" && line.title === id)!
+    const frozen = timed(null)
     // A settled phase counts its span: the scout ran from 0s to 184s.
-    expect(workflowCardTime(phase(timed(null), "scout"), 9_000_000)).toBe("3m 4s")
+    expect(workflowCardTime(phase(frozen, "scout"), 9_000_000)).toBe("3m 4s")
     // The gates started at 580s, so 20s of their span fell before the
     // interrupt, and the wait adds nothing.
-    expect(workflowCardTime(phase(timed(null), "gates"), 9_000_000)).toBe("20s")
+    expect(workflowCardTime(phase(frozen, "gates"), 9_000_000)).toBe("20s")
     // While the interrupt holds the phase, its line shows the frozen time.
-    expect(workflowCardTime({ ...phase(timed(null), "gates"), state: "parked" }, 9_000_000)).toBe("20s")
+    expect(workflowCardTime({ ...phase(frozen, "gates"), state: "parked" }, 9_000_000)).toBe("20s")
     // After the resume the time goes on from 20s.
     expect(workflowCardTime(phase(timed(4_000_000), "gates"), 4_010_000)).toBe("30s")
     // A phase with no run activity yet has no time.
@@ -246,9 +251,10 @@ describe("the workflow card", () => {
       : index < 9 ? { disposition: "completed" as const, startedAt: 500, completedAt: 569 } : { disposition: "running" as const, startedAt: 507 })
     expect(lines(fanout({ ...FANOUT.reviews, reviews }, { settled: true, cut: "stopped" }), "stopped").slice(3, 5)).toEqual(["skipped review | 8/14 | 5 stopped", "  └ failed db.ts | Type check failed"])
     // Lane 1 probes while its check waits for it; lane 2 probed.
-    expect(agentState(fanout(FANOUT.lanes), "stopped", "lanes:1:probe")).toBe("skipped")
-    expect(agentState(fanout(FANOUT.lanes), "cancelled", "lanes:1:check")).toBe("skipped")
-    expect(agentState(fanout(FANOUT.lanes), "stopped", "lanes:2:probe")).toBe("done")
+    const lanes = fanout(FANOUT.lanes)
+    expect(agentState(lanes, "stopped", "lanes:1:probe")).toBe("skipped")
+    expect(agentState(lanes, "cancelled", "lanes:1:check")).toBe("skipped")
+    expect(agentState(lanes, "stopped", "lanes:2:probe")).toBe("done")
   })
 
   it("holds a person's choice across progress, and lists an expanded settled phase in item order", () => {

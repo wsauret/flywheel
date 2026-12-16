@@ -41,41 +41,20 @@ const ROWS = [
 ]
 
 describe("web row hosts", () => {
-  test("the intro card renders the registry's rows after the kernel rows from the frame's module views", () => {
-    const { html } = renderIntroCard({
-      papercuts: { undisposedCount: 12 },
-      definitionStaleness: { overrides: [], diagnostics: [], reviewCount: 1 },
-      experiment_view: null, mcp: null,
-      "persistent-mode": null, project_notifications: [], remote: null, "side-question": null, "side-question-request": null, reclaim_storage: null,
-      workflow_detail: null, workflow_live: null, workflow_view: null,
-    })
-    assert.match(html, /<dt>papercuts<\/dt>/)
-    assert.match(html, /12 logged/)
-    assert.match(html, /\/papercuts/)
-    assert.match(html, /<dt>overrides<\/dt>/)
-    assert.match(html, /1 with upstream updates/)
-    assert.match(html, /ask to review them/)
-    assert.ok(html.indexOf("Flywheel") < html.indexOf("papercuts"))
-  })
-
-  test("the intro card names the connected backend, and its build only when Show build is on", () => {
-    const empty = { papercuts: null, definitionStaleness: null, experiment_view: null, mcp: null, "persistent-mode": null, project_notifications: null, remote: null, "side-question": null, "side-question-request": null, reclaim_storage: null, workflow_detail: null, workflow_live: null, workflow_view: null }
-    assert.doesNotMatch(renderIntroCard(empty).html, /1\.0\.0|\(v/)
+  test("the intro card omits unloaded rows and shows the backend build only on request", () => {
+    const empty = { ...FRAME, papercuts: null, definitionStaleness: null, mcp: null }
+    const { html } = renderIntroCard(empty)
+    assert.doesNotMatch(html, /1\.0\.0|\(v|papercuts|overrides/)
     assert.match(renderIntroCard(empty, { runtimeVersion: "0.0.10", runtimeBuildId: "3029f1abdeadbeef" }).html, /\(v0\.0\.10\)/)
     assert.match(renderIntroCard(empty, { runtimeVersion: "0.0.10", runtimeBuildId: "3029f1abdeadbeef", showBuild: true }).html, /\(v0\.0\.10 build 3029f1ab\)/)
     assert.match(renderIntroCard(empty, { runtimeVersion: "0.0.10", runtimeBuildId: null, showBuild: true }).html, /\(v0\.0\.10 build unavailable\)/)
   })
 
-  test("a view that has not landed contributes no row", () => {
-    const { html } = renderIntroCard({ papercuts: null, definitionStaleness: null, experiment_view: null, mcp: null, "persistent-mode": null, project_notifications: null, remote: null, "side-question": null, "side-question-request": null, reclaim_storage: null, workflow_detail: null, workflow_live: null, workflow_view: null })
-    assert.doesNotMatch(html, /papercuts/)
-    assert.doesNotMatch(html, /overrides/)
-  })
-
   test("both hosts render one row description with the same labels, values, and actions", () => {
     const { intro, status } = renderRowHosts(FRAME)
+    assert.match(intro, /Flywheel[\s\S]*<dt>papercuts<\/dt>/)
     for (const row of ROWS) {
-      assert.match(intro, new RegExp(row.label))
+      assert.ok(intro.includes(`<dt>${row.label}</dt>`), row.label)
       assert.match(status, new RegExp(row.label))
       assert.match(intro, new RegExp(row.value))
       assert.match(status, new RegExp(row.value))

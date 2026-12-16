@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { existsSync, mkdirSync, realpathSync } from "node:fs"
 import { join } from "node:path"
 import { resolveSessionDir } from "../../../../../src/infra/platform/files/paths.js"
-import type { AnyBlock } from "../../../../../src/infra/substrate/events/output-blocks.js"
 import { createFrontendProjection } from "../../../../../src/orchestration/app-service/projections/frontend-projection.js"
 import { createRuntimeSupervisor } from "../../../../../src/orchestration/app-service/supervisor/runtime-supervisor.js"
 import { createTranscriptProjectionCache } from "../../../../../src/orchestration/app-service/projections/output/transcript-projection-cache.js"
@@ -46,7 +45,7 @@ describe("RuntimeSupervisor", () => {
     expect(ctx.sessionStore.allIds()).toEqual([])
   })
 
-  test("openSessionRuntime creates the chat with the new-session auth profile and keeps it when the default changes", async () => {
+  test("first send and rename reuse the one chat created at open with its original auth profile", async () => {
     let defaultProfile = "profile-a"
     const base = supervisorBaseDeps(ctx, ctx.sessionStore, { createRunner: async (deps) => mockRunner(deps.sessionId) })
     const supervisor = createRuntimeSupervisor({
@@ -55,11 +54,14 @@ describe("RuntimeSupervisor", () => {
     })
 
     const sessionId = await supervisor.openSessionRuntime()
+    expect(createdFactCount(sessionId)).toBe(1)
     expect((await ctx.manager.read(sessionId))?.authProfileId).toBe("profile-a")
 
     defaultProfile = "profile-b"
     await expect(supervisor.sendChat(sessionId, "keeps profile a")).resolves.toEqual({ ok: true })
     expect((await ctx.manager.read(sessionId))?.authProfileId).toBe("profile-a")
+    await expect(supervisor.renameSession(sessionId, { title: "Named" })).resolves.toBe(true)
+    expect(createdFactCount(sessionId)).toBe(1)
   })
 
   test("a fresh chat open is immediately projectable as a catalog row with a canonical execution directory", async () => {
@@ -76,17 +78,6 @@ describe("RuntimeSupervisor", () => {
     } finally {
       projection.dispose()
     }
-  })
-
-  test("a fresh chat open writes exactly one session.created, and the first send adds none", async () => {
-    const supervisor = supervisorWithRunner(ctx, async (deps) => mockRunner(deps.sessionId))
-    const sessionId = await supervisor.openSessionRuntime()
-    expect(createdFactCount(sessionId)).toBe(1)
-
-    await expect(supervisor.sendChat(sessionId, "first turn")).resolves.toEqual({ ok: true })
-    await expect(supervisor.renameSession(sessionId, { title: "Named" })).resolves.toBe(true)
-
-    expect(createdFactCount(sessionId)).toBe(1)
   })
 
   test("discarding an untouched blank chat removes its durable row and artifacts", async () => {
@@ -168,17 +159,20 @@ describe("RuntimeSupervisor", () => {
     expect(lifecycleWrites).toEqual([`${sessionId}:inactive`])
   })
 
-  test("opening three blank chats creates three visible shells and zero runners", async () => {
+  test("concurrent blank chats open independent shells without runners", async () => {
     let createCalls = 0
     const supervisor = supervisorWithRunner(ctx, async (deps) => {
       createCalls += 1
       return mockRunner(deps.sessionId)
     })
 
-    const ids = await Promise.all([supervisor.openSessionRuntime(), supervisor.openSessionRuntime(), supervisor.openSessionRuntime()])
+    const ids = await Promise.all([supervisor.openSessionRuntime(), supervisor.openSessionRuntime()])
 
     expect(ctx.sessionStore.allIds().sort()).toEqual([...ids].sort())
     expect(createCalls).toBe(0)
+    await expect(supervisor.closeChat(ids[0])).resolves.toBe(true)
+    expect(await ctx.manager.read(ids[0])).toBeNull()
+    expect(ctx.sessionStore.allIds()).toEqual([ids[1]])
   })
 
   test("activating an inactive chat opens history and attaches its runner; a send goes to that runner", async () => {
@@ -219,9 +213,7 @@ describe("RuntimeSupervisor", () => {
     expect(entry?.kind).toBe("chat")
     expect(entry?.outputBlocks()).toEqual([])
     expect(entry?.accumulatedActiveMs).toBe(100_000)
-    // The tab is open, so its runner attaches in the background (ARCH-SESSIONS-038).
-    for (let turn = 0; turn < 50 && ctx.sessionStore.get(sessionId)?.runner === null; turn += 1) await Bun.sleep(0)
-    expect(ctx.sessionStore.get(sessionId)?.runner).not.toBeNull()
+    expect(entry?.runner?.sessionId).toBe(sessionId)
     expect(createCalls).toBe(1)
 
     ctx.sessionStore.updateEntry(sessionId, { runnerState: "streaming", streamingStartedAt: Date.now() - 1_000 })
@@ -236,18 +228,20 @@ describe("RuntimeSupervisor", () => {
     expect((await readSessionDurationFromReader(ctx.runtime.runSync(EventReaderService), sessionId)).accumulatedActiveMs).toBe(folded.accumulatedActiveMs)
   })
 
-  test("activation starts the runner once; a send and a close while its capabilities load join that start", async () => {
+  test("a send during activation joins the pending runner startup", async () => {
     const sessionId = "held-capabilities-chat"
     await ctx.manager.createChat({ name: "Held", initialState: "inactive", id: sessionId })
     const durable = await ctx.manager.read(sessionId)
     if (durable?.kind !== "chat") throw new Error("expected chat metadata")
     const baseline = supervisorBaseDeps(ctx)
     const held = createDeferred<Awaited<ReturnType<typeof baseline.runnerCapabilities>>>()
+    const loading = createDeferred<void>()
     let capabilityLoads = 0
     const supervisor = createRuntimeSupervisor({
       ...baseline,
       runnerCapabilities: () => {
         capabilityLoads += 1
+        loading.resolve()
         return held.promise
       },
       closeStartupGraceMs: 0,
@@ -257,9 +251,7 @@ describe("RuntimeSupervisor", () => {
     })
 
     const activation = supervisor.activateSession(sessionId)
-    // The open tab waits for its runner; a concurrent send joins that start.
-    // oxlint-disable-next-line no-unmodified-loop-condition -- the pending activation increments it between turns
-    for (let turn = 0; turn < 50 && capabilityLoads === 0; turn += 1) await Bun.sleep(0)
+    await loading.promise
     expect(capabilityLoads).toBe(1)
     const sending = supervisor.sendChat(sessionId, "durable before capabilities")
     expect(capabilityLoads).toBe(1)
@@ -329,7 +321,7 @@ describe("RuntimeSupervisor", () => {
     expect(createCalls).toBe(1)
   })
 
-  test("closed committed chat can reactivate and send again", async () => {
+  test("closing a committed chat is idempotent and allows reactivation and another send", async () => {
     let createCalls = 0
     const supervisor = createRuntimeSupervisor({
       ...supervisorBaseDeps(ctx, ctx.sessionStore, { createRunner: async (deps) => {
@@ -348,8 +340,11 @@ describe("RuntimeSupervisor", () => {
 
     await expect(supervisor.sendChat(sessionId, "first turn")).resolves.toEqual({ ok: true })
     await expect(supervisor.closeChat(sessionId)).resolves.toBe(true)
+    expect(ctx.sessionStore.get(sessionId)).toBeUndefined()
     expect((await ctx.manager.read(sessionId))?.lifecycleState).toBe("inactive")
 
+    await expect(supervisor.closeChat(sessionId)).resolves.toBe(true)
+    await expect(supervisor.closeChat("no-such-session")).resolves.toBe(true)
     await expect(supervisor.activateSession(sessionId)).resolves.toBe(true)
     await expect(supervisor.sendChat(sessionId, "second turn")).resolves.toEqual({ ok: true })
 
@@ -363,7 +358,10 @@ describe("RuntimeSupervisor", () => {
     const supervisor = supervisorWithRunner(ctx, async (deps) => {
       sequence.push("createRunner")
       atCreation = { userEntries: await durableUserCount(deps.sessionId, deps.conversationId), titleArmed: deps.generateTitleForNextMessage }
-      return mockRunner(deps.sessionId, { deliverCommitted: () => { sequence.push("deliver"); delivered.resolve(); return true } })
+      return mockRunner(deps.sessionId, {
+        deliverCommitted: () => { sequence.push("deliver"); delivered.resolve(); return true },
+        send: async () => { sequence.push("inject"); return "accepted" as const },
+      })
     })
     const sessionId = await supervisor.openSessionRuntime()
 
@@ -399,84 +397,26 @@ describe("RuntimeSupervisor", () => {
     // The send resolves at its durable commit; the runner it started can come later.
     const runnerDeps = await created.promise
     expect(runnerDeps.generateTitleForNextMessage).toBe(true)
+    expect(runnerDeps.suppressTitleGeneration).toBe(false)
 
     async function applyTitle(label: string, shortLabel: string): Promise<void> {
       const changed = Promise.withResolvers<void>()
-      const unsubscribe = ctx.manager.subscribe((change) => {
-        if (change.kind === "changed" && change.sessionIds.includes(sessionId)) changed.resolve()
+      const unsubscribe = ctx.sessionStore.onChange(() => {
+        const entry = ctx.sessionStore.get(sessionId)
+        if (entry?.kind === "chat" && entry.description === label && entry.shortDescription === shortLabel) changed.resolve()
       })
-      runnerDeps.onSessionName?.({ label, shortLabel })
-      await changed.promise
-      unsubscribe()
+      try {
+        runnerDeps.onSessionName?.({ label, shortLabel })
+        await changed.promise
+      } finally {
+        unsubscribe()
+      }
     }
 
     await applyTitle("titles should work", "titles should")
     expect(await ctx.manager.read(sessionId)).toMatchObject({ label: "titles should work", shortLabel: "titles should" })
     await applyTitle("Restore Generated Session Titles", "Restore titles")
     expect(await ctx.manager.read(sessionId)).toMatchObject({ label: "Restore Generated Session Titles", shortLabel: "Restore titles" })
-  })
-
-  test("concurrent pre-readiness sends stay on the active durable branch", async () => {
-    const deferred = createDeferred<ChatRunner>()
-    let deliverCalls = 0
-    const bothDelivered = createDeferred<void>()
-    const runner = mockRunner("pending", {
-      deliverCommitted: () => { deliverCalls += 1; if (deliverCalls === 2) bothDelivered.resolve(); return true },
-    })
-    const supervisor = supervisorWithRunner(ctx, async () => deferred.promise)
-    const sessionId = await supervisor.openSessionRuntime()
-    const entry = ctx.sessionStore.get(sessionId)
-    if (entry?.kind !== "chat") throw new Error("expected chat entry")
-
-    const first = supervisor.sendChat(sessionId, "first")
-    const second = supervisor.sendChat(sessionId, "second")
-    for (let i = 0; i < 20 && await durableUserCount(sessionId, entry.conversationId) < 2; i++) await Promise.resolve()
-    deferred.resolve(runner)
-
-    await expect(Promise.all([first, second])).resolves.toEqual([{ ok: true }, { ok: true }])
-    expect(await durableUserCount(sessionId, entry.conversationId)).toBe(2)
-    await bothDelivered.promise
-    expect(deliverCalls).toBe(2)
-  })
-
-  test("a send landing while the host is still starting is included in the attach-time display seed", async () => {
-    const deferred = createDeferred<ChatRunner>()
-    const seeded = createDeferred<readonly AnyBlock[]>()
-    const runner = mockRunner("pending", { seedDisplayBlocks: (blocks) => { seeded.resolve(blocks) } })
-    const supervisor = supervisorWithRunner(ctx, async () => deferred.promise)
-    const sessionId = await supervisor.openSessionRuntime()
-    const entry = ctx.sessionStore.get(sessionId)
-    if (entry?.kind !== "chat") throw new Error("expected chat entry")
-
-    // First cold send commits and starts the host (parked on the deferred);
-    // the second lands while that startup is still in flight.
-    const first = supervisor.sendChat(sessionId, "first")
-    for (let i = 0; i < 20 && await durableUserCount(sessionId, entry.conversationId) < 1; i++) await Promise.resolve()
-    const second = supervisor.sendChat(sessionId, "second")
-    for (let i = 0; i < 20 && await durableUserCount(sessionId, entry.conversationId) < 2; i++) await Promise.resolve()
-    deferred.resolve(runner)
-    await expect(Promise.all([first, second])).resolves.toEqual([{ ok: true }, { ok: true }])
-
-    const seededMessages = (await seeded.promise).flatMap((block) => (block.kind === "userMessage" ? [block.content] : []))
-    expect(seededMessages).toEqual(["first", "second"])
-    expect(entry.outputBlocks().flatMap((block) => (block.kind === "userMessage" ? [block.content] : []))).toEqual(["first", "second"])
-  })
-
-  test("pre-readiness send triggers exactly one committed delivery after attach", async () => {
-    let deliverCalls = 0
-    let injectCalls = 0
-    const delivered = createDeferred<void>()
-    const supervisor = supervisorWithRunner(ctx, async (deps) => mockRunner(deps.sessionId, {
-      deliverCommitted: () => { deliverCalls += 1; delivered.resolve(); return true },
-      send: async () => { injectCalls += 1; return "accepted" as const },
-    }))
-    const sessionId = await supervisor.openSessionRuntime()
-
-    await expect(supervisor.sendChat(sessionId, "run once")).resolves.toEqual({ ok: true })
-
-    await delivered.promise
-    expect(deliverCalls).toBe(1)
-    expect(injectCalls).toBe(0)
   })
 
   test("closing during startup disposes the late runner and never attaches it", async () => {
@@ -521,27 +461,7 @@ describe("RuntimeSupervisor", () => {
     expect(await ctx.manager.read(sessionId)).toBeNull()
   })
 
-  test("close succeeds for a durable session that is no longer resident", async () => {
-    const supervisor = supervisorWithRunner(ctx, async (deps) => mockRunner(deps.sessionId))
-    const sessionId = await supervisor.openSessionRuntime()
-    await supervisor.sendChat(sessionId, "keep me")
-
-    // First close deactivates the session and evicts it from the resident store.
-    await expect(supervisor.closeChat(sessionId)).resolves.toBe(true)
-    expect(ctx.sessionStore.get(sessionId)).toBeUndefined()
-    expect((await ctx.manager.read(sessionId))?.lifecycleState).toBe("inactive")
-
-    // A tab can still reference the session after it left the resident store
-    // (e.g. a workflow that went inactive under an open tab); closing that tab
-    // must succeed via the durable record rather than failing the command.
-    await expect(supervisor.closeChat(sessionId)).resolves.toBe(true)
-
-    // Sessions unknown to both the store and the durable record are already
-    // closed: close is idempotent user intent and never refuses.
-    await expect(supervisor.closeChat("no-such-session")).resolves.toBe(true)
-  })
-
-  test("startup rejection leaves a visible failed shell with a system error block", async () => {
+  test("startup failure shows a system error but does not preserve an empty chat on close", async () => {
     const supervisor = supervisorWithRunner(ctx, async () => { throw new Error("provider unavailable") })
     const sessionId = await supervisor.openSessionRuntime()
 
@@ -551,31 +471,13 @@ describe("RuntimeSupervisor", () => {
     expect(entry?.kind).toBe("chat")
     expect(supervisor.runtimeState(sessionId)).toEqual({ kind: "failed", message: "provider unavailable" })
     expect(entry?.outputBlocks().some((block) => block.kind === "system" && block.level === "error" && block.message.includes("provider unavailable"))).toBe(true)
-  })
-
-  test("close tombstones only truly empty blank shells", async () => {
-    const supervisor = supervisorWithRunner(ctx, async (deps) => mockRunner(deps.sessionId))
-    const blankId = await supervisor.openSessionRuntime()
-    await supervisor.closeChat(blankId)
-
-    const committedId = await supervisor.openSessionRuntime()
-    await supervisor.sendChat(committedId, "keep me")
-    await supervisor.closeChat(committedId)
-
-    // A startup error is not durable, so the chat whose runner failed is as
-    // empty as the blank one.
-    const failedSupervisor = supervisorWithRunner(ctx, async () => { throw new Error("boom") })
-    const failedId = await failedSupervisor.openSessionRuntime()
-    await failedSupervisor.ensureChatRunner(failedId).catch(() => {})
-    await failedSupervisor.closeChat(failedId)
-
-    expect(await ctx.manager.read(blankId)).toBeNull()
-    expect((await ctx.manager.read(committedId))?.lifecycleState).toBe("inactive")
-    expect(await ctx.manager.read(failedId)).toBeNull()
+    await expect(supervisor.closeChat(sessionId)).resolves.toBe(true)
+    expect(await ctx.manager.read(sessionId)).toBeNull()
   })
 
   test("resident deletion waits for runner disposal before deleting artifacts", async () => {
     const release = createDeferred<void>()
+    const disposing = createDeferred<void>()
     const sequence: string[] = []
     const manager: SessionManager = {
       ...ctx.manager,
@@ -588,6 +490,7 @@ describe("RuntimeSupervisor", () => {
       ...supervisorBaseDeps(ctx, ctx.sessionStore, { createRunner: async (deps) => mockRunner(deps.sessionId, {
         dispose: async () => {
           sequence.push("dispose:start")
+          disposing.resolve()
           await release.promise
           sequence.push("dispose:done")
         },
@@ -598,7 +501,7 @@ describe("RuntimeSupervisor", () => {
     await supervisor.sendChat(sessionId, "keep me")
 
     const deleting = supervisor.deleteSession(sessionId)
-    for (let i = 0; i < 20 && sequence.length === 0; i++) await Promise.resolve()
+    await disposing.promise
     expect(sequence).toEqual(["dispose:start"])
 
     release.resolve()

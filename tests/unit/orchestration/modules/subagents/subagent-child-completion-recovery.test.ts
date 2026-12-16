@@ -559,7 +559,7 @@ describe("subagent Stop", () => {
     await child.store.close()
   })
 
-  test("a Stop of a running child stops it through its live run, which records its own completion", async () => {
+  test("Stop targets only the selected live child and leaves completion to its run", async () => {
     const child = await launchedChild()
     const stopped: string[] = []
     const unregister = registerTestChildRun(child.reader, {
@@ -569,14 +569,20 @@ describe("subagent Stop", () => {
       stop: () => { stopped.push(child.childSessionId) },
       interrupt: async () => {},
     })
+    const unregisterSibling = registerTestChildRun(child.reader, {
+      sessionId: "sibling", runId: "sibling-run", parentSessionId: child.parentSessionId,
+      parentConversationId: "parent-conversation", parentToolCallId: "dispatch-sibling",
+      stop: () => { stopped.push("sibling") },
+    })
     try {
       await child.stop()
+      expect(stopped).toEqual([child.childSessionId])
+      expect(child.store.read({ aggregateId: `session:${child.childSessionId}`, types: ["subagent.completed"] })).toHaveLength(0)
     } finally {
+      unregisterSibling()
       unregister()
+      await child.store.close()
     }
-    expect(stopped).toEqual([child.childSessionId])
-    expect(child.store.read({ aggregateId: `session:${child.childSessionId}`, types: ["subagent.completed"] })).toHaveLength(0)
-    await child.store.close()
   })
 
   // A dispatch or a Resume records the run as created before its run

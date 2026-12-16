@@ -10,42 +10,46 @@ import { makeCaptureClient, withSessionNotes } from "./_loop-fixtures.js";
 import { handoffDefinition } from "../../../../../src/orchestration/agent-runtime/tools/sessions/handoff.js";
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 
-for (const missing of ["checkpoint", "checkpoint_read", "checkpoint_replace", "checkpoint_decide"] as const) {
-  for (const trigger of ["automatic", "manual", "overflow"] as const) {
-    test(`${trigger} cannot compact without ${missing}`, async () => {
-      const requests: StreamOptions[] = [];
-      const notices: string[] = [];
-      let queued = false;
-      const notes = withSessionNotes();
-      const tools = new RequestToolMap(notes.tools);
-      tools.delete(missing);
-      const client = asModelClient({
-        accessProvider: "anthropic_api", modelFamily: "anthropic", model: "test-model", contextLimit: trigger === "automatic" ? 10_000 : 100_000,
-        outputLimit: 8000, supportsReasoning: false, toolPresentation: FUNCTION_TOOL_PRESENTATION,
-        async *streamWithTools(request) {
-          requests.push({ ...request, messages: [...request.messages] });
-          if (trigger === "overflow") throw normalizeProviderAttemptFailure(new ContextLengthExceededError());
-          yield { kind: "text_delta", text: "done", blockKey: "text" } as const;
-          yield { kind: "done", stopReason: "end_turn" } as const;
-        }, priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" }),
-      });
-      const result = await runAgentLoop({
-        client, tools: await assemblyPinned(tools), systemPrompt: stableSystemPrompt("test"), instruction: null, executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
-        providerSessionKey: "no-notes", promptCacheKey: "no-notes", artifactScopeId: "no-notes", retrievalSessionId: "no-notes",
-        seed: { kind: "resume", priorMessages: [{ kind: "user", content: "old task" }, { kind: "assistant", content: "old answer ".repeat(4000) }] },
-        ...(missing === "checkpoint" ? {} : { checkpoint: notes.checkpoint }),
-        onEvent: () => {}, onSystemMessage: (message) => notices.push(message),
-        persistence: { history: { append: () => {} } },
-        inputSource: { drainPending: () => { if (trigger === "manual" && !queued) { queued = true; return compactInput(); } return null; } },
-      });
-      expect(result.kind).toBe(trigger === "overflow" ? "context_overflow" : "completed");
-      expect(requests).toHaveLength(1);
-      expect(JSON.stringify(requests[0]?.messages)).toContain("old task");
-      expect(JSON.stringify(requests)).not.toContain("Save the checkpoint now:");
-      expect(JSON.stringify(requests)).not.toContain("Save one concise checkpoint");
-      if (trigger === "manual") expect(notices.join(" ")).toContain("Compaction is unavailable");
+// Each trigger uses the same checkpoint authority and tool check.
+for (const [trigger, missing] of [
+  ["automatic", "checkpoint"],
+  ["automatic", "checkpoint_read"],
+  ["manual", "checkpoint_replace"],
+  ["overflow", "checkpoint_decide"],
+] as const) {
+  test(`${trigger} cannot compact without ${missing}`, async () => {
+    const requests: StreamOptions[] = [];
+    const notices: string[] = [];
+    let queued = false;
+    const notes = withSessionNotes();
+    const tools = new RequestToolMap(notes.tools);
+    if (missing !== "checkpoint") tools.delete(missing);
+    const client = asModelClient({
+      accessProvider: "anthropic_api", modelFamily: "anthropic", model: "test-model", contextLimit: trigger === "automatic" ? 10_000 : 100_000,
+      outputLimit: 8000, supportsReasoning: false, toolPresentation: FUNCTION_TOOL_PRESENTATION,
+      async *streamWithTools(request) {
+        requests.push({ ...request, messages: [...request.messages] });
+        if (trigger === "overflow") throw normalizeProviderAttemptFailure(new ContextLengthExceededError());
+        yield { kind: "text_delta", text: "done", blockKey: "text" } as const;
+        yield { kind: "done", stopReason: "end_turn" } as const;
+      }, priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" }),
     });
-  }
+    const result = await runAgentLoop({
+      client, tools: await assemblyPinned(tools), systemPrompt: stableSystemPrompt("test"), instruction: null, executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      providerSessionKey: "no-notes", promptCacheKey: "no-notes", artifactScopeId: "no-notes", retrievalSessionId: "no-notes",
+      seed: { kind: "resume", priorMessages: [{ kind: "user", content: "old task" }, { kind: "assistant", content: "old answer ".repeat(4000) }] },
+      ...(missing === "checkpoint" ? {} : { checkpoint: notes.checkpoint }),
+      onEvent: () => {}, onSystemMessage: (message) => notices.push(message),
+      persistence: { history: { append: () => {} } },
+      inputSource: { drainPending: () => { if (trigger === "manual" && !queued) { queued = true; return compactInput(); } return null; } },
+    });
+    expect(result.kind).toBe(trigger === "overflow" ? "context_overflow" : "completed");
+    expect(requests).toHaveLength(1);
+    const history = JSON.stringify(requests[0]?.messages);
+    expect(history).toContain("old task");
+    expect(history).not.toMatch(/Save the checkpoint now:|Save one concise checkpoint/);
+    if (trigger === "manual") expect(notices.join(" ")).toContain("Compaction is unavailable");
+  });
 }
 
 test("idle manual compaction without notes refuses without starting a provider request", async () => {

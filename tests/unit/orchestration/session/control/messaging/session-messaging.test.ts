@@ -136,7 +136,8 @@ describe("the words of the person", () => {
     const { manager, messaging, producers } = project()
     const sender = await manager.createChat({ name: "Sender" })
     const recipient = await manager.createChat({ name: "Recipient" })
-    const sent = await createMessageSessionTool(messaging).execute({ target: "session", to: recipient, text: "hello" }, context(sender, "send-1", [person("tell the other chat hello")]))
+    const tool = createMessageSessionTool(messaging)
+    const sent = await tool.execute({ target: "session", to: recipient, text: "hello" }, context(sender, "send-1", [person("tell the other chat hello")]))
     expect(producers(recipient).map((producer) => producer.envelope)).toEqual([{ name: "Sender", relation: "other", waits: false }])
     // The result names the recipient for the call's row, and states why
     // nothing reads the message now; an unknown id has no name.
@@ -144,7 +145,7 @@ describe("the words of the person", () => {
     // A held message stays with its recipient and a refusal is final, so
     // neither result invites a second copy or a reminder.
     expect(sent.content).toBe(`Held for ${recipient}: nothing runs it now. It reads the message when it runs again. Do not send the message again or send a reminder. Continue your own work.`)
-    const missing = await createMessageSessionTool(messaging).execute({ target: "session", to: "missing", text: "hello" }, context(sender, "send-2"))
+    const missing = await tool.execute({ target: "session", to: "missing", text: "hello" }, context(sender, "send-2"))
     expect(missing.details).toBeUndefined()
     expect(missing.content).toBe("Not delivered to missing: no session or workflow of this project has that id for the selected target kind. Call list_sessions to find other targets, or process(action='list') to find your own work. This refusal is final: do not send this message to missing again or send a reminder. Continue your own work.")
     // An unattended chat has no list_sessions, so its refusal names only its own work.
@@ -199,19 +200,17 @@ describe("wake chains", () => {
 
 describe("held messages and waits", () => {
   // A child's wait on its interrupted parent is in reply-waits.test.ts.
-  test("a held message to an interrupted or closed own child opens no wait: an interrupted child is not active work", async () => {
-    const { root, store, manager, reader, messaging } = project()
+  test("a held message or a bare wait on an interrupted child opens no wait", async () => {
+    const { store, manager, reader, messaging } = project()
     const sender = await manager.createChat({ name: "Sender" })
     const workflow = await publishTestWorkflow(manager, { name: "Interrupted", launchedFrom: await workflowParentBinding(manager, { workflowDefinitionId: "fixture-workflow", parentSessionId: sender }) })
     const interrupted = await startTestWorkflowMember(manager, store, workflow)
-    // No run of this child is live in this process: nothing reads it.
-    const closed = await publishTestSubagent(manager, root, "closed", sender)
-    const unregisters = [registerLiveSessionControl(reader, {
+    const unregister = registerLiveSessionControl(reader, {
       sessionId: interrupted,
       state: async () => "interrupted",
       deliver: async (_input, decide) => decide("interrupted"),
       notify: async () => false,
-    })]
+    })
     const tasks = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} })
     const send = (to: string, toolUseId: string, text?: string) => messaging.send({
       sender: { sessionId: sender, conversationId: `${sender}-conversation`, toolUseId, hop: 0 },
@@ -224,13 +223,10 @@ describe("held messages and waits", () => {
     try {
       expect(await send(interrupted, "ask-1", "Which file?")).toMatchObject({ status: "held", reason: "interrupted", to: interrupted, waiting: false })
       expect(await send(interrupted, "wait-2")).toMatchObject({ status: "held", reason: "interrupted", waiting: false })
-      expect(await send(closed, "ask-2", "Which file?")).toEqual({ status: "held", reason: "no_reader", to: closed, name: "closed", waiting: false })
-      expect(await send(closed, "wait-1")).toEqual({ status: "held", reason: "no_reader", to: closed, name: "closed", waiting: false })
-      expect(tasks.holdsWait("ask-1")).toBe(false)
       expect(tasks.activeTaskCount()).toBe(0)
     } finally {
       await tasks.terminateAll()
-      for (const unregister of unregisters) unregister()
+      unregister()
     }
   })
 
@@ -272,21 +268,19 @@ describe("duplicate messages", () => {
   test("a text that repeats the sender's last text to the recipient within 30 seconds is refused, until the recipient writes back", async () => {
     // The window reads a monotonic clock, which fake timers move.
     jest.useFakeTimers()
-    const { root, manager, reader, messaging, producers } = project()
+    const { manager, reader, messaging, producers } = project()
     const sender = await manager.createChat({ name: "Sender" })
     const recipient = await manager.createChat({ name: "Recipient" })
     const other = await manager.createChat({ name: "Other" })
-    const child = await publishTestSubagent(manager, root, "child", sender)
     const unregister = [recipient, other].map((sessionId) => registerLiveSessionControl(reader, {
       sessionId,
       state: async () => "idle",
       deliver: async (_input, decide) => decide("idle"),
       notify: async () => false,
     }))
-    const tasks = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} })
-    const tool = createMessageSessionTool(messaging, tasks)
+    const tool = createMessageSessionTool(messaging)
     const history: ConversationMessage[] = []
-    const send = async (to: string, toolUseId: string, input: { readonly text?: string; readonly wait?: boolean; readonly images?: readonly string[] }) =>
+    const send = async (to: string, toolUseId: string, input: { readonly text: string }) =>
       String((await tool.execute({ target: "session", to, ...input }, context(sender, toolUseId, history))).content)
     const refusal = `Not delivered to ${recipient}: you sent it the same text less than 30 seconds ago, so it already has this message. This refusal is final: do not send this message to ${recipient} again or send a reminder.`
     try {
@@ -303,14 +297,11 @@ describe("duplicate messages", () => {
       // Only the sender's last text counts as a repeat.
       expect(await send(recipient, "send-5", { text: "Which test covers it?" })).toStartWith(`Delivered to ${recipient}`)
       expect(await send(recipient, "send-6", { text: "Yes." })).toStartWith(`Delivered to ${recipient}`)
-      // A bare wait sends no text, so a second one is never a copy; an empty list of images is no image.
-      for (const toolUseId of ["wait-1", "wait-2"]) expect(await send(child, toolUseId, { wait: true, images: [] })).toStartWith(`Not waiting on ${child}: it cannot answer now`)
       jest.advanceTimersByTime(30_001)
       expect(await send(recipient, "send-7", { text: "Yes." })).toStartWith(`Delivered to ${recipient}`)
       expect(producers(recipient)).toHaveLength(5)
     } finally {
       jest.useRealTimers()
-      await tasks.terminateAll()
       for (const off of unregister) off()
     }
   })
@@ -349,7 +340,7 @@ describe("duplicate messages", () => {
     }
   })
 
-  test("a duplicate that asks for a wait says how to wait without sending it again", async () => {
+  test("a duplicate held message suggests a bare wait, which can be repeated without sending another copy", async () => {
     const { root, manager, messaging } = project()
     const parent = await manager.createChat({ name: "Parent" })
     const child = await publishTestSubagent(manager, root, "child", parent)
@@ -359,6 +350,10 @@ describe("duplicate messages", () => {
       // The child keeps a held message, so a copy is still a duplicate.
       expect(String((await tool.execute({ target: "session", to: child, text: "Use main.ts." }, context(parent, "send-1"))).content)).toStartWith(`Held for ${child}`)
       expect((await tool.execute({ target: "session", to: child, text: "Use main.ts.", wait: true }, context(parent, "send-2"))).content).toBe(`Not delivered to ${child}: you sent it the same text less than 30 seconds ago, so it already has this message. This refusal is final: do not send this message to ${child} again or send a reminder. To wait for its reply, call message_session with wait true and no text.`)
+      for (const toolUseId of ["wait-1", "wait-2"]) {
+        const wait = await tool.execute({ target: "session", to: child, wait: true, images: [] }, context(parent, toolUseId))
+        expect(String(wait.content)).toStartWith(`Not waiting on ${child}: it cannot answer now`)
+      }
       expect(tasks.activeTaskCount()).toBe(0)
     } finally {
       await tasks.terminateAll()
@@ -461,6 +456,7 @@ describe("addressed messages", () => {
     expect(await readAddressedWorkflowMessages(reader, asAsyncEventWriter(store), workflow)).toEqual([])
     const invalid = await tool.execute({ target: "session", to: member, text: "Do not broadcast.", targets: ["build"] }, context(parent, "invalid"))
     expect(invalid.outcome).toBe("error")
+    expect(invalid.content).toContain("An agent-session target takes no targets")
     expect(producers(member)).toHaveLength(1)
   })
 
@@ -519,9 +515,7 @@ describe("addressed messages", () => {
       expect(await held()).toHaveLength(3)
       expect(delivered.at(-1)).toEqual({ text: "Use the new API.", reachesRunning: true })
 
-      // Targets name lanes of a workflow only.
-      const chat = await manager.createChat({ name: "Other" })
-      expect((await tool.execute({ target: "session", to: chat, text: "Hi.", targets: ["t2"] }, context(parent, "send-6"))).content).toContain("An agent-session target takes no targets")
+      // Direction to a lane needs text.
       expect((await tool.execute({ target: "workflow", to: workflow, targets: ["t2"] }, context(parent, "send-7"))).outcome).toBe("error")
     } finally {
       unregister()

@@ -56,10 +56,8 @@ function toolUseBlocks(messages: readonly ConversationMessage[]): Array<Extract<
 }
 
 describe("agent loop", () => {
-
-
-  test("reports canonical assistant tool_use and per-call toolResult messages", async () => {
-    const client = makeFakeLLMClient([
+  test("settles both tool calls in history and projects both results before the turn ends", async () => {
+    const { client, capturedMessages } = makeCaptureClient([
       {
         events: [
           { kind: "text_delta", text: "Checking.", blockKey: "text" },
@@ -83,6 +81,8 @@ describe("agent loop", () => {
     ]);
 
     const canonical: ConversationMessage[] = [];
+    const projections: string[] = [];
+    const waits: number[] = [];
     const result = await runAgentLoop({
       ...loopIdentity,
       tools: testBaseTools(),
@@ -92,10 +92,20 @@ describe("agent loop", () => {
       executionCwd: "/scratch",
       persistence: { history: { append: (message) => { canonical.push(cloneMessage(message)); } } },
       seed: { kind: "fresh" },
-      onEvent: () => {},
+      onEvent: ({ kind }) => {
+        if (kind === "tool_result" || kind === "done") projections.push(kind);
+      },
+      inputSource: {
+        drainPending: () => null,
+        prepareWaitForInput: () => ({
+          commit: async () => { waits.push(capturedMessages.length); return null; },
+          cancel: async () => {},
+        }),
+      },
     });
 
-    expect(result.kind).toBe("completed");
+    expect(result.kind).toBe("input_closed");
+    expect(waits).toEqual([2]);
     const assistantIndex = canonical.findIndex((message) =>
       message.kind === "assistant" &&
       Array.isArray(message.content) &&
@@ -116,54 +126,10 @@ describe("agent loop", () => {
     const resultMessages = canonical.filter(
       (message): message is Extract<ConversationMessage, { kind: "toolResult" }> => message.kind === "toolResult",
     );
-    expect(resultMessages).toHaveLength(2);
     expect(resultMessages.map((message) => message.toolUseId)).toEqual(["tc_1", "tc_2"]);
     expect(canonical[assistantIndex + 1]?.kind).toBe("toolResult");
     expect(canonical[assistantIndex + 2]?.kind).toBe("toolResult");
-  });
-
-  test("prepareWaitForInput blocks on no-tool-calls and continues when input returned", async () => {
-    const client = makeFakeLLMClient([
-      {
-        events: [
-          { kind: "text_delta", text: "I need more info.", blockKey: "text" },
-          { kind: "done", stopReason: "end_turn" },
-        ],
-      },
-      {
-        events: [
-          { kind: "text_delta", text: "Got it, thanks.", blockKey: "text" },
-          { kind: "done", stopReason: "end_turn" },
-        ],
-      },
-    ]);
-
-    let waitCalled = 0;
-    const result = await runAgentLoop({
-      ...loopIdentity,
-      client,
-      tools: new RequestToolMap(),
-      systemPrompt: stableSystemPrompt("test"),
-      instruction: "ask me",
-      executionCwd: "/scratch",
-      persistence: { history: { append: () => {} } },
-      seed: { kind: "fresh" },
-      onEvent: () => {},
-      inputSource: {
-        drainPending: () => null,
-        prepareWaitForInput: () => ({
-          commit: async () => {
-            waitCalled++;
-            // First call returns user input, second call returns null to stop the live loop.
-            return waitCalled === 1 ? { kind: "message", text: "hello" } : null;
-          },
-          cancel: async () => {},
-        }),
-      },
-    });
-
-    expect(result.kind).toBe("input_closed");
-    expect(waitCalled).toBe(2);
+    expect(projections.slice(0, 3)).toEqual(["tool_result", "tool_result", "done"]);
   });
 
   test("completeOnIdle bounds a runner that retains a wait-capable input source", async () => {
@@ -197,48 +163,6 @@ describe("agent loop", () => {
 
     expect(result.kind).toBe("completed");
     expect(waitCalled).toBe(false);
-  });
-
-
-  test("prepareWaitForInput returns null on no-tool-calls stops the live loop", async () => {
-    const client = makeFakeLLMClient([
-      {
-        events: [
-          { kind: "text_delta", text: "All done.", blockKey: "text" },
-          { kind: "done", stopReason: "end_turn" },
-        ],
-      },
-    ]);
-
-    let waitCalled = false;
-    const result = await runAgentLoop({
-      ...loopIdentity,
-      client,
-      tools: new RequestToolMap(),
-      systemPrompt: stableSystemPrompt("test"),
-      instruction: "do it",
-      executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
-      providerSessionKey: "manual-compact", promptCacheKey: "manual-compact",
-      artifactScopeId: "manual-compact",
-      retrievalSessionId: "manual-compact",
-      persistence: { history: { append: () => {} } },
-      seed: { kind: "fresh" },
-      onEvent: () => {},
-      inputSource: {
-        drainPending: () => null,
-        prepareWaitForInput: () => ({
-          commit: async () => {
-            waitCalled = true;
-            return null;
-          },
-          cancel: async () => {},
-        }),
-      },
-    });
-
-    expect(result.kind).toBe("input_closed");
-    expect(waitCalled).toBe(true);
   });
 
   test("wake runs the loop without adding model-visible or persisted user input", async () => {
@@ -275,84 +199,8 @@ describe("agent loop", () => {
     ]);
   });
 
-
-  test("without prepareWaitForInput, no-tool-calls exits immediately (one-shot utility path)", async () => {
-    const client = makeFakeLLMClient([
-      {
-        events: [
-          { kind: "text_delta", text: "Done.", blockKey: "text" },
-          { kind: "done", stopReason: "end_turn" },
-        ],
-      },
-    ]);
-
-    const result = await runAgentLoop({
-      ...loopIdentity,
-      client,
-      tools: new RequestToolMap(),
-      systemPrompt: stableSystemPrompt("test"),
-      instruction: "finish",
-      executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
-      providerSessionKey: "oneshot-loop", promptCacheKey: "oneshot-loop",
-      artifactScopeId: "oneshot-loop",
-      retrievalSessionId: "oneshot-loop",
-      persistence: { history: { append: () => {} } },
-      seed: { kind: "fresh" },
-      onEvent: () => {},
-      // No prepareWaitForInput: one-shot utility behavior.
-    });
-
-    expect(result.kind).toBe("completed");
-  });
-
-  test("prepareWaitForInput is not called when model yields tool calls", async () => {
-    const client = makeFakeLLMClient([
-      {
-        events: [
-          { kind: "tool_use", toolCall: { id: "tc_1", name: "bash", input: { command: "echo hi" } } },
-          { kind: "done", stopReason: "tool_use" },
-        ],
-      },
-      {
-        events: [
-          { kind: "text_delta", text: "Done.", blockKey: "text" },
-          { kind: "done", stopReason: "end_turn" },
-        ],
-      },
-    ]);
-
-    let waitCalled = 0;
-    const result = await runAgentLoop({
-      ...loopIdentity,
-      tools: testBaseTools(),
-      client,
-      systemPrompt: stableSystemPrompt("test"),
-      instruction: "run something",
-      executionCwd: "/scratch",
-      persistence: { history: { append: () => {} } },
-      seed: { kind: "fresh" },
-      onEvent: () => {},
-      inputSource: {
-        drainPending: () => null,
-        prepareWaitForInput: () => ({
-          commit: async () => {
-            waitCalled++;
-            return null;
-          },
-          cancel: async () => {},
-        }),
-      },
-    });
-
-    expect(result.kind).toBe("input_closed");
-    // prepareWaitForInput should only be called on the second turn (text-only, no tools)
-    expect(waitCalled).toBe(1);
-  });
-
-
-  test("inputSource.prepareWaitForInput is called after onTurnEnded observers leave drain empty", async () => {
-    const client = makeFakeLLMClient([
+  test("drains the observer's input before waiting for the next message, then stops on closure", async () => {
+    const { client, capturedMessages } = makeCaptureClient([
       {
         events: [
           { kind: "text_delta", text: "I think I'm done.", blockKey: "text" },
@@ -400,8 +248,6 @@ describe("agent loop", () => {
       },
       lifecycle: {
         onTurnEnded: ({ turnCount }) => {
-          // First end_turn: inject via the input source (continue path)
-          // Second end_turn: no injection (drain empty → prepareWaitForInput → external stop)
           if (turnCount === 1) pending.push("keep going");
         },
       },
@@ -409,6 +255,9 @@ describe("agent loop", () => {
 
     expect(result.kind).toBe("input_closed");
     expect(waitCalled).toBe(2);
+    expect(capturedMessages).toHaveLength(3);
+    expect(capturedMessages[1]?.at(-1)).toMatchObject({ kind: "user", content: "keep going" });
+    expect(capturedMessages[2]?.at(-1)).toMatchObject({ kind: "user", content: "queued input" });
   });
 });
 
@@ -452,6 +301,7 @@ describe("provider failure settlement", () => {
     // Assistant, then its result, then the projection.
     expect(turn.canonical.indexOf(assistants[0]!)).toBeLessThan(turn.canonical.indexOf(results[0]!));
     expect(turn.events.filter((event) => event.kind === "tool_result")).toHaveLength(1);
+    expect(turn.events.filter((event) => event.kind === "done")).toHaveLength(0);
   });
 
   test("an unclassified local failure settles the observed call once, then re-raises unchanged", async () => {
@@ -468,38 +318,6 @@ describe("provider failure settlement", () => {
     expect(turn.canonical.indexOf(assistants[0]!)).toBeLessThan(turn.canonical.indexOf(results[0]!));
     expect(turn.events.filter((event) => event.kind === "tool_result")).toHaveLength(1);
   });
-
-  test("a failed turn publishes no terminal projection of its own", async () => {
-    const turn = runTurn(dyingClient(toolCallTurn, fromStreamError(new LlmStreamError("overloaded", "overload"))));
-    await turn.failure;
-
-    expect(turn.events.filter((event) => event.kind === "done")).toHaveLength(0);
-  });
-
-  test("the terminal projection follows the tool projections the turn settled", async () => {
-    const client = makeFakeLLMClient([
-      { events: [...toolCallTurn, { kind: "done", stopReason: "tool_use" }] },
-      { events: [{ kind: "text_delta", text: "Done.", blockKey: "text" }, { kind: "done", stopReason: "end_turn" }] },
-    ]);
-    const events: StreamEvent[] = [];
-
-    const result = await runAgentLoop({
-      ...loopIdentity,
-      client,
-      tools: new RequestToolMap([[echoTool.name, echoTool]]),
-      systemPrompt: stableSystemPrompt("test"),
-      instruction: "run the tool",
-      executionCwd: "/scratch",
-      persistence: { history: { append: () => {} } },
-      seed: { kind: "fresh" },
-      onEvent: (event) => { events.push(event); },
-    });
-
-    expect(result.kind).toBe("completed");
-    const kinds = events.map((event) => event.kind);
-    expect(kinds.indexOf("tool_result")).toBeGreaterThan(-1);
-    expect(kinds.indexOf("tool_result")).toBeLessThan(kinds.indexOf("done"));
-  });
 });
 
 // The canonical assistant provisional write is acknowledged by
@@ -508,14 +326,19 @@ describe("provider failure settlement", () => {
 // including a turn that produced no tool results at all.
 describe("canonical acknowledgement gating", () => {
   function heldAcknowledgement() {
-    let release = () => {};
+    const started = Promise.withResolvers<void>();
+    const held = Promise.withResolvers<void>();
     let calls = 0;
-    const held = new Promise<void>((resolve) => { release = resolve; });
-    return { flushCanonicalMessages: () => ++calls === 1 ? Promise.resolve() : held, release };
+    return {
+      started: started.promise,
+      release: held.resolve,
+      async flushCanonicalMessages() {
+        if (++calls === 1) return;
+        started.resolve();
+        await held.promise;
+      },
+    };
   }
-
-  /** Lets the loop run until it can only progress past the held acknowledgement. */
-  const drainPendingWork = async (): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, 5)); };
 
   test("an assistant-only turn publishes no terminal projection until the canonical write is acknowledged", async () => {
     const ack = heldAcknowledgement();
@@ -533,7 +356,8 @@ describe("canonical acknowledgement gating", () => {
       flushCanonicalMessages: ack.flushCanonicalMessages,
     });
 
-    await drainPendingWork();
+    await ack.started;
+    await Bun.sleep(0);
     expect(events.filter((event) => event.kind === "text_delta")).toHaveLength(1);
     expect(events.filter((event) => event.kind === "done")).toHaveLength(0);
 
@@ -558,7 +382,8 @@ describe("canonical acknowledgement gating", () => {
       flushCanonicalMessages: ack.flushCanonicalMessages,
     }).then(() => null, (error) => { settlement = "raised"; return error; });
 
-    await drainPendingWork();
+    await ack.started;
+    await Bun.sleep(0);
     expect(settlement).toBe("pending");
 
     ack.release();

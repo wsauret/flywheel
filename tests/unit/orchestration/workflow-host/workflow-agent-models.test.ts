@@ -52,7 +52,6 @@ test("a member's explicit pair stays local across run edits and agrees with its 
 const cases: { readonly keys?: WorkflowLaunchAgentModels[string]; readonly stored: RoleSettings }[] = [
   { stored: {} },
   { keys: { model: "mid" }, stored: { "brief.demo.build.at.build.model": { model: "mid" } } },
-  { keys: { effort: "high" }, stored: { "brief.demo.build.at.build.effort": { effort: "high" } } },
   { keys: { model: "lost-model", effort: "low" }, stored: { "brief.demo.build.at.build": { model: "lost-model", effort: "low" } } },
 ]
 test.each(cases)("stores only authored launch fields: $keys", async ({ keys, stored }) => {
@@ -143,7 +142,7 @@ test.each(["model", "effort"] as const)("an authored %s sets only that field, th
   }
 })
 
-test.each([false, true])("does not refuse a launch with no model, pending=%s", async (pending) => {
+test.each([false, true])("preserves an authored model with an empty catalog, access pending=%s", async (pending) => {
   const bound = await bindWorkflowAgentModels({
     workflow, resolvedAgents, agents: { build: { model: "lost", effort: "low" } },
     userDataRoot: "/scratch", capture: roleCapture([], {}, pending), personas: new Map(),

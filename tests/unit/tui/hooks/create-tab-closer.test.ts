@@ -184,19 +184,6 @@ describe("createTabCloser", () => {
     expect(calls).toEqual(["close:chat-1", "dispatch", "toast:switch failed"])
   })
 
-  it("keeps a sole idle New Chat tab open (nothing worth closing)", async () => {
-    const { closeTab, calls, dispatch } = makeCloser(
-      [tab("chat-1", { isForeground: true, title: "New Chat" })],
-      async () => ({ ok: true as const, sessionId: "chat-1" }),
-    )
-
-    closeTab("chat-1")
-    await settle()
-
-    expect(calls).toEqual([])
-    expect(dispatch).not.toHaveBeenCalled()
-  })
-
   it("closes a sole New Chat tab that is busy", async () => {
     const { closeTab, calls } = makeCloser(
       [tab("chat-1", { isForeground: true, title: "New Chat", isBusy: true })],
@@ -211,11 +198,16 @@ describe("createTabCloser", () => {
 
   // Close chat ends the work now, then its tab goes with the same foreground
   // fallback, even a sole idle New Chat, because the close removed that chat.
-  it("closes a chat now, then removes its tab with the foreground fallback", async () => {
-    const { closeChat, calls, dispatch } = makeCloser(
+  it("keeps the sole idle New Chat on tab close but removes it after an explicit chat close", async () => {
+    const { closeTab, closeChat, calls, dispatch } = makeCloser(
       [tab("chat-1", { isForeground: true, title: "New Chat" })],
       async () => ({ ok: true as const, sessionId: "chat-1", sessionCatalogRow: catalogRow("chat-1") }),
     )
+
+    closeTab("chat-1")
+    await settle()
+    expect(calls).toEqual([])
+    expect(dispatch).not.toHaveBeenCalled()
 
     await closeChat("chat-1")
     await settle()

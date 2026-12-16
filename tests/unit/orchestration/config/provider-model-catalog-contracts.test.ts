@@ -98,7 +98,10 @@ describe("first-party provider model catalog contracts", () => {
     }
   });
 
-  test("staggered OpenAI account listings share one nonblocking pricing request", async () => {
+  test("OpenAI lists before pricing arrives, then OpenAI and ChatGPT share one completed refresh", async () => {
+    // The last successful card persists across tests. Only this fixture lists this model.
+    const model = "gpt-staggered-pricing-fixture";
+    const startedAt = Date.now();
     const now = spyOn(Date, "now").mockReturnValue(Number.MAX_SAFE_INTEGER);
     let pricingRequests = 0;
     let releasePricing!: () => void;
@@ -109,24 +112,42 @@ describe("first-party provider model catalog contracts", () => {
       if (url.includes("developers.openai.com")) {
         pricingRequests += 1;
         await pricingHeld;
-        return new Response("", { status: 503 });
+        return new Response(`### Standard pricing data\n| ${model} | $2 | $0.20 | $2.50 | $10 | - | - | - | - |`, {
+          headers: { "content-type": "text/markdown" },
+        });
       }
-      return Response.json({ data: [{ id: "gpt-account-model" }] });
+      return url.includes("api.openai.com")
+        ? Response.json({ data: [{ id: model }] })
+        : Response.json({ models: [{ slug: model }] });
     });
     const contribution = catalog("openai_api");
 
     try {
       const first = await contribution.fetch(input());
-      expect(first.discovery.kind).toBe("rows");
+      expect(first.discovery).toEqual({ kind: "rows", rows: [{ id: model }] });
       expect(pricingRequests).toBe(1);
+      const refresh = refreshOpenAiStandardPricing();
+      // Complete on the real timeline so later tests can refresh normally.
+      now.mockReturnValue(startedAt);
       releasePricing();
-      await refreshOpenAiStandardPricing();
-      const second = await contribution.fetch(input());
+      await refresh;
 
-      expect(second.discovery.kind).toBe("rows");
+      for (const [provider, request] of [["openai_api", input()], ["chatgpt", chatGptInput()]] as const) {
+        const listing = catalog(provider);
+        const { discovery } = await listing.fetch(request);
+        if (discovery.kind !== "rows") throw new Error(`${provider} returned ${discovery.kind}`);
+        const info = listing.canonicalize(discovery.rows[0])?.resolvedMetadata;
+        expect(info, provider).toMatchObject({ provider: "openai", id: model });
+        expect(info?.pricing, provider).toEqual({
+          status: "available",
+          rateCard: { input: 2, cacheRead: 0.2, cacheWrite: 2.5, output: 10 },
+          provenance: { source: "provider-docs", provider: "openai", model },
+        });
+      }
       expect(pricingRequests).toBe(1);
     } finally {
       now.mockRestore();
+      releasePricing();
     }
   });
 
@@ -397,8 +418,6 @@ describe("first-party provider model catalog contracts", () => {
     expect((await catalog("chatgpt").fetch(chatGptInput())).discovery).toEqual({ kind: "failed", reason: "malformed" });
     installFetch(() => Response.json({ models: [] }));
     expect((await catalog("chatgpt").fetch(chatGptInput())).discovery).toEqual({ kind: "rows", rows: [] });
-    installFetch(() => new Response(null, { status: 503 }));
-    expect((await catalog("chatgpt").fetch(chatGptInput())).discovery).toEqual({ kind: "failed", reason: "http", status: 503 });
     installFetch(() => Promise.reject(new Error("offline")));
     expect((await catalog("chatgpt").fetch(chatGptInput())).discovery).toEqual({ kind: "failed", reason: "transport" });
   });
@@ -530,22 +549,13 @@ describe("first-party provider model catalog contracts", () => {
     expect((await catalog("google_api").fetch(input())).discovery).toEqual({ kind: "failed", reason: "malformed" });
   });
 
-  test("OpenCode Go falls back after a 503 and Vertex performs no first-party fetch", async () => {
+  test("API catalogs use the shared 503 fallback while Vertex has no first-party fetch", async () => {
+    expect(dynamicCatalog("google_vertex").fetch).toBeUndefined();
     let fetches = 0;
-    installFetch(() => {
-      fetches += 1;
+    installFetch((url) => {
+      if (!url.includes("developers.openai.com")) fetches += 1;
       return new Response("unavailable", { status: 503 });
     });
-    const goCatalog = await catalog("opencode_go").fetch(input());
-    expect(goCatalog.discovery).toEqual({ kind: "failed", reason: "http", status: 503 });
-    expect(fetches).toBe(1);
-
-    expect(dynamicCatalog("google_vertex").fetch).toBeUndefined();
-    expect(fetches).toBe(1);
-  });
-
-  test("all API-backed providers resolve a 503 directly through the shared fallback", async () => {
-    installFetch(() => new Response("unavailable", { status: 503 }));
     const fallback = [{
       modelId: "fallback-model",
       wireModelId: "fallback-model",
@@ -558,6 +568,7 @@ describe("first-party provider model catalog contracts", () => {
         : providerId === "supergrok"
           ? xaiCredential
           : apiKey;
+      const before = fetches;
       const result = await contribution.fetch({
         ...input(),
         credential,
@@ -566,6 +577,7 @@ describe("first-party provider model catalog contracts", () => {
           : {}),
       });
       expect(result.discovery).toEqual({ kind: "failed", reason: "http", status: 503 });
+      if (providerId === "opencode_go") expect(fetches - before).toBe(1);
       const canonicalFallback = normalizeResolvedCatalogRows(fallback, contribution.limits);
       const resolved = resolveModelCatalog({
         authenticated: true,

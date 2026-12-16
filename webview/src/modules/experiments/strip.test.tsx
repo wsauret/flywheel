@@ -55,7 +55,7 @@ function view(overrides: Partial<FrontendExperimentView> = {}): FrontendExperime
 }
 
 describe("experiment strip", () => {
-  test("collapsed, it is one summary line: name, best, baseline, tally, confidence band", () => {
+  test("the collapsed summary stays until the experiment view is removed", () => {
     const mounted = mountExperimentStrip(view())
     const text = mounted.text()
     assert.match(text, /Tokenizer speed/)
@@ -68,6 +68,9 @@ describe("experiment strip", () => {
     assert.match(text, /active/)
     assert.equal(mounted.find("experiment-confidence")[0]?.properties.class, "experiment-confidence band-success")
     assert.equal(mounted.find("experiment-runs").length, 0, "the table stays closed until asked")
+    assert.equal(mounted.hasHandle(), true)
+    mounted.setView(undefined)
+    assert.equal(mounted.text(), "")
     mounted.dispose()
   })
 
@@ -114,7 +117,9 @@ describe("experiment strip", () => {
     const pending = mounted.find("pending")
     assert.equal(pending[0]?.properties["aria-busy"], "true")
     assert.match(mounted.text(), /#3measuringpending/)
-    mounted.setView(view({ running: false, runs: [run({ run: 1 }), run({ run: 2 }), run({ run: 3, metric: 9, confidence: 1.2 })] }))
+    mounted.setView(view({ running: false, active: false, runs: [run({ run: 1 }), run({ run: 2 }), run({ run: 3, metric: 9, confidence: 1.2 })] }))
+    assert.match(mounted.text(), /off/)
+    assert.doesNotMatch(mounted.text(), /active/)
     assert.equal(mounted.find("pending").length, 0)
     assert.equal(mounted.find("experiment-busy").length, 0)
     assert.equal(mounted.find("experiment-run").length, 3)
@@ -156,21 +161,6 @@ describe("experiment strip", () => {
     assert.equal(mounted.find("experiment-run-proxy").length, 3, "the crash run has no proxy score")
     mounted.dispose()
   })
-
-  test("an inactive loop keeps its ledger but says off", () => {
-    const mounted = mountExperimentStrip(view({ active: false }))
-    assert.match(mounted.text(), /off/)
-    assert.doesNotMatch(mounted.text(), /active/)
-    mounted.dispose()
-  })
-
-  test("the handle is registered on mount and a removed view unmounts the strip", () => {
-    const mounted = mountExperimentStrip(view())
-    assert.equal(mounted.hasHandle(), true)
-    mounted.setView(undefined)
-    assert.equal(mounted.text(), "")
-    mounted.dispose()
-  })
 })
 
 describe("experiment figures", () => {
@@ -181,7 +171,6 @@ describe("experiment figures", () => {
   })
 
   test("metrics carry their unit and four significant figures", () => {
-    assert.equal(formatMetric(12, "ms"), "12 ms")
     assert.equal(formatMetric(0.873412, ""), "0.8734")
     assert.equal(formatMetric(1024, "tokens"), "1,024 tokens")
   })

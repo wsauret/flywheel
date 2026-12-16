@@ -84,29 +84,25 @@ describe("conversation images in the session content tree", () => {
     expect(counts(path).fact?.version).toBeLessThan(9)
   })
 
-  test("an inline version 8 fact and a stored version 9 fact of the same images fold to equal entries and image ids", async () => {
-    const { store } = openStore()
+  test("version 9 requires staged images, then folds to the same entries and image ids as inline version 8", async () => {
+    const { store, path } = openStore()
     const images = [image(1, 4000), image(2, 4000)]
     const created = (conversationId: string) => ({ aggregateId: `conversation:${conversationId}`, type: "chat.tree.created", version: 1, actor: "flywheel", sessionId: SESSION, timestamp: 1, payload: { conversationId, sessionId: SESSION, createdAt: "2026-12-01T00:00:00.000Z" } })
     const inline = entriesFact("c-inline", 8, images)
+    expect(() => parseConversationTreeFact({ ...inline, version: 9 })).toThrow()
     const stored = extractTreeFactStorage(entriesFact("c-stored", 8, images))
     expect(stored.fact.version).toBe(9)
     expect(sessionContentReferencesIn(stored.fact.payload)).toHaveLength(2)
+    const append = { ...stored.fact, aggregateId: "conversation:c-stored", sessionId: SESSION, timestamp: 2 }
+    expect(() => store.appendBatch([created("c-stored"), append])).toThrow("Change evidence is unavailable")
+    expect(counts(path)).toEqual({ fact: null, rows: 0 })
+    store.appendBatch([created("c-stored"), { ...append, sessionContentNodes: stored.sessionContentNodes }])
     store.appendBatch([created("c-inline"), { ...inline, aggregateId: "conversation:c-inline", sessionId: SESSION, timestamp: 2 }])
-    store.appendBatch([created("c-stored"), { ...stored.fact, aggregateId: "conversation:c-stored", sessionId: SESSION, timestamp: 2, sessionContentNodes: stored.sessionContentNodes }])
     const fromInline = await foldedImages(store, "c-inline")
     const fromStored = await foldedImages(store, "c-stored")
+    expect(fromInline).toEqual(images)
     expect(fromStored).toEqual(fromInline)
     expect(fromStored.map((part) => createImageIds().of(part))).toEqual(fromInline.map((part) => createImageIds().of(part)))
-  })
-
-  test("a version 9 fact refuses an inline image, and its append without the image nodes commits nothing", () => {
-    const { store, path } = openStore()
-    const fact = entriesFact("c-1", 8, [image(3, 4000)])
-    expect(() => parseConversationTreeFact({ ...fact, version: 9 })).toThrow()
-    const stored = extractTreeFactStorage(fact)
-    expect(() => store.appendBatch([{ ...stored.fact, aggregateId: "conversation:c-1", sessionId: SESSION, timestamp: 1 }])).toThrow()
-    expect(counts(path)).toEqual({ fact: null, rows: 0 })
   })
 
   test("a tool_use input that holds a value of the reference shape commits without a tree", () => {

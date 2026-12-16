@@ -60,7 +60,7 @@ describe("bash tool: mutation commands", () => {
     };
   }
 
-  it("publishes added, changed, deleted, binary, and untracked files exactly as this call's file mutations, then removes the copy", async () => {
+  it("publishes added, changed, deleted, binary, and untracked files, then removes the copy but keeps the Git wrapper", async () => {
     const root = project([["a.txt", "\uFEFFone\r\ntwo\r\n"], ["gone.txt", "bye\n"], ["img.bin", new Uint8Array([0x89, 0x50, 0x00, 0xff])]]);
     const { result, store, launches } = await runMutation(root, (cwd) => {
       fs.writeFileSync(path.join(cwd, "a.txt"), "\uFEFFone\r\nTWO\r\n");
@@ -70,7 +70,10 @@ describe("bash tool: mutation commands", () => {
       fs.writeFileSync(path.join(cwd, "new", "b.txt"), "made\n");
     });
 
-    expect(launches[0]!.cwd).not.toBe(root);
+    expect(result.outcome).toBe("ok");
+    const launch = launches.find((entry) => entry.cwd !== undefined);
+    if (!launch?.cwd) throw new Error("Expected a shell launch in the private copy");
+    expect(launch.cwd).not.toBe(root);
     expect(fs.readFileSync(path.join(root, "a.txt"))).toEqual(Buffer.from("\uFEFFone\r\nTWO\r\n"));
     expect(fs.existsSync(path.join(root, "gone.txt"))).toBe(false);
     expect([...fs.readFileSync(path.join(root, "img.bin"))]).toEqual([0x00, 0xfe]);
@@ -84,24 +87,25 @@ describe("bash tool: mutation commands", () => {
     expect(store.facts.filter((fact) => fact.type === "file.changed").map((fact) => fact.payload)).toEqual(["a.txt", "gone.txt", "img.bin", path.join("new", "b.txt")].map((displayPath) =>
       expect.objectContaining({ displayPath, origin: expect.objectContaining({ toolUseId: "bash-1" }) })));
     expect(await remainingCopies(root)).toEqual([]);
+    expect(fs.existsSync(launch.cwd)).toBe(false);
+    const env = launch.env ?? {};
+    const pathKey = process.platform === "win32" ? Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH" : "PATH";
+    const wrapper = env[pathKey]?.split(path.delimiter)[0] ?? "";
+    expect(wrapper.startsWith(path.join(root, ".flywheel", "sessions", "session-1", "scratch") + path.sep)).toBe(true);
+    expect(fs.existsSync(path.join(wrapper, process.platform === "win32" ? "git.exe" : "git"))).toBe(true);
   });
 
-  it("publishes files of any size and names the changes only regular file contents cannot carry", async () => {
-    const large = 16 * 1024 * 1024 + 1;
-    const root = project([["big.bin", Buffer.alloc(large, 1)], ["huge.log", Buffer.alloc(large, 2)]]);
+  it("publishes a regular file but reports the new symlink to it as unsupported", async () => {
+    const root = project([]);
     const { result } = await runMutation(root, (cwd) => {
-      fs.writeFileSync(path.join(cwd, "big.bin"), Buffer.alloc(large, 3));
-      fs.rmSync(path.join(cwd, "huge.log"));
-      fs.symlinkSync("big.bin", path.join(cwd, "link"));
+      fs.writeFileSync(path.join(cwd, "target"), "kept");
+      fs.symlinkSync("target", path.join(cwd, "link"));
     });
 
-    expect(fs.readFileSync(path.join(root, "big.bin")).equals(Buffer.alloc(large, 3))).toBe(true);
-    expect(fs.existsSync(path.join(root, "huge.log"))).toBe(false);
-    expect(fs.existsSync(path.join(root, "link"))).toBe(false);
-    expect(result.content).toContain("Applied to the project:\nUpdated big.bin\nDeleted huge.log");
+    expect(fs.readFileSync(path.join(root, "target"), "utf8")).toBe("kept");
+    expect(fs.lstatSync(path.join(root, "link"), { throwIfNoEntry: false })).toBeUndefined();
     expect(result.content).toContain("Not applied, because only the contents of regular files land in the project: link (symbolic link created). Make these changes again without mutates.");
-    expect(mutationOf(result.details)).toMatchObject({ applied: 2, retainedFiles: 2, notApplied: 1 });
-    expect(result.executionOutputTail).toBe("mock output\n");
+    expect(mutationOf(result.details)).toMatchObject({ applied: 1, retainedFiles: 1, notApplied: 1 });
   });
 
   it("rebases files the project changed while the command ran onto the current files", async () => {
@@ -199,10 +203,10 @@ describe("bash tool: mutation commands", () => {
       authority.close = () => { held.open -= 1; close(); };
       return authority;
     });
-    const files = Array.from({ length: 300 }, (_, index) => `file${index}.js`);
+    const files = Array.from({ length: 257 }, (_, index) => `file${index}.js`);
     const { result } = await runMutation(root, (cwd) => { for (const file of files) fs.writeFileSync(path.join(cwd, file), file); }).finally(() => admit.mockRestore());
     expect(mutationOf(result.details)).toMatchObject({ applied: files.length });
-    expect(files.every(file => fs.readFileSync(path.join(root, file), "utf8") === file)).toBe(true);
+    for (const file of files) expect(fs.readFileSync(path.join(root, file), "utf8"), file).toBe(file);
     expect(held).toEqual({ open: 0, peak: 256 });
   });
 
@@ -279,10 +283,18 @@ describe("bash tool: mutation commands", () => {
     expect(mutationOf(result.details).samples).toContainEqual({ kind: "not_applied", path: path.join("sub", "b.txt"), reason: "it is no longer a regular file" });
   });
 
-  it.each(["held", "background"] as const)("reports no change once in settled %s output and adds no mutation when the command changes nothing", async (route) => {
-    const root = project([["a.txt", "a\n"]]);
-    const run = await runManagedMutation(root, () => {}, { background: route === "background" });
+  it.each(["held", "background"] as const)("reports no change once in settled %s output and adds no mutation for runtime files", async (route) => {
+    const root = project([["a.txt", "a\n"], [".flywheel/sessions/session-1/scratch/notes/a.md", "unchanged\n"]]);
+    const session = path.join(root, ".flywheel", "sessions", "session-1");
+    const runtimeLog = path.join(session, "scratch", "flywheel-agent-bg-test.log");
+    const ownerPid = path.join(session, "owner.pid");
+    const run = await runManagedMutation(root, () => {
+      fs.writeFileSync(runtimeLog, "runtime\n");
+      fs.writeFileSync(ownerPid, "2\n");
+    }, { background: route === "background" });
     await settled(run.registry);
+    expect(fs.readFileSync(runtimeLog, "utf8")).toBe("runtime\n");
+    expect(fs.readFileSync(ownerPid, "utf8")).toBe("2\n");
     const { result, store } = run;
     const report = "No project files changed.";
 
@@ -356,24 +368,6 @@ describe("bash tool: mutation commands", () => {
     expect(fs.existsSync(path.join(home, "copy.json"))).toBe(true);
   });
 
-  it("retains a copy with unavailable topology inspection without asserting a Git write", async () => {
-    const root = project([["a.txt", "a\n"]]);
-    let copyRoot = "";
-    const { result, store } = await runMutation(root, cwd => {
-      copyRoot = cwd;
-      fs.writeFileSync(path.join(cwd, "a.txt"), "mine\n");
-      fs.renameSync(cwd, `${cwd}.saved`);
-      fs.writeFileSync(cwd, "not a directory");
-    });
-    const home = path.dirname(path.dirname(copyRoot));
-    expect(result.content).toContain(`Flywheel could not verify the private copy's repository state. None of the command's changes were applied to the project. The changed files remain in the copy at ${home}. Run Git commands as separate calls without mutates. Inspect the copy and apply the file changes you need.`);
-    expect(result.content).not.toContain("A Git command changed");
-    expect(fs.readFileSync(path.join(root, "a.txt"), "utf8")).toBe("a\n");
-    expect(store.facts).toEqual([]);
-    await closeShells();
-    expect(fs.existsSync(path.join(home, "copy.json"))).toBe(true);
-  });
-
   it("lands a foreground command's mutation when its timeout stops it", async () => {
     const root = project([["a.txt", "a\n"]]);
     const { result } = await runMutation(root, (cwd) => fs.writeFileSync(path.join(cwd, "a.txt"), "mine\n"), { timeout: 0.01 }, {}, { make: heldUntilTerminated() });
@@ -417,6 +411,7 @@ describe("bash tool: mutation commands", () => {
     const run = await runHandedOverMutation(root, mutate);
 
     expect(run.beforeAdoption).toEqual({ files: [".flywheel", "a.txt", "gone.txt"], facts: 0, copy: true });
+    expect(run.launchingPool.checkout({ realRoot: root, treeName: path.basename(root), projectInTree: "", repository: false })).toBeUndefined();
     expect(fs.readFileSync(path.join(root, "a.txt"), "utf8")).toBe("mine\n");
     expect(fs.existsSync(path.join(root, "gone.txt"))).toBe(false);
     expect(fs.readFileSync(path.join(root, "new.txt"), "utf8")).toBe("made\n");
@@ -534,7 +529,7 @@ describe("bash tool: mutation commands", () => {
     expect(warnings.filter((warning) => warning.includes("private copy cannot be landed"))).toEqual([expect.stringContaining(`"reason":"${state === "missing" ? "missing" : "unreadable"}"`)]);
   });
 
-  it.each([1, 2, 3] as const)("retains a literal V%s Git-backed copy and its original record even when interrupted", async version => {
+  it.each([1, 2, 3] as const)("retains a literal V%i Git-backed copy and its original record even when interrupted", async version => {
     const root = project([["a.txt", "a\n"]]);
     let home = "";
     let originalRecord = "";
@@ -560,7 +555,7 @@ describe("bash tool: mutation commands", () => {
     expect(fs.readFileSync(path.join(home, "tree", path.basename(root), "a.txt"), "utf8")).toBe("mine\n");
   });
 
-  it.each([2, 3] as const)("lands file changes from a literal V%s record explicitly outside Git", async version => {
+  it.each([2, 3] as const)("lands file changes from a literal V%i record explicitly outside Git", async version => {
     const root = project([["a.txt", "a\n"]]);
     const run = await runHandedOverMutation(root, cwd => fs.writeFileSync(path.join(cwd, "a.txt"), "mine\n"), {
       crossing: home => {

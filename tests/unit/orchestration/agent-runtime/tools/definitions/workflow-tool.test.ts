@@ -90,43 +90,6 @@ describe("createWorkflowTool", () => {
     expect(named({ workflow_definition_id: "debug" })).toBe("Debug");
   });
 
-  it("execute with a path source calls deps.startWorkflow with the stated intent", async () => {
-    const calls: ModelWorkflowLaunch[] = [];
-    const tool = createWorkflowToolCore(makeDeps({
-      startWorkflow: async (launch) => {
-        calls.push(launch);
-        return { workflowId: "run-1", parentSessionId: "parent", done: Promise.resolve({ status: "completed" as const, content: "done" }), terminate: async () => {}, interruption: NOT_INTERRUPTED, stepModels: AGENT_MODELS };
-      },
-    }));
-
-    await tool.execute(
-      { source: SOURCE, summary: "Auth bug", description: "Fix the auth bug in login.ts" },
-      makeContext(),
-    );
-
-    expect(calls).toHaveLength(1);
-    expect(calls[0]!.source).toEqual({ kind: "path", path: resolve("/session", SOURCE.path) });
-    expect(calls[0]!.summary).toBe("Auth bug");
-    expect(calls[0]!.description).toBe("Fix the auth bug in login.ts");
-  });
-
-  it("forwards the model-facing cwd as launch intent", async () => {
-    const calls: ModelWorkflowLaunch[] = [];
-    const tool = createWorkflowToolCore(makeDeps({
-      startWorkflow: async (launch) => {
-        calls.push(launch);
-        return { workflowId: "run-1", parentSessionId: "parent", done: Promise.resolve({ status: "completed" as const, content: "done" }), terminate: async () => {}, interruption: NOT_INTERRUPTED, stepModels: AGENT_MODELS };
-      },
-    }));
-
-    await tool.execute(
-      { source: SOURCE, description: "Fix it", cwd: "../child" },
-      makeContext(),
-    );
-
-    expect(calls[0]?.launchCwd).toBe("../child");
-  });
-
   it("forwards structured input as one object, and refuses input that is not one before calling the workflow host", async () => {
     const calls: ModelWorkflowLaunch[] = [];
     const tool = createWorkflowToolCore(makeDeps({
@@ -140,15 +103,13 @@ describe("createWorkflowTool", () => {
     await tool.execute({ source: SOURCE, description: "Fix it", input }, makeContext());
     // A model that sends the object as its JSON text launches the same input.
     await tool.execute({ source: SOURCE, description: "Fix it", input: JSON.stringify(input) }, makeContext());
-    await tool.execute({ source: SOURCE, description: "Fix it" }, makeContext());
-    expect(calls.map((launch) => launch.input)).toEqual([input, input, undefined]);
-    expect(calls[2]).not.toHaveProperty("input");
+    expect(calls.map((launch) => launch.input)).toEqual([input, input]);
 
     for (const invalid of [[input], "not json", 7]) {
       const refused = await tool.execute({ source: SOURCE, description: "Fix it", input: invalid }, makeContext());
       expect(refused).toMatchObject({ outcome: "error", content: expect.stringContaining("requires 'input' to be one JSON object") });
     }
-    expect(calls).toHaveLength(3);
+    expect(calls).toHaveLength(2);
   });
 
   // Launch images reach every agent of the run (PI-INTERACTION-193).
@@ -185,37 +146,26 @@ describe("createWorkflowTool", () => {
     expect(JSON.stringify(asRecord(tool.inputSchema.properties)?.input)).toContain("matches the file's `input` contract");
   });
 
-  it("rejects an invalid cwd before calling the workflow host", async () => {
-    const startWorkflow = mock(makeDeps().startWorkflow);
-    const tool = createWorkflowToolCore(makeDeps({ startWorkflow }));
-
-    const result = await tool.execute(
-      { source: SOURCE, description: "Fix it", cwd: "" },
-      makeContext(),
-    );
-
-    expect(result.outcome).toBe("error");
-    expect(startWorkflow).not.toHaveBeenCalled();
-  });
-
   // The capability boundary that the call holds bounds the workflow's agents (PI-AGENT-121).
-  it("attests the call context and the caller's capability boundary so the host can stamp a trusted model origin", async () => {
-    const calls: ModelWorkflowLaunch[] = [];
-    const tool = createWorkflowTool(makeDeps({
-      startWorkflow: async (launch) => {
-        calls.push(launch);
-        return { workflowId: "run-1", parentSessionId: "parent", done: Promise.resolve({ status: "completed" as const, content: "done" }), terminate: async () => {}, interruption: NOT_INTERRUPTED, stepModels: AGENT_MODELS };
-      },
-    }));
+  it("rejects an empty cwd, then launches the resolved file with the corrected cwd, intent and caller authority", async () => {
+    const deps = makeDeps();
+    const startWorkflow = mock(deps.startWorkflow);
+    const tool = createWorkflowTool({ ...deps, startWorkflow });
     const capabilityAccess = capabilityAccessHolding(["workflows"]);
+    const context = makeToolContext({ toolUseId: "tc_xyz", conversationId: "conv-9", capabilityAccess });
+    const request = { source: SOURCE, summary: "Auth bug", description: "Fix the auth bug in login.ts" };
 
-    await tool.execute(
-      { source: SOURCE, description: "x" },
-      makeToolContext({ toolUseId: "tc_xyz", conversationId: "conv-9", capabilityAccess }),
-    );
+    const refused = await tool.execute({ ...request, cwd: "" }, context);
+    expect(refused).toMatchObject({ outcome: "error", content: expect.stringContaining("requires 'cwd' to be a non-empty string") });
+    expect(startWorkflow).not.toHaveBeenCalled();
 
-    expect(calls).toHaveLength(1);
-    expect(calls[0]!.model).toEqual({
+    await tool.execute({ ...request, cwd: "../child" }, context);
+    expect(startWorkflow).toHaveBeenCalledTimes(1);
+    const launch = startWorkflow.mock.calls[0]?.[0];
+    expect(launch?.source).toEqual({ kind: "path", path: resolve("/session", SOURCE.path) });
+    expect(launch).toMatchObject({ summary: request.summary, description: request.description, launchCwd: "../child" });
+    expect(launch).not.toHaveProperty("input");
+    expect(launch?.model).toEqual({
       conversationId: "conv-9",
       toolUseId: "tc_xyz",
       confirmation: { kind: "absent" },
@@ -233,27 +183,22 @@ describe("createWorkflowTool", () => {
     expect(result.content).toContain("durable session context");
   });
 
-  it("launches a path in the workflow directory by its absolute path and refuses a source that lacks the field its kind requires", async () => {
-    const calls: ModelWorkflowLaunch[] = [];
-    const tool = createWorkflowToolCore(makeDeps({
-      sessionDir: "/session",
-      startWorkflow: async (launch) => {
-        calls.push(launch);
-        return { workflowId: "run-1", parentSessionId: "parent", done: Promise.resolve({ status: "completed" as const, content: "done" }), terminate: async () => {}, interruption: NOT_INTERRUPTED, stepModels: AGENT_MODELS };
-      },
-    }));
+  it("refuses incomplete or unsupported workflow sources before calling the host", async () => {
+    const startWorkflow = mock(makeDeps().startWorkflow);
+    const tool = createWorkflowToolCore(makeDeps({ startWorkflow }));
 
-    await tool.execute({ source: { kind: "path", path: "scratch/workflows/survey.workflow.yaml" }, description: "Survey" }, makeContext());
     const noPath = await tool.execute({ source: { kind: "path" }, description: "Survey" }, makeContext());
     const noContent = await tool.execute({ source: { kind: "content", path: "a.workflow.yaml" }, description: "Survey" }, makeContext());
-    const noDirectory = await createWorkflowToolCore(makeDeps({ sessionDir: undefined })).execute({ source: { kind: "content", content: "id: survey\n" }, description: "Survey" }, makeContext());
+    const noDirectory = await createWorkflowToolCore(makeDeps({ sessionDir: undefined, startWorkflow })).execute({ source: { kind: "content", content: "id: survey\n" }, description: "Survey" }, makeContext());
     const noSource = await tool.execute({ workflow_definition_id: "debug", description: "Survey" }, makeContext());
+    const registered = await tool.execute({ source: { kind: "registered", definition_id: "debug" }, description: "Survey" }, makeContext());
 
-    expect(calls.map((call) => call.source)).toEqual([{ kind: "path", path: resolve("/session", "scratch/workflows/survey.workflow.yaml") }]);
+    expect(startWorkflow).not.toHaveBeenCalled();
     expect(noPath).toMatchObject({ outcome: "error", content: "A source of kind path requires source.path, the workflow file to launch." });
     expect(noContent).toMatchObject({ outcome: "error", content: "A source of kind content requires source.content, the YAML text of the workflow file to save and launch." });
     expect(noDirectory).toMatchObject({ outcome: "error", content: "This session has no scratch directory, so it cannot launch a workflow file." });
     expect(noSource).toMatchObject({ outcome: "error", content: expect.stringContaining("requires 'source'") });
+    expect(registered).toMatchObject({ outcome: "error", content: expect.stringContaining("requires 'source' with kind 'path'") });
   });
 
   it("reports the file, its definition hash, the verifier result, the worst-case attempt count, and each warning of a launched workflow file", async () => {
@@ -292,39 +237,16 @@ describe("createWorkflowTool", () => {
     expect(result.content).not.toContain("check prompt");
   });
 
-  it("refuses a named source without starting a workflow", async () => {
-    const tool = createWorkflowToolCore(makeDeps());
-
-    const result = await tool.execute(
-      { source: { kind: "registered", definition_id: "nonexistent" }, description: "anything" },
-      makeContext(),
-    );
-
-    expect(result.outcome).toBe("error");
-    expect(result.content).toContain("requires 'source' with kind 'path'");
-  });
-
-  it("execute returns human-readable success message including workflow ID when startWorkflow succeeds", async () => {
-    const tool = createWorkflowToolCore(makeDeps());
-
-    const result = await tool.execute(
-      { source: SOURCE, description: "Fix the auth bug" },
-      makeContext(),
-    );
+  it("defers settlement to the reconciler and directs follow-up to the parent chat", async () => {
+    const renderedEvents: RuntimeEvent[] = [];
+    const tool = createWorkflowToolCore(makeDeps({ onRenderEvent: (event) => renderedEvents.push(event) }));
+    const result = await tool.execute({ source: SOURCE, description: "Fix the auth bug" }, makeContext());
+    await Promise.resolve();
 
     expect(result.outcome).toBe("ok");
     expect(result.content).toContain("workflow run-123");
     expect(result.deferCompletion).toBe(true);
-  });
-
-  it("directs inspection to the activity row and follow-up to the parent", async () => {
-    const tool = createWorkflowToolCore(makeDeps());
-
-    const result = await tool.execute(
-      { source: SOURCE, description: "Complete the requested work" },
-      makeContext(),
-    );
-
+    expect(renderedEvents.map((event) => event.type)).toEqual(["agent.workflow_link.published", "agent.subagent.dispatched"]);
     expect(result.content).toContain("Open this activity row");
     expect(result.content).toContain("The process tool takes this workflow id for its progress, an interrupt, a resume, or a stop.");
     expect(result.content).toContain("To answer one agent, use that agent's session id from workflow status.");
@@ -334,22 +256,7 @@ describe("createWorkflowTool", () => {
     expect(result.content).not.toContain("Keep this chat open");
   });
 
-  it("execute returns outcome error with the error message when startWorkflow returns { error }", async () => {
-    const tool = createWorkflowToolCore(makeDeps({
-      startWorkflow: async () => ({ error: "No workflow runner available" }),
-    }));
-
-    const result = await tool.execute(
-      { source: SOURCE, description: "Implement something" },
-      makeContext(),
-    );
-
-    expect(result.outcome).toBe("error");
-    expect(result.content).toContain("No workflow runner available");
-    expect(result.content).not.toContain("Keep this chat open");
-  });
-
-  it("startWorkflow rejection (thrown error) propagates — no try/catch in execute", async () => {
+  it("propagates a rejected workflow launch", async () => {
     const tool = createWorkflowToolCore(makeDeps({
       startWorkflow: async () => { throw new Error("controller exploded"); },
     }));
@@ -523,6 +430,7 @@ describe("createWorkflowTool", () => {
   it("keeps conversational settlement policy out of workflow guidance", () => {
     const guidelinesText = createWorkflowToolCore(makeDeps()).promptGuidelines.join("\n");
 
+    expect(guidelinesText).not.toContain("Available workflows");
     expect(guidelinesText).toContain("checkpoint's approved Design intent and Decisions");
     expect(guidelinesText).toContain("do not copy them into the launch description or briefs");
     // Eligibility belongs to each workflow's use_when; the generic guideline
@@ -534,7 +442,7 @@ describe("createWorkflowTool", () => {
     expect(guidelinesText).not.toContain("fresh plain affirmative");
   });
 
-  it("tells the parent that a message to its workflow child reaches the reading agent and every later agent", () => {
+  it("explains how to direct a running workflow and mark a change to fixed intent", () => {
     const guidelinesText = createWorkflowToolCore(makeDeps()).promptGuidelines.join("\n");
 
     expect(guidelinesText).toContain("After launch, target your workflow id in message_session to add direction to its request.");
@@ -544,15 +452,6 @@ describe("createWorkflowTool", () => {
     expect(guidelinesText).not.toContain("A message to an agent session reaches only that agent");
     expect(guidelinesText).not.toContain("takes no reply wait");
     expect(guidelinesText).not.toContain("Git worktree");
-  });
-
-  it("gives no workflow catalog in prompt guidelines", () => {
-    const tool = createWorkflowToolCore(makeDeps());
-
-    expect(tool.promptGuidelines).toBeDefined();
-    expect(tool.promptGuidelines.length).toBeGreaterThanOrEqual(1);
-    const guidelinesText = tool.promptGuidelines.join("\n");
-    expect(guidelinesText).not.toContain("Available workflows");
   });
 
   it("when the publish boundary fails before runner start, no tool result or agent link is emitted", async () => {
@@ -568,33 +467,9 @@ describe("createWorkflowTool", () => {
     );
 
     expect(result.outcome).toBe("error");
-    expect(result.content).toContain("Config error");
+    expect(result.content).toContain("Config error: invalid workflow");
+    expect(result.content).not.toContain("Keep this chat open");
     expect(renderedEvents).toEqual([]);
-  });
-
-});
-
-function findToolResult(events: RuntimeEvent[]): Extract<RuntimeEvent, { type: "tool.result.recorded" }> | undefined {
-  return events.find((e): e is Extract<RuntimeEvent, { type: "tool.result.recorded" }> => e.type === "tool.result.recorded");
-}
-
-describe("workflow tool completion delivery", () => {
-  it("leaves completed workflow settlement to the reconciler", async () => {
-    const renderedEvents: RuntimeEvent[] = [];
-    const tool = createWorkflowToolCore(makeDeps({
-      startWorkflow: async () => ({
-        workflowId: "run-ok", parentSessionId: "parent",
-        done: Promise.resolve({ status: "completed" as const, content: "workflow finished cleanly" }),
-        terminate: async () => {},
-        interruption: NOT_INTERRUPTED, stepModels: AGENT_MODELS,
-      }),
-      onRenderEvent: (event) => renderedEvents.push(event),
-    }));
-
-    await tool.execute({ source: SOURCE, description: "Do the thing" }, makeContext());
-    await Promise.resolve();
-
-    expect(findToolResult(renderedEvents)).toBeUndefined();
   });
 
   it("publishes no direct result when workflow done rejects", async () => {
@@ -609,7 +484,7 @@ describe("workflow tool completion delivery", () => {
     await tool.execute({ source: SOURCE, description: "Do the thing" }, makeContext());
     await new Promise((settle) => setTimeout(settle, 0));
 
-    expect(findToolResult(renderedEvents)).toBeUndefined();
+    expect(renderedEvents.map((event) => event.type)).toEqual(["agent.workflow_link.published", "agent.subagent.dispatched"]);
   });
 
 });

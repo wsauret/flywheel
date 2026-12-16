@@ -159,22 +159,11 @@ describe("a Google Antigravity login", () => {
     expect(loginDirs(authDir)).toEqual([])
   })
 
-  test("again in the same place keeps its directory and record but its refresh time; another Google account is refused and leaves the login as it was", async () => {
+  test("again with another Google account is refused and leaves the login as it was", async () => {
     const { home, authDir } = place()
     const agy = fakeAgy({ identity: "person@example.com" })
     const account = await loginAntigravityAccount(profile(authDir, engineHost(home)), pastePorts(agy.launcher).ports)
     const recordPath = join(account.configDir, "account.json")
-    const before = readFileSync(recordPath, "utf8")
-    const refreshTime = (text: string) => /"refreshedAt": "([^"]+)"/u.exec(text)?.[1]
-    await Bun.sleep(2)
-
-    expect(await loginAntigravityAccount(profile(authDir, engineHost(home)), pastePorts(agy.launcher).ports, account)).toEqual(account)
-    const after = readFileSync(recordPath, "utf8")
-    const withoutRefresh = (text: string) => text.replace(/"refreshedAt": "[^"]+"/u, "")
-    expect(withoutRefresh(after)).toBe(withoutRefresh(before))
-    expect(refreshTime(after)).not.toBe(refreshTime(before))
-    expect(loginDirs(authDir)).toEqual([account.accountId])
-
     const unchanged = readFileSync(recordPath, "utf8")
     const observations = createLoginObservations()
     observations.recordRequest(account.configDir, "login-rejected")
@@ -186,7 +175,7 @@ describe("a Google Antigravity login", () => {
     expect(loginDirs(authDir)).toEqual([account.accountId])
   })
 
-  test("again has the login to itself from its preparation until its record is written: this process's engines of the login close first, and a shared use waits until then", async () => {
+  test("again closes this process's engines and holds off shared use until it updates only the record's refresh time", async () => {
     const { home, authDir } = place()
     const agy = fakeAgy({ identity: "person@example.com" })
     const account = await loginAntigravityAccount(profile(authDir, engineHost(home)), pastePorts(agy.launcher).ports)
@@ -213,8 +202,12 @@ describe("a Google Antigravity login", () => {
     code.resolve(`${GOOD_CODE}\n`)
     expect(await reconnect).toEqual(account)
     await shared
-    expect(seen).toEqual([readFileSync(recordPath, "utf8")])
-    expect(seen[0]).not.toBe(before)
+    const after = readFileSync(recordPath, "utf8")
+    expect(seen).toEqual([after])
+    expect(after).not.toBe(before)
+    const withoutRefresh = (text: string) => text.replace(/"refreshedAt": "[^"]+"/u, "")
+    expect(withoutRefresh(after)).toBe(withoutRefresh(before))
+    expect(loginDirs(authDir)).toEqual([account.accountId])
   })
 })
 

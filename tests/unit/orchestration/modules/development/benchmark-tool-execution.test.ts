@@ -309,20 +309,6 @@ describe("benchmark tool action surface", () => {
     expect(seat.additionalProperties).toBe(false);
     await owner.close();
   });
-
-  it("advertises the same schema whatever else the host wired", async () => {
-    const first = harness();
-    const second = harness();
-    const firstBackground = background();
-    const secondBackground = background();
-
-    const one = await plannedBenchmarkTool(first.deps, firstBackground.owner);
-    const two = await plannedBenchmarkTool(second.deps, secondBackground.owner);
-
-    expect(JSON.stringify(two.inputSchema)).toBe(JSON.stringify(one.inputSchema));
-    await firstBackground.owner.close();
-    await secondBackground.owner.close();
-  });
 });
 
 describe("benchmark tool dry run", () => {

@@ -14,7 +14,6 @@ import {
   run,
   runAdmitted,
   SAFE_RECHECK_MS,
-  served,
   streamOptions,
   textDelta,
   textStream,
@@ -52,30 +51,6 @@ describe("automatic provider chain resolution", () => {
     expect(await requestEvents(client)).toEqual([textDelta("paid")]);
     expect(wires).toEqual(["vendor/model:free", "vendor/model"]);
   });
-  test("creating a client reads no availability, polls no quota, and builds no adapter", () => {
-    const availability = fakeAvailability({
-      chatGpt: { exhaustedAtMs: Date.now(), resetsAtMs: Date.now() + SAFE_RECHECK_MS, hold: { kind: "usage_limit", stated: false } },
-    });
-    const built: AccessProviderId[] = [];
-
-    const client = chain({
-      candidates: [subscriptionCandidate("github_copilot"), subscriptionCandidate("chatgpt"), singletonCandidate("openai_api")],
-      build: async (provider) => {
-        built.push(provider);
-        return fakeClient(provider, textStream(provider));
-      },
-      availability: availability.availability,
-      subscriptionAllowanceFor: () => ({ freshness: "fresh", allowance: "finite" }),
-    });
-
-    // A spent chain does not reject at construction either: exhaustion is a
-    // fact about the request that follows, not about holding a client.
-    expect(client.model).toBe("gpt-5.5");
-    expect(client.modelFamily).toBe("openai");
-    expect(built).toEqual([]);
-    expect(availability.reads).toBe(0);
-  });
-
   test("an exhausted paid planning read builds no denied adapter", async () => {
     let builds = 0;
     const automaticCandidate = { kind: "subscription", providerId: "github_copilot", instanceId: "test-instance", spendMode: "automatic" } as const;
@@ -93,96 +68,18 @@ describe("automatic provider chain resolution", () => {
     expect(builds).toBe(0);
   });
 
-  test("delegates adapter lifetime to the injected builder", async () => {
-    let builds = 0;
-    const client = chain({
-      candidates: [singletonCandidate("openai_api")],
-      build: async (provider) => {
-        builds += 1;
-        return fakeClient(provider, textStream("ok"));
-      },
-      availability: fakeAvailability({}).availability,
-    });
-
-    expect(await requestEvents(client)).toEqual([textDelta("ok")]);
-    expect(await requestEvents(client)).toEqual([textDelta("ok")]);
-    expect(builds).toBe(2);
-  });
-
-  test("evicts a rejected adapter construction before the next request", async () => {
-    let builds = 0;
-    const client = chain({
-      candidates: [singletonCandidate("openai_api")],
-      build: async (provider) => {
-        builds += 1;
-        if (builds === 1) throw new Error("construction failed");
-        return fakeClient(provider, textStream("ok"));
-      },
-      availability: fakeAvailability({}).availability,
-    });
-
-    await expect(requestEvents(client)).rejects.toThrow("construction failed");
-    expect(await requestEvents(client)).toEqual([textDelta("ok")]);
-    expect(builds).toBe(2);
-  });
-
-  test("a single-candidate chain serves streams with no caller-visible difference", async () => {
-    const client = chain({
-      candidates: [singletonCandidate("openai_api")],
-      build: async (provider) => fakeClient(provider, textStream("hi")),
-      availability: fakeAvailability({}).availability,
-    });
-
-    expect(await run(client)).toEqual([textDelta("hi")]);
-  });
-
-  test("resolves exactly the candidates it is given, in order, filtering none of them out", async () => {
-    // Membership belongs to `getConfiguredAccessProvidersForModel`; the chain
-    // adds no static filter of its own, not even for a model Copilot cannot
-    // serve. A candidate that reaches the chain is a candidate it can serve.
-    const availability = fakeAvailability({});
+  test("keeps the admitted Copilot candidate first for a legacy model with reasoning options", async () => {
     const client = chain({
       model: "gpt-3.5-turbo",
       candidates: [subscriptionCandidate("github_copilot"), singletonCandidate("openai_api")],
-      availability: availability.availability,
-      subscriptionAllowanceFor: () => ({ freshness: "fresh", allowance: "finite" }),
-    });
-
-    expect(await served(client)).toBe("github_copilot");
-  });
-
-  test("passes Copilot request options unchanged to the selected adapter", async () => {
-    const seen: unknown[] = [];
-    const providerOptions = { openai: { reasoning_summary: "detailed" as const } };
-    const client = chain({
-      candidates: [subscriptionCandidate("github_copilot"), singletonCandidate("openai_api")],
-      build: async (provider) => ({
-        ...fakeClient(provider, textStream(provider)),
-        async *streamWithTools(options) {
-          seen.push(options.providerOptions);
-          yield textDelta(provider);
-        },
-      }),
       availability: fakeAvailability({}).availability,
       subscriptionAllowanceFor: () => ({ freshness: "fresh", allowance: "finite" }),
     });
 
-    expect(await requestEvents(client, { ...streamOptions, providerOptions })).toEqual([textDelta("github_copilot")]);
-    expect(seen).toEqual([providerOptions]);
-  });
-
-
-  test("rejects the request with a typed error when every candidate is exhausted", async () => {
-    const client = chain({
-      candidates: [subscriptionCandidate("chatgpt")],
-      availability: fakeAvailability({
-        chatGpt: { exhaustedAtMs: Date.now(), resetsAtMs: Date.now() + SAFE_RECHECK_MS, hold: { kind: "usage_limit", stated: false } },
-      }).availability,
-    });
-
-    const request = requestEvents(client);
-    await expect(request).rejects.toBeInstanceOf(AllCandidatesExhaustedError);
-    await expect(request).rejects.toThrow("ChatGPT");
+    expect(await requestEvents(client, {
+      ...streamOptions,
+      providerOptions: { openai: { reasoning_summary: "detailed" } },
+    })).toEqual([textDelta("github_copilot")]);
   });
 
   test("an explicit service tier also routes past the subscription", async () => {
@@ -269,23 +166,6 @@ describe("automatic provider chain resolution", () => {
     expect(built).toEqual(["openai_api"]);
   });
 
-  test("one request advances a quota failure in fixed candidate order", async () => {
-    const built: AccessProviderId[] = [];
-    const client = chain({
-      candidates: [singletonCandidate("openai_api"), singletonCandidate("openrouter")],
-      build: async (provider) => {
-        built.push(provider);
-        return provider === "openai_api"
-          ? fakeClient(provider, throwingStream(new QuotaExhaustedError("quota spent")))
-          : fakeClient(provider, textStream("served"));
-      },
-      availability: fakeAvailability({}).availability,
-    });
-
-    expect(await requestEvents(client)).toEqual([textDelta("served")]);
-    expect(built).toEqual(["openai_api", "openrouter"]);
-  });
-
   test("a content refusal from the first candidate is terminal and never reaches the second candidate", async () => {
     const built: AccessProviderId[] = [];
     let attempts = 0;
@@ -311,8 +191,7 @@ describe("automatic provider chain resolution", () => {
     expect(attempts).toBe(1);
   });
 
-  test("a request nobody can serve never prepares one", async () => {
-    const prepared: string[] = [];
+  test("names the exhausted provider without preparing or executing a request", async () => {
     const client = chain({
       candidates: [subscriptionCandidate("chatgpt")],
       availability: fakeAvailability({
@@ -320,37 +199,15 @@ describe("automatic provider chain resolution", () => {
       }).availability,
     });
 
-    await expect((await client.admitRequest()).run({
-      prepare: preparedRequest,
-      execute: async ({ attempt, client: adapter }) => {
-        prepared.push(attempt.accessProvider);
-        return executeStream(adapter, streamOptions);
-      },
-    })).rejects.toBeInstanceOf(AllCandidatesExhaustedError);
-    expect(prepared).toEqual([]);
+    const request = (await client.admitRequest()).run({
+      prepare: () => { throw new Error("unexpected preparation"); },
+      execute: async () => { throw new Error("unexpected execution"); },
+    });
+    await expect(request).rejects.toBeInstanceOf(AllCandidatesExhaustedError);
+    await expect(request).rejects.toThrow("ChatGPT");
   });
 
-  test("prepares the request once, for the candidate that actually serves it", async () => {
-    const prepared: string[] = [];
-    const client = chain({
-      availability: fakeAvailability({
-        chatGpt: { exhaustedAtMs: Date.now(), resetsAtMs: Date.now() + SAFE_RECHECK_MS, hold: { kind: "usage_limit", stated: false } },
-      }).availability,
-    });
-
-    const events = await (await client.admitRequest()).run({
-      prepare: preparedRequest,
-      execute: async ({ attempt, client: adapter }) => {
-        prepared.push(attempt.accessProvider);
-        return executeStream(adapter, { ...streamOptions, systemPrompt: stableSystemPrompt(`prompt for ${attempt.accessProvider}`) });
-      },
-    });
-
-    expect(prepared).toEqual(["openai_api"]);
-    expect(events).toEqual([textDelta("openai_api")]);
-  });
-
-  test("carries the selected failover candidate and its provenance into request preparation", async () => {
+  test("prepares only the serving fallback with its account and catalog provenance", async () => {
     const prepared: Array<{ candidate: unknown; provenance: unknown }> = [];
     const client = chain({
       candidateAttributions: [
@@ -360,14 +217,15 @@ describe("automatic provider chain resolution", () => {
       availability: fakeAvailability({ chatGpt: { exhaustedAtMs: Date.now(), resetsAtMs: Date.now() + SAFE_RECHECK_MS, hold: { kind: "usage_limit", stated: false } } }).availability,
     });
 
-    await (await client.admitRequest()).run({
-      prepare: preparedRequest,
-      execute: async ({ attempt, client: adapter }) => {
+    const events = await (await client.admitRequest()).run({
+      prepare: (attempt) => {
         prepared.push({ candidate: attempt.accessProviderCandidate, provenance: attempt.catalogProvenance });
-        return executeStream(adapter, streamOptions);
+        return preparedRequest(attempt);
       },
+      execute: ({ client: adapter }) => executeStream(adapter, streamOptions),
     });
 
+    expect(events).toEqual([textDelta("openai_api")]);
     expect(prepared).toEqual([{ candidate: singletonCandidate("openai_api"), provenance: "last-known-good" }]);
   });
 
@@ -405,14 +263,7 @@ describe("candidate readiness, which the request walk and the model picker share
   const readiness = (fake: ReturnType<typeof fakeAvailability>, conditions: Parameters<typeof candidateReadiness>[1]["conditions"] = []) =>
     candidateReadiness(apiKey, { availability: fake.availability, family: "openai", conditions });
 
-  test("a live candidate is ready and owes no recheck", () => {
-    expect(readiness(fakeAvailability({}))).toEqual({ kind: "ready", quotaProbeDue: false, serviceProbeDue: false });
-  });
-
-  test("a suppressed quota, an outage mark, and an auth storage condition each refuse the candidate", () => {
-    const quota = fakeAvailability({});
-    quota.availability.markQuotaExhausted(apiKey, Date.now() + 60_000);
-    expect(readiness(quota)).toMatchObject({ kind: "refused", state: { reason: "quota" } });
+  test("an outage mark and an auth storage condition each refuse the candidate", () => {
     const outage = fakeAvailability({});
     outage.availability.markUnreachable("openai_api");
     expect(readiness(outage)).toMatchObject({ kind: "refused", state: { reason: "unavailable" } });
@@ -420,9 +271,11 @@ describe("candidate readiness, which the request walk and the model picker share
       .toMatchObject({ kind: "refused", state: { reason: "ineligible", detail: "authentication storage needs attention." } });
   });
 
-  test("a passed suppression is ready with its recheck due, and pending while another request holds that recheck", () => {
+  test("a live candidate becomes quota-refused, due for recheck, then pending while the lease is held", () => {
     const fake = fakeAvailability({});
+    expect(readiness(fake)).toEqual({ kind: "ready", quotaProbeDue: false, serviceProbeDue: false });
     fake.availability.markQuotaExhausted(apiKey, Date.now() + 1_000);
+    expect(readiness(fake)).toMatchObject({ kind: "refused", state: { reason: "quota" } });
     fake.advance(2_000);
     expect(readiness(fake)).toEqual({ kind: "ready", quotaProbeDue: true, serviceProbeDue: false });
     fake.availability.claimQuotaProbe(apiKey);
@@ -458,56 +311,35 @@ describe("availability between requests", () => {
     expect(executes).toBe(1);
   });
 
-  test("moves off a provider that was spent since the last request without publishing a routing notice", async () => {
+  test("reads availability once per request and rebuilds the subscription adapter after recovery", async () => {
     const built: AccessProviderId[] = [];
     const script: AvailabilityScript = {};
     const resetsAtSeconds = Math.floor(Date.now() / 1000) + 3_600;
-    const { availability } = fakeAvailability(script);
+    const state = fakeAvailability(script);
     const client = chain({
       build: async (provider) => {
         built.push(provider);
         return fakeClient(provider, textStream(provider));
       },
-      availability,
+      availability: state.availability,
     });
 
     expect(await run(client)).toEqual([textDelta("chatgpt")]);
+    expect(state.projectionReads).toBe(1);
     script.chatGpt = { exhaustedAtMs: Date.now(), resetsAtMs: resetsAtSeconds * 1000, hold: { kind: "usage_limit", stated: true } };
 
     expect(await run(client)).toEqual([textDelta("openai_api")]);
+    expect(state.projectionReads).toBe(2);
     expect(built).toEqual(["chatgpt", "openai_api"]);
-  });
 
-  test("prefers a recovered subscription without publishing a routing notice", async () => {
-    const script: AvailabilityScript = {
-      chatGpt: { exhaustedAtMs: Date.now(), resetsAtMs: Date.now() + SAFE_RECHECK_MS, hold: { kind: "usage_limit", stated: false } },
-    };
-    const { availability } = fakeAvailability(script);
-    const client = chain({ availability });
-
-    expect(await run(client)).toEqual([textDelta("openai_api")]);
-
-    const nextTurnClient = chain({ availability });
     script.chatGpt = undefined;
-
-    expect(await run(nextTurnClient)).toEqual([textDelta("chatgpt")]);
-    await run(client);
+    expect(await run(client)).toEqual([textDelta("chatgpt")]);
+    expect(state.projectionReads).toBe(3);
+    expect(built).toEqual(["chatgpt", "openai_api", "chatgpt"]);
   });
-
 });
 
 describe("request selection linearization", () => {
-  test("every request reads the account state once, before it filters any candidate", async () => {
-    const availability = fakeAvailability({});
-    const client = chain({ availability: availability.availability });
-
-    await run(client);
-    expect(availability.projectionReads).toBe(1);
-
-    await run(client);
-    expect(availability.projectionReads).toBe(2);
-  });
-
   test("a Copilot terminal quota advances once to each fallback candidate", async () => {
     const availability = fakeAvailability({});
     const builds: string[] = [];
@@ -558,50 +390,31 @@ describe("request-scoped canonical provider order", () => {
     expect(connections).toBe(0);
   });
 
-  test("the first healthy candidate retains its configured position", async () => {
-    const availability = fakeAvailability({});
+  test("planning and serving preserve the admitted order within and across spend classes", async () => {
     const built: string[] = [];
+    const state = fakeAvailability({});
     const client = chain({
-      candidates: [subscriptionCandidate("chatgpt"), subscriptionCandidate("github_copilot")],
+      candidates: [subscriptionCandidate("chatgpt"), subscriptionCandidate("github_copilot"), singletonCandidate("openai_api")],
       build: async (provider) => { built.push(provider); return fakeClient(provider, textStream(provider)); },
-      availability: availability.availability,
+      availability: state.availability,
       subscriptionAllowanceFor: () => ({ freshness: "fresh", allowance: "finite" }),
     });
 
+    expect(client.model).toBe("gpt-5.5");
+    expect(client.modelFamily).toBe("openai");
+    expect(built).toEqual([]);
+    expect(state.reads).toBe(0);
+    expect(state.projectionReads).toBe(0);
     const request = await client.admitRequest();
-    const events = await request.run({ prepare: preparedRequest, execute: ({ client: adapter }) => executeStream(adapter, streamOptions) });
+    expect(Object.isFrozen(request.candidateAttributions)).toBe(true);
+    expect(request.candidateAttributions.map(({ candidate }) => candidate.spendMode)).toEqual(["included", "included", "direct_api"]);
+    expect((await request.plannedAttempt()).accessProvider).toBe("chatgpt");
+    built.length = 0;
 
-    expect(events[0]).toEqual(textDelta("chatgpt"));
+    const events = await request.run({ prepare: preparedRequest, execute: ({ client: adapter }) => executeStream(adapter, streamOptions) });
+    expect(events).toEqual([textDelta("chatgpt")]);
     expect(built).toEqual(["chatgpt"]);
   });
-
-  test("planning honors the same same-class order the serving walk uses", async () => {
-    const availability = fakeAvailability({});
-    const client = chain({
-      candidates: [subscriptionCandidate("chatgpt"), subscriptionCandidate("github_copilot")],
-      availability: availability.availability,
-      subscriptionAllowanceFor: () => ({ freshness: "fresh", allowance: "finite" }),
-    });
-
-    const planned = await (await client.admitRequest()).plannedAttempt();
-
-    expect(planned.accessProvider).toBe("chatgpt");
-  });
-
-  test("planning keeps the included candidate ahead of later spend classes", async () => {
-    const client = chain({
-      candidates: [subscriptionCandidate("chatgpt"), singletonCandidate("openai_api")],
-      availability: fakeAvailability({}).availability,
-    });
-
-    const request = await client.admitRequest();
-    const planned = await request.plannedAttempt();
-
-    expect(planned.accessProvider).toBe("chatgpt");
-    expect(Object.isFrozen(request.candidateAttributions)).toBe(true);
-    expect(request.candidateAttributions.map(({ candidate }) => candidate.spendMode)).toEqual(["included", "direct_api"]);
-  });
-
 });
 import { renderSystemPrompt, stableSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { accessProviderAccountKey } from "../../../../../../src/infra/providers/auth/provider-account.js";

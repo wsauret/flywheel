@@ -47,34 +47,28 @@ function goneRecord(loginDir: string, processId: string, fields: { readonly pend
 }
 
 describe("the session files of a login", () => {
-  test("a closed process removes the files of every session it opened and its record, and nothing else", () => {
-    const loginDir = temporaryDirectory("flywheel-antigravity-files-")
-    sharedFiles(loginDir)
-    const record = createProcessRecord(loginDir, "p1")
-    record.beginOpen()
-    sessionFiles(loginDir, S1)
-    record.endOpen(S1)
-    sessionFiles(loginDir, S2)
-    record.remove()
-    expect(onDisk(loginDir)).toEqual({ sessions: [S2], shared: ["builtin/keep.txt", "conversation_summaries.db", "antigravity-oauth-token", "settings.json"] })
-    expect(readdirSync(join(loginDir, "processes"))).toEqual([])
-  })
-
-  test("a sweep removes a gone owner's sessions and the sessions that no live owner names, and keeps a live owner's", () => {
+  test("a live listing blocks exclusive sweeps, protects its session from shared sweeps and removes only its own files on close", () => {
     const loginDir = temporaryDirectory("flywheel-antigravity-files-")
     sharedFiles(loginDir)
     const live = createProcessRecord(loginDir, "live")
     live.beginOpen()
+    sessionFiles(loginDir, S1)
     live.endOpen(S1)
     goneRecord(loginDir, "gone", { pendingOpens: 0, sessions: [S2] })
-    for (const id of [S1, S2, S3]) sessionFiles(loginDir, id)
+    for (const id of [S2, S3]) sessionFiles(loginDir, id)
 
+    expect(sweepLogin(loginDir, "exclusive")).toEqual({ kind: "in-use", owners: 1 })
+    expect(onDisk(loginDir).sessions).toEqual([S1, S2, S3])
     expect(sweepLogin(loginDir, "shared")).toEqual({ kind: "swept", removedRecords: 1, removedSessions: 2, deferred: false })
 
     expect(onDisk(loginDir).sessions).toEqual([S1])
     expect(onDisk(loginDir).shared).toHaveLength(4)
     expect(readdirSync(join(loginDir, "processes"))).toEqual(["live.json"])
+
+    sessionFiles(loginDir, S2)
     live.remove()
+    expect(onDisk(loginDir)).toEqual({ sessions: [S2], shared: ["builtin/keep.txt", "conversation_summaries.db", "antigravity-oauth-token", "settings.json"] })
+    expect(readdirSync(join(loginDir, "processes"))).toEqual([])
   })
 
   test("a launch interrupted while session/new was open leaves files that the sweep removes only once no live owner has an open session/new", () => {
@@ -114,21 +108,6 @@ describe("the session files of a login", () => {
     expect(sweepLogin(loginDir, "shared")).toEqual({ kind: "swept", removedRecords: 0, removedSessions: 1, deferred: false })
     expect(onDisk(loginDir).sessions).toEqual([S1])
     expect(readdirSync(join(loginDir, "processes"))).toEqual(["other.json"])
-  })
-
-  test("a live owner of this process, such as its model listing, is kept by a shared sweep and refuses an exclusive one", () => {
-    const loginDir = temporaryDirectory("flywheel-antigravity-files-")
-    const listing = createProcessRecord(loginDir, "listing-own")
-    listing.beginOpen()
-    listing.endOpen(S1)
-    goneRecord(loginDir, "gone", { pendingOpens: 0, sessions: [S3] })
-    for (const id of [S1, S3]) sessionFiles(loginDir, id)
-
-    expect(sweepLogin(loginDir, "exclusive")).toEqual({ kind: "in-use", owners: 1 })
-    expect(onDisk(loginDir).sessions).toEqual([S1, S3])
-    expect(sweepLogin(loginDir, "shared")).toEqual({ kind: "swept", removedRecords: 1, removedSessions: 1, deferred: false })
-    expect(onDisk(loginDir).sessions).toEqual([S1])
-    listing.remove()
   })
 
   test("a live owner of an earlier release, which does not share the login, or a record of an unknown shape, refuses every sweep before it changes anything", () => {

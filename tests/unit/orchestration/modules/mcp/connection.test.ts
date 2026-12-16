@@ -34,35 +34,23 @@ describe("MCP connection normalization", () => {
     expect(() => normalizeMcpTools("test", { tools: "wrong" })).toThrow("Invalid MCP tools/list response");
   });
 
-  it("normalizes known and unknown call content once", () => {
+  it("normalizes mixed content and redacts secrets in text, keys and nested values", () => {
+    const secret = "opaque-value-with-no-token-shape";
     expect(normalizeMcpCallResult({
-      isError: false,
-      structuredContent: { count: 1 },
       content: [
-        { type: "text", text: "done" },
+        { type: "text", text: `secret=${secret}; literal=visible` },
         { type: "image", data: "aW1hZ2U=", mimeType: "image/png" },
         { type: "future", payload: true },
       ],
-    })).toEqual({
+      structuredContent: { count: 1, [secret]: secret, nested: [secret, { literal: "visible" }] },
+    }, [Redacted.make(secret)])).toEqual({
       isError: false,
-      structuredContent: { count: 1 },
       content: [
-        { type: "text", text: "done" },
+        { type: "text", text: "secret=[REDACTED]; literal=visible" },
         { type: "image", data: "aW1hZ2U=", mediaType: "image/png" },
         { type: "text", text: "[unsupported MCP content: future]" },
       ],
-    });
-  });
-
-  it("redacts exact resolved values from normalized tool output", () => {
-    const secret = "opaque-value-with-no-token-shape";
-    expect(normalizeMcpCallResult({
-      content: [{ type: "text", text: `secret=${secret}; literal=visible` }],
-      structuredContent: { [secret]: secret, nested: [secret, { literal: "visible" }] },
-    }, [Redacted.make(secret)])).toEqual({
-      isError: false,
-      content: [{ type: "text", text: "secret=[REDACTED]; literal=visible" }],
-      structuredContent: { "[REDACTED]": "[REDACTED]", nested: ["[REDACTED]", { literal: "visible" }] },
+      structuredContent: { count: 1, "[REDACTED]": "[REDACTED]", nested: ["[REDACTED]", { literal: "visible" }] },
     });
   });
 });

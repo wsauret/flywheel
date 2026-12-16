@@ -11,7 +11,6 @@ const UA = {
   iosChrome: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/130.0 Mobile/15E148 Safari/604.1",
   iosFirefox: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/131.0 Mobile/15E148 Safari/605.1.15",
   iosEdge: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 EdgiOS/130.0 Mobile/15E148 Safari/604.1",
-  iPadDesktopMode: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
   androidChrome: "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36",
   androidSamsung: "Mozilla/5.0 (Linux; Android 14; SAMSUNG SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/26.0 Chrome/122.0 Mobile Safari/537.36",
   androidFirefox: "Mozilla/5.0 (Android 15; Mobile; rv:131.0) Gecko/131.0 Firefox/131.0",
@@ -25,33 +24,17 @@ const UA = {
 const env = (userAgent: string, extra: { readonly standalone?: boolean; readonly maxTouchPoints?: number; readonly canPrompt?: boolean } = {}) =>
   ({ userAgent, standalone: extra.standalone ?? false, maxTouchPoints: extra.maxTouchPoints ?? 0, canPrompt: extra.canPrompt ?? false })
 
-const glyphs = (userAgent: string, maxTouchPoints = 0) => installGuideFor(env(userAgent, { maxTouchPoints }))?.steps.map((step) => step.glyph)
-
-const browserOf = (userAgent: string, maxTouchPoints = 0) => installGuideFor(env(userAgent, { maxTouchPoints }))?.browser
-
-describe("browser recognition", () => {
-  test("names every recognised browser, including the ones that impersonate another", () => {
-    expect(browserOf(UA.iosSafari)).toBe("Safari")
-    expect(browserOf(UA.iosChrome)).toBe("Chrome")
-    expect(browserOf(UA.iosFirefox)).toBe("Firefox")
-    expect(browserOf(UA.iosEdge)).toBe("Edge")
-    expect(browserOf(UA.androidChrome)).toBe("Chrome")
-    expect(browserOf(UA.androidSamsung)).toBe("Samsung Internet")
-    expect(browserOf(UA.androidFirefox)).toBe("Firefox")
-    expect(browserOf(UA.androidEdge)).toBe("Edge")
-    expect(browserOf(UA.macSafari)).toBe("Safari")
-    expect(browserOf(UA.macChrome)).toBe("Chrome")
-    expect(browserOf(UA.windowsEdge)).toBe("Edge")
-    expect(browserOf(UA.windowsFirefox)).toBe("Firefox")
-  })
-
-  test("an iPad presenting a Mac user agent is an iPad, by its touch points", () => {
-    expect(glyphs(UA.iPadDesktopMode, 5)).toEqual(["more", "share", "add-home", "confirm"])
-    expect(glyphs(UA.iPadDesktopMode, 0)).toEqual(["menu", "dock", "confirm"])
-  })
-})
+function guideFor(userAgent: string, maxTouchPoints = 0) {
+  const guide = installGuideFor(env(userAgent, { maxTouchPoints }))
+  return { ...guide, glyphs: guide?.steps.map(step => step.glyph) }
+}
 
 describe("installGuideFor", () => {
+  test("an iPad presenting a Mac user agent is an iPad, by its touch points", () => {
+    expect(guideFor(UA.macSafari, 5)).toMatchObject({ place: "home-screen", glyphs: ["more", "share", "add-home", "confirm"] })
+    expect(guideFor(UA.macSafari, 0)).toMatchObject({ browser: "Safari", place: "computer", glyphs: ["menu", "dock", "confirm"] })
+  })
+
   test("an installed app is not guided", () => {
     expect(installGuideFor(env(UA.iosSafari, { standalone: true }))).toBeUndefined()
     expect(installGuideFor(env(UA.androidChrome, { standalone: true, canPrompt: true }))).toBeUndefined()
@@ -63,48 +46,41 @@ describe("installGuideFor", () => {
     expect(installGuideFor(env(UA.windowsEdge, { canPrompt: true }))?.place).toBe("computer")
   })
 
-  test("every iPhone browser installs through the share sheet, and the guide says where that browser keeps it", () => {
-    expect(glyphs(UA.iosSafari)).toEqual(["more", "share", "add-home", "confirm"])
-    expect(glyphs(UA.iosChrome)).toEqual(["share", "add-home", "confirm"])
-    expect(installGuideFor(env(UA.iosChrome))?.steps[0]?.label).toMatch(/top/)
-    expect(glyphs(UA.iosFirefox)).toEqual(["menu", "share", "add-home"])
-    expect(glyphs(UA.iosEdge)).toEqual(["menu", "share", "add-home"])
+  test("Chrome, Firefox and Edge on iPhone install through their own share menus", () => {
+    const chrome = guideFor(UA.iosChrome)
+    expect(chrome).toMatchObject({ browser: "Chrome", glyphs: ["share", "add-home", "confirm"] })
+    expect(chrome.steps?.[0]?.label).toMatch(/top/)
+    expect(guideFor(UA.iosFirefox)).toMatchObject({ browser: "Firefox", glyphs: ["menu", "share", "add-home"] })
+    expect(guideFor(UA.iosEdge)).toMatchObject({ browser: "Edge", glyphs: ["menu", "share", "add-home"] })
   })
 
   test("iPhone Safari is guided through its compact toolbar and the share sheet's View More, and promises no second pairing", () => {
-    const safari = installGuideFor(env(UA.iosSafari))
-    const labels = safari?.steps.map((step) => step.label) ?? []
+    const safari = guideFor(UA.iosSafari)
+    expect(safari).toMatchObject({ browser: "Safari", place: "home-screen", glyphs: ["more", "share", "add-home", "confirm"] })
+    const labels = safari.steps?.map((step) => step.label)
     expect(labels).toEqual([
       "If you do not see Share, tap ⋯ or ≡",
       "Tap Share",
       "Tap Add to Home Screen (in View More)",
       "Keep Open as Web App on, then tap Add",
     ])
-    expect(safari?.note).toBeUndefined()
+    expect(safari.note).toBeUndefined()
   })
 
   test("Android browsers without a prompt are guided through their own menus", () => {
-    expect(glyphs(UA.androidChrome)).toEqual(["menu", "install", "confirm"])
-    expect(glyphs(UA.androidSamsung)).toEqual(["menu", "add-home", "confirm"])
-    expect(glyphs(UA.androidFirefox)).toEqual(["menu", "install", "confirm"])
-    expect(glyphs(UA.androidEdge)).toEqual(["menu", "install", "confirm"])
+    expect(guideFor(UA.androidChrome)).toMatchObject({ browser: "Chrome", place: "home-screen", glyphs: ["menu", "install", "confirm"] })
+    expect(guideFor(UA.androidSamsung)).toMatchObject({ browser: "Samsung Internet", glyphs: ["menu", "add-home", "confirm"] })
+    expect(guideFor(UA.androidFirefox)).toMatchObject({ browser: "Firefox", glyphs: ["menu", "install", "confirm"] })
+    expect(guideFor(UA.androidEdge)).toMatchObject({ browser: "Edge", glyphs: ["menu", "install", "confirm"] })
   })
 
-  test("desktop browsers install from their menus, Safari to the Dock, and Firefox is told it cannot", () => {
-    expect(glyphs(UA.macSafari)).toEqual(["menu", "dock", "confirm"])
-    expect(glyphs(UA.macChrome)).toEqual(["menu", "install", "confirm"])
-    expect(glyphs(UA.windowsEdge)).toEqual(["menu", "install", "confirm"])
+  test("desktop Chrome and Edge install from their menus, and Firefox is told it cannot", () => {
+    expect(guideFor(UA.macChrome)).toMatchObject({ browser: "Chrome", glyphs: ["menu", "install", "confirm"] })
+    expect(guideFor(UA.windowsEdge)).toMatchObject({ browser: "Edge", glyphs: ["menu", "install", "confirm"] })
     const firefox = installGuideFor(env(UA.windowsFirefox))
     expect(firefox?.steps).toEqual([])
     expect(firefox?.note).toMatch(/does not install web apps/)
     expect(firefox?.browser).toBe("Firefox")
-  })
-
-  test("a phone or tablet installs to its Home Screen and a computer installs an app window", () => {
-    expect(installGuideFor(env(UA.iosSafari))?.place).toBe("home-screen")
-    expect(installGuideFor(env(UA.iPadDesktopMode, { maxTouchPoints: 5 }))?.place).toBe("home-screen")
-    expect(installGuideFor(env(UA.androidChrome))?.place).toBe("home-screen")
-    expect(installGuideFor(env(UA.macSafari))?.place).toBe("computer")
-    expect(installGuideFor(env(UA.windowsFirefox))?.place).toBe("computer")
+    expect(firefox?.place).toBe("computer")
   })
 })

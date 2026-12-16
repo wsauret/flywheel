@@ -241,15 +241,14 @@ describe("workflow VM compiler", () => {
   });
 
   it("hashes the phase structure as the graph identity, and a display name is not identity", () => {
-    const identity = (phases: readonly unknown[]) => authoredIdentity(phases);
     const base = [
       { phase: "work", ...record("work") },
       { phase: "build", agents: [{ agent: "review", ...record("review") }, { agent: "fix", ...record("fix") }] },
       { phase: "follow", ...record("follow") },
     ];
-    const changed = (phases: readonly unknown[]) => definitionIdentityMismatches(identity(base), identity(phases)).map(({ component }) => component);
+    const original = authoredIdentity(base);
+    const changed = (phases: readonly unknown[]) => definitionIdentityMismatches(original, authoredIdentity(phases)).map(({ component }) => component);
 
-    expect(changed(base)).toEqual([]);
     expect(changed([base[0], { ...base[1], name: "Build it" }, base[2]])).toEqual([]);
     expect(changed([base[0], { phase: "build", agents: [{ agent: "fix", ...record("fix") }, { agent: "review", ...record("review") }] }, base[2]])).toEqual(["graph"]);
     expect(changed([base[0], base[1], { ...base[2], retry: { max: 2 } }])).toEqual(["graph"]);
@@ -452,23 +451,19 @@ describe("workflow input list compilation", () => {
     return compileWorkflowControl(workflow, resolveWorkflowAgents(workflow), { skills: mapSkills });
   };
 
-  it("expands a list over the launch input at launch, with exactly one item for each input item", () => {
-    const control = launch({ items: items("a", "b") });
+  it("expands and admits exactly the launch items, not the declared width", () => {
+    // Two items queue 2 x 2 agents and the tail. The declared width would queue 7.
+    const control = launch({ items: items("a", "b") }, 5);
+    expect(control.attempts).toHaveLength(5);
     const list = control.graph.nodes.find(({ id }) => id === INPUT_GROUP);
     expect(list).toMatchObject({ kind: "list", source: { nodeId: "input", field: "items" }, width: 3, admittedContext: null, state: { _tag: "ready" } });
     expect(control.graph.nodes.map(({ id }) => id)).toEqual([
       INPUT_GROUP, inputBranch(1), inputStage(1, 1), inputStage(1, 2), inputBranch(2), inputStage(2, 1), inputStage(2, 2), INPUT_TAIL,
     ]);
     expect(control.graph.joins).toEqual([{ kind: "collect_all", nodeId: INPUT_GROUP, requiredNodeIds: [inputBranch(1), inputBranch(2)] }]);
-    expect(control.attempts.filter(({ provenance }) => provenance._tag === "item").map(({ item }) => item)).toEqual([...items("a", "b"), ...items("a", "b")].toSorted((left, right) => left.id.localeCompare(right.id)));
+    expect(control.attempts.filter(({ provenance }) => provenance._tag === "item").map(({ item }) => item)).toEqual(items("a", "a", "b", "b"));
     // An item waits for its list to open, so no agent is ready at launch.
     expect(control.frontier).toEqual([]);
-  });
-
-  it("admits the exact items, not the declared width", () => {
-    // Two items queue 2 x 2 agents and the tail: 5 attempts. The declared
-    // width of 3 would queue 7.
-    expect(launch({ items: items("a", "b") }, 5).attempts).toHaveLength(5);
     expect(() => launch({ items: items("a", "b", "c") }, 5)).toThrow(WorkflowStructureRejectedError);
     // An empty list queues the tail only.
     expect(launch({ items: [] }, 1).graph.joins).toEqual([{ kind: "collect_all", nodeId: INPUT_GROUP, requiredNodeIds: [] }]);
@@ -485,8 +480,9 @@ describe("workflow input list compilation", () => {
       }),
       provenance: { layer: "session", filePath: "scratch/workflows/input-mapped.workflow.yaml", id: "input-mapped" },
     });
-    expect([launchGuardrailLimits(file({ max_attempts: 7 }), 50).maxAttempts, launchGuardrailLimits(file(), 50).maxAttempts, launchGuardrailLimits(inputMapWorkflow, 50).maxAttempts]).toEqual([7, undefined, 50]);
-    const launchFile = (count: number) => compileWorkflowControl(file(), agents, { skills: mapSkills }, limits(undefined), { items: items(...Array.from({ length: count }, (_, index) => `i${index}`)) });
+    const unbounded = file();
+    expect([launchGuardrailLimits(file({ max_attempts: 7 }), 50).maxAttempts, launchGuardrailLimits(unbounded, 50).maxAttempts, launchGuardrailLimits(inputMapWorkflow, 50).maxAttempts]).toEqual([7, undefined, 50]);
+    const launchFile = (count: number) => compileWorkflowControl(unbounded, agents, { skills: mapSkills }, limits(undefined), { items: items(...Array.from({ length: count }, (_, index) => `i${index}`)) });
     // Each item runs its first agent up to 10 times and its second once, and
     // the tail runs once.
     expect(launchFile(3).guardrails.maxAttempts).toBe(34);

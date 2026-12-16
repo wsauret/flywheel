@@ -128,12 +128,7 @@ describe("chat A/B acceptance scoring", () => {
     expect(scoreAcceptance(classifyAcceptance(baseline, new Map([["f > fix-1", "pass"], ["f > fix-2", "pass"], ["f > guard-1", "pass"], ["f > guard-2", "pass"]])))).toMatchObject({ score: 1, resolved: true });
   });
 
-  it("keeps a score below zero when a change breaks more guards than it fixes", () => {
-    const outcomes = new Map([["f > fix-1", "fail"], ["f > fix-2", "fail"], ["f > guard-1", "fail"], ["f > guard-2", "fail"]] as const);
-    expect(scoreAcceptance(classifyAcceptance(baseline, outcomes))).toMatchObject({ fixed: 0, score: -1, resolved: false });
-  });
-
-  it("fails a listed test the report leaves out, and every test of a run that wrote no report", () => {
+  it("fails omitted tests and scores a missing report below zero for all broken guards", () => {
     // Bun leaves out the tests of a file that no longer loads.
     const record = classifyAcceptance(baseline, new Map([["f > fix-1", "pass"], ["f > guard-1", "pass"]]));
     expect(record).toEqual({ failToPass: { "f > fix-1": "pass", "f > fix-2": "fail" }, passToPass: { "f > guard-1": "pass", "f > guard-2": "fail" } });

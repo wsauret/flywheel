@@ -12,17 +12,13 @@ function memoryStorage() {
   }
 }
 
-test("a reload with no transcript on screen still opens the session the page showed or was opening", () => {
+test("a reload keeps the shown session until the transcript supplies its own place", () => {
   // A tapped notification's address, before the first attach, or a workflow's
   // card, which shows no transcript: a reload for a newer client keeps it.
   const storage = memoryStorage()
   createReadingPlace(storage).save("run-1")
-  assert.deepEqual(createReadingPlace(storage).restored, { sessionId: "run-1", following: true, open: [] })
-})
-
-test("the transcript's own place wins over the shown session", () => {
-  const storage = memoryStorage()
   const place = createReadingPlace(storage)
+  assert.deepEqual(place.restored, { sessionId: "run-1", following: true, open: [] })
   place.track(() => ({ sessionId: "chat-1", following: false, top: { index: 4, offset: -2 }, open: ["k"] }))
   place.save("run-1")
   assert.deepEqual(createReadingPlace(storage).restored, { sessionId: "chat-1", following: false, top: { index: 4, offset: -2 }, open: ["k"] })

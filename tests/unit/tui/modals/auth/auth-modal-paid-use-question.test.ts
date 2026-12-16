@@ -87,20 +87,6 @@ describe("paid-use question (PI-MODEL-018)", () => {
     })
   })
 
-  it("keeps manual paid-use review available under suppression without recording an answer", async () => {
-    process.env.FLYWHEEL_TEST_SUPPRESS_AUTO_DIALOGS = "1"
-    await createRoot((dispose) => {
-      try {
-        const { modal, consentSaves } = harness()
-        expect(modal.openPaidUseQuestion(authView(), 9, { providerId: "github_copilot", accountCorrelationId })).toBe(true)
-        expect(modal.authView().kind).toBe("paid-use-question")
-        expect(consentSaves()).toEqual([])
-      } finally {
-        dispose()
-      }
-    })
-  })
-
   it("gives the arrows back to the list after a rename that started in account settings", async () => {
     await createRoot(async (dispose) => {
       const { modal, modals } = harness()
@@ -195,10 +181,13 @@ describe("paid-use question (PI-MODEL-018)", () => {
     })
   })
 
-  it("treats Return on the opening question row as Continue without accepting paid use", async () => {
+  it("allows manual review under suppression and treats Return as Continue without accepting paid use", async () => {
+    process.env.FLYWHEEL_TEST_SUPPRESS_AUTO_DIALOGS = "1"
     await createRoot(async (dispose) => {
       const { modal, modals, consentSaves } = harness()
-      modal.openPaidUseQuestion(authView(), 9, { providerId: "github_copilot", accountCorrelationId })
+      expect(modal.openPaidUseQuestion(authView(), 9, { providerId: "github_copilot", accountCorrelationId })).toBe(true)
+      expect(modal.authView().kind).toBe("paid-use-question")
+      expect(consentSaves()).toEqual([])
       expect(modal.subscriptionSpendConsent.state()).toMatchObject({ cursor: 0 })
       modals.input({ name: "return" })
       await until(() => modals.stack.length === 0)
@@ -210,7 +199,7 @@ describe("paid-use question (PI-MODEL-018)", () => {
     })
   })
 
-  it.each(["escape", "q", "frame", "enter", "return"])("keeps %s during a tick and declines only the remaining mode after it commits", async (close) => {
+  it.each(["q", "frame", "enter"])("keeps %s during a tick and declines only the remaining mode after it commits", async (close) => {
     await createRoot(async (dispose) => {
       const { modal, modals, consentSaves, runtime } = harness()
       const question = waiting

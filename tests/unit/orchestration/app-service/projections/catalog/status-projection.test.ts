@@ -4,6 +4,14 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { ManagedRuntime, Schema } from "effect"
+import { createSessionManager } from "../../../../../../src/orchestration/session/manager.js"
+import { createRuntimeBackgroundLane } from "../../../../../../src/orchestration/app-service/background/runtime-background-lane.js"
+import { createCommandKeeper } from "../../../../../../src/orchestration/app-service/runtime/command-keeper.js"
+import { createRuntimeOwnership } from "../../../../../../src/orchestration/app-service/runtime/runtime-ownership.js"
+import { createFrontendProjections } from "../../../../../../src/orchestration/app-service/projections/frontend-projections.js"
+import { createTranscriptProjectionCache } from "../../../../../../src/orchestration/app-service/projections/output/transcript-projection-cache.js"
+import { createRuntimeUiPatchSequencer } from "../../../../../../src/orchestration/app-service/projections/runtime-ui-patch-sequencer.js"
+import type { RuntimeUiPatch } from "../../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import { createStatusProjection } from "../../../../../../src/orchestration/app-service/projections/catalog/status-projection.js"
 import { createOutputProjection } from "../../../../../../src/orchestration/app-service/projections/output/output-projection.js"
 import { createShippedOutput } from "../../../../../../src/orchestration/app-service/projections/output/shipped-output.js"
@@ -11,7 +19,7 @@ import { runtimeQueryResultSchema, RuntimeUiPatchPayloadSchema } from "../../../
 import type { StatusPatchPayload, StatusView } from "../../../../../../src/protocol/session/status-protocol-types.js"
 import { replyWaitLabel, WAITING_ON_PARENT } from "../../../../../../src/protocol/client/work/session-controls.js"
 import { createSessionStore } from "../../../../../../src/orchestration/session-store/store.js"
-import { EventReaderService, EventStoreLive } from "../../../../../../src/infra/substrate/store/event-store-effect.js"
+import { EventReaderService, EventStoreLive, EventStoreService } from "../../../../../../src/infra/substrate/store/event-store-effect.js"
 import type { AnyBlock } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import type { StoredFact } from "../../../../../../src/infra/substrate/store/event-store-types.js"
 import { NO_CHANGED_TOOLS, type OutputChangeBatch } from "../../../../../../src/infra/substrate/output/output-block-delta.js"
@@ -32,10 +40,15 @@ afterAll(async () => {
 })
 
 describe("status projection", () => {
-  test("runnerState/streamPhase/connectionState changes publish one coalesced status patch", async () => {
+  test("ignores budget changes and coalesces streaming changes into one status patch", async () => {
     const s = store({ "chat-1": entry() })
     const out = sink()
     const projection = createStatusProjection({ sessionStore: s.store, publish: out.publish, flushOutput: async () => {}, outputPosition: out.outputPosition, ...NOTHING_OWED })
+
+    s.set("chat-1", entry({ tokens: 99, cost: 0.42, contextPercent: 50 }))
+    await flush()
+
+    expect(out.patches).toHaveLength(0)
 
     s.set("chat-1", entry({ runnerState: "streaming", streamPhase: "thinking", connectionState: "retrying" }))
     s.set("chat-1", entry({ runnerState: "streaming", streamPhase: "generating", connectionState: "connected", streamingOutputChars: 12 }))
@@ -47,26 +60,6 @@ describe("status projection", () => {
       kind: "status.updated",
       status: expect.objectContaining({ activity: "generating", connectionState: "connected" }),
     })
-    projection.dispose()
-  })
-
-  test("background descriptor changes publish regardless of runner activity", async () => {
-    const s = store({ "chat-1": entry({ runnerState: "idle" }) })
-    const out = sink()
-    const projection = createStatusProjection({ sessionStore: s.store, publish: out.publish, flushOutput: async () => {}, outputPosition: out.outputPosition, ...NOTHING_OWED })
-
-    s.set("chat-1", entry({
-      runnerState: "idle",
-      activeBackgroundCommands: [{ id: "bg-1", description: "server", toolUseId: "toolu_bg", startedAtMs: 123 }],
-    }))
-    await flush()
-
-    const payload = out.patches.at(-1)?.payload
-    expect(payload).toMatchObject({
-      kind: "status.updated",
-      status: { activeSubagentCount: 0, activeBackgroundCommands: [{ toolUseId: "toolu_bg" }] },
-    })
-    expect(payload).toEqual(Schema.decodeUnknownSync(RuntimeUiPatchPayloadSchema, { onExcessProperty: "error" })(payload))
     projection.dispose()
   })
 
@@ -152,18 +145,6 @@ describe("status projection", () => {
     projection.dispose()
   })
 
-  test("a store mutation with no status-field change publishes no patch", async () => {
-    const s = store({ "chat-1": entry() })
-    const out = sink()
-    const projection = createStatusProjection({ sessionStore: s.store, publish: out.publish, flushOutput: async () => {}, outputPosition: out.outputPosition, ...NOTHING_OWED })
-
-    s.set("chat-1", entry({ tokens: 99, cost: 0.42, contextPercent: 50 }))
-    await flush()
-
-    expect(out.patches).toHaveLength(0)
-    projection.dispose()
-  })
-
   test("a streamed character count publishes no status for any number of sessions or changes, and an activity change still publishes one", async () => {
     const streaming = (chars: number, streamPhase: "generating" | "thinking" = "generating") => entry({ runnerState: "streaming", streamPhase, streamingOutputChars: chars })
     for (const sessions of [1, 8]) {
@@ -185,7 +166,7 @@ describe("status projection", () => {
     }
   })
 
-  test("only exact idle reads and publishes the output position", async () => {
+  test("only idle reads the output position and still publishes background command changes", async () => {
     const s = store({ "chat-1": entry({ runnerState: "streaming", streamPhase: "thinking" }) })
     const out = sink()
     let reads = 0
@@ -209,6 +190,18 @@ describe("status projection", () => {
     expect((await projection.snapshot("chat-1"))?.settledOutputPosition).toBe(0)
     expect(reads).toBeGreaterThan(0)
     expect(flushes).toBeGreaterThan(0)
+
+    s.set("chat-1", entry({
+      runnerState: "idle",
+      activeBackgroundCommands: [{ id: "bg-1", description: "server", toolUseId: "toolu_bg", startedAtMs: 123 }],
+    }))
+    await flush()
+    const payload = out.patches.at(-1)?.payload
+    expect(payload).toMatchObject({
+      kind: "status.updated",
+      status: { activity: "idle", settledOutputPosition: 0, activeSubagentCount: 0, activeBackgroundCommands: [{ toolUseId: "toolu_bg" }] },
+    })
+    expect(payload).toEqual(Schema.decodeUnknownSync(RuntimeUiPatchPayloadSchema, { onExcessProperty: "error" })(payload))
     projection.dispose()
   })
 
@@ -228,66 +221,70 @@ describe("status projection", () => {
   })
 
   test.each(["snapshot", "store", "refresh"] as const)("idle status anchors after deferred output publication through %s", async (source) => {
-    const sessionStore = createSessionStore(runtime, runtime.runSync(EventReaderService))
-    const out = sink()
+    const reader = runtime.runSync(EventStoreService)
+    const sessionStore = createSessionStore(runtime, reader)
+    const manager = createSessionManager({ projectRoot: dbDirectory, executionCwd: dbDirectory, projectionReader: reader, writer: reader })
+    const keeper = createCommandKeeper({ reader, writer: reader, manager })
+    const backgroundLane = createRuntimeBackgroundLane(dbDirectory, { createClient: () => { throw new Error("unexpected background read") } })
+    const transcriptCache = createTranscriptProjectionCache({ sessionStore, reader, projectionReader: reader, projectRoot: dbDirectory })
+    const scope = createRuntimeOwnership((error) => { throw error })
+    const sequencer = createRuntimeUiPatchSequencer()
+    const ordered: RuntimeUiPatch[] = []
     const started = Promise.withResolvers<void>()
     const release = Promise.withResolvers<void>()
-    const published = Promise.withResolvers<void>()
-    const initialized = Promise.withResolvers<void>()
-    const outputProjection = createOutputProjection({ ...quietOutputCollaborators(),
-      sessionStore, shipped: createShippedOutput({ publish: out.publish }),
-      projector: () => async (block) => {
-        started.resolve()
-        await release.promise
-        return block
-      },
-    })
-    const statusProjection = createStatusProjection({
-      sessionStore,
-      publish: (input) => {
-        const patch = out.publish(input)
-        if (input.payload.kind === "status.updated") initialized.resolve()
-        if (input.payload.kind === "status.updated" && input.payload.status.settledOutputPosition !== null
-          && out.patches.some((item) => item.payload.kind === "output.delta")) published.resolve()
-        return patch
-      },
-      flushOutput: outputProjection.flush, outputPosition: out.outputPosition, ...NOTHING_OWED,
-    })
-    sessionStore.openSessionRuntime({ sessionId: "chat-order", conversationId: "conv-order" })
-    sessionStore.updateChatEntry("chat-order", { runnerState: "idle" })
-    await initialized.promise
-    await statusProjection.snapshot("chat-order")
-    out.patches.length = 0
-    const block: AnyBlock = { kind: "text", id: "answer", content: "done", timestamp: 1 }
-    const outputChanges: OutputChangeBatch = { changes: [{ kind: "upsert", index: 0, block }], fullResync: false, changedTools: NO_CHANGED_TOOLS }
-    sessionStore.updateChatEntry("chat-order", { outputBlocks: [block], visibleMessageCountSuffix: 1, outputChanges })
-    const pending = source === "snapshot" ? statusProjection.snapshot("chat-order") : undefined
-    if (source === "refresh") statusProjection.refresh("chat-order")
-    await started.promise
-    expect(out.patches).toEqual([])
-    sessionStore.openSessionRuntime({ sessionId: "chat-independent", conversationId: "conv-independent" })
-    sessionStore.updateChatEntry("chat-independent", { runnerState: "streaming", streamPhase: "generating" })
-    let independentStatus: StatusView | null | undefined
-    const independent = statusProjection.snapshot("chat-independent").then((status) => { independentStatus = status })
-    await flush()
     try {
-      expect(independentStatus).toMatchObject({ activity: "generating", settledOutputPosition: null })
+      const { statusProjection } = await createFrontendProjections(scope, {
+        sessionStore, manager, keeper, backgroundLane, projectRoot: dbDirectory,
+        eventReader: reader, projectionReader: reader, onStored: reader.onStored,
+        bus: {
+          snapshotPosition: sequencer.snapshotPosition,
+          publish(input) {
+            const patch = sequencer.publish(input)
+            if (patch.cursor.scope === "session" && patch.cursor.sessionId === "chat-order"
+              && (patch.payload.kind === "output.delta" || patch.payload.kind === "status.updated")) ordered.push(patch)
+            return patch
+          },
+        },
+        transcriptCache: {
+          ...transcriptCache,
+          projector: () => async (block) => {
+            started.resolve()
+            await release.promise
+            return block
+          },
+        },
+      })
+      sessionStore.openSessionRuntime({ sessionId: "chat-order", conversationId: "conv-order" })
+      sessionStore.updateChatEntry("chat-order", source === "store"
+        ? { runnerState: "streaming", streamPhase: "generating" }
+        : { runnerState: "idle" })
+      await until("initial status publication", () => ordered.some((patch) => patch.payload.kind === "status.updated"))
+      expect(ordered.at(-1)?.payload).toMatchObject({ status: { activity: source === "store" ? "generating" : "idle" } })
+      ordered.length = 0
+      const block: AnyBlock = { kind: "text", id: "answer", content: "done", timestamp: 1 }
+      const outputChanges: OutputChangeBatch = { changes: [{ kind: "upsert", index: 0, block }], fullResync: false, changedTools: NO_CHANGED_TOOLS }
+      sessionStore.updateChatEntry("chat-order", { runnerState: "idle", streamPhase: null, outputBlocks: [block], visibleMessageCountSuffix: 1, outputChanges })
+      const pending = source === "snapshot" ? statusProjection.snapshot("chat-order") : undefined
+      if (source === "refresh") statusProjection.refresh("chat-order")
+      await started.promise
+      sessionStore.openSessionRuntime({ sessionId: "chat-independent", conversationId: "conv-independent" })
+      sessionStore.updateChatEntry("chat-independent", { runnerState: "streaming", streamPhase: "generating" })
+      expect(await statusProjection.snapshot("chat-independent")).toMatchObject({ activity: "generating", settledOutputPosition: null })
+      expect(ordered).toEqual([])
+      release.resolve()
+      const snapshot = await pending
+      await until("idle status publication", () => ordered.some((patch) => patch.payload.kind === "status.updated"))
+      expect(ordered.map((patch) => patch.payload.kind)).toEqual(["output.delta", "status.updated"])
+      const position = ordered[0]!.position
+      expect(ordered[1]!.payload).toMatchObject({ status: { activity: "idle", settledOutputPosition: position } })
+      if (source === "snapshot") expect(snapshot?.settledOutputPosition).toBe(position)
     } finally {
       release.resolve()
+      await scope.releaseAcquired()
+      await transcriptCache.dispose()
+      await backgroundLane.dispose()
+      await keeper.close()
     }
-    await independent
-    const snapshot = await pending
-    await published.promise
-    const ordered = out.patches.filter((patch) => patch.cursor.scope === "session" && patch.cursor.sessionId === "chat-order")
-    expect(ordered.map((patch) => patch.payload.kind)).toEqual(["output.delta", "status.updated"])
-    const outputPatch = ordered[0]!
-    if (source === "snapshot") expect(snapshot?.settledOutputPosition).toBe(outputPatch.position)
-    expect(out.patches.some((patch) => patch.payload.kind === "status.updated"
-      && patch.cursor.scope === "session"
-      && patch.cursor.sessionId === "chat-order"
-      && patch.payload.status.settledOutputPosition === outputPatch.position)).toBe(true)
-    outputProjection.dispose()
-    statusProjection.dispose()
   })
 
   test("a streaming child's card refreshes delay neither the idle status of its parent nor the status of another session", async () => {

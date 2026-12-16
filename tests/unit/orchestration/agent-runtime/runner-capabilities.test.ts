@@ -1,10 +1,9 @@
 import { createHash } from "node:crypto"
-import { afterEach, describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { describe, expect, test } from "bun:test"
+import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { newTestRunner } from "../../../helpers/agent-runner.js"
-import { testDirectories } from "../../../helpers/directories.js"
+import { temporaryDirectories, testDirectories } from "../../../helpers/directories.js"
 import { capabilityAccessFor, type CapabilityAccess } from "../../../../src/orchestration/agent-runtime/tools/types.js"
 import type { LLMClientFactory } from "../../../../src/orchestration/agent-runtime/request/model-runtime-capture.js"
 import { asModelClient } from "./_model-client.js"
@@ -15,11 +14,10 @@ import { moduleRuntimeHandle } from "../../../../src/infra/definitions/modules/m
 
 const MEMORY_ENTRY = "the-durable-memory-probe-entry"
 
-const projectRoots: string[] = []
+const tempDir = temporaryDirectories()
 
 function projectWithMemory(): string {
-  const root = mkdtempSync(join(tmpdir(), "flywheel-runner-capabilities-"))
-  projectRoots.push(root)
+  const root = tempDir("flywheel-runner-capabilities-")
   mkdirSync(join(root, ".flywheel", "memory"), { recursive: true })
   writeFileSync(join(root, ".flywheel", "memory", "MEMORY.json"), JSON.stringify({ version: 1, entries: [{ content: MEMORY_ENTRY, protected: false }] }))
   return root
@@ -27,7 +25,7 @@ function projectWithMemory(): string {
 
 /** Captures the system prompt of every request the run makes, which is where a
  *  loaded memory snapshot becomes model-visible. */
-function capturingClientFactory(prompts: string[], onRequest?: (index: number) => boolean): LLMClientFactory {
+function capturingClientFactory(prompts: string[], onRequest: (index: number) => boolean): LLMClientFactory {
   return async () => asModelClient({
     accessProvider: "anthropic_api",
     modelFamily: "anthropic",
@@ -41,7 +39,7 @@ function capturingClientFactory(prompts: string[], onRequest?: (index: number) =
       prompts.push(renderSystemPrompt(options.systemPrompt))
       // A tool call keeps the run going, so the next request re-resolves its
       // surface and its prompt contributions.
-      if (onRequest?.(index)) {
+      if (onRequest(index)) {
         yield { kind: "tool_use", toolCall: { id: `tc_${index}`, name: "read", input: { path: "/nonexistent-memory-probe" } } }
         yield { kind: "done", stopReason: "tool_use" }
         return
@@ -125,7 +123,7 @@ function mutableAccess(held: Set<ModuleId>): CapabilityAccess {
   })
 }
 
-async function runWith(capabilityAccess: CapabilityAccess, moduleSelection: () => ReturnType<typeof composeRealmModuleSnapshot>, onRequest?: (index: number) => boolean): Promise<string[]> {
+async function runWith(capabilityAccess: CapabilityAccess, moduleSelection: () => ReturnType<typeof composeRealmModuleSnapshot>, onRequest: (index: number) => boolean): Promise<string[]> {
   const prompts: string[] = []
   const projectRoot = projectWithMemory()
   const runner = newTestRunner(
@@ -149,25 +147,7 @@ async function runWith(capabilityAccess: CapabilityAccess, moduleSelection: () =
   return prompts
 }
 
-afterEach(() => {
-  for (const root of projectRoots.splice(0)) rmSync(root, { recursive: true, force: true })
-})
-
-describe("agent runner memory reads under capability policy", () => {
-  test("loads the durable memory store into the prompt while Learning is held", async () => {
-    const prompt = (await runWith(access(["learning"]), () => composeRealmModuleSnapshot({ moduleIds: ["learning"] }))).join("\n")
-
-    expect(prompt).toContain("Durable Memory")
-    expect(prompt).toContain(MEMORY_ENTRY)
-  })
-
-  test("never reads the memory store while Learning is off", async () => {
-    const prompt = (await runWith(access([]), () => composeRealmModuleSnapshot({ moduleIds: [] }))).join("\n")
-
-    expect(prompt).not.toContain("Durable Memory")
-    expect(prompt).not.toContain(MEMORY_ENTRY)
-  })
-
+describe("agent runner memory under capability policy", () => {
   test("omits the memory bytes from the next request after Learning is turned off", async () => {
     const held = new Set<ModuleId>(["learning"])
     // The request in flight keeps the prompt it opened with; the disable lands
@@ -183,6 +163,7 @@ describe("agent runner memory reads under capability policy", () => {
     )
 
     expect(prompts).toHaveLength(2)
+    expect(prompts[0]).toContain("Durable Memory")
     expect(prompts[0]).toContain(MEMORY_ENTRY)
     expect(prompts[1]).not.toContain(MEMORY_ENTRY)
     expect(prompts[1]).not.toContain("Durable Memory")
@@ -266,6 +247,8 @@ describe("parked runner request capability composition", () => {
     await runner.done
 
     expect(observations.map(({ toolNames }) => toolNames.includes("memory"))).toEqual([false, true, false])
+    expect(observations[0]?.systemPrompt).not.toContain("Durable Memory")
+    expect(observations[0]?.systemPrompt).not.toContain(MEMORY_ENTRY)
     expect(observations[1]?.systemPrompt).toContain(MEMORY_ENTRY)
     expect(assembled).toEqual([false, true, false])
   })

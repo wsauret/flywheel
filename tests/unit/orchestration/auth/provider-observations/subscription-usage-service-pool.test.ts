@@ -30,7 +30,7 @@ function fakeService(profile: SubscriptionUsageProfile, closed: string[]): Subsc
 }
 
 describe("subscription usage service pool", () => {
-  test("coalesces leases only within one resolved profile", async () => {
+  test("shares leases within a profile until final release, then drains its replacement once on shutdown", async () => {
     const created: string[] = []
     const closed: string[] = []
     const pool = createSubscriptionUsageServicePool({
@@ -50,30 +50,20 @@ describe("subscription usage service pool", () => {
     expect(closed).toEqual(["b"])
     await a2.release()
     expect(closed).toEqual(["b", "a"])
-  })
 
-  test("recreates a released profile and drains each resident generation once on shutdown", async () => {
-    const created: string[] = []
-    const closed: string[] = []
-    const pool = createSubscriptionUsageServicePool({
-      create: (profile) => { created.push(profile.id); return fakeService(profile, closed) },
-    })
-    const a = { id: "a", directory: "/profiles/a" }
-    const first = await pool.acquire(a)
-    await first.release()
     const second = await pool.acquire(a)
-    expect(second.service).not.toBe(first.service)
+    expect(second.service).not.toBe(a1.service)
 
     pool.closeAdmission()
-    const refusal = await pool.acquire({ id: "b", directory: "/profiles/b" }).then(() => undefined, (error: unknown) => error)
+    const refusal = await pool.acquire(b).then(() => undefined, (error: unknown) => error)
     // A closed pool is its owner's shutdown, so the refusal is an abort.
     expect(isAbortError(refusal)).toBe(true)
     expect(refusal).toMatchObject({ message: "subscription usage service pool is closed" })
     await pool.settled()
     await second.release()
 
-    expect(created).toEqual(["a", "a"])
-    expect(closed).toEqual(["a", "a"])
+    expect(created).toEqual(["a", "b", "a"])
+    expect(closed).toEqual(["b", "a", "a"])
   })
 
   test("coalesces profile deletion with shutdown generation close", async () => {

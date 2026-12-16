@@ -6,33 +6,14 @@ import { fakeLaunches, settle, tool } from "../_fake-engine.js"
 const place = (treeRootSessionId: string, loginDir: string, tools = [tool("read"), tool("bash")]): EnginePlace => ({ treeRootSessionId, loginDir, accountId: `account-of-${loginDir}`, tools })
 
 describe("the engine registry", () => {
-  test("every agent of one tree on one login shares one process; another tree or another login opens its own", async () => {
-    const { launch, engines } = fakeLaunches()
-    const registry = createEngineRegistry(launch)
-    // Three agents of tree A with different tool grants: the place names the tree's whole tool surface.
-    const parent = registry.lease(place("A", "/login-1"))
-    const child = registry.lease(place("A", "/login-1"))
-    const grandchild = registry.lease(place("A", "/login-1"))
-    const [first, second, third] = await Promise.all([parent.engine(), child.engine(), grandchild.engine()])
-    const otherTree = await registry.lease(place("B", "/login-1")).engine()
-    const otherLogin = await registry.lease(place("A", "/login-2")).engine()
-
-    expect(new Set([first, second, third]).size).toBe(1)
-    expect(engines.map(({ processId, place: { treeRootSessionId, loginDir } }) => ({ processId, treeRootSessionId, loginDir }))).toEqual([
-      { processId: "p1", treeRootSessionId: "A", loginDir: "/login-1" },
-      { processId: "p2", treeRootSessionId: "B", loginDir: "/login-1" },
-      { processId: "p3", treeRootSessionId: "A", loginDir: "/login-2" },
-    ])
-    expect([otherTree.processId, otherLogin.processId]).toEqual(["p2", "p3"])
-    await registry.drain()
-  })
-
-  test("the last release closes the process once its open prompt settled, and drain waits for that close", async () => {
+  test("concurrent leases of one tree and login share a process until the last release and prompt settlement", async () => {
     const { launch, engines } = fakeLaunches()
     const registry = createEngineRegistry(launch)
     const lease = registry.lease(place("A", "/login-1"))
     const sibling = registry.lease(place("A", "/login-1"))
-    const engine = await lease.engine()
+    const [engine, shared] = await Promise.all([lease.engine(), sibling.engine()])
+    expect(shared).toBe(engine)
+    expect(engines).toHaveLength(1)
     const settlePrompt = engine.openPrompt()
     await sibling.release()
     expect(engine.closes).toEqual([])
@@ -87,36 +68,26 @@ describe("the engine registry", () => {
     await registry.drain()
   })
 
-  test("a process that ended or failed to launch is never returned again: the next use launches a new one", async () => {
+  test("an ended engine loses its account preference and the next use retries even after a failed launch", async () => {
     const { launch, failNextLaunch } = fakeLaunches()
     const registry = createEngineRegistry(launch)
     const lease = registry.lease(place("A", "/login-1"))
+    expect(registry.preferredAccount("A")).toBeUndefined()
     const first = await lease.engine()
+    await settle()
+    expect(registry.preferredAccount("A")).toBe("account-of-/login-1")
+    expect(registry.preferredAccount("B")).toBeUndefined()
     first.end()
     await settle()
+    expect(registry.preferredAccount("A")).toBeUndefined()
     const second = await lease.engine()
     expect(second.processId).toBe("p2")
     second.end()
     await settle()
     failNextLaunch(new Error("launch failed"))
-    expect(lease.engine()).rejects.toThrow("launch failed")
+    await expect(lease.engine()).rejects.toThrow("launch failed")
     await settle()
     expect((await lease.engine()).processId).toBe("p3")
-    await registry.drain()
-  })
-
-  test("the preferred account of a tree is the account of its running process", async () => {
-    const { launch } = fakeLaunches()
-    const registry = createEngineRegistry(launch)
-    const lease = registry.lease(place("A", "/login-2"))
-    expect(registry.preferredAccount("A")).toBeUndefined()
-    const engine = await lease.engine()
-    await settle()
-    expect(registry.preferredAccount("A")).toBe("account-of-/login-2")
-    expect(registry.preferredAccount("B")).toBeUndefined()
-    engine.end()
-    await settle()
-    expect(registry.preferredAccount("A")).toBeUndefined()
     await registry.drain()
   })
 
@@ -127,6 +98,12 @@ describe("the engine registry", () => {
     const onLogin = await lease.engine()
     const otherTree = await registry.lease(place("B", "/login-1")).engine()
     const otherLogin = await registry.lease(place("A", "/login-2")).engine()
+    expect(engines.map(({ processId, place: { treeRootSessionId, loginDir } }) => ({ processId, treeRootSessionId, loginDir }))).toEqual([
+      { processId: "p1", treeRootSessionId: "A", loginDir: "/login-1" },
+      { processId: "p2", treeRootSessionId: "B", loginDir: "/login-1" },
+      { processId: "p3", treeRootSessionId: "A", loginDir: "/login-2" },
+    ])
+    expect([onLogin.processId, otherTree.processId, otherLogin.processId]).toEqual(["p1", "p2", "p3"])
     const settlePrompt = onLogin.openPrompt()
     const work = Promise.withResolvers<string>()
     let workStarted = false
@@ -175,7 +152,7 @@ describe("the engine registry", () => {
     let abortedRan = false
     const aborted = registry.withLoginReleased("/login-1", abort.signal, async () => { abortedRan = true })
     abort.abort(new Error("logout cancelled"))
-    expect(aborted).rejects.toThrow("logout cancelled")
+    await expect(aborted).rejects.toThrow("logout cancelled")
     await settle()
     expect(abortedRan).toBe(false)
     engines[1]?.end()
@@ -227,6 +204,6 @@ describe("the engine registry", () => {
     await drain
     // The replacement never launched: the drain came first.
     expect(engines.map(({ processId }) => processId)).toEqual(["p1", "p2"])
-    expect(lease.engine()).rejects.toThrow("shutting down")
+    await expect(lease.engine()).rejects.toThrow("shutting down")
   })
 })

@@ -85,7 +85,7 @@ afterEach(cleanupProjectRoots)
 
 describe("a model launch of a workflow file", () => {
 
-  it("publishes the run with the file as session provenance, records its verifier result and worst case, and reports them", async () => {
+  it("records the file provenance and verifier result and gives a revised file a new run and hash", async () => {
     const setup = await pathSetup()
     const file = setup.write("survey.workflow.yaml", FILE)
 
@@ -94,7 +94,7 @@ describe("a model launch of a workflow file", () => {
     if ("error" in result) throw new Error(result.error)
     await until(() => setup.starts.length > 0, "the workflow start")
     expect(setup.starts[0]?.workflow.id).toBe("survey-routes")
-    expect(result.workflowFile).toMatchObject({ path: file, verification: expect.stringMatching(/^(proved|partially_proved)$/u), worstCaseAttempts: expect.any(Number) })
+    expect(result.workflowFile).toMatchObject({ path: file, verification: expect.stringMatching(/^(proved|partially_proved)$/u), worstCaseAttempts: 1 })
     expect(result.workflowFile?.verificationUncertainties).toContain("runtime_handoff_values")
     const lineage = await readRunDefinitionLineage(asAsyncEventReadSurface(setup.store), result.workflowId)
     expect(lineage.definitions["workflow:survey-routes"]?.provenance).toEqual({ layer: "session", filePath: file, id: "survey-routes" })
@@ -108,6 +108,14 @@ describe("a model launch of a workflow file", () => {
     })
     expect(await setup.manager.read(result.workflowId)).toBeNull()
     expect(await workflowRunReader(asAsyncEventReadSurface(setup.store)).read(result.workflowId)).toMatchObject({ workflowDefinitionId: "survey-routes" })
+
+    writeFileSync(file, FILE.replace("report each one.", "report each one with its handler."))
+
+    const second = await setup.launch(file)
+    if ("error" in second) throw new Error(second.error)
+    expect(second.workflowId).not.toBe(result.workflowId)
+    expect(second.workflowFile?.definitionSha256).toBeDefined()
+    expect(second.workflowFile?.definitionSha256).not.toBe(result.workflowFile?.definitionSha256)
   })
 
   it("starts a file with a retired key, answers each warning, and records them for the workflow card", async () => {
@@ -120,19 +128,6 @@ describe("a model launch of a workflow file", () => {
     expect(result.workflowFile?.warnings).toEqual(["development-only: this key is retired and does nothing; remove it"])
     const compiled = (await readRunDefinitionLineage(asAsyncEventReadSurface(setup.store), result.workflowId)).compiledWorkflow
     expect(compiled && "warnings" in compiled ? compiled.warnings : undefined).toEqual(["development-only: this key is retired and does nothing; remove it"])
-  })
-
-  it("starts a new run with a new definition hash when an edited file launches again", async () => {
-    const setup = await pathSetup()
-    const file = setup.write("survey.workflow.yaml", FILE)
-    const first = await setup.launch(file)
-    writeFileSync(file, FILE.replace("report each one.", "report each one with its handler."))
-
-    const second = await setup.launch(file)
-
-    if ("error" in first || "error" in second) throw new Error("a launch was refused")
-    expect(second.workflowId).not.toBe(first.workflowId)
-    expect(second.workflowFile?.definitionSha256).not.toBe(first.workflowFile?.definitionSha256)
   })
 
   it("refuses a broken file with every problem located in it and the way to repair it, and starts nothing", async () => {
@@ -152,12 +147,18 @@ describe("a model launch of a workflow file", () => {
     expect(setup.starts).toEqual([])
   })
 
-  it("runs a file that declares no queue length with the worst case of its real input as its queue length", async () => {
-    // The 60 items and the report exceed the configured attempt limit of 50,
-    // but a file that declares no limit uses its own worst case.
+  it("refuses malformed input, then sizes the queue from the corrected file list", async () => {
     const setup = await pathSetup()
     setup.write("wide.workflow.yaml", WIDE)
 
+    const refused = await setup.launch("scratch/workflows/wide.workflow.yaml", undefined, { files: [{ name: "src/a.ts" }] })
+    if (!("error" in refused)) throw new Error(`expected a refusal, got workflow ${refused.workflowId}`)
+    expect(refused.error).toContain("files")
+    expect(refused.recovery).toBe(SKILL_POINTER)
+    expect(setup.starts).toEqual([])
+
+    // The 60 items and the report exceed the configured attempt limit of 50,
+    // but a file that declares no limit uses its own worst case.
     const result = await setup.launch("scratch/workflows/wide.workflow.yaml", undefined, files(60))
 
     if ("error" in result) throw new Error(result.error)
@@ -195,39 +196,6 @@ describe("a model launch of a workflow file", () => {
     expect(initialized?.payload).toMatchObject({ control: { guardrails: { maxAttempts: 13 } } })
   })
 
-  it("refuses input that the file's input contract rejects, with the way to repair it", async () => {
-    const setup = await pathSetup()
-    setup.write("wide.workflow.yaml", WIDE)
-
-    const result = await setup.launch("scratch/workflows/wide.workflow.yaml", undefined, { files: [{ name: "src/a.ts" }] })
-
-    if (!("error" in result)) throw new Error(`expected a refusal, got workflow ${result.workflowId}`)
-    expect(result.error).toContain("files")
-    expect(result.recovery).toBe(SKILL_POINTER)
-    expect(setup.starts).toEqual([])
-  })
-
-  it("resumes the run from its record after the file is deleted", async () => {
-    const setup = await pathSetup()
-    const file = setup.write("survey.workflow.yaml", FILE)
-    const launched = await setup.launch(file)
-    if ("error" in launched) throw new Error(launched.error)
-    await until(() => setup.starts.length > 0, "the workflow start")
-    const original = setup.starts[0]?.workflow
-    if (!original) throw new Error("the launch started no runner")
-    rmSync(file)
-    // The run stops, as at a restart, so the Resume starts its runner again.
-    setup.workflowHosts._runners.delete(launched.workflowId)
-
-    const resumed = await setup.controller.resumeWorkflow(launched.workflowId)
-
-    expect(resumed).toMatchObject({ kind: "resumed", sessionId: launched.workflowId })
-    const restarted = setup.starts.at(-1)
-    expect(restarted?.startMode).toBe("operator_resume")
-    if (!restarted) throw new Error("the resume started no runner")
-    expect(canonicalWorkflowRecord(restarted.workflow)).toEqual(canonicalWorkflowRecord(original))
-    expect(restarted.workflow.provenance).toEqual({ layer: "session", filePath: file, id: "survey-routes" })
-  })
 })
 
 describe("a model launch of the content of a workflow file", () => {
@@ -241,7 +209,7 @@ describe("a model launch of the content of a workflow file", () => {
     return { definitions: lineage.definitions, admission }
   }
 
-  it("saves the content under the workflow id and launches the saved file as a path launch of that file does", async () => {
+  it("matches a path launch of the saved content and preserves the first run when the content changes", async () => {
     const setup = await pathSetup()
 
     const { result, launch } = await setup.launchContent(FILE)
@@ -254,8 +222,17 @@ describe("a model launch of the content of a workflow file", () => {
     const byPath = await setup.launch(file)
     if ("error" in byPath) throw new Error(byPath.error)
     expect(launch.workflowFile).toEqual(byPath.workflowFile)
-    expect(await recorded(setup, launch.workflowId)).toEqual(await recorded(setup, byPath.workflowId))
-    expect((await recorded(setup, launch.workflowId)).definitions["workflow:survey-routes"]?.provenance).toMatchObject({ layer: "session", filePath: file })
+    const saved = await recorded(setup, launch.workflowId)
+    expect(saved).toEqual(await recorded(setup, byPath.workflowId))
+    expect(saved.definitions["workflow:survey-routes"]?.provenance).toMatchObject({ layer: "session", filePath: file })
+
+    const revised = FILE.replace("report each one.", "report each one with its handler.")
+    const second = await setup.launchContent(revised)
+    if (second.launch === undefined || "error" in second.launch) throw new Error(second.result.content)
+    expect(readFileSync(file, "utf8")).toBe(revised)
+    expect(second.launch.workflowId).not.toBe(launch.workflowId)
+    expect(second.launch.workflowFile?.definitionSha256).not.toBe(launch.workflowFile?.definitionSha256)
+    expect(await recorded(setup, launch.workflowId)).toEqual(saved)
   })
 
   it("keeps the content of a refused launch saved and names the saved file, so the agent can fix it", async () => {
@@ -274,22 +251,6 @@ describe("a model launch of the content of a workflow file", () => {
     }
     expect(refused.result.content).toContain('- scratch/workflows/repair.workflow.yaml: Phase "survey", phases.0.reads: reads names "missing", which is no phase or agent of this workflow')
     expect(setup.starts).toEqual([])
-  })
-
-  it("replaces the saved file when revised content launches again, starts a new run, and leaves the first run's recorded definition as it was", async () => {
-    const setup = await pathSetup()
-    const revised = FILE.replace("report each one.", "report each one with its handler.")
-    const first = await setup.launchContent(FILE)
-    if (first.launch === undefined || "error" in first.launch) throw new Error(first.result.content)
-    const before = await recorded(setup, first.launch.workflowId)
-
-    const second = await setup.launchContent(revised)
-
-    if (second.launch === undefined || "error" in second.launch) throw new Error(second.result.content)
-    expect(readFileSync(join(setup.dir, "survey-routes.workflow.yaml"), "utf8")).toBe(revised)
-    expect(second.launch.workflowId).not.toBe(first.launch.workflowId)
-    expect(second.launch.workflowFile?.definitionSha256).not.toBe(first.launch.workflowFile?.definitionSha256)
-    expect(await recorded(setup, first.launch.workflowId)).toEqual(before)
   })
 
   it("launches each concurrent call's content when both calls replace the same file", async () => {
@@ -401,7 +362,7 @@ describe("an Ask approval of a workflow file", () => {
 })
 
 describe("the model and effort of the steps of a launched file", () => {
-  it("keeps a file's authored effort while resolving its model again on resume", async () => {
+  it("resumes a deleted file from its record, keeping its authored effort but resolving its model again", async () => {
     let capture = roleCapture(["gpt-6.1-sol"])
     const captureProviderConnection = async () => capture
     const setup = await pathSetup("on", { ...makeWorkflowDeps(), captureProviderConnection })
@@ -430,6 +391,7 @@ describe("the model and effort of the steps of a launched file", () => {
     await until(() => setup.starts.length > 0, "the workflow start")
     const original = setup.starts[0]?.workflow
     if (!original) throw new Error("the launch started no runner")
+    rmSync(file)
     await setup.manager.updateRoleAssignment(setup.chatSessionId, "chat", { model: "gpt-5.5", effort: "low" })
     // The run stops, as at a restart, so the Resume starts its runner again.
     setup.workflowHosts._runners.delete(launched.workflowId)
@@ -440,6 +402,8 @@ describe("the model and effort of the steps of a launched file", () => {
     expect(resumed).toMatchObject({ kind: "resumed", sessionId: launched.workflowId })
     const restarted = setup.starts.at(-1)
     if (!restarted) throw new Error("the resume started no runner")
+    expect(restarted.startMode).toBe("operator_resume")
+    expect(restarted.workflow.provenance).toEqual({ layer: "session", filePath: file, id: "survey-routes" })
     await restarted.onDefinitionAccepted?.()
     expect(agentRecords(restarted.workflow).get("survey")?.keys.effort).toBe("low")
     expect(canonicalWorkflowRecord(restarted.workflow)).toEqual(canonicalWorkflowRecord(original))

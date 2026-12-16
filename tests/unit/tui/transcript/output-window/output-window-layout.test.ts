@@ -1,7 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { testRender } from "@opentui/solid"
-import { createComponent } from "solid-js/web"
-import { TextRenderable, type BaseRenderable, type ScrollBoxRenderable } from "@opentui/core"
+import { TextRenderable, type BaseRenderable } from "@opentui/core"
 import type { AnyBlock } from "../../../../../src/infra/substrate/events/output-blocks.js"
 import { renderWindow, transcriptOf } from "./_output-window-transcript.js"
 
@@ -10,48 +8,10 @@ function textsUnder(node: BaseRenderable): TextRenderable[] {
   return [...own, ...node.getChildren().flatMap(textsUnder)]
 }
 
-async function renderOutputWindow(outputBlocks: readonly AnyBlock[], height = 18): Promise<{ readonly frame: string; readonly scrollbox: ScrollBoxRenderable }> {
-  const [{ OutputWindow }, { ThemeProvider }] = await Promise.all([
-    import("../../../../../src/tui/transcript/output-window/output-window.js"),
-    import("../../../../../src/tui/context/theme.js"),
-  ])
-
-  let scrollbox!: ScrollBoxRenderable
-  const result = await testRender(
-    () => createComponent(ThemeProvider, {
-      mode: "dark",
-      get children() {
-        return createComponent(OutputWindow, {
-          layoutSlot: {},
-          transcript: transcriptOf(outputBlocks),
-          running: false,
-          sessionIntro: {
-            moduleRows: () => [],
-            runtimeIdentity: () => ({ version: "0.0.0-test", buildId: null }), showBuild: () => false,
-            projectRoot: () => "/scratch/project",
-            accountHome: "/scratch/home",
-            userDataRoot: "/scratch/home/.flywheel",
-            branchName: () => undefined,
-            sessionKind: () => "workflow-agent" as const,
-            modelLabel: () => undefined,
-            profileName: () => "default",
-            fontTipDismissed: () => false,
-            tabsHintDismissed: () => false, onDismissTabsHint: () => {},
-            availableWidth: () => 60,
-          },
-          captureScrollbox: (el: ScrollBoxRenderable) => { scrollbox = el },
-        })
-      },
-    }),
-    { width: 60, height },
-  )
-
+async function renderOutputWindow(outputBlocks: readonly AnyBlock[], height: number) {
+  const { result, scrollbox } = await renderWindow(transcriptOf(outputBlocks), height, 60, "workflow-agent")
   try {
-    await result.renderOnce()
-    // Second pass: the queued-message overlay measures its height on the first
-    // layout and mounts the matching in-scrollbox spacer reactively.
-    await result.renderOnce()
-    return { frame: result.captureCharFrame(), scrollbox }
+    return { frame: result.captureCharFrame(), viewportHeight: scrollbox.viewport.height, scrollHeight: scrollbox.scrollHeight }
   } finally {
     result.renderer.destroy()
   }
@@ -82,7 +42,7 @@ function borderColumnForMessage(rows: string[], label: string): number {
 }
 
 describe("OutputWindow layout", () => {
-  it("wraps queued user messages at the same width as delivered user messages", async () => {
+  it("aligns and wraps queued and delivered messages at the same width", async () => {
     const longWord = "x".repeat(110)
     const outputBlocks: readonly AnyBlock[] = [
       {
@@ -103,38 +63,11 @@ describe("OutputWindow layout", () => {
       },
     ]
 
-    // The session intro card renders above the timeline inside the scrollbox;
-    // the taller viewport keeps both messages fully visible despite it.
     const rows = (await renderOutputWindow(outputBlocks, 36)).frame.split("\n")
-
-    expect(xRunLengthsAfter(rows, "queued")).toEqual(xRunLengthsAfter(rows, "normal"))
-  })
-
-  it("aligns queued user messages with delivered user messages", async () => {
-    const outputBlocks: readonly AnyBlock[] = [
-      {
-        kind: "userMessage",
-        id: "normal",
-        content: "normal message",
-        timestamp: 1,
-        pending: false,
-        injected: false,
-      },
-      {
-        kind: "userMessage",
-        id: "queued",
-        content: "queued message",
-        timestamp: 2,
-        pending: true,
-        injected: false,
-      },
-    ]
-
-    const rows = (await renderOutputWindow(outputBlocks, 30)).frame.split("\n")
-
-    expect(borderColumnForMessage(rows, "queued message")).toBe(
-      borderColumnForMessage(rows, "normal message"),
-    )
+    expect(borderColumnForMessage(rows, "queued")).toBe(borderColumnForMessage(rows, "normal"))
+    const wrapped = xRunLengthsAfter(rows, "normal")
+    expect(wrapped.length).toBeGreaterThan(1)
+    expect(xRunLengthsAfter(rows, "queued")).toEqual(wrapped)
   })
 
   it("extends the scroll range by the queued message height without shrinking the viewport", async () => {
@@ -161,11 +94,11 @@ describe("OutputWindow layout", () => {
     // viewport keeps its full height (so the scrollbar spans down to the
     // prompt bar) and a trailing spacer extends the scroll range by the
     // overlay's measured height.
-    expect(withQueued.scrollbox.viewport.height).toBe(withoutQueued.scrollbox.viewport.height)
-    expect(withQueued.scrollbox.scrollHeight).toBeGreaterThan(withoutQueued.scrollbox.scrollHeight)
-    expect(rows.findIndex((line) => line.includes("timeline line"))).toBeLessThan(
-      rows.findIndex((line) => line.includes("queued first line")),
-    )
+    expect(withQueued.viewportHeight).toBe(withoutQueued.viewportHeight)
+    expect(withQueued.scrollHeight).toBeGreaterThan(withoutQueued.scrollHeight)
+    const tail = rows.findIndex((line) => line.includes("timeline line 40"))
+    expect(tail).toBeGreaterThanOrEqual(0)
+    expect(rows.findIndex((line) => line.includes("queued first line"))).toBeGreaterThan(tail)
   })
 
   it("lays out a user message taller than the viewport at full height and scrolls only the transcript under the wheel", async () => {

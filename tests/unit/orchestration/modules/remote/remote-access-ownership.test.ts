@@ -135,19 +135,15 @@ describe("remote data ownership", () => {
     expect(f.remote.view().processInitiation).toBeUndefined()
   })
 
-  test("publishes no process-initiation capability without an installation authority", async () => {
+  test("a placement without installation authority or registered projects lists neither", async () => {
     const f = await fixture()
     expect(f.remote.view().processInitiation).toBeUndefined()
+    expect(f.remote.view().projects).toEqual([])
   })
 
   test("omits process initiation when the installation authority has no installed status", async () => {
     const f = await fixture(undefined, { installation: installationOf({ installed: async () => null }) })
     expect(f.remote.view().processInitiation).toBeUndefined()
-  })
-
-  test("publishes the account logind names while Process initiation is on and lingering is off for it", async () => {
-    const f = await fixture(undefined, { installation: installationOf({ installed: async () => true, lingerOffFor: async () => "wes" }) })
-    expect(f.remote.view()).toMatchObject({ processInitiation: "on", lingerOffFor: "wes" })
   })
 
   test.each([
@@ -167,7 +163,7 @@ describe("remote data ownership", () => {
   ] as const)("drops the lingering reading once %s", async (_case, laterRead, processInitiation) => {
     let reads = 0
     const f = await fixture(undefined, { installation: installationOf({ installed: async () => ++reads === 1 || laterRead(), lingerOffFor: async () => "wes" }) })
-    expect(f.remote.view().lingerOffFor).toBe("wes")
+    expect(f.remote.view()).toMatchObject({ processInitiation: "on", lingerOffFor: "wes" })
     await f.remote.setProcessInitiation(false)
     expect(f.remote.view().processInitiation).toBe(processInitiation)
     expect(f.remote.view().lingerOffFor).toBeUndefined()
@@ -216,11 +212,6 @@ describe("remote data ownership", () => {
     expect(repairs).toBe(1)
     expect(statusReads).toBe(2)
     expect(f.remote.view().processInitiation).toBe("on")
-  })
-
-  test("does not expose legacy pairing-store project rows", async () => {
-    const f = await fixture()
-    expect(f.remote.view().projects).toEqual([])
   })
 
   test("joins deferred identity and rejects its late data-channel continuation", async () => {

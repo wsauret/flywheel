@@ -163,14 +163,13 @@ describe("semantic workflow recovery basis", () => {
     expect(() => parseWorkflowSessionFact({ ...root, version: 1, payload: { ...root.payload, control: { ...root.payload.control, issues: [], seals: [] } } })).toThrow()
   })
 
-  it.each([
-    [phase("work"), phase("review")],
-    [{ repeat: { while: "review.findings", max: 3, stuck: true }, phases: [phase("work"), lister("review")] }],
-    [{ repeat: { while: "review.findings", max: 3, stuck: true }, phases: [phase("work"), lister("review"), phase("fix")] }],
-    [lister("work"), { repeat: { each: "work.findings" }, phases: [phase("review"), phase("fix")] }],
-    [phase("work"), { phase: "build", agents: [{ agent: "review", ...phase("review") }, { agent: "fix", ...phase("fix") }] }],
-  ])("round-trips compiled pending control in a current root without changing graph or frontier: %j", (...phases) => {
-    const control = initialized(phases).payload.control
+  it("preserves the frontier and graph of a pending workflow with both repeat kinds and named agents", () => {
+    const control = initialized([
+      lister("work"),
+      { repeat: { each: "work.findings" }, phases: [phase("draft"), phase("build")] },
+      { repeat: { while: "review.findings", max: 3, stuck: true }, phases: [phase("inspect"), lister("review"), phase("fix")] },
+      { phase: "check", agents: [{ agent: "lint", ...phase("lint") }, { agent: "test", ...phase("test") }] },
+    ]).payload.control
     const template = recoveredWorkflowRoot(control, 2)
     const root = buildWorkflowControlRecoveredFact({ ...template.payload, control })
     expect(root.version).toBe(14)
@@ -178,12 +177,14 @@ describe("semantic workflow recovery basis", () => {
     expect(workflowRecoveryBasis(storedWorkflowFacts([root]))).toEqual(control)
   })
 
-  it.each(["not-json", '{"damaged":true}'])("preserves settled A, running B and pending C/D through damaged companion payload %s", (payload) => {
+  it("preserves settled, running and pending attempts across unreadable and malformed companions", () => {
     const { db, reader, control } = history()
-    db.run("UPDATE event SET payload = ? WHERE type IN ('queue.deleted', 'context.input.seeded')", [payload])
+    db.run("UPDATE event SET payload = 'not-json' WHERE type = 'queue.deleted'")
+    db.run("UPDATE event SET payload = ? WHERE type = 'context.input.seeded'", ['{"damaged":true}'])
     const facts = reader.readTolerant()
-    expect(workflowRecoveryBasis(facts)).toEqual(control)
-    expect(workflowRecoveryBasis(facts)?.attempts.map(({ state }) => state._tag)).toEqual(["completed", "running", "pending", "pending"])
+    const basis = workflowRecoveryBasis(facts)
+    expect(basis).toEqual(control)
+    expect(basis?.attempts.map(({ state }) => state._tag)).toEqual(["completed", "running", "pending", "pending"])
     // A companion body never decides control, so the run stays executable.
     expect(recoverWorkflowControl(facts)).toMatchObject({ executable: true, control })
   })
@@ -205,10 +206,10 @@ describe("semantic workflow recovery basis", () => {
     expect(workflowRecoveryBasis(reader.readTolerant())).toBeNull()
   })
 
-  it.each(['{}', 'not-json'])("refuses an unknown workflow type with stored payload %s", (payload) => {
+  it("refuses an unknown workflow fact even when its stored payload is unreadable", () => {
     const { db, reader, append } = history()
     append([parseWorkflowSessionFact({ type: "queue.deleted", version: 1, actor: "flywheel", payload: {} })])
-    db.run("UPDATE event SET type = 'workflow.definition_identity.adoptedd', payload = ? WHERE seq = (SELECT MAX(seq) FROM event)", [payload])
+    db.run("UPDATE event SET type = 'workflow.definition_identity.adoptedd', payload = 'not-json' WHERE seq = (SELECT MAX(seq) FROM event)")
     const facts = reader.readTolerant()
     expect(() => replayWorkflowControl(facts)).toThrow()
     expect(workflowRecoveryBasis(facts)).toBeNull()

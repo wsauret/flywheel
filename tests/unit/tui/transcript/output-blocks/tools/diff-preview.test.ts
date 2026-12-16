@@ -105,9 +105,6 @@ function viewportContentWidth(row: BoxRenderable): number {
   throw new Error("Expected a scroll viewport")
 }
 
-/** Two-hunk unified diff whose hunk content lines exceed the preview budget.
- *  The structural lines (file headers, `@@` hunk headers) are deliberate: the
- *  preview must never count or show them. */
 function singleHunkDiff(path: string, hunkLines: number): string {
   const lines = [`--- a/${path}`, `+++ b/${path}`, `@@ -1,${hunkLines} +1,${hunkLines} @@`]
   for (let index = 0; index < hunkLines; index += 1) lines.push(`+${path} line ${index}`)
@@ -120,10 +117,6 @@ describe("diff preview line accounting", () => {
 
     expect(parseDiffs([{ unifiedDiff: editDiff() }], false).renderedLines).toBe(TOOL_PREVIEW_LINE_LIMIT + 6)
     expect(parseDiffs([{ unifiedDiff: "--- a/x\n+++ b/x" }], false).renderedLines).toBe(0)
-    expect(parseDiffs([
-      { path: "a.ts", unifiedDiff: singleHunkDiff("a.ts", 4) },
-      { path: "b.ts", unifiedDiff: singleHunkDiff("b.ts", 3) },
-    ], false).renderedLines).toBe(7)
   })
 
   it("materializes up to the preview limit from every file, and every line once expanded", async () => {
@@ -134,6 +127,7 @@ describe("diff preview line accounting", () => {
     ]
 
     const collapsed = parseDiffs(sources, false)
+    expect(collapsed.files[0]?.hunks[0]).toMatchObject({ oldStart: 1, oldLines: 500, newStart: 1, newLines: 500 })
     expect(collapsed.renderedLines).toBe(1_000)
     expect(materializedLines(collapsed)).toBe(TOOL_PREVIEW_LINE_LIMIT * 2)
 
@@ -142,7 +136,7 @@ describe("diff preview line accounting", () => {
     expect(materializedLines(expanded)).toBe(1_000)
   })
 
-  it("keeps the provisional head in a compact window with exact coordinates", async () => {
+  it("preserves provisional coordinates and omissions from the compact head through expansion", async () => {
     const { parseDiffs } = await loadDiffPreview()
     const lines = Array.from({ length: 25 }, (_, index) => ({
       id: `line:${index}`,
@@ -151,7 +145,7 @@ describe("diff preview line accounting", () => {
       partial: index === 24,
     }))
 
-    const [file] = parseDiffs([{
+    const source: DiffSource = {
       id: "file:src/generated.ts",
       path: "src/generated.ts",
       action: "update",
@@ -163,46 +157,21 @@ describe("diff preview line accounting", () => {
         omittedBefore: 3,
         omittedAfter: 4,
       }],
-    }], false).files
+    }
 
+    const [file] = parseDiffs([source], false).files
     expect(file?.rows).toHaveLength(TOOL_PREVIEW_LINE_LIMIT)
     expect(file?.rows[0]).toMatchObject({ id: "line:0", newLine: 10 })
     expect(file?.rows.at(-1)).toMatchObject({ id: "line:19", newLine: 29, partial: false })
     expect(file?.renderedLines).toBe(25)
     expect(file?.omittedLines).toBe(7)
-  })
 
-  it("reveals every retained provisional row when expanded", async () => {
-    const { parseDiffs } = await loadDiffPreview()
-    const lines = Array.from({ length: 24 }, (_, index) => ({
-      id: `line:${index}`,
-      kind: "add" as const,
-      text: `generated ${index}`,
-      partial: false,
-    }))
-    const source = {
-      id: "file:generated.ts",
-      path: "generated.ts",
-      action: "add" as const,
-      hunks: [{ id: "hunk:0", newStart: 1, lines, omittedBefore: 2, omittedAfter: 3 }],
-    }
-
-    const [collapsed] = parseDiffs([source], false).files
     const [expanded] = parseDiffs([source], true).files
-
-    expect(collapsed?.rows).toHaveLength(TOOL_PREVIEW_LINE_LIMIT)
-    expect(expanded?.rows).toHaveLength(24)
-    expect(expanded?.rows[0]).toMatchObject({ id: "line:0", newLine: 1 })
-    expect(expanded?.rows.at(-1)).toMatchObject({ id: "line:23", newLine: 24 })
-    expect(expanded?.omittedLines).toBe(5)
-  })
-
-  it("keeps the hunk header line numbers of a bounded hunk", async () => {
-    const { parseDiffs } = await loadDiffPreview()
-
-    const [file] = parseDiffs([{ path: "a.ts", unifiedDiff: singleHunkDiff("a.ts", 60) }], false).files
-
-    expect(file?.hunks[0]).toMatchObject({ oldStart: 1, oldLines: 60, newStart: 1, newLines: 60 })
+    expect(expanded?.rows).toHaveLength(25)
+    expect(expanded?.rows[0]).toMatchObject({ id: "line:0", newLine: 10 })
+    expect(expanded?.rows[23]).toMatchObject({ id: "line:23", newLine: 33 })
+    expect(expanded?.rows.at(-1)).toMatchObject({ id: "line:24", oldLine: 40, partial: true })
+    expect(expanded?.omittedLines).toBe(7)
   })
 })
 
@@ -211,27 +180,17 @@ function materializedLines(parsed: { readonly files: readonly { readonly hunks: 
 }
 
 describe("diff preview rendering", () => {
-  it("bounds a collapsed preview to the 20 rendered hunk lines and states the omission", async () => {
-    const lines = await renderDiffPreview([{ unifiedDiff: editDiff() }])
-
-    expect(lines).toHaveLength(TOOL_PREVIEW_LINE_LIMIT + 1)
-    expect(lines[0]?.trimStart()).toBe("1  const first = 1")
-    expect(lines.at(-2)?.trimStart()).toBe("26  const filler16 = 16")
-    expect(lines.at(-1)?.trimStart()).toBe("... +6 lines (click to expand)")
-  })
-
-  it("renders every hunk line and the collapse affordance when expanded", async () => {
-    const lines = await renderDiffPreview([{ unifiedDiff: editDiff() }], { expanded: true })
-
-    expect(lines).toHaveLength(TOOL_PREVIEW_LINE_LIMIT + 6 + 1)
-    expect(lines.at(-2)?.trimStart()).toBe("32  const filler22 = 22")
-    expect(lines.at(-1)?.trimStart()).toBe("(click to collapse)")
-  })
-
-  it("states source truncation after rendering every retained line", async () => {
+  it("renders all retained lines for an unnamed diff before the source truncation notice", async () => {
     const sources = [{ unifiedDiff: editDiff(), omittedLines: 900 }]
     const lines = await renderDiffPreview(sources, { expanded: true })
 
+    expect(lines.slice(0, 3)).toEqual([
+      " 1  const first = 1",
+      " 2 -const second = 2",
+      " 2 +const second = 3",
+    ])
+    expect(lines).toHaveLength(27)
+    expect(lines.at(-2)?.trimStart()).toBe("32  const filler22 = 22")
     expect(lines.at(-1)?.trimStart()).toBe("... +900 lines (truncated, click to collapse)")
   })
 
@@ -256,16 +215,6 @@ describe("diff preview rendering", () => {
     expect(lines.some((line) => line.includes("src/first.ts line 20"))).toBe(false)
     expect(lines.some((line) => line.includes("src/second.ts line 20"))).toBe(false)
     expect(lines.filter((line) => line.trimStart() === "... +4 lines (click to expand)")).toHaveLength(2)
-  })
-
-  it("renders no heading for an unnamed diff", async () => {
-    const lines = await renderDiffPreview([{ unifiedDiff: editDiff(3) }])
-
-    expect(lines).toEqual([
-      " 1  const first = 1",
-      " 2 -const second = 2",
-      " 2 +const second = 3",
-    ])
   })
 
   it("states a source-level omission instead of hiding it, and never counts it as expandable lines", async () => {

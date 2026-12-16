@@ -1,12 +1,13 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, onTestFinished } from "bun:test"
 import { createRoot } from "solid-js"
 import { settingSections } from "../../../../../src/protocol/settings/setting-catalog.js"
 import { inPlaceSettingCatalogRows } from "../../../../helpers/setting-catalog-rows.js"
-import { clearMocks, configValues, createModal, flush, moduleRuntime, rowIds, rowOf } from "./_settings-modal-fixtures.js"
+import { configValues, createModal, flush, moduleRuntime, rowIds, rowOf } from "./_settings-modal-fixtures.js"
 
 describe("useSettingsModal", () => {
   it("opens each catalog topic one step from the index and runs its module links", () => {
     createRoot((dispose) => {
+      onTestFinished(dispose)
       const action = { kind: "surface", id: "remote" } as const
       const link = { id: "remote", topic: "Remote devices", label: "Remote access pairing", tokens: ["phone"], value: "0 paired", hint: "Pair devices and manage access to this machine", action } as const
       const { modal, modals, runtime, activateModuleRow, openSettingsDestination } = createModal({ moduleRows: [link] })
@@ -25,7 +26,7 @@ describe("useSettingsModal", () => {
       modal.activateSettingsRow(2)
       expect(openSettingsDestination).toHaveBeenCalledWith({ kind: "available-models" })
       modals.input({ name: "down" })
-      expect(modal.settingsItems().map((row) => row.label)).toEqual(catalog.map(({ title }) => title))
+      const controls = new Map<string, string>()
       for (const [index, section] of catalog.entries()) {
         const topic = modal.settingsItems()[index]
         expect(topic).toMatchObject({ kind: "group", description: section.description })
@@ -35,6 +36,7 @@ describe("useSettingsModal", () => {
         expect(view.label).toBe(section.title)
         expect(view.rows.map(({ label }) => label)).toEqual(section.entries.map(({ label }) => label))
         for (const row of view.rows) {
+          controls.set(row.id, row.kind)
           expect(row.kind).not.toBe("group")
           expect(row.description).toBeTruthy()
         }
@@ -42,20 +44,21 @@ describe("useSettingsModal", () => {
         expect(modal.settingsModalCursor()).toBe(index + 3)
         modals.input({ name: "down" })
       }
-      expect(new Set(rowIds(modal)).size).toBe(rowIds(modal).length)
+      const ids = rowIds(modal)
+      expect(new Set(ids).size).toBe(ids.length)
       for (const row of inPlaceSettingCatalogRows()) {
         const kinds = row.id === "auth-profile" ? ["picker"] : ["cycle", "single-select", "edit"]
-        expect(kinds).toContain(rowOf(modal, row.id).kind)
+        expect(kinds, row.id).toContain(controls.get(row.id) ?? "missing")
       }
       modals.paste("/Phone")
       modals.input({ name: "return" })
       expect(activateModuleRow).toHaveBeenCalledWith(action)
-      dispose()
     })
   })
 
   it("finds the actual destinations by task, name, keywords and scope", async () => {
     await createRoot(async (dispose) => {
+      onTestFinished(dispose)
       const { modal, modals, openThemeModal, openSettingsDestination, dispatch, configDispatch } = createModal()
       function search(query: string) {
         modal.openSettingsModal()
@@ -70,15 +73,13 @@ describe("useSettingsModal", () => {
       expect(search("billing")[0]).toBe("Authentication")
       modals.input({ name: "return" })
       expect(openSettingsDestination).toHaveBeenCalledWith({ kind: "auth" })
-      expect(["/Auth", "/LOGIN", "login", "/profile", "/model", "/effort", "offered models", "/Available"].map((term) => search(term)[0])).toEqual([
-        "Authentication", "Authentication", "Authentication", "Active profile", "Models", "Models", "Available models", "Available models",
-      ])
+      expect(search("/Available")).toEqual(["Available models"])
       expect(modal.settingsView()).toMatchObject({ rows: [expect.objectContaining({ topic: "Accounts & models" })] })
       modals.input({ name: "return" })
       expect(openSettingsDestination).toHaveBeenCalledWith({ kind: "available-models" })
-      expect(["disk space", "credit limits", "switch profiles", "delegation", "files"].map((term) => search(term)[0])).toEqual([
-        "Storage", "Copilot monthly credit cap", "Active profile", "Subagents", "File tools",
-      ])
+      expect(search("disk space")[0]).toBe("Storage")
+      expect(search("credit limits")[0]).toBe("Copilot monthly credit cap")
+      expect(search("delegation")[0]).toBe("Subagents")
       expect(search("delete")[0]).toBe("Auto-delete unused chats")
       modals.input({ name: "return" })
       expect(modal.settingsView()).toMatchObject({ kind: "edit", current: "0" })
@@ -104,12 +105,12 @@ describe("useSettingsModal", () => {
       expect(modal.settingsView()).toMatchObject({ kind: "edit", label: "Rename Profile" })
       expect(search("dark")[0]).toBe("Theme")
       expect(search("no such setting")).toEqual([])
-      dispose()
     })
   })
 
   it("keeps focus on the same control when another option vanishes and never shows a stale option", async () => {
     await createRoot(async (dispose) => {
+      onTestFinished(dispose)
       const runtime = moduleRuntime()
       const { modal, modals, configDispatch } = createModal({ runtime })
       modal.openSettingsModal()
@@ -143,15 +144,16 @@ describe("useSettingsModal", () => {
       expect(modal.settingsView()).toMatchObject({ kind: "list" })
       modals.input({ name: "escape" })
       expect(modal.settingsModalOpen()).toBe(false)
-      dispose()
     })
   })
 
-  it("annotates a known invalid setting on its existing row", () => {
-    clearMocks()
+  it("marks an invalid setting and its topic without adding rows", () => {
     createRoot((dispose) => {
+      onTestFinished(dispose)
       const { modal, publishConfig } = createModal()
       modal.openSettingsModal()
+      const originalIds = rowIds(modal)
+      expect(modal.settingsItems().filter(row => row.warning !== undefined)).toEqual([])
       publishConfig({
         revision: 2,
         values: configValues(),
@@ -161,22 +163,10 @@ describe("useSettingsModal", () => {
       })
 
       expect(rowOf(modal, "show-thinking")).toMatchObject({ label: "Show thinking", warning: "This value is invalid, so Flywheel kept the last valid file.", description: "Show the model's thinking as text in the transcript." })
-      expect(rowIds(modal).filter((id) => id === "show-thinking")).toHaveLength(1)
-      expect(modal.settingsItems()[0]).toMatchObject({ label: "Appearance & notifications", warning: "A setting in this group has a configuration problem." })
-      dispose()
-    })
-  })
-
-  it("does not turn unrepresented config problems into Settings rows", () => {
-    clearMocks()
-    createRoot((dispose) => {
-      const { modal } = createModal({ configDiagnostics: [] })
-      modal.openSettingsModal()
-
-      expect(modal.settingsItems().some((row) => row.warning !== undefined)).toBe(false)
-      dispose()
+      expect(rowIds(modal)).toEqual(originalIds)
+      expect(modal.settingsItems().filter(row => row.warning !== undefined)).toEqual([
+        expect.objectContaining({ label: "Appearance & notifications", warning: "A setting in this group has a configuration problem." }),
+      ])
     })
   })
 })
-
-

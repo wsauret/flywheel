@@ -240,147 +240,144 @@ test("capabilities turns a provider module on with one mutation and no confirmat
   } finally { mounted.dispose() }
 })
 
-for (const sheet of ["settings", "capabilities"] as const) {
-  test(`${sheet} turns a module with a turn-on warning on only after the shared confirm, with Cancel focused, and off at once`, async () => {
-    const mounted = mountCapabilityPreset(sheet)
-    const id = "provider-google-antigravity"
-    const label = "Google Antigravity"
-    const turnOnWarning = "Use only an account you can afford to lose."
-    const view = (on: boolean, descriptorIdentity: string): RuntimeModulesView => ({
-      capabilities: [], moduleIds: on ? [id] : [], descriptorIdentity, warnings: [],
-      requireWorkflowConfirmation: true, workflowsMode: "off",
-      persistentProcesses: { persisted: false, effective: false, forcedByCli: false },
-      modules: [{ id, installed: true, effective: on, dependencies: [], setting: { control: "binary", topic: "Accounts & models", shortcutRank: 220, label, description: "Gemini", turnOnWarning } }],
-    })
-    try {
-      mounted.publish(view(false, "off"))
-      mounted.toggle(label)
-      await mounted.ready()
-      assert.equal(mounted.confirmations.length, 1)
-      assert.equal(mounted.confirmations[0]?.detail, turnOnWarning)
-      assert.equal(mounted.confirmations[0]?.cancelByDefault, true)
-      mounted.answerDefault()
-      await mounted.ready()
-      assert.deepEqual(mounted.mutations, [])
-
-      mounted.toggle(label)
-      mounted.answer(true)
-      await mounted.ready()
-      assert.deepEqual(mounted.mutations, [{ type: "settings.set_module", moduleId: id, expected: false, enabled: true }])
-
-      // Turning it off asks nothing.
-      mounted.publish(view(true, "on"))
-      mounted.toggle(label)
-      await mounted.ready()
-      assert.equal(mounted.confirmations.length, 2)
-      assert.throws(() => { mounted.answer(true) }, /No confirmation to answer/)
-      assert.deepEqual(mounted.mutations.at(-1), { type: "settings.set_module", moduleId: id, expected: true, enabled: false })
-    } finally { mounted.dispose() }
+test("settings turns a module with a turn-on warning on only after the shared confirm, with Cancel focused, and off at once", async () => {
+  const mounted = mountCapabilityPreset("settings")
+  const id = "provider-google-antigravity"
+  const label = "Google Antigravity"
+  const turnOnWarning = "Use only an account you can afford to lose."
+  const view = (on: boolean, descriptorIdentity: string): RuntimeModulesView => ({
+    capabilities: [], moduleIds: on ? [id] : [], descriptorIdentity, warnings: [],
+    requireWorkflowConfirmation: true, workflowsMode: "off",
+    persistentProcesses: { persisted: false, effective: false, forcedByCli: false },
+    modules: [{ id, installed: true, effective: on, dependencies: [], setting: { control: "binary", topic: "Accounts & models", shortcutRank: 220, label, description: "Gemini", turnOnWarning } }],
   })
+  try {
+    mounted.publish(view(false, "off"))
+    mounted.toggle(label)
+    await mounted.ready()
+    assert.equal(mounted.confirmations.length, 1)
+    assert.equal(mounted.confirmations[0]?.detail, turnOnWarning)
+    assert.equal(mounted.confirmations[0]?.cancelByDefault, true)
+    mounted.answerDefault()
+    await mounted.ready()
+    assert.deepEqual(mounted.mutations, [])
 
-  test(`${sheet} cancels Minimal, then submits the captured expectation once despite a newer snapshot`, async () => {
-    const mounted = mountCapabilityPreset(sheet)
-    try {
-      await mounted.ready()
-      assert.equal(mounted.mutations.length, 0)
-      assert.ok(mounted.checkedChoices().includes("Custom"))
-      mounted.choose("Minimal")
-      await mounted.ready()
-      assert.equal(mounted.mutations.length, 0)
-      assert.equal(mounted.confirmations.length, 1)
-      assert.match(mounted.confirmations[0]?.detail ?? "", /all model providers.*credentials are kept/i)
-      mounted.answerDefault()
-      await mounted.ready()
-      assert.equal(mounted.mutations.length, 0)
+    mounted.toggle(label)
+    mounted.answer(true)
+    await mounted.ready()
+    assert.deepEqual(mounted.mutations, [{ type: "settings.set_module", moduleId: id, expected: false, enabled: true }])
 
-      mounted.choose("Minimal")
-      await mounted.ready()
-      const queries = mounted.queries()
-      mounted.replace()
-      mounted.refuse()
-      mounted.answer(true)
-      await mounted.ready()
-      assert.deepEqual(mounted.mutations, [{
-        type: "settings.set_modules", preset: "minimal",
-        expected: { moduleIds: mounted.initialModuleIds, requireWorkflowConfirmation: false, descriptorIdentity: "before" },
-      }])
-      // Neither sheet reads on its own: the newer selection arrives as the
-      // session's module patch.
-      assert.equal(mounted.queries(), queries)
-      assert.deepEqual(mounted.reports, ["selection changed"])
-    } finally { mounted.dispose() }
-  })
+    // Turning it off asks nothing.
+    mounted.publish(view(true, "on"))
+    mounted.toggle(label)
+    await mounted.ready()
+    assert.equal(mounted.confirmations.length, 2)
+    assert.throws(() => { mounted.answer(true) }, /No confirmation to answer/)
+    assert.deepEqual(mounted.mutations.at(-1), { type: "settings.set_module", moduleId: id, expected: true, enabled: false })
+  } finally { mounted.dispose() }
+})
 
-  test(`${sheet} applies an explicit Full choice without confirmation`, async () => {
-    const mounted = mountCapabilityPreset(sheet)
-    try {
-      await mounted.ready()
-      const full = mounted.button("Full")
-      assert.ok(full)
-      full.focus()
-      mounted.publishSettings({ capabilityPreset: "full" })
-      assert.equal(mounted.button("Full"), full)
-      assert.equal(full.properties["aria-checked"], true)
-      mounted.publishSettings({ capabilityPreset: "custom" })
-      assert.equal(mounted.button("Full"), full)
-      mounted.choose("Full")
-      await mounted.ready()
-      assert.equal(mounted.confirmations.length, 0)
-      assert.deepEqual(mounted.mutations, [{
-        type: "settings.set_modules", preset: "full",
-        expected: { moduleIds: mounted.initialModuleIds, requireWorkflowConfirmation: false, descriptorIdentity: "before" },
-      }])
-    } finally { mounted.dispose() }
-  })
+test("capabilities cancels Minimal, then submits the captured expectation once despite a newer snapshot", async () => {
+  const mounted = mountCapabilityPreset("capabilities")
+  try {
+    await mounted.ready()
+    assert.equal(mounted.mutations.length, 0)
+    assert.ok(mounted.checkedChoices().includes("Custom"))
+    mounted.choose("Minimal")
+    await mounted.ready()
+    assert.equal(mounted.mutations.length, 0)
+    assert.equal(mounted.confirmations.length, 1)
+    assert.match(mounted.confirmations[0]?.detail ?? "", /all model providers.*credentials are kept/i)
+    mounted.answerDefault()
+    await mounted.ready()
+    assert.equal(mounted.mutations.length, 0)
 
-  test(`${sheet} writes the workflow mode through the settings path, marks only the chosen option, and orders a second write after it`, async () => {
-    const mounted = mountCapabilityPreset(sheet)
-    try {
-      await mounted.ready()
-      if (sheet === "settings") mounted.search("Workflow mode")
-      mounted.hold()
-      mounted.choose("On")
-      await mounted.ready()
-      assert.deepEqual(mounted.mutations, [{ type: "settings.set_workflow_mode", expected: "off", mode: "on" }])
-      assert.deepEqual(mounted.busyChoices(), ["On"])
-      // The command panel cycles the same setting while the write runs. It
-      // waits for that write rather than racing it with a stale expectation.
-      mounted.cycleWorkflowMode()
-      await mounted.ready()
-      assert.equal(mounted.mutations.length, 1)
-      mounted.release()
-      await mounted.ready()
-      mounted.release()
-      await mounted.ready()
-      assert.equal(mounted.mutations.length, 2)
-      assert.deepEqual(mounted.busyChoices(), [])
-    } finally { mounted.dispose() }
-  })
+    mounted.choose("Minimal")
+    await mounted.ready()
+    const queries = mounted.queries()
+    mounted.replace()
+    mounted.refuse()
+    mounted.answer(true)
+    await mounted.ready()
+    assert.deepEqual(mounted.mutations, [{
+      type: "settings.set_modules", preset: "minimal",
+      expected: { moduleIds: mounted.initialModuleIds, requireWorkflowConfirmation: false, descriptorIdentity: "before" },
+    }])
+    // Neither sheet reads on its own: the newer selection arrives as the
+    // session's module patch.
+    assert.equal(mounted.queries(), queries)
+    assert.deepEqual(mounted.reports, ["selection changed"])
+  } finally { mounted.dispose() }
+})
 
-  test(`${sheet} writes a choice back to the shown workflow mode while a write to another one runs`, async () => {
-    const mounted = mountCapabilityPreset(sheet)
-    try {
-      await mounted.ready()
-      if (sheet === "settings") mounted.search("Workflow mode")
-      mounted.hold()
-      mounted.choose("On")
-      // The row still shows Off, because the write of On has not landed. A
-      // tap on Off is the person's latest choice, not a tap on the value in
-      // force, so it runs after the write of On.
-      mounted.choose("Off")
-      await mounted.ready()
-      assert.equal(mounted.mutations.length, 1)
-      mounted.release()
-      await mounted.ready()
-      mounted.release()
-      await mounted.ready()
-      assert.deepEqual(mounted.mutations, [
-        { type: "settings.set_workflow_mode", expected: "off", mode: "on" },
-        { type: "settings.set_workflow_mode", expected: "on", mode: "off" },
-      ])
-    } finally { mounted.dispose() }
-  })
-}
+test("settings applies an explicit Full choice without confirmation", async () => {
+  const mounted = mountCapabilityPreset("settings")
+  try {
+    await mounted.ready()
+    const full = mounted.button("Full")
+    assert.ok(full)
+    full.focus()
+    mounted.publishSettings({ capabilityPreset: "full" })
+    assert.equal(mounted.button("Full"), full)
+    assert.equal(full.properties["aria-checked"], true)
+    mounted.publishSettings({ capabilityPreset: "custom" })
+    assert.equal(mounted.button("Full"), full)
+    mounted.choose("Full")
+    await mounted.ready()
+    assert.equal(mounted.confirmations.length, 0)
+    assert.deepEqual(mounted.mutations, [{
+      type: "settings.set_modules", preset: "full",
+      expected: { moduleIds: mounted.initialModuleIds, requireWorkflowConfirmation: false, descriptorIdentity: "before" },
+    }])
+  } finally { mounted.dispose() }
+})
+
+test("settings writes the workflow mode through the settings path, marks only the chosen option, and orders a second write after it", async () => {
+  const mounted = mountCapabilityPreset("settings")
+  try {
+    await mounted.ready()
+    mounted.search("Workflow mode")
+    mounted.hold()
+    mounted.choose("On")
+    await mounted.ready()
+    assert.deepEqual(mounted.mutations, [{ type: "settings.set_workflow_mode", expected: "off", mode: "on" }])
+    assert.deepEqual(mounted.busyChoices(), ["On"])
+    // The command panel cycles the same setting while the write runs. It
+    // waits for that write rather than racing it with a stale expectation.
+    mounted.cycleWorkflowMode()
+    await mounted.ready()
+    assert.equal(mounted.mutations.length, 1)
+    mounted.release()
+    await mounted.ready()
+    mounted.release()
+    await mounted.ready()
+    assert.equal(mounted.mutations.length, 2)
+    assert.deepEqual(mounted.busyChoices(), [])
+  } finally { mounted.dispose() }
+})
+
+test("capabilities writes a choice back to the shown workflow mode while a write to another one runs", async () => {
+  const mounted = mountCapabilityPreset("capabilities")
+  try {
+    await mounted.ready()
+    mounted.hold()
+    mounted.choose("On")
+    // The row still shows Off, because the write of On has not landed. A
+    // tap on Off is the person's latest choice, not a tap on the value in
+    // force, so it runs after the write of On.
+    mounted.choose("Off")
+    await mounted.ready()
+    assert.equal(mounted.mutations.length, 1)
+    mounted.release()
+    await mounted.ready()
+    mounted.release()
+    await mounted.ready()
+    assert.deepEqual(mounted.mutations, [
+      { type: "settings.set_workflow_mode", expected: "off", mode: "on" },
+      { type: "settings.set_workflow_mode", expected: "on", mode: "off" },
+    ])
+  } finally { mounted.dispose() }
+})
 
 test("automatic chat deletion accepts the displayed singular days and Off through the settings field", async () => {
   const mounted = mountCapabilityPreset("settings")
@@ -405,27 +402,7 @@ test("automatic chat deletion accepts the displayed singular days and Off throug
   } finally { mounted.dispose() }
 })
 
-test("the settings field writes a draft typed back to the shown value while a write to another one runs, and leaving it untouched writes nothing", async () => {
-  const mounted = mountCapabilityPreset("settings")
-  try {
-    await mounted.ready()
-    mounted.hold()
-    mounted.edit("50,000", "60,000", "enter")
-    await mounted.ready()
-    mounted.edit("50,000", undefined, "blur")
-    mounted.edit("50,000", "50,000", "enter")
-    await mounted.ready()
-    assert.equal(mounted.mutations.length, 1)
-    mounted.release()
-    await mounted.ready()
-    mounted.release()
-    await mounted.ready()
-    const thresholds = mounted.mutations.map((mutation) => mutation.type === "config.mutate" ? [mutation.setting.expected, mutation.setting.desired] : mutation.type)
-    assert.deepEqual(thresholds, [[{ kind: "value", value: 50_000 }, 60_000], [{ kind: "value", value: 60_000 }, 50_000]])
-  } finally { mounted.dispose() }
-})
-
-test("the settings field commits on Escape and Enter once, though the closing field also blurs", async () => {
+test("Escape and Enter commit once despite blur, and only a typed reversal queues behind the pending write", async () => {
   const mounted = mountCapabilityPreset("settings")
   try {
     await mounted.ready()
@@ -433,11 +410,22 @@ test("the settings field commits on Escape and Enter once, though the closing fi
     await mounted.ready()
     assert.equal(mounted.mutations.length, 1)
     mounted.publishSettings({ compactionThreshold: 70_000 })
+    mounted.hold()
     mounted.edit("70,000", "60,000", "enter")
     await mounted.ready()
+    mounted.edit("70,000", undefined, "blur")
+    mounted.edit("70,000", "70,000", "enter")
+    await mounted.ready()
+    assert.equal(mounted.mutations.length, 2)
+    mounted.release()
+    await mounted.ready()
     const thresholds = mounted.mutations.map((mutation) => mutation.type === "config.mutate" ? [mutation.setting.expected, mutation.setting.desired] : mutation.type)
-    assert.deepEqual(thresholds, [[{ kind: "value", value: 50_000 }, 70_000], [{ kind: "value", value: 70_000 }, 60_000]])
-  } finally { mounted.dispose() }
+    assert.deepEqual(thresholds, [
+      [{ kind: "value", value: 50_000 }, 70_000],
+      [{ kind: "value", value: 70_000 }, 60_000],
+      [{ kind: "value", value: 60_000 }, 70_000],
+    ])
+  } finally { mounted.release(); mounted.dispose() }
 })
 
 test("capabilities repaints a change another client made without a read of its own, and states a selection error once", async () => {

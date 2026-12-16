@@ -18,35 +18,11 @@ describe("StructuredOutputBuilder — agent lifecycle", () => {
   });
 
   describe("agent lifecycle", () => {
-    it("startAgent creates an AgentGroupBlock with active status", () => {
-      builder.startAgent("agent-1", { containerKind: "subagent", label: "Explore", description: "Searching codebase", agentType: "explorer" }, Date.now(), "tu-agent-1");
-      const blocks = builder.getBlocks();
-      expect(blocks).toHaveLength(1);
-      expect(blocks[0]?.kind).toBe("agentGroup");
-      const agent = agentGroup(blocks[0]);
-      expect(agent.id).toBe("agent-1");
-      expect(agent.label).toBe("Explore");
-      expect(agent.description).toBe("Searching codebase");
-      expect(agent.agentType).toBe("explorer");
-      expect(agent.status).toBe("pending");
-      expect(agent.children).toEqual([]);
-    });
-
-    it("pushTool does NOT capture into active agent (explicit routing only)", () => {
-      const now = Date.now();
-      builder.startAgent("agent-1", { containerKind: "subagent", label: "Explore", description: "Searching" }, now, "tu-agent-1");
-      builder.pushTool("Edit", { name: "Edit", detail: "file.ts" }, now + 100);
-
-      const blocks = builder.getBlocks();
-      // Agent block + standalone tool — pushTool never captures
-      expect(blocks).toHaveLength(2);
-      expect(blocks[0]?.kind).toBe("agentGroup");
-      expect((agentGroup(blocks[0])).children).toHaveLength(0);
-      expect(blocks[1]?.kind).toBe("tool");
-    });
-
     it("completeAgent marks a budget-capped run partial", () => {
-      builder.startAgent("agent-1", { containerKind: "subagent", label: "Explore", description: "Searching" }, Date.now(), "tu-agent-1");
+      builder.startAgent("agent-1", { containerKind: "subagent", label: "Explore", description: "Searching", agentType: "explorer" }, 1, "tu-agent-1");
+      expect(builder.getBlocks()).toMatchObject([{
+        kind: "agentGroup", id: "agent-1", label: "Explore", description: "Searching", agentType: "explorer", status: "pending", children: [],
+      }]);
       builder.completeAgent("agent-1", 1500, { partial: true, totalTokens: 10 });
       const agent = agentGroup(builder.getBlocks()[0]);
       expect(agent.status).toBe("partial");
@@ -64,60 +40,37 @@ describe("StructuredOutputBuilder — agent lifecycle", () => {
       expect(agent.failure.message).toBe("Timeout exceeded");
     });
 
-    it("completeAgent is no-op for unknown agent id", () => {
-      builder.pushText("some text", Date.now(), "text-1");
-      builder.completeAgent("unknown-id", 100);
-      // Should not throw, blocks unchanged
-      expect(builder.getBlocks()).toHaveLength(1);
-    });
-
   });
 
   describe("closePendingAgentBlocks", () => {
-    it("auto-completes active agents", () => {
-      const now = Date.now();
-      builder.startAgent("a1", { containerKind: "subagent", label: "Explore", description: "Searching" }, now, "tu-a1");
-      builder.closePendingAgentBlocks(now + 5000);
-
-      const agent = agentGroup(builder.getBlocks()[0]);
-      expect(agent.status).toBe("completed");
-      expect(agent.duration).toBe(5000);
-    });
-
-    it("does not affect already-completed agents", () => {
-      const now = Date.now();
-      builder.startAgent("a1", { containerKind: "subagent", label: "Explore", description: "Searching" }, now, "tu-a1");
-      builder.completeAgent("a1", 1000);
-      builder.closePendingAgentBlocks(now + 5000);
-
-      const agent = agentGroup(builder.getBlocks()[0]);
-      expect(agent.status).toBe("completed");
-      expect(agent.duration).toBe(1000); // original duration preserved
+    it("completes only pending agents and keeps the original duration for settled ones", () => {
+      const identity = { containerKind: "subagent", label: "Explore", description: "Searching" } as const;
+      builder.startAgent("a1", identity, 100, "tu-a1");
+      builder.startAgent("a2", identity, 100, "tu-a2");
+      builder.completeAgent("unknown", 200);
+      builder.completeAgent("a2", 1000);
+      builder.closePendingAgentBlocks(5100);
+      expect(builder.getBlocks()).toMatchObject([
+        { status: "completed", duration: 5000 },
+        { status: "completed", duration: 1000 },
+      ]);
     });
 
   });
 
   describe("interruptOpenAgentBlocks (session teardown)", () => {
-    it("pauses dispatched (active) agents, not just pending ones", () => {
-      const now = Date.now();
-      builder.startAgent("a1", { containerKind: "subagent", label: "Explore", description: "First" }, now, "tu-a1");
+    it("keeps dispatched agents active across turn boundaries until teardown", () => {
+      builder.startAgent("a1", { containerKind: "subagent", label: "Explore", description: "First" }, 100, "tu-a1");
       builder.dispatchAgent("a1");
-      builder.interruptOpenAgentBlocks(now + 5000);
+      builder.closePendingAgentBlocks(1000);
+      expect(agentGroup(builder.getBlocks()[0]).status).toBe("active");
+      builder.interruptPendingAgentBlocks(2000);
+      expect(agentGroup(builder.getBlocks()[0]).status).toBe("active");
+      builder.interruptOpenAgentBlocks(5100);
 
       const agent = agentGroup(builder.getBlocks()[0]);
       expect(agent.status).toBe("interrupted");
       expect(agent.duration).toBe(5000);
-    });
-
-    it("interrupting preserves the goal description; the interrupted status is the sole Interrupted label", () => {
-      const now = Date.now();
-      builder.startAgent("a1", { containerKind: "subagent", label: "General", description: "Run sleep command" }, now, "tu-a1");
-      builder.dispatchAgent("a1");
-      builder.interruptAgent("a1", 5000);
-
-      const agent = agentGroup(builder.getBlocks()[0]);
-      expect(agent.status).toBe("interrupted");
-      expect(agent.description).toBe("Run sleep command");
     });
 
     it("interrupting drops the initializing placeholder instead of relabeling it", () => {
@@ -129,17 +82,6 @@ describe("StructuredOutputBuilder — agent lifecycle", () => {
       const agent = agentGroup(builder.getBlocks()[0]);
       expect(agent.status).toBe("interrupted");
       expect(agent.description).toBe("");
-    });
-
-    it("turn-boundary sweeps leave dispatched agents running (their task settles them)", () => {
-      const now = Date.now();
-      builder.startAgent("a1", { containerKind: "subagent", label: "Explore", description: "First" }, now, "tu-a1");
-      builder.dispatchAgent("a1");
-      builder.closePendingAgentBlocks(now + 5000);
-      builder.interruptPendingAgentBlocks(now + 5000);
-
-      const agent = agentGroup(builder.getBlocks()[0]);
-      expect(agent.status).toBe("active");
     });
   });
 
@@ -176,7 +118,7 @@ describe("StructuredOutputBuilder — agent lifecycle", () => {
       builder.startAgent("a1", { containerKind: "subagent", label: "Explore", description: "Searching" }, now, "tu-a1");
       builder.dispatchAgent("a1");
       builder.interruptAgent("a1", 1000);
-      expect(builder.getBlocks()[0]).toMatchObject({ kind: "agentGroup", status: "interrupted", duration: 1000 });
+      expect(builder.getBlocks()[0]).toMatchObject({ kind: "agentGroup", status: "interrupted", duration: 1000, description: "Searching" });
 
       builder.dispatchAgent("a1");
       expect(builder.getBlocks()[0]).toMatchObject({ kind: "agentGroup", status: "active", description: "Searching" });

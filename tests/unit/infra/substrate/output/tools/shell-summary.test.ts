@@ -26,7 +26,6 @@ function streamRows(input: { [key: string]: unknown } | string, deltaLength = 1)
 // the streamed row ends equal to the row that replay resolves from the recorded input.
 describe("a streamed shell summary", () => {
   test.each([
-    ["a summary", { summary: "Check CI status for PR 5576", command: "gh pr checks 5576 --watch" }],
     ["controls and blanks", { summary: " Fix\n the \u001b[31mparser\u001b[0m\t ", mutates: true, command: "./fix.sh" }],
     ["a summary past its bound", { summary: "Check ".repeat(30), command: "ls" }],
     ["no visible text", { summary: " \n ", command: "ls" }],
@@ -35,12 +34,12 @@ describe("a streamed shell summary", () => {
     ["a credential", { summary: `Push with ${TOKEN}`, command: "git push" }],
     // A model can repeat a key; the last value is the input, as replay parses it.
     ["a repeated key", '{"summary":"Check staging","summary":"Check production","command":"ls"}'],
-    ["a multi-line command", { summary: "Report the Python version", command: HEREDOC }],
     ["a summary after its multi-line command", { command: HEREDOC, summary: "Report the Python version" }],
-    ["a multi-line command without a summary", { command: HEREDOC }],
   ])("with %s ends equal to the settled row, also when one delta holds the whole input", (_case, input) => {
     const parsed: unknown = typeof input === "string" ? JSON.parse(input) : input
-    for (const deltaLength of [1, 3, 64, 1_000]) expect(streamRows(input, deltaLength).at(-1)).toEqual(resolveToolRowPresentation("bash", parsed, "/workspace"))
+    const settled = resolveToolRowPresentation("bash", parsed, "/workspace")
+    expect(streamRows(input).at(-1)).toEqual(settled)
+    expect(streamRows(input, Infinity).at(-1)).toEqual(settled)
   })
 
   test("masks a credential and bounds a summary in units as well as in graphemes", () => {

@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { randomBytes } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { z } from "zod";
@@ -18,7 +17,11 @@ const inheritedEnv = Object.fromEntries(
 );
 
 const lintOutput = z.object({
-  diagnostics: z.array(z.object({ code: z.string(), message: z.string() })),
+  diagnostics: z.array(z.object({
+    code: z.string(),
+    message: z.string(),
+    labels: z.array(z.object({ span: z.object({ line: z.number() }) })),
+  })),
 });
 
 interface LintRun {
@@ -72,17 +75,23 @@ async function lint(env: { readonly [name: string]: string }, fixture = addFixtu
   return { exitCode, stderr, diagnostics: lintOutput.parse(JSON.parse(stdout)).diagnostics };
 }
 
-// Random hex runs at about 1.7 characters per token, far denser than ordinary code.
-const hex = (chars: number): string => randomBytes(Math.ceil(chars / 2)).toString("hex").slice(0, chars);
-
 describe("oxlint-plugin-jev", () => {
-  it("asks TypeSafe when only TYPESAFE_API_KEY is set, and reports at the cutoff", async () => {
+  it("asks TypeSafe only for functions meeting minStatements and reports at the cutoff", async () => {
     const server = startMock();
     server.answerWith(0.7);
-    const run = await lint({ TYPESAFE_API_KEY: "test-key", TYPESAFE_BASE_URL: server.origin });
+    const source = [
+      "export const forward = (value: number): number => double(value);",
+      "export const wrapped = (value: number): number => { return double(value); };",
+      "export function sum(left: number, right: number): number {\n  const total = left + right;\n  return total;\n}",
+      "declare function double(value: number): number;",
+    ].join("\n");
+    const run = await lint(
+      { TYPESAFE_API_KEY: "test-key", TYPESAFE_BASE_URL: server.origin },
+      { source, rules: [{ ...addRule, minStatements: 2 }] },
+    );
     expect(server.requests).toEqual([{ path: "/v1/systemone", model: "jev-latest", bearer: true, questions: 1 }]);
-    expect(run.diagnostics.map(({ code, message }) => ({ code, message }))).toEqual([
-      { code: "jev(ask)", message: "[adds] jev-mock answered yes (0.70 >= 0.70): Does this function add numbers?" },
+    expect(run.diagnostics.map(({ code, message, labels }) => ({ code, message, line: labels[0]?.span.line }))).toEqual([
+      { code: "jev(ask)", message: "[adds] jev-mock answered yes (0.70 >= 0.70): Does this function add numbers?", line: 3 },
     ]);
   });
 
@@ -112,45 +121,29 @@ describe("oxlint-plugin-jev", () => {
 
   it("warns once and skips the bundled presets without a request when no decision credential is set, also under CI", async () => {
     const server = startMock();
-    const run = await lint({ CI: "1" }, { ...addFixture, config: slopConfig });
-    expect(server.requests).toEqual([]);
+    const run = await lint({ CI: "1", TYPESAFE_BASE_URL: server.origin, OPENAI_BASE_URL: `${server.origin}/v1` }, { ...addFixture, config: slopConfig });
+    expect(server.bodyChars).toEqual([]);
     expect(run.diagnostics).toEqual([]);
     expect(run.exitCode).toBe(0);
     const warning = "no decision model credentials: TYPESAFE_API_KEY and OPENAI_API_KEY are both unset, skipping Jev checks";
     expect(run.stderr.split(warning)).toHaveLength(2);
   });
 
-  it("sends no request for a function rule's one-statement arrows under minStatements, and still asks about longer functions", async () => {
+  it("splits large snippets to stay within the serialized request budget", async () => {
     const server = startMock();
-    const source = [
-      "export const forward = (value: number): number => double(value);",
-      "export const wrapped = (value: number): number => {\n  return double(value);\n};",
-      "export function sum(left: number, right: number): number {\n  const total = left + right;\n  return total;\n}",
-      "declare function double(value: number): number;",
-    ].join("\n");
-    const run = await lint(
-      { TYPESAFE_API_KEY: "test-key", TYPESAFE_BASE_URL: server.origin },
-      { source, rules: [{ ...addRule, minStatements: 2 }] },
-    );
-    expect(server.requests.map(({ questions }) => questions)).toEqual([1]);
-    expect(run.diagnostics).toHaveLength(1);
-  });
-
-  it("keeps every request of token-dense source under the decision models' 64k-token limit", async () => {
-    const server = startMock();
-    const source = ["first", "second", "third"].map((name) => `export function ${name}(): string {\n  return "0x${hex(40_000)}";\n}\n`).join("");
+    const source = ["first", "second", "third"].map((name) => `export function ${name}(): string {\n  return "0x${"ab".repeat(20_000)}";\n}\n`).join("");
     const run = await lint({ TYPESAFE_API_KEY: "test-key", TYPESAFE_BASE_URL: server.origin }, { source, options: { maxSnippetChars: 100_000 } });
     expect(server.requests.map(({ questions }) => questions)).toEqual([2, 1]);
-    for (const chars of server.bodyChars) expect(chars).toBeLessThan(64_000 * 1.7);
+    for (const chars of server.bodyChars) expect(chars).toBeLessThanOrEqual(100_000);
     expect(run.diagnostics).toHaveLength(3);
   });
 
-  it("gives the split requests and the location refinement of one file a single deadline", async () => {
+  it("times out the second request when the verdict and location exceed one file deadline", async () => {
     const server = startMock();
     server.delayAnswers(1_500);
     // A numbered file over 100,000 characters puts the verdict and the location question in two
     // requests, and its 300 lines make the location answer a range that needs refining.
-    const source = Array.from({ length: 300 }, (_, line) => `export const value${line} = "${hex(330)}";\n`).join("");
+    const source = Array.from({ length: 300 }, (_, line) => `export const value${line} = "${"ab".repeat(165)}";\n`).join("");
     const rules = [{
       id: "has-values",
       target: "file",

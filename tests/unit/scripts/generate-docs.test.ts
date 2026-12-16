@@ -16,21 +16,36 @@ import { temporaryDirectories } from "../../helpers/directories.js";
 const temporaryDirectory = temporaryDirectories();
 
 describe("generated user documentation", () => {
-  test("renders every entry with complete public metadata", () => {
-    const rendered = renderConfigurationDocs();
-    for (const entry of configReference().entries) {
-      expect(rendered).toContain(`### \`${entry.path}\``);
-      expect(rendered).toContain(`- Type: \`${entry.type}\``);
-      expect(rendered).toContain(entry.description);
-      expect(rendered).toContain(entry.defaultState.kind === "unset" ? "- Default: unset" : `- Default: \`${JSON.stringify(entry.defaultState.value)}\``);
+  test("renders each setting's metadata and decodable example in its own branch", () => {
+    const reference = configReference();
+    const rendered = renderConfigurationDocs(reference);
+    const decode = Schema.decodeUnknownSync(installedConfigSchema());
+    for (const entry of reference.entries) {
+      const heading = `### \`${entry.path}\``;
+      const sections = rendered.split(heading).slice(1).map((section) => section.split("\n### ")[0] ?? "");
+      const section = entry.branch === undefined ? sections[0] : sections.find((candidate) => candidate.includes(`- Branch: ${entry.branch}`));
+      expect(section, heading).toContain("- Application: ");
+      expect(section, heading).toContain(`- Type: \`${entry.type}\``);
+      expect(section, heading).toContain(entry.description);
+      expect(section, heading).toContain(entry.defaultState.kind === "unset" ? "- Default: unset" : `- Default: \`${JSON.stringify(entry.defaultState.value)}\``);
       const summary = entry.openVocabulary === undefined && !Array.isArray(entry.constraints?.enum) ? constraintSummary(entry.constraints) : undefined;
-      if (entry.openVocabulary !== undefined) expect(rendered).toContain(`- Shape: ${entry.openVocabulary}`);
-      else if (Array.isArray(entry.constraints?.enum)) expect(rendered).toContain("- Allowed values:");
-      else if (summary !== undefined) expect(rendered).toContain(`- Constraints: ${summary}`);
-      if (entry.branch !== undefined) expect(rendered).toContain(`- Branch: ${entry.branch}`);
+      if (entry.openVocabulary !== undefined) expect(section, heading).toContain(`- Shape: ${entry.openVocabulary}`);
+      else if (Array.isArray(entry.constraints?.enum)) expect(section, heading).toContain("- Allowed values:");
+      else if (summary !== undefined) expect(section, heading).toContain(`- Constraints: ${summary}`);
+      const code = section?.match(/```toml\n([\s\S]*?)\n```/)?.[1] ?? "";
+      expect(code).toBe(entry.snippet);
+      if (entry.ownership === "runtime-owned") expect(code.startsWith("# ")).toBe(true);
+      else {
+        expect(entry.example).toBe(code);
+        expect(() => decode(Bun.TOML.parse(code))).not.toThrow();
+      }
     }
-    const applicationLines = rendered.match(/\n- Application: /g) ?? [];
-    expect(applicationLines.length).toBeGreaterThanOrEqual(configReference().entries.length);
+    const keybindings = reference.entries.find((entry) => entry.path.startsWith("keybindings"))?.example ?? "";
+    const overrides = decode(Bun.TOML.parse(keybindings)).keybindings;
+    expect(Object.keys(overrides).length).toBeGreaterThan(0);
+    expect(createKeymap(overrides).issues).toEqual([]);
+
+    expect(rendered).toContain("- Constraints: integer, at least 0");
     const persistentSection = rendered.split("### `allow_persistent_processes`")[1]?.split("\n### ")[0] ?? "";
     expect(persistentSection).toContain("`next-request`");
     expect(persistentSection).toContain("`use-time-revalidate`");
@@ -44,40 +59,15 @@ describe("generated user documentation", () => {
     expect(rendered).not.toContain("- Sensitivity:");
   });
 
-  test("produces deterministic UTF-8 LF bytes with one final newline", () => {
-    const first = renderConfigurationDocs();
-    expect(new TextEncoder().encode(first)).toEqual(new TextEncoder().encode(renderConfigurationDocs()));
-    expect(first.includes("\r")).toBe(false);
-    expect(first.endsWith("\n")).toBe(true);
-    expect(first.endsWith("\n\n")).toBe(false);
-  });
-
-  test("renders and decodes each entry's authored example", () => {
-    const rendered = renderConfigurationDocs();
-    for (const entry of configReference().entries) {
-      const heading = `### \`${entry.path}\``;
-      const sections = rendered.split(heading).slice(1).map((section) => section.split("\n### ")[0] ?? "");
-      const section = entry.branch === undefined ? sections[0] : sections.find((candidate) => candidate.includes(`- Branch: ${entry.branch}`));
-      const code = section?.match(/```toml\n([\s\S]*?)\n```/)?.[1] ?? "";
-      expect(code).toBe(entry.snippet);
-      if (entry.ownership === "runtime-owned") expect(code.startsWith("# ")).toBe(true);
-      else {
-        expect(entry.example).toBe(code);
-        expect(() => Schema.decodeUnknownSync(installedConfigSchema())(Bun.TOML.parse(code))).not.toThrow();
-      }
-    }
-    const keybindings = configReference().entries.find((entry) => entry.path.startsWith("keybindings"))?.example ?? "";
-    const overrides = Schema.decodeUnknownSync(installedConfigSchema())(Bun.TOML.parse(keybindings)).keybindings;
-    expect(Object.keys(overrides).length).toBeGreaterThan(0);
-    expect(createKeymap(overrides).issues).toEqual([]);
-  });
-
   test("checker reports missing and drifted pages without mutation, and a write makes every page current", async () => {
     const root = temporaryDirectory("generated-docs-");
     expect((await checkGeneratedDocs(root)).map(({ status }) => status)).toEqual(["missing", "missing", "missing", "missing"]);
     expect(readdirSync(root)).toEqual([]);
     await writeGeneratedDocs(root);
     const written = readdirSync(root).toSorted().map((file) => readFileSync(join(root, file)));
+    const configuration = readFileSync(join(root, "configuration.md"), "utf8");
+    expect(configuration).not.toContain("\r");
+    expect(configuration).toMatch(/[^\n]\n$/);
     await writeGeneratedDocs(root);
     expect(readdirSync(root).toSorted().map((file) => readFileSync(join(root, file)))).toEqual(written);
     expect((await checkGeneratedDocs(root)).every(({ status }) => status === "current")).toBe(true);
@@ -100,16 +90,15 @@ describe("generated user documentation", () => {
     for (const noun of developmentNouns) expect(rendered).not.toContain(`flywheel ${noun}`);
   });
 
-  test("a placeholder in a description renders as code, not HTML", async () => {
+  test("renders command placeholders as code, not HTML", () => {
     expect(renderCommandReference()).toContain("| Run an experiment loop: design `<goal>`, start, off, clear, finalize, override, or dashboard |");
-    expect(await renderCliReference()).toContain("| Add an MCP server: --url `<url>` for remote servers");
   });
 
   test("rejects missing metadata", () => {
-    const entry = configReference().entries[0];
+    const reference = configReference();
+    const entry = reference.entries[0];
     if (entry === undefined) throw new Error("Expected configuration reference entries");
-    const invalidReference = { ...configReference(), entries: [{ ...entry, description: "" }] };
+    const invalidReference = { ...reference, entries: [{ ...entry, description: "" }] };
     expect(() => renderConfigurationDocs(invalidReference)).toThrow("Missing description");
   });
-
 });

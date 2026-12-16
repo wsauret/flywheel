@@ -311,13 +311,6 @@ function researchRun(overrides: Partial<ResearchRunRecord> = {}): ResearchRunRec
 const SEAT = { model: "explorer-model", effort: "medium" as const };
 
 describe("research strategy benchmark", () => {
-  it("runs both strategy arms on the one explorer seat", () => {
-    expect(strategyVariants(SEAT)).toEqual([
-      { id: "explorer-single", ...SEAT },
-      { id: "explorer-facets", ...SEAT },
-    ]);
-  });
-
   it("fills the research protocol's facet brief with the task's fixed facet and refuses a brief whose placeholders changed", async () => {
     const protocol = await Bun.file(RESEARCH_PROTOCOL_PATH).text();
     const facet = FIRST_TASK.facets[0]!;
@@ -334,7 +327,6 @@ describe("research strategy benchmark", () => {
 
   it("rejects stored variants that drifted from the current benchmarked seats", () => {
     const current = strategyVariants(SEAT);
-    expect(() => assertSameVariants(current, current)).not.toThrow();
     const drifted = current.map((variant, index) => (index === 1 ? { ...variant, model: "old-model" } : variant));
     expect(() => assertSameVariants(current, drifted)).toThrow("benchmark seats changed since the run started");
   });
@@ -425,44 +417,20 @@ describe("strategy main", () => {
     if (!Array.isArray(providerPlans) || typeof report.resultsDir !== "string") throw new Error("Expected provider plans and a results directory");
     if (!("cells" in report) || !("variants" in report) || !("matrix" in report) || !Array.isArray(report.matrix)) throw new Error("Expected the matrix summary");
 
-    expect(report.variants).toEqual(STRATEGY_VARIANTS.map((variant) => variant.id));
+    const { model, effort } = seatFor("explorer");
+    expect(report.variants).toEqual(["explorer-single", "explorer-facets"]);
+    expect(report).toMatchObject({ strategies: [
+      { id: "explorer-single", model, effort },
+      { id: "explorer-facets", model, effort },
+    ] });
     expect(report.cells).toBe(report.matrix.length);
     expect(spy.captures).toBe(1);
     expect(providerPlans.map((plan) => typeof plan === "object" && plan !== null && "model" in plan ? plan.model : undefined)).toEqual([
-      seatFor("explorer").model,
+      model,
       "gpt-6.2-sol",
     ]);
     expect(spy.agents).toHaveLength(0);
     expect(await Bun.file(join(report.resultsDir, "config.json")).exists()).toBe(false);
-  });
-
-  it("forwards the runtime launcher, background owner, and shell to the first explorer facet", async () => {
-    const root = await mkdtemp(join(tmpdir(), "flywheel-strategy-main-"));
-    try {
-      const { directory, store } = await storedStrategyRun(root);
-      await store.appendRun(researchRun({
-        variant: STRATEGY_VARIANTS[0]!.id,
-        model: STRATEGY_VARIANTS[0]!.model,
-        effort: STRATEGY_VARIANTS[0]!.effort,
-      }));
-      const { create, spy } = fakeRuntime({
-        terminalFor: (_agent, call) => call === 2
-          ? { kind: "output_overflow" }
-          : { kind: "completed" },
-      });
-
-      await expect(captureConsole(() => main(["--resume", directory], create, strategySource))).rejects.toThrow();
-
-      const facet = spy.agents[0];
-      // Every persona call reads its own snapshot of the pinned corpus as its whole project, never the live checkout.
-      expect(facet?.projectRoot).toBe(facet?.executionCwd);
-      expect(facet?.projectRoot).not.toBe(REPO_ROOT);
-      expect(facet?.runtimeSurfaces?.launcher).toBe(spy.launcher);
-      expect(facet?.runtimeSurfaces?.background).toBe(spy.background);
-      expect(facet?.runtimeSurfaces?.shell).toBe(spy.background.shell);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
   });
 
   it("resumes candidates under another source and records that source on each new cell", async () => {
@@ -470,7 +438,7 @@ describe("strategy main", () => {
     try {
       const { directory, store } = await storedStrategyRun(root);
       const { create, spy } = fakeRuntime({ terminalFor: () => ({ kind: "output_overflow" }) });
-      await expect(captureConsole(() => main(["--resume", directory], create, async () => "other-source"))).rejects.toThrow();
+      await expect(captureConsole(() => main(["--resume", directory], create, async () => "other-source"))).rejects.toThrow("Output overflow");
       expect(spy.agents.length).toBeGreaterThan(0);
       const attempts = await store.loadAttempts();
       expect(attempts.length).toBeGreaterThan(0);
@@ -520,7 +488,7 @@ describe("strategy main", () => {
     }
   });
 
-  it("records one combined facets attempt when one explorer facet fails", async () => {
+  it("runs facets in isolated snapshots with runtime ownership and records one combined failed attempt", async () => {
     const root = await mkdtemp(join(tmpdir(), "flywheel-strategy-main-"));
     try {
       const { directory, store } = await storedStrategyRun(root);
@@ -535,7 +503,15 @@ describe("strategy main", () => {
           : { kind: "completed" },
       });
 
-      await expect(captureConsole(() => main(["--resume", directory], create, strategySource))).rejects.toThrow();
+      await expect(captureConsole(() => main(["--resume", directory], create, strategySource))).rejects.toThrow("Output overflow");
+
+      const facet = spy.agents[0];
+      // Every persona call reads its own snapshot of the pinned corpus as its whole project, never the live checkout.
+      expect(facet?.projectRoot).toBe(facet?.executionCwd);
+      expect(facet?.projectRoot).not.toBe(REPO_ROOT);
+      expect(facet?.runtimeSurfaces?.launcher).toBe(spy.launcher);
+      expect(facet?.runtimeSurfaces?.background).toBe(spy.background);
+      expect(facet?.runtimeSurfaces?.shell).toBe(spy.background.shell);
 
       // Every sibling facet settles before the failure is recorded, so the attempt carries all four runs.
       expect(spy.agents.map((agent) => agent.model)).toEqual(FIRST_TASK.facets.map(() => seatFor("explorer").model));
@@ -603,7 +579,6 @@ describe("strategy concurrency settlement", () => {
     ]);
     const combined = await result.then(() => undefined, (error) => error);
 
-    expect(combined).toBeInstanceOf(PersonaTaskFailure);
     if (!(combined instanceof PersonaTaskFailure)) throw new Error("Expected a PersonaTaskFailure");
     expect(combined.accounting.durationMs).toBe(12);
     expect(combined.accounting.accounting.estimatedUsd).toEqual({ kind: "observed", value: 0.03 });

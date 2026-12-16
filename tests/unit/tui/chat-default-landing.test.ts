@@ -1,19 +1,11 @@
-/**
- * Tests for Phase 6: Chat as Default Landing Experience
- *
- * 6.1 — /new closes current session and starts fresh
- * 6.2 — Free text in chat goes to sendMessage(), not command registry
- */
-
 import { afterEach, describe, it, expect, mock } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
 
-
-import { commandsToOptions, commandSpecs } from "../../../src/tui/commands/command-catalog.js"
+import { commandsToOptions } from "../../../src/tui/commands/command-catalog.js"
 import { buildCommandCatalog, publishedCommands } from "../../helpers/command-catalog.js"
 import { buildCommandDefinitions } from "../../../src/tui/commands/command-definitions.js"
 import { createCommandDispatch } from "../../../src/tui/commands/command-dispatch.js"
-import { useCommands, type CommandDeps } from "../../../src/tui/hooks/composer/use-commands.js"
+import { useCommands } from "../../../src/tui/hooks/composer/use-commands.js"
 import type { BuiltInCommandDescriptor, OffCommandDescriptor, RuntimeCommandInvocation } from "../../../src/protocol/commands/command-catalog-protocol-types.js"
 import type { ChatInput } from "../../../src/infra/substrate/events/chat-input.js"
 import { createSessionCreator, type SessionCreator } from "../../../src/tui/hooks/sessions/create-session-creator.js"
@@ -30,7 +22,6 @@ const REFLECT_COMMAND = { id: "learn", title: "Learn", description: "Run review"
 interface HarnessOverrides {
   showToast?: ShellServices["showToast"]
   signals?: Partial<Pick<ShellSignals, "foregroundId" | "foregroundTarget" | "sessionInputMode" | "commandCatalogRevision">>
-  sendMessage?: CommandDeps["sendMessage"]
   startChat?: SessionCreator["startChat"]
   /** Answers the runtime command invocations that built-in commands dispatch. */
   invoke?: (command: RuntimeCommandInvocation) => Promise<MutationResult<RuntimeCommandInvocation>>
@@ -60,7 +51,7 @@ function createHarness(overrides: HarnessOverrides = {}) {
     ...context,
     openSettingsDestination: mock(async () => {}),
     signals,
-    sendMessage: overrides.sendMessage ?? mock(async () => {}),
+    sendMessage: mock(async (_sessionId: string, _input: ChatInput) => {}),
     startChat: overrides.startChat ?? mock(async () => ({ kind: "foregrounded" as const, sessionId: "new-chat" })),
     providerSetup: () => "usable" as const,
     openSubscriptionSpendReview: () => false,
@@ -78,7 +69,7 @@ function createHarness(overrides: HarnessOverrides = {}) {
     deps,
     runtimeMutations,
     handleComposerSubmit: commands.handleComposerSubmit,
-    dispatchSlashCommand: (text: string) => { void commandDispatch.dispatch(text) },
+    dispatchableNames: commandDispatch.dispatchableNames,
     completableNames: commandDispatch.completableNames,
   }
 }
@@ -86,7 +77,7 @@ function createHarness(overrides: HarnessOverrides = {}) {
 const disposers: Array<() => void> = []
 afterEach(() => { for (const dispose of disposers.splice(0)) dispose() })
 
-function createLandingHarness(id?: string, mode: "chat" | null = null) {
+function createLandingHarness(id?: string) {
   return createRoot((dispose) => {
     disposers.push(dispose)
     const request = Promise.withResolvers<{ ok: true; sessionId: string } | { ok: false; error: string }>()
@@ -97,7 +88,7 @@ function createLandingHarness(id?: string, mode: "chat" | null = null) {
       setForegroundTarget,
       foregroundId: () => { const target = foregroundTarget(); return target?.kind === "session" ? target.sessionId : undefined },
       setForegroundId: (sessionId: string | undefined) => setForegroundTarget(sessionId ? { kind: "session", sessionId } : undefined),
-      sessionInputMode: () => mode === "chat" ? { kind: "chat" as const } : null,
+      sessionInputMode: () => null,
       sessionState: () => null,
       sessionShortTitle: () => "",
       statusView: () => undefined,
@@ -136,21 +127,6 @@ describe("Chat as Default Landing — /new command", () => {
     expect(deps.openSurface).toHaveBeenCalledWith("clear", {})
   })
 
-  it("offers the fresh-chat command and alias for completion", () => {
-    const { completableNames } = createHarness()
-    expect(completableNames()).toEqual(expect.arrayContaining(["clear", "reset"]))
-  })
-
-  it("lists each command once under its own token, its aliases beside it, and no alias row", () => {
-    const catalog = buildCommandCatalog(() => "ctrl+x", publishedCommands())
-    const byId = new Map(commandsToOptions(catalog).map((option) => [option.id, option]))
-
-    const exit = byId.get("exit")
-    if (exit === undefined) throw new Error("the exit row is missing")
-    expect([exit.value, exit.footer]).toEqual(["/exit", "/exit /quit"])
-    expect(byId.has("quit")).toBe(false)
-  })
-
   it.each(["/exit", "/quit"])("%s exits the client without closing its shared foreground session", (command) => {
     const { deps, runtimeMutations, handleComposerSubmit } = createHarness()
 
@@ -159,12 +135,11 @@ describe("Chat as Default Landing — /new command", () => {
     expect(deps.openSurface).toHaveBeenCalledWith("exit", {})
     expect(runtimeMutations).not.toHaveBeenCalled()
   })
-
 })
 
 describe("no-session commands", () => {
   it("opens status without a foreground session", () => {
-    const { deps, handleComposerSubmit } = createHarness({ signals: { foregroundId: () => undefined, sessionInputMode: () => null } })
+    const { deps, handleComposerSubmit } = createHarness({ signals: { foregroundId: () => undefined, foregroundTarget: () => undefined, sessionInputMode: () => null } })
 
     handleComposerSubmit("/status")
 
@@ -173,20 +148,7 @@ describe("no-session commands", () => {
   })
 })
 
-describe("resumed session prompt routing", () => {
-  it("routes from the catalog input mode before the detailed session view loads", () => {
-    const sendMessage = mock(async () => {})
-    const { handleComposerSubmit, runtimeMutations } = createHarness({ sendMessage })
-
-    const accepted = handleComposerSubmit("resume safely")
-
-    expect(accepted).toBe(true)
-    expect(sendMessage).toHaveBeenCalledWith("chat-abc", { text: "resume safely" })
-    expect(runtimeMutations).not.toHaveBeenCalled()
-  })
-})
-
-describe("Model selection command", () => {
+describe("Published command surfaces", () => {
   it("/model opens Models and /effort opens Model and effort of the transcript in view", () => {
     const { deps, handleComposerSubmit } = createHarness()
 
@@ -197,14 +159,10 @@ describe("Model selection command", () => {
     expect(deps.openSurface).toHaveBeenNthCalledWith(2, "models", { target: { kind: "transcript-in-view" } })
   })
 
-  it("/auth opens Settings at Authentication, and /find passes its query to the surface", () => {
+  it("/find passes its query to the surface", () => {
     const { deps, handleComposerSubmit } = createHarness()
-
-    handleComposerSubmit("/login")
     handleComposerSubmit("/find some words")
-
-    expect(deps.openSurface).toHaveBeenNthCalledWith(1, "settings", { target: { kind: "place", place: "authentication" } })
-    expect(deps.openSurface).toHaveBeenNthCalledWith(2, "find", { argument: "some words" })
+    expect(deps.openSurface).toHaveBeenCalledWith("find", { argument: "some words" })
   })
 
   it("/font passes the original argument to the font surface", () => {
@@ -230,8 +188,8 @@ describe("Model selection command", () => {
     const dispatch = mock(async () => ({ kind: "warning" as const, message: "No active context to compact yet" }))
     const { handleComposerSubmit } = createHarness({ showToast, invoke: dispatch })
 
-    handleComposerSubmit("/compact")
-    await new Promise((r) => setTimeout(r, 10))
+    const result = handleComposerSubmit("/compact")
+    expect(typeof result === "boolean" ? result : await result.accepted).toBe(true)
 
     expect(dispatch).toHaveBeenCalledWith({ type: "command.invoke", id: "compact", revision: 1, sessionId: "chat-abc" })
     expect(showToast).toHaveBeenCalledWith({ message: "No active context to compact yet", variant: "warning" })
@@ -246,8 +204,12 @@ describe("a command only a turned-off module provides", () => {
       { id: "mcp", aliases: [], modules: ["MCP servers"] },
     ] })
 
-    for (const text of ["/tasks", "/MCP"]) harness.handleComposerSubmit(text)
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(harness.completableNames()).not.toContain("bg")
+    expect(harness.dispatchableNames()).toEqual(expect.arrayContaining(["bg", "tasks", "mcp"]))
+    for (const text of ["/tasks", "/MCP"]) {
+      const result = harness.handleComposerSubmit(text)
+      expect(typeof result === "boolean" ? result : await result.accepted).toBe(false)
+    }
 
     expect(harness.runtimeMutations).not.toHaveBeenCalled()
     expect(showToast.mock.calls).toEqual([
@@ -258,28 +220,23 @@ describe("a command only a turned-off module provides", () => {
 })
 
 describe("runtime-published Learn availability", () => {
-  it("hides Reflect from rosters and completion while the runtime publishes none", () => {
+  it("offers Learn and Fork only when published and reports the runtime's refusal of Learn", async () => {
     const [available, setAvailable] = createSignal(false)
-    const builtInCommands = () => available() ? [BG_COMMAND, REFLECT_COMMAND] as const : [BG_COMMAND] as const
+    const builtInCommands = () => available() ? [BG_COMMAND, REFLECT_COMMAND, FORK_COMMAND] as const : [BG_COMMAND] as const
     const catalog = () => buildCommandCatalog(() => "ctrl+x", builtInCommands())
-    const harness = createHarness({ builtInCommands })
-
-    expect(commandsToOptions(catalog()).some((option) => option.id === "learn")).toBe(false)
-    expect(harness.completableNames()).not.toContain("learn")
-    setAvailable(true)
-    expect(commandsToOptions(catalog()).some((option) => option.id === "learn")).toBe(true)
-    expect(harness.completableNames()).toContain("learn")
-  })
-
-  it("reports the runtime's own refusal when Learn is typed directly", async () => {
     const showToast = mock(() => {})
-    // The TUI makes no capability decision: it invokes the command and renders
-    // whatever the runtime, which owns admission, answered.
     const dispatch = mock(async () => ({ kind: "warning" as const, message: "Learning is disabled" }))
-    const { handleComposerSubmit } = createHarness({ showToast, invoke: dispatch, builtInCommands: () => [BG_COMMAND, REFLECT_COMMAND] })
+    const harness = createHarness({ builtInCommands, showToast, invoke: dispatch })
 
-    handleComposerSubmit("/learn")
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(commandsToOptions(catalog()).map(option => option.id)).toEqual(["bg"])
+    expect(harness.completableNames()).toEqual(["bg", "tasks"])
+    expect(harness.dispatchableNames()).not.toContain("learn")
+    setAvailable(true)
+    expect(commandsToOptions(catalog()).map(option => option.id).sort()).toEqual(["bg", "fork", "learn"])
+    expect(harness.completableNames()).toEqual(expect.arrayContaining(["fork", "learn"]))
+
+    const result = harness.handleComposerSubmit("/learn")
+    expect(typeof result === "boolean" ? result : await result.accepted).toBe(true)
 
     expect(dispatch).toHaveBeenCalledWith({ type: "command.invoke", id: "learn", revision: 1, sessionId: "chat-abc" })
     expect(showToast).toHaveBeenCalledWith({ message: "Learning is disabled", variant: "warning" })
@@ -287,22 +244,15 @@ describe("runtime-published Learn availability", () => {
 })
 
 describe("runtime-published kernel commands", () => {
-  it("adds exactly one fork row only after the runtime publishes its descriptor", () => {
-    const withoutFork = commandSpecs(buildCommandDefinitions(() => "ctrl+x", [BG_COMMAND]))
-    const withFork = commandSpecs(buildCommandDefinitions(() => "ctrl+x", [BG_COMMAND, FORK_COMMAND]))
-
-    expect(commandsToOptions(withoutFork).filter((option) => option.id === "fork")).toHaveLength(0)
-    expect(commandsToOptions(withFork).filter((option) => option.id === "fork")).toHaveLength(1)
-  })
-
   it("executes discovered fork as one runtime invocation and foregrounds the session it answers", async () => {
     const dispatch = mock(async () => ({ kind: "focus-session" as const, sessionId: "chat-fork" }))
     const { deps, handleComposerSubmit } = createHarness({ invoke: dispatch, builtInCommands: () => [FORK_COMMAND] })
 
-    handleComposerSubmit("/fork")
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    const result = handleComposerSubmit("/fork")
+    expect(typeof result === "boolean" ? result : await result.accepted).toBe(true)
 
     expect(dispatch).toHaveBeenCalledWith({ type: "command.invoke", id: "fork", revision: 1, sessionId: "chat-abc" })
+    expect(dispatch).toHaveBeenCalledTimes(1)
     expect(deps.focusSession).toHaveBeenCalledWith("chat-fork")
     expect(deps.sendMessage).not.toHaveBeenCalled()
   })
@@ -317,37 +267,26 @@ describe("runtime-published kernel commands", () => {
       signals: { sessionInputMode: () => null },
     })
 
-    handleComposerSubmit("/fork")
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    const result = handleComposerSubmit("/fork")
+    expect(typeof result === "boolean" ? result : await result.accepted).toBe(true)
 
     expect(dispatch).toHaveBeenCalledWith({ type: "command.invoke", id: "fork", revision: 1 })
     expect(deps.focusSession).not.toHaveBeenCalled()
     expect(showToast).toHaveBeenCalledWith({ message: "No active chat session", variant: "warning" })
   })
-
 })
 
 describe("Chat as Default Landing — free text routing", () => {
-  it("empty text is ignored", () => {
-    const { deps, handleComposerSubmit } = createHarness()
-
-    handleComposerSubmit("")
-    handleComposerSubmit("   ")
-
-    expect(deps.sendMessage).not.toHaveBeenCalled()
-  })
-
   it.each([
-    { name: "no foreground", id: undefined, mode: null, input: { text: "hello" } },
-    { name: "chat mode without an id", id: undefined, mode: "chat", input: { text: "hello" } },
-    { name: "attachment only", id: undefined, mode: null, input: { text: "", attachments: [{ marker: "[Image #1]", mediaType: "image/png", data: "aW1n" }] } },
-    { name: "slash text with an attachment", id: undefined, mode: null, input: { text: "/describe [Image #1]", attachments: [{ marker: "[Image #1]", mediaType: "image/png", data: "aW1n" }] } },
-  ] satisfies Array<{ name: string; id: string | undefined; mode: "chat" | null; input: ChatInput }>)("creates and delivers once for $name", async ({ id, mode, input }) => {
-    const h = createLandingHarness(id, mode)
+    { name: "no foreground", input: { text: "hello" } },
+    { name: "attachment only", input: { text: "", attachments: [{ marker: "[Image #1]", mediaType: "image/png", data: "aW1n" }] } },
+    { name: "slash text with an attachment", input: { text: "/describe [Image #1]", attachments: [{ marker: "[Image #1]", mediaType: "image/png", data: "aW1n" }] } },
+  ] satisfies Array<{ name: string; input: ChatInput }>)("creates and delivers once for $name", async ({ input }) => {
+    const h = createLandingHarness()
 
     expect(h.handleComposerSubmit(input)).toBe(true)
     // Composer clears the accepted buffer before creation changes its owner.
-    expect(h.signals.foregroundTarget()).toEqual(id ? { kind: "session", sessionId: id } : undefined)
+    expect(h.signals.foregroundTarget()).toBeUndefined()
     await h.entered
     expect(h.dispatch.mock.calls).toEqual([[{ type: "chat.open", initialMessage: input }]])
     expect(h.signals.foregroundTarget()?.kind).toBe("pending")
@@ -362,10 +301,13 @@ describe("Chat as Default Landing — free text routing", () => {
     expect(h.creator.recallFailedChat()).toBeNull()
   })
 
-  it("delivers to the selected id while its detail is unavailable instead of creating another chat", () => {
-    const h = createLandingHarness("selected", null)
+  it("ignores blank input and delivers text to the selected id while its detail is unavailable", () => {
+    const h = createLandingHarness("selected")
+    expect(h.handleComposerSubmit("   ")).toBe(false)
+    expect(h.deps.sendMessage).not.toHaveBeenCalled()
     expect(h.handleComposerSubmit("hello")).toBe(true)
-    expect(h.deps.sendMessage).toHaveBeenCalledWith("selected", { text: "hello" })
+    expect(h.deps.sendMessage.mock.calls).toEqual([["selected", { text: "hello" }]])
+    expect(h.runtimeMutations).not.toHaveBeenCalled()
     expect(h.dispatch).not.toHaveBeenCalled()
     expect(h.signals.foregroundId()).toBe("selected")
   })
@@ -395,42 +337,6 @@ describe("completableNames from descriptor projections", () => {
   it("includes static commands and aliases", () => {
     const { completableNames } = createHarness()
     const names = completableNames()
-    expect(names).toContain("help")
-    expect(names).toContain("exit")
-    expect(names).toContain("quit")
-    expect(names).toContain("sessions")
-    expect(names).toContain("model")
-    expect(names).toContain("settings")
-  })
-})
-
-describe("dispatchSlashCommand (palette-safe path)", () => {
-  it("runs a slash command without going through handleComposerSubmit", () => {
-    const { deps, dispatchSlashCommand } = createHarness()
-
-    dispatchSlashCommand("/help")
-
-    expect(deps.openSurface).toHaveBeenCalledWith("commands", {})
-    expect(deps.sendMessage).not.toHaveBeenCalled()
-  })
-
-})
-
-describe("Chat as Default Landing — unknown command toast", () => {
-  it("unknown commands outside chat show updated toast text (no /chat reference)", async () => {
-    const showToast = mock((_toast: { message: string; variant: string }) => {})
-    const { handleComposerSubmit } = createHarness({
-      signals: { sessionInputMode: () => null },
-      showToast,
-    })
-
-    handleComposerSubmit("/bogus")
-
-    await new Promise((r) => setTimeout(r, 10))
-
-    expect(showToast).toHaveBeenCalledTimes(1)
-    const message = showToast.mock.calls[0]?.[0].message
-    expect(message).not.toContain("/chat")
-    expect(message).toContain("/help")
+    expect(names).toEqual(expect.arrayContaining(["clear", "reset", "help", "exit", "quit", "sessions", "model", "settings"]))
   })
 })

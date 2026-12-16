@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import { asAsyncEventWriter, asAsyncEventReadSurface } from "../../../../src/infra/substrate/store/event-store-types.js"
+import { asAsyncEventReadSurface } from "../../../../src/infra/substrate/store/event-store-types.js"
 import { EventStoreWriterService } from "../../../../src/infra/substrate/store/event-store-effect.js"
 import { createCommandInvokeService } from "../../../../src/orchestration/app-service/definitions/commands/command-invoke-service.js"
 import type { RuntimeSupervisor } from "../../../../src/orchestration/app-service/supervisor/runtime-supervisor-types.js"
@@ -50,52 +50,6 @@ function recorded(sessionId: string, observation: string, parentToolUseId?: stri
 }
 
 describe("papercut drain command", () => {
-  test("refreshes through the current store position and serializes complete attribution", async () => {
-    const ctx = createSupervisorTestContext()
-    try {
-      const first = await ctx.store.append(recorded("owner-1", "First observation", "parent-1"))
-      const beforeSecondConnection = await buildPapercutDrain(asAsyncEventReadSurface(ctx.store), "drain-session", allOn)
-      expect(beforeSecondConnection.kind).toBe("ready")
-
-      await asAsyncEventWriter(ctx.store).append(recorded("owner-2", "Second observation"))
-      const refreshed = await buildPapercutDrain(asAsyncEventReadSurface(ctx.store), "drain-session", allOn)
-      expect(refreshed.kind).toBe("ready")
-      if (refreshed.kind !== "ready") throw new Error("expected ready drain")
-      expect(refreshed.context).toContain(`"id":"${first.id}"`)
-      expect(refreshed.context).toContain('"source":{"session":"owner-1","conversation":"conversation-owner-1","request":"request-owner-1","tool":"tool-owner-1","parent":"parent-1"}')
-      expect(refreshed.context).toContain("Second observation")
-      expect(refreshed.context).toContain("The user invoked /papercuts")
-      expect(refreshed.context).toContain("Vet every record against current repository evidence")
-      expect(refreshed.context).toContain("Judge the underlying pain")
-      expect(refreshed.context).toContain("Delegate bounded investigations")
-      expect(refreshed.context).toContain("Immediately dispose")
-      expect(refreshed.context).toContain("fixed when current evidence shows the pain is gone")
-      expect(refreshed.context).toContain("Judge whether each valid record is worth fixing")
-      expect(refreshed.context).toContain("the guidance is the defect to fix")
-      expect(refreshed.context).toContain("dismissed when the record is stale, duplicate, invalid, irrelevant, outside scope, or not worth fixing")
-      expect(refreshed.context).toContain("Group the remaining records by root cause")
-      expect(refreshed.context).toContain("Present one ordered campaign map")
-      expect(refreshed.context).toContain("present the complete design for the highest-priority unit")
-      expect(refreshed.context).toContain("Do not create plan Markdown files")
-      expect(refreshed.context).toContain("Never use the promoted disposition")
-      expect(refreshed.context).toContain("Continue through one approved unit at a time")
-    } finally {
-      await disposeSupervisorTestContext(ctx)
-    }
-  })
-
-  test("zero and only-disposed backlogs produce a visible no-live outcome without a turn", async () => {
-    const ctx = createSupervisorTestContext()
-    try {
-      expect(await buildPapercutDrain(asAsyncEventReadSurface(ctx.store), "drain-session", allOn)).toEqual({ kind: "no-live", message: "No live project papercuts to drain." })
-      const item = await ctx.store.append(recorded("owner", "Disposed observation"))
-      await ctx.store.append({ aggregateId: "project:papercuts", type: "papercut.disposed", version: 1, timestamp: Date.now(), actor: "agent", sessionId: "drain-session", payload: { recordedFactId: item.id, disposition: "dismissed", disposingSessionId: "drain-session" } })
-      expect((await buildPapercutDrain(asAsyncEventReadSurface(ctx.store), "drain-session", allOn)).kind).toBe("no-live")
-    } finally {
-      await disposeSupervisorTestContext(ctx)
-    }
-  })
-
   test("rejects the complete survey when the selected attempt has no capacity and never truncates", async () => {
     const ctx = createSupervisorTestContext()
     try {
@@ -110,18 +64,32 @@ describe("papercut drain command", () => {
     }
   })
 
-  test("dispatches a durable invocation with one ordered request-only backlog", async () => {
+  test("the default invocation starts no turn until live records arrive, then sends one ordered, attributed backlog privately", async () => {
     const ctx = createSupervisorTestContext()
     const requests: unknown[][] = []
     const supervisor = supervisorWithRunner(ctx, async ({ sessionId }) => mockRunner(sessionId, { requestWithContext: (...args: unknown[]) => { requests.push(args); return true } }))
     try {
       const sessionId = await supervisor.openSessionRuntime()
-      await ctx.store.append(recorded("owner", "Live observation"))
+      const item = await ctx.store.append(recorded("owner", "Disposed observation"))
+      await ctx.store.append({ aggregateId: "project:papercuts", type: "papercut.disposed", version: 1, timestamp: Date.now(), actor: "agent", sessionId, payload: { recordedFactId: item.id, disposition: "dismissed", disposingSessionId: sessionId } })
+      expect(await papercutsCommand(ctx, supervisor, sessionId)).toEqual({ kind: "none" })
+      expect(requests).toEqual([])
+      const entry = ctx.sessionStore.get(sessionId)
+      expect(entry?.kind === "chat" ? entry.outputBlocks().map((block) => block.kind === "system" ? block.message : block.kind) : []).toEqual(["No live project papercuts to drain."])
+
+      const first = await ctx.store.append(recorded("owner-1", "First observation", "parent-1"))
+      const second = await ctx.store.append(recorded("owner-2", "Second observation"))
       expect(await papercutsCommand(ctx, supervisor, sessionId)).toEqual({ kind: "none" })
       expect(requests).toHaveLength(1)
       expect(requests[0]?.[0]).toEqual({ text: "Run the project papercut campaign.", invocation: { label: "/papercuts" } })
-      expect(requests[0]?.[1]).toContain("Live observation")
-      expect(requests[0]?.[1]).toContain("Delegate bounded investigations")
+      const context = String(requests[0]?.[1])
+      expect(context.split("\n").slice(-2).map((line) => JSON.parse(line))).toEqual([
+        { id: first.id, category: "defect", observation: "First observation", source: { session: "owner-1", conversation: "conversation-owner-1", request: "request-owner-1", tool: "tool-owner-1", parent: "parent-1" } },
+        { id: second.id, category: "defect", observation: "Second observation", source: { session: "owner-2", conversation: "conversation-owner-2", request: "request-owner-2", tool: "tool-owner-2" } },
+      ])
+      expect(context).toContain("Delegate bounded investigations")
+      expect(context).toContain("Do not implement before approval")
+      expect(context).toContain("Never use the promoted disposition")
     } finally {
       await supervisor.disposeAll()
       await disposeSupervisorTestContext(ctx)
@@ -169,19 +137,4 @@ describe("papercut drain command", () => {
     }
   })
 
-  test("an empty backlog answers as one transcript line and starts no turn", async () => {
-    const ctx = createSupervisorTestContext()
-    const requests: unknown[][] = []
-    const supervisor = supervisorWithRunner(ctx, async ({ sessionId }) => mockRunner(sessionId, { requestWithContext: (...args: unknown[]) => { requests.push(args); return true } }))
-    try {
-      const sessionId = await supervisor.openSessionRuntime()
-      expect(await papercutsCommand(ctx, supervisor, sessionId)).toEqual({ kind: "none" })
-      expect(requests).toEqual([])
-      const entry = ctx.sessionStore.get(sessionId)
-      expect(entry?.kind === "chat" ? entry.outputBlocks().map((block) => block.kind === "system" ? block.message : block.kind) : []).toEqual(["No live project papercuts to drain."])
-    } finally {
-      await supervisor.disposeAll()
-      await disposeSupervisorTestContext(ctx)
-    }
-  })
 })

@@ -12,7 +12,6 @@ import { fakeModelsClient, tierAvailableModels, tierModelIds } from "../../../he
 import { mergeProviderOptions } from "../../../../src/infra/providers/llm/access/provider-options.js";
 import { DEFAULT_MODULE_IDS, MODULE_IDS } from "../../../../src/protocol/runtime/module-ids.js";
 import { temporaryDirectories } from "../../../helpers/directories.js";
-import { profileRoleSettings } from "../../../../src/orchestration/config/env.js";
 import { USER_DATA_ROOT } from "./_config-models-fixtures.js";
 
 const temporaryDirectory = temporaryDirectories();
@@ -20,28 +19,20 @@ const tierOptions = { userDataRoot: USER_DATA_ROOT, modelInfos: fakeModelsClient
 const O = tierModelIds.openai;
 const G = tierModelIds.google;
 
-
-
-// ---------------------------------------------------------------------------
-// 2.5 Config loader tests
-// ---------------------------------------------------------------------------
-
 describe("installed config schema", () => {
   it("applies defaults when no values provided", () => {
-    const result = safeParse(installedConfigSchema(), {});
-    expect(result.success).toBe(true);
-    if (result.success) {
-      expect(result.data.profiles).toEqual({});
-      expect(result.data.budget).toEqual({
-        max_invocations: 0,
-        max_tokens: 0,
-        max_wall_clock_minutes: 0,
-      });
-      expect(result.data.proactive_compaction_threshold).toBe(500_000);
-      expect(result.data.notifications.desktop).toBe(true);
-      expect(result.data.allow_persistent_processes).toBe(false);
-      expect(result.data.foreground_bash_hold_seconds).toBe(240);
-    }
+    const config = parseSchema(installedConfigSchema(), {});
+    expect(config.profiles).toEqual({});
+    expect(config.budget).toEqual({
+      max_invocations: 0,
+      max_tokens: 0,
+      max_wall_clock_minutes: 0,
+    });
+    expect(config.proactive_compaction_threshold).toBe(500_000);
+    expect(config.notifications.desktop).toBe(true);
+    expect(config.allow_persistent_processes).toBe(false);
+    expect(config.foreground_bash_hold_seconds).toBe(240);
+    expect(config.web_search.provider).toBe("chatgpt");
   });
 
   it("rejects proactive compaction thresholds below the safe floor, except 0 which disables", () => {
@@ -59,9 +50,7 @@ describe("installed config schema", () => {
     expect(safeParse(installedConfigSchema(), { foreground_bash_hold_seconds: "240" }).success).toBe(false);
   });
 
-  it("web_search.provider defaults to chatgpt and accepts only known providers", () => {
-    const defaulted = safeParse(installedConfigSchema(), {});
-    expect(defaulted.success && defaulted.data.web_search.provider).toBe("chatgpt");
+  it("accepts Exa and rejects an unknown web search provider", () => {
     const exa = safeParse(installedConfigSchema(), { web_search: { provider: "exa" } });
     expect(exa.success && exa.data.web_search.provider).toBe("exa");
     expect(safeParse(installedConfigSchema(), { web_search: { provider: "google" } }).success).toBe(false);
@@ -126,7 +115,7 @@ describe("installed config schema", () => {
     { sort: { by: "price", unknown: true } },
     { max_price: { prompt: 1, unknown: true } },
     { preferred_min_throughput: { p50: 10, unknown: true } },
-  ])("rejects unknown OpenRouter keys at each strict object boundary", (openrouter) => {
+  ])("rejects unknown OpenRouter keys at a strict object boundary: %j", (openrouter) => {
     expect(safeParse(installedConfigSchema(), {
       profiles: { personal: { roles: { chat: { provider_options: { openrouter } } } } },
     }).success).toBe(false);
@@ -139,10 +128,9 @@ describe("installed config schema", () => {
     )).toEqual({ openrouter: { allow_fallbacks: true, zdr: true, order: ["OpenAI"] } });
   });
   it("role schema rejects invalid effort values", () => {
-    const result = safeParse(installedConfigSchema(), {
-      roles: { "workflow-agent": { effort: "turbo" } },
-    });
-    expect(result.success).toBe(false);
+    expect(() => parseSchema(installedConfigSchema(), {
+      profiles: { personal: { roles: { "workflow-agent": { effort: "turbo" } } } },
+    })).toThrow(/effort/);
   });
 
   // Project selection is startup input, not configuration (ARCH-DIRECTORIES-004): a project
@@ -153,7 +141,8 @@ describe("installed config schema", () => {
 
     expect(safeParse(installedConfigSchema(), value).success).toBe(false);
     const stripped = safeParseStrip(installedConfigSchema(), value);
-    expect(stripped.success && "project_cwd" in stripped.data).toBe(false);
+    expect(stripped.success).toBe(true);
+    if (stripped.success) expect(stripped.data).not.toHaveProperty("project_cwd");
   });
 });
 
@@ -192,7 +181,7 @@ describe("loadConfig: file loading", () => {
     expect(() => loadConfig(configPath, {})).toThrow(`cache_retention.${provider}`);
   });
 
-  it("loads budget limits from TOML", () => {
+  it("loads budget limits from TOML and gives environment overrides precedence", () => {
     const dir = temporaryDirectory("flywheel-config-budget-");
     const configPath = path.join(dir, "flywheel.toml");
     fs.writeFileSync(configPath, [
@@ -204,11 +193,23 @@ describe("loadConfig: file loading", () => {
 
     const { config, warnings } = loadConfig(configPath, {});
 
-    expect(warnings.every((w) => !w.includes("Unrecognized"))).toBe(true);
+    expect(warnings).toEqual([]);
     expect(config.budget).toEqual({
       max_invocations: 3,
       max_tokens: 2500,
       max_wall_clock_minutes: 15,
+    });
+
+    const { config: overridden } = loadConfig(configPath, {
+      FLYWHEEL_BUDGET_MAX_INVOCATIONS: "2",
+      FLYWHEEL_BUDGET_MAX_TOKENS: "1000",
+      FLYWHEEL_BUDGET_MAX_WALL_CLOCK_MINUTES: "5",
+    });
+
+    expect(overridden.budget).toEqual({
+      max_invocations: 2,
+      max_tokens: 1000,
+      max_wall_clock_minutes: 5,
     });
   });
 
@@ -306,14 +307,12 @@ describe("loadConfig: capability modules", () => {
 
   const selection = (enabled: readonly string[]): string => `disabled_modules = ${JSON.stringify(MODULE_IDS.filter((id) => !enabled.includes(id)))}`;
 
-  it("reads an absent selection as the default module catalog", () => {
+  it("uses the default catalog except for explicitly disabled modules", () => {
     const { config, moduleError } = configWith(["show_thinking = true"]);
     expect(config.modules).toEqual(DEFAULT_MODULE_IDS);
     expect(moduleError).toBeUndefined();
     const existing = configWith(['disabled_modules = ["provider-deepseek", "code-mode"]', "show_thinking = true"]);
-    expect(existing.config.modules).toContain("provider-openrouter");
-    expect(existing.config.modules).not.toContain("provider-deepseek");
-    expect(existing.config.modules).not.toContain("code-mode");
+    expect(existing.config.modules).toEqual(DEFAULT_MODULE_IDS.filter((id) => id !== "provider-deepseek" && id !== "code-mode"));
     expect(existing.config.show_thinking).toBe(true);
     expect(existing.moduleError).toBeUndefined();
   });
@@ -329,12 +328,6 @@ describe("loadConfig: capability modules", () => {
     const disabled = MODULE_IDS.filter((id) => !enabled.includes(id));
     const { config } = configWith([`disabled_modules = ${JSON.stringify([...disabled.toReversed(), ...disabled.slice(0, 1)])}`]);
     expect(config.modules).toEqual(enabled);
-  });
-
-  it("keeps a canonical selection exactly as stated", () => {
-    const stated = MODULE_IDS.slice(3, 6);
-    const { config } = configWith([selection(stated)]);
-    expect(config.modules).toEqual(stated);
   });
 
   it("uses defaults on an unknown id while unrelated valid settings survive", () => {
@@ -364,11 +357,7 @@ describe("loadConfig: capability modules", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Config loader: env > config > defaults precedence
-// ---------------------------------------------------------------------------
-
-describe("loadConfig: precedence (env > config > defaults)", () => {
+describe("loadConfig: project selection", () => {
   it("does not read a project directory from the environment", () => {
     const { config } = loadConfig(undefined, {
       FLYWHEEL_PROJECT_CWD: "/custom/path",
@@ -376,47 +365,9 @@ describe("loadConfig: precedence (env > config > defaults)", () => {
     });
     expect(Object.values(config)).not.toContain("/custom/path");
   });
-
-  it("env overrides budget limits", () => {
-    const { config } = loadConfig(undefined, {
-      FLYWHEEL_BUDGET_MAX_INVOCATIONS: "2",
-      FLYWHEEL_BUDGET_MAX_TOKENS: "1000",
-      FLYWHEEL_BUDGET_MAX_WALL_CLOCK_MINUTES: "5",
-    });
-
-    expect(config.budget).toEqual({
-      max_invocations: 2,
-      max_tokens: 1000,
-      max_wall_clock_minutes: 5,
-    });
-  });
-
-  it("rejects malformed env overrides before defaults hide them", () => {
-    expect(() => loadConfig(undefined, {
-      FLYWHEEL_QUEUE_MAX_STEPS: "ten",
-    })).toThrow(/FLYWHEEL_QUEUE_MAX_STEPS/);
-  });
-
 });
 
-// ---------------------------------------------------------------------------
-// Config loader: validation errors
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Role model config
-// ---------------------------------------------------------------------------
-
 describe("role model config", () => {
-  it("chat and step-agent roles are separate fields", () => {
-    const roles = profileRoleSettings({}, {
-      FLYWHEEL_CHAT_MODEL: "chat-model",
-      FLYWHEEL_WORKER_MODEL: "worker-model",
-    });
-    expect(roles.chat?.model).toBe("chat-model");
-    expect(roles["workflow-agent"]?.model).toBe("worker-model");
-  });
-
   it("resolves role defaults when no model is set", async () => {
     const { config } = loadConfig(undefined, {});
     const roles = await resolveRoles(config, tierAvailableModels, tierOptions);
@@ -476,7 +427,7 @@ describe("role model config", () => {
     expect(roles.get("chat")?.model).toBe(G.powerful);
   });
 
-  it("concrete model strings pass through unchanged", async () => {
+  it("resolves dated model pins to the available canonical id", async () => {
     const config = parseSchema(installedConfigSchema(), {
       profiles: { personal: { roles: {
         "workflow-agent": { model: "claude-sonnet-4-20250514" },

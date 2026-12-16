@@ -6,7 +6,7 @@ import { asAsyncEventReadSurface, asAsyncEventWriter, type EventStoreAppend } fr
 import { createSqliteEventStore } from "../../src/infra/substrate/store/sqlite-event-store.js"
 import { createConversationTree } from "../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import { readSessionMetadata } from "../../src/orchestration/session/metadata/catalog/session-metadata-store.js"
-import { appendOutputSeamCorpusFacts, assertCorpusSanitized, corruptPersistedCreation, parseOutputSeamCorpus, parseOutputSeamManifest, longestAgentOutput, openOutputSeamCorpus, refreshOutputSeamCorpus, SANITIZED_PROJECT_DIR, serializeOutputSeamCorpus, type CorpusCase } from "../../scripts/regenerate-output-seam-corpus.js"
+import { appendOutputSeamCorpusFacts, assertCorpusSanitized, corruptPersistedCreation, parseOutputSeamCorpus, parseOutputSeamManifest, longestAgentOutput, openOutputSeamCorpus, SANITIZED_PROJECT_DIR, type CorpusCase } from "../../scripts/regenerate-output-seam-corpus.js"
 import { tolerantReprojectionFixtures } from "../fixtures/tolerant-reprojection-fixtures.js"
 import { testSessionDetailProjection } from "../helpers/session-detail-projection.js"
 
@@ -116,21 +116,6 @@ describe("committed output seam corpus", () => {
       } finally { store.close(); rmSync(root, { recursive: true, force: true }) }
     }
   })
-
-  onCorpusPlatform("self-refreshes derived artifacts deterministically from committed sanitized facts", async () => {
-    const committedBytes = await Bun.file(corpusPath).text()
-    const committed = parseOutputSeamCorpus(JSON.parse(committedBytes))
-    const sourceRoot = mkdtempSync(join(tmpdir(), "flywheel-corpus-source-"))
-    try {
-      const manifest = parseOutputSeamManifest(await Bun.file(manifestPath).json())
-      const first = await refreshOutputSeamCorpus(committed, manifest, join(sourceRoot, "first"))
-      const second = await refreshOutputSeamCorpus(committed, manifest, join(sourceRoot, "second"))
-      const firstBytes = serializeOutputSeamCorpus(first, manifest)
-      expect(first.cases.map((item) => item.facts)).toEqual(committed.cases.map((item) => item.facts))
-      expect(firstBytes).toBe(serializeOutputSeamCorpus(second, manifest))
-      expect(firstBytes).toBe(committedBytes)
-    } finally { rmSync(sourceRoot, { recursive: true, force: true }) }
-  })
 })
 
 describe("output seam corpus generator entrypoint", () => {
@@ -142,14 +127,15 @@ describe("output seam corpus generator entrypoint", () => {
       const manifestBytes = await Bun.file(manifestPath).text()
       const committedBytes = await Bun.file(corpusPath).text()
       writeFileSync(temporaryManifestPath, manifestBytes)
-      writeFileSync(outputPath, committedBytes)
+      // A stale artifact makes a no-op refresh fail even if it reports success.
       const before = parseOutputSeamCorpus(JSON.parse(committedBytes))
+      const stale = before.cases.map((item) => ({ ...item, artifacts: { ...item.artifacts, obsolete: true } }))
+      writeFileSync(outputPath, JSON.stringify({ ...before, cases: stale }))
 
       const first = runGenerator("--manifest", temporaryManifestPath, "--output", outputPath)
       expect(first.stdout).toContain("refreshed 11 sanitized output-seam cases")
       const firstBytes = await Bun.file(outputPath).text()
-      const firstCorpus = parseOutputSeamCorpus(JSON.parse(firstBytes))
-      expect(firstCorpus.cases.map((item) => item.facts)).toEqual(before.cases.map((item) => item.facts))
+      expect(firstBytes).toBe(committedBytes)
 
       const second = runGenerator("--manifest", temporaryManifestPath, "--output", outputPath)
       expect(second.stdout).toContain("refreshed 11 sanitized output-seam cases")

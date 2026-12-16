@@ -3,6 +3,7 @@ import { provisionalDiffDisplayPaths } from "../../../../../src/infra/substrate/
 
 describe("tool display paths", () => {
   it("projects proposal source and move paths while preserving stable ids", () => {
+    const path = "/workspace/.flywheel/sessions/session-1/handoff.json";
     expect(provisionalDiffDisplayPaths({
       files: [{
         id: "/workspace/src/old.ts",
@@ -10,7 +11,7 @@ describe("tool display paths", () => {
         movePath: "/workspace/src/new.ts",
         action: "update",
         hunks: [],
-      }],
+      }, { id: path, path, action: "add", hunks: [] }],
     }, "/workspace")).toEqual({
       files: [{
         id: "/workspace/src/old.ts",
@@ -18,15 +19,7 @@ describe("tool display paths", () => {
         movePath: "src/new.ts",
         action: "update",
         hunks: [],
-      }],
+      }, { id: path, path: ".flywheel/sessions/session-1/handoff.json", action: "add", hunks: [] }],
     });
-  });
-
-  it("keeps session JSON paths as relative filesystem paths", () => {
-    const path = "/workspace/.flywheel/sessions/session-1/handoff.json";
-
-    expect(provisionalDiffDisplayPaths({
-      files: [{ id: path, path, action: "add", hunks: [] }],
-    }, "/workspace").files[0]?.path).toBe(".flywheel/sessions/session-1/handoff.json");
   });
 });

@@ -181,7 +181,10 @@ describe("workflow durable completion ownership", () => {
     }
   })
 
-  it.each(["pending", "fails"] as const)("keeps a zero-agent run owed after reconciliation %s until a normal reconciliation acknowledges it", async (firstReport) => {
+  it.each([
+    { firstReport: "pending", revision: "advanced" },
+    { firstReport: "fails", revision: "original" },
+  ] as const)("keeps a zero-agent run owed until the parent acknowledges the $revision revision (first report: $firstReport)", async ({ firstReport, revision }) => {
     const run = await workflowRun(firstReport)
     try {
       await run.reported
@@ -191,34 +194,22 @@ describe("workflow durable completion ownership", () => {
       expect(run.reports()).toBe(1)
       expect(run.ctx.store.read({ aggregateId: "session:parent", types: ["tool.result.recorded"] })).toHaveLength(0)
 
+      if (revision === "advanced") {
+        // A writer can advance the terminal revision before the parent's sweep.
+        const terminal = await readWorkflowControl(run.reader, "child")
+        expect(terminal.status).toBe("completed")
+        await run.ctx.store.append({
+          aggregateId: "workflow:child", sessionId: "child", type: "budget.stream.completed", version: 2, actor: "flywheel",
+          timestamp: Date.now(), payload: { budgetStreamId: "after-completion" },
+        })
+        expect((await readWorkflowControl(run.reader, "child")).aggregateSeq).toBe(terminal.aggregateSeq + 1)
+      }
       expect((await run.reconcile()).durableTerminalChildSessionIds).toEqual(["child"])
       await run.ended
       expect(await run.tracking.done).toMatchObject({ status: "completed" })
       expect(liveWorkflowControl(run.reader, "child")).toBeUndefined()
       expect(run.ctx.store.read({ aggregateId: "session:parent", types: ["tool.result.recorded"] })).toHaveLength(1)
       expect(run.ctx.store.readInFlight("parent", QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND)).toEqual([])
-    } finally {
-      await run.workflowHosts.disposeAll(() => "runtime")
-    }
-  })
-
-  it("ends a terminal run when the parent acknowledges a control revision that a later fact advanced after completion", async () => {
-    const run = await workflowRun("pending")
-    try {
-      await run.reported
-      const terminal = await readWorkflowControl(run.reader, "child")
-      expect(terminal.status).toBe("completed")
-      // Another writer records on the workflow's aggregate after the terminal
-      // commit, before the parent's sweep reads the control it acknowledges.
-      await run.ctx.store.append({
-        aggregateId: "workflow:child", sessionId: "child", type: "budget.stream.completed", version: 2, actor: "flywheel",
-        timestamp: Date.now(), payload: { budgetStreamId: "after-completion" },
-      })
-      const control = await readWorkflowControl(run.reader, "child")
-      expect(control.aggregateSeq).toBe(terminal.aggregateSeq + 1)
-      liveWorkflowControl(run.reader, "child")?.acknowledgeCompletion?.(control.aggregateSeq)
-      await run.ended
-      expect(liveWorkflowControl(run.reader, "child")).toBeUndefined()
     } finally {
       await run.workflowHosts.disposeAll(() => "runtime")
     }
@@ -249,11 +240,11 @@ describe("workflow durable completion ownership", () => {
     }
   })
 
-  it.each(["replacement", "runtime"] as const)("joins disposal by a %s stop while a completed run still waits for parent acknowledgement, and keeps it completed", async (cause) => {
+  it("joins replacement disposal without aborting a completed run that still waits for parent acknowledgement", async () => {
     const run = await workflowRun("pending")
     await run.reported
     expect(liveWorkflowControls(run.reader).map(control => control.workflowId)).toContain("child")
-    await run.workflowHosts.disposeAll(() => cause)
+    await run.workflowHosts.disposeAll(() => "replacement")
     expect(liveWorkflowControl(run.reader, "child")).toBeUndefined()
     expect(abortReasons(run)).toEqual([])
     expect((await readWorkflowControl(run.reader, "child")).status).toBe("completed")
@@ -391,7 +382,7 @@ describe("a workflow agent's batch notices", () => {
     const attempts = run.ctx.store.read({ aggregateId: "workflow:child", types: ["budget.invocation.recorded"] }).length
     expect(attempts).toBe(1)
     expect(requests).toHaveLength(2)
-    expect(requests[1]).toContain(`Workflow budget running low: ${budget.max_invocations - attempts} attempts and 100 tokens remain.`)
+    expect(requests[1]).toContain("Workflow budget running low: 2 attempts and 100 tokens remain.")
   })
 })
 

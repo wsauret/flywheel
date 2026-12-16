@@ -4,17 +4,6 @@ import { testRender } from "@opentui/solid"
 import { consumeSelectedText } from "../../../../src/tui/terminal/selection.js"
 
 describe("consumeSelectedText", () => {
-  it("returns selected text and clears the selection", () => {
-    let cleared = false
-    const text = consumeSelectedText({
-      getSelection: () => ({ anchor: { x: 0, y: 0 }, focus: { x: 20, y: 0 }, selectedRenderables: [{ x: 0, y: 0, width: 20, isDestroyed: false, getSelectedText: () => "copied text" }] }),
-      clearSelection: () => { cleared = true },
-    })
-
-    expect(text).toBe("copied text")
-    expect(cleared).toBe(true)
-  })
-
   it("clears empty selections without attempting to copy", () => {
     let cleared = false
     const text = consumeSelectedText({

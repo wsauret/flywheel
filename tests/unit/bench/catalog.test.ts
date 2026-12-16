@@ -1,6 +1,5 @@
-import { afterEach, describe, expect, it } from "bun:test";
-import { cp, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { describe, expect, it } from "bun:test";
+import { cp, mkdir, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import type { ResearchAnswerKey } from "../../../src/orchestration/modules/development/benchmark/tasks/research-task.js";
@@ -8,10 +7,10 @@ import { createBenchmarkCatalog, resolveReviewFixture } from "../../../src/orche
 import { bytesIdentity, directoryIdentity, structuredIdentity } from "../../../src/orchestration/modules/development/benchmark/campaign/content-identity.js";
 import { PLAN_FILE } from "../../../src/orchestration/modules/development/benchmark/implement-task/implement-task.js";
 
+import { temporaryDirectories } from "../../helpers/directories.js";
+
+const temporary = temporaryDirectories();
 const catalog = createBenchmarkCatalog(process.cwd());
-
-// A catalog path is built with the host separator, so the expectation is too.
-
 
 describe("benchmark catalog", () => {
   it("refuses a relative project root, because every path it names hangs off that root", () => {
@@ -52,8 +51,7 @@ describe("benchmark catalog", () => {
   });
 
   it("appends native environment context without changing the original instruction bytes", async () => {
-    syntheticRoot = await mkdtemp(join(tmpdir(), "flywheel-native-context-"));
-    const nativeCatalog = createBenchmarkCatalog(syntheticRoot);
+    const nativeCatalog = createBenchmarkCatalog(temporary("flywheel-native-context-"));
     const taskDir = join(nativeCatalog.implementTasksDir, "native");
     await mkdir(taskDir, { recursive: true });
     const instruction = "\uFEFF  Original request.\r\n";
@@ -76,8 +74,7 @@ describe("benchmark catalog", () => {
   });
 
   it("adds the answer-key research tasks, each on its own pin, and keeps the open tasks' identities", async () => {
-    syntheticRoot = await mkdtemp(join(tmpdir(), "flywheel-research-tasks-"));
-    const researchCatalog = createBenchmarkCatalog(syntheticRoot);
+    const researchCatalog = createBenchmarkCatalog(temporary("flywheel-research-tasks-"));
     const open = await researchCatalog.researchTasks("explorer");
     const taskDir = join(researchCatalog.researchTasksDir, "bound");
     const sandbox = { commit: "b5833f6a4e4458a80e02612cfb5c0729aaaaf267", paths: ["src"] };
@@ -115,25 +112,10 @@ describe("benchmark catalog", () => {
 
 });
 
-let syntheticRoot: string | undefined;
-let outsideDir: string | undefined;
-
-afterEach(async () => {
-  for (const directory of [syntheticRoot, outsideDir]) {
-    if (directory) await rm(directory, { recursive: true, force: true });
-  }
-  syntheticRoot = undefined;
-  outsideDir = undefined;
-});
-
 /** One review fixture with the members a reviewer cell copies. */
-async function syntheticReviewFixture(): Promise<{ fixturesDir: string; fixtureDir: string; outside: string }> {
-  const root = await mkdtemp(join(tmpdir(), "flywheel-bench-catalog-"));
-  syntheticRoot = root;
-  outsideDir = await mkdtemp(join(tmpdir(), "flywheel-bench-outside-"));
-  await Bun.write(join(outsideDir, "secret.txt"), "not a fixture\n");
-  const catalogOf = createBenchmarkCatalog(root);
-  const fixtureDir = join(catalogOf.reviewFixturesDir, "ledger");
+async function syntheticReviewFixture() {
+  const reviewCatalog = createBenchmarkCatalog(temporary("flywheel-bench-catalog-"));
+  const fixtureDir = join(reviewCatalog.reviewFixturesDir, "ledger");
   await mkdir(join(fixtureDir, "project"), { recursive: true });
   await Bun.write(join(fixtureDir, "project", "ledger.ts"), "export const total = 1;\n");
   await Bun.write(join(fixtureDir, "diff.patch"), "diff --git a/ledger.ts b/ledger.ts\n");
@@ -142,21 +124,18 @@ async function syntheticReviewFixture(): Promise<{ fixturesDir: string; fixtureD
     review_prompt_hint: "Read the ledger",
     defects: [{ id: "drift", title: "Drift", category: "correctness", files: ["ledger.ts"], catch_criteria: "Names the drift" }],
   }));
-  return { fixturesDir: catalogOf.reviewFixturesDir, fixtureDir, outside: outsideDir };
+  return { reviewCatalog, fixturesDir: reviewCatalog.reviewFixturesDir, fixtureDir };
+}
+
+async function outsideFixture() {
+  const outside = temporary("flywheel-bench-outside-");
+  await Bun.write(join(outside, "secret.txt"), "not a fixture\n");
+  return outside;
 }
 
 describe("review fixture containment", () => {
-  it("loads a fixture whose members are all real files and directories", async () => {
-    const { fixturesDir } = await syntheticReviewFixture();
-    const tasks = await createBenchmarkCatalog(syntheticRoot ?? "").reviewTasks("reviewer-code-quality");
-    expect(tasks.map((task) => task.id)).toEqual(["ledger"]);
-    const fixture = await resolveReviewFixture(fixturesDir, tasks[0]!);
-    expect(fixture.artifactPath.endsWith(join("reviews", "ledger", "diff.patch"))).toBe(true);
-  });
-
   it("identifies the exact review artifact and project tree", async () => {
-    const { fixtureDir } = await syntheticReviewFixture();
-    const reviewCatalog = createBenchmarkCatalog(syntheticRoot ?? "");
+    const { reviewCatalog, fixtureDir } = await syntheticReviewFixture();
     const identity = async (): Promise<string> => {
       const [task] = await reviewCatalog.reviewTasks("reviewer-code-quality");
       if (!task) throw new Error("expected one review task");
@@ -173,22 +152,27 @@ describe("review fixture containment", () => {
   });
 
   it("refuses a fixture whose project directory is a symlink out of the fixtures root", async () => {
-    const { fixtureDir, outside } = await syntheticReviewFixture();
+    const { reviewCatalog, fixtureDir } = await syntheticReviewFixture();
+    const outside = await outsideFixture();
     await rm(join(fixtureDir, "project"), { recursive: true, force: true });
     await symlink(outside, join(fixtureDir, "project"));
-    await expect(createBenchmarkCatalog(syntheticRoot ?? "").reviewTasks("reviewer-code-quality")).rejects.toThrow(/resolves through the symlink/);
+    await expect(reviewCatalog.reviewTasks("reviewer-code-quality")).rejects.toThrow(/resolves through the symlink/);
   });
 
   it("refuses a fixture whose reviewed artifact is a symlink out of the fixtures root", async () => {
-    const { fixtureDir, outside } = await syntheticReviewFixture();
+    const { reviewCatalog, fixtureDir } = await syntheticReviewFixture();
+    const outside = await outsideFixture();
     await symlink(join(outside, "secret.txt"), join(fixtureDir, "plan.md"));
-    await expect(createBenchmarkCatalog(syntheticRoot ?? "").reviewTasks("reviewer-code-quality")).rejects.toThrow(/resolves through the symlink/);
+    await expect(reviewCatalog.reviewTasks("reviewer-code-quality")).rejects.toThrow(/resolves through the symlink/);
   });
 
-  it("refuses an artifact that was swapped for a symlink after the catalog loaded it", async () => {
-    const { fixturesDir, fixtureDir, outside } = await syntheticReviewFixture();
-    const [task] = await createBenchmarkCatalog(syntheticRoot ?? "").reviewTasks("reviewer-code-quality");
-    if (!task) throw new Error("expected one review task");
+  it("resolves a project fixture but rejects its artifact after a symlink swap", async () => {
+    const { reviewCatalog, fixturesDir, fixtureDir } = await syntheticReviewFixture();
+    const outside = await outsideFixture();
+    const tasks = await reviewCatalog.reviewTasks("reviewer-code-quality");
+    expect(tasks.map((task) => task.id)).toEqual(["ledger"]);
+    const task = tasks[0]!;
+    expect((await resolveReviewFixture(fixturesDir, task)).artifactPath).toBe(join(task.fixtureDir, "diff.patch"));
     await rm(join(fixtureDir, "diff.patch"));
     await symlink(join(outside, "secret.txt"), join(fixtureDir, "diff.patch"));
     await expect(resolveReviewFixture(fixturesDir, task)).rejects.toThrow(/resolves through the symlink/);
@@ -203,14 +187,14 @@ function additionDiff(added: number): string {
 
 describe("real-review fixtures", () => {
   it("reads a commit source, a recorded prompt, a control manifest, and the stratum the diff implies", async () => {
-    const { fixturesDir, fixtureDir } = await syntheticReviewFixture();
+    const { reviewCatalog, fixturesDir, fixtureDir } = await syntheticReviewFixture();
     await rm(join(fixtureDir, "project"), { recursive: true, force: true });
     const commit = "a".repeat(40);
     await Bun.write(join(fixtureDir, "source.json"), JSON.stringify({ commit }));
     await Bun.write(join(fixtureDir, "prompt.md"), "Review the uncommitted change; run git diff -- new.ts.");
     await Bun.write(join(fixtureDir, "diff.patch"), additionDiff(51));
     await Bun.write(join(fixtureDir, "manifest.json"), JSON.stringify({ title: "Clean change", review_prompt_hint: "", defects: [] }));
-    const [task] = await createBenchmarkCatalog(syntheticRoot ?? "").reviewTasks("reviewer-code-quality");
+    const [task] = await reviewCatalog.reviewTasks("reviewer-code-quality");
     expect(task).toMatchObject({
       source: { kind: "commit", commit },
       prompt: "Review the uncommitted change; run git diff -- new.ts.",
@@ -221,10 +205,9 @@ describe("real-review fixtures", () => {
   });
 
   it("reads a restored source and its base patch, whose bytes join the identity, and keeps a recorded source's identity", async () => {
-    const { fixturesDir, fixtureDir } = await syntheticReviewFixture();
+    const { reviewCatalog, fixturesDir, fixtureDir } = await syntheticReviewFixture();
     await rm(join(fixtureDir, "project"), { recursive: true, force: true });
     const commit = "a".repeat(40);
-    const reviewCatalog = createBenchmarkCatalog(syntheticRoot ?? "");
     const load = async () => {
       const [task] = await reviewCatalog.reviewTasks("reviewer-code-quality");
       if (!task) throw new Error("expected one review task");
@@ -255,8 +238,7 @@ describe("real-review fixtures", () => {
   });
 
   it("places a diff in the stratum of its changed lines", async () => {
-    const { fixtureDir } = await syntheticReviewFixture();
-    const reviewCatalog = createBenchmarkCatalog(syntheticRoot ?? "");
+    const { reviewCatalog, fixtureDir } = await syntheticReviewFixture();
     for (const [added, stratum] of [[50, "S1"], [200, "S2"], [201, "S3"], [601, "S4"]] as const) {
       await Bun.write(join(fixtureDir, "diff.patch"), additionDiff(added));
       expect((await reviewCatalog.reviewTasks("reviewer-code-quality"))[0]?.stratum).toBe(stratum);
@@ -264,8 +246,7 @@ describe("real-review fixtures", () => {
   });
 
   it("runs a persona's dedicated fixtures alone, every other persona the shared ones, and keeps a shared manifest's identity", async () => {
-    const { fixturesDir, fixtureDir } = await syntheticReviewFixture();
-    const reviewCatalog = createBenchmarkCatalog(syntheticRoot ?? "");
+    const { reviewCatalog, fixturesDir, fixtureDir } = await syntheticReviewFixture();
     const [shared] = await reviewCatalog.reviewTasks("reviewer-code-quality");
     // The serialized form a project fixture had before the reviewers field existed.
     expect(shared?.contentIdentity).toBe(structuredIdentity({
@@ -294,12 +275,12 @@ describe("real-review fixtures", () => {
   });
 
   it("refuses a drafted label until curation accepts or removes it", async () => {
-    const { fixtureDir } = await syntheticReviewFixture();
+    const { reviewCatalog, fixtureDir } = await syntheticReviewFixture();
     const defect = { id: "drift", title: "Drift", category: "correctness", files: ["ledger.ts"], catch_criteria: "Names the drift", finder: "gpt-6-astra" };
     const write = (accepted: boolean) => Bun.write(join(fixtureDir, "manifest.json"), JSON.stringify({ title: "Ledger", review_prompt_hint: "", defects: [{ ...defect, accepted }] }));
     await write(false);
-    await expect(createBenchmarkCatalog(syntheticRoot ?? "").reviewTasks("reviewer-code-quality")).rejects.toThrow(/drafted label/);
+    await expect(reviewCatalog.reviewTasks("reviewer-code-quality")).rejects.toThrow(/drafted label/);
     await write(true);
-    expect((await createBenchmarkCatalog(syntheticRoot ?? "").reviewTasks("reviewer-code-quality"))[0]?.manifest.defects[0]).toMatchObject({ finder: "gpt-6-astra", accepted: true });
+    expect((await reviewCatalog.reviewTasks("reviewer-code-quality"))[0]?.manifest.defects[0]).toMatchObject({ finder: "gpt-6-astra", accepted: true });
   });
 });

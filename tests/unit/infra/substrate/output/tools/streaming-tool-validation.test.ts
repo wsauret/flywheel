@@ -46,43 +46,54 @@ describe("RuntimeEventProjector file validation and failure", () => {
       first: '{"path":"test.ts","content":"first',
       next: " second",
       complete: { path: "test.ts", content: "canonical" },
+      path: "test.ts", action: "add", change: "create", latest: "first second",
     },
     {
       name: "apply_patch",
       first: '{"input":"*** Begin Patch\\n*** Update File: src/a.ts\\n',
       next: "+second\\n",
       complete: { input: "*** Begin Patch\n*** Update File: src/a.ts\n+canonical\n*** End Patch\n" },
+      path: "src/a.ts", action: "update", change: "patch", latest: "second",
     },
-  ])("$name preview advice suppresses proposals while parsing and clear restores the latest proposal", ({ name, first, next, complete }) => {
+  ])("$name preview advice suppresses proposals while parsing and clear restores the latest proposal", ({ name, first, next, complete, path, action, change, latest }) => {
     const projector = new OutputProjector({ executionCwd: "/workspace" });
     const parser = new RuntimeEventProjector(projector);
     const id = `preview-${name}`;
 
     parser.dispatch(assistantEvent([{ type: "tool_use", id, name, input: {} }]));
     parser.dispatch(toolInputDeltaEvent(id, first));
-    expect(projector.snapshot().streamingToolText[id]).toHaveProperty("proposedDiff");
+    expect(projector.snapshot().streamingToolText[id]).toMatchObject({ proposedDiff: { files: [{ path, action }] } });
     parser.dispatch(toolPreviewCheckEvent(id, { type: "set", advice: "Review this change" }));
     expect(projector.snapshot().streamingToolText[id]).toEqual({ previewCheck: "Review this change" });
     parser.dispatch(toolInputDeltaEvent(id, next));
     expect(projector.snapshot().streamingToolText[id]).toEqual({ previewCheck: "Review this change" });
     parser.dispatch(toolPreviewCheckEvent(id, { type: "clear" }));
-    expect(projector.snapshot().streamingToolText[id]).toHaveProperty("proposedDiff");
+    expect(projector.snapshot().streamingToolText[id]).toMatchObject({
+      proposedDiff: { files: [{ path, action, hunks: [{ lines: [{ text: latest }] }] }] },
+    });
     parser.dispatch(toolPreviewCheckEvent(id, { type: "set", advice: "Check canonical input" }));
     parser.dispatch(toolInputCompleteEvent(id, name, complete));
     expect(projector.snapshot().streamingToolText).toEqual({});
-    expect(projector.getBlocks().find((block) => block.kind === "tool" && block.id === id)).toHaveProperty("proposedDiff");
+    expect(projector.getBlocks()).toMatchObject([{
+      id, status: "pending", fileChangeKind: change,
+      proposedDiff: { files: [{ path, action, hunks: [{ lines: [{ text: "canonical" }] }] }] },
+    }]);
+    expect(projector.getBlocks()[0]).not.toHaveProperty("content");
     parser.dispatch(toolPreviewCheckEvent(id, { type: "set", advice: "Too late" }));
     expect(projector.snapshot().streamingToolText).toEqual({});
+    parser.dispatch(failedResult(id, "change failed"));
+    expect(projector.getBlocks()).toMatchObject([{ id, status: "error", fileChangeKind: change }]);
+    expect(projector.getBlocks()[0]).not.toHaveProperty("proposedDiff");
   });
 
-  test.each(["completed", "error", "retry", "interrupted"] as const)("preview advice clears for %s settlement and ignores late checks", (settlement) => {
+  test.each(["completed", "error", "abandoned"] as const)("preview advice clears for %s settlement and ignores late checks", (settlement) => {
     const projector = new OutputProjector({ executionCwd: "/workspace" });
     const parser = new RuntimeEventProjector(projector);
     const id = `preview-${settlement}`;
     parser.dispatch(assistantEvent([{ type: "tool_use", id, name: "write", input: {} }]));
     parser.dispatch(toolInputDeltaEvent(id, '{"path":"test.ts","content":"draft'));
     parser.dispatch(toolPreviewCheckEvent(id, { type: "set", advice: "Review" }));
-    if (settlement === "retry" || settlement === "interrupted") {
+    if (settlement === "abandoned") {
       projector.apply({ type: "abandon-tool-inputs" });
     } else {
       parser.dispatch(createRuntimeEvent("tool.result.recorded", {
@@ -97,33 +108,6 @@ describe("RuntimeEventProjector file validation and failure", () => {
     expect(projector.snapshot().streamingToolText).toEqual({});
   });
 
-  test("preview checks for non-file tools are ignored", () => {
-    const projector = new OutputProjector({ executionCwd: "/workspace" });
-    const parser = new RuntimeEventProjector(projector);
-    parser.dispatch(toolInputCompleteEvent("bash-preview", "bash", { command: "echo hi" }));
-    parser.dispatch(toolPreviewCheckEvent("bash-preview", { type: "set", advice: "Review" }));
-    expect(projector.snapshot().streamingToolText).toEqual({});
-  });
-
-  test("completed generated write input atomically becomes a structural proposal and failure removes it", () => {
-    const projector = new OutputProjector({ executionCwd: "/workspace" });
-    const parser = new RuntimeEventProjector(projector);
-    parser.dispatch(assistantEvent([{ type: "tool_use", id: "tc-failed-write", name: "write", input: {} }]));
-    parser.dispatch(toolInputDeltaEvent("tc-failed-write", '{"path":"test.ts","content":"draft body"'));
-    parser.dispatch(toolInputCompleteEvent("tc-failed-write", "write", { path: "test.ts", content: "draft body" }));
-    expect(projector.snapshot().streamingToolText).toEqual({});
-    expect(projector.getBlocks().find(b => b.kind === "tool")).toMatchObject({
-      id: "tc-failed-write",
-      status: "pending",
-      fileChangeKind: "create",
-      proposedDiff: { files: [{ path: "test.ts", action: "add" }] },
-    });
-    expect(projector.getBlocks().find(b => b.kind === "tool")).not.toHaveProperty("content");
-    parser.dispatch(failedResult("tc-failed-write", "write failed"));
-    expect(projector.getBlocks().find(b => b.kind === "tool")).toMatchObject({ status: "error", fileChangeKind: "create" });
-    expect(projector.getBlocks().find(b => b.kind === "tool")).not.toHaveProperty("proposedDiff");
-  });
-
   test("late input completion cannot restore a failed write proposal", () => {
     const projector = new OutputProjector({ executionCwd: "/workspace" });
     const parser = new RuntimeEventProjector(projector);
@@ -135,26 +119,5 @@ describe("RuntimeEventProjector file validation and failure", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ status: "error", fileChangeKind: "create", errorMessage: "Write failed" });
     expect(rows[0]).not.toHaveProperty("proposedDiff");
-  });
-
-  test("apply_patch streams raw input as a diff through the edit display", () => {
-    const projector = new OutputProjector({ executionCwd: "/workspace" });
-    const parser = new RuntimeEventProjector(projector);
-    parser.dispatch(assistantEvent([{ type: "tool_use", id: "tc-patch", name: "apply_patch", input: {} }]));
-    parser.dispatch(toolInputDeltaEvent("tc-patch", '{"input":"*** Begin Patch\\n*** Update File: src/a.ts\\n'));
-    expect(projector.snapshot().streamingToolText["tc-patch"]).toMatchObject({
-      proposedDiff: { files: [{ path: "src/a.ts", action: "update" }] },
-    });
-    parser.dispatch(toolInputCompleteEvent("tc-patch", "apply_patch", {
-      input: "*** Begin Patch\n*** Update File: src/a.ts\n*** End Patch\n",
-    }));
-    expect(projector.getBlocks().find(b => b.kind === "tool")).toMatchObject({
-      status: "pending",
-      fileChangeKind: "patch",
-      proposedDiff: { files: [{ path: "src/a.ts", action: "update" }] },
-    });
-    parser.dispatch(failedResult("tc-patch", "patch failed"));
-    expect(projector.getBlocks().find(b => b.kind === "tool")).toMatchObject({ status: "error", fileChangeKind: "patch" });
-    expect(projector.getBlocks().find(b => b.kind === "tool")).not.toHaveProperty("proposedDiff");
   });
 });

@@ -12,17 +12,20 @@ transcriptStores((nextStore, directory) => {
 })
 
 describe("transcript subagent cursor", () => {
-  it("preserves the subagent map on an empty catch-up and incrementally matches the batch reader", async () => {
+  it("advances past an undecodable run, reuses the unchanged map and delivers completion once per reader", async () => {
     const sessionId = "subagent-session"
     const reader = asAsyncEventReadSurface(store)
     const cursor = createSubagentRunsByToolUseIdCursorReader(reader, sessionId)
     const empty = await cursor.replay()
     expect(empty.runsByToolUseId.size).toBe(0)
     expect(empty.position).toBe(0)
+    appendSessionFact(sessionId, { type: "child_run.created", version: 1, actor: "flywheel", payload: {} })
     appendCreatedSubagent(sessionId, "tool-agent")
     const populated = await cursor.replay()
 
     expect([...populated.changedToolUseIds]).toEqual(["tool-agent"])
+    expect(populated.runsByToolUseId.size).toBe(1)
+    expect(populated.runsByToolUseId.get("tool-agent")?.description).toBe("Locate it")
     const created = store.read({ aggregateId: `session:${sessionId}`, types: ["child_run.created"] }).at(-1)
     if (!created) throw new Error("Missing child creation fact")
     expect(populated.position).toBe(created.position)
@@ -34,7 +37,10 @@ describe("transcript subagent cursor", () => {
     expect(unchanged.position).toBe(populated.position)
     expect([...unchanged.changedToolUseIds]).toEqual([])
 
+    const late = createSubagentRunsByToolUseIdCursorReader(reader, sessionId)
+    expect([...(await late.replay()).changedToolUseIds]).toEqual(["tool-agent"])
     appendSubagentCompletion(sessionId, "tool-agent")
+    expect([...(await late.replay()).changedToolUseIds]).toEqual(["tool-agent"])
     const updated = await cursor.replay()
     expect([...updated.changedToolUseIds]).toEqual(["tool-agent"])
     const completed = store.read({ aggregateId: `session:${sessionId}`, types: ["subagent.completed"] }).at(-1)
@@ -42,38 +48,7 @@ describe("transcript subagent cursor", () => {
     expect(updated.position).toBe(completed.position)
     expect(updated.position).toBeGreaterThan(populated.position)
     expect(updated.runsByToolUseId).toEqual(await readSubagentRunsByToolUseId(reader, sessionId))
-  })
-
-  it("gives each reader of a parent's shared runs every change it has not seen", async () => {
-    const sessionId = "shared-subagent-session"
-    const reader = asAsyncEventReadSurface(store)
-    const early = createSubagentRunsByToolUseIdCursorReader(reader, sessionId)
-    appendCreatedSubagent(sessionId, "tool-agent")
-    expect([...(await early.replay()).changedToolUseIds]).toEqual(["tool-agent"])
-    // A reader that joins after the fold restates every call once.
-    const late = createSubagentRunsByToolUseIdCursorReader(reader, sessionId)
-    expect([...(await late.replay()).changedToolUseIds]).toEqual(["tool-agent"])
-    appendSubagentCompletion(sessionId, "tool-agent")
-    expect([...(await late.replay()).changedToolUseIds]).toEqual(["tool-agent"])
-    // The other reader's catch-up folded the completion, and this reader still sees it.
-    const caughtUp = await early.replay()
-    expect([...caughtUp.changedToolUseIds]).toEqual(["tool-agent"])
-    expect(caughtUp.runsByToolUseId.get("tool-agent")?.status).toBe("completed")
-    expect([...(await early.replay()).changedToolUseIds]).toEqual([])
-  })
-
-  it("omits an undecodable subagent decoration and advances its cursor", async () => {
-    const sessionId = "undecodable-subagent-session"
-    appendSessionFact(sessionId, { type: "child_run.created", version: 1, actor: "flywheel", payload: {} })
-    appendCreatedSubagent(sessionId, "tool-agent")
-    const reader = asAsyncEventReadSurface(store)
-    const cursor = createSubagentRunsByToolUseIdCursorReader(reader, sessionId)
-
-    const first = await cursor.replay()
-    const second = await cursor.replay()
-
-    expect(first.runsByToolUseId.get("tool-agent")?.description).toBe("Locate it")
-    expect(second.runsByToolUseId).toEqual(await readSubagentRunsByToolUseId(reader, sessionId))
-    expect([...second.changedToolUseIds]).toEqual([])
+    expect(updated.runsByToolUseId.get("tool-agent")?.status).toBe("completed")
+    expect([...(await cursor.replay()).changedToolUseIds]).toEqual([])
   })
 })

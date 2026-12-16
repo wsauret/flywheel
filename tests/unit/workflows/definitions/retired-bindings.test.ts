@@ -23,16 +23,8 @@ const FIXTURES = join(import.meta.dir, "../../../fixtures/retired-workflows")
 const GSD_SKILLS = ["gsd.spec-create", "gsd.spec-review", "gsd.implement", "gsd.reassess", "gsd.verify-acceptance"]
 const temporary = temporaryDirectories()
 
-function loadFixtures() {
-  const skills = testSkillRevision(GSD_SKILLS.map((id) => testSkill(id, { body: `Body of ${id}.` })))
-  return loadWorkflowDefinitions(FIXTURES, "project", undefined, undefined, skills)
-}
-
-function loaded(id: string): WorkflowDefinition {
-  const workflow = loadFixtures().results.get(id)
-  if (!workflow) throw new Error(`fixture ${id} did not load`)
-  return workflow
-}
+const fixtures = loadWorkflowDefinitions(FIXTURES, "project", undefined, undefined,
+  testSkillRevision(GSD_SKILLS.map((id) => testSkill(id, { body: `Body of ${id}.` }))))
 
 /** The step-grammar record that the bindings conversion wrote, which the
  *  definition keeps for the identity proofs of a paused run. */
@@ -47,7 +39,7 @@ describe("a saved workflow file in the retired bindings form", () => {
   // grammar, and the step grammar to phases. Each conversion names what it
   // changed in its own warning.
   it("records each conversion of retained bindings and refuses the retired implement fixture", () => {
-    const { errors, decoded } = loadFixtures()
+    const { errors, decoded } = fixtures
     expect(errors.map(({ message }) => message)).toEqual(['step "spec-create" names the former step skill "fly.spec-create", which Flywheel no longer ships'])
     expect(decoded.get("get-stuff-done")?.stepGrammar?.view.workflow.retiredBindings?.size).toBeGreaterThan(0)
     expect(decoded.get("get-stuff-done")?.stepGrammar?.notes).toContain("steps and flow became phases")
@@ -68,7 +60,6 @@ describe("a saved workflow file in the retired bindings form", () => {
     ], skills)
     expect(result.errors).toEqual([])
     expect(result.decoded.get("custom-flow")?.stepGrammar?.view.workflow.retiredBindings?.size).toBeGreaterThan(0)
-    expect(result.decoded.get("custom-flow")?.stepGrammar).toBeDefined()
     const retired = stepView(result.results.get("custom-flow")).retiredBindings
     if (!retired) throw new Error("a converted file keeps its bindings")
     const hashes = [...retired].sort(([left], [right]) => left.localeCompare(right))
@@ -104,7 +95,8 @@ describe("a saved workflow file in the retired bindings form", () => {
   // The shipped plan contract renamed its list from phases to milestones, so
   // the repeat over the plan reads the list by its current name.
   it("inlines a custom skill's body, keeps the skill id as the seat, and turns then into a reassess phase", () => {
-    const workflow = loaded("get-stuff-done")
+    const workflow = fixtures.results.get("get-stuff-done")
+    if (!workflow) throw new Error("get-stuff-done did not load")
     const records = agentRecords(workflow)
     expect(records.get("implement")?.keys).toMatchObject({ brief: "Body of gsd.implement.", name: "gsd.implement", output: retiredHandoffContract("work-handoff") })
     expect(records.get("spec-create")?.keys).toMatchObject({ output: "bundled:contracts/implementation-plan.json" })

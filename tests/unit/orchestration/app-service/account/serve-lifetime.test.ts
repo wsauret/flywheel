@@ -28,16 +28,6 @@ function manualClock() {
 }
 
 describe("serve lifetime", () => {
-  test("holds a resident serve until explicit shutdown", () => {
-    const clock = manualClock()
-    let retired = 0
-    const lifetime = new ServeLifetime({ resident: true, setTimer: clock.setTimer })
-    lifetime.start(() => { retired += 1 })
-    clock.advance(60_000)
-    expect(retired).toBe(0)
-    lifetime.stop()
-  })
-
   test("holds a serve whose residency is still being decided", async () => {
     const clock = manualClock()
     let retired = 0
@@ -75,6 +65,8 @@ describe("serve lifetime", () => {
     let retired = 0
     const lifetime = new ServeLifetime({ resident: true, setTimer: clock.setTimer })
     lifetime.start(() => { retired += 1 })
+    clock.advance(60_000)
+    expect(retired).toBe(0)
     expect(lifetime.setResident(false)).toBe(true)
     clock.advance(500)
     // The same residency again changes nothing and keeps the grace running.
@@ -103,7 +95,7 @@ describe("serve lifetime", () => {
     lifetime.stop()
   })
 
-  test("requires both client and project demand to disappear", () => {
+  test("retires only after both holds end and no client returns during the idle grace", () => {
     const clock = manualClock()
     let retired = 0
     const lifetime = new ServeLifetime({ resident: false, setTimer: clock.setTimer })
@@ -115,24 +107,15 @@ describe("serve lifetime", () => {
     expect(retired).toBe(0)
 
     lifetime.setProjectCount(0)
-    clock.advance(999)
-    expect(retired).toBe(0)
-    clock.advance(1)
-    expect(retired).toBe(1)
-    lifetime.stop()
-  })
-
-  test("a hold that returns during the idle grace cancels the retirement", () => {
-    const clock = manualClock()
-    let retired = 0
-    const lifetime = new ServeLifetime({ resident: false, setTimer: clock.setTimer })
-    lifetime.start(() => { retired += 1 })
-    lifetime.setConnectionCount(1)
-    lifetime.setConnectionCount(0)
     clock.advance(500)
     lifetime.setConnectionCount(1)
     clock.advance(5_000)
     expect(retired).toBe(0)
+    lifetime.setConnectionCount(0)
+    clock.advance(999)
+    expect(retired).toBe(0)
+    clock.advance(1)
+    expect(retired).toBe(1)
     lifetime.stop()
   })
 })

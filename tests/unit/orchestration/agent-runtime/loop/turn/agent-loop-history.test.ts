@@ -5,7 +5,7 @@ import { emitUser } from "../../../../../../src/orchestration/agent-runtime/runn
 import type { RuntimeEvent } from "../../../../../../src/infra/substrate/runtime-facts/runtime-event-types.js"
 import { runAgentLoop } from "../../../../../../src/orchestration/agent-runtime/loop/agent-loop.js"
 import { runWithResilience } from "../../../../../../src/orchestration/agent-runtime/runner/agent-resilience.js"
-import { QuotaExhaustedError } from "../../../../../../src/orchestration/agent-runtime/llm/errors.js"
+import { AllCandidatesExhaustedError, QuotaExhaustedError } from "../../../../../../src/orchestration/agent-runtime/llm/errors.js"
 import { normalizeProviderAttemptFailure } from "../../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js"
 import { FUNCTION_TOOL_PRESENTATION, type ProviderStreamEvent, type ServingAttempt } from "../../../../../../src/orchestration/agent-runtime/llm/types.js"
 import type { ConversationMessage } from "../../../../../../src/infra/providers/llm/conversation/conversation-message.js"
@@ -27,23 +27,7 @@ import { stableSystemPrompt } from "../../../../../../src/orchestration/agent-ru
 import { notRunToolResult } from "../../../../../../src/orchestration/session/conversation/tree/conversation-history-correction.js"
 
 describe("captureForkMessages", () => {
-  it("prefers refreshed committed history over a stale live conversation", async () => {
-    const stale: ConversationMessage[] = [
-      { kind: "user", content: "launch the workflow" },
-      { kind: "assistant", content: [{ type: "text", text: "workflow started" }] },
-      { kind: "assistant", content: [{ type: "text", text: "workflow completed" }] },
-    ]
-    const committed: ConversationMessage[] = [
-      { kind: "user", content: "launch the workflow" },
-      { kind: "assistant", content: [{ type: "text", text: "workflow started" }] },
-      { kind: "user", content: "workflow finished", origin: "system" },
-      { kind: "assistant", content: [{ type: "text", text: "workflow completed" }] },
-    ]
-
-    expect(await captureForkMessages(stale, async () => committed)).toEqual(committed)
-  })
-
-  it("leaves out the conversation-tier entry, which names the source session, and keeps every other entry in order", async () => {
+  it("prefers committed history and omits the source session tier from both fork paths", async () => {
     const tier: ConversationMessage = { kind: "user", content: "Session: source", origin: "system", framing: "agent-host" }
     const kept: ConversationMessage[] = [
       { kind: "user", content: "engine text", origin: "system", framing: "claude" },
@@ -53,7 +37,8 @@ describe("captureForkMessages", () => {
     ]
     const history = [kept[0]!, tier, ...kept.slice(1)]
     expect(await captureForkMessages(history)).toEqual(kept)
-    expect(await captureForkMessages([], async () => history)).toEqual(kept)
+    const stale: ConversationMessage[] = [{ kind: "user", content: "stale live conversation" }]
+    expect(await captureForkMessages(stale, async () => history)).toEqual(kept)
   })
 })
 
@@ -77,24 +62,16 @@ describe("resume-seeded turn echo", () => {
       { content: [{ type: "text", text: "Work." }], origin: "user", submissionIds: ["client"], dispatchIds: ["cell"] },
     ])
   })
-  it("echoes a seeded trailing user turn so the opening message of a life is recorded", async () => {
+
+  it("echoes the seeded system-origin user turn past transcript-only notices", async () => {
     const messages: ConversationMessage[] = [
       { kind: "assistant", content: [{ type: "text", text: "done" }] },
       { kind: "user", content: "reply with exactly: second life works", origin: "system" },
-    ]
-    const echoed: unknown[] = []
-    await seedResume(messages, (content, origin) => echoed.push({ content, origin }))
-    expect(echoed).toEqual([{ content: "reply with exactly: second life works", origin: "system" }])
-  })
-
-  it("echoes the trailing user turn past transcript-only system notices", async () => {
-    const messages: ConversationMessage[] = [
-      { kind: "user", content: "resume question" },
       { kind: "system", content: "learning reconciliation notice" },
     ]
     const echoed: unknown[] = []
     await seedResume(messages, (content, origin) => echoed.push({ content, origin }))
-    expect(echoed).toEqual([{ content: "resume question", origin: "user" }])
+    expect(echoed).toEqual([{ content: "reply with exactly: second life works", origin: "system" }])
   })
 
   it("stays silent when the seeded conversation does not end in a user turn", async () => {
@@ -117,7 +94,7 @@ describe("assistant append", () => {
       messages: () => [],
       // A save point can drain the writer whenever an append yields, so a result
       // that starts after the assistant's append yields can miss its batch.
-      history: { append: (message) => { appended.push(message.kind); return Bun.sleep(1) } },
+      history: { append: (message) => { appended.push(message.kind); return Promise.resolve() } },
       onUserMessage: undefined, onSystemMessage: undefined, assistantContentCommitted: () => {},
     })
     const call = { id: "tool_write", name: "write" }
@@ -326,7 +303,7 @@ describe("provider cap save point", () => {
         recordStreamStarted: () => {}, recordStreamEvent: () => {}, recordStreamCompleted: () => {},
       },
       flushCanonicalMessages: async () => { order.push("flush") },
-    })).rejects.toThrow()
+    })).rejects.toBeInstanceOf(AllCandidatesExhaustedError)
     expect(history.filter((message) => message.kind === "assistant")).toHaveLength(1)
     const assistant = history.find((message) => message.kind === "assistant")
     expect(assistant).toMatchObject({ kind: "assistant", incomplete: true })
@@ -338,8 +315,7 @@ describe("provider cap save point", () => {
       { type: "tool_use", id: "tool-1", name: "probe", input: {}, registrationId: "probe" },
     ])
     expect(history.some((message) => message.kind === "toolResult" && message.toolUseId === "tool-1")).toBe(true)
-    const continuations = history.filter((message) => message.kind === "user" && message.content === "Inspect the committed work, do not repeat completed actions, and finish the same logical turn.")
-    expect(continuations).toEqual([])
+    expect(history.filter((message) => message.kind === "user").map((message) => message.content)).toEqual(["work"])
     expect(order.slice(-3)).toEqual(["flush", "audit", "settle"])
     expect(order.filter((step) => step === "settle")).toEqual(["settle"])
   })
@@ -428,7 +404,7 @@ describe("provider cap save point", () => {
       persistence: { history: { append: (message) => { history.push(message) } } },
       seed: { kind: "resume", priorMessages: history }, onEvent: () => {},
       flushCanonicalMessages: async () => {},
-    })).rejects.toThrow()
+    })).rejects.toThrow("cap")
     expect(history.filter((message) => message.kind === "user" && message.content === continuation)).toHaveLength(1)
   })
 
@@ -461,7 +437,7 @@ describe("provider cap save point", () => {
       persistence: { history: { append: (message) => { history.push(message) } } },
       seed: { kind: "resume", priorMessages: history }, onEvent: () => {},
       flushCanonicalMessages: async () => {},
-    })).rejects.toThrow()
+    })).rejects.toThrow("cap")
     expect(executions).toBe(0)
     expect(requested).toEqual([
       { kind: "user", content: "inspect the repository" },

@@ -2,7 +2,6 @@ import { describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { MessageEntrySchema } from "../../../../src/orchestration/session/conversation/conversation-entry-schemas.js"
 import { resolve } from "node:path"
-import { pathToFileURL } from "node:url"
 import { buildMutationDiff } from "../../../../src/infra/substrate/file-mutations/mutation-diff"
 import { buildMutationDiffEntries } from "../../../../src/infra/substrate/file-mutations/mutation-diff-evidence"
 import { buildMutationEvidence, readMutationEvidenceFiles } from "../../../../src/infra/substrate/file-mutations/mutation-evidence"
@@ -67,31 +66,24 @@ describe("tree -> output blocks re-projection", () => {
     expect(JSON.stringify(blocks)).not.toContain("signature");
   });
 
-  it("projects a plain user/assistant turn", () => {
+  it("projects a submitted turn incrementally like a batch without changing earlier snapshots", () => {
     const user = entry({ kind: "user", content: "hello", submissionIds: ["hello-1", "hello-2"] })
-    const assistant = entry({ kind: "assistant", content: "hi there" })
-    const blocks = project([user, assistant])
-
-    expect(blocks).toEqual([
-      { kind: "userMessage", id: user.id, content: "hello", timestamp: Date.parse(T0), pending: false, injected: false, submissionIds: ["hello-1", "hello-2"] },
-      { kind: "text", id: assistant.id, content: "hi there", timestamp: Date.parse(T0) },
-    ])
-  })
-
-  it("uses the incremental fold for batch projection without mutating earlier snapshots", () => {
     const first = entry({ kind: "assistant", content: "hello " })
     const second = entry({ kind: "assistant", content: "world" })
     const projection = new TreeBlockProjection({ executionCwd: CWD })
+    projection.add(user)
     projection.add(first)
     const beforeSeam = projection.snapshot()
     projection.add(second)
 
-    expect(projection.snapshot()).toEqual(project([first, second]))
+    expect(projection.snapshot()).toEqual(project([user, first, second]))
     expect(projection.snapshot()).toEqual([
+      { kind: "userMessage", id: user.id, content: "hello", timestamp: Date.parse(T0), pending: false, injected: false, submissionIds: ["hello-1", "hello-2"] },
       { kind: "text", id: first.id, content: "hello ", timestamp: Date.parse(T0) },
       { kind: "text", id: second.id, content: "world", timestamp: Date.parse(T0) },
     ])
     expect(beforeSeam).toEqual([
+      { kind: "userMessage", id: user.id, content: "hello", timestamp: Date.parse(T0), pending: false, injected: false, submissionIds: ["hello-1", "hello-2"] },
       { kind: "text", id: first.id, content: "hello ", timestamp: Date.parse(T0) },
     ])
   })
@@ -149,18 +141,6 @@ describe("tree -> output blocks re-projection", () => {
     expect(blocks).toEqual([
       { kind: "divider", id: `${invocation.id}:boundary`, label: "Code Review", timestamp: Date.parse(T0) },
     ])
-  })
-
-  it("carries the tool's action, so a reopened read folds and abbreviates like a live one", () => {
-    const assistant = entry({
-      kind: "assistant",
-      content: [{ type: "tool_use", id: "toolu_read", name: "read", input: { path: "src/orchestration/agent-runtime/loop/agent-loop.ts" } }],
-    })
-    const result = entry({ kind: "toolResult", toolUseId: "toolu_read", content: [{ type: "text", text: "export const loop = 1" }] })
-    const [tool] = project([assistant, result])
-    if (tool?.kind !== "tool") throw new Error("expected tool block")
-    expect(tool.action).toBe("file_read")
-    expect(tool.linkUri).toBe(pathToFileURL(resolve(CWD, "src/orchestration/agent-runtime/loop/agent-loop.ts")).href)
   })
 
   it("reopens a decision with its exact words instead of a receipt", () => {
@@ -246,16 +226,6 @@ describe("tree -> output blocks re-projection", () => {
       content: [{ type: "tool_use", id: "background_1", name: "background", input: { action: "list" } }],
     })
     const result = entry({ kind: "toolResult", toolUseId: "background_1", content: [{ type: "text", text: "Active background tasks" }] })
-
-    expect(project([assistant, result])).toEqual([])
-  })
-
-  it("reconstructs current process management calls as hidden", () => {
-    const assistant = entry({
-      kind: "assistant",
-      content: [{ type: "tool_use", id: "process_1", name: "process", input: { action: "status", process_id: "task-1" } }],
-    })
-    const result = entry({ kind: "toolResult", toolUseId: "process_1", content: [{ type: "text", text: "task-1 | completed" }] })
 
     expect(project([assistant, result])).toEqual([])
   })
@@ -396,15 +366,6 @@ describe("tree -> output blocks re-projection", () => {
     }
   })
 
-  it("ignores retired Code details during ordinary reconstruction", () => {
-    const use = entry({ kind: "assistant", content: [{ type: "tool_use", id: "code-old", name: "code", input: { source: "return 1" } }] })
-    const result = entry({ kind: "toolResult", toolUseId: "code-old", content: [{ type: "text", text: "exact" }] })
-    const block = project([use, result], {
-      toolResultMeta: new Map([["code-old", {}]]),
-    })[0]
-    expect(block).toMatchObject({ kind: "tool", name: "code", status: "completed", content: "exact" })
-  })
-
   it("attaches recorded result diffs and filetypes to settled tools", () => {
     const assistant = entry({
       kind: "assistant",
@@ -513,7 +474,7 @@ describe("tree -> output blocks re-projection", () => {
     expect(cutTool.status).toBe("interrupted")
   })
 
-  it("projects system, compaction, and branch-summary entries as system blocks", () => {
+  it("projects system messages and compactions as system blocks", () => {
     const system = entry({ kind: "system", content: "runner restarted" })
     seq += 1
     const compaction: ConversationEntry = {

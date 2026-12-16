@@ -125,8 +125,9 @@ async function withWarnings(body: (records: Warning[]) => Promise<void>): Promis
 }
 
 describe("a session's engines", () => {
-  test("plan only once a client shows the session: then the chat on its own provider runtime and one host for each distinct selection of every role, the chat's included", async () => {
-    const h = harness([["chat", "claude-opus"], ["session-title", "claude-haiku"], ["reviewer", "claude-haiku"], ["planner", "gpt"]])
+  test("showing a session plans one host per distinct selection and switching chat between those selections replans chat", async () => {
+    const otherRoles = [["session-title", "claude-haiku"], ["reviewer", "claude-opus"], ["planner", "gpt"]] as const
+    const h = harness([["chat", "claude-opus"], ...otherRoles])
     h.engines.rolesChanged()
     h.engines.turnEnded()
     h.stale()
@@ -141,6 +142,11 @@ describe("a session's engines", () => {
     // Every provider runtime of the session carries its one demand.
     expect(new Set(h.prestarts.map(({ provider }) => provider.demand)).size).toBe(1)
     expect(h.held.size).toBe(4)
+
+    h.setRoles([["chat", "claude-haiku"], ...otherRoles])
+    h.engines.rolesChanged()
+    await h.settled()
+    expect(h.planned().slice(4)).toEqual(["chat claude-haiku", "host claude-haiku", "host claude-opus", "host gpt"])
   })
 
   test("a replan installs each new claim before it releases the claim that it replaces, and an unchanged selection keeps its provider runtime", async () => {
@@ -335,33 +341,24 @@ describe("a session's engines", () => {
   })
 
   test.each([
-    ["a chat model switch that a running turn puts off", (h: ReturnType<typeof harness>) => {
+    ["a chat model switch that a running turn puts off", "claude-sonnet", (h: ReturnType<typeof harness>) => {
       h.engines.turnStarted()
       h.setRoles([["chat", "claude-sonnet"], ["reviewer", "claude-haiku"]])
       h.engines.rolesChanged()
     }],
-    ["a chat pre-start that fails", (h: ReturnType<typeof harness>) => { h.failChat() }],
-  ])("after %s, role-change notices that change no selection prepare nothing", async (_, setUp) => {
+    ["a chat pre-start that fails", "claude-opus", (h: ReturnType<typeof harness>) => { h.failChat() }],
+  ] as const)("after %s, only hosts start and unchanged role notices prepare nothing", async (_, model, setUp) => {
     const h = harness([["chat", "claude-opus"], ["reviewer", "claude-haiku"]])
     setUp(h)
     h.engines.setShown(true)
     await h.settled()
+    expect(h.planned()).toEqual([`host ${model}`, "host claude-haiku"])
     h.preparations()
     for (const notices of [1, 4, 16]) {
       for (let notice = 0; notice < notices; notice++) h.engines.rolesChanged()
       await h.settled()
       expect(h.preparations()).toBe(0)
     }
-  })
-
-  test("a chat model change that leaves every host selection in place plans the chat", async () => {
-    const h = harness([["chat", "claude-opus"], ["reviewer", "claude-opus"], ["planner", "claude-haiku"]])
-    h.engines.setShown(true)
-    await h.settled()
-    h.setRoles([["chat", "claude-haiku"], ["reviewer", "claude-opus"], ["planner", "claude-haiku"]])
-    h.engines.rolesChanged()
-    await h.settled()
-    expect(h.planned().slice(3)).toEqual(["chat claude-haiku", "host claude-haiku", "host claude-opus"])
   })
 
   test("a host selection whose route anticipates no request holds no claim, and the next plan asks it again", async () => {
@@ -375,14 +372,6 @@ describe("a session's engines", () => {
     h.engines.servingChanged()
     await h.settled()
     expect(h.events.filter((event) => event.startsWith("claim")).slice(1)).toEqual(["claim chat claude-opus #3", "claim host claude-opus #4"])
-  })
-
-  test("a chat pre-start that fails is recorded and the hosts are planned after it", async () => {
-    const h = harness([["chat", "claude-opus"]])
-    h.failChat()
-    h.engines.setShown(true)
-    await h.settled()
-    expect(h.planned()).toEqual(["host claude-opus"])
   })
 
   test("a host plan that fails the same way at every plan records once and counts its repeats, a failure of another kind records at once, and the next plan that succeeds reports the count", async () => {

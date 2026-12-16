@@ -126,13 +126,16 @@ describe("terminal desktop pages", () => {
   })
 
 
-  test("a question that waits at attach pages no one; each live question from a chat or an unopened workflow agent pages once, and a new question of the same session pages again", async () => {
+  test("only live questions trigger row reads and page once per question for chats and unopened agents", async () => {
     const runtime = fakeRuntime(new Map([["chat", question("waiting")]]))
     const page = mount(runtime)
     try {
       page.questions.ensureMany(["chat"])
+      runtime.unrelated("chat")
       await settle()
       expect(page.questions.view("chat")?.toolUseId).toBe("waiting")
+      expect(page.rowReads()).toBe(0)
+      expect(runtime.detailReads).toEqual([])
       expect(page.calls()).toEqual([])
       runtime.answer("chat")
       runtime.ask("chat", "ask-1")
@@ -149,46 +152,26 @@ describe("terminal desktop pages", () => {
     } finally { page.dispose() }
   })
 
-  test("an unrelated patch reads no row and pages no one", async () => {
+  test("an unopened agent's next question pages after cold attach, reconnect and runtime restart", async () => {
     const runtime = fakeRuntime(new Map())
-    const page = mount(runtime)
-    try {
-      runtime.unrelated("chat")
-      await settle()
-      expect(page.rowReads()).toBe(0)
-      expect(runtime.detailReads).toEqual([])
-      expect(page.calls()).toEqual([])
-    } finally { page.dispose() }
-  })
-
-  test("after a reconnect to the same runtime, or after it restarts, an unopened agent's next question pages", async () => {
-    const runtime = fakeRuntime(new Map())
+    runtime.ask("workflow-agent", "earlier")
+    runtime.answer("workflow-agent")
     const page = mount(runtime)
     try {
       runtime.ask("workflow-agent", "ask-1")
       await settle()
+      expect(page.calls()).toEqual([AGENT_PAGE])
       runtime.answer("workflow-agent")
       runtime.reconnect()
       await settle()
       runtime.ask("workflow-agent", "ask-2")
       await settle()
+      expect(page.calls()).toEqual([AGENT_PAGE, AGENT_PAGE])
       runtime.answer("workflow-agent")
       runtime.restart()
       runtime.ask("workflow-agent", "ask-3")
       await settle()
       expect(page.calls()).toEqual([AGENT_PAGE, AGENT_PAGE, AGENT_PAGE])
-    } finally { page.dispose() }
-  })
-
-  test("after a cold attach to a runtime whose agent asked and was answered before, the agent's next question pages", async () => {
-    const runtime = fakeRuntime(new Map())
-    runtime.ask("workflow-agent", "ask-1")
-    runtime.answer("workflow-agent")
-    const page = mount(runtime)
-    try {
-      runtime.ask("workflow-agent", "ask-2")
-      await settle()
-      expect(page.calls()).toEqual([AGENT_PAGE])
     } finally { page.dispose() }
   })
 
@@ -259,24 +242,14 @@ test("a page that arrives while the terminal refuses output is written once the 
 })
 
 describe("the desktop page sequence", () => {
-  test("is one OSC 777 sequence with the title and the body", async () => {
-    expect(await pageFor("Body")).toEqual(["\x1b]777;notify;Flywheel has a question;Body\x07"])
-  })
-
   test("goes through the tmux passthrough inside tmux", async () => {
     process.env.TMUX = "/scratch/tmux-501/default,1,0"
     expect(await pageFor("Body")).toEqual(["\x1bPtmux;\x1b\x1b]777;notify;Flywheel has a question;Body\x07\x1b\\"])
   })
 
-  test("truncates a body over 200 chars with a trailing ellipsis", async () => {
-    const [sequence] = await pageFor("x".repeat(500))
-    const body = sequence?.slice("\x1b]777;notify;Flywheel has a question;".length, -"\x07".length) ?? ""
-    expect(body.length).toBe(200)
-    expect(body.endsWith("…")).toBe(true)
-  })
-
-  test("collapses runs of whitespace to a single space", async () => {
-    expect(await pageFor("a   b\t\tc\n\nd")).toEqual(["\x1b]777;notify;Flywheel has a question;a b c d\x07"])
+  test("collapses whitespace before truncating a 201-character body with an ellipsis", async () => {
+    const body = `a   b\t\tc\n\nd${"x".repeat(194)}`
+    expect(await pageFor(body)).toEqual([`\x1b]777;notify;Flywheel has a question;a b c d${"x".repeat(192)}…\x07`])
   })
 
   test("redacts a recognized credential in the body", async () => {

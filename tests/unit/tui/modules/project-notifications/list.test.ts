@@ -24,7 +24,7 @@ const episode = (id: string, action: ProjectNotificationEpisode["action"] = { ki
 })
 
 /** The host the slot host lends the surface: a reader over one signal of rows and the kernel destinations. */
-function createHost(initial = [episode("one"), episode("two", { kind: "open-usage" })]) {
+function createHost(initial: readonly ProjectNotificationEpisode[]) {
   resetNotificationCursor()
   const [rows, setRows] = createSignal<readonly ProjectNotificationEpisode[]>(initial)
   const dispatch = mock(async (_command: FrontendMutation) => ({ ok: true as const }))
@@ -44,36 +44,37 @@ function createHost(initial = [episode("one"), episode("two", { kind: "open-usag
 }
 
 describe("the notifications surface", () => {
-  it("moves the cursor over the live rows and clamps it when rows leave", () => {
-    const { host, press, setRows, dispatch, openSurface } = createHost()
+  it("keeps actions on the selected episode across prepends and stops opening it after removal", () => {
+    const { action: _action, ...actionless } = episode("one")
+    const initial = [actionless, episode("two", { kind: "open-usage" })]
+    const { host, press, setRows, dispatch, openSurface, openSettings, close } = createHost(initial)
     expect(press("down")).toBe(true)
     expect(notificationCursor(host.read)).toBe(1)
-    const raised = projectNotificationsDomain.view.patch({ kind: "project_notifications.raised", episode: episode("new") }, [episode("one"), episode("two", { kind: "open-usage" })])
+    const raised = projectNotificationsDomain.view.patch({ kind: "project_notifications.raised", episode: episode("new") }, initial)
     if (raised === null) throw new Error("A raised episode must produce a notification view")
     setRows(raised)
     expect(notificationCursor(host.read)).toBe(2)
-    press("return")
+    expect(press("return")).toBe(true)
     expect(openSurface).toHaveBeenCalledWith("usage")
-    press("d")
+    expect(openSurface).toHaveBeenCalledTimes(1)
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(press("d")).toBe(true)
+    expect(dispatch).toHaveBeenCalledTimes(1)
     expect(dispatch).toHaveBeenCalledWith({ type: "project_notifications.dismiss", sourceId: "source-two", episodeId: "two" })
-    setRows([episode("one")])
+    setRows([actionless])
     expect(notificationCursor(host.read)).toBe(0)
-    setRows([])
-    expect(notificationCursor(host.read)).toBe(0)
-  })
-
-  it("opens the selected typed primary action and leaves the escape key to the host", () => {
-    const { press, openSurface, close } = createHost()
-    press("down")
     expect(press("return")).toBe(true)
     expect(openSurface).toHaveBeenCalledTimes(1)
+    expect(openSettings).not.toHaveBeenCalled()
     expect(press("escape")).toBe(false)
     expect(close).not.toHaveBeenCalled()
-    const { action: _action, ...actionless } = episode("notice")
-    const notice = createHost([actionless])
-    expect(notice.press("return")).toBe(true)
-    expect(notice.openSurface).not.toHaveBeenCalled()
-    expect(notice.openSettings).not.toHaveBeenCalled()
+    setRows([])
+    expect(notificationCursor(host.read)).toBe(0)
+    expect(press("d")).toBe(true)
+    expect(press("return")).toBe(true)
+    expect(dispatch).toHaveBeenCalledTimes(1)
+    expect(openSurface).toHaveBeenCalledTimes(1)
+    expect(openSettings).not.toHaveBeenCalled()
   })
 
   it("routes a targeted review to the exact Auth account", () => {
@@ -91,27 +92,12 @@ describe("the notifications surface", () => {
 
   it("rejects fields outside the closed provider-only protocol action", () => {
     const decode = Schema.decodeUnknownSync(projectNotificationsDomain.snapshot.result, { onExcessProperty: "error" })
-    for (const field of ["credentials", "accountSubject", "path", "command", "extra"]) {
-      expect(() => decode({
-        snapshotPosition: 1,
-        notifications: [episode("provider", { kind: "open-auth-provider", providerId: "chatgpt", [field]: "forbidden" })],
-      })).toThrow()
+    const action = { kind: "open-auth-provider", providerId: "chatgpt" } as const
+    const snapshot = { snapshotPosition: 1, notifications: [episode("provider", action)] }
+    expect(decode(snapshot)).toEqual(snapshot)
+    for (const field of ["credentials", "accountSubject", "path", "command"]) {
+      const extra = { ...action, [field]: "forbidden" }
+      expect(() => decode({ ...snapshot, notifications: [episode("provider", extra)] })).toThrow(field)
     }
-  })
-
-  it("dismisses only through the explicit dismiss key, as the module's own mutation", async () => {
-    const { press, dispatch } = createHost()
-    expect(press("d")).toBe(true)
-    await Promise.resolve()
-    expect(dispatch).toHaveBeenCalledWith({ type: "project_notifications.dismiss", sourceId: "source-one", episodeId: "one" })
-    expect(dispatch).toHaveBeenCalledTimes(1)
-  })
-
-  it("dismisses and opens nothing when no row is visible", () => {
-    const { press, dispatch, openSettings } = createHost([])
-    expect(press("d")).toBe(true)
-    expect(press("return")).toBe(true)
-    expect(dispatch).not.toHaveBeenCalled()
-    expect(openSettings).not.toHaveBeenCalled()
   })
 })

@@ -54,22 +54,39 @@ const CONNECTION_LIMIT_FRAME = {
   },
 };
 
-describe("mapChatGptAdapterEvents error extraction", () => {
-  it("reads the quota discriminator from nested error.type when no code exists", async () => {
+async function standingAfter(error: ChatGptAdapterApiError) {
+  const owner = createProviderAvailability({ now: () => 1_000 });
+  try {
+    const availability = owner.forCandidates("default", [CHATGPT_CANDIDATE]);
+    observeChatGptQuotaFrame(error, CHATGPT_CANDIDATE, availability);
+    return availability.chatGptStanding(CHATGPT_CANDIDATE);
+  } finally {
+    await owner.dispose();
+  }
+}
+
+describe("ChatGPT stream errors and account availability", () => {
+  it("reads nested error.type and holds the account until resets_at", async () => {
     const error = await mapToError(USAGE_LIMIT_FRAME);
     expect(error.code).toBe("usage_limit_reached");
     expect(error.message).toContain("The usage limit has been reached");
+    expect(await standingAfter(error)).toMatchObject({
+      kind: "suppressed",
+      exhaustion: { resetsAtMs: 1_704_067_242_000 },
+    });
   });
 
-  it("prefers nested error.code over the generic error.type", async () => {
+  it("prefers a nested connection error code over its generic type and keeps the account live", async () => {
     const error = await mapToError(CONNECTION_LIMIT_FRAME);
     expect(error.code).toBe("websocket_connection_limit_reached");
+    expect(await standingAfter(error)).toEqual({ kind: "live" });
   });
 
-  it("keeps reading legacy top-level code/message frames", async () => {
-    const error = await mapToError({ type: "error", code: "usage_limit_reached", message: "limit hit" });
+  it("keeps the code, message and reset of a legacy top-level error", async () => {
+    const error = await mapToError({ type: "error", code: "usage_limit_reached", message: "limit hit", resets_at: 99 });
     expect(error.code).toBe("usage_limit_reached");
     expect(error.message).toContain("limit hit");
+    expect(await standingAfter(error)).toMatchObject({ kind: "suppressed", exhaustion: { resetsAtMs: 99_000 } });
   });
 
   it("reads response.failed quota codes from response.error.type", async () => {
@@ -78,28 +95,5 @@ describe("mapChatGptAdapterEvents error extraction", () => {
       response: { error: { type: "usage_limit_reached", message: "limit hit" } },
     });
     expect(error.code).toBe("usage_limit_reached");
-  });
-});
-
-describe("observeChatGptQuotaFrame nested payloads", () => {
-  it("records exhaustion and resets_at from a nested error frame", () => {
-    const availability = createProviderAvailability({ now: () => 1_000 }).forCandidates("default", [CHATGPT_CANDIDATE]);
-    observeChatGptQuotaFrame(USAGE_LIMIT_FRAME, CHATGPT_CANDIDATE, availability);
-    expect(availability.chatGptStanding(CHATGPT_CANDIDATE)).toMatchObject({
-      kind: "suppressed",
-      exhaustion: { resetsAtMs: 1_704_067_242_000 },
-    });
-  });
-
-  it("records nothing for a non-quota nested error", () => {
-    const availability = createProviderAvailability({ now: () => 1_000 }).forCandidates("default", [CHATGPT_CANDIDATE]);
-    observeChatGptQuotaFrame(CONNECTION_LIMIT_FRAME, CHATGPT_CANDIDATE, availability);
-    expect(availability.chatGptStanding(CHATGPT_CANDIDATE)).toEqual({ kind: "live" });
-  });
-
-  it("keeps reading the legacy top-level shape", () => {
-    const availability = createProviderAvailability({ now: () => 1_000 }).forCandidates("default", [CHATGPT_CANDIDATE]);
-    observeChatGptQuotaFrame({ type: "error", code: "usage_limit_reached", resets_at: 99 }, CHATGPT_CANDIDATE, availability);
-    expect(availability.chatGptStanding(CHATGPT_CANDIDATE)).toMatchObject({ kind: "suppressed", exhaustion: { resetsAtMs: 99_000 } });
   });
 });

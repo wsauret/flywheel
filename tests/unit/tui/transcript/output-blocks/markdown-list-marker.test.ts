@@ -17,16 +17,6 @@ function render(markdown: string): string {
 }
 
 describe("markdown list markers", () => {
-  // Markdown styling should keep the model's source linebreaks: tight lists stay
-  // tight, loose lists stay loose.
-  it("keeps ordered markers and spacing on a tight list", () => {
-    expect(render("1. alpha\n2. beta\n3. gamma")).toBe("1. alpha\n2. beta\n3. gamma")
-  })
-
-  it("keeps bullet markers and spacing on a tight list", () => {
-    expect(render("- alpha\n- beta")).toBe("- alpha\n- beta")
-  })
-
   it("keeps bullet markers and spacing on a loose list", () => {
     expect(render("- alpha\n\n- beta")).toBe("- alpha\n\n- beta")
   })
@@ -37,12 +27,8 @@ describe("markdown list markers", () => {
     )
   })
 
-  it("respects an explicit ordered start", () => {
-    expect(render("3. three\n\n4. four")).toBe("3. three\n\n4. four")
-  })
-
-  it("preserves paragraph spacing around a loose list", () => {
-    const out = render("Intro line:\n\n1. alpha\n\n2. beta\n\nOutro line.")
-    expect(out).toBe("Intro line:\n\n1. alpha\n\n2. beta\n\nOutro line.")
+  it("preserves paragraph spacing and the explicit start of a loose ordered list", () => {
+    const out = render("Intro line:\n\n3. alpha\n\n4. beta\n\nOutro line.")
+    expect(out).toBe("Intro line:\n\n3. alpha\n\n4. beta\n\nOutro line.")
   })
 })

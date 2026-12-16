@@ -1,132 +1,70 @@
-import { afterEach, describe, it, expect, beforeEach } from "bun:test"
+import { describe, it, expect, mock } from "bun:test"
 import { createPromptHistory } from "../../../../src/tui/components/composer/create-composer-history.js"
 
 describe("createPromptHistory", () => {
-  let appends: (readonly string[])[]
-  let rewrites: (readonly string[])[]
-  let history: ReturnType<typeof createPromptHistory>
-
-  beforeEach(() => {
-    appends = []
-    rewrites = []
-    history = createPromptHistory([], {
-      append: (lines) => { appends.push(lines); return Promise.resolve() },
-      rewrite: (entries) => { rewrites.push(entries); return Promise.resolve() },
+  it("preserves loaded history and batches only trimmed, nonblank, nonrepeated prompts", async () => {
+    const appends: (readonly string[])[] = []
+    const rewrites: (readonly string[])[] = []
+    const history = createPromptHistory(["old1", "old2"], {
+      append: async (lines) => { appends.push(lines) },
+      rewrite: async (entries) => { rewrites.push(entries) },
     })
-  })
-  afterEach(() => { history.dispose() })
-
-  it("add() appends non-empty trimmed prompt to history", () => {
-    history.add("  hello  ")
-    expect(history.entries()).toEqual(["hello"])
-  })
-
-  it("add() deduplicates consecutive identical entries", () => {
-    history.add("hello")
-    history.add("hello")
-    history.add("hello")
-    expect(history.entries()).toEqual(["hello"])
-  })
-
-  it("add() ignores empty/whitespace-only strings", () => {
-    history.add("")
-    history.add("   ")
-    history.add("\t\n")
-    expect(history.entries()).toEqual([])
+    try {
+      const before = history.entries()
+      await history.flush()
+      expect(appends).toEqual([])
+      expect(rewrites).toEqual([])
+      history.add("  a  ")
+      history.add("a")
+      history.add(" \t\n")
+      history.add("b")
+      expect(before).toEqual(["old1", "old2"])
+      expect(history.entries()).toEqual(["old1", "old2", "a", "b"])
+      await history.flush()
+      expect(appends).toEqual([["a", "b"]])
+      expect(rewrites).toEqual([])
+    } finally {
+      history.dispose()
+    }
   })
 
-  it("entries() is an immutable snapshot: add() produces a new array", () => {
-    history.add("a")
-    const before = history.entries()
-    history.add("b")
-    expect(before).toEqual(["a"])
-    expect(history.entries()).toEqual(["a", "b"])
-    expect(history.entries()).not.toBe(before)
+  it("rewrites only the newest 500 prompts when the next prompt exceeds the cap", async () => {
+    const initial = Array.from({ length: 500 }, (_, i) => `entry-${i}`)
+    const append = mock(async () => {})
+    const rewrite = mock(async (_entries: readonly string[]) => {})
+    const history = createPromptHistory(initial, { append, rewrite })
+    try {
+      history.add("new")
+      await history.flush()
+      expect(append).not.toHaveBeenCalled()
+      expect(rewrite).toHaveBeenCalledTimes(1)
+      expect(rewrite).toHaveBeenCalledWith([...initial.slice(1), "new"])
+    } finally {
+      history.dispose()
+    }
   })
 
-  it("orders entries oldest-first, including entries loaded from a prior session", () => {
-    const h = createPromptHistory(["old1", "old2"], {
-      append: () => Promise.resolve(),
-      rewrite: () => Promise.resolve(),
-    })
-    h.add("new1")
-    expect(h.entries()).toEqual(["old1", "old2", "new1"])
-    h.dispose()
-  })
-
-  it("history is capped at 500 entries via a rewrite, not an append", async () => {
-    const big = Array.from({ length: 600 }, (_, i) => `entry-${i}`)
-    const h = createPromptHistory(big, {
-      append: (lines) => { appends.push(lines); return Promise.resolve() },
-      rewrite: (entries) => { rewrites.push(entries); return Promise.resolve() },
-      debounceMs: 0,
-    })
-    h.add("new")
-    await h.flush()
-    expect(rewrites.length).toBe(1)
-    expect(appends.length).toBe(0)
-    const lastRewrite = rewrites[rewrites.length - 1]!
-    expect(lastRewrite.length).toBeLessThanOrEqual(500)
-    expect(lastRewrite[lastRewrite.length - 1]).toBe("new")
-    h.dispose()
-  })
-
-  it("DebouncedWriter coalesces rapid add() calls into a single append covering all of them", async () => {
-    const h = createPromptHistory([], {
-      append: (lines) => { appends.push(lines); return Promise.resolve() },
-      rewrite: (entries) => { rewrites.push(entries); return Promise.resolve() },
-      debounceMs: 50,
-    })
-    h.add("a")
-    h.add("b")
-    h.add("c")
-    await h.flush()
-    expect(appends.length).toBe(1)
-    expect(appends[0]).toEqual(["a", "b", "c"])
-    h.dispose()
-
-  })
   it("does not append entries already persisted by an in-flight write", async () => {
-    let releaseFirstAppend!: () => void
-    const firstAppend = new Promise<void>((resolve) => { releaseFirstAppend = resolve })
-    let appendCount = 0
-    const h = createPromptHistory([], {
-      append: (lines) => {
+    const first = Promise.withResolvers<void>()
+    const appends: (readonly string[])[] = []
+    const history = createPromptHistory([], {
+      append: async (lines) => {
         appends.push(lines)
-        appendCount++
-        return appendCount === 1 ? firstAppend : Promise.resolve()
+        if (appends.length === 1) await first.promise
       },
-      rewrite: (entries) => { rewrites.push(entries); return Promise.resolve() },
-      debounceMs: 0,
+      rewrite: async () => {},
     })
-    h.add("a")
-    await new Promise(resolve => setTimeout(resolve, 0))
-    h.add("b")
-    releaseFirstAppend()
-    await h.flush()
-    expect(appends).toEqual([["a"], ["b"]])
-    h.dispose()
+    try {
+      history.add("a")
+      const writing = history.flush()
+      expect(appends).toEqual([["a"]])
+      history.add("b")
+      const queued = history.flush()
+      first.resolve()
+      await Promise.all([writing, queued])
+      expect(appends).toEqual([["a"], ["b"]])
+    } finally {
+      history.dispose()
+    }
   })
-
-  it("does not schedule a write for a load with nothing new to add", () => {
-    createPromptHistory(["old1", "old2"], {
-      append: (lines) => { appends.push(lines); return Promise.resolve() },
-      rewrite: (entries) => { rewrites.push(entries); return Promise.resolve() },
-    })
-    expect(appends.length).toBe(0)
-    expect(rewrites.length).toBe(0)
-  })
-
-  it("only appends entries added this process, not entries already loaded from disk", async () => {
-    const h = createPromptHistory(["old"], {
-      append: (lines) => { appends.push(lines); return Promise.resolve() },
-      rewrite: (entries) => { rewrites.push(entries); return Promise.resolve() },
-      debounceMs: 0,
-    })
-    h.add("new")
-    await h.flush()
-    expect(appends).toEqual([["new"]])
-    h.dispose()
-  })
-
 })

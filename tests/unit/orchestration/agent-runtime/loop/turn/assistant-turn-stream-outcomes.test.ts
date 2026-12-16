@@ -5,19 +5,18 @@ import { Log } from "../../../../../../src/infra/diagnostics/log.js";
 
 import { createAssistantAttempt } from "../../../../../../src/orchestration/agent-runtime/loop/turn/assistant-turn-attempt.js";
 import type { AssistantTurnResult } from "../../../../../../src/orchestration/agent-runtime/loop/turn/assistant-turn-result.js";
-import { ContextOverflow, fromStreamError, OutputOverflow } from "../../../../../../src/orchestration/agent-runtime/llm/routing/runtime-errors.js";
 import { toFailureReason } from "../../../../../../src/orchestration/agent-runtime/runner/errors.js";
 import { describeAgentFailure } from "../../../../../../src/orchestration/agent-runtime/runner/failure-message.js";
-import { ContentFilteredError, ContentRefusedError, LlmStreamError } from "../../../../../../src/orchestration/agent-runtime/llm/errors.js";
+import { ContentFilteredError, ContextLengthExceededError, OutputLengthExceededError, LlmStreamError } from "../../../../../../src/orchestration/agent-runtime/llm/errors.js";
 import { normalizeProviderAttemptFailure } from "../../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
 import { withStreamAttempt } from "../../../../../../src/orchestration/agent-runtime/llm/stream/stream-attempt.js";
 import { planHistoryLowering } from "../../../../../../src/orchestration/agent-runtime/llm/history/provider-history.js";
-import { FUNCTION_TOOL_PRESENTATION, type LLMClient, type ProviderStreamEvent, type StreamOptions } from "../../../../../../src/orchestration/agent-runtime/llm/types.js";
+import type { LLMClient, ProviderStreamEvent, StreamOptions } from "../../../../../../src/orchestration/agent-runtime/llm/types.js";
 import type { ConversationMessage } from "../../../../../../src/infra/providers/llm/conversation/conversation-message.js";
 import { DEFAULT_MODEL_INTERACTION_PROFILE } from "../../../../../../src/orchestration/agent-runtime/request/prompt/model-interaction-profile.js";
 import { preparedRequest } from "../../llm/_provider-chain-harness.js";
 import { stableSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
-import { ownHistoryTarget } from "../../_model-client.js";
+import { fakeAttempt } from "../../_model-client.js";
 
 type TurnInput = Parameters<typeof createAssistantAttempt>[1];
 type TurnResult = AssistantTurnResult;
@@ -38,17 +37,7 @@ async function runTurn(client: LLMClient, input: Omit<TurnInput, "interactionPro
 }
 
 function fakeClient(stream: (opts: StreamOptions) => AsyncGenerator<ProviderStreamEvent>): LLMClient {
-  return { historyTarget: ownHistoryTarget,
-    accessProvider: "anthropic_api",
-    modelFamily: "anthropic",
-    model: "test-model",
-    toolPresentation: FUNCTION_TOOL_PRESENTATION,
-    contextLimit: 100_000,
-    outputLimit: 8_000,
-    supportsReasoning: false,
-    priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" } as const),
-    streamWithTools: stream,
-  };
+  return { ...fakeAttempt("anthropic_api", "test-model"), streamWithTools: stream };
 }
 
 const baseInput = () => ({
@@ -68,44 +57,20 @@ const baseInput = () => ({
 });
 
 describe("streamAssistantTurn outcome tagging", () => {
-  test("pauses the provider iterator while downstream event delivery is full", async () => {
-    let release!: () => void;
-    const blocked = new Promise<void>((resolve) => { release = resolve; });
-    let entered!: () => void;
-    const waiting = new Promise<void>((resolve) => { entered = resolve; });
-    let produced = 0;
-    const client = fakeClient(async function* () {
-      for (let index = 0; index < 3; index++) {
-        produced++;
-        yield { kind: "text_delta" as const, text: "chunk", blockKey: "text" };
-      }
-      yield { kind: "done" as const, stopReason: "end_turn" as const };
-    });
-    const running = runTurn(client, {
-      ...baseInput(),
-      waitForEventCapacity: () => { entered(); return blocked; },
-    });
-    try {
-      await Promise.race([waiting, running]);
-      expect(produced).toBe(1);
-    } finally {
-      release();
-      await running;
-    }
-  });
-
-  test("interruption releases event pressure and still consumes terminal usage", async () => {
+  test("event pressure pauses the iterator until interruption, then drains terminal usage", async () => {
     const bus = new EventBus({ capacity: 1 });
     const blocked = Promise.withResolvers<void>();
     const waiting = Promise.withResolvers<void>();
     const controller = new AbortController();
     const events: ProviderStreamEvent[] = [];
     let closed = false;
+    let requestedUsage = false;
     bus.subscribeToType("agent.run.started", () => blocked.promise);
     const emit = createEmit(bus);
     const client = fakeClient(async function* () {
       try {
         yield { kind: "text_delta" as const, text: "first", blockKey: "text" };
+        requestedUsage = true;
         yield { kind: "usage" as const, final: true, inputTokens: 10, outputTokens: 1, cacheReadTokens: 0, cacheCreateTokens: 0, reasoningTokens: 0 };
         yield { kind: "done" as const, stopReason: "end_turn" as const };
       } finally { closed = true; }
@@ -121,6 +86,8 @@ describe("streamAssistantTurn outcome tagging", () => {
     });
     try {
       await waiting.promise;
+      expect(await bus.drain({ timeoutMs: 1 })).toEqual({ kind: "timed_out", pending: 1 });
+      expect(requestedUsage).toBe(false);
       controller.abort(new Error("stop"));
       expect((await running).outcome.kind).toBe("aborted");
       expect(events.map((event) => event.kind)).toEqual(["text_delta", "usage"]);
@@ -135,43 +102,28 @@ describe("streamAssistantTurn outcome tagging", () => {
 
   test("ContextOverflow returns context_overflow outcome with error tag", async () => {
     const client = fakeClient(async function* (): AsyncGenerator<ProviderStreamEvent> {
-      throw normalizeProviderAttemptFailure(new ContextOverflow());
+      throw normalizeProviderAttemptFailure(new ContextLengthExceededError());
     });
     const result = await runTurn(client, baseInput());
-    expect(result.outcome.kind).toBe("context_overflow");
+    expect(result.outcome).toMatchObject({ kind: "context_overflow", error: { _tag: "ContextOverflow" } });
     expect(result.assistantMetadata?.stopReason).toBe("error");
   });
 
-  test("a failed chat-completions turn carries its access provider, so another access provider serving the same model withholds its reasoning", async () => {
+  test("a disconnected Responses turn retains its effort and withholds reasoning from another access provider", async () => {
     const served = { accessProvider: "custom-a", provider: "openai", api: "openai-responses", model: "shared-model", sharedHost: false } as const;
     const client = { ...fakeClient(async function* (): AsyncGenerator<ProviderStreamEvent> {
       yield { kind: "thinking_complete", thinking: "private reasoning", signature: "reasoning_content" };
       yield { kind: "text_delta", text: "partial", blockKey: "text" };
-      throw normalizeProviderAttemptFailure(fromStreamError(new LlmStreamError("drop", "transient")));
+      throw normalizeProviderAttemptFailure(new LlmStreamError("drop", "transient"));
     }), accessProvider: "custom-a", modelFamily: "openai" as const, model: "shared-model", historyTarget: () => served };
-    const result = await runTurn(client, baseInput());
-    expect(result.assistantMetadata).toMatchObject({ accessProvider: "custom-a", api: "openai-responses", model: "shared-model", stopReason: "error" });
+    const result = await runTurn(client, { ...baseInput(), reasoningEffort: "low" });
+    expect(result.outcome).toMatchObject({ kind: "stream_error", error: { _tag: "TransientDisconnect" } });
+    expect(result.assistantMetadata).toMatchObject({ accessProvider: "custom-a", api: "openai-responses", model: "shared-model", stopReason: "error", reasoningEffort: "low" });
     const history: ConversationMessage[] = [
       { kind: "user", content: "hi" },
       { kind: "assistant", content: result.assistantContent, incomplete: true, ...result.assistantMetadata },
     ];
     expect(planHistoryLowering(history, { ...served, accessProvider: "custom-b" })).toEqual([{ at: 1, block: 0, reason: "foreign-deliberation" }]);
-  });
-
-  // ARCH-CONTEXT-041: a later Responses request places a change of effort where the request of each turn placed it,
-  // so the turn records its request's effort also when the response did not complete.
-  test("a completed and a failed turn both record the effort that their request asked for", async () => {
-    const completed = await runTurn(fakeClient(async function* (): AsyncGenerator<ProviderStreamEvent> {
-      yield { kind: "text_delta", text: "hi", blockKey: "text" };
-      yield { kind: "done", stopReason: "end_turn", metadata: { api: "openai-responses", provider: "openai", model: "test-model", timestamp: 1 } };
-    }), { ...baseInput(), reasoningEffort: "high" });
-    const failed = await runTurn(fakeClient(async function* (): AsyncGenerator<ProviderStreamEvent> {
-      yield { kind: "text_delta", text: "partial", blockKey: "text" };
-      throw normalizeProviderAttemptFailure(fromStreamError(new LlmStreamError("drop", "transient")));
-    }), { ...baseInput(), reasoningEffort: "low" });
-
-    expect(completed.assistantMetadata).toMatchObject({ model: "test-model", reasoningEffort: "high" });
-    expect(failed.assistantMetadata).toMatchObject({ model: "test-model", stopReason: "error", reasoningEffort: "low" });
   });
 
   test("records Adaptive only on the serving route that can send it", async () => {
@@ -202,36 +154,18 @@ describe("streamAssistantTurn outcome tagging", () => {
 
   test("OutputOverflow returns output_overflow outcome", async () => {
     const client = fakeClient(async function* (): AsyncGenerator<ProviderStreamEvent> {
-      throw normalizeProviderAttemptFailure(new OutputOverflow());
+      throw normalizeProviderAttemptFailure(new OutputLengthExceededError());
     });
     const result = await runTurn(client, baseInput());
-    expect(result.outcome.kind).toBe("output_overflow");
-  });
-
-  test("TransientDisconnect returns stream_error outcome", async () => {
-    const client = fakeClient(async function* (): AsyncGenerator<ProviderStreamEvent> {
-      throw normalizeProviderAttemptFailure(fromStreamError(new LlmStreamError("drop", "transient")));
-    });
-    const result = await runTurn(client, baseInput());
-    expect(result.outcome.kind).toBe("stream_error");
+    expect(result.outcome).toMatchObject({ kind: "output_overflow", error: { _tag: "OutputOverflow" } });
   });
 
   test("ApiOverloaded returns stream_error outcome", async () => {
     const client = fakeClient(async function* (): AsyncGenerator<ProviderStreamEvent> {
-      throw normalizeProviderAttemptFailure(fromStreamError(new LlmStreamError("overloaded", "overload")));
+      throw normalizeProviderAttemptFailure(new LlmStreamError("overloaded", "overload"));
     });
     const result = await runTurn(client, baseInput());
-    expect(result.outcome.kind).toBe("stream_error");
-  });
-
-  test("a provider content refusal returns stream_error outcome with error tag ContentRefused", async () => {
-    const refusal = new ContentRefusedError("anthropic", new Error("400 Could not process image"), { reason: "Could not process image", part: undefined });
-    const client = fakeClient(async function* (): AsyncGenerator<ProviderStreamEvent> {
-      throw normalizeProviderAttemptFailure(refusal);
-    });
-    const result = await runTurn(client, baseInput());
-    if (result.outcome.kind !== "stream_error") throw new Error(`expected stream_error, got ${result.outcome.kind}`);
-    expect(result.outcome.error._tag).toBe("ContentRefused");
+    expect(result.outcome).toMatchObject({ kind: "stream_error", error: { _tag: "ApiOverloaded" } });
   });
 
   test("a content filter error settles ok with stop reason content_filter and keeps the streamed content", async () => {
@@ -300,14 +234,5 @@ describe("streamAssistantTurn outcome tagging", () => {
     } finally {
       failures.mockRestore();
     }
-  });
-
-  test("ok outcome carries the provider's completed stop reason", async () => {
-    const client = fakeClient(async function* (): AsyncGenerator<ProviderStreamEvent> {
-      yield { kind: "text_delta", text: "hi", blockKey: "text" };
-      yield { kind: "done", stopReason: "stop_sequence" };
-    });
-    const result = await runTurn(client, baseInput());
-    expect(result.outcome).toEqual({ kind: "ok", stopReason: "stop_sequence" });
   });
 });

@@ -12,12 +12,15 @@ function sessionIdOf(event: FrontendEvent): string | undefined {
 }
 
 describe("RuntimeUiBus", () => {
-  test("overflow does not turn the query-only domain into a live recovery stream", async () => {
+  test("a listener receives the published patch but no recovery stream for query-only overflow", async () => {
     const bus = createRuntimeUiBus({ maxPendingDeliveries: 1 })
     const events: FrontendEvent[] = []
     bus.addListener((event) => { events.push(event) })
     try {
-      const admitted = bus.publish(input())
+      const admitted = bus.publish(input("s2"))
+      expect(admitted.position).toBeGreaterThan(admitted.prevPosition)
+      expect(admitted.cursor).toEqual({ scope: "session", domain: "session", sessionId: "s2" })
+      expect(admitted.payload).toEqual({ kind: "session.removed" })
       bus.publish({
         cursor: { scope: "workspace", domain: "runtime" },
         payload: { kind: "runtime.invalidate", reason: "reconnect_required" },
@@ -27,29 +30,6 @@ describe("RuntimeUiBus", () => {
     } finally {
       await bus.clear()
     }
-  })
-
-  test("publish synchronously mints and returns an ordered patch", () => {
-    const bus = createRuntimeUiBus()
-    const patch = bus.publish(input())
-
-    expect(patch.position).toBeGreaterThan(patch.prevPosition)
-    expect(patch.cursor).toEqual({ scope: "session", domain: "session", sessionId: "s1" })
-    expect(patch.payload).toEqual({ kind: "session.removed" })
-    bus.clear()
-  })
-
-  test("a patch published immediately after subscription acquisition is delivered", async () => {
-    const bus = createRuntimeUiBus()
-    const events: FrontendEvent[] = []
-    const listener = (event: FrontendEvent) => events.push(event)
-
-    bus.addListener(listener)
-    const patch = bus.publish(input("s2"))
-    await bus.drain()
-
-    expect(events).toEqual([{ type: "patch", patch }])
-    bus.clear()
   })
 
   test("listener failures are isolated and the subscriber receives the next patch", async () => {
@@ -75,7 +55,7 @@ describe("RuntimeUiBus", () => {
     await bus.drain()
 
     expect(received).toEqual(["a", "other:a", "b", "other:b"])
-    bus.clear()
+    await bus.clear()
   })
 
   test("burst deliveries reach every listener in publish order, and a removed listener still receives what was published to it", async () => {
@@ -109,41 +89,18 @@ describe("RuntimeUiBus", () => {
     expect(received).toEqual([])
   })
 
-  test("durable overload emits cursor invalidations instead of growing pending forever", async () => {
+  test("overflow invalidates each affected cursor once, after the queued patches in order", async () => {
     const bus = createRuntimeUiBus({ maxPendingDeliveries: 2 })
-    const received: string[] = []
-    const invalidated: string[] = []
-    bus.addListener((event) => {
-      if (event.type !== "patch" || event.patch.cursor.scope !== "session") return
-      if (event.patch.payload.kind === "runtime.invalidate") invalidated.push(event.patch.cursor.sessionId)
-      else received.push(event.patch.cursor.sessionId)
-    })
-
-    for (const sessionId of ["a", "b", "c", "d"]) bus.publish(input(sessionId))
-    await bus.drain()
-
-    expect(received).toEqual(["a", "b"])
-    expect(invalidated).toEqual(["c", "d"])
-    bus.clear()
-  })
-
-  test("the overflow invalidation rides the ordered lane after the queued backlog, once per cursor", async () => {
-    const bus = createRuntimeUiBus({ maxPendingDeliveries: 1 })
     const order: string[] = []
     bus.addListener((event) => {
       if (event.type !== "patch" || event.patch.cursor.scope !== "session") return
       order.push(`${event.patch.payload.kind}:${event.patch.cursor.sessionId}`)
     })
 
-    bus.publish(input("a"))
-    // Both overflowing publishes hit the SAME cursor: exactly one invalidation
-    // is minted, and it is delivered AFTER the queued patch for `a` -- in
-    // publish order, not out-of-band ahead of the backlog it supersedes.
-    bus.publish(input("b"))
-    bus.publish(input("b"))
+    for (const sessionId of ["a", "b", "c", "c", "d"]) bus.publish(input(sessionId))
     await bus.drain()
 
-    expect(order).toEqual(["session.removed:a", "runtime.invalidate:b"])
-    bus.clear()
+    expect(order).toEqual(["session.removed:a", "session.removed:b", "runtime.invalidate:c", "runtime.invalidate:d"])
+    await bus.clear()
   })
 })

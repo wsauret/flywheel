@@ -3,25 +3,15 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createModelsClient } from "../../../../../../src/infra/providers/llm/models/models.js";
+import { combinedModelsDevProviders, modelsDevDocument, type MutableModelsDevProvider } from "../../../../../helpers/model-catalog-fixtures.js";
 
 const originalFetch = globalThis.fetch;
 const temporaryDirectories: string[] = [];
 
-interface CatalogModels {
-  readonly [model: string]: { readonly id: string; readonly family?: string; readonly name?: string };
-}
-
-function modelsDocument(models: CatalogModels): string {
-  const providers = Object.fromEntries(Array.from({ length: 10 }, (_, index) => {
-    const provider = index === 0 ? "anthropic" : `provider-${index}`;
-    return [provider, { name: provider, models: index === 0 ? models : { [`model-${index}`]: { id: `model-${index}` } } }];
-  }));
-  const modelMap = Object.fromEntries(Object.entries(providers).flatMap(([providerId, provider]) =>
-    Object.values(provider.models).map((model) => {
-      const identity = `${providerId}/${model.id}`;
-      return [identity, { ...model, id: identity }];
-    })));
-  return JSON.stringify({ models: modelMap, providers });
+function modelsDocument(models: MutableModelsDevProvider["models"]): string {
+  const providers = modelsDevDocument();
+  providers.anthropic = { name: "anthropic", models };
+  return JSON.stringify(combinedModelsDevProviders(providers));
 }
 
 function snapshotFile(): string {
@@ -43,7 +33,7 @@ function unreachableModelsDev() {
   return { requests: () => requests };
 }
 
-function archivedClientFor(models: CatalogModels) {
+function archivedClientFor(models: MutableModelsDevProvider["models"]) {
   const file = snapshotFile();
   fs.writeFileSync(file, modelsDocument(models));
   unreachableModelsDev();
@@ -91,18 +81,14 @@ describe("Anthropic catalog tokenizer resolution", () => {
     expect(client.getTokenizerIdentity("claude-opus-5")).toBeUndefined();
   });
 
-  test("resolves from the bundled catalog without a models.dev request when no archive exists", () => {
+  test("uses the bundled catalog offline until a refresh publishes a newer Claude model", async () => {
     const modelsDev = unreachableModelsDev();
     const client = createModelsClient(snapshotFile());
 
     expect(client.getTokenizerIdentity("claude-opus-4.7")).toBe("ClaudeV47");
     expect(client.getTokenizerIdentity("claude-sonnet-4.6")).toBe("ClaudeV3");
-    expect(modelsDev.requests()).toBe(0);
-  });
-
-  test("resolves a Claude model newer than the current catalog after a refresh publishes it", async () => {
-    const client = createModelsClient(snapshotFile());
     expect(client.getTokenizerIdentity("claude-opus-5.9")).toBeUndefined();
+    expect(modelsDev.requests()).toBe(0);
 
     globalThis.fetch = Object.assign(
       async () => new Response(modelsDocument({ "claude-opus-5-9": { id: "claude-opus-5-9", family: "claude-opus" } }), { status: 200 }),

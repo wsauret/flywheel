@@ -148,10 +148,11 @@ function setup(client: ReturnType<typeof fakeClient>, ssh: ReturnType<typeof fak
 }
 
 describe("flywheel remote machines setup", () => {
-  test("over SSH: passes SSH's question to the person, pairs from the link the machine shows, clones, sends the profile, and opens the project", async () => {
-    const client = fakeClient()
+  test("over SSH: passes SSH's question to the person, pairs by key despite duplicate names, clones, sends the profile, and opens the project", async () => {
+    const other = box({ runtimeId: "other-machine", projects: [placement("placement-other", "other")] })
+    const client = fakeClient({ paired: [other, box()] })
     const ssh = fakeSsh({ questions: ["Enter passphrase for key '/home/me/.ssh/id_ed25519': "], output: ["Scan this code with your phone's camera:", "  ▄▄▄ ▄ ▄▄▄", LINK, "The code expires at 10:00."], status: 0 })
-    const run = setup(client, ssh, ["the passphrase", "octocat/Spoon-Knife", "work", ""])
+    const run = setup(client, ssh, ["the passphrase", "octocat/Spoon-Knife", "wOrK", ""])
     const status = await runMachineSetup(["ssh", "-i", "/keys/a b.pem", "ubuntu@203.0.113.7"], run.deps)
     expect({ status, errors: run.errors }).toEqual({ status: 0, errors: [] })
     const [only] = ssh.runs
@@ -237,29 +238,13 @@ describe("flywheel remote machines setup", () => {
     expect(run.opened).toEqual([`${MACHINE}.placement-octocat-Spoon-Knife`])
   })
 
-  test("with a terminal, --repository and --profile answer their questions", async () => {
+  test("with a terminal, --repository and a profile id answer their questions", async () => {
     const client = fakeClient()
     const run = setup(client, fakeSsh(PAIRING), [""])
-    expect(await runMachineSetup(["--repository", "octocat/Spoon-Knife", "--profile", "work", "ssh", "ubuntu@203.0.113.7"], run.deps)).toBe(0)
+    expect(await runMachineSetup(["--repository", "octocat/Spoon-Knife", "--profile", "team-2", "ssh", "ubuntu@203.0.113.7"], run.deps)).toBe(0)
     expect(run.asked.map(({ question }) => question)).toEqual(["Open Spoon-Knife on box in this terminal now? Press Enter to open it, or type no to finish: "])
-    expect(run.sent).toEqual([{ selection: { runtimeId: MACHINE, placementId: "placement-octocat-Spoon-Knife" }, profileId: "work" }])
+    expect(run.sent).toEqual([{ selection: { runtimeId: MACHINE, placementId: "placement-octocat-Spoon-Knife" }, profileId: "team-2" }])
     expect(run.opened).toEqual([`${MACHINE}.placement-octocat-Spoon-Knife`])
-  })
-
-  test("with no terminal, the flags and the SSH command carry setup to its end, the GitHub sign-in included, and it asks nothing and opens nothing", async () => {
-    const client = fakeClient({ clones: new Map([["me/private", [REFUSED]]]) })
-    const ssh = fakeSsh(PAIRING, {
-      say: ["! First copy your one-time code: ABCD-1234", "Open this URL to continue in your web browser: https://github.com/login/device"],
-      output: ["flywheel-github signed-in"],
-      status: 0,
-    })
-    const run = setup(client, ssh, [], { interactive: false })
-    expect({ status: await runMachineSetup(["--repository", "me/private", "ssh", "ubuntu@203.0.113.7"], run.deps), errors: run.errors }).toEqual({ status: 0, errors: [] })
-    expect(run.asked).toEqual([])
-    expect(run.printed).toContain("To sign box in to GitHub, enter the code ABCD-1234 at https://github.com/login/device.")
-    expect(run.printed.at(-1)).toBe("To open it later, run `flywheel --remote`.")
-    expect(run.sent).toEqual([])
-    expect(run.opened).toEqual([])
   })
 
   test("with no terminal, a machine with no project and no --repository stops setup with the flag it needs", async () => {
@@ -282,7 +267,7 @@ describe("flywheel remote machines setup", () => {
     expect(run.errors[0]).toStartWith("SSH asked \"Enter passphrase for key '/home/me/.ssh/id_ed25519':\", and setup has no terminal to ask it on.")
   })
 
-  test("reads the code from the line gh prints when it copied the code to the clipboard, and leaves out a clipboard failure's reason", async () => {
+  test("without a terminal, uses the clipboard code and trusted GitHub URL, hides clipboard errors, and finishes without prompts or opening the project", async () => {
     const client = fakeClient({ clones: new Map([["me/private", [REFUSED]]]) })
     const ssh = fakeSsh(PAIRING, {
       say: ["! Failed to copy one-time code to the clipboard", "  exec: \"pbcopy\": executable file not found in $PATH", "! One-time code (WXYZ-9876) copied to clipboard", "Open this URL to continue in your web browser: https://github.com/login/device?evil=1"],
@@ -290,7 +275,11 @@ describe("flywheel remote machines setup", () => {
       status: 0,
     })
     const run = setup(client, ssh, [], { interactive: false })
-    expect(await runMachineSetup(["--repository", "me/private", "ssh", "ubuntu@203.0.113.7"], run.deps)).toBe(0)
+    expect({ status: await runMachineSetup(["--repository", "me/private", "ssh", "ubuntu@203.0.113.7"], run.deps), errors: run.errors }).toEqual({ status: 0, errors: [] })
+    expect(run.asked).toEqual([])
+    expect(run.printed.at(-1)).toBe("To open it later, run `flywheel --remote`.")
+    expect(run.sent).toEqual([])
+    expect(run.opened).toEqual([])
     expect(run.printed).toContain("To sign box in to GitHub, enter the code WXYZ-9876 at https://github.com/login/device.")
     expect(run.printed.some((line) => line.includes("pbcopy") || line.includes("clipboard"))).toBe(false)
     // The page this computer opens is GitHub's, never an address the machine wrote.
@@ -317,19 +306,11 @@ describe("flywheel remote machines setup", () => {
     expect(ssh.runs).toHaveLength(1)
   })
 
-  test("--profile and the profile question take a profile's id as well as its name", async () => {
-    const flagged = setup(fakeClient(), fakeSsh(PAIRING), [], { interactive: false })
-    expect(await runMachineSetup(["--repository", "octocat/Spoon-Knife", "--profile", "team-2", "ssh", "ubuntu@203.0.113.7"], flagged.deps)).toBe(0)
-    expect(flagged.sent.map(({ profileId }) => profileId)).toEqual(["team-2"])
-    const asked = setup(fakeClient(), fakeSsh(PAIRING), ["team-2"])
-    expect(await runMachineSetup(["--repository", "octocat/Spoon-Knife", "--no-open", "ssh", "ubuntu@203.0.113.7"], asked.deps)).toBe(0)
-    expect(asked.sent.map(({ profileId }) => profileId)).toEqual(["team-2"])
-  })
-
   test("a typed SSH command passes its leading NAME=value words to SSH's environment, and a line the shell would run differently is refused with an example", async () => {
     const ssh = fakeSsh(PAIRING)
-    const run = setup(fakeClient(), ssh, ["ssh ubuntu@203.0.113.7 > out.txt", "ssh $HOST", "AWS_PROFILE=sandbox ssh -i ~/keys/a.pem -o 'ProxyCommand=sh -c \"aws ssm start-session --target %h\"' ubuntu@i-0abc", ""])
+    const run = setup(fakeClient(), ssh, ["ssh ubuntu@203.0.113.7 > out.txt", "ssh $HOST", "AWS_PROFILE=sandbox ssh -i ~/keys/a.pem -o 'ProxyCommand=sh -c \"aws ssm start-session --target %h\"' ubuntu@i-0abc", "team-2"])
     expect(await runMachineSetup(["--repository", "octocat/Spoon-Knife", "--no-open"], run.deps)).toBe(0)
+    expect(run.sent.map(({ profileId }) => profileId)).toEqual(["team-2"])
     expect(run.printed.slice(0, 2)).toEqual([
       "Type the SSH command alone, without |, ;, &, <, > or other shell operators, for example ssh ubuntu@203.0.113.7.",
       "Write each path in full or start it with ~, without $ variables, for example ssh -i ~/.ssh/key.pem ubuntu@203.0.113.7.",
@@ -337,14 +318,6 @@ describe("flywheel remote machines setup", () => {
     expect(ssh.runs).toHaveLength(1)
     expect(ssh.runs[0]?.env).toEqual({ AWS_PROFILE: "sandbox" })
     expect(ssh.runs[0]?.command.slice(0, -1)).toEqual(["ssh", "-i", `${process.env.HOME}/keys/a.pem`, "-o", "ProxyCommand=sh -c \"aws ssm start-session --target %h\"", "ubuntu@i-0abc"])
-  })
-
-  test("pairing selects the machine whose key the link names, also when another paired machine has the same name", async () => {
-    const other = box({ runtimeId: "other-machine", projects: [placement("placement-other", "other")] })
-    const client = fakeClient({ paired: [other, box()] })
-    const run = setup(client, fakeSsh(PAIRING), [], { interactive: false })
-    expect(await runMachineSetup(["--repository", "octocat/Spoon-Knife", "--profile", "Work", "ssh", "ubuntu@203.0.113.7"], run.deps)).toBe(0)
-    expect(run.sent).toEqual([{ selection: { runtimeId: MACHINE, placementId: "placement-octocat-Spoon-Knife" }, profileId: "work" }])
   })
 
   test("an option setup does not take exits 2 with the usage", async () => {
@@ -370,8 +343,9 @@ describe("flywheel remote machines setup", () => {
   test("a help flag after the ssh word goes to SSH, so setup connects instead of printing its help", async () => {
     const ssh = fakeSsh(PAIRING)
     const run = setup(fakeClient({ paired: [box()] }), ssh, [], { interactive: false })
-    expect(await runMachineSetup(["--repository", "octocat/Spoon-Knife", "ssh", "-h", "ubuntu@203.0.113.7"], run.deps)).toBe(0)
+    expect(await runMachineSetup(["--repository", "octocat/Spoon-Knife", "--profile", "Work", "ssh", "-h", "ubuntu@203.0.113.7"], run.deps)).toBe(0)
     expect(ssh.runs[0]?.command.slice(0, 3)).toEqual(["ssh", "-h", "ubuntu@203.0.113.7"])
+    expect(run.sent.map(({ profileId }) => profileId)).toEqual(["work"])
   })
 
   test("Ctrl+C at a question stops setup with exit status 130", async () => {

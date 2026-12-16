@@ -359,7 +359,7 @@ describe("request-owned fallback through SDK adapters and runtime settlement", (
     expect(f.availability.genericEntryCount()).toBe(1)
   })
 
-  test("a throttled account is retried in place, then hands the turn to the next account before direct API", async () => {
+  test("retries the throttled account in place before falling back to the direct API", async () => {
     const f = await fixture({ failures: [new Anthropic.RateLimitError(429, { error: { message: "rate limit exceeded" } }, "rate limit exceeded", new Headers())] })
     expect(await f.run()).toEqual({ kind: "completed" })
     expect(f.wires.map((wire) => wire.account)).toEqual(["account-0", "account-0", "account-0", "account-0", "anthropic_api"])
@@ -382,7 +382,6 @@ describe("request-owned fallback through SDK adapters and runtime settlement", (
     expect(await f.run()).toEqual({ kind: "completed" })
     expect(f.wires.map((wire) => wire.account)).toEqual(["account-0", "anthropic_api"])
     expect(f.authConditions).toEqual([condition])
-    expect(f.order.indexOf("audit:model.response_received")).toBeLessThan(f.order.indexOf("wire:anthropic_api"))
     assertAccounting(f, true)
     expect(f.availability.serviceEntryCount()).toBe(0)
   })
@@ -397,7 +396,7 @@ describe("request-owned fallback through SDK adapters and runtime settlement", (
   test.each([
     { responses: 1, wires: 2 },
     { responses: 3, wires: 3 },
-  ])("a response whose reasoning repeats itself is resampled on the same provider and the last attempt runs without reasoning and is accepted ($responses looping)", async ({ responses, wires }) => {
+  ])("resamples looping reasoning on the same provider and disables reasoning only on the third attempt ($responses looping)", async ({ responses, wires }) => {
     const text = readFileSync(join(import.meta.dir, "../../../fixtures/reasoning-repetition/loop.txt"), "utf8")
     const f = await fixture({ failures: [], loopingReasoning: { responses, text }, measuredFailures: true })
     expect(await f.run()).toEqual({ kind: "completed" })

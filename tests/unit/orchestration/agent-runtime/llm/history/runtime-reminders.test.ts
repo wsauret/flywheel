@@ -97,29 +97,6 @@ test("reminders are ordinary history and a model change reaches the next request
   expect(dateUpdate).toHaveLength(1);
   expect(parsed(dateUpdate[0])).toEqual({ kind: "date", date: localDate(), changed: true });
   expect(sonnet([...dated, ...dateUpdate], "/scratch")).toEqual([]);
-  const extendedInitial = shellReminders("claude-opus-4-6", 1_000_000)([{ kind: "user", origin: "human", content: "Hi." }], "/scratch");
-  expect(extendedInitial[1]?.content).toBe("<system-reminder>\nThe model that answers is Opus 4.6 (1M context), with the model ID claude-opus-4-6[1m]. Its training data ends in May 2025. Its context window holds 1,000,000 tokens.\n</system-reminder>");
-  const unknown = shellReminders("claude-unknown-8", 200_000);
-  expect(unknown([{ kind: "user", origin: "human", content: "Hi." }], "/scratch")[1]?.content).toBe("<system-reminder>\nThe model that answers has the model ID claude-unknown-8. Its context window holds 200,000 tokens.\n</system-reminder>");
-  const linked = temporaryDirectory("claude-reminder-worktree-");
-  const gitDirectory = join(linked, "metadata");
-  const nested = join(linked, "nested");
-  mkdirSync(gitDirectory);
-  mkdirSync(nested);
-  writeFileSync(join(linked, ".git"), "gitdir: metadata\n");
-  writeFileSync(join(gitDirectory, "commondir"), "../main\n");
-  const worktree = sonnet(resumed, nested);
-  expect(parsed(worktree[0], "/scratch")).toEqual({ kind: "environment-update", workingDirectory: nested, isWorktree: true, isGitRepo: true });
-  // Entering a worktree also states how to work in one: stay in it, and do not pop the stash list that every checkout shares.
-  expect(worktree[0]?.content).toContain("git stash apply <hash>");
-  const unshelled = sonnet(resumed, nested, NO_SHELL);
-  expect(unshelled[0]?.content).toContain("The working directory is a linked worktree");
-  expect(unshelled[0]?.content).not.toContain("git stash");
-  expect(parsed(unshelled[0], "/scratch")).toEqual(parsed(worktree[0], "/scratch"));
-  expect(sonnet([...resumed, ...worktree], nested)).toEqual([]);
-  const exited = sonnet([...resumed, ...worktree], "/scratch");
-  expect(parsed(exited[0], nested)).toEqual({ kind: "environment-update", workingDirectory: "/scratch", isWorktree: false, isGitRepo: false });
-  expect(exited[0]?.content).not.toContain("git stash");
 });
 
 test("a new local date, a new model, and a move of the chat reach the next request, a tool round included", () => {
@@ -150,8 +127,9 @@ test("a new local date, a new model, and a move of the chat reach the next reque
 test("parsing reads back the facts of every reminder the producer writes", () => {
   setSystemTime(new Date(2026, 9, 7, 12));
   const cwd = "/scratch/a<b>&\n";
-  const [environment, model, date] = shellReminders("claude-opus-4-6", 1_000_000)([{ kind: "user", origin: "human", content: "Hi." }], cwd)
-    .map((message) => parsed(message));
+  const opening = shellReminders("claude-opus-4-6", 1_000_000)([{ kind: "user", origin: "human", content: "Hi." }], cwd);
+  expect(opening[1]?.content).toBe("<system-reminder>\nThe model that answers is Opus 4.6 (1M context), with the model ID claude-opus-4-6[1m]. Its training data ends in May 2025. Its context window holds 1,000,000 tokens.\n</system-reminder>");
+  const [environment, model, date] = opening.map((message) => parsed(message));
   expect(environment).toMatchObject({ kind: "environment", workingDirectory: cwd, isWorktree: false, isGitRepo: false, platform: process.platform });
   expect(model).toEqual({
     kind: "model", modelId: "claude-opus-4-6[1m]", displayName: "Opus 4.6 (1M context)", knowledgeCutoff: "May 2025", contextWindow: 1_000_000,
@@ -159,6 +137,7 @@ test("parsing reads back the facts of every reminder the producer writes", () =>
   });
   expect(date).toEqual({ kind: "date", date: "2026-10-07", changed: false });
   const unknown = shellReminders("claude-unknown-8", 200_000)([{ kind: "user", origin: "human", content: "Hi." }], cwd)[1];
+  expect(unknown?.content).toBe("<system-reminder>\nThe model that answers has the model ID claude-unknown-8. Its context window holds 200,000 tokens.\n</system-reminder>");
   expect(parsed(unknown)).toEqual({ kind: "model", modelId: "claude-unknown-8", contextWindow: 200_000, text: "The model that answers has the model ID claude-unknown-8. Its context window holds 200,000 tokens." });
 });
 
@@ -226,7 +205,7 @@ test("a route that takes over a turn after another route's partial output states
   expect(haiku([...history.slice(0, -1), { kind: "assistant", content: "Done." }], "/scratch")).toEqual([]);
 });
 
-test("parsing reads every kind of change notice", () => {
+test("worktree changes round-trip and include stash guidance only with shell access", () => {
   const reminders = shellReminders("claude-sonnet-4-6", 200_000);
   const linked = temporaryDirectory("claude-reminder-parse-");
   const before = join(linked, "project (was old)");
@@ -237,13 +216,21 @@ test("parsing reads every kind of change notice", () => {
   writeFileSync(join(linked, ".git"), "gitdir: metadata\n");
   writeFileSync(join(linked, "metadata", "commondir"), "../main\n");
   const outside = [{ kind: "user", origin: "human", content: "Start." }, ...reminders([{ kind: "user", origin: "human", content: "Start." }], "/scratch/outside")] satisfies ConversationMessage[];
-  const [entered] = reminders([...outside, { kind: "assistant", content: "Ok." }, { kind: "user", origin: "human", content: "Move." }], before);
+  const moving: ConversationMessage[] = [...outside, { kind: "assistant", content: "Ok." }, { kind: "user", origin: "human", content: "Move." }];
+  const [entered] = reminders(moving, before);
   expect(parsed(entered, "/scratch/outside")).toEqual({ kind: "environment-update", workingDirectory: before, isWorktree: true, isGitRepo: true });
-  const inside = [...outside, entered!];
+  expect(entered?.content).toContain("git stash apply <hash>");
+  const [unshelled] = reminders(moving, before, NO_SHELL);
+  expect(unshelled?.content).toContain("The working directory is a linked worktree");
+  expect(unshelled?.content).not.toContain("git stash");
+  expect(parsed(unshelled, "/scratch/outside")).toEqual(parsed(entered, "/scratch/outside"));
+  const inside = [...moving, entered!];
+  expect(reminders(inside, before)).toEqual([]);
   const [moved] = reminders([...inside, { kind: "user", origin: "human", content: "Again." }], nested);
   expect(parsed(moved, before)).toEqual({ kind: "environment-update", workingDirectory: nested });
   expect(parsed(moved)).toEqual({ kind: "environment-update", workingDirectory: nested });
   const [exited] = reminders([...inside, { kind: "user", origin: "human", content: "Leave." }], "/scratch/outside");
+  expect(exited?.content).not.toContain("git stash");
   expect(parsed(exited, before)).toEqual({ kind: "environment-update", workingDirectory: "/scratch/outside", isWorktree: false, isGitRepo: false });
   for (const other of ["Today's date is 2026-10-07.", "<system-reminder>\nRemember the plan.\n</system-reminder>", "<system-reminder>\n# Runtime environment\nWorking directory: /scratch\n</system-reminder>"]) {
     expect(parseRuntimeReminder(other)).toBeUndefined();

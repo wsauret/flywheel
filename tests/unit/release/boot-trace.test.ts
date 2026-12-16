@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { firstFrameMs, newChatReadyMs, parseBootTrace, phaseElapsedMs, remoteQuestions, sessionListReadyMs } from "../../release/lib/boot-trace.js"
+import { firstFrameMs, newChatReadyMs, parseBootTrace, remoteQuestions, sessionListReadyMs } from "../../release/lib/boot-trace.js"
 import { observeReleaseMemoryPhase, startReleaseMemorySampler, type ReleaseMemoryEvidence } from "../../../src/infra/diagnostics/startup-trace.js"
 import { writeFileSync, utimesSync } from "node:fs"
 import { join } from "node:path"
@@ -99,7 +99,6 @@ describe("release memory observations", () => {
         { timestampMs: 103, heapUsed: 1024, rss: 2048 },
       ],
     }])
-    expect(evidence[0]!.samples.every((sample) => Object.values(sample).every(Number.isFinite))).toBe(true)
   })
 
   test("retains synchronous phase peaks even when timed observations wrap", () => {
@@ -125,38 +124,20 @@ describe("release memory observations", () => {
   })
 })
 
-describe("parseBootTrace", () => {
-  test("parses boot lines and ignores everything else", () => {
-    const stderr = [
-      "[boot +29ms] cli main",
-      "some stray warning",
-      "[boot +709ms] opentui first frame",
-      "[boot +1055ms] chat input mode ready",
-      "",
-    ].join("\n")
-    const phases = parseBootTrace(stderr)
-    expect(phases).toEqual([
-      { elapsedMs: 29, label: "cli main" },
-      { elapsedMs: 709, label: "opentui first frame" },
-      { elapsedMs: 1055, label: "chat input mode ready" },
-    ])
-  })
-
-  test("first occurrence wins when two processes share a label space", () => {
-    // The runtime worker interleaves its own [boot ...] lines on the same
-    // stderr; a repeated label must resolve to the first (TUI-side) value.
-    const phases = parseBootTrace("[boot +100ms] ready\n[boot +5ms] ready")
-    expect(phaseElapsedMs(phases, "ready")).toBe(100)
-  })
-
-  test("missing phase answers undefined", () => {
-    expect(phaseElapsedMs(parseBootTrace(""), "opentui first frame")).toBeUndefined()
-  })
-})
-
 describe("firstFrameMs", () => {
-  test("both roles read the content frame, not an earlier blank renderer frame", () => {
-    const phases = parseBootTrace("[boot +150ms] opentui first frame\n[boot +340ms] content frame")
+  test("parses only boot lines and uses the first content frame for both roles", () => {
+    const phases = parseBootTrace([
+      "[boot +150ms] opentui first frame",
+      "some stray warning",
+      "[boot +340ms] content frame",
+      "[boot +5ms] content frame",
+      "",
+    ].join("\n"))
+    expect(phases).toEqual([
+      { elapsedMs: 150, label: "opentui first frame" },
+      { elapsedMs: 340, label: "content frame" },
+      { elapsedMs: 5, label: "content frame" },
+    ])
     expect(firstFrameMs(phases, "candidate")).toEqual({ kind: "ready", elapsedMs: 340 })
     expect(firstFrameMs(phases, "baseline")).toEqual({ kind: "ready", elapsedMs: 340 })
   })

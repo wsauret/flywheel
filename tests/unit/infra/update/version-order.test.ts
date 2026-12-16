@@ -4,15 +4,13 @@ import { compareReleaseVersions, isLaterRelease, parseReleaseVersion, type Relea
 describe("a release version as an installed client reads it", () => {
   function read(input: string): ReleaseVersion {
     const parsed = parseReleaseVersion(input);
-    if (!parsed) throw new Error(`${input} reads as a release version`);
+    if (!parsed) throw new Error(`expected a release version, received ${input}`);
     return parsed;
   }
 
   test("a prerelease, build metadata, and a version that is not SemVer all read", () => {
-    expect(read("1.2.3-rc.1").canonical).toBe("1.2.3-rc.1");
-    expect(read("v1.2.3+build.7").canonical).toBe("1.2.3");
-    expect(read("2027.1").canonical).toBe("2027.1");
-    expect(read("2027.1").precedence).toBeUndefined();
+    expect(read("v1.2.3-rc.1+build.7").canonical).toBe("1.2.3-rc.1");
+    expect(read("2027.1")).toEqual({ canonical: "2027.1" });
   });
 
   test("only a version that cannot be one directory name on every platform is refused", () => {
@@ -31,11 +29,12 @@ describe("a release version as an installed client reads it", () => {
   });
 
   test("SemVer precedence orders prereleases below their release", () => {
-    const ordered = ["1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0", "1.0.1"];
+    const ordered = ["1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0", "1.0.1"].map(read);
     for (let index = 1; index < ordered.length; index += 1) {
-      expect(compareReleaseVersions(read(ordered[index - 1] ?? ""), read(ordered[index] ?? ""))).toBeLessThan(0);
-      expect(isLaterRelease(read(ordered[index] ?? ""), read(ordered[index - 1] ?? ""))).toBe(true);
-      expect(isLaterRelease(read(ordered[index - 1] ?? ""), read(ordered[index] ?? ""))).toBe(false);
+      const older = ordered[index - 1]!;
+      const newer = ordered[index]!;
+      expect(isLaterRelease(newer, older), `${newer.canonical} follows ${older.canonical}`).toBe(true);
+      expect(compareReleaseVersions(older, newer), `${older.canonical} precedes ${newer.canonical}`).toBeLessThan(0);
     }
   });
 

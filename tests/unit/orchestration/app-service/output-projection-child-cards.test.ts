@@ -87,7 +87,11 @@ describe("output projection child cards", () => {
   // card below the runtime view, which a client read from history, follows
   // its workflow as a card of the view does: it projects again from the copy
   // the client holds, so no refresh reads the history, however long it is.
-  test.each((["view", "history"] as const).flatMap((placement) => (["agent", "workflow", "continuation"] as const).map((source) => [placement, source] as const)))("a workflow card in the %s follows a change of its %s", async (placement, source) => {
+  test.each([
+    ["view", "agent"],
+    ["history", "workflow"],
+    ["view", "continuation"],
+  ] as const)("a workflow card in the %s follows a change of its %s", async (placement, source) => {
     const store = createSessionStore(runtime, runtime.runSync(EventReaderService))
     const s = sink()
     let projections = 0

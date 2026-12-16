@@ -21,7 +21,9 @@ import { dispatchedToolContext } from "../../../../helpers/dispatched-tool-conte
 import { EXPERIMENT_OPERATION_KIND, experimentInterruptionMessage } from "../../agent-runtime/tools/_fixtures.js"
 
 const directories: string[] = []
+const stores: ReturnType<typeof createSqliteEventStore>[] = []
 afterEach(async () => {
+  for (const store of stores.splice(0)) store.close()
   await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })))
 })
 
@@ -112,6 +114,7 @@ async function fixture(
   const directory = await mkdtemp(join(tmpdir(), "flywheel-experiment-persistence-"))
   directories.push(directory)
   const store = createSqliteEventStore(join(directory, ".flywheel", "flywheel.sqlite"))
+  stores.push(store)
   const actual = asAsyncEventWriter(store)
   const writer = createSessionFactWriter({
     sessionId,
@@ -207,26 +210,37 @@ function experimentCommand(target: Target, runtime: ExperimentsRuntime | undefin
 
 const latestMode = (target: Target) => target.store.read({ aggregateId: "session:test", types: ["experiment.mode.changed"] }).at(-1)?.payload
 
-test("a previous-shape run marker blocks every restart entry point without mutation", async () => {
+test("a previous-shape run marker blocks every restart entry point without mutation until clear discard", async () => {
   const target = await fixture("test", null)
   await seedShippedRunningHold(target)
-  const warn = spyOn(Log.create({ service: "experiment-operation" }), "warn")
+  using warn = spyOn(Log.create({ service: "experiment-operation" }), "warn")
   const beforeCommands = target.commands.length
   const beforeFacts = target.store.countByAggregate("session:test")
   const beforeCell = target.store.readInFlight("test", EXPERIMENT_OPERATION_KIND)
   const reopened = reopen(target)
+  const command = experimentCommand(target, reopened)
   const context = toolContext(target, "blocked")
 
   expect((await reopened.tools.initExperiment.execute({}, context)).outcome).toBe("error")
   expect((await reopened.tools.runExperiment.execute({}, context)).outcome).toBe("error")
   expect(await reopened.tools.logExperiment.execute({ metric: 1, status: "discard", description: "x" }, context)).toEqual({ outcome: "error", content: experimentInterruptionMessage })
-  expect(await experimentCommand(target, reopened)("start")).toEqual({ kind: "warning", message: experimentInterruptionMessage })
+  expect(await command("start")).toEqual({ kind: "warning", message: experimentInterruptionMessage })
   expect(target.commands).toHaveLength(beforeCommands)
   expect(target.store.countByAggregate("session:test")).toBe(beforeFacts)
   expect(target.store.readInFlight("test", EXPERIMENT_OPERATION_KIND)).toEqual(beforeCell)
   expect(warn).not.toHaveBeenCalled()
-  warn.mockRestore()
-  target.store.close()
+
+  const kept = await command("clear")
+  expect(kept.kind).toBe("message")
+  expect(kept.kind === "message" ? kept.message : "").toContain("/experiment clear discard")
+  expect(target.store.readInFlight("test", EXPERIMENT_OPERATION_KIND)).toHaveLength(1)
+
+  expect(await command("clear discard")).toEqual({ kind: "none" })
+  expect(target.store.readInFlight("test", EXPERIMENT_OPERATION_KIND)).toHaveLength(0)
+  expect(target.commands).toHaveLength(beforeCommands)
+  expect(latestMode(target)).toEqual({ active: false, workDir: null })
+  expect(await reopened.operation.blocker()).toBeUndefined()
+  expect(await command("start")).not.toEqual({ kind: "warning", message: experimentInterruptionMessage })
 })
 
 test("a measured result survives a runtime restart and settles on the reopened runner", async () => {
@@ -240,58 +254,28 @@ test("a measured result survives a runtime restart and settles on the reopened r
   expect(runs.map((run) => [run.payload.status, run.payload.commit])).toEqual([["keep", "1234567"]])
   expect(target.store.readInFlight("test", EXPERIMENT_OPERATION_KIND)).toHaveLength(0)
   expect(await experimentCommand(target, reopened)("start")).toEqual({ kind: "warning", message: "Experiment mode is already active." })
-  target.store.close()
 })
 
-test("a restart during a settlement's Git work stays interrupted", async () => {
-  const head = commandGate((command) => command[0] === "git" && command[3] === "rev-parse")
-  const target = await fixture("test", null, undefined, head)
+test.each(["off", "clear"])("%s with no live runner retires a pending result with the mode change", async (verb) => {
+  const appends: EventStoreAppend[] = []
+  const target = await fixture("test", null, (actual) => ({
+    ...actual,
+    append: async (event) => {
+      appends.push(event)
+      return actual.append(event)
+    },
+  }))
   await producePendingRun(target)
-  const settling = target.runtime.tools.logExperiment.execute({ metric: 8, status: "keep", description: "faster" }, toolContext(target, "log"))
-  await head.reached
 
-  expect(await reopen(target).operation.blocker()).toBe(experimentInterruptionMessage)
-  head.release()
-  expect((await settling).outcome).toBe("ok")
-  target.store.close()
-})
+  expect(await experimentCommand(target, undefined)(verb)).toEqual({ kind: "none" })
 
-test("off on a reopened runner retires a pending result", async () => {
-  const target = await fixture("test", null)
-  await producePendingRun(target)
-  const reopened = reopen(target)
-
-  expect(await experimentCommand(target, reopened)("off")).toEqual({ kind: "none" })
-
+  const stop = appends.at(-1)
+  expect(stop?.type).toBe("experiment.mode.changed")
+  expect(stop?.payload).toEqual({ active: false, workDir: verb === "off" ? target.directory : null })
+  expect(stop?.inFlight).toEqual([{ op: "drop", kind: EXPERIMENT_OPERATION_KIND, key: "run" }])
   expect(target.store.readInFlight("test", EXPERIMENT_OPERATION_KIND)).toHaveLength(0)
-  expect(reopened.operation.snapshot()).toEqual({ status: "idle" })
   expect(await reopen(target).operation.blocker()).toBeUndefined()
-  target.store.close()
 })
-
-for (const verb of ["off", "clear", "clear discard"] as const) {
-  test(`a stop with no live runner retires a pending result with the mode (${verb})`, async () => {
-    const appends: EventStoreAppend[] = []
-    const target = await fixture("test", null, (actual) => ({
-      ...actual,
-      append: async (event) => {
-        appends.push(event)
-        return actual.append(event)
-      },
-    }))
-    await producePendingRun(target)
-
-    expect(await experimentCommand(target, undefined)(verb)).toEqual({ kind: "none" })
-
-    const stop = appends.at(-1)
-    expect(stop?.type).toBe("experiment.mode.changed")
-    expect(stop?.payload).toMatchObject({ active: false })
-    expect(stop?.inFlight).toEqual([{ op: "drop", kind: EXPERIMENT_OPERATION_KIND, key: "run" }])
-    expect(target.store.readInFlight("test", EXPERIMENT_OPERATION_KIND)).toHaveLength(0)
-    expect(await reopen(target).operation.blocker()).toBeUndefined()
-    target.store.close()
-  })
-}
 
 test("a stop with no live runner keeps interrupted work until discard", async () => {
   const target = await fixture("test", null)
@@ -306,39 +290,28 @@ test("a stop with no live runner keeps interrupted work until discard", async ()
   expect(await command("clear discard")).toEqual({ kind: "none" })
   expect(target.store.readInFlight("test", EXPERIMENT_OPERATION_KIND)).toHaveLength(0)
   expect(await reopen(target).operation.blocker()).toBeUndefined()
-  target.store.close()
 })
 
 test("a post-Git publication failure retains the durable run marker", async () => {
-  let failRunPublication = false
   const target = await fixture("test", null, (actual) => ({
     ...actual,
     append: async (event) => {
-      if (failRunPublication && event.type === "experiment.run.recorded") throw new Error("publication failed")
+      if (event.type === "experiment.run.recorded") throw new Error("publication failed")
       return actual.append(event)
     },
   }))
   await producePendingRun(target)
-  failRunPublication = true
 
   const response = await target.runtime.tools.logExperiment.execute({
     commit: "ignored",
     metric: 8,
     status: "discard",
     description: "discard",
-  }, dispatchedToolContext({
-    executionCwd: target.directory,
-    userDataRoot: `${target.directory}/.test-account`, projectRoot: target.directory,
-    sessionId: "test",
-    toolUseId: "log",
-    artifactScopeId: "test-artifacts",
-    retrievalSessionId: "test-retrieval",
-  }))
+  }, toolContext(target, "log"))
 
   expect(response).toEqual({ outcome: "error", content: "publication failed" })
   expect(target.store.readInFlight("test", EXPERIMENT_OPERATION_KIND)).toHaveLength(1)
   expect(target.store.read({ aggregateId: "session:test", types: ["experiment.run.recorded"] })).toHaveLength(0)
-  target.store.close()
 })
 
 for (const [label, maxIterations, expectedModeFacts] of [
@@ -361,14 +334,7 @@ for (const [label, maxIterations, expectedModeFacts] of [
       metric: 8,
       status: "discard",
       description: "discard",
-    }, dispatchedToolContext({
-      executionCwd: target.directory,
-      userDataRoot: `${target.directory}/.test-account`, projectRoot: target.directory,
-      sessionId: "test",
-      toolUseId: "log",
-      artifactScopeId: "test-artifacts",
-      retrievalSessionId: "test-retrieval",
-    }))).outcome).toBe("ok")
+    }, toolContext(target, "log"))).outcome).toBe("ok")
 
     expect(target.store.readInFlight("test", EXPERIMENT_OPERATION_KIND)).toHaveLength(0)
     expect(target.store.read({ aggregateId: "session:test", types: ["experiment.run.recorded"] })).toHaveLength(1)
@@ -387,12 +353,11 @@ for (const [label, maxIterations, expectedModeFacts] of [
         { op: "drop", kind: EXPERIMENT_OPERATION_KIND, key: "run" },
       ])
     }
-    target.store.close()
   })
 }
 
 for (const verb of ["off", "clear"] as const) {
-  test(`an ordinary stop after a measured run retires the marker with the mode change (${verb})`, async () => {
+  test(`a pending result retires with the mode change (${verb === "off" ? "off after restart" : "clear on a live runner"})`, async () => {
     const appends: EventStoreAppend[] = []
     const target = await fixture("test", null, (actual) => ({
       ...actual,
@@ -402,7 +367,8 @@ for (const verb of ["off", "clear"] as const) {
       },
     }))
     await producePendingRun(target)
-    const command = experimentCommand(target, target.runtime)
+    const runtime = verb === "off" ? reopen(target) : target.runtime
+    const command = experimentCommand(target, runtime)
 
     expect(await command(verb)).toEqual({ kind: "none" })
 
@@ -411,10 +377,9 @@ for (const verb of ["off", "clear"] as const) {
     expect(stop?.type).toBe("experiment.mode.changed")
     expect(stop?.payload).toEqual({ active: false, workDir: verb === "off" ? target.directory : null })
     expect(stop?.inFlight).toEqual([{ op: "drop", kind: EXPERIMENT_OPERATION_KIND, key: "run" }])
-    expect(target.runtime.operation.snapshot().status).toBe("idle")
+    expect(runtime.operation.snapshot()).toEqual({ status: "idle" })
     expect(await command("start")).not.toEqual({ kind: "warning", message: experimentInterruptionMessage })
     expect(await reopen(target).operation.blocker()).toBeUndefined()
-    target.store.close()
   })
 }
 
@@ -434,16 +399,16 @@ test("a stop while the measure command runs retires the marker and refuses a new
   expect((await running).outcome).toBe("ok")
   expect(target.runtime.operation.snapshot().status).toBe("idle")
   expect(target.store.readInFlight("test", EXPERIMENT_OPERATION_KIND)).toHaveLength(0)
-  target.store.close()
 })
 
-test("a stop during a keep settlement waits for it, so the kept run is recorded and the marker retired", async () => {
+test("a restart sees interrupted Git work while a live stop waits for the kept run", async () => {
   const head = commandGate((command) => command[0] === "git" && command[3] === "rev-parse")
   const target = await fixture("test", null, undefined, head)
   await producePendingRun(target)
   const settling = target.runtime.tools.logExperiment.execute({ metric: 8, status: "keep", description: "faster" }, toolContext(target, "log"))
   await head.reached
 
+  expect(await reopen(target).operation.blocker()).toBe(experimentInterruptionMessage)
   const stopping = experimentCommand(target, target.runtime)("off")
   let stopSettled = false
   void stopping.finally(() => { stopSettled = true })
@@ -460,27 +425,4 @@ test("a stop during a keep settlement waits for it, so the kept run is recorded 
   const stop = target.store.read({ aggregateId: "session:test", types: ["experiment.mode.changed"] }).at(-1)
   expect(stop?.payload).toEqual({ active: false, workDir: target.directory })
   expect(stop?.position).toBeGreaterThan(runs[0]?.position ?? Infinity)
-  target.store.close()
-})
-
-test("clear keeps an interrupted operation until the person confirms with clear discard, which leaves the worktree alone", async () => {
-  const target = await fixture("test", null)
-  await seedShippedRunningHold(target)
-  const reopened = reopen(target)
-  const command = experimentCommand(target, reopened)
-  const commandsBefore = target.commands.length
-
-  const kept = await command("clear")
-  expect(kept.kind).toBe("message")
-  expect(kept.kind === "message" ? kept.message : "").toContain("/experiment clear discard")
-  expect(target.store.readInFlight("test", EXPERIMENT_OPERATION_KIND)).toHaveLength(1)
-  expect(experimentInterruptionMessage).toContain("/experiment clear discard")
-
-  expect(await command("clear discard")).toEqual({ kind: "none" })
-  expect(target.store.readInFlight("test", EXPERIMENT_OPERATION_KIND)).toHaveLength(0)
-  expect(target.commands).toHaveLength(commandsBefore)
-  expect(latestMode(target)).toEqual({ active: false, workDir: null })
-  expect(await reopened.operation.blocker()).toBeUndefined()
-  expect(await command("start")).not.toEqual({ kind: "warning", message: experimentInterruptionMessage })
-  target.store.close()
 })

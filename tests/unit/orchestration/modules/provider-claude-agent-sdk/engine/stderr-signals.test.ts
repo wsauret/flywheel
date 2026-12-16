@@ -1,25 +1,14 @@
-import { describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, onTestFinished, spyOn, test } from "bun:test";
 import { debugLineReader, signInTrace, type DebugLine, type StderrSignal } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/engine/stderr-signals.js";
 
 const warn = (message: string) => `2026-10-07T12:00:00.000Z [WARN] ${message}`;
 
 describe("the CLI stderr signals", () => {
-  test("times sign-in observations from engine creation, not from the debug line's timestamp", () => {
+  test("records only sign-in kinds and elapsed time since engine creation, not log timestamps or content", () => {
     const now = spyOn(performance, "now").mockReturnValue(1_000);
-    try {
-      const trace = signInTrace();
-      now.mockReturnValue(1_075);
-      trace.read(warn("[keychain] read failed; serving stale cache"));
-      expect(trace.snapshot()).toEqual({ signals: [{ kind: "keychain-read-failed-stale", sinceStartMs: 75 }], omitted: 0 });
-    } finally {
-      now.mockRestore();
-    }
-  });
-
-  test("keeps only closed sign-in kinds, never the debug message or its variable values", () => {
-    const now = spyOn(performance, "now").mockReturnValue(0);
+    onTestFinished(() => { now.mockRestore(); });
     const trace = signInTrace();
-    now.mockRestore();
+    now.mockReturnValue(1_075);
     for (const line of [
       "2026-10-15T00:28:13.676Z [ERROR] API error (attempt 1/11): Could not resolve authentication method. private detail",
       "2026-10-15T00:28:13.677Z [WARN] [keychain] read failed; serving stale cache",
@@ -33,12 +22,10 @@ describe("the CLI stderr signals", () => {
     ]) trace.read(line);
     const { signals, omitted } = trace.snapshot();
     expect(omitted).toBe(0);
-    expect(signals.map((signal) => signal.kind)).toEqual([
+    expect(signals).toEqual(([
       "authentication-unresolved", "keychain-read-failed-stale", "keychain-async-read-failed", "refresh-failed",
       "refresh-lock-compromised", "refresh-lock-release-failed", "oauth-callback-failed", "existing-sign-in-check-failed",
-    ]);
-    expect(JSON.stringify(signals)).not.toContain("secret-value");
-    expect(JSON.stringify(signals)).not.toContain("private detail");
+    ] as const).map((kind) => ({ kind, sinceStartMs: 75 })));
   });
 
   test("names each silent retry path of CLI 2.1.293 to 2.1.296", () => {

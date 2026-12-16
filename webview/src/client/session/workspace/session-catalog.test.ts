@@ -142,20 +142,13 @@ describe("session catalog", () => {
     catalog.dispose()
   })
 
-  test("a session that appears after the snapshot anchors at the snapshot and lands at once", async () => {
+  test("a new session appears and disappears through patches alone", async () => {
     const link = connection(() => ({ rows: [row("a")], snapshotPosition: 10 }))
     const catalog = createSessionCatalog({ connection: link })
     await catalog.resnapshot()
     catalog.accept({ cursor: sessionCursor("b"), position: 11, prevPosition: 10, payload: { kind: "session.added", row: row("b") } })
     assert.deepEqual(catalog.rows.map((entry) => entry.id), ["a", "b"])
-    catalog.dispose()
-  })
-
-  test("a removal drops the row without a read", async () => {
-    const link = connection(() => ({ rows: [row("a"), row("b")], snapshotPosition: 10 }))
-    const catalog = createSessionCatalog({ connection: link })
-    await catalog.resnapshot()
-    catalog.accept({ cursor: sessionCursor("b"), position: 11, prevPosition: 10, payload: { kind: "session.removed" } })
+    catalog.accept({ cursor: sessionCursor("b"), position: 12, prevPosition: 11, payload: { kind: "session.removed" } })
     assert.deepEqual(catalog.rows.map((entry) => entry.id), ["a"])
     assert.equal(link.reads(), 1)
     catalog.dispose()

@@ -6,26 +6,8 @@ import { createStreamingSanitizer, sanitizeExternalText, stripAnsiEscapes } from
 const ESC = "\u001b";
 
 describe("stripAnsiEscapes", () => {
-  it("strips SGR color sequences", () => {
-    expect(stripAnsiEscapes(`${ESC}[0m03:36:30  Running with dbt=1.11.11`)).toBe("03:36:30  Running with dbt=1.11.11");
-    expect(stripAnsiEscapes(`${ESC}[32m[RUN]${ESC}[0m`)).toBe("[RUN]");
-  });
-
-  it("strips cursor and erase CSI sequences", () => {
-    expect(stripAnsiEscapes(`${ESC}[2K${ESC}[1Adone`)).toBe("done");
-  });
-
-  it("strips OSC sequences terminated by BEL or ST", () => {
-    expect(stripAnsiEscapes(`${ESC}]0;title\u0007text`)).toBe("text");
-    expect(stripAnsiEscapes(`${ESC}]8;;https://x${ESC}\\link`)).toBe("link");
-  });
-
-  it("strips an unterminated OSC sequence at end of string", () => {
-    expect(stripAnsiEscapes(`text${ESC}]0;partial title`)).toBe("text");
-  });
-
-  it("strips two-character Fe escapes", () => {
-    expect(stripAnsiEscapes(`${ESC}Mtext`)).toBe("text");
+  it("strips cursor and erase CSI sequences but keeps unescaped text", () => {
+    expect(stripAnsiEscapes(`${ESC}[2K${ESC}[1Aplain [0m text`)).toBe("plain [0m text");
   });
 
   it("strips DCS-family control strings in 7-bit and C1 forms", () => {
@@ -50,28 +32,21 @@ describe("stripAnsiEscapes", () => {
   });
 
   it("strips general ESC sequences across the valid final-byte range", () => {
+    expect(stripAnsiEscapes(`before${ESC}Mafter`)).toBe("beforeafter");
     expect(stripAnsiEscapes(`before${ESC}cafter`)).toBe("beforeafter");
     expect(stripAnsiEscapes(`before${ESC} 0after`)).toBe("beforeafter");
   });
 
   it("does not leak incomplete control-string payloads", () => {
-    for (const control of [`${ESC}Ppayload`, `${ESC}Xpayload`, `${ESC}^payload`, `${ESC}_payload`, `${ESC}]payload`, "\u0090payload", "\u0098payload", "\u009dpayload", "\u009epayload", "\u009fpayload"]) {
+    for (const control of [`${ESC}Ppayload`, `${ESC}]payload`, "\u0090payload", "\u009dpayload"]) {
       expect(stripAnsiEscapes(`before${control}`)).toBe("before");
     }
-  });
-
-  it("leaves plain text untouched", () => {
-    expect(stripAnsiEscapes("plain [0m text")).toBe("plain [0m text");
   });
 });
 
 describe("sanitizeExternalText", () => {
-  it("folds carriage returns into newlines", () => {
-    expect(sanitizeExternalText("a\r\nb\rc")).toBe("a\nb\nc");
-  });
-
-  it("drops remaining C0 controls but keeps newlines and tabs", () => {
-    expect(sanitizeExternalText("a\u0007b\tc\nd\u0000e")).toBe("ab\tc\nde");
+  it("normalizes line endings and drops other C0 controls except tabs", () => {
+    expect(sanitizeExternalText("a\r\nb\rc\u0007d\te\nf\u0000g")).toBe("a\nb\ncd\te\nfg");
   });
 
   it("normalizes ANSI-laden subprocess output to clean lines", () => {

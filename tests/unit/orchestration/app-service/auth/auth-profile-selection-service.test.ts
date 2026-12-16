@@ -130,18 +130,6 @@ describe("runtime auth profile selection service", () => {
     } finally { unsubscribe(); await bus.clear(); store.close() }
   })
 
-  test("writes defaults before mirroring a named session", async () => {
-    const { manager, projectRoot } = await profileManager()
-    const sessions = sessionDouble(projectRoot)
-    const service = createRuntimeAuthProfileSelectionService({ profileManager: manager, sessionManager: sessions, prepareSessionTarget, selectWorkflowProfile: noWorkflow })
-
-    const result = await service.select({ type: "auth.profile.select", scope: { kind: "defaults-and-session", sessionId: "foreground" }, id: "work" })
-
-    expect(result).toEqual({ id: "work", mirrored: true })
-    expect((await manager.resolve()).source).toBe("sticky")
-    expect(sessions.calls()).toBe(1)
-  })
-
   test("returns refusals without mutating profiles when the environment locks selection", async () => {
     const setup = await profileManager()
     await setup.manager.create("Default")
@@ -205,28 +193,7 @@ describe("runtime auth profile selection service", () => {
     expect(manager.inspect().id).toBe("work")
   })
 
-  test("prepares the selected profile without changing defaults", async () => {
-    const { manager, projectRoot } = await profileManager()
-    const sessions = sessionDouble(projectRoot)
-    const preparedProfiles: string[] = []
-    const service = createRuntimeAuthProfileSelectionService({
-      selectWorkflowProfile: noWorkflow,
-      profileManager: manager,
-      sessionManager: sessions,
-      prepareSessionTarget: async (profileId) => {
-        preparedProfiles.push(profileId)
-        return prepareSessionTarget()
-      },
-    })
-
-    await service.select({ type: "auth.profile.select", scope: { kind: "session", sessionId: "foreground" }, id: "work" })
-
-    expect((await manager.resolve()).source).toBe("default")
-    expect(sessions.calls()).toBe(1)
-    expect(preparedProfiles).toEqual(["work"])
-  })
-
-  test("publishes the complete session scope after committing the decision", async () => {
+  test("session selection prepares the named profile and publishes after commit without changing defaults", async () => {
     const { manager, projectRoot } = await profileManager()
     const sessions = sessionDouble(projectRoot)
     const order: string[] = []
@@ -241,33 +208,46 @@ describe("runtime auth profile selection service", () => {
           return true
         },
       },
-      prepareSessionTarget: async () => ({
-        roles: { chat: { model: "gpt-5.5", effort: "medium" } },
-        publish: async (scope) => { order.push("publish"); published.push(scope) },
-      }),
+      prepareSessionTarget: async (profileId) => {
+        order.push(`prepare:${profileId}`)
+        return {
+          roles: { chat: { model: "gpt-5.5", effort: "medium" } },
+          publish: async (scope) => { order.push("publish"); published.push(scope) },
+        }
+      },
     })
 
     await service.select({ type: "auth.profile.select", scope: { kind: "session", sessionId: "foreground" }, id: "work" })
 
-    expect(order).toEqual(["commit", "publish"])
+    expect(order).toEqual(["prepare:work", "commit", "publish"])
+    expect((await manager.resolve()).source).toBe("default")
     expect(published).toEqual([{ kind: "session", sessionId: "foreground" }])
   })
 
-  test("publishes the complete defaults-and-session scope", async () => {
+  test("only a valid default selection saves, mirrors once and publishes the defaults-and-session scope", async () => {
     const { manager, projectRoot } = await profileManager()
+    const sessions = sessionDouble(projectRoot)
     const published: RuntimeAuthProfileWriteScope[] = []
     const service = createRuntimeAuthProfileSelectionService({
       selectWorkflowProfile: noWorkflow,
       profileManager: manager,
-      sessionManager: sessionDouble(projectRoot),
+      sessionManager: sessions,
       prepareSessionTarget: async () => ({
         roles: { chat: { model: "gpt-5.5", effort: "medium" } },
         publish: async (scope) => { published.push(scope) },
       }),
     })
 
-    await service.select({ type: "auth.profile.select", scope: { kind: "defaults-and-session", sessionId: "foreground" }, id: "work" })
+    await expect(service.select({ type: "auth.profile.select", scope: { kind: "defaults-and-session", sessionId: "foreground" }, id: "missing" })).rejects.toThrow("auth profile does not exist")
+    expect(sessions.calls()).toBe(0)
+    expect((await manager.resolve()).source).toBe("default")
+    expect(published).toEqual([])
 
+    const result = await service.select({ type: "auth.profile.select", scope: { kind: "defaults-and-session", sessionId: "foreground" }, id: "work" })
+
+    expect(result).toEqual({ id: "work", mirrored: true })
+    expect((await manager.resolve()).source).toBe("sticky")
+    expect(sessions.calls()).toBe(1)
     expect(published).toEqual([{ kind: "defaults-and-session", sessionId: "foreground" }])
   })
 
@@ -283,16 +263,6 @@ describe("runtime auth profile selection service", () => {
 
     await expect(service.select({ type: "auth.profile.select", scope: { kind: "session", sessionId: "foreground" }, id: "work" })).rejects.toThrow("catalog unavailable")
     expect(sessions.calls()).toBe(0)
-  })
-
-  test("does not mirror when the default selection fails preflight", async () => {
-    const { manager, projectRoot } = await profileManager()
-    const sessions = sessionDouble(projectRoot)
-    const service = createRuntimeAuthProfileSelectionService({ profileManager: manager, sessionManager: sessions, prepareSessionTarget, selectWorkflowProfile: noWorkflow })
-
-    await expect(service.select({ type: "auth.profile.select", scope: { kind: "defaults-and-session", sessionId: "foreground" }, id: "missing" })).rejects.toThrow("auth profile does not exist")
-    expect(sessions.calls()).toBe(0)
-    expect((await manager.resolve()).source).toBe("default")
   })
 
   test("settles profile lifecycle before deletion and refreshes publication", async () => {

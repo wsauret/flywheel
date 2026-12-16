@@ -199,7 +199,7 @@ describe("bash output rows", () => {
   })
 
   it("toggles pending live execution output on the compact row", async () => {
-    const tool = pendingBashRow()
+    const tool = { ...pendingBashRow(), content: "previous output" }
     const result = await renderBashRow(tool, {
       streamingToolText: { [tool.id]: { content: "live line one\nlive line two" } },
     })
@@ -225,6 +225,8 @@ describe("bash output rows", () => {
       expect(expanded).toMatch(/\n {2}live line one/)
       expect(expanded).toMatch(/\n {2}live line two/)
       expect(expanded).not.toContain("1  live line one")
+      expect(expanded).not.toContain("previous output")
+      expect(spanContaining(result.captureSpans(), "live line one")?.fg.equals(theme.textMuted)).toBe(true)
 
       await result.mockMouse.moveTo(3, 1)
       await result.renderOnce()
@@ -316,12 +318,9 @@ describe("bash output rows", () => {
   it("shows a summarized command as its summary and opens to the command above its output", async () => {
     const presentation = resolveToolRowPresentation("bash", { summary: "Run the unit tests", command: "bun run test &&\n  bun run lint" }, CWD).presentation
     const result = await renderBashRow({ kind: "tool", id: "bash-summary", name: "bash", presentation, status: "completed", content: "line one", timestamp: Date.now() })
-    // The command stays one step away also while the call runs and has written nothing.
-    const pending = await renderBashRow({ kind: "tool", id: "bash-summary-pending", name: "bash", presentation, status: "pending", timestamp: Date.now() })
     try {
-      await Promise.all([result.renderOnce(), pending.renderOnce()])
+      await result.renderOnce()
       expect(result.captureCharFrame()).toContain("└ Bash Run the unit tests ▸")
-      expect(pending.captureCharFrame()).toMatch(/^┗ Bash Run the unit tests ▸/)
       expect(result.captureCharFrame()).not.toContain("bun run test")
       expect(spanContaining(result.captureSpans(), "Run the unit tests")?.fg.equals(theme.text)).toBe(true)
       await result.mockMouse.click(1, 0)
@@ -332,25 +331,29 @@ describe("bash output rows", () => {
       expect(spanContaining(result.captureSpans(), "line one")?.fg.equals(theme.textMuted)).toBe(true)
     } finally {
       result.renderer.destroy()
-      pending.renderer.destroy()
     }
   })
 
   // A work count: the hidden command formats when the row opens, never on an update of its live output.
   it("formats a summarized command only when the row opens, never per update of its live output", async () => {
-    const { createSignal } = await import("solid-js")
-    const [output, setOutput] = createSignal("line 0")
+    const { createStore } = await import("solid-js/store")
+    const [streaming, setStreaming] = createStore<{ [id: string]: { content: string } }>({})
     const presentation = resolveToolRowPresentation("bash", { summary: "Run the tool", command: "python3 tool.py --verbose" }, CWD).presentation
-    const result = await renderBashRow({ kind: "tool", id: "bash-live-summary", name: "bash", presentation, status: "pending", timestamp: Date.now() }, { streamingToolText: () => ({ "bash-live-summary": { content: output() } }), height: 40 })
+    const result = await renderBashRow({ kind: "tool", id: "bash-live-summary", name: "bash", presentation, status: "pending", timestamp: Date.now() }, {
+      streamingToolText: streaming,
+      height: 40,
+    })
     const highlight = spyOn(toolDetailHighlight, "highlightToolDetail")
     const updateOutput = async () => {
       highlight.mockClear()
-      for (let line = 1; line <= 20; line += 1) setOutput((previous) => `${previous}\nline ${line}`)
+      for (let line = 1; line <= 20; line += 1) setStreaming("bash-live-summary", "content", previous => `${previous}\nline ${line}`)
       await result.renderOnce()
       return highlight.mock.calls.length
     }
     try {
       await result.renderOnce()
+      expect(result.captureCharFrame()).toMatch(/^┗ Bash Run the tool ▸/)
+      setStreaming("bash-live-summary", { content: "line 0" })
       expect(await updateOutput()).toBe(0)
       await result.mockMouse.click(1, 0)
       await result.renderOnce()
@@ -362,47 +365,7 @@ describe("bash output rows", () => {
     }
   })
 
-  it("does not add an execution-output chevron without live output", async () => {
-    const result = await renderBashRow(pendingBashRow("bash-empty"))
-    try {
-      await result.renderOnce()
-      const frame = result.captureCharFrame()
-
-      expect(frame).not.toContain("▸")
-      expect(frame).not.toContain("▾")
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
-  it("prefers live command output over previous row content", async () => {
-    const tool: ToolEntry = {
-      kind: "tool",
-      id: "bash-final",
-      name: "bash",
-      presentation: bashPresentation("bun run test"),
-      status: "pending",
-      content: "final line",
-      timestamp: Date.now(),
-    }
-    const result = await renderBashRow(tool, {
-      streamingToolText: { [tool.id]: { content: "live line" } },
-    })
-    try {
-      await result.renderOnce()
-      await result.mockMouse.click(1, 0)
-      await result.renderOnce()
-      const expanded = result.captureCharFrame()
-
-      expect(expanded).toContain("live line")
-      expect(expanded).not.toContain("final line")
-      expect(spanContaining(result.captureSpans(), "live line")?.fg.equals(theme.textMuted)).toBe(true)
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
-  it.each([undefined, false, true])("keeps grouped live output until settlement with background=%s", async (background) => {
+  it.each([undefined, true])("keeps grouped live output until settlement with background=%s", async (background) => {
     const tool: ToolEntry = {
       kind: "tool",
       id: "bash-background-output",
@@ -462,9 +425,10 @@ describe("bash output rows", () => {
       timestamp: Date.now(),
     }
     const stop = mock((_toolUseId: string) => {})
+    const [active, setActive] = (await import("solid-js")).createSignal<ReadonlySet<string>>(new Set([tool.id]))
     const result = await renderBashRow(tool, {
       streamingToolText: { [tool.id]: { content: "server ready" } },
-      managed: () => new Set([tool.id]),
+      managed: active,
       onStop: stop,
     })
     try {
@@ -493,6 +457,9 @@ describe("bash output rows", () => {
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("server ready")
       expect(stop).toHaveBeenCalledTimes(1)
+      setActive(new Set<string>())
+      await result.renderOnce()
+      expect(result.captureCharFrame()).not.toContain("stop")
     } finally {
       result.renderer.destroy()
     }
@@ -544,23 +511,10 @@ describe("bash output rows", () => {
 
       setProcessorHeld(new Set<string>())
       await result.renderOnce()
-      expect(result.captureCharFrame()).not.toContain("Waiting for CPU")
-      expect(result.captureCharFrame()).toContain("detach")
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
-  it("removes the grouped stop affordance reactively on settlement", async () => {
-    const tool: ToolEntry = { kind: "tool", id: "bash-background", name: "bash", presentation: bashPresentation("bun run dev"), status: "completed", background: true, timestamp: Date.now() }
-    const [active, setActive] = (await import("solid-js")).createSignal<ReadonlySet<string>>(new Set([tool.id]))
-    const result = await renderBashRow(tool, { managed: active, onStop: () => {} })
-    try {
-      await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("stop")
-      setActive(new Set<string>())
-      await result.renderOnce()
-      expect(result.captureCharFrame()).not.toContain("stop")
+      const released = result.captureCharFrame()
+      expect(released).not.toContain("Waiting for CPU")
+      expect(released).toContain("detach")
+      expect(released).not.toMatch(/[▸▾]/)
     } finally {
       result.renderer.destroy()
     }

@@ -154,8 +154,8 @@ describe("executor responsiveness", () => {
     responsiveness.dispose()
   })
 
-  test("a stall is recorded once, at three missed periods after the first heartbeat, and its length when a heartbeat ends it", async () => {
-    const { responsiveness, records, checks, heard } = watch()
+  test("a stall is recorded once, at three missed periods after the first heartbeat, and its live silence resets on the next heartbeat", async () => {
+    const { responsiveness, clock, records, checks, heard } = watch()
     responsiveness.start()
     await heard()
     await checks(2)
@@ -167,19 +167,9 @@ describe("executor responsiveness", () => {
     await heard()
     expect(records[1]).toBe(`info executor heartbeat resumed ${JSON.stringify({ stallMs: 9_000 })}`)
     expect(responsiveness.heartbeats).toBe(2)
-    // The next stall is recorded again.
-    await checks(3)
-    expect(records).toHaveLength(3)
-    responsiveness.dispose()
-  })
-
-  test("the silence reports the missed periods and the time since the last heartbeat, at the moment it is read", async () => {
-    const { responsiveness, clock, checks, heard } = watch()
-    responsiveness.start()
-    await heard()
     await checks(4)
+    expect(records).toHaveLength(3)
     clock.advance(PERIOD_MS / 2)
-    // The heartbeat came at the start; the check after it found it.
     expect(responsiveness.silence()).toEqual({ missedPeriods: 4, silentMs: 5_500 })
     responsiveness.beat()
     expect(responsiveness.silence()).toEqual({ missedPeriods: 0, silentMs: 0 })

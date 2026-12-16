@@ -79,18 +79,12 @@ describe("the comment watch", () => {
     expect(offered).toEqual([{ comments: 2, threads: 2, poll: 2 }, { comments: 1, threads: 1, poll: 4 }, { comments: 1, threads: 1, poll: 5 }]);
   });
 
-  test("a watch ends on its session's close, at its deadline, and after three failed polls in a row", async () => {
+  test("a session close ends the watch and a successful poll resets the consecutive failure count", async () => {
     const closed = new AbortController();
     const closing = watchComments({ poll: async () => [], deliver: () => true, signal: closed.signal, clock: manualClock().clock });
     await Bun.sleep(0);
     closed.abort("closed");
     expect(await closing).toMatchObject({ end: "closed" });
-
-    const late = manualClock();
-    const ending = watchComments({ poll: async () => [], deliver: () => true, signal: new AbortController().signal, clock: late.clock });
-    await late.advance(0);
-    for (let elapsed = 0; elapsed <= WATCH_DEADLINE_MS; elapsed += 120_000) await late.advance(120_000);
-    expect(await ending).toEqual({ end: "deadline", polls: WATCH_DEADLINE_MS / 120_000, wakes: 0 });
 
     const failing = manualClock();
     const results = [false, false, true, false, false, false];
@@ -193,9 +187,10 @@ describe("the comment watch", () => {
     const comments = () => reads++ === 0 ? fixtures.readEmpty : fixtures.commentsRead.result;
     const tool = createArtifactTool({ logins: [{ accountId: "a", config: launcherConfig() }], owners: new Map(), run: async () => [call("ArtifactComments", { action: "read" }, comments())], clock });
     await tool.execute({ action: "watch", url: URL_A, on: true }, makeContext({ backgroundTasks: tasks, toolUseId: "use-3" }));
-    for (let elapsed = 0; elapsed <= WATCH_DEADLINE_MS; elapsed += 120_000) await advance(120_000);
+    await advance(0);
+    for (let elapsed = 0; elapsed < WATCH_DEADLINE_MS; elapsed += 120_000) await advance(120_000);
 
-    expect(await watchEnds(1)).toMatchObject([{ event: "started" }, { event: "ended", end: "deadline" }]);
+    expect(await watchEnds(1)).toMatchObject([{ event: "started" }, { event: "ended", end: "deadline", polls: 60, wakes: 1 }]);
     for (let tick = 0; tick < 20 && notices.length < 2; tick += 1) await Bun.sleep(1);
     const rows = notices.map((notice) => watchNoticeRow(notice.key === undefined ? undefined : [notice.key], notice.text));
     const summary = "Watch the artifact for new comments";

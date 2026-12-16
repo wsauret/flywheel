@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { codingLedger, requireWritableCodingCampaign, type CodingCampaign, type CodingEvent, type CodingOutcomeRecord } from "../../../bench/chat-ab/coding-ab-store.js";
-import { campaignIdentity, campaignSchedule } from "../../../bench/chat-ab/campaign-store.js";
+import { campaignIdentity } from "../../../bench/chat-ab/campaign-store.js";
 import { unavailableBenchmarkAccounting } from "../../../src/orchestration/modules/development/benchmark/accounting/evidence.js";
 import { temporaryDirectories } from "../../helpers/directories.js";
 import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -61,7 +61,13 @@ describe("coding campaign resume", () => {
     const store = await codingLedger.open(directory, campaign);
     await writeFile(join(directory, "events.jsonl"), [attempt, historicalOutcome].map((event) => JSON.stringify(event)).join("\n") + "\n");
     const reopened = await codingLedger.open(directory);
-    expect(await reopened.load()).toEqual([attempt, historicalOutcome]);
+    const events = await reopened.load();
+    expect(events).toEqual([attempt, historicalOutcome]);
+    expect(codingLedger.pending(campaign, events)).toEqual([
+      { ...cell, treatment: "candidate" },
+      { ...cell, treatment: "candidate", repeat: 1 },
+      { ...cell, repeat: 1 },
+    ]);
     await expect(codingLedger.open(directory, { ...campaign, model: "other" })).rejects.toThrow("identity changed");
     const report = await renderCodingReport(directory);
     expect(report).toContain("| control | Flywheel control | 1/2 | 0/1 |");
@@ -103,12 +109,13 @@ describe("coding campaign resume", () => {
     await expect(store.append({ ...result, attemptId: "missing" })).rejects.toThrow("matching earlier attempt");
     await expect(store.append(result)).rejects.toThrow("Duplicate outcome");
     await expect(store.append({ ...attempt, attemptId: "second" })).rejects.toThrow("follows completed");
+    await expect(store.append({ ...attempt, cell: { ...cell, task: "foreign" } })).rejects.toThrow("unscheduled");
     const interrupted = { ...attempt, attemptId: "interrupted", cell: { ...cell, treatment: "candidate" } };
     await store.append(interrupted);
     await store.append(campaignHeadlessOutcome(directory, interrupted, [], 0, { acceptance: null, report: null, diff: null }));
     const resumed = await (await codingLedger.open(directory)).load();
     expect(codingLedger.pending(manifest, resumed)).toContainEqual(interrupted.cell);
-    expect(resumed.at(-1)).toMatchObject({ status: "failed", reason: "attempt interrupted before outcome", runs: [], approvals: 0 });
+    expect(resumed.at(-1)).toMatchObject({ status: "failed", reason: "attempt interrupted before outcome", runs: [], approvals: 0, accounting: { estimatedUsd: { kind: "unavailable" } } });
   });
 
   test("decodes both subjects and retains external list accounting without canonical request evidence", async () => {
@@ -168,13 +175,9 @@ describe("coding campaign resume", () => {
     expect(report).toContain("unavailable | unavailable | 0 | $0.2500 / unavailable | unavailable / unavailable");
   });
 
-  test("settles an interrupted attempt without inventing accounting and takes only the final run's cumulative usage", () => {
+  test("takes cumulative usage from the final run even on capture failure", () => {
     if (attempt.kind !== "attempt") throw new Error("Expected attempt");
     const artifacts = { acceptance: null, report: null, diff: null };
-    const interrupted = campaignHeadlessOutcome("/scratch", attempt, [], 0, artifacts);
-    expect(interrupted.status).toBe("failed");
-    expect(interrupted.reason).toBe("attempt interrupted before outcome");
-    expect(interrupted.accounting.estimatedUsd.kind).toBe("unavailable");
     const run = (value: number, executionOutcome: "input_required" | "complete"): HeadlessBenchmarkExecution => ({
       version: 1, outcome: executionOutcome, exitCode: 0, wallMs: 1, sessionId: "root",
       evidence: { kind: "observed", value: {
@@ -217,24 +220,11 @@ describe("coding campaign resume", () => {
     expect(campaignHeadlessOutcome("/scratch", attempt, [{ ...final, outcome: "failed" }], 0, artifacts).status).toBe("failed");
   });
 
-  test("rotates treatment order and keeps poor-quality completed work out of pending work", () => {
-    expect(campaignSchedule(campaign).map(({ treatment }) => treatment)).toEqual(["control", "candidate", "candidate", "control"]);
-    expect(codingLedger.pending(campaign, [attempt, historicalOutcome])).toHaveLength(3);
-    expect(codingLedger.pending(campaign, [attempt, historicalOutcome])).not.toContainEqual(cell);
-  });
-
   test("retries execution failure without forgetting the failed attempt", () => {
     const events: CodingEvent[] = [attempt, { ...historicalOutcome, status: "failed", reason: "worker crashed" }];
     expect(codingLedger.pending(campaign, events)).toContainEqual(cell);
     expect(codingLedger.validate(campaign, events).settled.size).toBe(1);
     expect(codingLedger.pending(campaign, [attempt])).toContainEqual(cell);
-  });
-
-  test("refuses outcomes without an earlier matching attempt and duplicate completion", () => {
-    expect(() => codingLedger.validate(campaign, [historicalOutcome])).toThrow("matching earlier attempt");
-    expect(() => codingLedger.validate(campaign, [attempt, historicalOutcome, historicalOutcome])).toThrow("Duplicate outcome");
-    expect(() => codingLedger.validate(campaign, [attempt, historicalOutcome, { ...attempt, attemptId: "again" }])).toThrow("follows completed");
-    expect(() => codingLedger.validate(campaign, [{ ...attempt, cell: { ...cell, task: "foreign" } }])).toThrow("unscheduled");
   });
 
   test("pins source, task, model, profile, and authority independently of creation time", () => {

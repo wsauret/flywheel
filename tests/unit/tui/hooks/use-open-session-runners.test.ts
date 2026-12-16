@@ -14,9 +14,10 @@ function sessionTab(id: string): TabInfo {
 const pendingTab: TabInfo = { kind: "pending", id: "p", title: "Opening", isForeground: false, isBusy: false }
 
 describe("useOpenSessionRunners", () => {
-  it("focuses the visible tab first on startup and reattach, and promotes a waiting tab on switch", async () => {
+  it("waits for shell readiness, prioritizes the visible chat across reattach and tab switches, and releases closed chats", async () => {
     const calls: string[] = []
     const lanes = fakeLanes()
+    const [ready, setReady] = createSignal(false)
     const [viewReady, setViewReady] = createSignal(false)
     const client = {
         dispatch: recordedDispatch((mutation: FrontendMutation) => {
@@ -29,14 +30,16 @@ describe("useOpenSessionRunners", () => {
         onLane: lanes.onLane,
     }
     const [tabs, setTabs] = createSignal<readonly TabInfo[]>([
-      sessionTab("chat-1"), { ...sessionTab("chat-2"), isForeground: true }, sessionTab("chat-3"),
+      sessionTab("chat-1"), { ...sessionTab("chat-2"), isForeground: true }, sessionTab("chat-3"), pendingTab,
     ])
     const stop = createRoot((dispose) => {
       const keeper = createOpenSessionKeeper({ client, focusReady: createFocusedSessionReadiness(viewReady) })
-      useOpenSessionRunners({ tabs, ready: () => true, keeper })
+      useOpenSessionRunners({ tabs, ready, keeper })
       return dispose
     })
     try {
+      expect(calls).toEqual([])
+      setReady(true)
       await new Promise<void>((resolve) => setImmediate(resolve))
       expect(calls).toEqual(["session.activate:chat-2"])
       calls.length = 0
@@ -49,31 +52,13 @@ describe("useOpenSessionRunners", () => {
       setViewReady(true)
       await new Promise<void>((resolve) => setImmediate(resolve))
       expect(calls).toEqual(["session.activate:chat-2", "session.activate:chat-3", "session.activate:chat-1"])
+      calls.length = 0
+      setTabs([sessionTab("chat-1"), sessionTab("chat-2"), { ...sessionTab("chat-4"), isForeground: true }])
+      expect(calls).toEqual(["session.release:chat-3", "session.activate:chat-4"])
     } finally {
       setViewReady(true)
       stop()
       expect(lanes.listeners).toBe(0)
     }
-  })
-
-  it("opens a keeper claim for every chat tab and releases it when the tab closes", () => {
-    const calls: string[] = []
-    const keeper = { open: (id: string) => calls.push(`open:${id}`), close: (id: string) => calls.push(`close:${id}`), focus: () => {}, dispose: () => calls.push("dispose") }
-    const [tabs, setTabs] = createSignal<readonly TabInfo[]>([sessionTab("chat-1"), pendingTab])
-    const [ready, setReady] = createSignal(false)
-    // Effects run once the root has settled, so the assertions sit outside it.
-    const stop = createRoot((disposeRoot) => {
-      useOpenSessionRunners({ tabs, ready, keeper })
-      return disposeRoot
-    })
-
-    // Nothing is claimed before the shell is ready: attaching never competes with the first frame.
-    expect(calls).toEqual([])
-    setReady(true)
-    expect(calls).toEqual(["open:chat-1"])
-    setTabs([sessionTab("chat-2")])
-    expect(calls).toEqual(["open:chat-1", "close:chat-1", "open:chat-2"])
-    stop()
-    expect(calls.at(-1)).toBe("dispose")
   })
 })

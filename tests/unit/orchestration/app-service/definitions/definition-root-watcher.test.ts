@@ -47,7 +47,6 @@ describe("definition root watch", () => {
     expect(reloads).toBe(0)
     directories.change(dir)
     directories.change(dir)
-    directories.change(dir)
     await Bun.sleep(15)
     expect(reloads).toBe(1)
     // A kept revision is the registry's warning, not a published record.
@@ -94,7 +93,7 @@ describe("definition root watch", () => {
     await watch.dispose()
   })
 
-  test("disposal settles a reload in flight and runs no later one", async () => {
+  test("disposal cancels a pending change and refuses later reloads and rebinding", async () => {
     const directories = fakeDirectories()
     const dir = root()
     const watch = watchDefinitionRoots({ roots: [{ dir, owned: true }], debounceMs: 5, watchDirectory: directories.watchDirectory })

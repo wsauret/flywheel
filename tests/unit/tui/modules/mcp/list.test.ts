@@ -53,9 +53,12 @@ describe("the MCP surface list", () => {
       expect(h.list.navigationRevision()).toBe(revision + 1)
     }
   })
-  test("dispatches one authentication until settlement and reports failures and success", async () => {
+  test("ignores r on an authentication row, blocks duplicate sign-in and allows retry after failure", async () => {
     const result = Promise.withResolvers<Answer>()
-    const h = harness(undefined, () => result.promise)
+    let answer = result.promise
+    const h = harness(undefined, () => answer)
+    h.list.key({ name: "r" })
+    expect(h.commands).toEqual([])
     h.list.repair(); h.list.repair()
     expect(h.commands).toEqual([{ type: "mcp.authenticate", server: "work" }])
     expect(h.list.pending()).toContain("Authenticating")
@@ -63,12 +66,12 @@ describe("the MCP surface list", () => {
     await settle()
     expect(h.toasts).toEqual([{ message: "MCP authentication failed. Try again.", variant: "error" }])
     expect(h.list.pending()).toBeUndefined()
-    const success = harness()
-    success.list.repair()
+    answer = Promise.resolve({ ok: true })
+    h.list.repair()
     await settle()
-    expect(success.toasts).toEqual([{ message: "work authenticated", variant: "success" }])
+    expect(h.toasts.slice(1)).toEqual([{ message: "work authenticated", variant: "success" }])
   })
-  test("Enter and r reconnect a failed row and report its connection; r ignores other rows", async () => {
+  test("Enter and r reconnect a failed row and report its connection", async () => {
     const h = harness([{ ...needsAuth, status: "failed", error: "Connection failed" }])
     h.list.key({ name: "enter" })
     expect(h.commands).toEqual([{ type: "mcp.reconnect", server: "work" }])
@@ -77,9 +80,6 @@ describe("the MCP surface list", () => {
     expect(h.toasts).toEqual([{ message: "work connected", variant: "success" }])
     h.list.key({ name: "r" })
     expect(h.commands).toEqual([{ type: "mcp.reconnect", server: "work" }, { type: "mcp.reconnect", server: "work" }])
-    const authentication = harness()
-    authentication.list.key({ name: "r" })
-    expect(authentication.commands).toEqual([])
   })
   test("wraps arrows and j/k, clamps removed rows, ignores ineligible authentication and closes", () => {
     const h = harness([{ ...needsAuth, name: "first", status: "ready" }, needsAuth])
@@ -136,7 +136,10 @@ describe("the MCP surface list", () => {
     }
   })
   test("c switches the client of an HTTP server in its defining scope and does nothing for a stdio server", async () => {
-    const h = harness([{ ...needsAuth, definitionScope: "project", enabledScope: "project", client: { kind: "claude", source: "built-in", service: "Slack", reason: "Slack only accepts approved apps" } }])
+    const h = harness()
+    h.list.key({ name: "c" })
+    expect(h.commands).toEqual([])
+    h.rows([{ ...needsAuth, definitionScope: "project", enabledScope: "project", client: { kind: "claude", source: "built-in", service: "Slack", reason: "Slack only accepts approved apps" } }])
     h.list.key({ name: "c" })
     expect(h.commands).toEqual([{ type: "mcp.setClient", server: "work", scope: "project", client: "flywheel", expected: "reviewed" }])
     await settle()
@@ -144,9 +147,6 @@ describe("the MCP surface list", () => {
     h.rows([{ ...needsAuth, client: { kind: "flywheel" } }])
     h.list.key({ name: "c" })
     expect(h.commands.at(-1)).toEqual({ type: "mcp.setClient", server: "work", scope: "global", client: "claude", expected: "reviewed" })
-    const stdio = harness()
-    stdio.list.key({ name: "c" })
-    expect(stdio.commands).toEqual([])
   })
   test("u turns claude.ai connectors to the opposite state, also with no server configured", async () => {
     const h = harness([])

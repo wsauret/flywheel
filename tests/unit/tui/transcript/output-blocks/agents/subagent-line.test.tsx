@@ -41,10 +41,13 @@ it.each([
   ["active", "●", "primary"], ["completed", "✓", "success"], ["partial", "◐", "warning"],
   ["error", "✗", "error"], ["paused", "‖", "warning"], ["interrupted", "‖", "warning"],
   ["stopped", "–", "textMuted"], ["cancelled", "–", "textMuted"], ["queued", "○", "textMuted"],
-] as const)("styles the %s glyph and keeps time only in the header", async (status, glyph, color) => {
+] as const)("shows the %s line with its status color and keeps time only in the header", async (status, glyph, color) => {
   const block: AgentGroupBlock = status === "error"
     ? { ...base, status, failure: { title: "Failed", message: "Rate limited", guidance: "" } }
-    : status === "paused" ? { ...base, status, pausedBy: "person" } : { ...base, status }
+    : status === "paused" ? { ...base, status, pausedBy: "person" }
+    : status === "interrupted" ? { ...base, status, children: [{
+      kind: "tool", id: "read", name: "read", presentation: base.activity!, status: "pending", timestamp: 1,
+    }] } : { ...base, status }
   const render = await renderBlock(() => block, 70)
   const rows = render.captureCharFrame().split("\n")
   const header = rows.find((row) => row.includes("Explorer")) ?? ""
@@ -54,6 +57,15 @@ it.each([
   const capturedSpans = render.captureSpans().lines.flatMap(({ spans }) => spans)
   expect(capturedSpans.find(({ text }) => text === glyph)?.fg.equals(resolvedTheme[color])).toBe(true)
   expect(capturedSpans.find(({ text }) => text.includes(" · 7s"))?.fg.equals(resolvedTheme.textSubtle)).toBe(true)
+  if (status === "stopped") expect(line.trim()).toBe("└ – Canceled")
+  if (status === "cancelled") expect(line.trim()).toBe("└ – Canceled by the parent")
+  if (status === "interrupted") {
+    expect(line.trim()).toBe("└ ‖ Interrupted")
+    expect(render.captureCharFrame()).not.toMatch(/Read|src\/file\.ts/)
+    const persona = capturedSpans.find(({ text }) => text.includes("Explorer"))
+    expect(persona).toBeDefined()
+    expect(persona!.attributes & TextAttributes.STRIKETHROUGH).toBe(0)
+  }
   if (status === "partial") expect(line).toContain("Partial: Fixed the issue")
   if (status === "active") {
     expect(capturedSpans.find(({ text }) => text === "Read")?.fg.equals(resolvedTheme.chatCodeType)).toBe(true)

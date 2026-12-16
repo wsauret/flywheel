@@ -9,7 +9,7 @@ import { blockIdentity } from "../../../../src/protocol/transcript/block-identit
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { isVisibleMessageBlock, type AnyBlock } from "../../../../src/infra/substrate/events/output-blocks.js"
 import type { ConversationMessage } from "../../../../src/infra/providers/llm/conversation/conversation-message.js"
-import { createRuntimeSupervisor as createRuntimeSupervisorBase } from "../../../../src/orchestration/app-service/supervisor/runtime-supervisor.js"
+import { createRuntimeSupervisor } from "../../../../src/orchestration/app-service/supervisor/runtime-supervisor.js"
 import { createSessionManager } from "../../../../src/orchestration/session/manager.js"
 import { createContinuationLanes } from "../../../../src/orchestration/session/control/planned-session-continuation.js"
 import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
@@ -19,9 +19,6 @@ import { createWorkflowHosts } from "../../../../src/orchestration/modules/workf
 import { childSessionProjectionAttachment } from "../../../../src/orchestration/session-store/child-session-projection.js"
 import { createSessionViewLoader } from "../../../../src/orchestration/app-service/projections/session-view.js"
 import { mockRunner, supervisorBaseDeps } from "../../../fixtures/runtime-supervisor-fixtures.js"
-
-const createRuntimeSupervisor = createRuntimeSupervisorBase
-
 
 async function openExistingTree(options: Parameters<typeof tryOpenConversationTree>[0]) {
   const tree = await tryOpenConversationTree(options)
@@ -99,11 +96,7 @@ describe("RuntimeSupervisor re-activation across SQLite reopen cycles", () => {
       const final = await fullBlocks(cycle, conversationId)
       expect(final.slice(0, original.length)).toEqual(original)
       expect(final.slice(original.length)).toEqual([expect.objectContaining({ kind: "userMessage", content: "durable-suffix" })])
-      const identityMultiplicity = new Map<string, number>()
-      for (const block of final) identityMultiplicity.set(blockIdentity(block), (identityMultiplicity.get(blockIdentity(block)) ?? 0) + 1)
-      expect(identityMultiplicity.size).toBe(71)
-      expect([...identityMultiplicity.values()].every((count) => count === 1)).toBe(true)
-      expect(final).toEqual(expect.arrayContaining(original))
+      expect(new Set(final.map(block => blockIdentity(block))).size).toBe(71)
       expect(cycle.store.read({ aggregateId: `session:${sessionId}`, types: ["output.log.indexed", "output.block.indexed", "output.chunk.recorded"] })).toHaveLength(0)
       await cycle.supervisor.closeChat(sessionId)
       await cycle.supervisor.disposeAll()

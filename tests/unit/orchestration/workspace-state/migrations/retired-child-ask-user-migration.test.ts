@@ -64,7 +64,7 @@ interface SeededRow {
 }
 
 describe("migrateRetiredChildAskUser", () => {
-  it("drops the retired scope from every family that recorded it and advances each to its current version", () => {
+  it("drops the retired scope from every family that recorded it and advances each to its current version once", () => {
     const dbFile = seed([
       { type: "queue.created", version: 6, payload: { queue: { steps: [RECORDED_STEP], cursor: 0, status: "paused", mutationLog: [] } } },
       { type: "queue.mutated", version: 6, payload: { mutation: { timestamp: 1, action: "insert", actor: "authored", reason: "insert", stepIds: [STEP.id] }, insertedSteps: [RECORDED_STEP], insertIndex: 0 } },
@@ -86,6 +86,9 @@ describe("migrateRetiredChildAskUser", () => {
     expect(parseDefinitionProvenanceFact(fact(compiled)).payload).toMatchObject({ steps: [STEP] })
     expect(parseDefinitionProvenanceFact(fact(workflow)).payload).toMatchObject({ definition: { bindings: { work: { toolScoping: SCOPE } } } })
     expect(parseDefinitionProvenanceFact(fact(binding)).payload).toEqual({ kind: "binding", id: "work", definition: { bindingId: "work", skill: "work", writes: [], toolScoping: SCOPE } })
+
+    expect(migrateRetiredChildAskUser(dbFile)).toEqual({ repaired: 0 })
+    expect(readRows(dbFile)).toEqual(rows)
   })
 
   it("brings a row that also states the earlier retired key to the current version through the earlier pass", () => {
@@ -97,15 +100,6 @@ describe("migrateRetiredChildAskUser", () => {
     const [created] = readRows(dbFile)
     expect(created?.version).toBe(9)
     expect(parseWorkflowQueueFact(fact(created)).payload).toEqual({ queue: { steps: [CURRENT_STEP], cursor: 0, status: "paused", mutationLog: [] } })
-  })
-
-  it("is a no-op on a second run", () => {
-    const dbFile = seed([{ type: "queue.created", version: 6, payload: { queue: { steps: [RECORDED_STEP], cursor: 0, status: "paused", mutationLog: [] } } }])
-    migrateRetiredChildAskUser(dbFile)
-    const migrated = readRows(dbFile)
-
-    expect(migrateRetiredChildAskUser(dbFile)).toEqual({ repaired: 0 })
-    expect(readRows(dbFile)).toEqual(migrated)
   })
 })
 

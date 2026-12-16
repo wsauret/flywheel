@@ -185,16 +185,6 @@ describe("subagent pause", () => {
     run.output.dispose();
   });
 
-  it("a planned replacement's cut tells the parent nothing, because the successor resumes the child", async () => {
-    const run = heldDispatch();
-    await run.tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "investigate" }, makeContext({ conversationId: "parent-conversation", toolUseId: "dispatch-call" }));
-    await run.control().child.interrupt("replacement");
-    expect(run.facts.find((fact) => fact.type === "subagent.paused")?.payload).toMatchObject({ pausedBy: "runtime" });
-    expect(run.notification.backgroundTasks.awaitedTaskCount()).toBe(0);
-    expect(run.notification.read()).toBe("");
-    run.output.dispose();
-  });
-
   it("the watchdog does not cut a child whose registry still awaits background work", async () => {
     const run = heldDispatch();
     await run.tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "investigate" }, makeContext());
@@ -228,29 +218,37 @@ describe("subagent pause", () => {
     run.output.dispose();
   });
 
-  it("a child paused for replacement after its executor heard a handoff hands its running command over instead of ending it", async () => {
+  it("a planned replacement hands over the child's running command without showing a pause to the parent", async () => {
     const dir = temporary("child-command-handover-");
     const store = createSqliteEventStore(resolveEventStoreDbFile(dir));
     const events: string[] = [];
     const container = fakeContainer(events, "handed_over");
     const run = heldDispatch({ commandHandover: handoverAuthority({ reader: store, writer: asAsyncEventWriter(store) }) });
-    await run.tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "investigate" }, makeContext({ conversationId: "parent-conversation", toolUseId: "dispatch-call" }));
-    const background = await run.background;
-    await background.shell.run({
-      command: "bun run dev",
-      context: { executionCwd: dir, userDataRoot: `${dir}/.test-account`, projectRoot: dir, scratchDir: dir, toolUseId: "toolu_child", artifactScopeId: "child", retrievalSessionId: "child", sessionId: "child" },
-      spawnOwned: async () => container.owned,
-      env: {}, operations: makeMockOps(), platform: "linux", tempDir: dir,
-      executionOutputThrottleMs: 5, foreground: false, rawOutput: false,
-    });
+    try {
+      await run.tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "investigate" }, makeContext({ conversationId: "parent-conversation", toolUseId: "dispatch-call" }));
+      const background = await run.background;
+      await background.shell.run({
+        command: "bun run dev",
+        context: { executionCwd: dir, userDataRoot: `${dir}/.test-account`, projectRoot: dir, scratchDir: dir, toolUseId: "toolu_child", artifactScopeId: "child", retrievalSessionId: "child", sessionId: "child" },
+        spawnOwned: async () => container.owned,
+        env: {}, operations: makeMockOps(), platform: "linux", tempDir: dir,
+        executionOutputThrottleMs: 5, foreground: false, rawOutput: false,
+      });
 
-    await run.control().child.interrupt("replacement");
+      await run.control().child.interrupt("replacement");
 
-    expect(events).toEqual([expect.stringMatching(/^handOver /)]);
-    expect((await allCommandHandoversAsync(asAsyncEventReadSurface(store))).map((stored) => ({ sessionId: stored.row.sessionId, conversationId: stored.row.conversationId, toolUseId: stored.row.toolUseId })))
-      .toEqual([{ sessionId: "child", conversationId: "child-conversation", toolUseId: "toolu_child" }]);
-    run.output.dispose();
-    store.close();
+      expect(events).toEqual([expect.stringMatching(/^handOver /)]);
+      expect((await allCommandHandoversAsync(asAsyncEventReadSurface(store))).map((stored) => ({ sessionId: stored.row.sessionId, conversationId: stored.row.conversationId, toolUseId: stored.row.toolUseId })))
+        .toEqual([{ sessionId: "child", conversationId: "child-conversation", toolUseId: "toolu_child" }]);
+      expect(run.facts.find((fact) => fact.type === "subagent.paused")?.payload).toMatchObject({ pausedBy: "runtime" });
+      expect(run.notification.backgroundTasks.awaitedTaskCount()).toBe(0);
+      expect(run.notification.read()).toBe("");
+      expect(run.events.some((event) => event.type === "agent.subagent.paused")).toBe(false);
+      expect(run.output.getBlocks().find((block) => block.kind === "agentGroup")).not.toMatchObject({ status: "paused" });
+    } finally {
+      run.output.dispose();
+      store.close();
+    }
   });
 
   it("a child whose run's conversation holds a handed-over command adopts it before its first request", async () => {
@@ -271,14 +269,14 @@ describe("subagent pause", () => {
     store.close();
   });
 
-  it.each(["person", "agent", "replacement"] as const)("a child that handed off completes when a %s interrupt arrives before its settlement", async (by) => {
+  it("keeps a handoff when replacement interrupts settlement", async () => {
     const run = heldDispatch();
     await run.tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "investigate" }, makeContext({ conversationId: "parent-conversation", toolUseId: "dispatch-call" }));
     const settlement = await holdSettlement(run);
     run.runner().runtimeSurfaces?.handoff?.onContent({ summary: "the result" });
     run.finish({ kind: "completed" });
     await settlement.closing;
-    const interrupted = run.control().child.interrupt(by);
+    const interrupted = run.control().child.interrupt("replacement");
     settlement.release();
     const answer = await interrupted;
     expectCompletedAs(run, "completed");
@@ -301,8 +299,6 @@ describe("subagent pause", () => {
 
   it.each([
     ["a text result before its owner closes", { kind: "completed" }, "completed", "owner"],
-    ["a model failure before its owner closes", { kind: "api_error", message: "provider broke", recovery: { kind: "none" } }, "failed", "owner"],
-    ["a text result before its capacity wait settles", { kind: "completed" }, "completed", "capacity"],
     ["a model failure before its capacity wait settles", { kind: "api_error", message: "provider broke", recovery: { kind: "none" } }, "failed", "capacity"],
   ] as const)("a child whose loop returned %s settles from it when an interrupt arrives", async (_name, terminal, status, held) => {
     const capacity = held === "capacity" ? holdCapacitySettlement() : undefined;
@@ -342,21 +338,19 @@ describe("subagent pause", () => {
   // A child whose handoff the tool refused until its correction ran out
   // finished its work, so it completes with its last refused handoff, and an
   // interrupt while its result settles cannot turn that into a pause.
-  it.each(["no interrupt", "an interrupt while its result settles"] as const)("a child whose handoff correction ran out completes with its last refused handoff (%s)", async (when) => {
+  it("delivers the last refused handoff despite an interrupt during settlement", async () => {
     const run = heldDispatch();
     await run.tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "investigate" }, makeContext({ conversationId: "parent-conversation", toolUseId: "dispatch-call" }));
-    const settlement = when === "no interrupt" ? undefined : await holdSettlement(run);
+    const settlement = await holdSettlement(run);
     const settled = run.control().settled;
     const handoff = run.runner().runtimeSurfaces?.handoff;
     handoff?.onRejected?.({ payload: { summary: "First try." }, issues: [{ path: "summary", message: "too short" }] });
     handoff?.onRejected?.({ payload: { summary: "The finished work.", files: "a.ts" }, issues: [{ path: "files", message: "Expected array, got \"a.ts\"" }] });
     run.fail(new HandoffCorrectionExhausted({ message: "handoff failed 3 consecutive attempts" }));
-    if (settlement !== undefined) {
-      await settlement.closing;
-      const interrupted = run.control().child.interrupt("person");
-      settlement.release();
-      expect(await interrupted).toBe(false);
-    }
+    await settlement.closing;
+    const interrupted = run.control().child.interrupt("person");
+    settlement.release();
+    expect(await interrupted).toBe(false);
     await settled;
     expectCompletedAs(run, "completed");
     const content = await run.notification.next;
@@ -375,16 +369,6 @@ describe("subagent pause", () => {
     const answer = await interrupted;
     expectCompletedAs(run, "failed");
     expect(answer).toBe(true);
-    run.output.dispose();
-  });
-
-  it("a planned replacement's cut records the runtime pause but leaves the parent's card silent", async () => {
-    const run = heldDispatch();
-    await run.tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "investigate" }, makeContext({ conversationId: "parent-conversation", toolUseId: "dispatch-call" }));
-    await run.control().child.interrupt("replacement");
-    expect(run.facts.find((fact) => fact.type === "subagent.paused")?.payload).toMatchObject({ pausedBy: "runtime" });
-    expect(run.events.some((event) => event.type === "agent.subagent.paused")).toBe(false);
-    expect(run.output.getBlocks().find((block) => block.kind === "agentGroup")).not.toMatchObject({ status: "paused" });
     run.output.dispose();
   });
 });

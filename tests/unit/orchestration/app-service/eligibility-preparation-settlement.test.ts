@@ -331,11 +331,13 @@ describe("eligibility preparation settlement", () => {
     }
   })
 
-  test("a forced run that arrives while the discovery lists waits for the listing and never for its audit, and a settled caller that came first still waits for an account that can serve", async () => {
+  test("a forced run waits for listing, settled admission for a serving account, and awaitDiscovery for the last audit publication", async () => {
     const refresh = Promise.withResolvers<void>()
     const fresh = Promise.withResolvers<void>()
     const { service, probes, prepare, modes, dispose } = audited({ listings: { refresh: refresh.promise, fresh: fresh.promise } })
     try {
+      const signal = new AbortController().signal
+      await prepare.awaitDiscovery(PROFILE, signal)
       await prepare(PROFILE)
       let early: ProviderModelEligibilityState | undefined
       const admission = prepare(PROFILE, { settled: true }).then((state) => { early = state })
@@ -354,13 +356,17 @@ describe("eligibility preparation settlement", () => {
       expect(modes).toEqual(["cached-first", "refresh", "fresh", "audit"])
       expect(early).toBeUndefined()
 
+      let finished = false
+      const discovery = prepare.awaitDiscovery(PROFILE, signal).then(() => { finished = true })
       probes[0]!.resolve()
       await admission
       expect(early?.inventoryCandidates.get(grokKey)?.inventoryOfferings?.size).toBe(1)
+      await turns()
+      expect(finished).toBe(false)
 
       probes[1]!.resolve()
       await login
-      await prepare.awaitDiscovery(PROFILE, new AbortController().signal)
+      await discovery
       expect(modes.filter((mode) => mode !== "cached-first")).toEqual(["refresh", "fresh", "audit"])
       expect(service.state(PROFILE.id)?.inventoryCandidates.get(grokKey)?.inventoryOfferings?.size).toBe(2)
     } finally {
@@ -371,32 +377,6 @@ describe("eligibility preparation settlement", () => {
   })
 
   describe("awaitDiscovery", () => {
-    test("resolves after the audit's last publication", async () => {
-      const { service, probes, prepare, dispose } = audited()
-      try {
-        await prepare(PROFILE)
-        let settled = false
-        const discovery = prepare.awaitDiscovery(PROFILE, new AbortController().signal).then(() => { settled = true })
-        probes[0]!.resolve()
-        await turns()
-        expect(settled).toBe(false)
-        probes[1]!.resolve()
-        await discovery
-        expect(service.state(PROFILE.id)?.inventoryCandidates.get(grokKey)?.inventoryOfferings?.size).toBe(2)
-      } finally {
-        await dispose()
-      }
-    })
-
-    test("resolves at once when no discovery runs", async () => {
-      const { prepare, dispose } = audited()
-      try {
-        await prepare.awaitDiscovery(PROFILE, new AbortController().signal)
-      } finally {
-        await dispose()
-      }
-    })
-
     test("rejects when the listing reaches its deadline and the audit then rejects", async () => {
       const failure = new Error("audit probe failed")
       const { probes, prepare, dispose } = audited({ auditFailure: failure, settlementTimeoutMs: 1 })

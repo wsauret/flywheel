@@ -57,10 +57,11 @@ describe("check-worker-ownership", () => {
     }
   })
 
-  test("rejects raw Worker construction outside exact authority sites", async () => {
+  test("rejects raw Worker construction outside authority sites and extra calls inside them", async () => {
     const violations = await withRepo({
       "src/infra/process/workers/bounded-worker-spawner.ts": [
         "function createBoundedWorkerSpawner() {",
+        "  new globalThis.Worker(url)",
         "  new globalThis.Worker(url)",
         "}",
         "function createEmbeddedWorkerSpawner() { new Worker(url) }",
@@ -77,25 +78,10 @@ describe("check-worker-ownership", () => {
 
     expect(rules(violations)).toEqual([
       "scripts/release-worker.ts:1 no-raw-worker",
-      "src/infra/process/workers/bounded-worker-spawner.ts:5 no-raw-worker",
+      "src/infra/process/workers/bounded-worker-spawner.ts:3 no-raw-worker",
+      "src/infra/process/workers/bounded-worker-spawner.ts:6 no-raw-worker",
       "src/orchestration/domain.ts:2 no-raw-worker",
       "src/orchestration/domain.ts:3 no-raw-worker",
-    ])
-  })
-
-  test("rejects extra Worker construction inside the authority", async () => {
-    const violations = await withRepo({
-      "src/infra/process/workers/bounded-worker-spawner.ts": [
-        "function createBoundedWorkerSpawner() {",
-        "  new globalThis.Worker(url)",
-        "  new globalThis.Worker(url)",
-        "}",
-        "function createEmbeddedWorkerSpawner() { new Worker(url) }",
-      ].join("\n"),
-    })
-
-    expect(rules(violations)).toEqual([
-      "src/infra/process/workers/bounded-worker-spawner.ts:3 no-raw-worker",
     ])
   })
 
@@ -142,8 +128,15 @@ describe("check-worker-ownership", () => {
     ])
   })
 
-  test("rejects unknown, dynamic, misplaced, and duplicate Worker roles", async () => {
+  test("accepts reviewed Worker owners but rejects unknown, dynamic, misplaced, and duplicate roles", async () => {
     const violations = await withRepo({
+      "src/orchestration/app-service/project-state/project-state-worker-spawner.ts": `
+        import { createBoundedWorkerSpawner } from "../../infra/bounded-worker-spawner"
+        export function spawnProjectStateWorker() {
+          const spawn = createBoundedWorkerSpawner("project-state")
+          return spawn("worker.ts")
+        }
+      `,
       "src/orchestration/app-service/background/runtime-maintenance-owner.ts": [
         "function runMaintenanceWorkerJob() {",
         "  createBoundedWorkerSpawner(\"runtime-maintenance\")",
@@ -207,21 +200,4 @@ describe("check-worker-ownership", () => {
     ])
   })
 
-  test("permits the reviewed project state owner only", async () => {
-    const violations = await withRepo({
-      "src/infra/process/workers/bounded-worker-spawner.ts": `
-        export const WORKER_GENERATION_BUDGETS = { "project-state": 3 }
-        export function createBoundedWorkerSpawner() { return new Worker("x") }
-        function createEmbeddedWorkerSpawner() { return new Worker("x") }
-      `,
-      "src/orchestration/app-service/project-state/project-state-worker-spawner.ts": `
-        import { createBoundedWorkerSpawner } from "../../infra/bounded-worker-spawner"
-        export function spawnProjectStateWorker() {
-          const spawn = createBoundedWorkerSpawner("project-state")
-          return spawn("worker.ts")
-        }
-      `,
-    })
-    expect(rules(violations)).not.toContainEqual(expect.stringContaining("project-state"))
-  })
 })

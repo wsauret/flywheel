@@ -18,16 +18,6 @@ const LARGE_TEXT = "tool output line with searchable token quixotic\n".repeat(20
 let tmpDir: string
 let store: LocalSqliteEventStore
 
-beforeEach(() => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-fold-content-"))
-  store = createSqliteEventStore(path.join(tmpDir, "flywheel.sqlite"))
-})
-
-afterEach(() => {
-  store.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
-})
-
 function contentRow(text: string): ToolContentRow {
   const evidence = contentEvidence(text)
   return { sha256: evidence.sha256, content: text, bytes: evidence.bytes }
@@ -96,6 +86,16 @@ async function toolResultText(conversationId: string, entryId: string) {
 }
 
 describe("conversation fold hydrates tool-content references", () => {
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-fold-content-"))
+    store = createSqliteEventStore(path.join(tmpDir, "flywheel.sqlite"))
+  })
+
+  afterEach(() => {
+    store.close()
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  })
+
   test("a referenced fixture folds byte-identical to its inline fixture", async () => {
     appendTree("conv-inline")
     appendEntries("conv-inline", 1, turnEntries([{ type: "text", text: LARGE_TEXT }]))
@@ -197,7 +197,7 @@ describe("conversation fold reference invariants", () => {
 
   test("a sha256 mismatch becomes a degraded gap", async () => {
     const reference = referencePart(LARGE_TEXT)
-    const corrupted: ToolContentRow = { sha256: String(reference.sha256), content: "not the promised bytes", bytes: Number(reference.bytes) }
+    const corrupted: ToolContentRow = { sha256: reference.sha256, content: LARGE_TEXT.replace("tool", "fool"), bytes: reference.bytes }
     const reader = inMemoryEventReader(
       storedFacts(turnEntries([reference])),
       new Map([[SESSION_ID, [corrupted]]]),

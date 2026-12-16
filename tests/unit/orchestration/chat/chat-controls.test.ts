@@ -176,10 +176,14 @@ function createControls(interruptResult: boolean, turnState: ChatPorts["turnStat
 }
 
 describe("createChatControls", () => {
-  it("interrupt cuts the turn, shows who interrupted it, and leaves the durable record to the parked loop", () => {
+  it("a person cuts the running turn once, even if replacement and teardown follow", () => {
     const { controls, calls } = createControls(true)
 
+    expect(controls.holdsRunningTurn()).toBe(true)
     expect(controls.interrupt()).toBe(true)
+    expect(controls.holdsRunningTurn()).toBe(false)
+    expect(controls.interruptForRuntime("replacement")).toBe(false)
+    controls.abort()
 
     expect(calls).toEqual([
       "runnerInterrupt",
@@ -187,49 +191,24 @@ describe("createChatControls", () => {
       "system:Interrupted",
       "drainQueued",
       "flush",
+      "runnerAbort",
+      "drainQueued",
+      "flush",
     ])
   })
 
-  it.each(["runtime", "close"] as const)("the runtime's %s stop cuts the turn through the teardown abort, shows a runtime interrupt, and records its own cut", (by) => {
+  it("closing a chat aborts its running turn and records the close as a visible runtime interrupt", () => {
     const { controls, calls } = createControls(true)
 
-    expect(controls.interruptForRuntime(by)).toBe(true)
+    expect(controls.interruptForRuntime("close")).toBe(true)
 
     expect(calls).toEqual([
       "runnerAbortRunningTurn",
       "endTurn:paused",
       "system:Interrupted by the runtime",
-      `recordInterruption:${by}`,
+      "recordInterruption:close",
       "flush",
     ])
-  })
-
-  it("a planned replacement's cut records the interrupt but shows nothing", () => {
-    const { controls, calls } = createControls(true)
-
-    expect(controls.interruptForRuntime("replacement")).toBe(true)
-
-    expect(calls).toEqual([
-      "runnerAbortRunningTurn",
-      "endTurn:paused",
-      "recordInterruption:replacement",
-      "flush",
-    ])
-  })
-
-  it("holds a running turn only while one runs that no one cut, and the runtime's stop cuts nothing otherwise: an idle turn, a runner that cannot be cut, or a turn after a person's interrupt", () => {
-    expect(createControls(true).controls.holdsRunningTurn()).toBe(true)
-    for (const [interruptResult, turnState] of [[true, "idle"], [false, "active"]] as const) {
-      const { controls } = createControls(interruptResult, turnState)
-      expect(controls.holdsRunningTurn()).toBe(false)
-      expect(controls.interruptForRuntime("runtime")).toBe(false)
-    }
-    const { controls, calls } = createControls(true)
-    expect(controls.interrupt()).toBe(true)
-    calls.length = 0
-    expect(controls.holdsRunningTurn()).toBe(false)
-    expect(controls.interruptForRuntime("replacement")).toBe(false)
-    expect(calls).toEqual([])
   })
 
   it("a new message after an interrupt, or into a session with no runner, supersedes the last turn; a Resume and a message into a running turn do not", async () => {
@@ -242,17 +221,9 @@ describe("createChatControls", () => {
 
     const idle = createControls(true, "idle")
     expect(idle.controls.resume({ announce: true })).toBe(true)
-    expect(idle.calls).not.toContain("supersede")
+    expect(idle.calls).toEqual(["resumeCommitted:explicit", "system:Resumed", "flush"])
     await idle.controls.send("a new turn")
     expect(idle.calls).toContain("supersede")
-  })
-
-  it("resume continues from the committed leaf as the person's explicit act and says so", () => {
-    const { controls, calls } = createControls(true, "idle")
-
-    expect(controls.resume({ announce: true })).toBe(true)
-
-    expect(calls).toEqual(["resumeCommitted:explicit", "system:Resumed", "flush"])
   })
 
   it("resume after a cut no one saw continues without saying so", () => {
@@ -274,59 +245,28 @@ describe("createChatControls", () => {
   it("does not mutate output when the active runner cannot interrupt", () => {
     const { controls, calls } = createControls(false)
 
+    expect(controls.holdsRunningTurn()).toBe(false)
     expect(controls.interrupt()).toBe(false)
-
+    expect(controls.interruptForRuntime("runtime")).toBe(false)
     expect(calls).toEqual(["runnerInterrupt"])
   })
 
   it("does not consult the attached runner when the lifecycle turn is idle", () => {
     const { controls, calls } = createControls(true, "idle")
 
+    expect(controls.holdsRunningTurn()).toBe(false)
     expect(controls.interrupt()).toBe(false)
+    expect(controls.interruptForRuntime("runtime")).toBe(false)
     expect(calls).toEqual([])
   })
 
   it("abort of an idle session records no Interrupted marker and preserves each queued input on restart", async () => {
-    const { controls, calls } = createControls(false, "idle")
-
-    controls.abort()
-
-    // The dispose flush persists whatever abort stamps, so an idle teardown
-    // must leave the transcript untouched -- no phantom "Interrupted" on reopen.
-    expect(calls).toEqual([
-      "runnerAbort",
-      "drainQueued",
-      "flush",
-    ])
     const pending = [{ text: "first", dispatchIds: ["entry-1"] }, { text: "second", dispatchIds: ["entry-2"] }]
-    const queued = createControls(false, "idle", true, treeWriterStub(), pending)
-    queued.controls.abort()
+    const { controls, calls, restarts } = createControls(false, "idle", true, treeWriterStub(), pending)
+    controls.abort()
     await Promise.resolve()
-    expect(queued.restarts).toEqual([pending])
-  })
-
-  it("abort mid-turn records no Interrupted marker (teardown shelves the turn)", () => {
-    const { controls, calls } = createControls(true, "active")
-
-    controls.abort()
-
-    expect(calls).toEqual([
-      "runnerAbort",
-      "drainQueued",
-      "flush",
-    ])
-  })
-
-  it("a quit-time abort after an interrupt does not show a second Interrupted row", () => {
-    const { controls, calls } = createControls(true, "active")
-
-    expect(controls.interrupt()).toBe(true)
-    // Interrupt keeps the turn slot alive, so the shutdown abort still sees an
-    // active turn; the interruption belongs to the person's interrupt alone.
-    controls.abort()
-
-    expect(calls.filter((call) => call === "system:Interrupted")).toHaveLength(1)
-    expect(calls.filter((call) => call.startsWith("recordInterruption:"))).toEqual([])
+    expect(calls).toEqual(["runnerAbort", "drainQueued", "flush"])
+    expect(restarts).toEqual([pending])
   })
 
   it("echoes an invocation send as its divider plus the raw args, not the expanded prompt", async () => {
@@ -341,19 +281,13 @@ describe("createChatControls", () => {
     ])
   })
 
-  it("echoes an argument-less invocation send as only its divider", async () => {
-    const { controls, calls } = createControls(true)
-
-    await controls.send({ text: "expanded step prompt body", invocation: { label: "Code Review" } })
-
-    expect(calls).toEqual(["boundary:Code Review", "enqueue:expanded step prompt body"])
-  })
-
-  it("shows a command's context request as its divider plus the raw args, never as a recallable queued row", () => {
-    const { controls, calls, echoedQueued } = createControls(true, "active")
+  it("shows only accepted context requests as a divider plus raw args, never as a recallable queued row", () => {
+    const { controls, calls, echoedQueued, runner } = createControls(true, "active")
 
     expect(controls.requestWithContext({ text: "Run the campaign.\n\nonly the TUI ones", invocation: { label: "/papercuts", args: "only the TUI ones" } }, "backlog")).toBe(true)
     expect(controls.requestWithContext({ text: "Run the campaign.", invocation: { label: "/papercuts" } }, "backlog")).toBe(true)
+    runner.acceptsRequests = false
+    expect(controls.requestWithContext({ text: "Run again.", invocation: { label: "/papercuts", args: "again" } }, "backlog")).toBe(false)
 
     expect(calls).toEqual([
       "request:Run the campaign.\n\nonly the TUI ones|backlog",
@@ -361,16 +295,9 @@ describe("createChatControls", () => {
       "user:only the TUI ones",
       "request:Run the campaign.|backlog",
       "boundary:/papercuts",
+      "request:Run again.|backlog",
     ])
     expect(echoedQueued).toEqual([false])
-  })
-
-  it("shows nothing for a context request the ended runner refuses", () => {
-    const { controls, calls, runner } = createControls(true)
-    runner.acceptsRequests = false
-
-    expect(controls.requestWithContext({ text: "Run the campaign.", invocation: { label: "/papercuts" } }, "backlog")).toBe(false)
-    expect(calls).toEqual(["request:Run the campaign.|backlog"])
   })
 
   it("carries client correlation and the canonical entry identity into idle and queued user echoes", async () => {
@@ -403,9 +330,13 @@ describe("createChatControls", () => {
   it("a message the store cannot save fails its send alone: nothing is shown or started, and the chat stays open", async () => {
     const refused = new Error("database is locked")
     const released: string[] = []
+    let locked = true
     const idle = createControls(true, "idle", true, {
       ...treeWriterStub(),
-      commitUserTurn: () => Promise.reject(refused),
+      commitUserTurn: async () => {
+        if (locked) throw refused
+        return null
+      },
       releaseMessageId: entryId => { released.push(entryId) },
     })
     const running = createControls(true, "active", true, { ...treeWriterStub(), holdQueuedUserInput: () => Promise.reject(refused) })
@@ -415,21 +346,21 @@ describe("createChatControls", () => {
       expect(calls.filter((call) => /^(user|enqueue|treeFailure):/.test(call))).toEqual([])
     }
     expect(released).toEqual(["user-entry"])
-    // The next message after a refused one is saved and started as usual.
-    await expect(idle.controls.send("again")).rejects.toBe(refused)
-    const recovered = createControls(true, "idle")
-    await expect(recovered.controls.send("again")).resolves.toBe("accepted")
-    expect(recovered.calls.filter((call) => /^(user|enqueue):/.test(call))).toEqual(["user:again", "enqueue:again"])
+    locked = false
+    await expect(idle.controls.send("again")).resolves.toBe("accepted")
+    expect(idle.calls.filter((call) => /^(user|enqueue):/.test(call))).toEqual(["user:again", "enqueue:again"])
   })
 
   it("saves, shows, and starts messages one after another in the order they were sent", async () => {
     const saves: { readonly text: string; readonly done: () => void }[] = []
     const started = Promise.withResolvers<void>()
+    const nextSave = Promise.withResolvers<void>()
     const { controls, calls } = createControls(true, "idle", true, {
       ...treeWriterStub(),
       commitUserTurn: (input) => new Promise((resolve) => {
         saves.push({ text: typeof input === "string" ? input : input.text, done: () => resolve(null) })
-        started.resolve()
+        if (saves.length === 1) started.resolve()
+        else nextSave.resolve()
       }),
     })
     const first = controls.send("first")
@@ -440,7 +371,7 @@ describe("createChatControls", () => {
     expect(saves.map((save) => save.text)).toEqual(["first"])
     saves[0]!.done()
     await first
-    for (let turn = 0; turn < 5 && saves.length < 2; turn++) await Promise.resolve()
+    await nextSave.promise
     expect(saves.map((save) => save.text)).toEqual(["first", "second"])
     saves[1]!.done()
     await second
@@ -499,7 +430,7 @@ describe("createChatControls", () => {
       ...lifecycleStub(),
       abortGeneration() { calls.push("runnerAbort") },
       settle() { calls.push("settle"); return quiesced.promise },
-      terminateBackgroundWorks: async () => { calls.push("terminateBackgroundWorks", "reviewUsage", "reviewCompleted") },
+      terminateBackgroundWorks: async () => { calls.push("terminateBackgroundWorks") },
     }
     const controls = createChatControls({
       lifecycle,
@@ -542,8 +473,6 @@ describe("createChatControls", () => {
       "runnerAbort",
       "settle",
       "terminateBackgroundWorks",
-      "reviewUsage",
-      "reviewCompleted",
       "drainEvents",
       "unsubscribe",
       "flush",

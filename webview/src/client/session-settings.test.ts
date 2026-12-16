@@ -31,18 +31,14 @@ test("the capability count reads only the installed modules that have a switch",
   assert.equal(settings.capabilitiesTotal, 3)
 })
 
-test("idle compaction reads the runtime's enabled value and opt-out", async () => {
-  for (const enabled of [true, false]) {
-    const settings = await readWorkspaceSettings(connection([], enabled))
-    assert.equal(settings.idleCompaction, enabled)
-  }
-})
+test("workspace settings preserve the runtime's compaction opt-out and automatic deletion interval", async () => {
+  const defaults = await readWorkspaceSettings(connection([]))
+  assert.equal(defaults.idleCompaction, true)
+  assert.equal(defaults.autoDeleteSessionDays, 0)
 
-test("automatic deletion reads the runtime's off and whole-day settings", async () => {
-  for (const days of [0, 14]) {
-    const settings = await readWorkspaceSettings(connection([], true, days))
-    assert.equal(settings.autoDeleteSessionDays, days)
-  }
+  const configured = await readWorkspaceSettings(connection([], false, 14))
+  assert.equal(configured.idleCompaction, false)
+  assert.equal(configured.autoDeleteSessionDays, 14)
 })
 
 test("a seat hidden before its read fails stays stale without a background notice", async () => {

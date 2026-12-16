@@ -44,7 +44,7 @@ async function openSurface(preview: StorageReclaimPreview, reclaim: StorageRecla
 
 const preview = { storeBytes: 6 * GiB, reclaimableBytes: 3 * GiB, freeBytes: Math.round(16.8 * GiB), neededBytes: Math.round(3.1 * GiB) }
 
-test("shows the preview and the last run, and Enter sends the run and reports it started", async () => {
+test("starts reclaim once and refreshes the preview when the outcome arrives", async () => {
   const surface = await openSurface(preview)
   try {
     const frame = surface.frame()
@@ -59,14 +59,6 @@ test("shows the preview and the last run, and Enter sends the run and reports it
     expect(surface.frame()).toContain("Reclaiming storage. The project opens again when it is done.")
     await surface.press("return")
     expect(surface.commands).toHaveLength(1)
-  } finally { surface.rendered.renderer.destroy() }
-})
-
-test("when the run's outcome lands, the preview reads again and the sizes and confirm patch in place", async () => {
-  const surface = await openSurface(preview)
-  try {
-    await surface.press("return")
-    expect(surface.frame()).toContain("Reclaiming storage.")
     const after = { ...preview, storeBytes: 3 * GiB, reclaimableBytes: 0 }
     const outcome = { kind: "reclaimed" as const, beforeBytes: 6 * GiB, afterBytes: 3 * GiB, rowsDeleted: 4 }
     surface.publish(after, { usage: { storeBytes: 3 * GiB, reclaimableBytes: 0 }, lastReclaim: { outcome, at: 2 } })

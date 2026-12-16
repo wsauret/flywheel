@@ -49,49 +49,28 @@ describe("environment detection", () => {
     expect(isGitRepo(plainDirectory())).toBe(false);
   });
 
-  test("describes the execution directory and its repository", async () => {
+  test("probes the directory and tracked files once but refreshes the local date on each read", async () => {
     const executionCwd = repoDirectory();
     const runner = fakeOwnedCommandRunner(gitAnswers(["a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts"]));
     const resolve = createEnvCaptureResolver(runner.run);
 
-    const snapshot = await resolve({ projectRoot: executionCwd, executionCwd });
-
-    expect(snapshot.envBlock).toContain(`Working directory: ${executionCwd}`);
-    expect(snapshot.envBlock).toContain("Is directory a git repo: Yes");
-    expect(snapshot.envBlock).toContain("Repo snapshot: Tracked file sample: a.ts, b.ts, c.ts, d.ts, e.ts, f.ts");
-    expect(runner.calls.map((call) => call.options?.cwd)).toEqual([executionCwd]);
-  });
-
-  test("resolves one scope once, however many readers ask", async () => {
-    const executionCwd = repoDirectory();
-    const runner = fakeOwnedCommandRunner(gitAnswers(["a.ts"]));
-    const resolve = createEnvCaptureResolver(runner.run);
-    const scope = { projectRoot: executionCwd, executionCwd };
-
-    const first = await resolve(scope);
-    const second = await resolve(scope);
-
-    expect(second).toEqual(first);
-    expect(runner.calls).toHaveLength(1);
-  });
-
-  test("states the local date of each read, while the directory probe runs once", async () => {
-    const executionCwd = repoDirectory();
-    const runner = fakeOwnedCommandRunner(gitAnswers(["a.ts"]));
-    const resolve = createEnvCaptureResolver(runner.run);
     const scope = { projectRoot: executionCwd, executionCwd };
     const today = new Date("2026-10-10T12:00:00Z");
     const tomorrow = new Date("2026-10-11T12:00:00Z");
     try {
       setSystemTime(today);
       const first = await resolve(scope);
+      expect(first.envBlock).toContain(`Working directory: ${executionCwd}`);
+      expect(first.envBlock).toContain("Is directory a git repo: Yes");
+      expect(first.envBlock).toContain("Repo snapshot: Tracked file sample: a.ts, b.ts, c.ts, d.ts, e.ts, f.ts");
+      expect(await resolve(scope)).toEqual(first);
       setSystemTime(tomorrow);
       const second = await resolve(scope);
 
       expect(localDate(today)).not.toBe(localDate(tomorrow));
       expect(first.envBlock).toContain(`Date: ${localDate(today)}`);
       expect(second.envBlock).toContain(`Date: ${localDate(tomorrow)}`);
-      expect(runner.calls).toHaveLength(1);
+      expect(runner.calls.map((call) => call.options?.cwd)).toEqual([executionCwd]);
     } finally {
       setSystemTime();
     }

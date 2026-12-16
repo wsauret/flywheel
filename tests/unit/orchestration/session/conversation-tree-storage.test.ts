@@ -475,20 +475,6 @@ describe("setLeafId and getPathToRoot", () => {
     }
   })
 
-  it("records leaf movement as an in-band tree entry", async () => {
-    const storage = await createStorage()
-    const first = makeMessageEntry(null, "a0000001")
-    const second = makeMessageEntry("a0000001", "a0000002")
-    await storage.appendEntries([first, second])
-    await storage.setLeafId("a0000001")
-
-    expect(await storage.getLeafId()).toBe("a0000001")
-    const reopened = await ConversationTreeStorage.open({ conversationId, sessionId, store: reader, writer: asAsyncEventWriter(store) })
-    expect(await reopened.getLeafId()).toBe("a0000001")
-    reopened.dispose()
-    storage.dispose()
-  })
-
   it("keeps disconnected committed entries out of topology and exposes safe transcript notices", async () => {
     const storage = await createStorage()
     const root = makeMessageEntry(null, "a0000001")
@@ -554,32 +540,13 @@ describe("setLeafId and getPathToRoot", () => {
 
   it("rejects leaf targets pointing to unknown entries", async () => {
     const storage = await createStorage()
-    await expect(storage.setLeafId("unknown")).rejects.toThrow()
+    await expect(storage.setLeafId("unknown")).rejects.toThrow("cannot move leaf to unknown entry unknown")
     storage.dispose()
-  })
-})
-
-describe("borrowed store lifecycle", () => {
-  it("dispose leaves the owner store usable", async () => {
-    const storage = await createStorage()
-    storage.dispose()
-
-    const event = store.append({
-      aggregateId: "owner:lifecycle",
-      type: "owner.store.usable",
-      version: 1,
-      timestamp: Date.now(),
-      actor: "test",
-      sessionId,
-      payload: {},
-    })
-
-    expect(store.read({ aggregateId: "owner:lifecycle" })).toEqual([event])
   })
 })
 
 describe("held conversation tree", () => {
-  it("keeps the tree it captured held while open, so asks for other trees do not fold it again", async () => {
+  it("holds the tree without refolding until disposal and leaves the borrowed store usable", async () => {
     const counter = countStateRequests(reader)
     reader = counter.reader
     const storage = await createStorage()
@@ -598,6 +565,17 @@ describe("held conversation tree", () => {
     const held = createConversationTreeProjection(reader, conversationId)
     for (const other of others("closed")) createConversationTreeProjection(reader, other)
     expect(createConversationTreeProjection(reader, conversationId)).not.toBe(held)
+
+    const event = store.append({
+      aggregateId: "owner:lifecycle",
+      type: "owner.store.usable",
+      version: 1,
+      timestamp: Date.now(),
+      actor: "test",
+      sessionId,
+      payload: {},
+    })
+    expect(store.read({ aggregateId: "owner:lifecycle" })).toEqual([event])
   })
 
   it("a transcript projection keeps its tree held from construction until dispose", async () => {

@@ -3,8 +3,8 @@ import { Redacted } from "effect";
 import { getGitHubCopilotBaseUrl, rebaseToCopilotHost } from "../../../../../src/orchestration/modules/provider-github-copilot/base-url.js";
 
 describe("getGitHubCopilotBaseUrl", () => {
-  test("uses proxy endpoint embedded in a Copilot token", () => {
-    expect(getGitHubCopilotBaseUrl(Redacted.make("abc;proxy-ep=proxy.business.githubcopilot.com;def"))).toBe(
+  test("prefers the token proxy over the enterprise domain", () => {
+    expect(getGitHubCopilotBaseUrl(Redacted.make("abc;proxy-ep=proxy.business.githubcopilot.com;def"), "example.ghe.com")).toBe(
       "https://api.business.githubcopilot.com",
     );
   });
@@ -35,12 +35,6 @@ describe("rebaseToCopilotHost", () => {
         "https://api.business.githubcopilot.com",
       ),
     ).toBe("https://api.business.githubcopilot.com/chat/completions?beta=1");
-  });
-
-  test("leaves a request alone when the host already matches", () => {
-    expect(
-      rebaseToCopilotHost("https://api.individual.githubcopilot.com/models", "https://api.individual.githubcopilot.com"),
-    ).toBe("https://api.individual.githubcopilot.com/models");
   });
 
   test("accepts URL instances", () => {

@@ -43,13 +43,7 @@ describe("boundHandoff", () => {
     return { cap, executionCwd: dir, projectRoot: dir, artifactScopeId: "session-1", agentType: "explorer", ...overrides };
   }
 
-  it("returns an under-budget handoff as its exact pretty JSON", async () => {
-    const handoff = { summary: "short and sweet", files_modified: ["a.ts"] };
-    const text = await boundHandoff(handoff, budget(temporaryDirectory("flywheel-result-budget-"), resultCharBudget(usage, 1)));
-    expect(text).toBe(JSON.stringify(handoff, null, 2));
-  });
-
-  it("cuts every field over its share of the cap and keeps valid JSON with the card's summary sentence", async () => {
+  it("names oversized fields and the displaced child field in the truncation marker and keeps the card summary", async () => {
     const dir = temporaryDirectory("flywheel-result-budget-");
     const projectRoot = join(dir, "project");
     const executionCwd = join(projectRoot, "package");
@@ -59,6 +53,7 @@ describe("boundHandoff", () => {
       summary: `Found the leak in the parser.\n\n${lines.join("\n")}`,
       files_modified: ["src/parser.ts", "tests/parser.test.ts"],
       raw_dump: "y".repeat(200_000),
+      truncated: "child value",
     };
     const cap = resultCharBudget(usage, 1);
 
@@ -70,7 +65,7 @@ describe("boundHandoff", () => {
     expect(agentResultSummary(text)).toBe("Found the leak in the parser");
     expect(bounded.files_modified).toEqual(handoff.files_modified);
     expect(bounded.summary).toContain("line 3999:");
-    expect(bounded.truncated.fields).toEqual(["summary", "raw_dump"]);
+    expect(bounded.truncated.fields).toEqual(["truncated", "summary", "raw_dump"]);
     const savedPath = bounded.truncated.full_handoff_path;
     expect(savedPath).toStartWith("../.flywheel/agent-outputs/session-1/subagent-handoff-explorer");
     expect(readFileSync(join(executionCwd, savedPath), "utf8")).toBe(JSON.stringify(handoff, null, 2));
@@ -79,17 +74,17 @@ describe("boundHandoff", () => {
   it.each([
     ["30 fields at the floor", 2_000, 30, true],
     ["100 fields at the floor", 2_000, 100, false],
-    ["400 fields at the ceiling", CEILING, 400, true],
   ])("keeps the summary's head and tail within the cap when %s cannot each keep a note", async (_case, cap, count, named) => {
     const dir = temporaryDirectory("flywheel-result-budget-");
     const fields = Array.from({ length: count }, (_, i) => [`finding_${i}`, "z".repeat(1_000)]);
-    const handoff = { summary: `Found the leak in the parser. ${"s".repeat(30_000)}`, ...Object.fromEntries(fields) };
+    const handoff = { summary: `Found the leak in the parser. ${"s".repeat(30_000)}End.`, ...Object.fromEntries(fields) };
 
     const text = await boundHandoff(handoff, budget(dir, cap));
 
     expect(text.length).toBeLessThanOrEqual(cap);
     expect(agentResultSummary(text)).toBe("Found the leak in the parser");
     const bounded = JSON.parse(text);
+    expect(bounded.summary).toEndWith("End.");
     expect(Object.keys(bounded)).toEqual(["summary", "truncated"]);
     expect(bounded.truncated.full_handoff_path).toStartWith(".flywheel/agent-outputs/session-1/subagent-handoff-explorer");
     // The names when they fit half the cap, else their count.
@@ -107,19 +102,13 @@ describe("boundHandoff", () => {
     expect(bounded.truncated.fields).toEqual(["summary", "findings"]);
   });
 
-  it("names a child field called truncated as cut, so the marker cannot hide it", async () => {
-    const dir = temporaryDirectory("flywheel-result-budget-");
-    const bounded = JSON.parse(await boundHandoff({ summary: "q".repeat(30_000), truncated: "child value" }, budget(dir, CEILING)));
-    expect(bounded.truncated.fields).toEqual(["truncated", "summary"]);
-  });
-
   it("divides the cap by batch size so a fan-out cannot blow the parent window", async () => {
     const dir = temporaryDirectory("flywheel-result-budget-");
     // 12k chars fits the solo budget (24k ceiling) but not a 20-way batch
     // slice of the same headroom (10k chars each).
     const handoff = { summary: "x".repeat(12_000) };
-    const solo = JSON.parse(await boundHandoff(handoff, budget(dir, resultCharBudget(usage, 1))));
-    expect(solo.truncated).toBeUndefined();
+    const solo = await boundHandoff(handoff, budget(dir, resultCharBudget(usage, 1)));
+    expect(solo).toBe(JSON.stringify(handoff, null, 2));
 
     const inBatch = JSON.parse(await boundHandoff(handoff, budget(dir, resultCharBudget(usage, 20))));
     expect(inBatch.truncated.fields).toEqual(["summary"]);

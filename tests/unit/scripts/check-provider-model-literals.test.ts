@@ -31,38 +31,31 @@ describe("provider model literal policy", () => {
       ].join("\n"),
       "src/infra/providers/llm/example-routing.ts": [
         "const modelFamilyPatterns = [{ family: 'openai', pattern: /^gpt-/i }]",
-        "const route = MODEL_ID.toLowerCase().match(/^claude-/) ? 'anthropic' : 'openai'",
+        "const route = modelId.toLowerCase().match(/^claude-/) ? 'anthropic' : 'openai'",
       ].join("\n"),
     });
     expect(violations.map(({ rule }) => rule)).toEqual([
       "no-maintained-model-list",
+      "no-model-id-routing-branch",
       "no-maintained-model-list",
       "no-maintained-vendor-aliases",
       "no-model-id-routing-branch",
     ]);
   });
 
-  it("permits namespaces, capability routing, generated data, custom config, and annotated payload compatibility", async () => {
+  it("permits metadata, config and annotated payloads but still flags adjacent routing rules", async () => {
     expect(await check({
       "src/orchestration/modules/provider-example/module.ts": [
         "const modelsDevCatalogIds = ['example']",
         "const endpoint = metadata.supportedEndpoints.includes('/responses') ? 'openai-responses' : 'chat-completions'",
-        "const payload = modelId === 'o3' ? { reasoning_effort: 'high' } : {} // provider-model-literal-allow: payload -- provider payload compatibility",
         "const identity = wireModelId.endsWith(':free') ? 'free' : 'default' // provider-model-literal-allow: identity -- provider catalog grammar",
       ].join("\n"),
       "src/orchestration/config/custom-provider.ts": "const models = config.models",
-      "src/infra/providers/llm/models/models-bundled.txt": "example:model-a",
-    })).toEqual([]);
-  });
-
-  it("catches authority rules beside an annotated payload operation", async () => {
-    const violations = await check({
       "src/orchestration/config/custom-provider-modules.ts": [
-        "const payload = modelId === 'o3' ? {} : {} // provider-model-literal-allow: payload -- wire payload compatibility",
+        "const payload = modelId === 'o3' ? { reasoning_effort: 'high' } : {} // provider-model-literal-allow: payload -- provider payload compatibility",
         "const route = modelId.startsWith('claude-') ? 'anthropic' : 'openai'",
       ].join("\n"),
-    });
-    expect(violations).toEqual([expect.objectContaining({ line: 2, rule: "no-model-id-routing-branch" })]);
+    })).toEqual([expect.objectContaining({ file: "src/orchestration/config/custom-provider-modules.ts", line: 2, rule: "no-model-id-routing-branch" })]);
   });
 
   it("rejects typed and standalone regex authorities across lines", async () => {

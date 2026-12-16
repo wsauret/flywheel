@@ -14,7 +14,6 @@ import { liveChildRun } from "../../../../../src/orchestration/session/control/l
 import { prepareSessionFactAppend } from "../../../../../src/orchestration/session/persistence/session-fact-writer";
 import { holdQueuedBackgroundNotification, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../../src/orchestration/session/conversation/queued-background-notifications";
 import { holdQueuedUserInput, QUEUED_USER_INPUT_IN_FLIGHT_KIND } from "../../../../../src/orchestration/session/conversation/queued-user-inputs";
-import { registerTestChildRun } from "../../../../helpers/live-child-run";
 import type { AgentOptions, AgentRunResult } from "../../../../../src/orchestration/agent-runtime/types";
 import type { AgentLoopInput } from "../../../../../src/infra/substrate/events/agent-loop-events";
 import type { SessionInputProducer } from "../../../../../src/infra/substrate/events/chat-input";
@@ -31,27 +30,27 @@ import { processSettled } from "../../../../helpers/process-settled.js";
 
 const createHarness = subagentChildHarnesses();
 
-let root: string;
-let store: LocalSqliteEventStore;
-let manager: SessionManager;
-let parentSessionId: string;
-let parentConversationId: string;
-let childSessionId: string;
-let childConversationId: string;
-
-beforeEach(async () => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), "subagent-child-controls-"));
-  store = createSqliteEventStore(resolveEventStoreDbFile(root));
-  manager = createSessionManager({ projectRoot: root, executionCwd: root, store });
-  ({ parentSessionId, parentConversationId, childSessionId, childConversationId } = await createUnstartedChild(manager, root));
-});
-
-afterEach(() => {
-  store.close();
-  fs.rmSync(root, { recursive: true, force: true });
-});
-
 describe("durable child controls", () => {
+  let root: string;
+  let store: LocalSqliteEventStore;
+  let manager: SessionManager;
+  let parentSessionId: string;
+  let parentConversationId: string;
+  let childSessionId: string;
+  let childConversationId: string;
+
+  beforeEach(async () => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "subagent-child-controls-"));
+    store = createSqliteEventStore(resolveEventStoreDbFile(root));
+    manager = createSessionManager({ projectRoot: root, executionCwd: root, store });
+    ({ parentSessionId, parentConversationId, childSessionId, childConversationId } = await createUnstartedChild(manager, root));
+  });
+
+  afterEach(() => {
+    store.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
   test.each(["Resume", "Stop"] as const)("Stop reports the actual outcome when a concurrent %s wins its publication", async (winner) => {
     store.append(prepareSessionFactAppend(childSessionId, buildSubagentPaused({ childRunId: "run-1", pausedBy: "person" })));
     const reader = asAsyncEventReadSurface(store);
@@ -79,18 +78,27 @@ describe("durable child controls", () => {
 
   // A Cancel makes a failed or partial child final over its kept result; a completed child is final already.
   test.each([["failed", "person", "stopped"], ["partial", "agent", "cancelled"], ["completed", "person", "refusal"]] as const)("a Cancel of a %s child by the %s answers %s", async (ended, by, answer) => {
-    store.append(prepareSessionFactAppend(childSessionId, buildSubagentCompleted({ childRunId: "run-1", status: ended, isError: ended === "failed", content: "The attempt's result.", durationMs: 1 })));
+    const completion = store.append({
+      ...prepareSessionFactAppend(childSessionId, buildSubagentCompleted({
+        childRunId: "run-1", status: ended, isError: ended === "failed", content: "The attempt's result.", durationMs: 7, totalTokens: 40,
+      })),
+      timestamp: Date.now() - 1000,
+    });
     const reader = asAsyncEventReadSurface(store);
     expect(await stopSubagentSession({ eventStore: reader, projectionReader: reader, writer: asAsyncEventWriter(store), projectRoot: root, childSessionId, parentSessionId, by, inactive: false })).toEqual(answer !== "refusal" ? { ok: true, status: answer } : { ok: false, error: "This child completed; there is nothing to cancel." });
-    expect((await readSubagentRuns(reader, childSessionId)).at(-1)).toMatchObject(answer !== "refusal" ? { status: answer, canceledAfter: ended, result: "The attempt's result." } : { status: "completed" });
+    const run = (await readSubagentRuns(reader, childSessionId)).at(-1);
+    expect(run).toMatchObject(answer !== "refusal" ? {
+      status: answer, canceledAfter: ended, result: "The attempt's result.", durationMs: 7, totalTokens: 40,
+      completedAt: completion.timestamp, completionEventId: completion.id,
+    } : { status: "completed" });
   });
 
-  test.each(["failed", "partial"] as const)("deleting a %s child keeps its result and records no second completion", async (ended) => {
-    store.append(prepareSessionFactAppend(childSessionId, buildSubagentCompleted({ childRunId: "run-1", status: ended, isError: true, content: "The attempt's result.", durationMs: 1 })));
+  test("deleting a partial child keeps its result and records no second completion", async () => {
+    store.append(prepareSessionFactAppend(childSessionId, buildSubagentCompleted({ childRunId: "run-1", status: "partial", isError: false, content: "The attempt's result.", durationMs: 1 })));
     const reader = asAsyncEventReadSurface(store);
     await settleDeletedSubagent({ eventStore: reader, projectionReader: reader, writer: asAsyncEventWriter(store), projectRoot: root, childSessionId, parentSessionId, conversationId: childConversationId });
     expect(store.read({ aggregateId: `session:${childSessionId}`, types: ["subagent.completed", "subagent.canceled"] })).toHaveLength(1);
-    expect((await readSubagentRuns(reader, childSessionId)).at(-1)).toMatchObject({ status: ended, result: "The attempt's result." });
+    expect((await readSubagentRuns(reader, childSessionId)).at(-1)).toMatchObject({ status: "partial", result: "The attempt's result." });
   });
 
   test("a Cancel of a child that a concurrent Cancel already canceled reports that Cancel and records no second one", async () => {
@@ -102,25 +110,6 @@ describe("durable child controls", () => {
     // A later Cancel finds the child final and reports the Cancel that made it so.
     expect(await cancel(base)).toEqual({ ok: true, status: "stopped" });
     expect(store.read({ aggregateId: `session:${childSessionId}`, types: ["subagent.canceled"] })).toHaveLength(1);
-  });
-
-  test("the run registry addresses only the selected child session", () => {
-    let childInterrupted = false;
-    let siblingInterrupted = false;
-    const releaseChild = registerTestChildRun(asAsyncEventReadSurface(store), {
-      sessionId: childSessionId, runId: "run-1", parentSessionId, parentConversationId, parentToolCallId: "dispatch-tool",
-      stop: () => { childInterrupted = true; },
-    });
-    const releaseSibling = registerTestChildRun(asAsyncEventReadSurface(store), {
-      sessionId: "sibling", runId: "run-2", parentSessionId, parentConversationId, parentToolCallId: "dispatch-sibling",
-      stop: () => { siblingInterrupted = true; },
-    });
-
-    liveChildRun(asAsyncEventReadSurface(store), childSessionId)?.child.stop("person");
-    expect(childInterrupted).toBe(true);
-    expect(siblingInterrupted).toBe(false);
-    releaseChild();
-    releaseSibling();
   });
 
   test("holds the parent's message to a paused child durably as the parent's", async () => {
@@ -196,7 +185,10 @@ describe("durable child controls", () => {
     expect(answer).toEqual({ ok: true, status: "stopped" });
 
     const stopped = (await readSubagentRuns(asAsyncEventReadSurface(store), childSessionId)).at(-1);
-    expect(stopped?.status).toBe("stopped");
+    const [completion] = store.read({ aggregateId: `session:${childSessionId}`, types: ["subagent.completed"] });
+    expect(stopped).toMatchObject({ status: "stopped", completedAt: completion!.timestamp });
+    expect(stopped?.pausedBy).toBeUndefined();
+    expect(stopped?.pausedAt).toBeUndefined();
     expect(stopped?.result).toContain("the parent's question");
     expect(stopped?.result).not.toContain("the sibling's question");
     expect(stopped?.result).not.toContain("the person's note");
@@ -509,7 +501,7 @@ describe("live child messages", () => {
     }
   });
 
-  test("a pause that cuts a running tool call records the cut before the person's unread message", async () => {
+  test("pausing a running tool removes active work and records the cut before the person's unread message", async () => {
     const { harness, runs } = heldRuns();
     try {
       const { child } = await dispatchChild(harness);
@@ -520,7 +512,10 @@ describe("live child messages", () => {
       const delivery = { manager: harness.manager, projectionReader: harness.reader, eventWriter: harness.writer };
       expect(await deliverSessionInput(delivery, child, { text: "the person's note", producer: { kind: "human" } })).toEqual({ status: "delivered", startsTurn: false });
 
+      expect(harness.backgroundTasks.activeBackgroundCommands()).toHaveLength(1);
       await liveChildRun(harness.reader, child)?.child.interrupt("person");
+      expect(harness.backgroundTasks.processRecords()).toEqual([expect.objectContaining({ kind: "subagent", status: "interrupted" })]);
+      expect(harness.backgroundTasks.activeBackgroundCommands()).toEqual([]);
 
       const childSession = await harness.manager.read(child);
       if (childSession?.kind !== "subagent") throw new Error("expected the subagent child");
@@ -536,22 +531,6 @@ describe("live child messages", () => {
       await tree.dispose();
       expect(tail[0]).toContain("A tool call that was running was cut");
       expect(tail[1]).toContain("the person's note");
-    } finally {
-      for (const run of runs) run.done.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "aborted" } });
-      await harness.close();
-    }
-  });
-
-  test("a paused child lists as interrupted, not failed, and leaves the active work count", async () => {
-    const { harness, runs } = heldRuns();
-    try {
-      const { child } = await dispatchChild(harness);
-      expect(harness.backgroundTasks.activeBackgroundCommands()).toHaveLength(1);
-
-      await liveChildRun(harness.reader, child)?.child.interrupt("person");
-
-      expect(harness.backgroundTasks.processRecords()).toEqual([expect.objectContaining({ kind: "subagent", status: "interrupted" })]);
-      expect(harness.backgroundTasks.activeBackgroundCommands()).toEqual([]);
     } finally {
       for (const run of runs) run.done.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "aborted" } });
       await harness.close();

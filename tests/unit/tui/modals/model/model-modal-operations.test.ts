@@ -19,19 +19,6 @@ import { recordedDispatch, runtimeDispatch, runtimeQuery } from "../../../../hel
 // (scope toggled, view navigated, modal closed) cannot install rows, clear
 // loading for a newer operation, navigate, or toast.
 
-interface Deferred<T> {
-  promise: Promise<T>
-  resolve: (value: T) => void
-  reject: (err: Error) => void
-}
-
-function deferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void
-  let reject!: (err: Error) => void
-  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
-  return { promise, resolve, reject }
-}
-
 const sessionRows: readonly ModelAssignmentRow[] = [fakeRow("chat", "Session Chat")]
 const defaultsRows: readonly ModelAssignmentRow[] = [fakeRow("chat", "Defaults Chat")]
 
@@ -39,11 +26,11 @@ interface Harness {
   overlay: OverlayLayers
   modal: ModalContext
   modelModal: ReturnType<typeof useModelModal>
-  assignmentCalls: Array<Deferred<readonly ModelAssignmentRow[]>>
-  optionCalls: Array<Deferred<readonly ModelOptionRow[]>>
+  assignmentCalls: Array<PromiseWithResolvers<readonly ModelAssignmentRow[]>>
+  optionCalls: Array<PromiseWithResolvers<readonly ModelOptionRow[]>>
   /** The slot of each model options query, in order. */
   optionSlots: ModelSelectionSlot[]
-  saveCalls: Array<Deferred<{ label: string }>>
+  saveCalls: Array<PromiseWithResolvers<{ label: string }>>
   toasts: string[]
   scopes: RuntimeModelAssignmentWriteScope[]
   slots: ModelSelectionSlot[][]
@@ -88,14 +75,14 @@ async function withHarness(run: (harness: Harness) => Promise<void>): Promise<vo
         modelAssignments: (query) => {
           scopes.push(query.scope)
           slots.push([...query.slots])
-          const call = deferred<readonly ModelAssignmentRow[]>()
+          const call = Promise.withResolvers<readonly ModelAssignmentRow[]>()
           assignmentCalls.push(call)
           return call.promise
         },
         modelOptions: (query) => {
           scopes.push(query.scope)
           optionSlots.push(query.slot)
-          const call = deferred<readonly ModelOptionRow[]>()
+          const call = Promise.withResolvers<readonly ModelOptionRow[]>()
           optionCalls.push(call)
           return call.promise
         },
@@ -104,7 +91,7 @@ async function withHarness(run: (harness: Harness) => Promise<void>): Promise<vo
         "auth.catalog.refresh": () => Promise.resolve({ ok: true }),
         "model.save_effort": (command) => {
           scopes.push(command.scope)
-          const call = deferred<{ label: string }>()
+          const call = Promise.withResolvers<{ label: string }>()
           saveCalls.push(call)
           return call.promise
         },
@@ -228,16 +215,24 @@ describe("model modal operation identity", () => {
       expect(harness.modelModal.modelModalState().auth?.profile.id).toBe("Work")
     })
   })
-  test("defaults observe their own catalog rather than the foreground tab", async () => {
+  test("defaults ignore late session assignments and observe only their own catalog", async () => {
     await withHarness(async (harness) => {
       void harness.modelModal.openModelsModal()
       await flush()
-      harness.assignmentCalls[0]!.resolve(sessionRows)
-      await flush()
+      expect(harness.assignmentCalls).toHaveLength(1)
+
       harness.modal.input({ name: "g" })
       await flush()
+      expect(harness.assignmentCalls).toHaveLength(2)
+
       harness.assignmentCalls[1]!.resolve(defaultsRows)
       await flush()
+      expect(assignmentLabels(harness)).toEqual(["Defaults Chat"])
+      expect(harness.modelModal.modelModalState().loading).toBe(false)
+
+      harness.assignmentCalls[0]!.resolve(sessionRows)
+      await flush()
+      expect(assignmentLabels(harness)).toEqual(["Defaults Chat"])
       expect(harness.commands.at(-1)).toEqual({ type: "auth.catalog.refresh", scope: { kind: "defaults" } })
       await harness.publishCatalog({ kind: "defaults" }, 2)
       const reads = harness.assignmentCalls.length
@@ -373,16 +368,6 @@ describe("model modal operation identity", () => {
       expect(harness.optionCalls).toHaveLength(0)
     })
   })
-  test("the active-model shortcut targets chat when no agent of a workflow runs", async () => {
-    await withHarness(async (harness) => {
-      void harness.modelModal.openActiveModelPicker()
-      await flush()
-      harness.assignmentCalls[0]!.resolve(sessionRows)
-      await flush()
-      expect(harness.optionCalls).toHaveLength(1)
-      expect(harness.modelModal.modelModalState().view).toEqual({ kind: "models", displayLabel: "Session Chat", direct: true })
-    })
-  })
   test("a workflow agent's picker edits its record seat under the agent's name, never Chat", async () => {
     await withHarness(async (harness) => {
       void harness.modelModal.openActiveModelPicker({ sessionId: "workflow", slot: roleSlot("brief.review.at.check"), label: "review › check" })
@@ -403,27 +388,6 @@ describe("model modal operation identity", () => {
       expect(harness.toasts).toEqual(["Updated review › check for this subagent"])
     })
   })
-  test("a superseded assignments load cannot overwrite the current scope's rows", async () => {
-    await withHarness(async (harness) => {
-      void harness.modelModal.openModelsModal()
-      await flush()
-      expect(harness.assignmentCalls).toHaveLength(1)
-
-      harness.modal.input({ name: "g" })
-      await flush()
-      expect(harness.assignmentCalls).toHaveLength(2)
-
-      harness.assignmentCalls[1]!.resolve(defaultsRows)
-      await flush()
-      expect(assignmentLabels(harness)).toEqual(["Defaults Chat"])
-      expect(harness.modelModal.modelModalState().loading).toBe(false)
-
-      harness.assignmentCalls[0]!.resolve(sessionRows)
-      await flush()
-      expect(assignmentLabels(harness)).toEqual(["Defaults Chat"])
-    })
-  })
-
   test("a model-options load that resolves after back-navigation installs nothing", async () => {
     await withHarness(async (harness) => {
       void harness.modelModal.openModelsModal()
@@ -586,7 +550,8 @@ describe("model modal operation identity", () => {
         efforts: ["low", "high"], effort: "high", providers: [],
       })))
       await flush()
-      expect(harness.modelModal.modelModalState().view.kind).toBe("models")
+      expect(harness.optionSlots).toEqual([roleSlot("chat")])
+      expect(harness.modelModal.modelModalState().view).toEqual({ kind: "models", displayLabel: "Session Chat", direct: true })
 
       harness.modal.input({ name: "left" })
       harness.modal.input({ name: "down" })

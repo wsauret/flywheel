@@ -41,20 +41,28 @@ describe("createBackgroundWorkRegistry (background index records)", () => {
     return { registry, records };
   }
 
-  it("records a command as running when it starts and with its outcome, exit code, and settle time when it ends", async () => {
-    const { registry, records } = recordingRegistry();
+  it("publishes the running and settled records before each command change", async () => {
+    const records: BackgroundCommandRecord[] = [];
+    const statesAtChange: string[][] = [];
+    const registry = createBackgroundWorkRegistry({
+      kind: "chat",
+      enqueueNotification: () => {},
+      onCommandRecorded: (record) => { records.push(record); },
+      onChange: () => { statesAtChange.push(records.map((record) => record.state)); },
+    });
     const done = Promise.withResolvers<BackgroundWorkResult>();
     registry.track({
       done: done.promise,
       meta: { id: "bash-bg-1", type: "background_command", description: "bun test", toolUseId: "toolu_bg", modelRequestId: "req-1" },
       startedAtMs: 1_000,
+      kill: { run: () => {} },
     });
     expect(records).toEqual([{ toolUseId: "toolu_bg", processId: "bash-bg-1", description: "bun test", startedAtMs: 1_000, modelRequestId: "req-1", state: "running" }]);
 
     const before = Date.now();
     done.resolve({ status: "failed", content: "exited with code 2", exit: { code: 2 } });
-    await Bun.sleep(5);
-
+    await done.promise;
+    expect(statesAtChange).toEqual([["running"], ["running", "settled"]]);
     expect(records[1]).toMatchObject({ toolUseId: "toolu_bg", startedAtMs: 1_000, state: "settled", status: "failed", exitCode: 2 });
     expect(records[1]?.state === "settled" ? records[1].settledAtMs : 0).toBeGreaterThanOrEqual(before);
   });
@@ -70,7 +78,7 @@ describe("createBackgroundWorkRegistry (background index records)", () => {
     registry.terminateProcess("a", "agent");
     byPerson.resolve({ status: "failed", content: "terminated", exit: { code: 143 } });
     byAgent.resolve({ status: "failed", content: "terminated" });
-    await Bun.sleep(5);
+    await Promise.all([byPerson.promise, byAgent.promise]);
 
     expect(records.filter((record) => record.state === "settled").map((record) => [record.toolUseId, record.state === "settled" ? record.status : undefined])).toEqual([["toolu_p", "stopped"], ["toolu_a", "cancelled"]]);
   });
@@ -95,7 +103,6 @@ describe("createBackgroundWorkRegistry (background index records)", () => {
 
     expect(registry.terminate("toolu_stop")).toBe(true);
     const result = await command.done;
-    await Bun.sleep(5);
 
     const settled = records.at(-1);
     expect(settled).toMatchObject({ toolUseId: "toolu_stop", state: "settled", status: "stopped" });
@@ -118,30 +125,13 @@ describe("createBackgroundWorkRegistry (background index records)", () => {
     expect(records.at(-1)).toMatchObject({ toolUseId: "toolu_bg", state: "settled", status: "failed", exitCode: 143 });
   });
 
-  it("records a settled command before it announces the change, so no index read finds it running with no owner", async () => {
-    const records: BackgroundCommandRecord[] = [];
-    const statesAtChange: string[][] = [];
-    const registry = createBackgroundWorkRegistry({
-      kind: "chat",
-      enqueueNotification: () => {},
-      onCommandRecorded: (record) => { records.push(record); },
-      onChange: () => { statesAtChange.push(records.map((record) => record.state)); },
-    });
-    const done = Promise.withResolvers<BackgroundWorkResult>();
-    registry.track({ done: done.promise, meta: { id: "bg", type: "background_command", description: "build", toolUseId: "toolu_bg" }, kill: { run: () => {} } });
-    done.resolve({ status: "completed", content: "done", exit: { code: 0 } });
-    await Bun.sleep(5);
-
-    expect(statesAtChange).toEqual([["running"], ["running", "settled"]]);
-  });
-
-  it("leaves a command whose exit no one recorded at running, so the index reads it as ended", async () => {
+  it("leaves a command without a recorded exit at running", async () => {
     const { registry, records } = recordingRegistry();
     const observed = Promise.withResolvers<BackgroundWorkResult>();
     registry.track({ done: observed.promise, meta: { id: "adopted", type: "background_command", description: "dev server", toolUseId: "toolu_adopted" }, startedAtMs: 1_000 });
     observed.resolve({ status: "failed", content: "ended with the previous runtime" });
-    registry.recordSettlement({ id: "settled-elsewhere", type: "background_command", description: "build", toolUseId: "toolu_elsewhere" }, { status: "failed", content: "its supervisor kept no outcome" }, { startedAtMs: 1_000, settledAtMs: 9_000_000 });
-    await Bun.sleep(5);
+    await registry.recordSettlement({ id: "settled-elsewhere", type: "background_command", description: "build", toolUseId: "toolu_elsewhere" }, { status: "failed", content: "its supervisor kept no outcome" }, { startedAtMs: 1_000, settledAtMs: 9_000_000 });
+    await observed.promise;
 
     expect(records.map((record) => [record.toolUseId, record.state])).toEqual([["toolu_adopted", "running"]]);
   });
@@ -155,7 +145,7 @@ describe("createBackgroundWorkRegistry (background index records)", () => {
 
     registry.detach("handed");
     handed.resolve({ status: "completed", content: "ended elsewhere", exit: { code: 0 } });
-    await Bun.sleep(5);
+    await handed.promise;
 
     expect(records.map((record) => [record.toolUseId, record.state])).toEqual([["toolu_handed", "running"]]);
   });

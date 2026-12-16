@@ -87,49 +87,40 @@ describe("runtime stream events: notices and connection state change on transiti
     expect({ resolves: session.resolves(), states: session.states.length }).toEqual(settled)
   })
 
-  test("a provider_response_started event as the first event after a retry clears the notice and sets connected", async () => {
+  test("retry notices survive preparation until the provider starts responding", async () => {
     const session = sessionState()
     const stream = await runStream(session)
     stream.onEvent(retry)
+    stream.onEvent({ kind: "context_update", promptTokens: 10, contextWindow: 100 })
+    stream.onEvent({ kind: "compaction_start" })
+    stream.onEvent({ kind: "stream_attempt_start", disableReasoning: false })
+    expect(session.notices()).toEqual(["Reconnecting to model provider"])
     expect(session.states).toEqual(["retrying"])
+    expect(session.resolves()).toBe(0)
+
     stream.onEvent({ kind: "provider_response_started" })
     expect(session.notices()).toEqual([])
     expect(session.states).toEqual(["retrying", "connected"])
   })
 
-  test.each<[string, StreamEvent]>([
-    ["context_update", { kind: "context_update", promptTokens: 10, contextWindow: 100 }],
-    ["compaction_start", { kind: "compaction_start" }],
-    ["stream_attempt_start", { kind: "stream_attempt_start", disableReasoning: false }],
-  ])("a %s event after a notice clears nothing", async (_kind, event) => {
-    const session = sessionState()
-    const stream = await runStream(session)
-    stream.onEvent(retry)
-    stream.onEvent(event)
-    expect(session.notices()).toEqual(["Reconnecting to model provider"])
-    expect(session.states).toEqual(["retrying"])
-    expect(session.resolves()).toBe(0)
-  })
-
-  test("a notice that an earlier run left in the scope clears at the first matching event of the next run", async () => {
+  test("each run connects once on its first text and clears any notice left by the previous run", async () => {
     const session = sessionState()
     const firstRun = await runStream(session)
-    firstRun.onEvent(retry)
+    firstRun.onEvent(text)
+    firstRun.onEvent(text)
+    expect(session.states).toEqual(["connected"])
+
+    const secondRun = await runStream(session)
+    secondRun.onEvent(text)
+    secondRun.onEvent(text)
+    expect(session.states).toEqual(["connected", "connected"])
+    secondRun.onEvent(retry)
+
     const nextRun = await runStream(session)
     nextRun.onEvent({ kind: "context_update", promptTokens: 10, contextWindow: 100 })
     expect(session.notices()).toEqual(["Reconnecting to model provider"])
     nextRun.onEvent(text)
     expect(session.notices()).toEqual([])
-    expect(session.states.at(-1)).toBe("connected")
-  })
-
-  test("each run sets connected at its first matching event, also with no notice", async () => {
-    const session = sessionState()
-    for (const run of [await runStream(session), await runStream(session)]) {
-      const before = session.states.length
-      run.onEvent(text)
-      run.onEvent(text)
-      expect(session.states.slice(before)).toEqual(["connected"])
-    }
+    expect(session.states).toEqual(["connected", "connected", "retrying", "connected"])
   })
 })

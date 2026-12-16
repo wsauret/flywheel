@@ -85,6 +85,7 @@ describe("account service web wake surface", () => {
     const { userDataRoot } = account
     fs.mkdirSync(path.join(account.root, "unopened-project"))
     let hubStopped = false
+    let listProjects: (() => Promise<readonly unknown[]>) | undefined
     // Update work is account-wide: the account runs it with no project open,
     // starting it only once its admission opens after the confirmed listen,
     // and ends it with itself. The account's one config watch is what
@@ -96,7 +97,7 @@ describe("account service web wake surface", () => {
     const runtime = await createAccountServiceRuntime({
       ...account.options,
       startHub: (options) => {
-        void options.listProjects().then((projects) => { expect(projects).toEqual([]) })
+        listProjects = options.listProjects
         return { origin: "http://127.0.0.1:41000", held: () => true, stop: () => { hubStopped = true } }
       },
       createUpdates: (options) => {
@@ -122,7 +123,7 @@ describe("account service web wake surface", () => {
     try {
       await runtime.ready
       expect(hubStopped).toBe(false)
-      await Promise.resolve()
+      expect(await listProjects?.()).toEqual([])
       expect(updates).toEqual({ composedFor: [userDataRoot], started: 0, refreshed: 0, disposed: 0 })
       // A config change before admission opens is read and starts nothing.
       // macOS can miss a write made in the first milliseconds after a

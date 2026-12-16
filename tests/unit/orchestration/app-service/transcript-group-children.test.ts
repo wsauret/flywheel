@@ -5,7 +5,6 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import type { AnyBlock, ToolEntry } from "../../../../src/infra/substrate/events/output-blocks.js"
-import { getToolDisplay } from "../../../../src/infra/substrate/output/tools/tool-display-registry.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type LocalSqliteEventStore } from "../../../../src/infra/substrate/store/event-store-types.js"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { createRuntimeEvent } from "../../../../src/infra/substrate/runtime-facts/runtime-event-factory.js"
@@ -25,27 +24,11 @@ function child(id: string): Extract<AnyBlock, { kind: "tool" }> {
   return { kind: "tool", id, name: "read", presentation: { name: "Read", detail: `${id}.ts` }, status: "completed", timestamp: 1 }
 }
 
-function history(status: "active" | "completed", totalToolCount: number, children: ToolEntry[] = []) {
-  const visible = children.filter((entry) => !getToolDisplay(entry.name).hiddenFromTranscript)
-  return {
-    totalCount: children.length,
-    ...(status === "completed" ? { settledCount: totalToolCount } : {}),
-    blockCount: visible.length,
-    readBlock(index: number) {
-      const entry = visible[index]
-      if (!entry) throw new Error("Child index out of bounds")
-      return entry
-    },
-  }
-}
-
 async function readChildren(group: ReturnType<typeof hydrateDerivedOutputGroupChildren>) {
   return Promise.all(Array.from({ length: group.totalChildren }, (_, index) => group.readBlock(index)))
 }
 
-
-
-describe("hydrateDerivedOutputGroupChildren totalToolCount invariant", () => {
+describe("group child pagination", () => {
   it("skips prior groups and children before materialization and validates continuation bounds", async () => {
     const calls: string[] = []
     const groups = ["first", "second"].map((groupBlockId) => ({
@@ -62,18 +45,6 @@ describe("hydrateDerivedOutputGroupChildren totalToolCount invariant", () => {
     expect(calls).toEqual([])
     await expect(paginateOutputGroupChildren(groups, { groupBlockIds: ["first", "second"], maxBytes: 10000, cursor: { groupBlockId: "missing", childIndex: 0 } })).rejects.toThrow("not in the request")
   })
-
-  it("allows per-tool facts to lag the live counter while the group is in flight", async () => {
-    const result = hydrateDerivedOutputGroupChildren("agentGroup:agent-1", history("active", 5, [child("c0"), child("c1")]))
-    expect(result.totalChildren).toBe(2)
-    expect((await readChildren(result)).map((item) => item.id)).toEqual(["c0", "c1"])
-  })
-
-  it("throws loudly on a settled group whose fact count mismatches", () => {
-    expect(() => hydrateDerivedOutputGroupChildren("agentGroup:agent-1", history("completed", 5, [child("c0")])))
-      .toThrow("expected 5 operations, found 1")
-  })
-
 })
 
 const PARENT_TOOL_USE_ID = "tu-agent-1"
@@ -111,9 +82,7 @@ function appendFact(store: LocalSqliteEventStore, fact: SessionRuntimeFact): voi
 
 const CHILD_EXECUTION = { executionMode: "foreground" as const, traceKind: "tool" as const, childHasOwnViewport: false }
 
-/** Both facts the runtime can produce for one attempted child call, appended
- *  under the dispatching subagent's tool-use id. */
-function appendHiddenValidationFailure(store: LocalSqliteEventStore): void {
+function appendMemoryValidationFailure(store: LocalSqliteEventStore): void {
   appendFact(store, {
     type: "tool.validation.failed",
     version: 1,
@@ -191,14 +160,16 @@ describe("settled group holding a validation-failed child", () => {
     const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
     openStores.push(store)
     appendSuccessfulSibling(store)
-    appendHiddenValidationFailure(store)
+    appendMemoryValidationFailure(store)
     const children = (await createToolResultDisplayMetaCursorReader(asAsyncEventReadSurface(store), SESSION_ID).replay()).children(PARENT_TOOL_USE_ID, {
       executionCwd: CWD, idSuffix: "", presentation: "container", settledCount: stats.toolUseCount,
     })
     const result = hydrateDerivedOutputGroupChildren("agentGroup:agent-1", children)
 
-    expect((await readChildren(result)).map((entry) => [entry.name, entry.status])).toEqual([["read", "completed"], ["memory", "error"]])
-    expect((await readChildren(result)).map((entry) => entry.id)).toEqual(["child-read", "child-memory"])
+    expect(await readChildren(result)).toMatchObject([
+      { id: "child-read", name: "read", status: "completed" },
+      { id: "child-memory", name: "memory", status: "error" },
+    ])
     expect(result.totalChildren).toBe(2)
     expect(stats.toolUseCount).toBe(children.totalCount)
   })
@@ -209,7 +180,7 @@ describe("shared visible-container child reads", () => {
     const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
     openStores.push(store)
     appendSuccessfulSibling(store)
-    appendHiddenValidationFailure(store)
+    appendMemoryValidationFailure(store)
     // Drawing a row reads its own facts by position; only a cursor replay
     // scans the session.
     let reads = 0
@@ -235,11 +206,10 @@ describe("shared visible-container child reads", () => {
     expect(await readChildren(hydrateDerivedOutputGroupChildren("agentGroup:empty-parent", many[1]!))).toEqual([])
     expect(reads).toBe(1)
   })
-
 })
 
 describe("parent-indexed byte-budgeted child history", () => {
-  it("bounds the parent-filtered read to the session aggregate index on a long session", () => {
+  it("uses the session aggregate index for parent reads without building payload indexes at open", () => {
     const dbFile = resolveEventStoreDbFile(tmpDir)
     const store = createSqliteEventStore(dbFile)
     for (let index = 0; index < 1_000; index += 1) {
@@ -271,20 +241,7 @@ describe("parent-indexed byte-budgeted child history", () => {
         order by position asc
       `).all(`session:${SESSION_ID}`, PARENT_TOOL_USE_ID)
       expect(plan.map((row) => row.detail).join("\n")).toContain("event_aggregate_type_position_idx")
-    } finally {
-      db.close()
-    }
-  })
-
-  it("creates no payload expression index for parent-filtered reads at store open", () => {
-    // Regression guard: a json_extract expression index over tool facts is
-    // built synchronously inside store open and stalls runtime readiness for
-    // seconds on a large workspace. The parent-filtered read must ride the
-    // aggregate index instead.
-    const dbFile = resolveEventStoreDbFile(tmpDir)
-    createSqliteEventStore(dbFile).close()
-    const db = new Database(dbFile, { readonly: true })
-    try {
+      // Building a payload index synchronously at open stalls large workspaces.
       const names = db.query<{ name: string }, []>("select name from sqlite_master where type = 'index' and tbl_name = 'event'").all().map((row) => row.name)
       expect(names).not.toContain("event_parent_tool_fact_idx")
       expect(names).not.toContain("event_stream_request_position_idx")
@@ -292,7 +249,6 @@ describe("parent-indexed byte-budgeted child history", () => {
       db.close()
     }
   })
-
 })
 
 const CHILD_MUTATION = {
@@ -343,18 +299,34 @@ function appendChildMemoryResult(store: LocalSqliteEventStore, outcome: "ok" | "
 }
 
 describe("agent-update child of an agent group across settlement", () => {
-  it("hydrates a called-but-unresulted update child while the group is in flight", async () => {
+  it("shows a pending update, rejects incomplete settlement, then recovers the acknowledged mutation", async () => {
     const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
     openStores.push(store)
     appendChildMemoryCall(store)
-    const children = (await createToolResultDisplayMetaCursorReader(asAsyncEventReadSurface(store), SESSION_ID).replay()).children(PARENT_TOOL_USE_ID, {
-      executionCwd: CWD, idSuffix: "", presentation: "container",
-    })
-    const result = hydrateDerivedOutputGroupChildren("agentGroup:agent-1", children)
+    const replay = await createToolResultDisplayMetaCursorReader(asAsyncEventReadSurface(store), SESSION_ID).replay()
+    const context = { executionCwd: CWD, idSuffix: "", presentation: "container" as const }
+    const pending = hydrateDerivedOutputGroupChildren("agentGroup:agent-1", replay.children(PARENT_TOOL_USE_ID, context))
+    expect(pending.totalChildren).toBe(1)
+    expect(await readChildren(pending)).toMatchObject([{ id: "child-memory", name: "memory", status: "pending" }])
 
-    expect((await readChildren(result)).map((entry) => [entry.name, entry.status])).toEqual([["memory", "pending"]])
-    expect((await readChildren(result)).map((entry) => [entry.id, entry.status])).toEqual([["child-memory", "pending"]])
-    expect(result.totalChildren).toBe(1)
+    const settled = replay.children(PARENT_TOOL_USE_ID, { ...context, settledCount: 5 })
+    expect(() => hydrateDerivedOutputGroupChildren("agentGroup:agent-1", settled)).toThrow("expected 5 operations, found 1")
+
+    appendChildMemoryResult(store, "ok")
+    const { createMutationEvidenceRecovery } = await import("../../../../src/orchestration/session/history/mutation-evidence-recovery.js")
+    const { readMutationEvidenceFiles } = await import("../../../../src/infra/substrate/file-mutations/mutation-evidence.js")
+    const { resolveRetainedPatch } = await import("../../../../src/orchestration/session/metadata/catalog/session-change-sources.js")
+    const reader = createMutationEvidenceRecovery(asAsyncEventReadSurface(store), asAsyncEventWriter(store)).reader
+    const children = (await createToolResultDisplayMetaCursorReader(reader, SESSION_ID).replay()).children(PARENT_TOOL_USE_ID, { ...context, settledCount: 1 })
+    const rows = await readChildren(hydrateDerivedOutputGroupChildren("agentGroup:agent-1", children))
+    expect(rows).toMatchObject([{ id: "child-memory", status: "completed", resultAction: "created" }])
+    const evidence = rows[0]?.mutationEvidence
+    if (!evidence) throw new Error("Missing recovered evidence")
+    const page = await readMutationEvidenceFiles(evidence, 0, 10, hash => reader.readSessionContentNode!(SESSION_ID, hash))
+    if (page.kind !== "available") throw new Error("Missing recovered files")
+    const entry = page.files[0]
+    if (entry?.kind !== "display" || entry.file.patch.kind !== "retained") throw new Error("Missing retained patch")
+    expect(await resolveRetainedPatch(reader, SESSION_ID, { kind: "evidence", evidence: entry.file })).toEqual({ kind: "patch", unifiedDiff: CHILD_MUTATION.files[0]!.unifiedDiff })
   })
 
   it.each([
@@ -371,8 +343,7 @@ describe("agent-update child of an agent group across settlement", () => {
     })
     const result = hydrateDerivedOutputGroupChildren("agentGroup:agent-1", children)
 
-    expect((await readChildren(result)).map((entry) => [entry.name, entry.status])).toEqual([["memory", status]])
-    expect((await readChildren(result)).map((entry) => [entry.id, entry.status])).toEqual([["child-memory", status]])
+    expect(await readChildren(result)).toMatchObject([{ id: "child-memory", name: "memory", status }])
   })
 
   it("omits only children whose display contract hides them", async () => {
@@ -397,30 +368,6 @@ describe("agent-update child of an agent group across settlement", () => {
     expect(result.totalChildren).toBe(1)
   })
 
-  it("presents a successful update child with the mutation its result recorded", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
-    openStores.push(store)
-    appendChildMemoryCall(store)
-    appendChildMemoryResult(store, "ok")
-    const { createMutationEvidenceRecovery } = await import("../../../../src/orchestration/session/history/mutation-evidence-recovery.js")
-    const { readMutationEvidenceFiles } = await import("../../../../src/infra/substrate/file-mutations/mutation-evidence.js")
-    const { resolveRetainedPatch } = await import("../../../../src/orchestration/session/metadata/catalog/session-change-sources.js")
-    const reader = createMutationEvidenceRecovery(asAsyncEventReadSurface(store), asAsyncEventWriter(store)).reader
-    const children = (await createToolResultDisplayMetaCursorReader(reader, SESSION_ID).replay()).children(PARENT_TOOL_USE_ID, {
-      executionCwd: CWD, idSuffix: "", presentation: "container", settledCount: 1,
-    })
-    const result = hydrateDerivedOutputGroupChildren("agentGroup:agent-1", children)
-
-    expect((await readChildren(result)).map((entry) => [entry.id, entry.status])).toEqual([["child-memory", "completed"]])
-    const evidence = (await result.readBlock(0)).mutationEvidence
-    if (!evidence) throw new Error("Missing recovered evidence")
-    const page = await readMutationEvidenceFiles(evidence, 0, 10, hash => reader.readSessionContentNode!(SESSION_ID, hash))
-    if (page.kind !== "available") throw new Error("Missing recovered files")
-    const entry = page.files[0]
-    if (entry?.kind !== "display" || entry.file.patch.kind !== "retained") throw new Error("Missing retained patch")
-    expect(await resolveRetainedPatch(reader, SESSION_ID, { kind: "evidence", evidence: entry.file })).toEqual({ kind: "patch", unifiedDiff: CHILD_MUTATION.files[0]!.unifiedDiff })
-    expect((await result.readBlock(0)).resultAction).toBe("created")
-  })
 })
 
 describe("historical nested children", () => {
@@ -482,16 +429,6 @@ describe("historical nested children", () => {
     ])
   }
 
-  async function historicalChildren(presentation: "execute" | "container"): Promise<ToolEntry[]> {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
-    openStores.push(store)
-    await recordCases(store)
-    const children = (await createToolResultDisplayMetaCursorReader(asAsyncEventReadSurface(store), SESSION_ID).replay()).children(PARENT_TOOL_USE_ID, {
-      executionCwd: CWD, idSuffix: "", presentation,
-    })
-    return Promise.all(Array.from({ length: children.blockCount }, (_, index) => children.readBlock(index)))
-  }
-
   function liveProjector(parent: { name: string; input: { [key: string]: unknown } }): OutputProjector {
     const live = new OutputProjector({ executionCwd: CWD })
     live.apply({ type: "tool-use", toolUseId: PARENT_TOOL_USE_ID, ...parent, timestamp: 0 })
@@ -501,17 +438,6 @@ describe("historical nested children", () => {
     }
     return live
   }
-
-  it("replays subagent row settlement with the short messages a settled row states", async () => {
-    const historical = await historicalChildren("container")
-
-    expect(historical.slice(0, cases.length).map(settlement)).toEqual([
-      { status: "completed", errorMessage: undefined, statusMessage: undefined },
-      { status: "error", errorMessage: "No such file", statusMessage: undefined },
-      { status: "blocked", errorMessage: undefined, statusMessage: "Waiting for approval" },
-      { status: "interrupted", errorMessage: undefined, statusMessage: undefined },
-    ])
-  })
 
   it("names a running card's message row by the recipient its result states, and states a held outcome, as the live row does", async () => {
     const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
@@ -534,18 +460,28 @@ describe("historical nested children", () => {
     expect(await children.readBlock(0)).toMatchObject({ presentation: { name: "Message to", detail: "Bravo waits and reports" }, status: "blocked", statusMessage: "Held: it is interrupted." })
   })
 
-  it("replays Code Mode result content and settlement semantics with live parity", async () => {
-    const historical = await historicalChildren("execute")
+  it("replays the same settlements in subagent and Code Mode rows with full Code Mode content", async () => {
+    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    openStores.push(store)
+    await recordCases(store)
+    const replay = await createToolResultDisplayMetaCursorReader(asAsyncEventReadSurface(store), SESSION_ID).replay()
+    const rows = (presentation: "execute" | "container") => {
+      const children = replay.children(PARENT_TOOL_USE_ID, { executionCwd: CWD, idSuffix: "", presentation })
+      return Promise.all(Array.from({ length: children.blockCount }, (_, index) => children.readBlock(index)))
+    }
+    const expected = [
+      { status: "completed", errorMessage: undefined, statusMessage: undefined },
+      { status: "error", errorMessage: "No such file", statusMessage: undefined },
+      { status: "blocked", errorMessage: undefined, statusMessage: "Waiting for approval" },
+      { status: "interrupted", errorMessage: undefined, statusMessage: undefined },
+    ] satisfies ReturnType<typeof settlement>[]
     const liveRows = liveProjector({ name: "code", input: { source: "nested calls" } }).getBlocks()
       .filter((block): block is ToolEntry => block.kind === "tool" && block.runCategoryOverride === "execute")
-
-    expect(historical.slice(0, cases.length).map(settlement)).toEqual(liveRows.map(settlement))
-    expect(historical[0]?.content?.length).toBeGreaterThan(240)
+    expect(liveRows.map(settlement)).toEqual(expected)
+    expect((await rows("container")).slice(0, cases.length).map(settlement)).toEqual(expected)
+    const historical = await rows("execute")
+    expect(historical.slice(0, cases.length).map(settlement)).toEqual(expected)
     expect(historical[0]?.content).toBe(canonicalDisplayContent.replace("\u001b[31m", ""))
-    expect(historical[0]?.content).toEndWith("-tail")
-    expect(historical[1]).toMatchObject({ status: "error", errorMessage: "No such file" })
-    expect(historical[2]).toMatchObject({ status: "blocked", statusMessage: "Waiting for approval" })
-    expect(historical[3]).toMatchObject({ status: "interrupted" })
     expect(historical[4]).toMatchObject({ status: "completed", content: "legacy preview\n[Historical result content truncated]" })
   })
 })

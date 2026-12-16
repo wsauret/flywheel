@@ -176,7 +176,7 @@ test("Cancel asks first, then ends the row's launching call", async () => {
   }
 })
 
-test("All shows finished work with its outcome and no Stop, and the choice is the next sheet's", async () => {
+test("the sheet remembers All with finished outcomes, then Agents with only active agents", async () => {
   const stored: { [key: string]: string } = {}
   const first = await mountBackgroundSheet(ROWS, stored)
   try {
@@ -192,28 +192,18 @@ test("All shows finished work with its outcome and no Stop, and the choice is th
   try {
     await second.ready()
     assert.match(second.text(), /bun test/)
+    second.click("Agents")
+    assert.match(second.text(), /Reviewer/)
+    assert.doesNotMatch(second.text(), /bun run dev|bun test/)
   } finally {
     second.dispose()
   }
-})
-
-test("Agents shows only active agents and no command, and the choice is the next sheet's", async () => {
-  const stored: { [key: string]: string } = {}
-  const first = await mountBackgroundSheet(ROWS, stored)
+  const commandsOnly = await mountBackgroundSheet(ROWS.filter((row) => row.kind === "command"), stored)
   try {
-    await first.ready()
-    first.click("Agents")
-    assert.match(first.text(), /Reviewer/)
-    assert.doesNotMatch(first.text(), /bun run dev|bun test/)
+    await commandsOnly.ready()
+    assert.doesNotMatch(commandsOnly.text(), /bun run dev/)
+    assert.match(commandsOnly.text(), /No active agents/)
   } finally {
-    first.dispose()
-  }
-  const second = await mountBackgroundSheet(ROWS.filter((row) => row.kind === "command"), stored)
-  try {
-    await second.ready()
-    assert.doesNotMatch(second.text(), /bun run dev/)
-    assert.match(second.text(), /No active agents/)
-  } finally {
-    second.dispose()
+    commandsOnly.dispose()
   }
 })

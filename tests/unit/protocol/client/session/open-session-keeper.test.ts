@@ -93,63 +93,34 @@ describe("open session keeper", () => {
     }
   })
 
-  test("activates a session when it opens and again on every attach", async () => {
+  test("duplicate opens activate once, and reattachment and executor invalidation reactivate only open tabs", async () => {
     const fake = fakeClient()
     const keeper = createOpenSessionKeeper({ client: fake.client, setTimer: fake.setTimer })
-    keeper.open("chat-1")
-    await settle()
-    fake.reattached()
-    await settle()
-
-    expect(fake.dispatched).toEqual([
-      { type: "session.activate", sessionId: "chat-1" },
-      { type: "session.activate", sessionId: "chat-1" },
-    ])
-    keeper.dispose()
-  })
-
-  test("an executor invalidation reattaches only sessions in open tabs", async () => {
-    const fake = fakeClient()
-    const keeper = createOpenSessionKeeper({ client: fake.client, setTimer: fake.setTimer })
-    fake.invalidated()
-    keeper.open("chat-1")
-    await settle()
-    fake.invalidated()
-    await settle()
-    keeper.close("chat-1")
-    fake.invalidated()
-    await settle()
-    expect(fake.dispatched).toEqual([
-      { type: "session.activate", sessionId: "chat-1" },
-      { type: "session.activate", sessionId: "chat-1" },
-      { type: "session.release", sessionId: "chat-1" },
-    ])
-    keeper.dispose()
-  })
-
-  test("keeps asking with backoff while the runtime cannot answer, and stops once it does", async () => {
-    const fake = fakeClient()
-    fake.answer(new Error("Flywheel's process for this project is not running now."))
-    fake.answer(new Error("socket closed"))
-    const keeper = createOpenSessionKeeper({ client: fake.client, setTimer: fake.setTimer, random: () => 0 })
-    keeper.open("chat-1")
-    await settle()
-    expect(fake.pendingTimers()).toBe(1)
-    fake.fireTimers()
-    await settle()
-    expect(fake.pendingTimers()).toBe(1)
-    fake.fireTimers()
-    await settle()
-
-    expect(fake.dispatched).toHaveLength(3)
-    expect(fake.pendingTimers()).toBe(0)
-    keeper.dispose()
+    const activate = { type: "session.activate", sessionId: "chat-1" } satisfies KeeperMutation
+    try {
+      fake.invalidated()
+      keeper.open("chat-1")
+      keeper.open("chat-1")
+      await settle()
+      expect(fake.dispatched).toEqual([activate])
+      fake.reattached()
+      await settle()
+      expect(fake.dispatched).toEqual([activate, activate])
+      fake.invalidated()
+      await settle()
+      expect(fake.dispatched).toEqual([activate, activate, activate])
+      keeper.close("chat-1")
+      fake.invalidated()
+      await settle()
+      expect(fake.dispatched).toEqual([activate, activate, activate, { type: "session.release", sessionId: "chat-1" }])
+    } finally { keeper.dispose() }
   })
 
   test("an activation lost with its lane is silent and waits for the next lane, and any other failure is reported and asked again", async () => {
     const fake = fakeClient()
     fake.answer(new RpcClientError.RpcClientError({ reason: new Socket.SocketCloseError({ code: 1000 }) }))
     fake.answer(new Error("socket closed"))
+    fake.answer(new Error("still unavailable"))
     const diagnostics: string[] = []
     const keeper = createOpenSessionKeeper({ client: fake.client, setTimer: fake.setTimer, random: () => 0, onDiagnostic: (message) => diagnostics.push(message) })
     keeper.open("chat-1")
@@ -163,7 +134,11 @@ describe("open session keeper", () => {
     expect(fake.pendingTimers()).toBe(1)
     fake.fireTimers()
     await settle()
-    expect(fake.dispatched).toHaveLength(3)
+    expect(fake.pendingTimers()).toBe(1)
+    fake.fireTimers()
+    await settle()
+    expect(fake.dispatched).toHaveLength(4)
+    expect(fake.pendingTimers()).toBe(0)
     keeper.dispose()
   })
 
@@ -217,7 +192,7 @@ describe("open session keeper", () => {
     keeper.dispose()
   })
 
-  test("a paced lane activates the focused session first and every other one after the focused view is ready, one at a time", async () => {
+  test("moving focus during a paced reattach activates the new session immediately and only once", async () => {
     const fake = fakeClient()
     let ready = Promise.withResolvers<void>()
     const keeper = createOpenSessionKeeper({ client: fake.client, setTimer: fake.setTimer, focusReady: () => ready.promise })
@@ -236,48 +211,37 @@ describe("open session keeper", () => {
     // runner at once, and the walk does not ask for it again.
     keeper.focus("chat-2")
     await settle()
+    expect(fake.dispatched.at(-1)).toEqual({ type: "session.activate", sessionId: "chat-2" })
     ready.resolve()
     await settle()
     expect(fake.dispatched.map((mutation) => "sessionId" in mutation ? mutation.sessionId : "")).toEqual(["chat-3", "chat-2", "chat-1"])
     keeper.dispose()
   })
 
-  test("a paced walk asks for the sessions most recently opened or focused first", async () => {
+  test("a paced reattach waits for the focused activation, then asks in order of most recent focus or open", async () => {
     const fake = fakeClient()
     const keeper = createOpenSessionKeeper({ client: fake.client, setTimer: fake.setTimer, focusReady: async () => {} })
     for (const id of ["chat-1", "chat-2", "chat-3", "chat-4"]) keeper.open(id)
     for (const id of ["chat-1", "chat-3", "chat-2"]) keeper.focus(id)
     await settle()
-    fake.dispatched.length = 0
-
-    fake.broke()
-    fake.lanes.open()
-    await settle()
-    expect(fake.dispatched.map((mutation) => "sessionId" in mutation ? mutation.sessionId : "")).toEqual(["chat-2", "chat-3", "chat-1", "chat-4"])
-    keeper.dispose()
-  })
-
-  test("a paced walk waits for each activation to answer before it asks for the next", async () => {
-    const fake = fakeClient()
-    const keeper = createOpenSessionKeeper({ client: fake.client, setTimer: fake.setTimer, focusReady: async () => {} })
-    keeper.open("chat-1")
-    keeper.open("chat-2")
-    keeper.focus("chat-1")
-    await settle()
     const answered = Promise.withResolvers<{ ok: true }>()
     const dispatch = fake.client.dispatch
     fake.client.dispatch = keeperDispatch(async (mutation) => {
-      if (mutation.sessionId === "chat-1") { fake.dispatched.push(mutation); return await answered.promise }
+      if (mutation.sessionId === "chat-2") { fake.dispatched.push(mutation); return await answered.promise }
       return await dispatch(mutation)
     })
     fake.dispatched.length = 0
-    fake.reattached()
-    await settle()
-    expect(fake.dispatched).toEqual([{ type: "session.activate", sessionId: "chat-1" }])
-    answered.resolve({ ok: true })
-    await settle()
-    expect(fake.dispatched).toHaveLength(2)
-    keeper.dispose()
+    try {
+      fake.reattached()
+      await settle()
+      expect(fake.dispatched).toEqual([{ type: "session.activate", sessionId: "chat-2" }])
+      answered.resolve({ ok: true })
+      await settle()
+      expect(fake.dispatched.map((mutation) => "sessionId" in mutation ? mutation.sessionId : "")).toEqual(["chat-2", "chat-3", "chat-1", "chat-4"])
+    } finally {
+      answered.resolve({ ok: true })
+      keeper.dispose()
+    }
   })
 
   test("a focus that moves to a kept session whose granted runner ended activates it again; a hidden one and a live one are not asked for", async () => {
@@ -303,17 +267,6 @@ describe("open session keeper", () => {
     keeper.focus("chat-2")
     await settle()
     expect(fake.dispatched).toEqual([{ type: "session.activate", sessionId: "chat-2" }])
-    keeper.dispose()
-  })
-
-  test("opening the same session twice asks once", async () => {
-    const fake = fakeClient()
-    const keeper = createOpenSessionKeeper({ client: fake.client, setTimer: fake.setTimer })
-    keeper.open("chat-1")
-    keeper.open("chat-1")
-    await settle()
-
-    expect(fake.dispatched).toHaveLength(1)
     keeper.dispose()
   })
 })

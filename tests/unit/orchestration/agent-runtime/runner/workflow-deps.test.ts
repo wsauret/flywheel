@@ -97,15 +97,7 @@ function depsInput(overrides: WorkflowDepsOverrides, account: AccountDirectories
 
 describe("prepareWorkflowDeps", () => {
 
-  it("returns an agent runner factory without mutable config or refresh state", async () => {
-    const deps = await prepareWorkflowDeps(depsInput(makeOverrides()));
-
-    expect(deps.createAgent).toBeDefined();
-    expect("config" in deps).toBe(false);
-    expect("refresh" in deps).toBe(false);
-  });
-
-  it("does not infer model families from subscription catalog names", async () => {
+  it("pins the injected auth and model catalog without inferring additional families", async () => {
     const auth = { ...NO_AUTH };
     const connection = captureProviderConnection({
       profileId: "default",
@@ -120,13 +112,6 @@ describe("prepareWorkflowDeps", () => {
     }));
 
     expect(deps.availableModels).toEqual(new Map([["anthropic", new Set(["claude-sonnet-4-6"])]]));
-  });
-
-  it("keeps an injected auth snapshot pinned", async () => {
-    const auth = { ...NO_AUTH };
-    const connection = captureProviderConnection({ profileId: "default", authDir: join(ACCOUNT.userDataRoot, "auth"), auth, oauthPersistence: "memory-only" });
-    const deps = await prepareWorkflowDeps(depsInput({ ...makeOverrides(), connection }));
-
     expect(deps.auth).toBe(auth);
   });
 
@@ -143,7 +128,7 @@ describe("prepareWorkflowDeps", () => {
       oauthPersistence: "access-only",
     });
     try {
-      const deps = await prepareWorkflowDeps(depsInput({ ...makeOverrides(), connection }));
+      const deps = await prepareWorkflowDeps(depsInput({ connection }));
       expect(deps.availableModels.size).toBe(0);
       expect(calls).toBe(0);
     } finally {
@@ -151,31 +136,10 @@ describe("prepareWorkflowDeps", () => {
     }
   });
 
-  it("captures the profile directory and id before provider preparation", async () => {
-    let profile = "work"
+  it("pins the auth profile once while request settings follow profile changes", async () => {
+    let profileId = "work"
     let profileReads = 0
     let directoryReads = 0
-    const deps = await prepareWorkflowDeps({
-      ...depsInput(makeOverrides()),
-      authDirectory: () => {
-        directoryReads += 1
-        return join(ACCOUNT.userDataRoot, "auth", profile)
-      },
-      activeProfileId: () => {
-        profileReads += 1
-        return profile
-      },
-    })
-
-    profile = "personal"
-    expect(deps.activeProfileId).toBe("work")
-    expect(deps.activeProfileId).toBe("work")
-    expect(profileReads).toBe(1)
-    expect(directoryReads).toBe(1)
-  })
-
-  it("propagates profile-specific request captures through workflow dependencies", async () => {
-    let profileId = "work"
     const config = makeConfig({
       profiles: {
         work: { roles: {}, git_ai_attribution: false, allow_training_routes: false, providers: { github_copilot: { monthly_credit_cap: 1200 } } },
@@ -186,6 +150,14 @@ describe("prepareWorkflowDeps", () => {
     const captureBase = input.captureRuntimeConfig
     const deps = await prepareWorkflowDeps({
       ...input,
+      authDirectory: () => {
+        directoryReads += 1
+        return join(ACCOUNT.userDataRoot, "auth", profileId)
+      },
+      activeProfileId: () => {
+        profileReads += 1
+        return profileId
+      },
       captureRuntimeConfig: () => ({
         ...captureBase(),
         profileId,
@@ -195,6 +167,9 @@ describe("prepareWorkflowDeps", () => {
 
     expect(deps.captureRuntimeConfig()).toMatchObject({ profileId: "work", providerSettings: { github_copilot: { monthly_credit_cap: 1200 } } })
     profileId = "personal"
+    expect(deps.activeProfileId).toBe("work")
+    expect(profileReads).toBe(1)
+    expect(directoryReads).toBe(1)
     expect(deps.captureRuntimeConfig()).toMatchObject({ profileId: "personal", providerSettings: { github_copilot: { monthly_credit_cap: 0 } } })
   })
 

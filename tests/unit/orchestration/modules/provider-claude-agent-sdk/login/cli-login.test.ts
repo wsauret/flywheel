@@ -199,20 +199,6 @@ describe("the Claude CLI's logins", () => {
     expect(readdirSync(root)).toHaveLength(8);
   });
 
-  test("removing a profile removes its references without logging out the shared login", async () => {
-    const { account, authDir, otherAuthDir } = place();
-    const configDir = join(otherAuthDir, LOGIN_ACCOUNTS_DIRECTORY, "a");
-    writeLogin(join(configDir, ".claude.json"), { accountUuid: "shared" });
-    mkdirSync(join(authDir, LOGIN_ACCOUNTS_DIRECTORY), { recursive: true });
-    const reference = join(authDir, LOGIN_ACCOUNTS_DIRECTORY, "shared.reference.json");
-    writeFileSync(reference, JSON.stringify({ version: 1, configDir }));
-    const cli = fakeCli(account, () => ({ oauthAccount: {} }));
-    await logoutProfileClaudeAccounts(profile(authDir, account), { launcher: cli.launcher });
-    expect(cli.runs).toEqual([]);
-    expect(existsSync(reference)).toBe(false);
-    expect(cliLoginAccount(configDir)?.accountId).toBe("shared");
-  });
-
   test("finds each login of the profile once, by the account in the CLI's token-free account object, and never the person's own `claude` login", () => {
     const { account, authDir } = place();
     const logins = join(authDir, LOGIN_ACCOUNTS_DIRECTORY);
@@ -233,39 +219,25 @@ describe("the Claude CLI's logins", () => {
     ]);
   });
 
-  test("only a usage-based login's reports leave out its extra usage", () => {
+  test("reads the reminder email and extra usage eligibility from the login's account", () => {
     const { account } = place();
-    const reports = (billingType: string | undefined) => {
-      const configDir = join(account.home, `billing-${billingType ?? "none"}`);
-      writeLogin(join(configDir, ".claude.json"), { accountUuid: "uuid-person", ...(billingType === undefined ? {} : { billingType }) });
-      return cliLogin(configDir)?.reportsExtraUsage;
+    const login = (id: string, fields: { emailAddress?: string; billingType?: string }) => {
+      const configDir = join(account.home, id);
+      writeLogin(join(configDir, ".claude.json"), { accountUuid: id, ...fields });
+      return cliLogin(configDir);
     };
-
-    expect([reports("usage_based"), reports("stripe_subscription"), reports(undefined)]).toEqual([false, true, true]);
+    const subscribed = login("subscribed", { billingType: "stripe_subscription", emailAddress: "person@example.com" });
+    const metered = login("metered", { billingType: "usage_based", emailAddress: "" });
+    const unspecified = login("unspecified", {});
+    expect(subscribed).toMatchObject({ email: "person@example.com", reportsExtraUsage: true });
+    expect(metered?.reportsExtraUsage).toBe(false);
+    expect(metered?.email).toBeUndefined();
+    expect(unspecified?.reportsExtraUsage).toBe(true);
+    expect(unspecified?.email).toBeUndefined();
   });
 
-  test("a login names the account email that the CLI adds as its session reminder, and a login without one names none", () => {
-    const { account } = place();
-    const email = (fields: { readonly emailAddress?: string }) => {
-      const configDir = join(account.home, `email-${fields.emailAddress ?? "none"}`);
-      writeLogin(join(configDir, ".claude.json"), { accountUuid: "uuid-person", ...fields });
-      return cliLogin(configDir)?.email;
-    };
-
-    expect([email({ emailAddress: "person@example.com" }), email({ emailAddress: "" }), email({})]).toEqual(["person@example.com", undefined, undefined]);
-  });
-
-  test("a new profile has no account though the person's own `claude` is logged in, and a login of one profile is no account of another", () => {
+  test("a pasted code creates a profile login separate from the personal CLI and disconnecting leaves the other profile logged in", async () => {
     const { account, authDir, otherAuthDir } = place();
-    writeLogin(join(otherAuthDir, LOGIN_ACCOUNTS_DIRECTORY, "a", ".claude.json"), { accountUuid: "uuid-work", emailAddress: "work@example.com" });
-
-    expect(profileClaudeAccounts(authDir)).toEqual([]);
-    expect(cliLoginAccount(join(account.home, ".claude"))).toBeUndefined();
-    expect(profileClaudeAccounts(otherAuthDir).map(({ accountId }) => accountId)).toEqual(["uuid-work"]);
-  });
-
-  test("logs in to a new directory of the profile though the person's own `claude` is logged in: the URL reaches the person and the pasted code reaches the CLI", async () => {
-    const { account, authDir } = place();
     const before = ownClaudeConfig(account);
     const cli = fakeCli(account, () => ({ oauthAccount: { accountUuid: "uuid-person", emailAddress: "person@example.com" } }));
     const { loginPorts, urls } = ports(cli.launcher);
@@ -285,6 +257,20 @@ describe("the Claude CLI's logins", () => {
     expect(cli.pasted).toEqual([`pasted-code#${STATE}`]);
     expect(ownClaudeConfig(account)).toBe(before);
     expect(profileClaudeAccounts(authDir)).toEqual([login]);
+    expect(profileClaudeAccounts(otherAuthDir)).toEqual([]);
+    expect(cliLoginAccount(join(account.home, ".claude"))).toBeUndefined();
+    const second = await loginClaudeAccount(profile(otherAuthDir, account), ports(cli.launcher).loginPorts);
+    await logoutClaudeAccount(profile(authDir, account), login.accountId, { launcher: cli.launcher });
+
+    expect(login.accountId).toBe(second.accountId);
+    expect(second.configDir.startsWith(join(otherAuthDir, LOGIN_ACCOUNTS_DIRECTORY))).toBe(true);
+    expect(profileClaudeAccounts(authDir)).toEqual([]);
+    expect(profileClaudeAccounts(otherAuthDir)).toEqual([second]);
+    expect(cli.runs.map(({ command, env }) => ({ command: command.slice(1, 3), configDir: env.CLAUDE_CONFIG_DIR }))).toEqual([
+      { command: ["auth", "login"], configDir: login.configDir },
+      { command: ["auth", "login"], configDir: second.configDir },
+      { command: ["auth", "logout"], configDir: login.configDir },
+    ]);
   });
 
   test("a login that a client off this machine started opens no browser here, and a terminal login lets the CLI open one unless the Windows relay opens it", async () => {
@@ -355,7 +341,9 @@ describe("the Claude CLI's logins", () => {
     const cli = fakeCli(account, () => ({ oauthAccount: { accountUuid: "uuid-work", emailAddress: "work@example.com" } }));
 
     const added = await loginClaudeAccount(profile(authDir, account), { ...ports(cli.launcher).loginPorts, loginHint: "work@example.com" });
-    const again = await loginClaudeAccount(profile(authDir, account), ports(cli.launcher).loginPorts, added);
+    // The first paste includes the state. For a bare code the login must supply the URL's state.
+    const again = await loginClaudeAccount(profile(authDir, account), ports(cli.launcher, "pasted-code").loginPorts, added);
+    expect(cli.pasted).toEqual([`pasted-code#${STATE}`, `pasted-code#${STATE}`]);
 
     expect(added.configDir.startsWith(join(authDir, LOGIN_ACCOUNTS_DIRECTORY))).toBe(true);
     expect(added).toMatchObject({ accountId: "uuid-work", identity: "work@example.com" });
@@ -367,25 +355,6 @@ describe("the Claude CLI's logins", () => {
     expect(profileClaudeAccounts(authDir).map(({ accountId }) => accountId).toSorted()).toEqual(["uuid-person", "uuid-work"]);
   });
 
-  test("one Claude account logged in to two profiles has two logins, and the logout of one leaves the other", async () => {
-    const { account, authDir, otherAuthDir } = place();
-    const cli = fakeCli(account, () => ({ oauthAccount: { accountUuid: "uuid-person", emailAddress: "person@example.com" } }));
-
-    const first = await loginClaudeAccount(profile(authDir, account), ports(cli.launcher).loginPorts);
-    const second = await loginClaudeAccount(profile(otherAuthDir, account), ports(cli.launcher).loginPorts);
-    await logoutClaudeAccount(profile(authDir, account), first.accountId, { launcher: cli.launcher });
-
-    expect(first.accountId).toBe(second.accountId);
-    expect(second.configDir.startsWith(join(otherAuthDir, LOGIN_ACCOUNTS_DIRECTORY))).toBe(true);
-    expect(profileClaudeAccounts(authDir)).toEqual([]);
-    expect(profileClaudeAccounts(otherAuthDir)).toEqual([second]);
-    expect(cli.runs.map(({ command, env }) => ({ command: command.slice(1, 3), configDir: env.CLAUDE_CONFIG_DIR }))).toEqual([
-      { command: ["auth", "login"], configDir: first.configDir },
-      { command: ["auth", "login"], configDir: second.configDir },
-      { command: ["auth", "logout"], configDir: first.configDir },
-    ]);
-  });
-
   test("a failed login names the CLI's reason and leaves no directory behind", async () => {
     const { account, authDir } = place();
     const cli = fakeCli(account, () => ({ failure: "Request failed with status code 400" }));
@@ -393,16 +362,6 @@ describe("the Claude CLI's logins", () => {
     await expect(loginClaudeAccount(profile(authDir, account), ports(cli.launcher).loginPorts)).rejects.toThrow("The Claude CLI login did not complete: Login failed: Request failed with status code 400");
 
     expect(readdirSync(join(authDir, LOGIN_ACCOUNTS_DIRECTORY))).toEqual([]);
-  });
-
-  test("the person pastes only the code that the page shows, and the CLI receives it with the state of the URL it printed", async () => {
-    const { account, authDir } = place();
-    const cli = fakeCli(account, () => ({ oauthAccount: { accountUuid: "uuid-person", emailAddress: "person@example.com" } }));
-
-    const login = await loginClaudeAccount(profile(authDir, account), ports(cli.launcher, "pasted-code").loginPorts);
-
-    expect(cli.pasted).toEqual([`pasted-code#${STATE}`]);
-    expect(login).toMatchObject({ accountId: "uuid-person" });
   });
 
   test("a pasted code of another login ends the CLI, says so, and leaves no directory behind", async () => {

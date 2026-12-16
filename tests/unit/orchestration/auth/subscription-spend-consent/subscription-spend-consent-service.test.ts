@@ -78,36 +78,27 @@ describe("subscription spend consent service", () => {
   test("saved decisions alone authorize each exact paid mode without reading usage", async () => {
     const prepaid = createSubscriptionSpendEnvelope("work", identity, "prepaid");
     const automatic = createSubscriptionSpendEnvelope("work", identity, "automatic");
-    const fresh = usage([{ kind: "prepaid", availability: "funded" }, { kind: "automatic-billing", enablement: "enabled" }]);
-    const supported = fresh.accounts[0];
-    if (supported?.kind !== "supported") throw new Error("expected supported usage fixture");
-    for (const snapshot of [
-      undefined,
-      { ...fresh, accounts: [{ kind: "stale" as const, account, snapshot: supported.snapshot }] },
-      { ...fresh, accounts: [{ kind: "failure" as const, account, message: "usage failed" }] },
-    ]) {
-      for (const decision of ["accepted", "declined", "unreviewed"] as const) {
-        let usageReads = 0;
-        const service = createSubscriptionSpendConsentService({
-          profileId: "work",
-          usage: {
-            ...usageService(() => snapshot),
-            snapshot: () => { usageReads += 1; return snapshot; },
-          },
-          consent: consentStore(decision === "unreviewed" ? {} : { [prepaid.id]: decision, [automatic.id]: decision }),
-        });
-        const capture = await service.capture();
-        expect(capture.rows.map((row) => row.envelope.id)).toEqual([prepaid.id, automatic.id]);
-        expect([...capture.authorizations.keys()]).toEqual(decision === "accepted" ? [prepaid.id, automatic.id] : []);
-        expect(usageReads).toBe(0);
-      }
+    for (const decision of ["accepted", "declined", "unreviewed"] as const) {
+      let usageReads = 0;
+      const service = createSubscriptionSpendConsentService({
+        profileId: "work",
+        usage: {
+          ...usageService(() => undefined),
+          snapshot: () => { usageReads += 1; return undefined; },
+        },
+        consent: consentStore(decision === "unreviewed" ? {} : { [prepaid.id]: decision, [automatic.id]: decision }),
+      });
+      const capture = await service.capture();
+      expect(capture.rows.map((row) => row.envelope.id)).toEqual([prepaid.id, automatic.id]);
+      expect([...capture.authorizations.keys()]).toEqual(decision === "accepted" ? [prepaid.id, automatic.id] : []);
+      expect(usageReads).toBe(0);
     }
   });
 
-  test("derives independent eligible envelopes and joins exact display evidence without persisting it", async () => {
+  test("preserves each mode's decision as display evidence changes without persisting that evidence", async () => {
     const prepaid = createSubscriptionSpendEnvelope("work", identity, "prepaid");
     const automatic = createSubscriptionSpendEnvelope("work", identity, "automatic");
-    const source = usage([
+    let source = usage([
       { kind: "prepaid", availability: "funded", remaining: { kind: "money", value: 12.5, currency: "USD", provenance: "provider", precision: "exact" } },
       { kind: "automatic-billing", enablement: "enabled" },
     ]);
@@ -139,21 +130,11 @@ describe("subscription spend consent service", () => {
     expect(Object.isFrozen(capture)).toBe(true);
     expect(Object.isFrozen(capture.rows)).toBe(true);
     expect(Object.isFrozen(capture.authorizations)).toBe(true);
-  });
 
-  test("publishes both modes in canonical order and retains decisions when current evidence is unknown", async () => {
-    const prepaid = createSubscriptionSpendEnvelope("work", identity, "prepaid");
-    const automatic = createSubscriptionSpendEnvelope("work", identity, "automatic");
-    const service = createSubscriptionSpendConsentService({
-      profileId: "work",
-      usage: usageService(() => usage([])),
-      consent: consentStore({ [prepaid.id]: "accepted", [automatic.id]: "declined" }),
-    });
-
-    const view = await service.view();
-
-    if (view.kind !== "available") throw new Error("expected available consent view");
-    expect(view.accounts[0]?.modes).toEqual([
+    source = usage([]);
+    const unknown = await service.view();
+    if (unknown.kind !== "available") throw new Error("expected available consent view without evidence");
+    expect(unknown.accounts[0]?.modes).toEqual([
       { mode: "prepaid", envelopeId: prepaid.id, evidence: { kind: "prepaid", availability: "unknown" }, decision: "accepted" },
       { mode: "automatic", envelopeId: automatic.id, evidence: { kind: "automatic-billing", enablement: "unknown" }, decision: "declined" },
     ]);
@@ -193,31 +174,19 @@ describe("subscription spend consent service", () => {
 
   test("non-positive evidence never asks an unanswered mode for review", async () => {
     for (const spendSources of [
-      [{ kind: "prepaid", availability: "empty" }] as const,
-      [{ kind: "prepaid", availability: "balance-unavailable" }] as const,
-      [{ kind: "automatic-billing", enablement: "disabled" }] as const,
-      [{ kind: "automatic-billing", enablement: "unknown" }] as const,
-      [] as const,
-    ]) {
-      let reads = 0;
-      const service = createSubscriptionSpendConsentService({ profileId: "work", usage: usageService(() => usage(spendSources)), consent: { ...consentStore(), read: async (envelopes) => { reads += 1; return consentStore().read(envelopes); } } });
-      const capture = await service.capture();
-      expect(capture.rows).toHaveLength(2);
-      expect(capture.authorizations.size).toBe(0);
-      expect(subscriptionSpendConsentNeedsReview(await service.view())).toBe(false);
-      expect(reads).toBe(2);
+      [{ kind: "prepaid", availability: "empty" }, { kind: "automatic-billing", enablement: "disabled" }],
+      [{ kind: "prepaid", availability: "balance-unavailable" }, { kind: "automatic-billing", enablement: "unknown" }],
+      [],
+    ] as const) {
+      const service = createSubscriptionSpendConsentService({ profileId: "work", usage: usageService(() => usage(spendSources)), consent: consentStore() });
+      const view = await service.view();
+      if (view.kind !== "available") throw new Error("expected available consent view");
+      expect(view.accounts[0]?.modes.map((mode) => mode.decision)).toEqual(["unreviewed", "unreviewed"]);
+      expect(subscriptionSpendConsentNeedsReview(view), JSON.stringify(spendSources)).toBe(false);
     }
-
-    let reads = 0;
-    const failed = createSubscriptionSpendConsentService({ profileId: "work", usage: usageService(() => ({ ...usage([]), accounts: [{ kind: "failure", account, message: "subscription usage request failed" }] })), consent: { ...consentStore(), read: async (envelopes) => { reads += 1; return consentStore().read(envelopes); } } });
-    const capture = await failed.capture();
-    expect(capture.message).toBeUndefined();
-    expect(capture.rows).toHaveLength(2);
-    expect(capture.authorizations.size).toBe(0);
-    expect(reads).toBe(1);
   });
 
-  test("a sibling with failed usage remains editable without affecting the other account", async () => {
+  test("a failed usage read on one account does not block decisions for its sibling", async () => {
     const funded = usage([{ kind: "prepaid", availability: "funded" }]);
     const partial = { ...funded, accounts: [...funded.accounts, { kind: "failure" as const, account: { providerId: "other", instanceId: "other", identity: "other@example.com" }, message: "usage failed" }] };
     const prepaid = createSubscriptionSpendEnvelope("work", identity, "prepaid");
@@ -249,12 +218,12 @@ describe("subscription spend consent service", () => {
   });
 
   test("failed usage leaves verified auth envelopes available for review", async () => {
-    const funded = usage([{ kind: "prepaid", availability: "funded" }]);
-    const allFailed = { ...funded, accounts: [{ kind: "failure" as const, account, message: "usage failed" }] };
+    const allFailed = usage([], { accounts: [{ kind: "failure", account, message: "usage failed" }] });
     let reads = 0;
     const service = createSubscriptionSpendConsentService({ profileId: "work", usage: usageService(() => allFailed), consent: { ...consentStore(), read: async (envelopes) => { reads += 1; return consentStore().read(envelopes); } } });
 
     const capture = await service.capture();
+    expect(reads).toBe(1);
     const view = await service.view();
 
     expect(capture.rows).toHaveLength(2);

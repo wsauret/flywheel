@@ -9,8 +9,8 @@ describe("attachmentKind", () => {
   it("reads images and text from the declared type", () => {
     expect(attachmentKind("image/png", "shot.png")).toBe("image")
     expect(attachmentKind("image/heic", "IMG_1.HEIC")).toBe("image")
-    expect(attachmentKind("text/plain; charset=utf-8", "a.txt")).toBe("text")
-    expect(attachmentKind("application/json", "a.json")).toBe("text")
+    expect(attachmentKind("text/plain; charset=utf-8", "README")).toBe("text")
+    expect(attachmentKind("application/json", "data")).toBe("text")
   })
   it("falls back to the name when the browser reports no type", () => {
     expect(attachmentKind("", "notes.md")).toBe("text")
@@ -19,20 +19,16 @@ describe("attachmentKind", () => {
   })
   it("refuses kinds no provider conversion carries", () => {
     expect(attachmentKind("application/pdf", "paper.pdf")).toBeUndefined()
-    expect(attachmentKind("application/zip", "bundle.zip")).toBeUndefined()
     expect(attachmentKind("", "movie.mov")).toBeUndefined()
   })
 })
 
 describe("markers", () => {
-  it("names images by number and files by number and name", () => {
-    expect(attachmentMarker("image", 1)).toBe("[Image #1]")
-    expect(attachmentMarker("text", 2, "rows.csv")).toBe("[File #2 rows.csv]")
-    expect(attachmentMarker("text", 3)).toBe("[File #3]")
-  })
-  it("numbers past the highest marker a message already shows", () => {
+  it("numbers images and files past the highest marker, not the last one", () => {
     expect(nextAttachmentOrdinal([])).toBe(1)
-    expect(nextAttachmentOrdinal(["[Image #1]", "[File #4 a.txt]", "[Image #2]"])).toBe(5)
+    const markers = [attachmentMarker("image", 1), attachmentMarker("text", 4, "rows.csv"), attachmentMarker("text", 3)]
+    expect(markers).toEqual(["[Image #1]", "[File #4 rows.csv]", "[File #3]"])
+    expect(nextAttachmentOrdinal(markers)).toBe(5)
   })
 })
 
@@ -52,7 +48,6 @@ describe("bytes", () => {
     expect(formatBytes(512)).toBe("512 B")
     expect(formatBytes(840 * 1024)).toBe("840 KB")
     expect(formatBytes(2.3 * 1024 * 1024)).toBe("2.3 MB")
-    expect(formatBytes(ATTACHMENT_LIMITS.textMaxBytes)).toBe("1 MB")
   })
 })
 

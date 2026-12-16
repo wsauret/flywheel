@@ -34,7 +34,7 @@ describe("degraded block", () => {
     })
     try {
       await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("• Part of this transcript could not be displayed.")
+      expect(result.captureCharFrame().trim()).toBe("• Part of this transcript could not be displayed.")
     } finally {
       result.renderer.destroy()
     }

@@ -8,7 +8,7 @@ import { createSubscriptionSpendConsentNotificationMaterializer, materializeSubs
 type AccountInput = {
   accountCorrelationId: string
   providerId?: string
-  modes: ReadonlyArray<{ envelopeId: string; decision: "unreviewed" | "accepted" | "declined"; positiveEvidence?: boolean | "unknown" }>
+  modes: ReadonlyArray<{ envelopeId: string; mode?: "prepaid" | "automatic"; decision: "unreviewed" | "accepted" | "declined"; positiveEvidence?: boolean | "unknown" }>
 }
 
 function view(profileId: string, authorityIncarnation: string, accounts: readonly AccountInput[], authorityRevision = 1, usageGeneration = 1): SubscriptionSpendConsentView {
@@ -24,9 +24,11 @@ function view(profileId: string, authorityIncarnation: string, accounts: readonl
       providerDisplayName: "Provider",
       providerStatus: "ok",
       modes: account.modes.map((mode) => ({
-        mode: "automatic",
+        mode: mode.mode ?? "automatic",
         envelopeId: mode.envelopeId,
-        evidence: { kind: "automatic-billing", enablement: mode.positiveEvidence === "unknown" ? "unknown" : mode.positiveEvidence === false ? "disabled" : "enabled" },
+        evidence: mode.mode === "prepaid"
+          ? { kind: "prepaid", availability: "funded" }
+          : { kind: "automatic-billing", enablement: mode.positiveEvidence === "unknown" ? "unknown" : mode.positiveEvidence === false ? "disabled" : "enabled" },
         decision: mode.decision,
       })),
     })),
@@ -102,7 +104,7 @@ function auth(consent: SubscriptionSpendConsentView, availableProfileIds: readon
 }
 
 describe("subscription spend consent notification materializer", () => {
-  it("deduplicates one active episode per profile across restarts", async () => {
+  it("deduplicates a review across restarts and resolves it on restart without unreviewed envelopes", async () => {
     const notifications = journal()
     const first = materializerOver(notifications)
     const consent = view("profile-a", "incarnation-a", [{ accountCorrelationId: "opaque-account", modes: [{ envelopeId: "opaque-envelope", decision: "unreviewed" }] }])
@@ -113,17 +115,24 @@ describe("subscription spend consent notification materializer", () => {
 
     expect(notifications.raised).toHaveLength(1)
     expect(notifications.projection().visible[0]?.action).toEqual({ kind: "open-auth", providerId: "provider", accountCorrelationId: "opaque-account", envelopeId: "opaque-envelope" })
+
+    await materializerOver(notifications).materialize(view("profile-a", "incarnation-a", []))
+    expect(notifications.resolved).toEqual(notifications.raised)
+    expect(notifications.projection().visible).toHaveLength(0)
   })
 
   it("replaces an account notification when review advances to its next mode", async () => {
     const notifications = journal()
     const materializer = materializerOver(notifications)
     await materializer.materialize(view("profile-a", "incarnation-a", [{ accountCorrelationId: "opaque-account", modes: [
-      { envelopeId: "prepaid", decision: "unreviewed" },
+      { envelopeId: "prepaid", mode: "prepaid", decision: "unreviewed" },
       { envelopeId: "automatic", decision: "unreviewed" },
     ] }]))
+    expect(notifications.projection().visible.map((episode) => episode.action)).toEqual([
+      { kind: "open-auth", providerId: "provider", accountCorrelationId: "opaque-account", envelopeId: "prepaid" },
+    ])
     await materializer.materialize(view("profile-a", "incarnation-a", [{ accountCorrelationId: "opaque-account", modes: [
-      { envelopeId: "prepaid", decision: "accepted" },
+      { envelopeId: "prepaid", mode: "prepaid", decision: "accepted" },
       { envelopeId: "automatic", decision: "unreviewed" },
     ] }], 2))
 
@@ -132,47 +141,23 @@ describe("subscription spend consent notification materializer", () => {
     expect(notifications.projection().visible[0]?.action).toEqual({ kind: "open-auth", providerId: "provider", accountCorrelationId: "opaque-account", envelopeId: "automatic" })
   })
 
-  it("resolves after recreation when the current profile has no unreviewed envelopes", async () => {
+  it("resolves dismissed and expired episodes of the old authority after restart", async () => {
     const notifications = journal()
+    await materializerOver(notifications).materialize(view("profile-a", "incarnation-a", [
+      { accountCorrelationId: "old-a", modes: [{ envelopeId: "a", decision: "unreviewed" }] },
+      { accountCorrelationId: "old-b", modes: [{ envelopeId: "b", decision: "unreviewed" }] },
+    ]))
+    const [dismissed, expired] = notifications.raised
+    if (!dismissed || !expired) throw new Error("expected both account episodes")
+    notifications.hide(dismissed, "dismissed")
+    notifications.hide(expired, "expired")
+
     await materializerOver(notifications).materialize(
-      view("profile-a", "incarnation-a", [{ accountCorrelationId: "opaque-account", modes: [{ envelopeId: "removed", decision: "unreviewed" }] }]),
+      view("profile-a", "incarnation-b", [{ accountCorrelationId: "current-account", modes: [{ envelopeId: "current", decision: "accepted" }] }]),
     )
 
-    const restarted = materializerOver(notifications)
-    await restarted.materialize(view("profile-a", "incarnation-a", []))
-
-    expect(notifications.resolved).toHaveLength(1)
-    expect(notifications.projection().visible).toHaveLength(0)
+    expect(notifications.resolved.toSorted()).toEqual([dismissed, expired].toSorted())
   })
-
-  it("reconciles authority replacement without leaving an obsolete episode", async () => {
-    const notifications = journal()
-    const materializer = materializerOver(notifications)
-    await materializer.materialize(view("profile-a", "incarnation-a", [{ accountCorrelationId: "old-account", modes: [{ envelopeId: "old", decision: "unreviewed" }] }]))
-    await materializer.materialize(view("profile-a", "incarnation-b", [{ accountCorrelationId: "current-account", modes: [{ envelopeId: "current", decision: "accepted" }] }]))
-    await materializer.materialize(view("profile-a", "incarnation-b", [{ accountCorrelationId: "current-account", modes: [{ envelopeId: "new", decision: "unreviewed" }] }]))
-
-    expect(notifications.resolved).toHaveLength(1)
-    expect(notifications.raised).toHaveLength(2)
-    expect(notifications.projection().visible).toHaveLength(1)
-  })
-
-  for (const hiddenState of ["dismissed", "expired"] as const) {
-    it(`resolves ${hiddenState} obsolete authority episodes after restart`, async () => {
-      const notifications = journal()
-      const first = materializerOver(notifications)
-      await first.materialize(view("profile-a", "incarnation-a", [{ accountCorrelationId: "old-account", modes: [{ envelopeId: "old", decision: "unreviewed" }] }]))
-      const sourceId = notifications.raised[0]
-      if (sourceId === undefined) throw new Error("expected raised source")
-      notifications.hide(sourceId, hiddenState)
-
-      await materializerOver(notifications).materialize(
-        view("profile-a", "incarnation-b", [{ accountCorrelationId: "current-account", modes: [{ envelopeId: "current", decision: "accepted" }] }]),
-      )
-
-      expect(notifications.resolved).toEqual([sourceId])
-    })
-  }
 
   // An executor start reads the consent view before the usage service has
   // read any evidence. That view proves nothing about a review, so the
@@ -222,7 +207,7 @@ describe("subscription spend consent notification materializer", () => {
     expect(notifications.projection().visible).toHaveLength(1)
   })
 
-  it("rejects a retired authority after its replacement becomes current", async () => {
+  it("rejects retired authority updates and accepts new episodes from the replacement", async () => {
     const notifications = journal()
     const materializer = materializerOver(notifications)
 
@@ -233,30 +218,19 @@ describe("subscription spend consent notification materializer", () => {
     expect(notifications.raised).toHaveLength(1)
     expect(notifications.resolved).toHaveLength(1)
     expect(notifications.projection().visible).toHaveLength(0)
-  })
 
-  it("states one episode for the first enableable unreviewed mode of an account", async () => {
-    const notifications = journal()
-    const materializer = materializerOver(notifications)
-
-    await materializer.materialize(view("profile-a", "incarnation-a", [{
-      accountCorrelationId: "account",
-      modes: [
-        { envelopeId: "first", decision: "accepted" },
-        { envelopeId: "second", decision: "declined" },
-        { envelopeId: "third", decision: "unreviewed" },
-      ],
-    }]))
-
-    expect(notifications.raised).toHaveLength(1)
-    expect(notifications.projection().visible[0]?.action).toEqual({ kind: "open-auth", providerId: "provider", accountCorrelationId: "account", envelopeId: "third" })
+    await materializer.materialize(view("profile-a", "incarnation-b", [{ accountCorrelationId: "current-account", modes: [{ envelopeId: "new", decision: "unreviewed" }] }], 2))
+    expect(notifications.raised).toHaveLength(2)
+    expect(notifications.projection().visible.map((episode) => episode.action)).toEqual([
+      { kind: "open-auth", providerId: "provider", accountCorrelationId: "current-account", envelopeId: "new" },
+    ])
   })
 
   it("reconciles one auth publication once and materializes one episode per account", async () => {
     const notifications = journal()
     const materializer = materializerOver(notifications)
     const consent = view("profile-a", "incarnation-a", [
-      { accountCorrelationId: "account-a", providerId: "provider-a", modes: [{ envelopeId: "a", decision: "unreviewed" }] },
+      { accountCorrelationId: "account-a", providerId: "provider-a", modes: [{ envelopeId: "declined", mode: "prepaid", decision: "declined" }, { envelopeId: "a", decision: "unreviewed" }] },
       { accountCorrelationId: "account-b", providerId: "provider-b", modes: [{ envelopeId: "b", decision: "unreviewed" }] },
       { accountCorrelationId: "account-c", modes: [{ envelopeId: "c", decision: "unreviewed", positiveEvidence: false }] },
     ])

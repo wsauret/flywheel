@@ -132,8 +132,12 @@ const invocation = (fields: Partial<RuntimeCommandInvocation> & Pick<RuntimeComm
   ({ type: "command.invoke", revision: REVISION, ...fields })
 
 describe("command invocation", () => {
-  test("an enabled registration is the whole route: a synthetic command executes with its argument verbatim", async () => {
+  test("only the registered id at the current revision executes the command with its argument verbatim", async () => {
     const { invoke } = service()
+    expect(await invoke(invocation({ id: "echo", revision: REVISION - 1 }))).toEqual({ kind: "stale" })
+    expect(await invoke(invocation({ id: "say" }))).toEqual({ kind: "unavailable", message: '"/say" is not available to invoke' })
+    expect(invocations).toEqual([])
+
     expect(await invoke(invocation({ id: "echo", argument: "  spaced   argument " }))).toEqual({ kind: "message", message: "  spaced   argument " })
     expect(invocations.map((call) => call.argument)).toEqual(["  spaced   argument "])
     expect(invocations[0]?.host.session).toBeUndefined()
@@ -173,17 +177,6 @@ describe("command invocation", () => {
     expect(await allHealthy(invocation({ id: "doctor" }))).toEqual({ kind: "message", message: `Library\n  Reads ${ctx.baseDir}.` })
     const { invoke: noChecks } = service({ moduleSelection: () => catalog([healthy, failing], ["healthy", "failing"]) })
     expect(await noChecks(invocation({ id: "doctor" }))).toMatchObject({ kind: "unavailable" })
-  })
-
-  test("a stale revision answers stale even when the id exists", async () => {
-    const { invoke } = service()
-    expect(await invoke(invocation({ id: "echo", revision: REVISION - 1 }))).toEqual({ kind: "stale" })
-    expect(invocations).toEqual([])
-  })
-
-  test("an alias is not an id", async () => {
-    const { invoke } = service()
-    expect(await invoke(invocation({ id: "say" }))).toEqual({ kind: "unavailable", message: '"/say" is not available to invoke' })
   })
 
   test("a missing, deleted, or workflow session answers unavailable without executing", async () => {
@@ -229,7 +222,7 @@ describe("command invocation", () => {
     expect(calls).toEqual([`prompt:${sessionId}`, `review:${sessionId}`, `interrupt:${sessionId}`, `fork:${sessionId}`])
   })
 
-  test("a command on a chat whose recorded directory was removed runs and receives the recorded directory", async () => {
+  test("a command receives the removed recorded directory until the chat moves to a new directory", async () => {
     // Commands read context; agent work that one starts goes through the
     // chat's own start, which refuses the removed directory.
     const worktree = join(realpathSync(ctx.baseDir), "worktree")
@@ -240,19 +233,14 @@ describe("command invocation", () => {
 
     expect(await invoke(invocation({ id: "echo", sessionId, argument: "hi" }))).toEqual({ kind: "message", message: "hi" })
     expect(invocations[0]?.host.session?.executionCwd).toBe(worktree)
-  })
 
-  test("a command on a chat that moved receives the directory it moved to", async () => {
-    const sessionId = await ctx.manager.createChat({ name: "Moved" })
     const durable = await ctx.manager.read(sessionId)
     const conversationId = durable?.kind === "chat" ? durable.conversationId : undefined
     if (!conversationId) throw new Error("a chat has a conversation")
     const moved = join(realpathSync(ctx.baseDir), "experiment-worktree")
     await ctx.runtime.runSync(EventStoreWriterService).append({ aggregateId: `conversation:${conversationId}`, type: "chat.execution_directory.moved", version: 1, timestamp: Date.now(), actor: "flywheel", sessionId, payload: { conversationId, moves: [{ entryId: "move", directory: moved }] } })
-    const { invoke } = service()
-
     await invoke(invocation({ id: "echo", sessionId }))
-    expect(invocations[0]?.host.session?.executionCwd).toBe(moved)
+    expect(invocations[1]?.host.session?.executionCwd).toBe(moved)
   })
 
   test("a command session awaits its asynchronous in-flight state read", async () => {

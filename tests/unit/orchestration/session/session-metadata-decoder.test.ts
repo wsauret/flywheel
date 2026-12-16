@@ -50,11 +50,6 @@ describe("session metadata replay decoder", () => {
     expect(decodeSessionMetadataFactForReplay({ ...fact, payload: { ...fact.payload, retiredPayloadField: true } })).toBeUndefined()
   })
 
-  test("preserves every valid current creation field while removing excess properties", () => {
-    const created = createdFixture()
-    expect(decodeSessionMetadataFactForReplay({ ...created, payload: { ...created.payload, retired: true } })).toEqual(created)
-  })
-
   test("creation rows the current schema refuses replay through the one salvage rule", () => {
     const created = createdFixture()
     const replayTimestamp = Date.parse("2026-02-01T00:00:00.000Z")

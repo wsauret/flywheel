@@ -110,35 +110,6 @@ describe("MCP protocol runtime", () => {
     await manager.dispose()
   })
 
-  test("keeps raw connection failures out of patches and snapshots", async () => {
-    const rawFailure = "https://example.test/mcp?token=query-token Authorization: authorization-secret command-secret env-secret"
-    const manager = createMcpManager({
-      executionCwd: "/scratch",
-      authDir: AUTH_DIR,
-      servers: { work: { command: "command-secret", args: [], env: { TOKEN: "env-secret" }, enabled: true } },
-      connect: async () => { throw new Error(rawFailure) },
-    })
-    const { runtime, patches } = protocolOver(manager)
-
-    await expect(manager.acquire("work")).rejects.toThrow("query-token")
-
-    const snapshot = await runtime.serve.mcpStatusSnapshot({ type: "mcpStatusSnapshot" })
-    for (const sentinel of ["query-token", "authorization-secret", "command-secret", "env-secret"]) {
-      expect(JSON.stringify(snapshot)).not.toContain(sentinel)
-      expect(JSON.stringify(patches)).not.toContain(sentinel)
-    }
-    expect(snapshot.servers).toEqual([{
-      name: "work",
-      status: "failed",
-      toolCount: 0,
-      error: "Connection failed. Check the server settings and try again.",
-      errorCode: "connection_failed",
-      ...globalMetadata,
-    }])
-    runtime.dispose()
-    await manager.dispose()
-  })
-
   test("answers empty and refuses reauthentication while the module is off", async () => {
     const manager = createMcpManager({ executionCwd: "/scratch", authDir: AUTH_DIR, servers: { work: { url: "https://mcp.example", headers: {}, enabled: false } } })
     const { runtime, patches } = protocolOver(manager, { enabled: false })
@@ -170,7 +141,7 @@ describe("MCP protocol runtime", () => {
   })
 
   test("reconnects only the named failed server and answers each failure without its cause", async () => {
-    const rawFailure = "https://private.example/mcp?token=query-token"
+    const rawFailure = "https://private.example/mcp?token=query-token Authorization: authorization-secret command-secret env-secret"
     const ready = (): McpConnection => ({ instructions: undefined, tools: () => [], callTool: async () => ({ content: [], isError: false }), onClose: () => {}, onToolsChanged: () => {}, close: async () => {} })
     let closeStuck = (): void => {}
     let steadyCloses = 0
@@ -182,14 +153,14 @@ describe("MCP protocol runtime", () => {
       ["stuck", () => ({ ...ready(), onClose(callback) { closeStuck = callback }, close: async () => { throw new Error(rawFailure) } })],
     ])
     const connects = new Map<string, number>()
-    const command = { command: "server", args: [], env: {}, enabled: true }
+    const command = { command: "command-secret", args: [], env: { TOKEN: "env-secret" }, enabled: true }
     const manager = createMcpManager({
       executionCwd: "/scratch",
       authDir: AUTH_DIR,
       servers: { work: command, other: command, steady: command, stuck: command },
       connect: async ({ server }) => { connects.set(server, (connects.get(server) ?? 0) + 1); return outcomes.get(server)!() },
     })
-    const { runtime } = protocolOver(manager)
+    const { runtime, patches } = protocolOver(manager)
     const reconnect = (server: string) => runtime.mutate["mcp.reconnect"]({ type: "mcp.reconnect", server })
     const statuses = () => Object.fromEntries(manager.status().map((row) => [row.name, row.status]))
     await expect(manager.acquire("work")).rejects.toThrow("query-token")
@@ -201,6 +172,26 @@ describe("MCP protocol runtime", () => {
     const before = new Map(connects)
     const attemptsSince = (server: string) => (connects.get(server) ?? 0) - (before.get(server) ?? 0)
     try {
+      const snapshot = await runtime.serve.mcpStatusSnapshot({ type: "mcpStatusSnapshot" })
+      const failedWork = {
+        name: "work",
+        status: "failed",
+        toolCount: 0,
+        error: "Connection failed. Check the server settings and try again.",
+        errorCode: "connection_failed",
+        ...globalMetadata,
+      } satisfies McpStatusRow
+      expect(snapshot.servers.filter((row) => row.name === "work")).toEqual([failedWork])
+      expect(patches).toContainEqual({
+        cursor: mcpCursor(),
+        payload: { kind: "mcp.changed", servers: expect.arrayContaining([failedWork]), claudeAiConnectors: false },
+      })
+      const published = JSON.stringify(patches)
+      const serialized = JSON.stringify(snapshot)
+      for (const sentinel of ["query-token", "authorization-secret", "command-secret", "env-secret"]) {
+        expect(serialized).not.toContain(sentinel)
+        expect(published).not.toContain(sentinel)
+      }
       expect(await reconnect("work")).toEqual({ ok: false, error: "work could not connect. Check the server settings and try again." })
       outcomes.set("work", () => { throw new McpNeedsAuthError("work") })
       expect(await reconnect("work")).toEqual({ ok: false, error: "work needs authentication. Authenticate it to connect." })

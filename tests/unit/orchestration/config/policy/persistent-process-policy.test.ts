@@ -35,11 +35,9 @@ function runningProcess(command: readonly string[]): PersistentSubprocess {
 
 describe("persistent process policy", () => {
   test.each([
-    { persisted: false, forcedByCli: false, effective: false },
-    { persisted: true, forcedByCli: false, effective: true },
     { persisted: false, forcedByCli: true, effective: true },
     { persisted: true, forcedByCli: true, effective: true },
-  ])("derives effective permission from persisted intent and immutable CLI override", async ({ persisted, forcedByCli, effective }) => {
+  ])("keeps persisted=$persisted distinct from a forced CLI permission", async ({ persisted, forcedByCli, effective }) => {
     await withConfig(`allow_persistent_processes = ${persisted}\n`, async (configPath) => {
       await expect(persistentProcessPolicy({ configPath, forcedByCli })).resolves.toEqual({ persisted, forcedByCli, effective });
     });

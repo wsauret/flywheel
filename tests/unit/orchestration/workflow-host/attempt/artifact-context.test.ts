@@ -158,8 +158,9 @@ describe("buildArtifactContext", () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  test("two lanes that edit one shared file each see only their own hunks", async () => {
+  test("keeps each writer's hunks separate in handoff order and a person's prior edit in the single current copy", async () => {
     const lines = Array.from({ length: 12 }, (_, index) => `line ${index + 1}`);
+    lines[1] = "export const person = 'PERSON_EDIT';";
     const original = `${lines.join("\n")}\n`;
     const afterA = original.replace("line 1\n", "lane a line\n");
     const afterB = afterA.replace("line 12\n", "lane b line\n");
@@ -168,31 +169,25 @@ describe("buildArtifactContext", () => {
     edit("tool-a", "src/shared.ts", original, afterA);
     edit("tool-b", "src/shared.ts", afterA, afterB);
     writeFileSync(join(root, "src", "shared.ts"), afterB);
-    const handoffs = [{ files_modified: ["src/shared.ts"] }];
 
-    const laneB = await buildArtifactContext([{ agentName: "Lane b", conversationIds: ["c-b"], handoffs }], contextDeps(), new AbortController().signal);
-    expect(edits(laneB, "Lane b")).toContain("+lane b line");
-    expect(edits(laneB, "Lane b")).toContain("-line 12");
-    expect(edits(laneB, "Lane b")).not.toContain("+lane a line");
-    expect(current(laneB)).toContain("lane a line\n");
-
-    const laneA = await buildArtifactContext([{ agentName: "Lane a", conversationIds: ["c-a"], handoffs }], contextDeps(), new AbortController().signal);
-    expect(edits(laneA, "Lane a")).toContain("+lane a line");
-    expect(edits(laneA, "Lane a")).not.toContain("+lane b line");
-  });
-
-  test("a person's uncommitted edit made before the workflow is current state, never a step's change", async () => {
-    const before = "export const person = 'PERSON_EDIT';\nexport const value = 1;\n";
-    const after = before.replace("value = 1", "value = 2");
-    conversation("c-step", ["tool-1"]);
-    edit("tool-1", "src/value.ts", before, after);
-    writeFileSync(join(root, "src", "value.ts"), after);
-
-    const context = await buildArtifactContext([{ agentName: "Implement", conversationIds: ["c-step"], handoffs: [{ files_modified: ["src/value.ts"] }] }], contextDeps(), new AbortController().signal);
-    expect(edits(context, "Implement")).toContain("+export const value = 2;");
-    expect(edits(context, "Implement")).not.toContain("+export const person");
+    const context = await buildArtifactContext([
+      { agentName: "Lane b", conversationIds: ["c-b"], handoffs: [{ files_modified: ["src/shared.ts"] }] },
+      { agentName: "Lane a", conversationIds: ["c-a"], handoffs: [{ files_modified: ["./src/shared.ts"] }] },
+    ], contextDeps(), new AbortController().signal);
+    const laneB = edits(context, "Lane b");
+    const laneA = edits(context, "Lane a");
+    expect(laneB).toContain("+lane b line");
+    expect(laneB).toContain("-line 12");
+    expect(laneB).not.toContain("+lane a line");
+    expect(laneA).toContain("+lane a line");
+    expect(laneA).not.toContain("+lane b line");
+    expect(laneA).not.toContain("+export const person");
+    expect(laneB).not.toContain("+export const person");
+    expect(context!.indexOf(laneB)).toBeLessThan(context!.indexOf(laneA));
     expect(current(context)).toContain("Each file below is its current state. Other work can also have changed it since the agents above edited it.");
-    expect(current(context)).toContain("#### src/value.ts\n```ts\nexport const person = 'PERSON_EDIT';");
+    expect(current(context)).toContain("#### src/shared.ts\n```ts\nlane a line\nexport const person = 'PERSON_EDIT';");
+    expect(current(context)).toContain(afterB);
+    expect(current(context).match(/#### src\/shared\.ts/g)).toHaveLength(1);
   });
 
   test("shows a declared Bash command's landed edits and a nested call's edits as the step's own", async () => {
@@ -208,19 +203,28 @@ describe("buildArtifactContext", () => {
     expect(context).not.toContain("FOREIGN");
   });
 
-  test("shows the edits of a subagent that the step launched as the step's own, named, in recorded order", async () => {
+  test("attributes a step's own and delegated edits in order, even after a child is renamed", async () => {
     conversation("c-step", ["tool-own", "launch-1"]);
     subagent("child-1", "s", "launch-1", "Explorer");
+    subagent("grandchild-1", "child-1", "child-launch", "Searcher");
     edit("tool-own", "src/own.ts", null, "OWN_EDIT\n");
     edit("child-tool-1", "src/delegated.ts", null, "SUBAGENT_EDIT\n", { sessionId: "child-1" });
+    edit("grandchild-tool", "src/nested.ts", null, "GRANDCHILD_EDIT\n", { sessionId: "grandchild-1" });
     writeFileSync(join(root, "src", "delegated.ts"), "SUBAGENT_EDIT\n");
 
-    const context = await buildArtifactContext([{ agentName: "Implement", conversationIds: ["c-step"], handoffs: [] }], contextDeps(), new AbortController().signal);
+    const build = () => buildArtifactContext([{ agentName: "Implement", conversationIds: ["c-step"], handoffs: [] }], contextDeps(), new AbortController().signal);
+    const context = await build();
     const part = edits(context, "Implement");
     expect(part).toContain("# via subagent child-1\ndiff --git a/src/delegated.ts b/src/delegated.ts\n--- /dev/null\n+++ b/src/delegated.ts\n@@ -0,0 +1,1 @@\n+SUBAGENT_EDIT");
     expect(part).toContain("```diff\ndiff --git a/src/own.ts b/src/own.ts\n");
+    expect(part).toContain("+OWN_EDIT");
     expect(part.indexOf("+OWN_EDIT")).toBeLessThan(part.indexOf("+SUBAGENT_EDIT"));
     expect(current(context)).toContain("#### src/delegated.ts\n```ts\nSUBAGENT_EDIT");
+    expect(part).toContain("# via subagent grandchild-1\ndiff --git a/src/nested.ts b/src/nested.ts");
+    expect(part).toContain("+GRANDCHILD_EDIT");
+    // A spilled artifact must keep the same bytes after a rename (ARCH-CONTEXT-047).
+    at("session.label.updated", { label: "Renamed", shortLabel: "Renamed", name: "Renamed", lastUpdated: timestamp, userNamed: true }, 1, "session:child-1");
+    expect(await build()).toBe(context);
   });
 
   test("never shows the edits that a sibling lane's subagent made to the same file", async () => {
@@ -234,39 +238,19 @@ describe("buildArtifactContext", () => {
     edit("child-a-tool", "src/shared.ts", original, afterA, { sessionId: "child-a" });
     edit("child-b-tool", "src/shared.ts", afterA, afterB, { sessionId: "child-b" });
 
-    const laneB = edits(await buildArtifactContext([{ agentName: "Lane b", conversationIds: ["c-b"], handoffs: [] }], contextDeps(), new AbortController().signal), "Lane b");
+    const context = await buildArtifactContext([
+      { agentName: "Lane b", conversationIds: ["c-b"], handoffs: [] },
+      { agentName: "Lane a", conversationIds: ["c-a"], handoffs: [] },
+    ], contextDeps(), new AbortController().signal);
+    const laneB = edits(context, "Lane b");
     expect(laneB).toContain("# via subagent child-b\n");
     expect(laneB).toContain("+lane b line");
     expect(laneB).not.toContain("lane a line");
     expect(laneB).not.toContain("child-a");
 
-    const laneA = edits(await buildArtifactContext([{ agentName: "Lane a", conversationIds: ["c-a"], handoffs: [] }], contextDeps(), new AbortController().signal), "Lane a");
+    const laneA = edits(context, "Lane a");
     expect(laneA).toContain("+lane a line");
     expect(laneA).not.toContain("lane b line");
-  });
-
-  test("shows the edits of a child that the step's subagent launched", async () => {
-    conversation("c-step", ["launch-1"]);
-    subagent("child-1", "s", "launch-1", "Planner");
-    subagent("grandchild-1", "child-1", "child-launch", "Searcher");
-    edit("grandchild-tool", "src/nested.ts", null, "GRANDCHILD_EDIT\n", { sessionId: "grandchild-1" });
-
-    const part = edits(await buildArtifactContext([{ agentName: "Plan", conversationIds: ["c-step"], handoffs: [] }], contextDeps(), new AbortController().signal), "Plan");
-    expect(part).toContain("# via subagent grandchild-1\ndiff --git a/src/nested.ts b/src/nested.ts");
-    expect(part).toContain("+GRANDCHILD_EDIT");
-  });
-
-  // The edits reach a later run of the attempt, and its spilled file, with the same bytes (ARCH-CONTEXT-047).
-  test("names a launched session by its id, so a rename does not change the edits", async () => {
-    conversation("c-step", ["launch-1"]);
-    subagent("child-1", "s", "launch-1", "Explorer");
-    edit("child-tool-1", "src/delegated.ts", null, "SUBAGENT_EDIT\n", { sessionId: "child-1" });
-    const build = () => buildArtifactParts([{ agentName: "Implement", conversationIds: ["c-step"], handoffs: [] }], contextDeps(), new AbortController().signal);
-    const before = await build();
-    at("session.label.updated", { label: "Renamed", shortLabel: "Renamed", name: "Renamed", lastUpdated: timestamp, userNamed: true }, 1, "session:child-1");
-    const after = await build();
-    expect(after.fileEdits).toBe(before.fileEdits);
-    expect(after.fileEdits).toContain("# via subagent child-1\n");
   });
 
   test("says in one line that a launched session's edits or a linked session could not be read", async () => {
@@ -284,51 +268,24 @@ describe("buildArtifactContext", () => {
     expect(context).toContain("Partial evidence: 1 child sessions of this agent could not be read.");
   });
 
-  test("an inherited artifact's writer and the prior step each show only their own edits", async () => {
-    conversation("c-implement", ["tool-implement"]);
-    conversation("c-review", ["tool-review"]);
-    edit("tool-implement", "src/feature.ts", null, "IMPLEMENTED\n");
-    edit("tool-review", "src/review.md", null, "REVIEWED\n");
-
-    const context = await buildArtifactContext([
-      { agentName: "Review", conversationIds: ["c-review"], handoffs: [{ summary: "reviewed" }] },
-      { agentName: "Implement", conversationIds: ["c-implement"], handoffs: [{ files_modified: ["src/feature.ts"] }] },
-    ], contextDeps(), new AbortController().signal);
-    expect(edits(context, "Review")).toContain("+REVIEWED");
-    expect(edits(context, "Review")).not.toContain("IMPLEMENTED");
-    expect(edits(context, "Implement")).toContain("+IMPLEMENTED");
-    expect(edits(context, "Implement")).not.toContain("REVIEWED");
-    expect(context!.indexOf("### File Edits by Agent \"Review\"")).toBeLessThan(context!.indexOf("### File Edits by Agent \"Implement\""));
-  });
-
-  test("shows each edit of one file as its own diff, and the diffs apply in recorded order", async () => {
+  test("applies one diff per edit in recorded order across a writer's resumed conversations", async () => {
     const original = `${Array.from({ length: 10 }, (_, index) => `line ${index + 1}`).join("\n")}\n`;
     const first = original.replace("line 5\n", "FIRST\n");
     const second = first.replace("line 6\n", "SECOND\n");
-    conversation("c-step", ["tool-1", "tool-2"]);
+    const third = second.replace("line 7\n", "THIRD\n");
+    conversation("c-before-overflow", ["tool-1"]);
+    conversation("c-after-overflow", ["tool-2", "tool-3"]);
     edit("tool-1", "src/a.ts", original, first);
     edit("tool-2", "src/a.ts", first, second);
+    edit("tool-3", "src/a.ts", second, third);
 
-    const part = edits(await buildArtifactContext([{ agentName: "Implement", conversationIds: ["c-step"], handoffs: [] }], contextDeps(), new AbortController().signal), "Implement");
+    const part = edits(await buildArtifactContext([{ agentName: "Implement", conversationIds: ["c-before-overflow", "c-after-overflow"], handoffs: [] }], contextDeps(), new AbortController().signal), "Implement");
     expect(part).toContain("Each diff is one recorded edit against the file as that edit found it, in recorded order.");
     const series = part.split("```diff\n")[1]!.split("\n```")[0]!;
     const patches = parsePatch(series);
-    expect(patches).toHaveLength(2);
+    expect(patches).toHaveLength(3);
     const applied = patches.reduce<string | false>((text, patch) => text === false ? false : applyPatch(text, patch), original);
-    expect(applied).toBe(second);
-  });
-
-  test("shows the edits of every conversation of a writer attempt", async () => {
-    // A resume after a context overflow runs the same attempt in a new conversation.
-    conversation("c-before-overflow", ["tool-before"]);
-    conversation("c-after-overflow", ["tool-after"]);
-    edit("tool-before", "src/before.ts", null, "BEFORE_OVERFLOW\n");
-    edit("tool-after", "src/after.ts", null, "AFTER_OVERFLOW\n");
-
-    const part = edits(await buildArtifactContext([{ agentName: "Implement", conversationIds: ["c-before-overflow", "c-after-overflow"], handoffs: [] }], contextDeps(), new AbortController().signal), "Implement");
-    expect(part).toContain("+BEFORE_OVERFLOW");
-    expect(part).toContain("+AFTER_OVERFLOW");
-    expect(part.indexOf("+BEFORE_OVERFLOW")).toBeLessThan(part.indexOf("+AFTER_OVERFLOW"));
+    expect(applied).toBe(third);
   });
 
   test("shows the retained lines of a long diff and says how many lines it omits", async () => {
@@ -372,10 +329,8 @@ describe("buildArtifactContext", () => {
 
   test("says in one line that a recorded edit's diff text is not retained", async () => {
     conversation("c-step", ["tool-1", "tool-2"]);
-    edit("tool-1", "src/a.ts", "one\n", "PRUNED\n");
+    edit("tool-1", "src/a.ts", "one\n", "PRUNED\n", { diff: "none" });
     edit("tool-2", "src/b.ts", "one\n", "KEPT\n");
-    // Retention removed the first call's result, which held its diff.
-    store.rows.splice(store.rows.findIndex((fact) => fact.type === "tool.result.recorded" && fact.payload.toolUseId === "tool-1"), 1);
 
     const part = edits(await buildArtifactContext([{ agentName: "Implement", conversationIds: ["c-step"], handoffs: [] }], contextDeps(), new AbortController().signal), "Implement");
     expect(part).toContain("+KEPT");
@@ -394,53 +349,27 @@ describe("buildArtifactContext", () => {
     expect(current(context)).toContain("READ_ONLY");
   });
 
-  test("includes content for repo-relative and absolute artifact paths in the execution directory", async () => {
+  test("reads relative, absolute, colon and tilde paths from a handoff envelope but skips a NUL path", async () => {
     writeFileSync(join(root, "src", "safe.ts"), "export const marker = 'SAFE';\n");
     writeFileSync(join(root, "src", "absolute.ts"), "export const marker = 'ABSOLUTE_SAFE';\n");
-
-    const context = await buildArtifactContext([named({
-      files_modified: ["src/safe.ts", join(root, "src", "absolute.ts")],
-    })], contextDeps(), new AbortController().signal);
-
-    expect(context).toContain("#### src/safe.ts\n```ts\nexport const marker = 'SAFE';");
-    expect(context).toContain("#### src/absolute.ts\n```ts\nexport const marker = 'ABSOLUTE_SAFE';");
-  });
-
-  test("reads a named file whose name starts with a colon or a tilde, and skips a name with a NUL byte", async () => {
     // Windows forbids a colon in a file name, so only a POSIX host can hold the colon file.
     const colon = process.platform !== "win32";
     if (colon) writeFileSync(join(root, ":colon.ts"), "COLON\n");
     mkdirSync(join(root, "~"));
     writeFileSync(join(root, "~", "tilde.ts"), "TILDE\n");
-    const context = await buildArtifactContext([named({
-      files_modified: [":colon.ts", "~/tilde.ts", "src/\0nul.ts"],
-    })], contextDeps(), new AbortController().signal);
 
-    if (colon) expect(context).toContain("#### :colon.ts\n```ts\nCOLON");
-    expect(context).toContain("#### ~/tilde.ts\n```ts\nTILDE");
-    expect(context).not.toContain("nul.ts");
-  });
-
-  test("deduplicates files across writers", async () => {
-    writeFileSync(join(root, "src", "safe.ts"), "export const marker = 'ONCE';\n");
-    const context = await buildArtifactContext([
-      named({ files_modified: ["src/safe.ts"] }),
-      { agentName: "Other", conversationIds: [], handoffs: [{ files_modified: ["./src/safe.ts"] }] },
-    ], contextDeps(), new AbortController().signal);
-    expect(context?.match(/#### src\/safe\.ts/g)).toHaveLength(1);
-  });
-
-  // The step after implement reads the implement output, whose envelope
-  // lists the changed files beside the step's own declared fields.
-  test("reads the envelope file list beside declared fields", async () => {
-    writeFileSync(join(root, "src", "safe.ts"), "export const marker = 'ENVELOPE';\n");
     const context = await buildArtifactContext([named({
       summary: "Implemented the phase.",
       commands_run: [{ toolUseId: "toolu_1", exitCode: 0, observation: "3 tests passed", command: "bun test" }],
-      files_modified: ["src/safe.ts"],
       phase_id: "p1",
+      files_modified: ["src/safe.ts", join(root, "src", "absolute.ts"), ":colon.ts", "~/tilde.ts", "src/\0nul.ts"],
     })], contextDeps(), new AbortController().signal);
-    expect(context).toContain("#### src/safe.ts\n```ts\nexport const marker = 'ENVELOPE';");
+
+    expect(context).toContain("#### src/safe.ts\n```ts\nexport const marker = 'SAFE';");
+    expect(context).toContain("#### src/absolute.ts\n```ts\nexport const marker = 'ABSOLUTE_SAFE';");
+    if (colon) expect(context).toContain("#### :colon.ts\n```ts\nCOLON");
+    expect(context).toContain("#### ~/tilde.ts\n```ts\nTILDE");
+    expect(context).not.toContain("nul.ts");
   });
 
   test("ignores an output whose file list has the wrong shape", async () => {

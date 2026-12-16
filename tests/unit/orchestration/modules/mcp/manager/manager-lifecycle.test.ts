@@ -29,7 +29,7 @@ async function expectPending(promise: Promise<unknown>): Promise<void> {
 }
 
 describe("MCP manager ready-attempt retirement", () => {
-  it("awaits closed connection finalization before starting its replacement", async () => {
+  it("waits for close before replacement and ignores the stale close callback afterwards", async () => {
     const closeStarted = Promise.withResolvers<void>()
     const closeGate = Promise.withResolvers<void>()
     let closeCallback = (): void => {}
@@ -61,6 +61,8 @@ describe("MCP manager ready-attempt retirement", () => {
 
     closeGate.resolve()
     expect(await replacement).toBe(second)
+    closeCallback()
+    expect(manager.entries()[0]?.state.tag).toBe("ready")
     expect(connects).toBe(2)
     await manager.dispose()
   })
@@ -194,19 +196,23 @@ describe("MCP manager ready-attempt retirement", () => {
     const closeStarted = Promise.withResolvers<void>()
     const closeGate = Promise.withResolvers<void>()
     const next = fakeConnection()
+    const calls: string[] = []
     const manager = createMcpManager({
       executionCwd: "/scratch",
       authDir: AUTH_DIR,
       servers: { old: { command: "old", args: [], env: {}, enabled: true } },
-      connect: async ({ config }) => config.command === "old"
-        ? { ...fakeConnection(), close: async () => { closeStarted.resolve(); await closeGate.promise } }
-        : next,
+      connect: async ({ config }) => {
+        calls.push(`open:${config.command}`)
+        if (config.command !== "old") return next
+        return { ...fakeConnection(), close: async () => { calls.push("close:old"); closeStarted.resolve(); await closeGate.promise } }
+      },
     })
     await manager.acquire("old")
 
     const replacement = manager.replaceServers({ next: { command: "next", args: [], env: {}, enabled: true } })
     await closeStarted.promise
     const acquisition = manager.acquire("next")
+    expect(calls).toEqual(["open:old", "open:next", "close:old"])
 
     expect(manager.entries().map((entry) => entry.name)).toEqual(["old"])
     expect(manager.tools()).toEqual([])
@@ -217,6 +223,8 @@ describe("MCP manager ready-attempt retirement", () => {
     await replacement
     expect(await acquisition).toBe(next)
     expect(manager.entries().map((entry) => entry.name)).toEqual(["next"])
+    await manager.replaceServers({ next: { command: "next", args: [], env: {}, enabled: true } })
+    expect(calls).toEqual(["open:old", "open:next", "close:old"])
     await manager.dispose()
   })
 

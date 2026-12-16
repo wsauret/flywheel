@@ -73,10 +73,11 @@ function recordingBoundaries(order: string[], env: { [name: string]: string | un
 }
 
 describe("prepareCliStartup", () => {
-  test("the client timeline starts after log initialization and keeps pre-log stage durations", async () => {
+  test("a plain terminal start needs no handoff and keeps pre-log stages in the client timeline", async () => {
     const order: string[] = []
     const records: unknown[] = []
     const types: string[] = []
+    const warn = spyOn(Log.Default, "warn")
     const record = spyOn(DebugLog, "record").mockImplementation((entry) => {
       if (entry.type.startsWith("startup.")) {
         records.push(entry.payload)
@@ -85,6 +86,9 @@ describe("prepareCliStartup", () => {
     })
     try {
       const startup = await prepareCliStartup({ kind: "run", args: [] }, recordingBoundaries(order))
+      expect(startup?.launchState).toBeUndefined()
+      expect(startup?.attach).toBeDefined()
+      expect(warn).not.toHaveBeenCalled()
       startup?.timeline?.foregroundReady()
       startup?.timeline?.finish("incomplete")
       expect(types).toEqual(["startup.started", "startup.finished"])
@@ -106,6 +110,7 @@ describe("prepareCliStartup", () => {
       expect(order.indexOf(`log initialized ${DIRECTORIES.projectRoot} print=false`)).toBeGreaterThan(order.indexOf("directories selected"))
     } finally {
       record.mockRestore()
+      warn.mockRestore()
     }
   })
 
@@ -207,16 +212,6 @@ describe("prepareCliStartup", () => {
       expect(plain?.launchState).toBeUndefined()
       expect(plain?.attach).toBeDefined()
     } finally { rmSync(dir, { recursive: true, force: true }) }
-  })
-
-  test("a successor environment without the variable makes a plain start", async () => {
-    const warn = spyOn(Log.Default, "warn")
-    try {
-      const startup = await prepareCliStartup({ kind: "run", args: [] }, recordingBoundaries([], {}))
-      expect(startup?.launchState).toBeUndefined()
-      expect(startup?.attach).toBeDefined()
-      expect(warn).not.toHaveBeenCalled()
-    } finally { warn.mockRestore() }
   })
 
   test("a variable naming a missing file makes a plain start with a warning", async () => {
@@ -357,19 +352,12 @@ describe("a terminal paired with another machine", () => {
     }
   }
 
-  test("only the terminal opens a project on another machine; flywheel web does not", async () => {
-    const home = accountHome()
-    const another = { kind: "another-machine" as const, account: { accountHome: home, userDataRoot: join(home, ".flywheel") } }
-    expect(await selectRunDirectories({ kind: "run", args: [] }, io(home, 1))).toEqual(another)
-    expect(await selectRunDirectories({ kind: "run", args: ["--print-logs"] }, io(home, 1))).toEqual(another)
-    await expect(selectRunDirectories({ kind: "run", args: ["web"] }, io(home, 1))).rejects.toBeInstanceOf(AccountHomeRefusal)
-  })
-
   test("the terminal in the account home opens the remote picker once the terminal is paired, and is refused before", async () => {
     const home = accountHome()
     const asked: string[] = []
     expect(await selectRunDirectories({ kind: "run", args: [] }, io(home, 1, asked))).toEqual({ kind: "another-machine", account: { accountHome: home, userDataRoot: join(home, ".flywheel") } })
     expect(asked).toEqual([join(home, ".flywheel")])
+    expect(await selectRunDirectories({ kind: "run", args: ["--print-logs"] }, io(home, 1))).toEqual({ kind: "another-machine", account: { accountHome: home, userDataRoot: join(home, ".flywheel") } })
     await expect(selectRunDirectories({ kind: "run", args: [] }, io(home, 0))).rejects.toBeInstanceOf(AccountHomeRefusal)
   })
 

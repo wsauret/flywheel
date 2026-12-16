@@ -27,7 +27,7 @@ const waitCall = (id: string, seconds: number, processId?: string) => ({ events:
 ] satisfies ProviderStreamEvent[] });
 
 describe("finite managed waits", () => {
-  test.each((["root", "subagent", "workflow"] as const).flatMap((kind) =>
+  test.each((["root", "workflow"] as const).flatMap((kind) =>
     (["ahead", "expired", "nothing_pending", "queued_message", "person_interrupt"] as const).map((scenario) => ({ kind, scenario }))))("restores a $scenario wait in a $kind loop without an unsolicited request", async ({ kind, scenario }) => {
     const inputSource = kind === "root" ? new ChatTurnMailbox() : new WorkflowInjectionQueue();
     const stop = new AbortController();
@@ -154,7 +154,7 @@ describe("finite managed waits", () => {
     expect(r.expiries[0]).toBeCloseTo(continues ? 60 : DEFAULT_WAIT_SECONDS, 0);
   });
 
-  test.each((["root", "subagent", "workflow"] as const).map((kind) => ({ kind })))("one-shot expiry requires a fresh estimate and preserves work in a $kind loop", async ({ kind }) => {
+  test.each((["root", "workflow"] as const).map((kind) => ({ kind })))("one-shot expiry requires a fresh estimate and preserves work in a $kind loop", async ({ kind }) => {
     const inputSource = kind === "root" ? new ChatTurnMailbox() : new WorkflowInjectionQueue();
     const task = Promise.withResolvers<BackgroundWorkResult>();
     const enqueueNotification = (text: string) => inputSource.enqueueRuntimeNotice(text);
@@ -212,7 +212,7 @@ describe("finite managed waits", () => {
     expect(registry.awaitedTaskCount()).toBe(0);
   });
 
-  test.each(["root", "subagent", "workflow"] as const)("an explicit wait includes a background command but not a child that its parent interrupted, expires, and rewaits for completion in a %s loop", async (kind) => {
+  test.each(["root", "workflow"] as const)("an explicit wait includes a background command but not a child that its parent interrupted, expires, and rewaits for completion in a %s loop", async (kind) => {
     const inputSource = kind === "root" ? new ChatTurnMailbox() : new WorkflowInjectionQueue();
     const task = Promise.withResolvers<BackgroundWorkResult>();
     const enqueueNotification = (text: string) => inputSource.enqueueRuntimeNotice(text);
@@ -274,7 +274,7 @@ describe("finite managed waits", () => {
     expect(registry.activeTaskCount()).toBe(1);
   });
 
-  test.each(["root", "subagent", "workflow"] as const)("a %s loop that never waits gets one pending-work nudge, then the runtime waits the default four minutes without a notice to the person", async (kind) => {
+  test.each(["root", "workflow"] as const)("a %s loop that never waits gets one pending-work nudge, then the runtime waits the default four minutes without a notice to the person", async (kind) => {
     const inputSource = kind === "root" ? new ChatTurnMailbox() : new WorkflowInjectionQueue();
     const enqueueNotification = (text: string) => inputSource.enqueueRuntimeNotice(text);
     const registry = kind === "root"

@@ -119,42 +119,19 @@ describe("subscription usage service lifecycle", () => {
     await service.settled()
   })
 
-  test("forces the initial generation to refresh provider billing evidence after restart", async () => {
-    const directory = profile("restart-billing-evidence")
-    const definitions = [definition("supported")]
-    writeAccounts(directory, definitions)
-    const store = createSubscriptionUsageStore({ profileDir: directory, profileId: "default" })
-    store.record({ ...report("supported", 10_000), spendSources: [{ kind: "prepaid", availability: "funded", remaining: { kind: "count", value: 4, unit: "credits", provenance: "provider", precision: "exact" } }] })
-    store.dispose()
-    let providerReads = 0
-    const service = createSubscriptionUsageService({
-      profile: () => ({ id: "default", directory }),
-      registry: () => registry(definitions, new Map([["supported", async () => {
-        providerReads += 1
-        return { kind: "success" as const, report: { ...report("supported", 10_001), spendSources: [{ kind: "prepaid" as const, availability: "empty" as const }] } }
-      }]])),
-      thresholds: () => [],
-      now: () => 10_000,
-    })
-
-    await service.check()
-
-    expect(providerReads).toBe(1)
-    expect(service.snapshot()?.accounts[0]).toMatchObject({ kind: "supported", snapshot: { spendSources: [{ kind: "prepaid", availability: "empty" }] } })
-    await service.settled()
-  })
-
-  test("proves each captured account independently", async () => {
+  test("refreshes billing evidence after restart and retries only the stale account", async () => {
     const directory = profile("per-account-generation-proof")
     const definitions = [definition("first"), definition("second")]
     writeAccounts(directory, definitions)
     const durable = createSubscriptionUsageStore({ profileDir: directory, profileId: "default" })
+    durable.record({ ...report("first", 10_000), spendSources: [{ kind: "prepaid", availability: "funded", remaining: { kind: "count", value: 4, unit: "credits", provenance: "provider", precision: "exact" } }] })
     durable.record(report("second", 10_000))
     durable.dispose()
     const reads = new Map<string, number>()
     const readers = new Map(definitions.map(({ id }) => [id, (async () => {
       reads.set(id, (reads.get(id) ?? 0) + 1)
-      return id === "first" ? { kind: "success" as const, report: report(id, 10_000) } : { kind: "fetch-failure" as const }
+      if (id === "second") return { kind: "fetch-failure" as const }
+      return { kind: "success" as const, report: { ...report(id, 10_001), spendSources: [{ kind: "prepaid" as const, availability: "empty" as const }] } }
     }) satisfies SubscriptionUsageReader]))
     let now = 10_000
     const service = createSubscriptionUsageService({
@@ -164,7 +141,10 @@ describe("subscription usage service lifecycle", () => {
       now: () => now,
     })
 
-    await service.check()
+    const first = await service.check()
+    expect(reads.get("first")).toBe(1)
+    expect(service.snapshot()?.accounts[0]).toMatchObject({ kind: "supported", snapshot: { spendSources: [{ kind: "prepaid", availability: "empty" }] } })
+    expect(first?.accounts.map(({ kind }) => kind)).toEqual(["supported", "stale"])
     // The failed account is read again once the retry spacing has passed; the
     // proven account stays fresh and is not read again.
     now += 60_000
@@ -200,27 +180,6 @@ describe("subscription usage service lifecycle", () => {
     expect((await service.check())?.accounts[0]).toMatchObject({ kind: "stale", message: "subscription usage fetch is busy; retained provider observation is inspection-only" })
     expect((await service.check())?.accounts[0]?.kind).toBe("stale")
     expect(providerReads).toBe(0)
-    await service.settled()
-  })
-
-  test("reuses a fresh durable snapshot only after a committed reader success", async () => {
-    const directory = profile("committed-generation-proof")
-    const definitions = [definition("supported")]
-    writeAccounts(directory, definitions)
-    let providerReads = 0
-    const service = createSubscriptionUsageService({
-      profile: () => ({ id: "default", directory }),
-      registry: () => registry(definitions, new Map([["supported", async () => {
-        providerReads += 1
-        return { kind: "success" as const, report: report("supported", 10_000) }
-      }]])),
-      thresholds: () => [],
-      now: () => 10_000,
-    })
-
-    expect((await service.check())?.accounts[0]?.kind).toBe("supported")
-    expect((await service.check())?.accounts[0]?.kind).toBe("supported")
-    expect(providerReads).toBe(1)
     await service.settled()
   })
 

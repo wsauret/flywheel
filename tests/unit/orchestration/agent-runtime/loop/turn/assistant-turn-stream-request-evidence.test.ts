@@ -7,7 +7,7 @@ import { asModelClient, fakeAttempt } from "../../_model-client"
 import { DEFAULT_MODEL_INTERACTION_PROFILE, resolveModelInteractionProfile } from "../../../../../../src/orchestration/agent-runtime/request/prompt/model-interaction-profile.js"
 import { chain, fakeAvailability, subscriptionCandidate } from "../../llm/_provider-chain-harness.js"
 import { normalizeProviderAttemptFailure } from "../../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js"
-import { QuotaExhaustedError, StreamIdleTimeoutError } from "../../../../../../src/orchestration/agent-runtime/llm/errors.js"
+import { AllCandidatesExhaustedError, QuotaExhaustedError, StreamIdleTimeoutError } from "../../../../../../src/orchestration/agent-runtime/llm/errors.js"
 import { stableSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js"
 
 describe("streamAssistantTurn durable request evidence", () => {
@@ -51,12 +51,12 @@ describe("streamAssistantTurn durable request evidence", () => {
     expect(providerDispatched).toBe(false)
   })
 
-  test("reuses one prepared attempt's request evidence across provider failover", async () => {
+  test("keeps prepared evidence and attributes usage to each request across provider failover", async () => {
     const calls: Array<{ attribution: string; interactionProfileId: string; omittedTools: ReadonlyArray<{ name: string; reason: string }> }> = []
     const auditIds: string[] = []
     const begun: string[] = []
     const closed: string[] = []
-    const measured: number[] = []
+    const measured: Array<{ attemptId: string; output: number }> = []
     const interactionProfile = resolveModelInteractionProfile("gpt-6-luna", "openai")
     const client = chain({
       candidates: [subscriptionCandidate("chatgpt"), subscriptionCandidate("github_copilot")],
@@ -76,7 +76,7 @@ describe("streamAssistantTurn durable request evidence", () => {
       async recordRequest(input) {
         auditIds.push(input.requestId)
         calls.push({ attribution: input.attribution.accessProvider, interactionProfileId: input.interactionProfileId, omittedTools: input.omittedTools })
-        return { requestId: `request-${calls.length}`, turn: input.turn }
+        return { requestId: input.requestId, turn: input.turn }
       },
       recordResponse() {}, recordUsage() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
     }
@@ -97,7 +97,7 @@ describe("streamAssistantTurn durable request evidence", () => {
         profileId: "test-profile", budgetStreamId: "test-budget", identity: { providerSessionKey: "stable" },
         settlement: {
           begin: async ({ entry }) => { begun.push(entry.attemptId) },
-          checkpoint: async ({ entry }) => { if (entry.coverage !== "unmeasured") measured.push(entry.tokens.output) },
+          checkpoint: async ({ entry }) => { if (entry.coverage !== "unmeasured") measured.push({ attemptId: entry.attemptId, output: entry.tokens.output }) },
           settle: async (attemptId) => { closed.push(attemptId) },
           recover: async () => {},
         },
@@ -111,13 +111,17 @@ describe("streamAssistantTurn durable request evidence", () => {
     expect(new Set(auditIds).size).toBe(2)
     expect(begun).toEqual(auditIds)
     expect(closed).toEqual(auditIds)
-    expect(measured).toEqual([3, 7])
+    expect(measured.map(({ attemptId }) => attemptId)).toEqual(auditIds)
+    expect(measured.map(({ output }) => output)).toEqual([3, 7])
   })
+
   test.each([
     ["a response that ended without a usage report", true],
     ["a refusal before any dispatch", false],
     ["a pre-stream watchdog timeout after dispatch", true],
   ] as const)("settles %s as served=%p", async (scenario, served) => {
+    const begun: string[] = []
+    const dispatches: string[] = []
     const settled: Array<{ attemptId: string; served: boolean }> = []
     const client = chain({
       candidates: [subscriptionCandidate("chatgpt")],
@@ -128,6 +132,7 @@ describe("streamAssistantTurn durable request evidence", () => {
         ...fakeAttempt(provider, "test-model"),
         async *streamWithTools(options) {
           if (scenario === "a refusal before any dispatch") throw normalizeProviderAttemptFailure(new QuotaExhaustedError("cap"))
+          expect(dispatches).toHaveLength(begun.length - 1)
           await options.onDispatch?.()
           if (scenario === "a pre-stream watchdog timeout after dispatch") throw normalizeProviderAttemptFailure(new StreamIdleTimeoutError("pre-stream timeout", "pre-stream"))
           yield { kind: "provider_response_started" }
@@ -136,10 +141,11 @@ describe("streamAssistantTurn durable request evidence", () => {
       }),
     })
     const requestAudit: ProviderRequestAuditWriter = {
-      async recordRequest(input) { return { requestId: "request-1", turn: input.turn } },
+      recordRequest(input) { return { requestId: input.requestId, turn: input.turn } },
+      recordDispatch(handle) { dispatches.push(handle.requestId) },
       recordResponse() {}, recordUsage() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
     }
-    await streamAssistantTurn({
+    const turn = streamAssistantTurn({
       client, executionCwd: "/scratch", messages: [{ kind: "user", content: "hello" }], tools: [], systemPrompt: stableSystemPrompt("system"),
       interactionProfile: resolveModelInteractionProfile("gpt-6-luna", "openai"),
       reasoningEffort: undefined, signal: undefined, cacheRetention: undefined, providerSessionKey: undefined, promptCacheKey: undefined,
@@ -148,40 +154,19 @@ describe("streamAssistantTurn durable request evidence", () => {
       usageSettlement: {
         profileId: "test-profile", budgetStreamId: "test-budget", identity: { providerSessionKey: "stable" },
         settlement: {
-          begin: async () => {}, checkpoint: async () => {}, recover: async () => {},
+          begin: async ({ entry }) => { begun.push(entry.attemptId) },
+          checkpoint: async () => {}, recover: async () => {},
           settle: async (attemptId, outcome) => { settled.push({ attemptId, served: outcome.served }) },
         },
       },
-    }).catch(() => undefined)
-    // A transient timeout retries in place, and each retried attempt settles on its own.
-    expect([...new Set(settled.map((entry) => entry.served))]).toEqual([served])
-  })
-
-  test("records dispatch only after the provider adapter begins I/O", async () => {
-    let ioBegan = false
-    let dispatchObservedAfterIo = false
-    const client = asModelClient({
-      ...fakeAttempt("anthropic_api", "test-model"),
-      async *streamWithTools(options) {
-        ioBegan = true
-        await options.onDispatch?.()
-        yield { kind: "done", stopReason: "end_turn" }
-      },
     })
-    const requestAudit: ProviderRequestAuditWriter = {
-      async recordRequest(input) { return { requestId: "request-1", turn: input.turn } },
-      recordDispatch() { dispatchObservedAfterIo = ioBegan },
-      recordResponse() {}, recordUsage() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
+    if (scenario === "a response that ended without a usage report") {
+      expect((await turn).outcome.kind).toBe("ok")
+    } else {
+      await expect(turn).rejects.toBeInstanceOf(AllCandidatesExhaustedError)
     }
-
-    await streamAssistantTurn({
-      client, executionCwd: "/scratch", messages: [{ kind: "user", content: "hello" }], tools: [], systemPrompt: stableSystemPrompt("system"),
-      interactionProfile: DEFAULT_MODEL_INTERACTION_PROFILE,
-      reasoningEffort: undefined, signal: undefined, cacheRetention: undefined, providerSessionKey: undefined, promptCacheKey: undefined,
-      providerOptions: undefined, requestAudit, turn: 1, messageCount: 1, estimatedContextTokens: 1, onEvent: () => {},
-      staleMasking: undefined,
-    })
-
-    expect(dispatchObservedAfterIo).toBe(true)
+    expect(settled.length).toBeGreaterThan(0)
+    expect(settled).toEqual(begun.map((attemptId) => ({ attemptId, served })))
+    expect(dispatches).toEqual(served ? begun : [])
   })
 })

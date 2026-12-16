@@ -38,7 +38,6 @@ async function renderPopupFrame(input: {
   height: number
   topRightText?: string
   updateClickText?: string
-  onDismissUpdate?: () => void
   /** Each change rebuilds the controls as fresh, equal objects, as the
    *  status line does on every spinner frame. */
   controlsRevision?: () => number
@@ -59,7 +58,7 @@ async function renderPopupFrame(input: {
       controls: () => (input.controlsRevision?.(), input.updateClickText)
         ? [{ action: "update" as const, label: "topRight" as const, offset: 1, chunks: [fg(theme.border)(input.updateClickText)] }]
         : [],
-      actions: { ...noActions, update: () => input.onDismissUpdate?.() },
+      actions: noActions,
       popupHeight: input.popupHeight,
 
       get popup() {
@@ -102,49 +101,17 @@ describe("ComposerFrame popup section", () => {
     }
   })
 
-  it("renders the plain three-line frame when popupHeight is 0", async () => {
-    const result = await renderPopupFrame({ popupHeight: 0, height: 3 })
-    try {
-      await result.renderOnce()
-      const frame = result.captureCharFrame()
-      expect(frame).not.toContain("│ ─")
-      expect(frame).not.toContain("row-one")
-      expect(frame.split("\n")[0]).toMatch(/^╭─.*model-x.*─╮$/)
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
-  it("dismisses an update alert from its top-border hit area", async () => {
-    let dismissals = 0
-    const updateText = "update available ×"
-    const topRightText = ` ${updateText} · model-x `
-    const result = await renderPopupFrame({
-      popupHeight: 0,
-      height: 3,
-      topRightText,
-      updateClickText: updateText,
-      onDismissUpdate: () => { dismissals += 1 },
-    })
-    try {
-      await result.renderOnce()
-      const line = result.captureCharFrame().split("\n")[0] ?? ""
-      const x = line.indexOf(updateText)
-      if (x < 0) throw new Error("Missing update alert mouse target")
-      await result.mockMouse.pressDown(x, 0)
-      await result.mockMouse.release(x, 0)
-      expect(dismissals).toBe(1)
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-  it("keeps a hovered control highlighted while its controls republish", async () => {
+  it("keeps the plain frame and its hovered control when controls republish without a popup", async () => {
     const updateText = "Update ready"
     const [revision, setRevision] = createSignal(0)
     const result = await renderPopupFrame({ popupHeight: 0, height: 3, topRightText: ` ${updateText} `, updateClickText: updateText, controlsRevision: revision })
     try {
       await result.renderOnce()
-      const line = result.captureCharFrame().split("\n")[0] ?? ""
+      const frame = result.captureCharFrame()
+      expect(frame).not.toContain("│ ─")
+      expect(frame).not.toContain("row-one")
+      const line = frame.split("\n")[0] ?? ""
+      expect(line).toMatch(/^╭─.*Update ready.*─╮$/)
       const x = line.indexOf(updateText)
       if (x < 0) throw new Error("Missing update control")
       const highlighted = () => result.captureSpans().lines[0]!.spans.some((span) => span.text.includes("Update") && span.bg.equals(theme.backgroundRaised))

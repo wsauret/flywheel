@@ -51,16 +51,22 @@ async function commitUserTurn(baseDir: string, store: LocalSqliteEventStore, ses
 // ---------------------------------------------------------------------------
 
 describe("SessionManager.updateLifecycleState()", () => {
-  it("identifies the changed session in metadata notifications", async () => {
+  it("publishes each lifecycle change to the catalog and notifies only the changed session", async () => {
     const baseDir = makeTmpDir();
     const mgr = createSessionManager(makeDeps(baseDir));
     const changes: SessionMetadataChange[] = [];
     mgr.subscribe((change) => changes.push(change));
 
     const id = await mgr.createChat({ name: "Test" });
+    expect((await mgr.listMetadata()).sessions).toMatchObject([{ id, lifecycleState: "active" }]);
     changes.length = 0;
     await mgr.updateLifecycleState(id, "inactive");
+    expect((await mgr.listMetadata()).sessions).toMatchObject([{ id, lifecycleState: "inactive" }]);
+    expect(changes).toEqual([{ kind: "changed", sessionIds: [id] }]);
 
+    changes.length = 0;
+    await mgr.updateLifecycleState(id, "active");
+    expect((await mgr.listMetadata()).sessions).toMatchObject([{ id, lifecycleState: "active" }]);
     expect(changes).toEqual([{ kind: "changed", sessionIds: [id] }]);
   });
 
@@ -68,21 +74,7 @@ describe("SessionManager.updateLifecycleState()", () => {
     const baseDir = makeTmpDir();
     const mgr = createSessionManager(makeDeps(baseDir));
 
-    await expect(mgr.updateLifecycleState("non-existent", "inactive")).rejects.toThrow();
-  });
-
-  it("updateState persists state changes", async () => {
-    const baseDir = makeTmpDir();
-    const mgr = createSessionManager(makeDeps(baseDir));
-
-    const id = await mgr.createChat({ name: "Test" });
-    expect((await mgr.listMetadata()).sessions.find(s => s.id === id)?.lifecycleState).toBe("active");
-
-    await mgr.updateLifecycleState(id, "inactive");
-    expect((await mgr.listMetadata()).sessions.find(s => s.id === id)?.lifecycleState).toBe("inactive");
-
-    await mgr.updateLifecycleState(id, "active");
-    expect((await mgr.listMetadata()).sessions.find(s => s.id === id)?.lifecycleState).toBe("active");
+    await expect(mgr.updateLifecycleState("non-existent", "inactive")).rejects.toThrow("Session not found: non-existent");
   });
 
   it("converges under concurrent transitions from the same state", async () => {
@@ -150,51 +142,10 @@ describe("SessionManager.updateLifecycleState()", () => {
 // ---------------------------------------------------------------------------
 
 describe("SessionManager deletion finalization", () => {
-  it("removes session from list", async () => {
-    const baseDir = makeTmpDir();
-    const mgr = createSessionManager(makeDeps(baseDir));
-
-    const id = await mgr.createChat({ name: "Test" });
-    expect((await mgr.listMetadata()).sessions.find(s => s.id === id)?.lifecycleState).toBe("active");
-
-    await finalizeTestSessionDeletion(mgr, id);
-    expect((await mgr.listMetadata()).sessions.find(s => s.id === id)).toBeUndefined();
-  });
-
-  it("removes session from list", async () => {
-    const baseDir = makeTmpDir();
-    const mgr = createSessionManager(makeDeps(baseDir));
-
-    const id = await mgr.createChat({ name: "Test" });
-    expect((await mgr.listMetadata()).sessions.find((s) => s.id === id)).toBeTruthy();
-
-    await finalizeTestSessionDeletion(mgr, id);
-    expect((await mgr.listMetadata()).sessions.find((s) => s.id === id)).toBeUndefined();
-  });
-
-  it("works from any lifecycle state", async () => {
-    const baseDir = makeTmpDir();
-    const mgr = createSessionManager(makeDeps(baseDir));
-
-    // From active
-    const id1 = await mgr.createChat({ name: "A" });
-    await finalizeTestSessionDeletion(mgr, id1);
-    expect(await readStoredSession(id1, baseDir)).toBeNull();
-
-    // From inactive
-    const id2 = await mgr.createChat({ name: "B" });
-    await mgr.updateLifecycleState(id2, "inactive");
-    await finalizeTestSessionDeletion(mgr, id2);
-    expect(await readStoredSession(id2, baseDir)).toBeNull();
-
-    // Delete remains idempotent after the inactive state replaces completed.
-  });
-
   it("does not throw for non-existent session (no files to delete)", async () => {
     const baseDir = makeTmpDir();
     const mgr = createSessionManager(makeDeps(baseDir));
 
-    // Should not throw — no files to delete, just a no-op
     await expect(finalizeTestSessionDeletion(mgr, "non-existent")).resolves.toBeUndefined();
   });
 });
@@ -204,7 +155,7 @@ describe("SessionManager deletion finalization", () => {
 // ---------------------------------------------------------------------------
 
 describe("SessionManager.recoverStaleSessions()", () => {
-  it("recovers active chat sessions to inactive (no live runner)", async () => {
+  it("pauses a stale chat and workflow member in one pass and logs only session ids", async () => {
     const baseDir = makeTmpDir();
     const { deps, store } = makeDepsWithStore(baseDir);
     const mgr = createSessionManager(deps);
@@ -216,7 +167,10 @@ describe("SessionManager.recoverStaleSessions()", () => {
     const before = await readStoredSession(id, baseDir);
     expect(before!.lifecycleState).toBe("active");
 
-    // Simulate startup recovery
+    const workflowId = await publishTestWorkflow(mgr, { workflowDefinitionId: "plans/work.md", name: "Work" });
+    const workId = await startTestWorkflowMember(mgr, store, workflowId);
+    await mgr.updateLifecycleState(workId, "active");
+    removeOwnerPid(workId, baseDir);
     const records: DebugLogRecordInput[] = [];
     await Log.init({ forward: (record) => { records.push(record); } });
     let recovered: number;
@@ -225,7 +179,8 @@ describe("SessionManager.recoverStaleSessions()", () => {
     } finally {
       await Log.closeGlobal();
     }
-    expect(recovered).toBeGreaterThanOrEqual(1);
+    expect(recovered).toBe(2);
+    expect((await readStoredSession(workId, baseDir))?.lifecycleState).toBe("inactive");
 
     const after = await readStoredSession(id, baseDir);
     expect(after!.lifecycleState).toBe("inactive");
@@ -235,80 +190,26 @@ describe("SessionManager.recoverStaleSessions()", () => {
     expect(JSON.stringify(records)).not.toContain("Chat Session");
   });
 
-  it("keeps a stale blank chat for the tab that attaches it again", async () => {
-    const baseDir = makeTmpDir();
-    const mgr = createSessionManager(makeDeps(baseDir));
-
-    const id = await mgr.createChat({ name: "New Chat" });
-    // The service that owned it is gone; no client has attached again yet.
-    removeOwnerPid(id, baseDir);
-
-    const recovered = await mgr.recoverStaleSessions();
-
-    expect(recovered).toBe(1);
-    expect((await readStoredSession(id, baseDir))?.lifecycleState).toBe("inactive");
-  });
-
-  it("ignores orphan artifact directories during startup recovery", async () => {
+  it("pauses a blank chat only once after its owner dies and leaves orphan directories alone", async () => {
     const baseDir = makeTmpDir();
     const mgr = createSessionManager(makeDeps(baseDir));
     const sessionsDir = path.join(baseDir, ".flywheel", "sessions");
     const orphanDir = path.join(sessionsDir, "orphan");
     fs.mkdirSync(path.join(orphanDir, "handoffs"), { recursive: true });
 
-    const validId = await mgr.createChat({ name: "Work Session" });
+    const validId = await mgr.createChat({ name: "New Chat" });
+    expect(await mgr.recoverStaleSessions()).toBe(0);
+    expect((await readStoredSession(validId, baseDir))!.lifecycleState).toBe("active");
+
     removeOwnerPid(validId, baseDir); // simulate crashed process
 
     const recovered = await mgr.recoverStaleSessions();
 
     expect(recovered).toBe(1);
     expect((await readStoredSession(validId, baseDir))!.lifecycleState).toBe("inactive");
+
+    expect(await mgr.recoverStaleSessions()).toBe(0);
+    expect((await readStoredSession(validId, baseDir))!.lifecycleState).toBe("inactive");
     expect(fs.existsSync(orphanDir)).toBe(true);
-  });
-
-  it("recovers both chat and workflow member active sessions in the same run", async () => {
-    const baseDir = makeTmpDir();
-    const { deps, store } = makeDepsWithStore(baseDir);
-    const mgr = createSessionManager(deps);
-
-    const chatId = await mgr.createChat({ name: "Chat" });
-    await commitUserTurn(baseDir, store, chatId);
-    removeOwnerPid(chatId, baseDir); // simulate crashed process
-
-    const workflowId = await publishTestWorkflow(mgr, { workflowDefinitionId: "plans/work.md", name: "Work" });
-    const workId = await startTestWorkflowMember(mgr, store, workflowId);
-    await mgr.updateLifecycleState(workId, "active");
-    removeOwnerPid(workId, baseDir); // simulate crashed process
-
-    const recovered = await mgr.recoverStaleSessions();
-    expect(recovered).toBe(2);
-
-    expect((await readStoredSession(chatId, baseDir))!.lifecycleState).toBe("inactive");
-    expect((await readStoredSession(workId, baseDir))!.lifecycleState).toBe("inactive");
-  });
-
-  it("does not recover already inactive sessions", async () => {
-    const baseDir = makeTmpDir();
-    const mgr = createSessionManager(makeDeps(baseDir));
-
-    const inactiveId = await mgr.createChat({ name: "Inactive" });
-    await mgr.updateLifecycleState(inactiveId, "inactive");
-
-    const recovered = await mgr.recoverStaleSessions();
-    expect(recovered).toBe(0);
-
-    expect((await readStoredSession(inactiveId, baseDir))!.lifecycleState).toBe("inactive");
-  });
-
-  it("does not recover sessions whose owner process is still alive", async () => {
-    const baseDir = makeTmpDir();
-    const mgr = createSessionManager(makeDeps(baseDir));
-
-    // PID file written by create() points to the current (alive) process
-    const id = await mgr.createChat({ name: "Alive Session" });
-
-    const recovered = await mgr.recoverStaleSessions();
-    expect(recovered).toBe(0);
-    expect((await readStoredSession(id, baseDir))!.lifecycleState).toBe("active");
   });
 });

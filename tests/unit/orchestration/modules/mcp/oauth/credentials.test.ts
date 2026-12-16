@@ -42,19 +42,6 @@ describe("MCP credentials", () => {
       .not.toBe(credentialKey("work", "https://two.example/mcp"));
   });
 
-  test("A saved OAuth credential reads back with the same tokens", async () => {
-    const dir = temporaryDirectory("mcp-credentials-test-");
-    await createMcpCredentialStore(dir).save("work", "https://one.example/mcp", credential("access-value"));
-    const restored = createMcpCredentialStore(dir).get("work", "https://one.example/mcp") ?? {};
-    expect(Redacted.value(restored.tokens?.accessToken ?? Redacted.make(""))).toBe("access-value");
-    expect(Redacted.value(restored.tokens?.refreshToken ?? Redacted.make(""))).toBe("access-value-refresh");
-    expect(Redacted.value(restored.clientInformation?.clientSecret ?? Redacted.make(""))).toBe("access-value-client");
-    expect(Redacted.value(restored.codeVerifier ?? Redacted.make(""))).toBe("access-value-verifier");
-    expect(Redacted.value(restored.clientSecret ?? Redacted.make(""))).toBe("access-value-preregistered");
-    expect(restored.tokens?.issuer).toBe("https://auth.example");
-    expect(restored.clientInformation?.issuer).toBe("https://auth.example");
-  });
-
   test("reads a store written before the pre-registered client secret existed", async () => {
     const dir = temporaryDirectory("mcp-credentials-test-");
     const url = "https://one.example/mcp";
@@ -100,13 +87,22 @@ describe("MCP credentials", () => {
     if (POSIX_FILE_MODES) expect(statSync(join(dir, "mcp-credentials.json")).mode & 0o777).toBe(0o600);
   });
 
-  test("preserves concurrent writes to different keys", async () => {
+  test("preserves OAuth credentials across concurrent writes to different keys", async () => {
     const dir = temporaryDirectory("mcp-credentials-test-");
     const store = createMcpCredentialStore(dir);
     await Promise.all(Array.from({ length: 8 }, (_, index) =>
       store.save(`server-${index}`, "https://example.test/mcp", credential(String(index)))));
+    const reopened = createMcpCredentialStore(dir);
     for (let index = 0; index < 8; index++) {
-      expect(store.get(`server-${index}`, "https://example.test/mcp")).toBeDefined();
+      const saved = reopened.get(`server-${index}`, "https://example.test/mcp");
+      expect(Redacted.value(saved?.tokens?.accessToken ?? Redacted.make(""))).toBe(String(index));
     }
+    const restored = reopened.get("server-0", "https://example.test/mcp") ?? {};
+    expect(Redacted.value(restored.tokens?.refreshToken ?? Redacted.make(""))).toBe("0-refresh");
+    expect(Redacted.value(restored.clientInformation?.clientSecret ?? Redacted.make(""))).toBe("0-client");
+    expect(Redacted.value(restored.codeVerifier ?? Redacted.make(""))).toBe("0-verifier");
+    expect(Redacted.value(restored.clientSecret ?? Redacted.make(""))).toBe("0-preregistered");
+    expect(restored.tokens?.issuer).toBe("https://auth.example");
+    expect(restored.clientInformation?.issuer).toBe("https://auth.example");
   });
 });

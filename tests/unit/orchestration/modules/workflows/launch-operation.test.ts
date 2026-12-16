@@ -139,7 +139,7 @@ describe("workflow launch cells", () => {
     }
   });
 
-  it("reads a parent's launches without loading the workflow controller, which only their commit loads", async () => {
+  it("reads a retained launch passively and loads the controller only when a save point consumes it", async () => {
     const { reader, eventWriter, host, commits } = retiringLaunchAuthority();
     let loads = 0;
     const workflows = createLazyWorkflowController({
@@ -156,37 +156,12 @@ describe("workflow launch cells", () => {
     expect(await workflowLaunchRetainedOperation.pending(reader, ctx.sessionId, ctx.conversationId)).toBe(true);
     expect(held).toHaveLength(1);
     expect(loads).toBe(0);
-
-    await held[0]?.commit();
-    expect(loads).toBe(1);
-    expect(commits).toHaveLength(1);
-  });
-
-  it("reconstructs a strict launch passively and consumes it only at an explicit save point", async () => {
-    const { authority, commits } = retiringLaunchAuthority();
-    const accepted = { kind: WORKFLOW_LAUNCH_OPERATION_KIND, key: "operation-1", payload: launchCell() };
-
-    await authority.accept({
-      sessionId: ctx.sessionId,
-      conversationId: ctx.conversationId,
-      operation: accepted,
-    });
-    const reconstructed = await authority.read({
-      sessionId: ctx.sessionId,
-      conversationId: ctx.conversationId,
-    });
-    expect(reconstructed).toHaveLength(1);
     expect(commits).toHaveLength(0);
 
     const savePoint = createConversationTreeWriter({ tree });
-    const operation = reconstructed[0];
-    if (!operation) throw new Error("expected retained launch");
-    await savePoint.acceptRetainedOperation(operation);
-
+    await savePoint.acceptRetainedOperation(held[0]!);
+    expect(loads).toBe(1);
     expect(commits).toHaveLength(1);
-    expect(await authority.read({
-      sessionId: ctx.sessionId,
-      conversationId: ctx.conversationId,
-    })).toEqual([]);
+    expect(await authority.read({ sessionId: ctx.sessionId, conversationId: ctx.conversationId })).toEqual([]);
   });
 });

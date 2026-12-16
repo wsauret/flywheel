@@ -60,47 +60,17 @@ const CONFIGURED = view({ providers: [provider({ source: "stored_key" })] })
 const noRuns = { read: async () => null }
 
 describe("auth publication baseline", () => {
-  test("reports a credential written since the publication as a change", () => {
-    // The projection reads the auth store on every call, so a snapshot taken
-    // now and a replace taken now both already carry the new credential. This
-    // is the shape of the bug the baseline exists to prevent: two readings of
-    // one source of truth agree, and the change goes unpublished.
-    let stored: RuntimeAuthView = UNCONFIGURED
-    const project = (): RuntimeAuthView => stored
+  test("compares views, providers and consent revisions to the last publication", () => {
     const baseline = createAuthPublicationBaseline()
-
-    baseline.record(project())
-    stored = CONFIGURED
-
-    expect(project()).toEqual(project())
-    expect(baseline.delta(project())).toEqual({ view: true, providers: true })
-  })
-
-  test("reports a re-reading of the published view as no change", () => {
-    const baseline = createAuthPublicationBaseline()
+    expect(baseline.delta(UNCONFIGURED)).toEqual({ view: true, providers: true })
+    baseline.record(UNCONFIGURED)
+    expect(baseline.delta(CONFIGURED)).toEqual({ view: true, providers: true })
     baseline.record(CONFIGURED)
-
     expect(baseline.delta(view({ providers: [provider({ source: "stored_key" })] }))).toEqual({ view: false, providers: false })
-  })
 
-  test("reports a first reading as a change, because the client holds nothing yet", () => {
-    expect(createAuthPublicationBaseline().delta(UNCONFIGURED)).toEqual({ view: true, providers: true })
-  })
-
-  test("separates a profile-only change from a credential change", () => {
-    const baseline = createAuthPublicationBaseline()
-    baseline.record(CONFIGURED)
-
-    // Session admission depends on credentials, so a renamed profile must not
-    // invalidate it while it still republishes the view the client renders.
     const renamed = view({ providers: CONFIGURED.providers, profile: { ...CONFIGURED.profile, displayName: "Work" } })
     expect(baseline.delta(renamed)).toEqual({ view: true, providers: false })
-  })
-
-  test("invalidates reusable admission when the published consent revision changes", () => {
-    const baseline = createAuthPublicationBaseline()
     baseline.record(CONFIGURED, "profile-a:usage-7:authority-1:3")
-
     expect(baseline.delta(CONFIGURED, "profile-a:usage-7:authority-1:4")).toEqual({ view: false, providers: true })
   })
 })
@@ -170,7 +140,6 @@ describe("provider-model auth publication", () => {
       const fault = await projection.snapshot()
       expect(JSON.stringify(fault)).toContain("malformed")
       await projection.snapshot()
-      await projection.snapshot()
       expect(warnings).toHaveBeenCalledTimes(1)
       writeFileSync(join(profile.directory, "auth.json"), "{}")
       expect(JSON.stringify(await projection.snapshot())).not.toContain("malformed")
@@ -199,7 +168,7 @@ describe("provider-model auth publication", () => {
     const models = createProviderModelPreferenceService({ ...unusedProviderModelWrites(),
       displayName: (id) => id, allowTrainingRoutes: () => false, persist: async () => "next", persistAllDeselected: async () => "next",
       publish: createProviderModelAuthPublisher({
-        resolveProfile: () => profile,
+        resolveProfile: (id) => id === profile.id ? profile : undefined,
         scopesForProfile: (resolved) => authScopesForProfile(resolved, profile, manager, noRuns, userDataRoot, projection.observedSessionIds),
         publish: async (scopes) => { await publish(scopes); completed.resolve() },
         onError: (_id, error) => { completed.reject(error) },
@@ -294,26 +263,6 @@ describe("provider-model auth publication", () => {
       await models.dispose()
       await bus.clear()
     }
-  })
-
-  test("publishes every scope backed by the exact profile", async () => {
-    const profile = { id: "work" }
-    const published: unknown[] = []
-    const completed = Promise.withResolvers<void>()
-    const publish = createProviderModelAuthPublisher({
-      resolveProfile: (profileId) => profileId === profile.id ? profile : undefined,
-      scopesForProfile: async () => [{ kind: "defaults" }, { kind: "session", sessionId: "chat-1" }],
-      publish: async (scopes) => {
-        published.push(scopes)
-        completed.resolve()
-      },
-      onError: () => {},
-    })
-
-    publish({ profileId: "work" })
-    await completed.promise
-
-    expect(published).toEqual([[{ kind: "defaults" }, { kind: "session", sessionId: "chat-1" }]])
   })
 
   test("does not publish a profile this runtime does not own", async () => {

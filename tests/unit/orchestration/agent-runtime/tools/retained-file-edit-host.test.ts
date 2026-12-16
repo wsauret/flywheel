@@ -106,14 +106,12 @@ describe("retained file edit authority", () => {
     } finally { fsync.mockRestore(); authority.close() }
   })
 
-  it("leaves no directory artifacts when planning fails after admission", () => {
+  it("leaves no directory artifacts when closed without publication", () => {
     const selected = join(workspace, "selected")
     const missing = join(selected, "missing")
     mkdirSync(selected)
     const authority = RetainedFileEditAuthority.admitWritable(join(missing, "target.bin"), selected)
-    try {
-      expect(() => { throw new Error("plan rejected") }).toThrow("plan rejected")
-    } finally { authority.close() }
+    authority.close()
     expect(existsSync(missing)).toBe(false)
   })
 

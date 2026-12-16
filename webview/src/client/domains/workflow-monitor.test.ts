@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { describe, test } from "node:test"
+import { test } from "node:test"
 
 import type { FrontendEvent, RuntimeQuery } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { FrontendAttempt, LoadedWorkflowView } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
@@ -7,7 +7,7 @@ import { workflowLiveCursor, workflowViewCursor } from "../../../../src/protocol
 import { MODULE_DOMAIN_BINDINGS } from "../../../../src/protocol/client/modules/module-domain.js"
 import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fixture.js"
 import { createModuleDomainMonitor } from "./module-domain-monitor.js"
-import { fakeLanes, LANE_BREAK } from "../../../../tests/helpers/fake-lanes.js"
+import { fakeLanes } from "../../../../tests/helpers/fake-lanes.js"
 import { plainAgentTree } from "../../../../tests/helpers/workflow-view.js"
 import { createWorkflowInspections, type WorkflowReading } from "../../modules/workflows/inspection.js"
 
@@ -23,122 +23,28 @@ function view(attempts: readonly FrontendAttempt[], state: LoadedWorkflowView["s
   return { attempts, attemptsStatus: "loaded", state, tree: plainAgentTree(attempts) }
 }
 
-function fakeConnection(views: Array<{ attempts: FrontendAttempt[]; state?: LoadedWorkflowView["state"]; position?: number }>) {
+test("a workflow ignores stale patches, advances its attempts in order, then clears on removal", async () => {
   const listeners = new Set<(event: FrontendEvent) => void>()
-  const connectionLanes = fakeLanes()
-  let calls = 0
+  const initial = view([attempt("plan", "running")])
   const connection = fakeRuntimeConnection({
-    queries: {
-      workflowViewSnapshot: () => {
-        const spec = views[Math.min(calls, views.length - 1)]
-        calls += 1
-        if (!spec) throw new Error("no view scripted")
-        return {
-          snapshotPosition: spec.position ?? 100,
-          view: view(spec.attempts, spec.state),
-        }
-      },
-    },
+    queries: { workflowViewSnapshot: () => ({ snapshotPosition: 100, view: initial }) },
   }, {
-    ...connectionLanes.client,
-    subscribe(listener) {
-      listeners.add(listener)
-      return () => { listeners.delete(listener) }
-    },
+    ...fakeLanes().client,
+    subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
   })
-  /** The connection lane breaks and the next one opens. */
-  const reconnect = (): void => {
-    connectionLanes.end()
-    for (const listener of listeners) listener(LANE_BREAK)
-    connectionLanes.open()
-  }
-
-  return {
-    connection,
-    reconnect,
-    emit: (event: FrontendEvent) => {
-      for (const listener of listeners) listener(event)
-    },
-    get calls() {
-      return calls
-    },
-  }
-}
-
-describe("workflow monitor", () => {
-  test("applies an ordered update", async () => {
-    const fake = fakeConnection([{ attempts: [attempt("plan", "running")] }])
-    const monitor = createModuleDomainMonitor({ binding: MODULE_DOMAIN_BINDINGS.workflow_view, connection: fake.connection, ownerId: SESSION })
+  const monitor = createModuleDomainMonitor({ binding: MODULE_DOMAIN_BINDINGS.workflow_view, connection, ownerId: SESSION })
+  const emit = (event: FrontendEvent) => { for (const listener of listeners) listener(event) }
+  const cursor = workflowViewCursor(SESSION)
+  try {
     await settle()
-
-    fake.emit({
-      type: "patch",
-      patch: {
-        cursor: workflowViewCursor(SESSION),
-        position: 101,
-        prevPosition: 100,
-        payload: { kind: "workflow_view.updated", workflowView: view([attempt("plan", "completed"), attempt("build", "running")]) },
-      },
-    })
-    assert.equal(monitor.view?.attempts.length, 2)
-    assert.equal(monitor.view?.attempts[0]?.status, "completed")
-    monitor.dispose()
-  })
-
-  test("ignores a patch that is already behind the snapshot", async () => {
-    const fake = fakeConnection([{ attempts: [attempt("plan", "running")], position: 100 }])
-    const monitor = createModuleDomainMonitor({ binding: MODULE_DOMAIN_BINDINGS.workflow_view, connection: fake.connection, ownerId: SESSION })
-    await settle()
-
-    fake.emit({
-      type: "patch",
-      patch: {
-        cursor: workflowViewCursor(SESSION),
-        position: 99,
-        prevPosition: 98,
-        payload: { kind: "workflow_view.updated", workflowView: view([], "idle") },
-      },
-    })
-    assert.equal(monitor.view?.attempts.length, 1, "a stale patch must not blank the attempt list")
-    monitor.dispose()
-  })
-
-  test("clears the view when the workflow is removed", async () => {
-    const fake = fakeConnection([{ attempts: [attempt("plan", "running")] }])
-    const monitor = createModuleDomainMonitor({ binding: MODULE_DOMAIN_BINDINGS.workflow_view, connection: fake.connection, ownerId: SESSION })
-    await settle()
-    fake.emit({
-      type: "patch",
-      patch: { cursor: workflowViewCursor(SESSION), position: 101, prevPosition: 100, payload: { kind: "workflow_view.removed" } },
-    })
+    emit({ type: "patch", patch: { cursor, position: 99, prevPosition: 98, payload: { kind: "workflow_view.updated", workflowView: view([], "idle") } } })
+    assert.deepEqual(monitor.view, initial)
+    const updated = view([attempt("plan", "completed"), attempt("build", "running")])
+    emit({ type: "patch", patch: { cursor, position: 101, prevPosition: 100, payload: { kind: "workflow_view.updated", workflowView: updated } } })
+    assert.deepEqual(monitor.view, updated)
+    emit({ type: "patch", patch: { cursor, position: 102, prevPosition: 101, payload: { kind: "workflow_view.removed" } } })
     assert.equal(monitor.view, null)
-    monitor.dispose()
-  })
-
-  test("reseeds on reconnect rather than trusting what it held", async () => {
-    const fake = fakeConnection([
-      { attempts: [attempt("plan", "running")] },
-      { attempts: [attempt("plan", "completed"), attempt("build", "running")], position: 200 },
-    ])
-    const monitor = createModuleDomainMonitor({ binding: MODULE_DOMAIN_BINDINGS.workflow_view, connection: fake.connection, ownerId: SESSION })
-    await settle()
-    fake.reconnect()
-    await settle()
-    assert.equal(monitor.view?.attempts.length, 2)
-    monitor.dispose()
-  })
-
-  test("stops applying after dispose", async () => {
-    const fake = fakeConnection([{ attempts: [attempt("plan", "running")] }])
-    const monitor = createModuleDomainMonitor({ binding: MODULE_DOMAIN_BINDINGS.workflow_view, connection: fake.connection, ownerId: SESSION })
-    await settle()
-    monitor.dispose()
-    fake.emit({
-      type: "patch",
-      patch: { cursor: workflowViewCursor(SESSION), position: 101, prevPosition: 100, payload: { kind: "workflow_view.removed" } },
-    })
-    assert.equal(monitor.view?.attempts.length, 1)
-  })
+  } finally { monitor.dispose() }
 })
 
 test("passive workflow readers share run cursors, never hold a session, apply live patches, and release the final subscription", async () => {

@@ -102,6 +102,8 @@ describe("session content", () => {
     if (largerPage.nextOffset === null) throw new Error("expected a continuation")
     const continued = await readMutationEvidenceFiles(summary, largerPage.nextOffset, 1, content.read)
     expect(continued).toMatchObject({ kind: "available", files: [{ kind: "applied", file: { mutationId: `mutation-${largerPage.nextOffset}` } }] })
+    content.nodes.delete(summary.manifest.root)
+    expect(await readMutationEvidenceFiles(summary, 0, 1, content.read)).toEqual({ kind: "unavailable", reason: "missing" })
   })
 
   test("fills a manifest page to exactly the encoded response limit and splits one byte later", async () => {
@@ -194,8 +196,5 @@ describe("session content", () => {
     content.nodes.set(hash, wrong)
     expect(await readSessionContentRange({ ...ref, root: hash, bytes: ref.bytes + 1 }, 0, 5, content.read))
       .toEqual({ kind: "unavailable", reason: "corrupt" })
-    const summary = await buildMutationEvidence([{ kind: "applied", file: await changedFile(content.stage) }], content.stage)
-    content.nodes.delete(summary.manifest.root)
-    expect(await readMutationEvidenceFiles(summary, 0, 1, content.read)).toEqual({ kind: "unavailable", reason: "missing" })
   })
 })

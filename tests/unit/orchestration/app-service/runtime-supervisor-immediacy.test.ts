@@ -16,15 +16,26 @@ beforeEach(() => { ctx = createSupervisorTestContext() })
 afterEach(async () => { await disposeSupervisorTestContext(ctx) })
 
 describe("RuntimeSupervisor preemptive immediacy and two-phase lifecycle", () => {
-  test("interrupt returns immediately while an ordered compact is still pending", async () => {
+  test("bash detach needs a runner, then detach and interrupt bypass a single blocked compact", async () => {
     const blocked = createDeferred<boolean>()
     const compactStarted = createDeferred<void>()
+    const released: string[] = []
+    let held = true
     let interruptCalls = 0
+    let compactCalls = 0
     const supervisor = supervisorWithRunner(ctx, async (deps) => mockRunner(deps.sessionId, {
-      compact: () => { compactStarted.resolve(); return blocked.promise },
+      compact: () => { compactCalls += 1; compactStarted.resolve(); return blocked.promise },
+      releaseForegroundBash: (toolUseId) => {
+        released.push(toolUseId)
+        if (!held) return false
+        held = false
+        return true
+      },
       interrupt: () => { interruptCalls += 1; return true },
     }))
+    expect(supervisor.releaseForegroundBash("unknown", "toolu_bash")).toBe(false)
     const sessionId = await supervisor.openSessionRuntime()
+    expect(supervisor.releaseForegroundBash(sessionId, "toolu_bash")).toBe(false)
     await expect(supervisor.sendChat(sessionId, "first turn")).resolves.toEqual({ ok: true })
     await supervisor.ensureChatRunner(sessionId)
     ctx.sessionStore.updateChatEntry(sessionId, { runnerState: "streaming" })
@@ -33,41 +44,19 @@ describe("RuntimeSupervisor preemptive immediacy and two-phase lifecycle", () =>
     // and must resolve without waiting for the mailbox to drain.
     const pendingCompact = supervisor.compactChat(sessionId)
     await compactStarted.promise
-    const interrupted = supervisor.interruptSession(sessionId, "person")
-    expect(interruptCalls).toBe(1)
-    expect(await interrupted).toBe(true)
-
-    blocked.resolve(true)
+    try {
+      expect(supervisor.releaseForegroundBash(sessionId, "toolu_bash")).toBe(true)
+      expect(supervisor.releaseForegroundBash(sessionId, "toolu_bash")).toBe(false)
+      expect(released).toEqual(["toolu_bash", "toolu_bash"])
+      expect(interruptCalls).toBe(0)
+      const interrupted = supervisor.interruptSession(sessionId, "person")
+      expect(interruptCalls).toBe(1)
+      expect(await interrupted).toBe(true)
+    } finally {
+      blocked.resolve(true)
+    }
     await expect(pendingCompact).resolves.toBe(true)
-  })
-
-  test("bash detach reaches the active runner while an ordered compact is still pending", async () => {
-    const blocked = createDeferred<boolean>()
-    const released: string[] = []
-    let held = true
-    let interruptCalls = 0
-    const supervisor = supervisorWithRunner(ctx, async (deps) => mockRunner(deps.sessionId, {
-      compact: () => blocked.promise,
-      interrupt: () => { interruptCalls += 1; return true },
-      releaseForegroundBash: (toolUseId) => {
-        released.push(toolUseId)
-        if (!held) return false
-        held = false
-        return true
-      },
-    }))
-    const sessionId = await supervisor.openSessionRuntime()
-    await expect(supervisor.sendChat(sessionId, "first turn")).resolves.toEqual({ ok: true })
-    await supervisor.ensureChatRunner(sessionId)
-
-    const pendingCompact = supervisor.compactChat(sessionId)
-    expect(supervisor.releaseForegroundBash(sessionId, "toolu_bash")).toBe(true)
-    expect(supervisor.releaseForegroundBash(sessionId, "toolu_bash")).toBe(false)
-    expect(released).toEqual(["toolu_bash", "toolu_bash"])
-    expect(interruptCalls).toBe(0)
-
-    blocked.resolve(true)
-    await expect(pendingCompact).resolves.toBe(true)
+    expect(compactCalls).toBe(1)
   })
 
   test("bash detach releases queued input before logical-turn durability settles", async () => {
@@ -108,14 +97,6 @@ describe("RuntimeSupervisor preemptive immediacy and two-phase lifecycle", () =>
     expect(order).toEqual(["inject", "reconcile"])
     durability.resolve()
     await expect(queuedSend).resolves.toEqual({ ok: true })
-  })
-
-  test("bash detach is an idempotent no-op for unknown and inactive sessions", async () => {
-    const supervisor = supervisorWithRunner(ctx, async (deps) => mockRunner(deps.sessionId))
-    expect(supervisor.releaseForegroundBash("unknown", "toolu_bash")).toBe(false)
-
-    const sessionId = await supervisor.openSessionRuntime()
-    expect(supervisor.releaseForegroundBash(sessionId, "toolu_bash")).toBe(false)
   })
 
   test("bash detach and a planned replacement's foreground move reach a live workflow member, which has no chat actor", async () => {
@@ -240,36 +221,34 @@ describe("RuntimeSupervisor preemptive immediacy and two-phase lifecycle", () =>
     expect((await ctx.manager.read(sessionId))?.lifecycleState).toBe("inactive")
   })
 
-  test("workflow agent close awaits durable abort, disposal, and inactive publication", async () => {
+  test("closing a workflow member waits for the session store to finish removal", async () => {
     const workflowId = await publishTestWorkflow(ctx.manager, { id: "workflow-close", name: "Workflow", workflowDefinitionId: "workflow" })
     const sessionId = await startTestWorkflowMember(ctx.manager, ctx.store, workflowId)
     const entries = new Map([[sessionId, workflowEntry()]])
     const base = fakeSessionStore(entries)
     const release = Promise.withResolvers<void>()
-    const order: string[] = []
+    const removing = Promise.withResolvers<string>()
     const sessionStore: SessionStore = {
       ...base,
       remove: async (id) => {
-        order.push("workflow.aborted")
+        removing.resolve(id)
         await release.promise
-        order.push("disposed")
         entries.delete(id)
         await ctx.manager.updateLifecycleState(id, "inactive")
-        order.push("inactive")
       },
     }
     const supervisor = createRuntimeSupervisor({
       ...supervisorBaseDeps(ctx, sessionStore, { createRunner: async (deps) => mockRunner(deps.sessionId) }),
     })
 
-    const closing = supervisor.closeChat(sessionId)
-    for (let attempt = 0; attempt < 20 && order.length === 0; attempt += 1) await Bun.sleep(1)
-    expect(order).toEqual(["workflow.aborted"])
+    let closed = false
+    const closing = supervisor.closeChat(sessionId).then(result => { closed = true; return result })
+    expect(await removing.promise).toBe(sessionId)
     expect((await ctx.manager.read(sessionId))?.lifecycleState).toBe("active")
+    expect(closed).toBe(false)
     release.resolve()
 
     await expect(closing).resolves.toBe(true)
-    expect(order).toEqual(["workflow.aborted", "disposed", "inactive"])
     expect((await ctx.manager.read(sessionId))?.lifecycleState).toBe("inactive")
   })
 

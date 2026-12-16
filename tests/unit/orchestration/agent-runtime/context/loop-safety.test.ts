@@ -1,11 +1,10 @@
 import { describe, expect, test } from "bun:test";
 
 import { runAgentLoop } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop.js";
-import { FUNCTION_TOOL_PRESENTATION, type LLMClient, type ProviderStreamEvent, type StreamOptions } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
+import type { ProviderStreamEvent, StreamOptions } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js";
 import { createHandoffTool } from "../../../../../src/orchestration/agent-runtime/tools/sessions/handoff.js";
 import { budgetCaptureSurface, makeCaptureClient } from "./_loop-fixtures.js";
-import { asModelClient, ownHistoryTarget } from "../_model-client.js";
 import { RequestToolMap, testBaseTools } from "../../../../helpers/request-tool-surface.js";
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { estimateConversationTokens, tokenCountingPolicy } from "../../../../../src/orchestration/agent-runtime/compaction/token-counter.js";
@@ -40,7 +39,7 @@ describe("agent loop safety limits", () => {
     expect(JSON.stringify(written)).toContain("Keep this answer.");
   });
 
-  test("terminates after exceeding maxLLMCalls", async () => {
+  test("the budget summary keeps the tools and provider session of the capped requests", async () => {
     const requests: StreamOptions[] = [];
     const { client, capturedMessages } = makeCaptureClient([
       {
@@ -91,6 +90,8 @@ describe("agent loop safety limits", () => {
     expect(typeof lastMsg.content).toBe("string");
     expect(lastMsg.content).toContain("Budget exhausted");
     expect(requests.map((request) => request.providerSessionKey)).toEqual(Array.from({ length: 4 }, () => "loop-safety"));
+    expect(requests[0]!.tools.length).toBeGreaterThan(0);
+    expect(requests[3]!.tools).toEqual(requests[0]!.tools);
   });
 
   test("a budget that a Resume gives the running loop replaces its cap and counts from the calls it used", async () => {
@@ -189,40 +190,31 @@ describe("agent loop safety limits", () => {
     expect(capturedMessages).toHaveLength(1);
   });
 
-  describe("the repetition guard", () => {
+  test("a person message resets repetition so only the third identical batch after it sends a notice", async () => {
     const sameBash = (n: number) => ({ events: [{ kind: "tool_use" as const, toolCall: { id: `tc_${n}`, name: "bash", input: { command: "bun run test" } } }, { kind: "done" as const, stopReason: "tool_use" as const }] });
     const finalAnswer = { events: [{ kind: "text_delta" as const, text: "Done.", blockKey: "text" }, { kind: "done" as const, stopReason: "end_turn" as const }] };
 
-    /** Runs four requests: three identical bash batches, then an answer. `personAfterBatch` queues a person message after that batch. */
-    async function requestsWithNotice(personAfterBatch?: number): Promise<boolean[]> {
-      const queue: AgentLoopInput[] = [];
-      let batches = 0;
-      const { client, capturedMessages } = makeCaptureClient([sameBash(1), sameBash(2), sameBash(3), finalAnswer]);
-      await runAgentLoop({
-        ...loopIdentity, tools: testBaseTools(), client,
-        systemPrompt: stableSystemPrompt("test"), instruction: "work", executionCwd: "/scratch",
-        persistence: { history: { append: () => {} } }, seed: { kind: "fresh" }, onEvent: () => {},
-        inputSource: {
-          drainPending: () => queue.shift() ?? null,
-          enqueueRuntimeNotice: (text) => { queue.push(messageInput({ text }, { origin: "silent-system", runtimeNotice: true })); },
+    const queue: AgentLoopInput[] = [];
+    let batches = 0;
+    const { client, capturedMessages } = makeCaptureClient([sameBash(1), sameBash(2), sameBash(3), sameBash(4), sameBash(5), finalAnswer]);
+    await runAgentLoop({
+      ...loopIdentity, tools: testBaseTools(), client,
+      systemPrompt: stableSystemPrompt("test"), instruction: "work", executionCwd: "/scratch",
+      persistence: { history: { append: () => {} } }, seed: { kind: "fresh" }, onEvent: () => {},
+      inputSource: {
+        drainPending: () => queue.shift() ?? null,
+        enqueueRuntimeNotice: (text) => { queue.push(messageInput({ text }, { origin: "silent-system", runtimeNotice: true })); },
+      },
+      lifecycle: {
+        onToolBatchSettled: () => {
+          batches += 1;
+          if (batches === 2) queue.push(messageInput({ text: "run the tests again" }));
         },
-        lifecycle: {
-          onToolBatchSettled: () => {
-            batches += 1;
-            if (batches === personAfterBatch) queue.push(messageInput({ text: "run the tests again" }));
-          },
-        },
-      });
-      return capturedMessages.map((messages) => JSON.stringify(messages.at(-1)).includes("repetition_notice"));
-    }
-
-    test("the third identical batch sends a runtime notice with that batch's results, within one turn", async () => {
-      expect(await requestsWithNotice()).toEqual([false, false, false, true]);
+      },
     });
-
-    test("a person message between batches starts the history again", async () => {
-      expect(await requestsWithNotice(2)).toEqual([false, false, false, false]);
-    });
+    expect(capturedMessages[2]?.at(-1)).toMatchObject({ kind: "user", content: "run the tests again" });
+    const notices = capturedMessages.map((messages) => JSON.stringify(messages.at(-1)).includes("repetition_notice"));
+    expect(notices).toEqual([false, false, false, false, false, true]);
   });
 
   test("a capped handoff run gets a budget trailer at 80%, runs every call to the cap, and hands off in the exhaustion turn", async () => {
@@ -306,64 +298,9 @@ describe("agent loop safety limits", () => {
     expect(exhaustRequest).not.toContain("[budget: 0 of 5");
     expect(exhaustRequest).toContain("Only handoff runs now");
   });
-
-  test("the final call keeps the agent's tools, so its request matches the agent's other requests", async () => {
-    let firstCallTools: StreamOptions["tools"] | undefined;
-    let finalCallTools: StreamOptions["tools"] | undefined;
-    let callIndex = 0;
-    const responses: Array<{ events: ProviderStreamEvent[] }> = [
-      {
-        events: [
-          { kind: "tool_use" as const, toolCall: { id: "tc_1", name: "bash", input: { command: "echo" } } },
-          { kind: "done" as const, stopReason: "tool_use" },
-        ],
-      },
-      {
-        events: [
-          { kind: "text_delta" as const, text: "Done.", blockKey: "text" },
-          { kind: "done" as const, stopReason: "end_turn" },
-        ],
-      },
-    ];
-
-    const client: LLMClient = { historyTarget: ownHistoryTarget,
-      accessProvider: "anthropic_api",
-      modelFamily: "anthropic",
-      model: "test-model",
-      contextLimit: 100_000,
-      outputLimit: 8_000,
-      supportsReasoning: false,
-      toolPresentation: FUNCTION_TOOL_PRESENTATION,
-      async *streamWithTools(opts: StreamOptions): AsyncGenerator<ProviderStreamEvent> {
-        if (callIndex === 0) firstCallTools = opts.tools;
-        if (callIndex === 1) finalCallTools = opts.tools;
-        const response = responses[callIndex++];
-        if (!response) throw new Error("No more mock responses");
-        for (const event of response.events) yield event;
-      },
-      priceFor() { return { status: "unavailable", reason: "missing-rate-card" }; },
-    };
-
-    await runAgentLoop({
-      ...loopIdentity,
-      tools: testBaseTools(),
-      client: asModelClient(client),
-      systemPrompt: stableSystemPrompt("test"),
-      instruction: "work",
-      executionCwd: "/scratch",
-      persistence: { history: { append: () => {} } },
-      seed: { kind: "fresh" },
-      onEvent: () => {},
-      maxLLMCalls: 1,
-    });
-
-    expect(firstCallTools?.length).toBeGreaterThan(0);
-    expect(finalCallTools).toEqual(firstCallTools);
-  });
-
 });
 
-describe("budget boundaries (T2.3)", () => {
+describe("budget boundaries", () => {
   function buildToolTurns(n: number): Array<{ events: ProviderStreamEvent[] }> {
     const out: Array<{ events: ProviderStreamEvent[] }> = [];
     for (let i = 0; i < n; i++) {
@@ -400,6 +337,7 @@ describe("budget boundaries (T2.3)", () => {
     });
 
     expect(result.kind).toBe("completed");
+    expect(capturedMessages).toHaveLength(202);
     // No runtime-injected budget message anywhere in the final request: the
     // soft budget warning was removed after it pressured workers into
     // premature handoffs while its telemetry event had no consumer.

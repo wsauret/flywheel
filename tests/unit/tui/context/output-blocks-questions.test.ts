@@ -4,16 +4,8 @@ import { QuestionBlockSchema } from "../../../../src/protocol/transcript/transcr
 import type { QuestionBlock } from "../../../../src/infra/substrate/events/output-blocks";
 import { adaptQuestionHistoryRows } from "../../../../src/tui/transcript/output-blocks/tools/question-history-format.js";
 
-/**
- * Output Blocks rendering logic tests — QuestionBlockSchema validation,
- * compact Q&A header/row derivation, and unanswered-question auto-scroll
- * predicate.
- */
-
-// ── QuestionBlockSchema validation ──
-
 describe("QuestionBlockSchema", () => {
-  it("validates multi-question block with multiSelect and per-question header chips", () => {
+  it("validates headers, multiSelect and empty choices in a multi-question block", () => {
     const block: QuestionBlock = {
       kind: "question",
       toolUseId: "tool_q2",
@@ -38,13 +30,13 @@ describe("QuestionBlockSchema", () => {
           ],
           multiSelect: true,
         },
+        { question: "Anything else?", choices: [], multiSelect: false },
       ],
       answers: { "Which framework?": "React", "Select features": "Dark mode, Auto-save" },
       cancelled: false,
       timestamp: 2000,
     };
-    const result = safeParse(QuestionBlockSchema, block);
-    expect(result.success).toBe(true);
+    expect(safeParse(QuestionBlockSchema, block)).toMatchObject({ success: true, data: block });
   });
 
   it("rejects missing required questions field", () => {
@@ -75,18 +67,7 @@ describe("QuestionBlockSchema", () => {
     expect(result.success).toBe(false);
   });
 
-  it("accepts an empty choices array", () => {
-    const result = safeParse(QuestionBlockSchema, {
-      kind: "question",
-      toolUseId: "tool_q5",
-      questions: [{ question: "Pick one", choices: [], multiSelect: false }],
-      timestamp: 1000,
-    });
-    expect(result.success).toBe(true);
-  });
 });
-
-// ── Compact Q&A rendering ──
 
 describe("compact Q&A history rendering", () => {
   function entry(question: string, optionLabels: string[], header?: string): QuestionBlock["questions"][number] {
@@ -101,32 +82,35 @@ describe("compact Q&A history rendering", () => {
     }
   }
 
-  it("adapts multi-question history into one railed row per question", () => {
-    const firstQuestion = "the editor frame has a 3-row minimum body, plus top and bottom border rows. Should Flywheel match that height exactly?"
-    const secondQuestion = "OpenTUI does not expose an exact per-edge border width, where only the top edge thickens to width 2 on hover/resize. How should we handle that?"
+  it("keeps answered rows in order with headers or question text and marks only skipped rows cancelled", () => {
+    const firstQuestion = "Which framework?"
+    const secondQuestion = "Which store?"
     const block: QuestionBlock = {
       kind: "question",
       toolUseId: "tool_mq",
       questions: [
-        entry(firstQuestion, ["Match reference", "Use current"], "Height"),
-        entry(secondQuestion, ["Skip thickening", "Approximate"], "Border"),
+        entry(firstQuestion, ["React"], "Framework"),
+        entry(secondQuestion, ["SQLite"]),
+        entry("Continue?", ["Yes"], "Scope"),
       ],
       answers: {
-        [firstQuestion]: "Match reference",
-        [secondQuestion]: "Skip thickening",
+        [firstQuestion]: "React",
+        [secondQuestion]: "SQLite",
       },
       timestamp: 1000,
     }
 
     const rows = adaptQuestionHistoryRows(block)
 
-    expect(rows).toHaveLength(2)
+    expect(rows).toHaveLength(3)
+    expect(rows[0]?.status).toBe("completed")
     expect(rows[0]?.name).toBe("ask_user")
     expect(rows[0]?.id).toBe("tool_mq#q0")
-    expect(rows[0]?.presentation).toEqual({ name: "Height", detail: "Match reference" })
+    expect(rows[0]?.presentation).toEqual({ name: "Framework", detail: "React" })
     expect(rows[1]?.id).toBe("tool_mq#q1")
-    expect(rows[1]?.presentation).toEqual({ name: "Border", detail: "Skip thickening" })
+    expect(rows[1]?.presentation).toEqual({ name: secondQuestion, detail: "SQLite" })
     expect(rows[0]?.content).toBeUndefined()
+    expect(rows[2]).toMatchObject({ status: "error", errorMessage: "Cancelled" })
   })
 
   it("renders a cancelled unanswered question as an error row", () => {
@@ -145,7 +129,7 @@ describe("compact Q&A history rendering", () => {
     expect(rows[0]?.presentation).toEqual({ name: "Scope", detail: "" })
   })
 
-  it("marks an unanswered question in a resolved block without alarm color", () => {
+  it("marks a pending question as unanswered without an error", () => {
     const block: QuestionBlock = {
       kind: "question",
       toolUseId: "tool_gap",
@@ -157,24 +141,6 @@ describe("compact Q&A history rendering", () => {
 
     expect(rows[0]?.status).toBe("completed")
     expect(rows[0]?.presentation).toEqual({ name: "Scope", detail: "(unanswered)" })
-  })
-
-  it("marks a question a skip left in an answered block as cancelled", () => {
-    const block: QuestionBlock = {
-      kind: "question",
-      toolUseId: "tool_skip",
-      questions: [
-        entry("First?", ["Yes"], "One"),
-        entry("Second?", ["Yes"], "Two"),
-      ],
-      answers: { "First?": "Yes" },
-      timestamp: 1000,
-    }
-
-    const rows = adaptQuestionHistoryRows(block)
-
-    expect(rows[0]?.presentation).toEqual({ name: "One", detail: "Yes" })
-    expect(rows[1]?.status === "error" && rows[1].errorMessage).toBe("Cancelled")
   })
 
   it("keeps answered rows completed while unanswered rows error in a cancelled block", () => {
@@ -196,20 +162,5 @@ describe("compact Q&A history rendering", () => {
     expect(rows[0]?.presentation).toEqual({ name: "One", detail: "Yes" })
     expect(rows[1]?.status).toBe("error")
     expect(rows[1]?.status === "error" && rows[1].errorMessage).toBe("Cancelled")
-  })
-
-  it("falls back to the question text when a question has no header", () => {
-    const question = "Which store should hold the cache?"
-    const block: QuestionBlock = {
-      kind: "question",
-      toolUseId: "tool_nohdr",
-      questions: [entry(question, ["SQLite"])],
-      answers: { [question]: "SQLite" },
-      timestamp: 1000,
-    }
-
-    const rows = adaptQuestionHistoryRows(block)
-
-    expect(rows[0]?.presentation).toEqual({ name: question, detail: "SQLite" })
   })
 })

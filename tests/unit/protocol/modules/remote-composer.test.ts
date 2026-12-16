@@ -5,7 +5,7 @@ import { moduleComposerStatus, moduleRows } from "../../../../src/protocol/modul
 
 const paired: RuntimeRemoteView = { ...EMPTY_REMOTE_VIEW, connection: "connected", devices: [{ id: "phone", label: "Phone", pairedAt: 1, notifies: false, attached: false }] }
 const read = (view: RuntimeRemoteView | undefined) => moduleDomainReader((domain) => domain.domain === "remote" ? view : undefined)
-const label = (view: RuntimeRemoteView | undefined) => remoteProtocol.composer.status(read(view))
+const label = (view: RuntimeRemoteView | undefined) => moduleComposerStatus(read(view), ["remote"], "terminal", [remoteProtocol])
 const suffix = { text: "✓", tone: "success" } as const
 const action = { kind: "surface", id: REMOTE_SURFACE } as const
 
@@ -27,9 +27,8 @@ describe("Remote composer presence", () => {
     expect(label({ ...paired, connection: "off" })).toEqual([])
   })
 
-  it("keeps remote readings in the terminal prompt frame and omits them on web surfaces", () => {
+  it("omits remote readings on web surfaces", () => {
     for (const view of [paired, { ...paired, attachedClients: 2 }, { ...EMPTY_REMOTE_VIEW, pairing: { windowId: "window", code: "https://example.test/pair", expiresAt: 20 } }]) {
-      expect(moduleComposerStatus(read(view), ["remote"], "terminal", [remoteProtocol])).toEqual(label(view))
       expect(moduleComposerStatus(read(view), ["remote"], "webview", [remoteProtocol])).toEqual([])
     }
   })
@@ -64,6 +63,5 @@ describe("Remote composer presence", () => {
     expect(moduleRows("status", read(paired), [], [remoteProtocol])).toEqual([])
     expect(moduleRows("settings", read(paired), [], [remoteProtocol])).toEqual([])
     expect(moduleComposerStatus(read(paired), [], "terminal", [remoteProtocol])).toEqual([])
-    expect(moduleComposerStatus(read(paired), ["remote"], "terminal", [remoteProtocol])).toEqual(label(paired))
   })
 })

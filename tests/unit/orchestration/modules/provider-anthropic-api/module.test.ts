@@ -1,16 +1,15 @@
 import { Redacted } from "effect";
-import { expect, setSystemTime, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { providerModelInfo } from "../../../../../src/infra/providers/llm/catalog/provider-model-info.js";
-import { createClaudeReminders } from "../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
+import { reminderIn } from "../../../../../src/infra/providers/llm/runtime-reminder-format.js";
 import type { AccessProviderBuild } from "../../../../../src/orchestration/agent-runtime/llm/routing/client-factory.js";
 import type { StreamOptions } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
-import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js";
 import { anthropicApiModule } from "../../../../../src/orchestration/modules/provider-anthropic-api/module.js";
 import { fakeAvailability } from "../../agent-runtime/llm/_provider-chain-harness.js";
 import { testProviderSessionLifetime } from "../../../../helpers/provider-authority.js";
 import { SHELL_CAPABILITIES } from "../../../../helpers/prompt-capabilities.js";
 
-function build(id: string, contextLimit: number, outputLimit = 32_000): AccessProviderBuild {
+function build(id: string, contextLimit: number, outputLimit: number): AccessProviderBuild {
   const candidate = { kind: "singleton", providerId: "anthropic_api", spendMode: "direct_api" } as const;
   const metadata = providerModelInfo({ provider: "anthropic", id, contextLimit, outputLimit });
   return {
@@ -29,23 +28,7 @@ function build(id: string, contextLimit: number, outputLimit = 32_000): AccessPr
   };
 }
 
-test("API-key client appends the shared Claude reminders", async () => {
-  const [provider] = anthropicApiModule.contributions;
-  const history: ConversationMessage[] = [{ kind: "user", origin: "human", content: "Hi." }];
-  // Both sides read the local date, so a fixed clock keeps them on one day.
-  setSystemTime(new Date("2026-10-07T12:00:00"));
-  try {
-    for (const [model, contextLimit] of [["claude-haiku-4-5", 200_000], ["claude-opus-4-6", 1_000_000]] as const) {
-      const adapterBuild = build(model, contextLimit);
-      const staged = await (await provider.value.createClient(adapterBuild)).stage({ attribution: adapterBuild.attribution, accountOfferings: [] });
-      expect(staged.attempt.messagesToAppend?.(history, "/scratch", SHELL_CAPABILITIES)).toEqual(createClaudeReminders(model, contextLimit)(history, "/scratch", SHELL_CAPABILITIES));
-    }
-  } finally {
-    setSystemTime();
-  }
-});
-
-test("one connection sends each request with the output cap and context window of that request's own eligibility", async () => {
+test("one connection updates Claude reminders, output cap and beta headers when eligibility narrows", async () => {
   const [provider] = anthropicApiModule.contributions;
   // The client opens on the extended window; a later publication narrows the window and the output limit.
   const opened = build("claude-opus-4-6", 1_000_000, 64_000);
@@ -60,8 +43,14 @@ test("one connection sends each request with the output cap and context window o
   const options = { messages: [{ kind: "user", origin: "human", content: "Hi." }], tools: [], systemPrompt: { stable: "", session: "", conversation: "" } } satisfies StreamOptions;
   try {
     const adapter = await provider.value.createClient(opened);
-    for (const attribution of [opened.attribution, narrowed]) {
-      const client = await (await adapter.stage({ attribution, accountOfferings: [] })).connect();
+    for (const [attribution, modelId, contextWindow] of [[opened.attribution, "claude-opus-4-6[1m]", 1_000_000], [narrowed, "claude-opus-4-6", 200_000]] as const) {
+      const staged = await adapter.stage({ attribution, accountOfferings: [] });
+      const reminders = staged.attempt.messagesToAppend?.(options.messages, "/scratch", SHELL_CAPABILITIES);
+      expect(reminders?.map((message) => reminderIn(message))).toMatchObject([
+        { kind: "environment", workingDirectory: "/scratch" }, { kind: "model", modelId, contextWindow }, { kind: "date" },
+      ]);
+      expect(reminders?.[1]?.framing).toBe("claude");
+      const client = await staged.connect();
       try {
         for await (const _event of client.streamWithTools(options)) { /* The recorded refusal ends the stream. */ }
       } catch { /* The recorded refusal fails the request after its body was sent. */ }

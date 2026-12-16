@@ -54,7 +54,6 @@ const bindings = resolveWorkflowAgents(workflow)
  *  rendered hash and the identity's skill closure, which is the drift a legacy
  *  session records none of. */
 const dependentSkills = testSkillRevision([testSkill("work", { name: "Work", dependencies: ["implementation"] }), testSkill("implementation")])
-const dependentBindings = resolveWorkflowAgents(workflow)
 
 function storedFact(fact: WorkflowSessionFact, seq: number): StoredFact {
   return {
@@ -210,28 +209,20 @@ describe("workflow fact replay", () => {
     })
   })
 
-  it("adopts a legacy no-skills identity recorded by a migration fact", async () => {
+  it("adopts the recorded legacy no-skills migration and reports later drift against that identity", async () => {
     const { adopted, facts } = legacyAdoption()
     const appends: GuardedEventStoreAppend[] = []
+    const replayDeps = deps(appends, dependentSkills)
 
-    const result = await replayFromFacts(
-      facts,
-      { type: "START" },
-      deps(appends, dependentSkills),
-    )
+    const result = await replayFromFacts(facts, { type: "START" }, replayDeps)
 
     expect(appends).toEqual([])
     expect(result.state.context.committed.definitionIdentity).toEqual(adopted)
-  })
-
-  it("reports later ordinary drift against the adopted identity", async () => {
-    const { facts } = legacyAdoption()
-    const appends: GuardedEventStoreAppend[] = []
 
     await expect(replayFromFacts(
       facts,
       { type: "START" },
-      deps(appends, dependentSkills),
+      replayDeps,
       { vmVersion: "3" },
     )).rejects.toBeInstanceOf(WorkflowDefinitionDriftError)
 
@@ -637,7 +628,7 @@ function legacyAdoption() {
   const initialized = buildWorkflowControlInitializedFact(
     compileWorkflowControl(workflow, bindings, { skills }),
   )
-  const adopted = buildDefinitionIdentity(workflow, dependentBindings, { skills: dependentSkills })
+  const adopted = buildDefinitionIdentity(workflow, bindings, { skills: dependentSkills })
   const migration = buildDefinitionIdentityMigratedFact(DEFINITION_IDENTITY_CONTEXT_MIGRATION_ID, initialized.payload.control.definitionIdentity, adopted)
   return { adopted, facts: [storedFact(initialized, 0), storedFact(migration, 1)] }
 }

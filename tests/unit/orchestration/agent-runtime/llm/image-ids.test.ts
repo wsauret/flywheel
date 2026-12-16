@@ -33,21 +33,19 @@ describe("served image ids", () => {
     }
   });
 
-  test("an id resolves only against the images that the last request sent", () => {
+  test("an id stops resolving when the next request drops the result as an orphan", () => {
     const served = createServedImages();
     const call: ConversationMessage = { kind: "assistant", content: [{ type: "tool_use", id: "call-1", name: "read", input: {} }] };
     const result: ConversationMessage = { kind: "toolResult", toolUseId: "call-1", content: [IMAGE] };
     serve(served, [{ kind: "user", content: "read it" }, call, result]);
     expect(served.resolve(IMAGE_ID)).toBe(IMAGE);
-    serve(served, attachments(1));
+    serve(served, [...attachments(1), result]);
     expect(served.resolve(IMAGE_ID)).toBeUndefined();
   });
 
-  test("an image that the request withholds does not resolve: a model without image input, or a tool result that pairing drops", () => {
+  test("an image withheld from a model without image input does not resolve", () => {
     const served = createServedImages();
     serve(served, [{ kind: "user", content: [{ type: "text", text: "look" }, IMAGE] }], false);
-    expect(served.resolve(IMAGE_ID)).toBeUndefined();
-    serve(served, [{ kind: "user", content: "look" }, { kind: "toolResult", toolUseId: "orphan", content: [IMAGE] }]);
     expect(served.resolve(IMAGE_ID)).toBeUndefined();
   });
 });

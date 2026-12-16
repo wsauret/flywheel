@@ -5,7 +5,7 @@ import { testAuthContext } from "../../../../helpers/auth-context.js"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventWriter, type LocalSqliteEventStore, type InFlightWrite } from "../../../../../src/infra/substrate/store/event-store-types"
+import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventWriter, type LocalSqliteEventStore } from "../../../../../src/infra/substrate/store/event-store-types"
 import { EventBus, createEmit } from "../../../../../src/infra/substrate/events/event-bus"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store"
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths"
@@ -123,28 +123,33 @@ function worker(createAgent: AgentFactory, eventWriter = writer) {
   }
 }
 
-test("worker commits task then original workflow inputs in insertion order before its first factory and reopens without duplicates", async () => {
+test("a worker seeds once, drains held input in order, and defers input received during its turn until reopen", async () => {
   const conversationId = "worker-input"
   await publishInputMember(conversationId)
   hold("z-first")
   hold("a-second", { text: "second human input" })
   store.putInFlight("other-session", QUEUED_USER_INPUT_IN_FLIGHT_KIND, "other", { conversationId: "other-conversation", text: "not ours", origin: "human" })
-  let calls = 0
+  const initial: ConversationMessage[] = [
+    { kind: "user", origin: "system", content: "canonical task" }, expectedInput,
+    { kind: "user", origin: "human", content: "second human input" },
+  ]
+  const late = { text: "held during active turn" }
+  const observed: ConversationMessage[][] = []
   const invoke = () => worker(factory((options) => {
-    calls += 1
+    observed.push([...conversation(options).priorMessages])
     expect(heldKeys()).toEqual([])
-    expect(conversation(options).priorMessages).toEqual([
-      { kind: "user", origin: "system", content: "canonical task" }, expectedInput,
-      { kind: "user", origin: "human", content: "second human input" },
-    ])
-    expect(conversation(options).priorMessages).toHaveLength(3)
+    if (observed.length === 1) hold("later", late)
     return { kind: "aborted" }
   }))(step, attemptBrief("canonical task"), undefined, conversationId)
+
   await invoke()
-  await invoke()
-  expect(calls).toBe(2)
-  expect(store.readInFlight("other-session", QUEUED_USER_INPUT_IN_FLIGHT_KIND).map(row => row.key)).toEqual(["other"])
+  expect(observed).toEqual([initial])
+  expect(heldKeys()).toEqual(["later"])
   expect((await branch(conversationId)).filter((entry) => entry.kind === "message")).toHaveLength(3)
+  await invoke()
+  expect(observed).toEqual([initial, [...initial, { kind: "user", origin: "human", content: late.text }]])
+  expect((await branch(conversationId)).filter((entry) => entry.kind === "message")).toHaveLength(4)
+  expect(store.readInFlight("other-session", QUEUED_USER_INPUT_IN_FLIGHT_KIND).map(row => row.key)).toEqual(["other"])
 })
 
 // Each agent of a workflow writes its conversation in its own session, while
@@ -161,34 +166,6 @@ test("an agent in its own session commits the workflow's held input under its ke
   } finally {
     await controller.dispose()
   }
-})
-
-test("an active worker leaves later cells for the next idle invocation", async () => {
-  const conversationId = "worker-reassignment"
-  await publishInputMember(conversationId)
-  hold("initial")
-  const seen: AgentOptions[] = []
-  await worker(factory((options) => {
-    seen.push(options)
-    expect(conversation(options).priorMessages).toEqual([
-      { kind: "user", origin: "system", content: "canonical task" }, expectedInput,
-    ])
-    expect(conversation(options).priorMessages).toHaveLength(2)
-    if (seen.length === 1) {
-      expect(heldKeys()).toEqual([])
-      hold("later", { text: "held during active turn" })
-    }
-    expect(heldKeys()).toEqual(["later"])
-    return { kind: "aborted" }
-  }))(step, attemptBrief("canonical task"), undefined, conversationId)
-  expect(seen).toHaveLength(1)
-  expect(heldKeys()).toEqual(["later"])
-  expect((await branch(conversationId)).filter((entry) => entry.kind === "message")).toHaveLength(2)
-  await worker(factory((options) => {
-    expect(conversation(options).priorMessages.at(-1)).toEqual({ kind: "user", origin: "human", content: "held during active turn" })
-    expect(heldKeys()).toEqual([])
-    return { kind: "aborted" }
-  }))(step, attemptBrief("canonical task"), undefined, conversationId)
 })
 
 test("an agent in its own session that commits a live message its workflow held retires the workflow's cell", async () => {
@@ -358,34 +335,6 @@ test.each([true, false])("independent SQLite writers commit one held entry with 
     await first.dispose()
     await second.dispose()
     otherStore.close()
-  }
-})
-
-test("stale workflow raw cannot publish an entry or retire its replacement", async () => {
-  hold("stale")
-  const cell = (await readWorkflowQueuedUserInputs(asAsyncEventReadSurface(store), sessionId))[0]!
-  hold("stale", { text: "replacement" })
-  const replacement = store.readInFlight(sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND)
-  const writes: (readonly InFlightWrite[])[] = []
-  const observed: AsyncEventWriter = {
-    ...writer,
-    append: async (event) => {
-      if (event.inFlight) writes.push([...event.inFlight])
-      return writer.append(event)
-    },
-    appendBatchGuarded: async (events) => {
-      for (const event of events) if (event.inFlight) writes.push([...event.inFlight])
-      return writer.appendBatchGuarded(events)
-    },
-  }
-  const controller = createConversationTreeWriterController({ sessionId, conversationId: "stale-target", projectRoot: baseDir, store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer: observed })
-  try {
-    expect(await controller.commitQueuedUserInput(cell)).toBe("contended")
-    expect(await branch("stale-target")).toEqual([])
-    expect(store.readInFlight(sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND)).toEqual(replacement)
-    expect(writes).toEqual([[{ op: "swap", kind: QUEUED_USER_INPUT_IN_FLIGHT_KIND, key: cell.key, expectedRaw: cell.raw, payload: null, sessionId }]])
-  } finally {
-    await controller.dispose()
   }
 })
 

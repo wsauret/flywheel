@@ -20,8 +20,6 @@ async function fixture(run: (root: string) => Promise<void>): Promise<void> {
     const crate = join(root, "crates", "tokenizer");
     await mkdir(join(crate, "src"), { recursive: true });
     await writeFile(join(crate, "Cargo.toml"), "[package]\nname='flywheel-tokenizer'\nversion='0.0.0'\n");
-    await mkdir(join(root, "scripts"), { recursive: true });
-    await writeFile(join(root, "scripts", "build-tokenizer.ts"), "original build recipe");
     await run(root);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -31,6 +29,8 @@ async function fixture(run: (root: string) => Promise<void>): Promise<void> {
 describe("tokenizer build", () => {
   test("binds the build recipe into the source fingerprint", async () => {
     await fixture(async (root) => {
+      await mkdir(join(root, "scripts"));
+      await writeFile(join(root, "scripts", "build-tokenizer.ts"), "original build recipe");
       const before = await tokenizerSourceSha256(root);
       await writeFile(join(root, "scripts", "build-tokenizer.ts"), "changed build recipe");
       expect(await tokenizerSourceSha256(root)).not.toBe(before);

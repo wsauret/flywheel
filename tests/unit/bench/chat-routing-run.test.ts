@@ -79,104 +79,74 @@ describe("Chat routing production interception", () => {
   });
 
   it("replaces concurrent valid subagent calls before child construction and keeps the first persona", async () => {
-    const captured: AgentOptions[] = [];
     const outcome = await runChatRoutingTask({ createAgent: agentFactory([
       { persona: "advisor", rationale, prompt: "advise" },
       { persona: "explorer", rationale, prompt: "explore" },
-    ], captured) }, request());
-    expect(outcome.kind).toBe("dispatch");
-    if (outcome.kind === "dispatch") expect(outcome.persona).toBe("advisor");
-    expect(captured[0]).toMatchObject({ model: "model-a", effort: "medium", purpose: { kind: "chat-routing-benchmark" }, executionCwd: "/project", projectRoot: "/project" });
+    ], []) }, request());
+    expect(outcome).toMatchObject({ kind: "dispatch", persona: "advisor" });
   });
 
-  it("passes non-subagent core tools through unchanged", async () => {
-    const captured: AgentOptions[] = [];
+  it("preserves other tools and Chat guidance, then closes background work after a clean turn without dispatch", async () => {
     const base = composeFirstPartyModules();
-    await runChatRoutingTask({ createAgent: agentFactory([], captured) }, { ...request(), moduleSelection: () => base });
-    const routed = captured[0]?.moduleSelection?.();
-    const originalRead = base.contributions.find((entry) => entry.domain === "tools" && entry.value.name === "read");
-    const routedRead = routed?.contributions.find((entry) => entry.domain === "tools" && entry.value.name === "read");
-    expect(routedRead).toBe(originalRead);
-  });
-
-  it("captures the complete production Chat request, guidance, deadline, and settlement order", async () => {
     const captured: AgentOptions[] = [];
     const sent: unknown[] = [];
     const order: string[] = [];
     const outcome = await runChatRoutingTask({
       createAgent: (options) => {
-        captured.push(options);
-        const runner = agentFactory([], [], sent)(options);
+        const runner = agentFactory([], captured, sent)(options);
         void runner.done.then(() => { order.push("runner"); });
         return runner;
       },
       closeOwnedBackground: async () => { order.push("background"); },
-    }, { ...request(), deadlineMs: 777 });
+    }, { ...request(), moduleSelection: () => base });
     expect(outcome.kind).toBe("no-valid-dispatch");
     expect(captured[0]).toMatchObject({ model: "model-a", effort: "medium", purpose: { kind: "chat-routing-benchmark" }, lifecycle: { kind: "one-shot" }, executionCwd: "/project", projectRoot: "/project", userDataRoot: "/user", accountHome: "/home" });
     expect(captured[0]).not.toHaveProperty("task");
     expect(sent).toEqual(["route"]);
-    expect(chatRoutingGuidance(request().agentRegistry)).toContain("advisor");
+    const read = base.contributions.find((entry) => entry.domain === "tools" && entry.value.name === "read");
+    if (!read) throw new Error("Missing read registration");
+    const contributions = captured[0]?.moduleSelection?.().contributions;
+    expect(contributions).toContain(read);
+    const guidance = chatRoutingGuidance(request().agentRegistry);
+    expect(guidance).toContain("advisor");
     // The model sees the production dispatch tool; the guidance is its description followed by the roster.
-    const routed = captured[0]?.moduleSelection?.().contributions.find((entry) => entry.domain === "tools" && entry.value.name === "subagent");
+    const routed = contributions?.find((entry) => entry.domain === "tools" && entry.value.name === "subagent");
     const tool = routed?.domain === "tools" ? routed.value.declaration.registrations["subagent"]?.create({ kernel: testKernelToolDeps(), modules: composeModuleRuntimes([]) }).tool : undefined;
     expect(tool?.name).toBe("subagent");
-    expect(chatRoutingGuidance(request().agentRegistry).startsWith(`${tool?.description}\n\n# Subagents`)).toBe(true);
+    expect(guidance).toStartWith(`${tool?.description}\n\n# Subagents`);
     expect(order).toEqual(["runner", "background"]);
   });
 
   it("keeps invalid dispatch distinct from no valid dispatch", async () => {
     const outcome = await runChatRoutingTask({ createAgent: agentFactory([{ persona: "advisor", prompt: "missing rationale" }], []) }, request());
-    expect(outcome.kind).toBe("invalid-dispatch");
-    if (outcome.kind === "invalid-dispatch") expect(outcome.evidence).not.toContain("missing rationale");
+    expect(outcome).toMatchObject({ kind: "invalid-dispatch", evidence: "invalid-dispatch-input" });
   });
 
-  it("completes without a dispatch when the production runner finishes cleanly", async () => {
-    const outcome = await runChatRoutingTask({ createAgent: agentFactory([], []) }, request());
-    expect(outcome.kind).toBe("no-valid-dispatch");
-  });
-
-  it("reports a deadline as an attempt-only typed failure after runner settlement", async () => {
-    let settled = false;
-    const createAgent = (_options: AgentOptions) => {
-      const done = Promise.withResolvers<AgentRunResult>();
-      return {
-        send: () => {},
-        abort: () => { settled = true; done.resolve({ servedRequests: 0, durationMs: 2, terminal: { kind: "interrupted" } }); },
-        done: done.promise,
-      };
-    };
-    const error = await runChatRoutingTask({ createAgent }, { ...request(), deadlineMs: 1 }).catch((caught: unknown) => caught);
-    expect(error).toBeInstanceOf(ChatRoutingFailure);
-    if (error instanceof ChatRoutingFailure) expect(error.terminal).toEqual({ kind: "timed-out", timeoutMs: 1 });
-    expect(settled).toBe(true);
-  });
-
-  it("keeps deadline completion pending until external settlement and background closure", async () => {
-    const external = Promise.withResolvers<void>();
+  it("reports a typed timeout only after the aborted runner and background work settle", async () => {
+    const aborted = Promise.withResolvers<void>();
+    const external = Promise.withResolvers<AgentRunResult>();
+    const closing = Promise.withResolvers<void>();
     const background = Promise.withResolvers<void>();
     let returned = false;
     const running = runChatRoutingTask({
-      createAgent: () => {
-        const done = Promise.withResolvers<AgentRunResult>();
-        return {
-          send: () => {},
-          abort: () => { void external.promise.then(() => done.resolve({ servedRequests: 0, durationMs: 2, terminal: { kind: "interrupted" } })); },
-          done: done.promise,
-        };
-      },
-      closeOwnedBackground: () => background.promise,
+      createAgent: () => ({
+        send: () => {},
+        abort: () => aborted.resolve(),
+        done: external.promise,
+      }),
+      closeOwnedBackground: () => { closing.resolve(); return background.promise; },
     }, { ...request(), deadlineMs: 1 }).catch((error: unknown) => { returned = true; return error; });
-    await Bun.sleep(5);
+    await aborted.promise;
+    await new Promise<void>((resolve) => setImmediate(resolve));
     expect(returned).toBe(false);
-    external.resolve();
-    await Bun.sleep(0);
+    external.resolve({ servedRequests: 0, durationMs: 2, terminal: { kind: "interrupted" } });
+    await closing.promise;
+    await new Promise<void>((resolve) => setImmediate(resolve));
     expect(returned).toBe(false);
     background.resolve();
     const error = await running;
     expect(error).toBeInstanceOf(ChatRoutingFailure);
     if (error instanceof ChatRoutingFailure) expect(error.terminal).toEqual({ kind: "timed-out", timeoutMs: 1 });
-    expect((await runChatRoutingTask({ createAgent: agentFactory([], []) }, request())).kind).toBe("no-valid-dispatch");
   });
 
   it("reports cancellation as an attempt-only typed failure", async () => {
@@ -236,20 +206,6 @@ describe("Chat routing production interception", () => {
       unpricedEntryCount: 1,
     });
     expect(JSON.stringify(outcome)).not.toContain('"value":0');
-  });
-
-  it("closes owned background work after the runner settles", async () => {
-    let runnerSettled = false;
-    let closedAfterSettlement = false;
-    await runChatRoutingTask({
-      createAgent: (options) => {
-        const runner = agentFactory([], [])(options);
-        void runner.done.then(() => { runnerSettled = true; });
-        return runner;
-      },
-      closeOwnedBackground: async () => { closedAfterSettlement = runnerSettled; },
-    }, request());
-    expect(closedAfterSettlement).toBe(true);
   });
 
   it("requires a finite positive deadline before runner construction", async () => {

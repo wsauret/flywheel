@@ -77,7 +77,7 @@ describe("live/derived output equivalence", () => {
         { kind: "assistant", content: secondStep },
       ], [userId, firstId, readResultId, bashResultId, secondId])
       if (appended.kind !== "committed") throw new Error("expected durable coordinate messages")
-      tree.dispose()
+      await tree.dispose()
 
       const projection = testSessionDetailProjection({
         projectRoot: tmpDir,
@@ -86,7 +86,7 @@ describe("live/derived output equivalence", () => {
         reader: asAsyncEventReadSurface(store),
         projectionReader: asAsyncEventReadSurface(store),
       })
-      const durable = await projection.outputRange(sessionId, tailRequest)
+      const durable = await projection.outputRange(sessionId, tailRequest).finally(() => projection.dispose())
       if (durable.kind !== "ok") throw new Error("expected durable coordinate range")
 
       const liveIdentities = live.getBlocks().map(blockIdentity)
@@ -198,7 +198,7 @@ describe("live/derived output equivalence", () => {
         { kind: "user", content: "fail now" },
       ], [userId, summarizedId, resultId, rawId, nextUserId, unpersistedId, thinkOnlyUserId, interruptedUserId, failedUserId])
       if (appended.kind !== "committed") throw new Error("expected durable reasoning messages")
-      tree.dispose()
+      await tree.dispose()
 
       const projection = testSessionDetailProjection({
         projectRoot: tmpDir,
@@ -207,7 +207,7 @@ describe("live/derived output equivalence", () => {
         reader: asAsyncEventReadSurface(store),
         projectionReader: asAsyncEventReadSurface(store),
       })
-      const durable = await projection.outputRange(sessionId, tailRequest)
+      const durable = await projection.outputRange(sessionId, tailRequest).finally(() => projection.dispose())
       if (durable.kind !== "ok") throw new Error("expected durable reasoning range")
 
       const liveBlocks = live.getBlocks()

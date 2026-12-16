@@ -228,21 +228,6 @@ describe("useBackgroundModal", () => {
     })
   })
 
-  it("names the toggle when no work is active, and when no agent is active", () => {
-    createRoot((dispose) => {
-      const fixture = createModal({ rows: [ROWS[0]!, ROWS[4]!] })
-      fixture.modal.openBackgroundModal()
-      fixture.press("g")
-      expect(fixture.ids()).toEqual([])
-      expect(fixture.modal.backgroundModalEmpty()).toBe("No active agents · a shows all")
-      fixture.setState({ status: "ready", rows: [ROWS[4]!] })
-      fixture.press("g")
-      expect(fixture.ids()).toEqual([])
-      expect(fixture.modal.backgroundModalEmpty()).toBe("No active background work · a shows all")
-      dispose()
-    })
-  })
-
   it("hydrates linked child roles in one batch and reacts to their current model and effort", async () => {
     const rows = [
       row({ id: "review", kind: "subagent", status: "running", startedAtMs: 1, target: { kind: "session", sessionId: "review" }, model: "gpt-6.1-sol", effort: "low", roleSessionId: "child-review" }),
@@ -382,15 +367,23 @@ describe("useBackgroundModal", () => {
     expect(showToast.mock.calls.at(-1)?.[0]).toEqual({ message: "worker gone", variant: "error" })
   })
 
-  it("clamps the cursor when the list shrinks under it", () => {
+  it("clamps the cursor and names the filter toggle as active work disappears", () => {
     createRoot((dispose) => {
-      const { modal, setState } = createModal()
+      const { modal, setState, press, ids } = createModal()
       modal.openBackgroundModal()
       modal.stopBackgroundRow(2)
       expect(modal.backgroundModalCursor()).toBe(2)
 
-      setState({ status: "ready", rows: [ROWS[0]!] })
+      setState({ status: "ready", rows: [ROWS[0]!, ROWS[4]!] })
       expect(modal.backgroundModalCursor()).toBe(0)
+      press("g")
+      expect(ids()).toEqual([])
+      expect(modal.backgroundModalEmpty()).toBe("No active agents · a shows all")
+      setState({ status: "ready", rows: [ROWS[4]!] })
+      press("g")
+      expect(ids()).toEqual([])
+      expect(modal.backgroundModalEmpty()).toBe("No active background work · a shows all")
+
 
       setState({ status: "ready", rows: [] })
       expect(modal.backgroundModalCursor()).toBe(0)
@@ -430,15 +423,7 @@ describe("useBackgroundModal", () => {
   })
 })
 
-// The runtime owns the capability decision; the catalog only reads the
-// projection it published.
-describe("/bg visibility", () => {
-  it("omits /bg before its runtime descriptor arrives", () => {
-    expect(buildCommandCatalog(() => "ctrl+x").find((spec) => spec.id === "bg")).toBeUndefined()
-  })
-
-  it("hides /reflect while the runtime projects no Learning review command", () => {
-    const spec = buildCommandCatalog(() => "ctrl+x", [BG_COMMAND]).find((candidate) => candidate.id === "learn")
-    expect(spec).toBeUndefined()
-  })
+it("publishes /bg only after its descriptor arrives and adds no unpublished commands", () => {
+  expect(buildCommandCatalog(() => "ctrl+x").map(spec => spec.id)).not.toContain("bg")
+  expect(buildCommandCatalog(() => "ctrl+x", [BG_COMMAND]).map(spec => spec.id)).toEqual(["bg"])
 })

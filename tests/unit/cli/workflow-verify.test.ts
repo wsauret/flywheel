@@ -56,9 +56,9 @@ async function verifyFile(file: string): Promise<{ readonly code: number; readon
 const USAGE = "Usage: flywheel workflow verify <workflow.yaml|workflow.json> | flywheel workflow verify --workflow <workflow-id>"
 
 describe("workflow verification report rendering", () => {
-  it("prints the result, each finding with its event witness, and each uncertainty", async () => {
-    const file = draft("drafts/simple.yaml", "id: simple\nname: Simple\nphases:\n  - phase: work\n    name: Work\n    brief: Do the work.\n")
-    const verified = await verifyFile(file)
+  it("prints findings, witnesses and uncertainties for a draft using a bundled skill, model and effort inside or outside former definition roots", async () => {
+    const keyed = "id: keyed\nname: Keyed\nphases:\n  - phase: work\n    name: Work\n    brief: Do the work.\n    dependencies: [code-review]\n    model: mid\n    effort: low\n"
+    const verified = await verifyFile(draft("drafts/keyed.workflow.yml", keyed))
 
     expect(verified.code).toBe(0)
     expect(verified.out).toBe([
@@ -73,6 +73,7 @@ describe("workflow verification report rendering", () => {
       "Uncertainties:",
       "- runtime_handoff_values: Synthetic handoffs cover empty and positive values, not every runtime value.",
     ].join("\n"))
+    expect(await verifyFile(draft(".flywheel/workflows/keyed.yaml", keyed))).toEqual(verified)
   })
 
   it("prints an invalid instantiated file with its no-path reason and exits 1", async () => {
@@ -95,14 +96,6 @@ describe("workflow verification report rendering", () => {
 })
 
 describe("workflow verification input resolution", () => {
-  it("loads YAML with the production loader and the installed skill registry", async () => {
-    // code-review is a bundled skill, so every project installs it.
-    const verified = await verifyFile(draft("scratch/workflow.yml", "id: cli-test\nname: CLI test\nphases:\n  - phase: work\n    name: Work\n    brief: Do the work.\n    dependencies: [code-review]\n"))
-
-    expect(verified.code).toBe(0)
-    expect(verified.out).toMatch(/^Result: (proved|partially_proved)\n/u)
-  })
-
   it("refuses a definition with an unknown skill with one definition error", async () => {
     const file = draft("drafts/unknown.yaml", "id: unknown\nname: Unknown\nphases:\n  - phase: work\n    name: Work\n    brief: Do the work.\n    dependencies: [no.such-skill]\n")
     const verified = await verifyFile(file)
@@ -143,13 +136,6 @@ describe("workflow verification input resolution", () => {
     // idle machine, and a contended 4-CPU runner stretches it past the
     // 5 s default, so the budget covers the work instead of the machine.
   }, 30_000)
-
-  it("accepts an agent's model and effort in files inside and outside former definition roots", async () => {
-    const keyed = "id: keyed\nname: Keyed\nphases:\n  - phase: work\n    name: Work\n    brief: Do the work.\n    model: mid\n    effort: low\n"
-
-    expect((await verifyFile(draft("drafts/keyed.workflow.yaml", keyed))).code).toBe(0)
-    expect((await verifyFile(draft(".flywheel/workflows/keyed.yaml", keyed))).code).toBe(0)
-  })
 
   it("reports every schema and semantic error without assigning a former definition layer", async () => {
     const fixture = fs.readFileSync(path.join(import.meta.dir, "../../fixtures/workflow-project/workflows/repair.yaml"), "utf8")

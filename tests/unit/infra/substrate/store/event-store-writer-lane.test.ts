@@ -224,7 +224,7 @@ describe("event store writer lane operation cells", () => {
     const writer: EventStoreBatchWriter = {
       commitItems: async (items) => {
         await gate
-        return items.map((item) => ({ kind: "stored" as const, events: Array.isArray(item) ? [] : [] }))
+        return items.map(() => ({ kind: "stored" as const, events: [] }))
       },
     }
     const lane = createEventStoreWriterLane(writer, { maxQueuedBytes: 80, maxBatchBytes: 80 })
@@ -240,38 +240,12 @@ describe("event store writer lane operation cells", () => {
 })
 
 describe("event store writer lane drain", () => {
-  test("lane drains enqueued events through the in-thread writer with contiguous readback", () => withLaneStore(async (dbPath) => {
+  test("after a failed batch the lane drains new events with contiguous readback", () => withLaneStore(async (dbPath) => {
     const store = createSqliteEventStore(dbPath)
-    const lane = createEventStoreWriterLane(store)
-    try {
-      const lease = lane.lease({ kind: "session", sessionId: "s1" })
-      const first = lease.enqueue(textFact("s1", "hello"))
-      const second = lease.enqueue(textFact("s1", "world"))
-      expect(first.kind).toBe("accepted")
-      expect(second.kind).toBe("accepted")
-
-      const drained = await lease.drain()
-      expect(drained.kind).toBe("drained")
-      expect(drained.acked).toHaveLength(2)
-
-      const events = store.read({ aggregateId: "session:s1" })
-      expect(events.map((event) => event.seq)).toEqual([0, 1])
-      expect(new Set(events.map((event) => event.id)).size).toBe(2)
-      expect(events.map((event) => event.payload)).toEqual([{ text: "hello" }, { text: "world" }])
-      lease.dispose()
-    } finally {
-      await lane.dispose()
-      store.close()
-    }
-  }))
-
-  test("a failed batch fails only its own events and the lane stays open", () => withLaneStore(async (dbPath) => {
-    const store = createSqliteEventStore(dbPath)
-    let failNext = true
+    let attempts = 0
     const flakyWriter: EventStoreBatchWriter = {
       commitItems: (items) => {
-        if (failNext) {
-          failNext = false
+        if (++attempts === 1) {
           throw new Error("substrate refused the batch")
         }
         return store.commitItems(items)
@@ -285,14 +259,21 @@ describe("event store writer lane drain", () => {
 
       const failedDrain = await lease.drain()
       expect(failedDrain.kind).toBe("failed")
+      expect(attempts).toBe(1)
       await expect(doomed.commit).rejects.toThrow("substrate refused the batch")
       expect(lane.state()).toBe("open")
 
       const survivor = lease.enqueue(textFact("s2", "survivor"))
-      expect(survivor.kind).toBe("accepted")
+      if (survivor.kind !== "accepted") throw new Error("expected accepted write after failure")
+      expect(lease.enqueue(textFact("s2", "next")).kind).toBe("accepted")
       const drained = await lease.drain()
       expect(drained.kind).toBe("drained")
-      expect(store.read({ aggregateId: "session:s2" }).map((event) => event.payload)).toEqual([{ text: "survivor" }])
+      expect(drained.acked).toHaveLength(2)
+      expect((await survivor.commit).payload).toEqual({ text: "survivor" })
+      const events = store.read({ aggregateId: "session:s2" })
+      expect(events.map((event) => event.seq)).toEqual([0, 1])
+      expect(new Set(events.map((event) => event.id)).size).toBe(2)
+      expect(events.map((event) => event.payload)).toEqual([{ text: "survivor" }, { text: "next" }])
       lease.dispose()
     } finally {
       await lane.dispose()

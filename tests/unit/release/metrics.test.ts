@@ -9,7 +9,7 @@ describe("median", () => {
   })
 
   test("no values throws", () => {
-    expect(() => median([])).toThrow()
+    expect(() => median([])).toThrow("median of no values")
   })
 })
 
@@ -71,24 +71,17 @@ describe("assertBudgets", () => {
     "b.count": { ceiling: 3 },
   }
 
-  test("passes under ceiling with no baseline", () => {
-    expect(assertBudgets({ "a.ms": 99, "b.count": 3 }, budgets)).toEqual([])
-  })
-
-  test("flags a ceiling violation", () => {
-    const violations = assertBudgets({ "a.ms": 101 }, budgets)
+  test("reports only the breached ceiling when a metric is missing and another is at its limit", () => {
+    const violations = assertBudgets({ "a.ms": 101, "b.count": 3 }, { ...budgets, missing: { ceiling: 1 } })
     expect(violations).toEqual([{ metric: "a.ms", measured: 101, limit: 100, kind: "ceiling" }])
   })
 
-  test("flags a relative regression only when a baseline is present", () => {
-    expect(assertBudgets({ "a.ms": 90 }, budgets)).toEqual([])
-    const violations = assertBudgets({ "a.ms": 90 }, budgets, [{ candidate: { "a.ms": 90 }, baseline: { "a.ms": 60 } }])
-    expect(violations).toHaveLength(1)
-    expect(violations[0]).toMatchObject({ metric: "a.ms", kind: "regression", baseline: 60 })
-  })
-
-  test("a metric without a tolerance never regresses relatively", () => {
-    expect(assertBudgets({ "b.count": 3 }, budgets, [{ candidate: { "b.count": 3 }, baseline: { "b.count": 0 } }])).toEqual([])
+  test("compares only metrics with a tolerance against a positive baseline", () => {
+    const candidate = { "a.ms": 90, "b.count": 3 }
+    expect(assertBudgets(candidate, budgets, [{ candidate, baseline: { "a.ms": 60, "b.count": 1 } }])).toEqual([
+      { metric: "a.ms", measured: 90, limit: 78, kind: "regression", baseline: 60 },
+    ])
+    expect(assertBudgets(candidate, budgets, [{ candidate, baseline: { "a.ms": 0 } }])).toEqual([])
   })
 
   test("the tolerance floor absorbs noise-scale regressions on small baselines", () => {
@@ -99,11 +92,6 @@ describe("assertBudgets", () => {
     const violations = assertBudgets({ "open.ms": 700 }, floored, [{ candidate: { "open.ms": 700 }, baseline: { "open.ms": 91 } }])
     expect(violations).toHaveLength(1)
     expect(violations[0]).toMatchObject({ metric: "open.ms", kind: "regression", limit: 591 })
-  })
-
-  test("a budgeted metric the run did not produce is not judged", () => {
-    // The runner reports the missing metric as a scenario failure instead.
-    expect(assertBudgets({}, budgets)).toEqual([])
   })
 })
 
@@ -169,8 +157,12 @@ describe("budget parsing", () => {
   })
 
   test("the checked-in budgets parse on every release platform", () => {
-    for (const platform of ["darwin", "linux", "win32"]) expect(Object.keys(parseBudgets(releaseBudgets, platform)).length).toBe(Object.keys(releaseBudgets).length)
-    expect(parseBudgets(releaseBudgets, "win32")["accountService.zeroProjectRssMb"]?.ceiling).toBe(315)
-    expect(parseBudgets(releaseBudgets, "darwin")["accountService.zeroProjectRssMb"]?.ceiling).toBe(290)
+    const count = Object.keys(releaseBudgets).length
+    for (const platform of ["darwin", "linux", "win32"]) {
+      const budgets = parseBudgets(releaseBudgets, platform)
+      expect(Object.keys(budgets), platform).toHaveLength(count)
+      if (platform === "win32") expect(budgets["accountService.zeroProjectRssMb"]?.ceiling).toBe(315)
+      if (platform === "darwin") expect(budgets["accountService.zeroProjectRssMb"]?.ceiling).toBe(290)
+    }
   })
 })

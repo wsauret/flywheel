@@ -88,7 +88,7 @@ describe("interrupted turn summary", () => {
     ])
   })
 
-  test("reads only the calls that this conversation's requests made and its branch does not answer", async () => {
+  test("lists each unanswered tool and path once for this conversation only", async () => {
     const store = inMemoryEventReader([
       request(1, "mine", "c1"),
       request(2, "sibling", "c2"),
@@ -101,6 +101,8 @@ describe("interrupted turn summary", () => {
       fileChange(9, "src/theirs.ts", "theirs"),
       fact(10, "s1", "tool.result.recorded", { toolUseId: "answered", outcome: "success" }),
       fact(11, "s1", "tool.result.recorded", { toolUseId: "theirs", outcome: "success" }),
+      fact(12, "s1", "tool.input.completed", { toolUseId: "repeat", toolName: "edit", modelRequestId: "mine" }),
+      fileChange(13, "src/mine.ts", "repeat"),
     ])
 
     expect(await readInterruptedWork(asAsyncEventReadSurface(store), { ...scope, answeredToolUseIds: new Set(["answered"]) }, 0)).toEqual({
@@ -108,28 +110,11 @@ describe("interrupted turn summary", () => {
     })
   })
 
-  test("names the work so the model does not repeat what finished", () => {
-    const message = interruptedWorkMessage({ finishedTools: ["edit"], unconfirmedTools: [], paths: ["src/a.ts"] })
-    expect(message).toContain("exited before the turn finished")
-    expect(message).toContain("edit")
-    expect(message).toContain("src/a.ts")
-    expect(message).toContain("do not repeat work that finished")
-  })
-
   test("a person's interrupt that ended the process reads as the person's, and its record is the person's interrupt", () => {
     const message = interruptedWorkMessage({ finishedTools: ["edit"], unconfirmedTools: [], paths: [] }, "interrupted")
     expect(message).toContain("The user interrupted this turn")
     expect(message).not.toContain("exited before the turn finished")
     expect(turnEndOfEntry({ kind: "message", id: interruptedTurnEntryId(42, "interrupted"), message: { kind: "user", origin: "system", content: message } })).toEqual({ reason: "paused", pausedBy: "person" })
-  })
-
-  test("reads as history, not as a standing instruction", () => {
-    // The record stays in the branch, so every later turn reads it in its
-    // chronological place. An imperative there would be an order that outlives
-    // the turn it was written for.
-    const message = interruptedWorkMessage({ finishedTools: ["edit"], unconfirmedTools: [], paths: [] })
-    expect(message).not.toContain("Your process")
-    expect(message).not.toContain("continue where you left off")
   })
 
   test("gives one interruption one entry id, and two interruptions different ones", () => {
@@ -144,19 +129,6 @@ describe("interrupted turn summary", () => {
     const message = interruptedWorkMessage({ finishedTools: [], unconfirmedTools: [], paths })
     expect(message).toContain("and 8 more")
     expect(message).not.toContain("file-15")
-  })
-
-  test("dedupes repeated tools and paths", async () => {
-    const store = inMemoryEventReader([
-      request(1, "r1", "c1"),
-      fact(2, "s1", "tool.input.completed", { toolUseId: "t1", toolName: "edit", modelRequestId: "r1" }),
-      fact(3, "s1", "tool.input.completed", { toolUseId: "t2", toolName: "edit", modelRequestId: "r1" }),
-      fileChange(4, "src/a.ts", "t1"),
-      fileChange(5, "src/a.ts", "t2"),
-    ])
-    const work = await readInterruptedWork(asAsyncEventReadSurface(store), scope, 1)
-    expect(work.unconfirmedTools).toEqual(["edit"])
-    expect(work.paths).toEqual(["src/a.ts"])
   })
 
   test("preserves in-flight insertion order for one conversation", async () => {

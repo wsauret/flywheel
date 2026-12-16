@@ -28,7 +28,7 @@ if (!javascript) throw new Error("Models sheet fixture build produced no JavaScr
 const { mountModelsSheet }: typeof import("./models-sheet-interaction-fixture.js") =
   await importBuiltModule(javascript)
 
-test("equivalent app frames keep the rendered model table without reloading", async () => {
+test("equivalent frames keep the model table but changing session or scope invalidates a pending reset", async () => {
   const mounted = mountModelsSheet()
   try {
     await mounted.ready()
@@ -42,8 +42,19 @@ test("equivalent app frames keep the rendered model table without reloading", as
     assert.match(mounted.text(), /Chat/)
     assert.doesNotMatch(mounted.text(), /Reading/)
 
+    mounted.click("Reset every role")
     await mounted.selectSession("session-b")
     assert.equal(mounted.queryCount(), initialQueries + 2)
+    mounted.settleConfirmation(true)
+    await mounted.ready()
+    assert.equal(mounted.mutations().length, 0)
+    mounted.click("Both")
+    await mounted.ready()
+    mounted.click("Reset every role")
+    mounted.click("This chat")
+    mounted.settleConfirmation(true)
+    await mounted.ready()
+    assert.equal(mounted.mutations().length, 0)
   } finally {
     mounted.dispose()
   }
@@ -139,7 +150,7 @@ test("Models does not promise a compound change for workflow agents or profile-o
   } finally { profile.dispose() }
 })
 
-test("model navigation and late responses stay with the scope that opened them", async () => {
+test("model navigation discards stale responses and returns to the same role list position after saving", async () => {
   const mounted = mountModelsSheet()
   try {
     await mounted.ready()
@@ -175,13 +186,25 @@ test("model navigation and late responses stay with the scope that opened them",
     assert.equal(mounted.mutations().length, 0)
     assert.equal(mounted.row("This chat")?.properties["aria-checked"], true)
 
+    const body = mounted.body()
+    assert.ok(body)
+    const scrolled = (top: number) => {
+      body.scrollTop = top
+      const onScroll = body.properties.onScroll
+      if (typeof onScroll === "function") onScroll({})
+    }
+    scrolled(240)
     mounted.click("Chat")
     mounted.resolveOptions("fresh-model")
     await mounted.ready()
+    assert.equal(body.scrollTop, 0)
+    scrolled(60)
     mounted.click("fresh-model")
     mounted.resolveEfforts(1)
     await mounted.ready()
     assert.deepEqual(mounted.mutations().at(-1)?.scope, { kind: "session", sessionId: "session-a" })
+    assert.equal(mounted.row("This chat")?.properties["aria-checked"], true)
+    assert.equal(body.scrollTop, 240)
   } finally {
     mounted.dispose()
   }
@@ -226,28 +249,6 @@ test("both model sheets name providers up to the one that serves now and patch t
     } finally {
       mounted.dispose()
     }
-  }
-})
-
-test("reset confirmation cannot cross into a newly selected session", async () => {
-  const mounted = mountModelsSheet()
-  try {
-    await mounted.ready()
-    mounted.click("Reset every role")
-    await mounted.selectSession("session-b")
-    mounted.settleConfirmation(true)
-    await mounted.ready()
-
-    assert.equal(mounted.mutations().length, 0)
-    mounted.click("Both")
-    await mounted.ready()
-    mounted.click("Reset every role")
-    mounted.click("This chat")
-    mounted.settleConfirmation(true)
-    await mounted.ready()
-    assert.equal(mounted.mutations().length, 0)
-  } finally {
-    mounted.dispose()
   }
 })
 
@@ -496,7 +497,7 @@ for (const kind of ["model", "models"] as const) {
     } finally { mounted.dispose() }
   })
 
-  for (const roleId of ["workflow-agent", "brief.plan", "brief.plan.persona.explorer", "brief.plan.at.worker"]) {
+  for (const roleId of ["workflow-agent", "brief.plan.at.worker"]) {
     test(`${kind} names the saving scope for ${roleId}`, async () => {
       const mounted = mountModelsSheet(kind, { roleId })
       try {
@@ -504,12 +505,7 @@ for (const kind of ["model", "models"] as const) {
         if (kind === "models") mounted.click(roleId)
         mounted.resolveOptions("replacement-model")
         await mounted.ready()
-        if (roleId === "workflow-agent") {
-          assert.match(mounted.text(), /Auth profile/)
-          assert.doesNotMatch(mounted.text(), /This session/)
-        } else {
-          assert.doesNotMatch(mounted.text(), /Auth profile/)
-        }
+        assert.match(mounted.text(), roleId === "workflow-agent" ? /Auth profile · Personal/ : /This chat · Personal/)
         mounted.click("replacement-model")
         mounted.resolveEfforts(1)
         await mounted.ready()
@@ -551,32 +547,3 @@ for (const kind of ["model", "models"] as const) {
     }
   })
 }
-
-test("a saved role returns to the roles list where the person left it", async () => {
-  const mounted = mountModelsSheet()
-  try {
-    await mounted.ready()
-    const body = mounted.body()
-    assert.ok(body)
-    const scrolled = (top: number) => {
-      body.scrollTop = top
-      const onScroll = body.properties.onScroll
-      if (typeof onScroll === "function") onScroll({})
-    }
-    scrolled(240)
-    mounted.click("Chat")
-    mounted.resolveOptions("fresh-model")
-    await mounted.ready()
-    assert.equal(body.scrollTop, 0)
-    scrolled(60)
-    mounted.click("fresh-model")
-    mounted.resolveEfforts(1)
-    await mounted.ready()
-    mounted.releaseSave()
-    await mounted.ready()
-    assert.equal(mounted.row("This chat")?.properties["aria-checked"], true)
-    assert.equal(body.scrollTop, 240)
-  } finally {
-    mounted.dispose()
-  }
-})

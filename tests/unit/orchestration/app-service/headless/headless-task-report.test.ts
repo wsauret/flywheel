@@ -108,30 +108,12 @@ async function runReporting(audit: readonly ProviderRequestAuditFact[], committe
 }
 
 describe("headless run tally", () => {
-  test("summary usage equals the in-memory accumulation across two model turns", async () => {
-    const result = await runReporting([
-      dispatchedFact("request-1", 1),
-      dispatchedFact("request-2", 2),
-      usageFact("request-1", 1, { input: 100, output: 25, cacheRead: 50, reasoning: 5, cost: 0.1234561 }),
-      usageFact("request-2", 2, { input: 40, output: 10, cacheRead: 20, reasoning: 2, cost: 0.2 }),
-    ]);
-
-    expect(result.usage).toEqual({
-      requests: 2,
-      inputTokens: 140,
-      outputTokens: 35,
-      cacheReadTokens: 70,
-      reasoningTokens: 7,
-      costUsd: 0.323456,
-    });
-  });
-
-  test("joins current v3 tokens to one idempotent canonical cost delta", async () => {
+  test("rounds the two-turn total and counts current tokens and committed cost only once", async () => {
     const committed = committedUsage("attempt-current-7", 0.2, { input: 40, output: 10, cacheRead: 20, reasoning: 2 });
     const result = await runReporting([
       dispatchedFact("request-historical", 1),
       dispatchedFact("request-current", 2),
-      usageFact("request-historical", 1, { input: 100, output: 25, cacheRead: 50, reasoning: 5, cost: 0.125 }),
+      usageFact("request-historical", 1, { input: 100, output: 25, cacheRead: 50, reasoning: 5, cost: 0.1234561 }),
       currentUsageFact("request-current", "attempt-current-7", 2, { input: 40, output: 10, cacheRead: 20, reasoning: 2 }),
     ], [committed, committed]);
 
@@ -141,7 +123,7 @@ describe("headless run tally", () => {
       outputTokens: 35,
       cacheReadTokens: 70,
       reasoningTokens: 7,
-      costUsd: 0.325,
+      costUsd: 0.323456,
     });
   });
 

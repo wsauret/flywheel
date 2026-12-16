@@ -1,40 +1,15 @@
 import { describe, expect, spyOn, test } from "bun:test"
 
-import { streamAssistantTurn } from "../../../../../../src/orchestration/agent-runtime/loop/turn/assistant-turn-stream.js"
 import { createRequestStreamTelemetry } from "../../../../../../src/orchestration/agent-runtime/loop/turn/stream-telemetry.js"
 import type { ProviderRequestAuditWriter } from "../../../../../../src/orchestration/agent-runtime/llm/provider-request-audit.js"
-import { FUNCTION_TOOL_PRESENTATION, type LLMClient, type ModelClient, type ProviderStreamEvent, type StreamOptions } from "../../../../../../src/orchestration/agent-runtime/llm/types.js"
-import { asModelClient, attemptHistoryTarget, ownHistoryTarget } from "../../_model-client.js"
+import type { ProviderStreamEvent } from "../../../../../../src/orchestration/agent-runtime/llm/types.js"
+import { fakeAttempt } from "../../_model-client.js"
 import { withDebugTier } from "../../../../../helpers/debug-tier.js"
 import { DEFAULT_MODEL_INTERACTION_PROFILE } from "../../../../../../src/orchestration/agent-runtime/request/prompt/model-interaction-profile.js"
 import { handleStreamEvent, settledTextOf, type AssistantTurnResult } from "../../../../../../src/orchestration/agent-runtime/loop/turn/assistant-turn-result.js"
 import type { SettledTextOf } from "../../../../../../src/orchestration/agent-runtime/loop/turn/generation-measurement.js"
 import { stableSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js"
 import { createAssistantAttempt, type AssistantAttemptInput } from "../../../../../../src/orchestration/agent-runtime/loop/turn/assistant-turn-attempt.js"
-
-type TurnInput = Parameters<typeof streamAssistantTurn>[0]
-type TurnResult = Awaited<ReturnType<typeof streamAssistantTurn>>
-
-const runTurn = (input: Omit<TurnInput, "executionCwd" | "staleMasking"> & Partial<Pick<TurnInput, "staleMasking">>) => streamAssistantTurn({ executionCwd: "/scratch", staleMasking: undefined, ...input })
-
-function assertCompleted(result: TurnResult): asserts result is AssistantTurnResult {
-  if ("kind" in result && result.kind === "deferred_hard_cap") throw new Error("expected a completed assistant turn")
-}
-
-function fakeClient(stream: () => AsyncGenerator<ProviderStreamEvent>): ModelClient {
-  const adapter: LLMClient = { historyTarget: ownHistoryTarget,
-    accessProvider: "anthropic_api",
-    modelFamily: "anthropic",
-    model: "test-model",
-    toolPresentation: FUNCTION_TOOL_PRESENTATION,
-    contextLimit: 100_000,
-    outputLimit: 8_000,
-    supportsReasoning: false,
-    priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" } as const),
-    streamWithTools: (_opts: StreamOptions) => stream(),
-  }
-  return asModelClient(adapter)
-}
 
 interface RecordingAudit {
   writer: ProviderRequestAuditWriter
@@ -67,7 +42,7 @@ function turnResult() {
   }
 }
 
-async function measureOutput(events: readonly (readonly [number, ProviderStreamEvent])[], prepare = async () => {}, textOf?: SettledTextOf) {
+async function measureOutput(events: readonly (readonly [number, ProviderStreamEvent])[], prepare = async () => {}) {
   let now = 0
   const result = turnResult()
   const clock = spyOn(performance, "now").mockImplementation(() => now)
@@ -88,8 +63,8 @@ async function measureOutput(events: readonly (readonly [number, ProviderStreamE
       expect(counted).toEqual([])
     }
     now += 100_000
-    await telemetry.complete("ok", textOf ?? result.textOf)
-    await telemetry.complete("ok", textOf ?? result.textOf)
+    await telemetry.complete("ok", result.textOf)
+    await telemetry.complete("ok", result.textOf)
     expect(summaries).toHaveLength(1)
     return { generation: summaries[0]!.generation, counted, summaries }
   } finally {
@@ -149,7 +124,7 @@ describe("streamAssistantTurn telemetry", () => {
         return release.promise
       },
     }
-    const attempt = await makeAttempt(writer, async function* () {
+    const attempt = makeAttempt(writer, async function* () {
       yield { kind: "tool_input_start", toolUseId: "handoff-call", name: "handoff" }
       yield { kind: "done", stopReason: "end_turn" }
     }, { onHandoffStarted: () => { fenced = true }, onEvent: (event) => { if (event.kind === "tool_input_start") published = true } })
@@ -161,46 +136,19 @@ describe("streamAssistantTurn telemetry", () => {
     await streaming
     await attempt.close()
   }))
-  test("counts assembled blocks once, independently of chunk boundaries and terminal replacement", async () => {
-    const first = await measureOutput([
+  test("counts each settled block once across chunk boundaries and terminal replacement", async () => {
+    const result = await measureOutput([
       [1000, { kind: "text_delta", blockKey: "a", text: "hello " }],
       [2000, { kind: "text_delta", blockKey: "a", text: "world" }],
-      [9000, { kind: "text_terminal", blockKey: "a", content: "hello world" }],
+      [3000, { kind: "text_delta", blockKey: "b", text: "h" }],
+      [3500, { kind: "text_delta", blockKey: "b", text: "ello wor" }],
+      [4000, { kind: "text_delta", blockKey: "b", text: "ld" }],
+      [5000, { kind: "text_delta", blockKey: "c", text: "old" }],
+      [6000, { kind: "text_delta", blockKey: "c", text: " text" }],
+      [9000, { kind: "text_terminal", blockKey: "c", content: "new" }],
     ])
-    const second = await measureOutput([
-      [1000, { kind: "text_delta", blockKey: "a", text: "h" }],
-      [1500, { kind: "text_delta", blockKey: "a", text: "ello wor" }],
-      [2000, { kind: "text_delta", blockKey: "a", text: "ld" }],
-    ])
-    expect(first.generation).toEqual({ kind: "recorded", basis: "O200kBase", outputTokens: 11, durationMs: 1000, measuredBlocks: 1, excludedBlocks: 0 })
-    expect(second.generation).toEqual(first.generation)
-    expect(first.counted).toEqual(["hello world"])
-    expect(second.counted).toEqual(first.counted)
-    const replaced = await measureOutput([
-      [1000, { kind: "text_delta", blockKey: "a", text: "old" }],
-      [2000, { kind: "text_delta", blockKey: "a", text: " text" }],
-      [9000, { kind: "text_terminal", blockKey: "a", content: "new" }],
-    ])
-    expect(replaced.counted).toEqual(["new"])
-    expect(replaced.generation).toMatchObject({ outputTokens: 3, durationMs: 1000 })
-  })
-
-  test("measures a 3-block answer with the same timings and counts, counting the turn result's settled text", async () => {
-    const answer = [
-      [1000, { kind: "text_delta", blockKey: "a", text: "one " }],
-      [2000, { kind: "text_delta", blockKey: "a", text: "two" }],
-      [3000, { kind: "text_delta", blockKey: "b", text: "three " }],
-      [4500, { kind: "text_delta", blockKey: "b", text: "four" }],
-      [5000, { kind: "text_delta", blockKey: "c", text: "five " }],
-      [7000, { kind: "text_delta", blockKey: "c", text: "six" }],
-    ] as const
-    const measured = await measureOutput(answer)
-    expect(measured.counted).toEqual(["one two", "three four", "five six"])
-    expect(measured.generation).toEqual({ kind: "recorded", basis: "O200kBase", outputTokens: 25, durationMs: 4500, measuredBlocks: 3, excludedBlocks: 0 })
-    // The measurement holds no streamed text: what it counts is what the turn result reports.
-    const settled = await measureOutput(answer, undefined, (blockKey) => `settled ${blockKey}`)
-    expect(settled.counted).toEqual(["settled a", "settled b", "settled c"])
-    expect(settled.generation).toMatchObject({ durationMs: 4500, measuredBlocks: 3, excludedBlocks: 0 })
+    expect(result.counted).toEqual(["hello world", "hello world", "new"])
+    expect(result.generation).toEqual({ kind: "recorded", basis: "O200kBase", outputTokens: 25, durationMs: 3000, measuredBlocks: 3, excludedBlocks: 0 })
   })
 
   test("unions overlapping output intervals and excludes reasoning, waiting and inter-block gaps", async () => {
@@ -213,16 +161,11 @@ describe("streamAssistantTurn telemetry", () => {
       [4000, { kind: "thinking_delta", blockKey: "r2", text: "more reasoning" }],
       [5000, { kind: "text_delta", blockKey: "b", text: "ef" }],
       [5500, { kind: "text_complete", blockKey: "a" }],
-      [6000, { kind: "text_delta", blockKey: "b", text: "gh" }],
-      [9000, { kind: "done", stopReason: "end_turn" }],
+      [15000, { kind: "text_delta", blockKey: "b", text: "gh" }],
+      [16000, { kind: "done", stopReason: "end_turn" }],
     ])
     expect(result.counted).toEqual(["abcd", "efgh", '{ "b": 1 }'])
-    expect(result.generation).toMatchObject({ outputTokens: 18, durationMs: 2500, measuredBlocks: 3, excludedBlocks: 0 })
-    const stall = await measureOutput([
-      [1000, { kind: "text_delta", blockKey: "a", text: "x" }],
-      [11000, { kind: "text_delta", blockKey: "a", text: "y" }],
-    ])
-    expect(stall.generation).toMatchObject({ durationMs: 10000 })
+    expect(result.generation).toMatchObject({ outputTokens: 18, durationMs: 11500, measuredBlocks: 3, excludedBlocks: 0 })
   })
 
   test("excludes single chunks, terminal-only output, zero-duration and burst blocks from both totals", async () => {
@@ -235,12 +178,6 @@ describe("streamAssistantTurn telemetry", () => {
     ])
     expect(result.counted).toEqual([])
     expect(result.generation).toEqual({ kind: "recorded", basis: "O200kBase", outputTokens: 0, durationMs: 0, measuredBlocks: 0, excludedBlocks: 4 })
-    const mixed = await measureOutput([
-      [1000, { kind: "text_delta", blockKey: "a", text: "a" }],
-      [1500, { kind: "text_delta", blockKey: "single", text: "excluded" }],
-      [2000, { kind: "text_delta", blockKey: "a", text: "b" }],
-    ])
-    expect(mixed.generation).toMatchObject({ outputTokens: 2, durationMs: 1000, measuredBlocks: 1, excludedBlocks: 1 })
     const burst = await measureOutput([
       [1000, { kind: "text_delta", blockKey: "paced", text: "a" }],
       ...Array.from({ length: 10 }, (_, index) => [1200 + index * 0.05, { kind: "text_delta", blockKey: "burst", text: "burst" }] as const),
@@ -258,17 +195,15 @@ describe("streamAssistantTurn telemetry", () => {
       [10000, { kind: "tool_input_delta", toolUseId: "t", partialJson: '"}', generationText: "" }],
     ])
     expect(single.generation).toMatchObject({ outputTokens: 0, durationMs: 0, excludedBlocks: 1 })
-    for (const suffixTime of [2001, 10000]) {
-      const streamed = await measureOutput([
-        [0, { kind: "tool_input_delta", toolUseId: "t", partialJson: '{"input":"', generationText: "" }],
-        [1000, { kind: "tool_input_delta", toolUseId: "t", partialJson: '\\n', generationText: "\n" }],
-        [2000, { kind: "tool_input_delta", toolUseId: "t", partialJson: '\\"hi\\"', generationText: '"hi"' }],
-        [suffixTime, { kind: "tool_input_delta", toolUseId: "t", partialJson: '"}', generationText: "" }],
-      ])
-      expect(streamed.counted).toEqual(['\n"hi"'])
-      expect(streamed.generation).toMatchObject({ outputTokens: 5, durationMs: 1000, measuredBlocks: 1, excludedBlocks: 0 })
-      expect(JSON.stringify(streamed.summaries)).not.toContain(JSON.stringify('\n"hi"'))
-    }
+    const streamed = await measureOutput([
+      [0, { kind: "tool_input_delta", toolUseId: "t", partialJson: '{"input":"', generationText: "" }],
+      [1000, { kind: "tool_input_delta", toolUseId: "t", partialJson: '\\n', generationText: "\n" }],
+      [2000, { kind: "tool_input_delta", toolUseId: "t", partialJson: '\\"hi\\"', generationText: '"hi"' }],
+      [10000, { kind: "tool_input_delta", toolUseId: "t", partialJson: '"}', generationText: "" }],
+    ])
+    expect(streamed.counted).toEqual(['\n"hi"'])
+    expect(streamed.generation).toMatchObject({ outputTokens: 5, durationMs: 1000, measuredBlocks: 1, excludedBlocks: 0 })
+    expect(JSON.stringify(streamed.summaries)).not.toContain(JSON.stringify('\n"hi"'))
   })
 
   test("records unavailable measurement when tokenizer preparation fails without losing ordinary telemetry", async () => {
@@ -285,7 +220,7 @@ describe("streamAssistantTurn telemetry", () => {
     const { writer, recorded } = recordingAudit()
     const started = Promise.withResolvers<void>()
     const released = Promise.withResolvers<void>()
-    const attempt = await makeAttempt({
+    const attempt = makeAttempt({
       ...writer,
       async recordStreamSummary() {
         recorded.push("summary-started")
@@ -312,22 +247,23 @@ describe("streamAssistantTurn telemetry", () => {
     // The stream must reach the summary without the owner closing the attempt.
     expect(await Promise.race([started.promise.then(() => true), streaming.then(() => false)])).toBe(true)
     expect(returned).toBe(false)
-    expect(recorded.indexOf("usage-settled")).toBeLessThan(recorded.indexOf("summary-started"))
-    expect(recorded).not.toContain("model.response_received")
+    expect(recorded).toEqual(["model.requested", "model.stream.started", "usage-settled", "summary-started"])
     released.resolve()
-    await streaming
+    expect((await streaming).outcome).toEqual({ kind: "ok", stopReason: "end_turn" })
     expect(recorded).not.toContain("model.response_received")
     await attempt.close()
     await attempt.close()
-    expect(recorded.filter((kind) => kind === "summary-acknowledged")).toHaveLength(1)
-    expect(recorded.filter((kind) => kind === "model.response_received")).toHaveLength(1)
+    expect(recorded).toEqual([
+      "model.requested", "model.stream.started", "usage-settled",
+      "summary-started", "summary-acknowledged", "model.stream.completed", "model.response_received",
+    ])
   })
 
   test("records a transport's context on the request's audit response, also when the stream then fails, and forwards it to no consumer", async () => {
     const context = { identity: "claude-engine", additions: [{ part: "system", kind: "billing", at: 0 }], hiddenRequests: [{ source: "message_start", status: 200 }], notRecorded: [] } as const
     const responses: Parameters<ProviderRequestAuditWriter["recordResponse"]>[1][] = []
     const forwarded: string[] = []
-    const attempt = await makeAttempt({
+    const attempt = makeAttempt({
       ...recordingAudit().writer,
       recordResponse(_handle, input) { responses.push(input) },
     }, async function* () {
@@ -344,7 +280,7 @@ describe("streamAssistantTurn telemetry", () => {
   test("keeps a summary write failure local until close, preserving partial tools and response recording", async () => {
     const { writer, recorded } = recordingAudit()
     const failed = new Error("summary not acknowledged")
-    const attempt = await makeAttempt({
+    const attempt = makeAttempt({
       ...writer,
       recordStreamSummary() { throw failed },
     }, async function* () {
@@ -381,7 +317,7 @@ describe("streamAssistantTurn telemetry", () => {
     try {
       for (const [start, model, effort, interrupted] of [[1000, "model-a", "medium", true], [100000, "model-b", "high", false]] as const) {
         const controller = new AbortController()
-        const attempt = await makeAttempt(writer, outputStream.bind(undefined, start, interrupted), {
+        const attempt = makeAttempt(writer, outputStream.bind(undefined, start, interrupted), {
           reasoningEffort: effort, signal: controller.signal,
           onEvent(event) { if (interrupted && event.kind === "text_delta" && event.text === "world") controller.abort() },
         }, model)
@@ -460,18 +396,6 @@ describe("streamAssistantTurn telemetry", () => {
     }
   })
 
-  test("a stream event record carries the size and hash of its text, never the text", () => withDebugTier(async () => {
-    const metadata: unknown[] = []
-    const telemetry = createRequestStreamTelemetry({
-      ...recordingAudit().writer,
-      recordStreamEvent(_handle, input) { metadata.push(input.metadata) },
-    }, { requestId: "no-content", turn: 1 })!
-    const text = "a sentence the model wrote, which belongs in the event store and nowhere else"
-    await telemetry.observeNormalized({ kind: "text_delta", text, blockKey: "block-1" })
-
-    expect(metadata).toEqual([{ text: { chars: text.length, bytes: Buffer.byteLength(text), xxhash32: Bun.hash.xxHash32(text, 0).toString(16) } }])
-  }))
-
   test("with the debug tier on, high-volume raw stream telemetry is sampled and summarized before completion", () => withDebugTier(async () => {
     const { writer, order, rawKinds, summary } = budgetWriter()
     await observeHighVolume(writer)
@@ -480,7 +404,7 @@ describe("streamAssistantTurn telemetry", () => {
     expect(rawKinds.length).toBeGreaterThan(0)
     expect(rawKinds).toContain("stream_retry")
     expect(summary()).toMatchObject(HIGH_VOLUME_SUMMARY)
-    expect(order.indexOf("summary")).toBeLessThan(order.indexOf("completed"))
+    expect(order).toEqual(["started", "summary", "completed"])
   }))
 
   test("with the debug tier off, a delta is observed synchronously, and a high-volume stream records no raw event and one summary with the same counts", async () => {
@@ -494,43 +418,11 @@ describe("streamAssistantTurn telemetry", () => {
     expect(summary()).toMatchObject(HIGH_VOLUME_SUMMARY)
     expect(order).toEqual(["started", "summary", "completed"])
   })
-
-  test("a streamed turn records the audit sequence with the summary before completion", async () => {
-    const { writer, recorded } = recordingAudit()
-
-    const result = await runTurn({
-      interactionProfile: DEFAULT_MODEL_INTERACTION_PROFILE,
-      client: fakeClient(async function* () {
-        yield { kind: "text_delta", text: "hello", blockKey: "hello" }
-        yield { kind: "done", stopReason: "end_turn" }
-      }),
-      messages: [{ kind: "user", content: "x" }],
-      tools: [],
-      systemPrompt: stableSystemPrompt("system"),
-      reasoningEffort: undefined,
-      signal: undefined,
-      cacheRetention: "1h",
-      providerSessionKey: undefined, promptCacheKey: undefined,
-      providerOptions: undefined,
-      requestAudit: writer,
-      turn: 1,
-      messageCount: 1,
-      estimatedContextTokens: 0,
-      onEvent: () => {},
-    })
-
-    assertCompleted(result)
-    expect(result.outcome).toEqual({ kind: "ok", stopReason: "end_turn" })
-    expect(recorded[0]).toBe("model.requested")
-    expect(recorded.indexOf("model.stream.summary.recorded")).toBeGreaterThan(-1)
-    expect(recorded.indexOf("model.stream.summary.recorded")).toBeLessThan(recorded.indexOf("model.stream.completed"))
-    expect(recorded.indexOf("model.stream.completed")).toBeLessThan(recorded.indexOf("model.response_received"))
-  })
 })
 
-async function makeAttempt(writer: ProviderRequestAuditWriter, stream: () => AsyncGenerator<ProviderStreamEvent>, overrides: Partial<AssistantAttemptInput> = {}, model = "test-model") {
+function makeAttempt(writer: ProviderRequestAuditWriter, stream: () => AsyncGenerator<ProviderStreamEvent>, overrides: Partial<AssistantAttemptInput> = {}, model = "test-model") {
   const serving = {
-    ...await fakeClient(stream).plannedAttempt(undefined), model,
+    ...fakeAttempt("anthropic_api", model),
     accessProviderCandidate: { kind: "singleton" as const, providerId: "anthropic_api", spendMode: "direct_api" as const },
     credentialLineage: "00000000-0000-4000-8000-000000000003",
   }
@@ -544,7 +436,7 @@ async function makeAttempt(writer: ProviderRequestAuditWriter, stream: () => Asy
     estimatedContextTokens: 0, onEvent: () => {}, ...overrides,
   }
   return createAssistantAttempt({
-    attempt: serving, client: { historyTarget: () => attemptHistoryTarget(serving), streamWithTools: stream },
+    attempt: serving, client: { historyTarget: serving.historyTarget, streamWithTools: stream },
     prepared: {
       attempt: serving, messages: input.messages, tools: [], systemPrompt: input.systemPrompt!,
       providerOptions: undefined, cacheRetention: "1h",

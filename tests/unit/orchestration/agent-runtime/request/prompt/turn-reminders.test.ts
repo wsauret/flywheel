@@ -28,19 +28,14 @@ describe("turnReminders", () => {
     expect(said([person("audit this"), reminder("on", "Mode is on.")], true)).toEqual([])
   })
 
-  it("states off once on the next person turn after the mode stops holding, and on again when it returns", () => {
+  it("states off once with the current tools and announces the mode again when it returns", () => {
     const stated = [person("audit this"), reminder("on", "Mode is on."), reply, person("turn it off")]
     expect(said(stated, false)).toEqual([reminder("off", "Mode is off.").content])
+    expect(said(stated, false, "Mode", ["probe-tool"])).toEqual([reminder("off", "Mode is off. Use the probe tool.").content])
     const ended = [...stated, reminder("off", "Mode is off."), reply, person("next")]
     expect(said(ended, false)).toEqual([])
     expect(said(ended, true)).toEqual([reminder("on", "Mode is on.").content])
     expect(said([person("hello")], false)).toEqual([])
-  })
-
-  it("renders a statement for the agent check of the request that states it", () => {
-    const stated = [person("audit this"), reminder("on", "Mode is on."), reply, person("turn it off")]
-    expect(said(stated, false, "Mode", ["probe-tool"])).toEqual([reminder("off", "Mode is off. Use the probe tool.").content])
-    expect(said(stated, false, "Mode", [])).toEqual([reminder("off", "Mode is off.").content])
   })
 
   it("recognizes its earlier statements after the wording changes, including the unmarked shape", () => {

@@ -87,41 +87,6 @@ describe("provider model catalog resolution", () => {
     expect(resolved.providers.get("github_copilot")?.effective.has("gpt-6.1-sol") ?? false).toBe(false)
   })
 
-  test("uses one canonical provider catalog for controls and runtime eligibility", async () => {
-    const candidate = { kind: "singleton", providerId: "openrouter", spendMode: "aggregator" } as const
-    const eligible = new Map<string, readonly CatalogModelOffering[]>([["gpt-6.1-sol", [{
-      wireModelId: "openai/gpt-6.1-sol",
-      metadata: null,
-      dataUse: "standard" as const,
-      transport: "chat-completions" as const,
-      resolvedMetadata: modelInfo("openai", "gpt-6.1-sol", "gpt-sol", 1, 2, "2025-01-01"),
-    }]]])
-    const resolved = await resolveProviderModelCatalog({
-      userDataRoot: DIRECTORIES.userDataRoot,
-      authDirectory: () => PROFILE.directory,
-      moduleSelection: composeFirstPartyModules,
-      auth: testAuthContext(),
-      listingClient: {
-        recordModelRefusal: async () => false,
-        async getModelCatalogs() {
-          return {
-            providers: new Map([["openrouter", new Set(["gpt-6.1-sol"])]]),
-            candidates: new Map([[accessProviderAccountKey(candidate), {
-              candidate,
-              models: eligible,
-              visibleModels: eligible,
-              outcome: { kind: "catalog", provenance: "first-party", liveOutcome: "valid", rows: [] },
-            }]]),
-          }
-        },
-      },
-    })
-
-    expect(resolved.providers.get("openrouter")?.catalog).toEqual(new Set(["gpt-6.1-sol"]))
-    expect(resolved.inventoryCandidates.get(accessProviderAccountKey(candidate))?.inventoryOfferings).toBe(eligible)
-    expect(resolved.inventoryCandidates.get(accessProviderAccountKey(candidate))?.enabledOfferings).toEqual(eligible)
-  })
-
   test("does not auto-select pending subscription candidates", async () => {
     const candidate = { kind: "subscription", providerId: "supergrok", instanceId: "primary", spendMode: "included" } as const
     const offering = (id: string): readonly CatalogModelOffering[] => [{
@@ -160,7 +125,7 @@ describe("provider model catalog resolution", () => {
     expect(resolved.inventoryCandidates.get(accessProviderAccountKey(candidate))?.enabledOfferings?.has("grok-pending")).toBe(false)
   })
 
-  test("lists only routes that are priced and call tools on text", async () => {
+  test("lists and enables only priced routes that call tools on text", async () => {
     const candidate = { kind: "singleton", providerId: "openrouter", spendMode: "aggregator" } as const
     const route = (modelId: string, resolvedMetadata?: ReturnType<typeof modelInfo>): readonly [string, readonly CatalogModelOffering[]] =>
       [modelId, [{ wireModelId: `vendor/${modelId}`, metadata: null, dataUse: "standard", transport: "chat-completions", ...(resolvedMetadata === undefined ? {} : { resolvedMetadata }) }]]
@@ -194,7 +159,10 @@ describe("provider model catalog resolution", () => {
     })
 
     expect(resolved.providers.get("openrouter")?.catalog).toEqual(new Set(["coder"]))
-    expect([...resolved.inventoryCandidates.get(accessProviderAccountKey(candidate))?.inventoryOfferings?.keys() ?? []]).toEqual(["coder"])
+    const inventory = resolved.inventoryCandidates.get(accessProviderAccountKey(candidate))
+    const expected = new Map([["coder", offerings.get("coder")!]])
+    expect(inventory?.inventoryOfferings).toEqual(expected)
+    expect(inventory?.enabledOfferings).toEqual(expected)
     expect([...resolved.modelInfos.keys()]).toEqual(["coder"])
   })
 

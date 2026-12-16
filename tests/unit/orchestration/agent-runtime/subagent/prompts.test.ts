@@ -31,24 +31,25 @@ function modelVisible(agents: ReadonlyMap<string, AgentDefinition>, has: (term: 
 }
 
 describe("subagent prompt", () => {
-  it("keeps dispatch selection explicit without examples or a second persona list", () => {
-    const prompt = modelVisible(new Map([[PLAN_DESIGN_REVIEWER.name, PLAN_DESIGN_REVIEWER]]));
+  it("shows dispatchable names and capabilities without role aliases or repeated use-case summaries", () => {
+    const agents = new Map<string, AgentDefinition>([
+      [PLAN_DESIGN_REVIEWER.name, PLAN_DESIGN_REVIEWER],
+      ["explorer", { ...PLAN_DESIGN_REVIEWER, name: "explorer", role: "explorer", description: "Read-only investigation." }],
+      ["implementer", { ...PLAN_DESIGN_REVIEWER, name: "implementer", role: "implementer", tools: ["write"], description: "Implement a scoped change." }],
+      ["general", { kind: "general", name: "general", description: "Inherit the parent model and instructions.", maxTurns: 100 }],
+    ]);
+    const prompt = modelVisible(agents);
 
     expect(prompt).toContain("Put first. One agent type from the Subagents catalog. If none fits, do the work directly.");
     expect(prompt).not.toContain("<example>");
     expect(prompt.match(/reviewer-plan-design/g)).toHaveLength(1);
     expect(prompt).toContain("One or two sentences: the question this dispatch answers, why its result should not fill your own context, and the alternatives you considered.");
-  });
-
-  it("keeps role capabilities in the roster without repeated use-case summaries", () => {
-    const agents = new Map<string, AgentDefinition>([
-      ["explorer", { ...PLAN_DESIGN_REVIEWER, name: "explorer", role: "explorer", description: "Read-only investigation." }],
-      ["implementer", { ...PLAN_DESIGN_REVIEWER, name: "implementer", role: "implementer", description: "Implement a scoped change." }],
-      ["general", { kind: "general", name: "general", description: "Inherit the parent model and instructions.", maxTurns: 100 }],
-    ]);
-    const prompt = modelVisible(agents);
-
-    for (const agent of agents.values()) expect(prompt).toContain(agent.description);
+    expect(prompt).toContain("- reviewer-plan-design (read-only): Reviews interface design in implementation plans.");
+    // Dispatch accepts only the name, and one role can cover several personas, so the role is never shown.
+    expect(prompt).not.toContain("reviewer-design");
+    expect(prompt).not.toContain("Interface judgment: use a designer agent");
+    expect(prompt).toContain("- implementer: Implement a scoped change.");
+    expect(prompt.match(/- explorer/g)).toHaveLength(1);
     // A persona that can change no file carries the read-only mark (ARCH-TOOLS-011); the general agent carries none.
     expect(prompt).toContain("- explorer (read-only): Read-only investigation.");
     expect(prompt).toContain("- general: Inherit the parent model and instructions.");
@@ -63,7 +64,6 @@ describe("subagent prompt", () => {
     expect(prompt).not.toContain("the parent keeps ownership of integrating and cleaning up that worktree");
     expect(prompt).not.toContain("worktree-lifecycle");
     expect(prompt).not.toContain('kind: "steer"');
-    expect(prompt).toContain("message_session");
     expect(prompt).toContain("Steer a running child with message_session; it replies only to a question.");
     // The subagent tool only dispatches; `process` controls a child.
     expect(prompt).not.toContain('kind: "resume"');
@@ -74,15 +74,6 @@ describe("subagent prompt", () => {
     expect(modelVisible(agents, (term) => term !== "type:general")).toContain("Writing the prompt: the child has not seen your conversation.");
   });
 
-  it("advertises target-specific design-reviewer personas without routing planning to them", () => {
-    const prompt = modelVisible(new Map([[PLAN_DESIGN_REVIEWER.name, PLAN_DESIGN_REVIEWER]]));
-
-    expect(prompt).toContain("- reviewer-plan-design (read-only): Reviews interface design in implementation plans.");
-    // Dispatch accepts only the name, and one role can cover several personas, so the role is never shown.
-    expect(prompt).not.toContain("reviewer-design");
-    expect(prompt).not.toContain("Interface judgment: use a designer agent");
-  });
-
   it("promises no publication through Ship while Bash is off or the tree is unattended, and keeps Ship in the roster", () => {
     const agents = new Map([[SHIP.name, SHIP]]);
     const withoutBash = modelVisible(agents, (term) => term !== "bash");
@@ -91,13 +82,12 @@ describe("subagent prompt", () => {
     const unattended = modelVisible(agents, () => true, true);
     expect(unattended).toContain("- ship: Publishes a verified repository change.");
     expect(unattended).not.toContain("Repository publication");
-    expect(modelVisible(agents)).toContain("- Repository publication: after you complete implementation, review, and verification, use the Ship agent.");
   });
 
   it("delegates Git work to Ship with files and intent instead of parent-side analysis", () => {
     const prompt = modelVisible(new Map([[SHIP.name, SHIP]]));
 
-    expect(prompt).toContain("use the Ship agent");
+    expect(prompt).toContain("- Repository publication: after you complete implementation, review, and verification, use the Ship agent.");
     expect(prompt).toContain("files you changed, from your own tracked list");
     expect(prompt).toContain("user intent and implemented design");
     expect(prompt).toContain("Do not run Git analysis, prepare a commit message, or send verification evidence");

@@ -64,25 +64,29 @@ describe("provider availability revision wait", () => {
     expect(availability.genericQuotaStanding(CANDIDATE)).toEqual({ kind: "probe_due" });
   });
 
-  test("aborts without releasing the peer lease", async () => {
+  test("abort skips or cancels polling without releasing the peer lease", async () => {
     let releases = 0;
+    let revisionReads = 0;
     let sleepSignal: AbortSignal | undefined;
     const { authority: backing } = seedPending(1_000, 1_000);
-    const authority = { ...backing, releaseProbe: (...args: Parameters<typeof backing.releaseProbe>) => {
-      releases += 1;
-      return backing.releaseProbe(...args);
-    } };
-    const availability = createProviderAvailability({
-      authority,
+    const owner = createProviderAvailability({
+      authority: {
+        ...backing,
+        revision: () => { revisionReads += 1; return backing.revision(); },
+        releaseProbe: (...args) => { releases += 1; return backing.releaseProbe(...args); },
+      },
       now: () => 1_000,
       sleep: (_ms, signal) => new Promise<void>((_resolve, reject) => {
         sleepSignal = signal;
         signal.addEventListener("abort", () => reject(signal.reason), { once: true });
       }),
-    }).forCandidates("default", [CANDIDATE]);
+    });
+    const availability = owner.forCandidates("default", [CANDIDATE]);
     availability.refreshProjection();
     const pending = availability.genericQuotaStanding(CANDIDATE);
     if (pending.kind !== "recheck_pending") throw new Error("expected pending");
+    await expect(availability.waitForChange(pending, AbortSignal.abort())).rejects.toHaveProperty("name", "AbortError");
+    expect(revisionReads).toBe(0);
     const abort = new AbortController();
 
     const waiting = availability.waitForChange(pending, abort.signal);
@@ -91,6 +95,7 @@ describe("provider availability revision wait", () => {
     await expect(waiting).rejects.toHaveProperty("name", "AbortError");
     expect(releases).toBe(0);
     expect(sleepSignal?.aborted).toBe(true);
+    await owner.dispose();
   });
 
   test("coalesces concurrent waiters while one abort detaches independently", async () => {
@@ -127,25 +132,6 @@ describe("provider availability revision wait", () => {
     await retained;
     expect(sleeps).toBe(2);
     expect(revisionReads).toBe(3);
-  });
-
-  test("does not start polling for an already aborted waiter", async () => {
-    let revisionReads = 0;
-    const { authority: backing } = seedPending(1_000, 500);
-    const owner = createProviderAvailability({
-      authority: { ...backing, revision: () => { revisionReads += 1; return backing.revision(); } },
-      now: () => 1_000,
-      sleep: () => new Promise<void>(() => {}),
-    });
-    const availability = owner.forCandidates("default", [CANDIDATE]);
-    availability.refreshProjection();
-    const pending = availability.genericQuotaStanding(CANDIDATE);
-    if (pending.kind !== "recheck_pending") throw new Error("expected pending");
-    const abort = new AbortController();
-    abort.abort();
-    await expect(availability.waitForChange(pending, abort.signal)).rejects.toHaveProperty("name", "AbortError");
-    expect(revisionReads).toBe(0);
-    await owner.dispose();
   });
 
   test("disposal cancels and joins every wait before closing the authority", async () => {

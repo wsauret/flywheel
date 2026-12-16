@@ -246,7 +246,7 @@ describe("experiment view protocol projection", () => {
     projection.dispose()
   })
 
-  it("running follows the live operation exactly and never tool facts", async () => {
+  it("running follows live execution, not recorded runs or a stop before the command returns", async () => {
     const execution = experimentOperation()
     const entry = chatEntry({ runner: runnerWith(execution) })
     const log = new FactLog()
@@ -319,13 +319,19 @@ describe("experiment view protocol projection", () => {
     expect(listeners.size).toBe(0)
   })
 
-  it("publishes ordered updates per commit and isolates a malformed session as a removal", async () => {
+  it("publishes ordered experiment commits, ignores token changes and isolates a malformed session as a removal", async () => {
     const log = new FactLog()
     log.commit("good", initialized(0))
     log.commit("bad", initialized(0))
-    const { projection, kinds, views } = harness(new Map([["good", chatEntry()], ["bad", chatEntry()]]), log)
-    expect((await projection.snapshot("good"))?.name).toBe("segment-0")
+    const { projection, store, kinds, views } = harness(new Map([["good", chatEntry()], ["bad", chatEntry()]]), log)
+    const first = await projection.snapshot("good")
+    expect(first?.name).toBe("segment-0")
     expect((await projection.snapshot("bad"))?.name).toBe("segment-0")
+
+    store.set("good", chatEntry({ tokens: 99 }))
+    await flush()
+    expect(await projection.snapshot("good")).toEqual(first)
+    expect(kinds()).toEqual([])
 
     log.commit("good", run(1, 0, 10))
     await flush()
@@ -361,27 +367,17 @@ describe("experiment view protocol projection", () => {
     projection.dispose()
   })
 
-  it("does not publish an update when unrelated session fields move", async () => {
+  it("the background reader follows activation and segment changes without reporting live execution", async () => {
     const log = new FactLog()
-    log.commit("chat-1", initialized(0))
-    const { projection, store, inputs } = harness(new Map([["chat-1", chatEntry()]]), log)
-    const first = await projection.snapshot("chat-1")
-    store.set("chat-1", chatEntry({ tokens: 99 }))
-    await flush()
-    expect(await projection.snapshot("chat-1")).toEqual(first)
-    expect(inputs).toHaveLength(0)
-    projection.dispose()
-  })
-
-  it("the background reader serves history with running false and holds one projection per session", async () => {
-    const log = new FactLog()
+    const history = experimentsBackgroundReaders(log.reader)
+    const read = async (sessionId: string) => (await history.experiment_view(sessionId)).experimentView
+    expect(await read("old")).toBeNull()
     log.commit("old", mode(true))
+    expect(await read("old")).toMatchObject({ name: null, metric: { name: "metric", unit: "" }, active: true, running: false, runs: [] })
     log.commit("old", initialized(0))
     log.commit("old", run(1, 0, 10))
     log.commit("old", initialized(1, "second"))
     log.commit("old", run(2, 1, 20, "crash"))
-    const history = experimentsBackgroundReaders(log.reader)
-    const read = async (sessionId: string) => (await history.experiment_view(sessionId)).experimentView
 
     const view = await read("old")
     expect(view).toMatchObject({ name: "second", segment: 1, running: false, runCounts: { total: 1, kept: 0, crashed: 1 } })
@@ -404,12 +400,5 @@ describe("experiment view protocol projection", () => {
 
     expect(views().at(-1)).toMatchObject({ name: "speed", active: true, running: false })
     projection.dispose()
-  })
-
-  it("shows an active mode without initialization as an empty view", async () => {
-    const log = new FactLog()
-    log.commit("chat-1", mode(true))
-    const view = (await experimentsBackgroundReaders(log.reader).experiment_view("chat-1")).experimentView
-    expect(view).toMatchObject({ name: null, metric: { name: "metric", unit: "" }, active: true, running: false, runs: [] })
   })
 })

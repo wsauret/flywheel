@@ -42,8 +42,9 @@ test("reference turn counts use metadata display paths but review groups canonic
   ])
   assert.equal(toolWorkCounts([call, again], metadata).editedFiles, 4)
   const partialMetadata = new Map<string, MutationFilesView>([...metadata, [again.id, { status: "ready", offset: 0, files: [], nextOffset: 0 }]])
-  assert.equal(toolWorkCounts([call, again], partialMetadata).editedFiles, 3)
-  assert.equal(toolWorkCounts([call, again], partialMetadata).complete, false)
+  const partialCounts = toolWorkCounts([call, again], partialMetadata)
+  assert.equal(partialCounts.editedFiles, 3)
+  assert.equal(partialCounts.complete, false)
   const fold = foldWebTurns(viewOf([person, call, again, answer]), true).rows[1]
   assert.ok(fold?.kind === "turnFold")
   assert.match(turnFoldSummary(fold, metadata).label, /edited 4 files/)
@@ -83,8 +84,9 @@ test("a turn's relative changed paths group by the directory that each call ran 
   assert.deepEqual(files.map(changed => changed.edits.map(edit => [edit.callId, edit.executionCwd])), [[["before", "/project"]], [["after", "/project/.worktrees/w"]]])
 })
 
-test("a settled turn keeps progress visible until folded and restores its rows when opened", () => {
+test("a running turn gains a fold at settlement and restores its progress when opened", () => {
   const view = viewOf([person, narration, command, answer])
+  assert.deepEqual(foldWebTurns(view, false).rows.map(row => row.kind), ["userMessage", "text", "toolGroup", "text"])
   const settled = foldWebTurns(view, true)
   assert.deepEqual(settled.rows.map(row => row.kind), ["userMessage", "turnFold", "text", "toolGroup", "text"])
   const folded = foldWebTurns(view, true, () => false)
@@ -178,8 +180,7 @@ test("turn changes sum parent edits per file and retain call order without child
   } finally { for (const fixture of stored) fixture.reader.dispose() }
 })
 
-test("running, unanswered, direct answers and reported errors stay open, but failed calls can fold", () => {
-  assert.deepEqual(kinds([person, narration, command, answer], false), ["userMessage", "text", "toolGroup", "text"])
+test("unanswered turns, direct answers and reported errors stay open, but failed calls can fold", () => {
   assert.deepEqual(kinds([person, narration, command]), ["userMessage", "text", "toolGroup"])
   assert.deepEqual(kinds([person, command, narration, { kind: "question", toolUseId: "waiting", questions: [], timestamp: 4000 }]), ["userMessage", "toolGroup", "text"])
   assert.deepEqual(kinds([person, answer]), ["userMessage", "text"])
@@ -255,9 +256,12 @@ describe("a turn the window opened inside", () => {
     const paged = folds(viewOf([person, command, narration, answer]), true, unchosen).rows
     const fold = openFold(paged)
     assert.deepEqual(identities(paged), ["userMessage:person", fold.id, ...seen], "every row the reader saw keeps its key")
-    assert.equal(folds(viewOf([person, command, narration, answer]), true, id => id === fold.id ? false : undefined).rows.find(row => row.kind === "turnFold")?.open, false, "the person's close holds against how it arrived")
-    assert.deepEqual(folds(viewOf([person, command, narration, answer, { ...person, id: "next" }]), true, unchosen).rows.map(row => row.kind), ["userMessage", "turnFold", "toolGroup", "text", "text", "userMessage"], "later frames keep it open")
-    assert.deepEqual(createTurnFolds()(viewOf([person, command, narration, answer]), true, unchosen).rows.map(row => row.kind), ["userMessage", "turnFold", "toolGroup", "text", "text"], "a whole turn opens with the same progress")
+    const later = viewOf([person, command, narration, answer, { ...person, id: "next" }])
+    assert.deepEqual(folds(later, false, unchosen).rows.map(row => row.kind), ["userMessage", "turnFold", "toolGroup", "text", "text", "userMessage"], "a new running turn keeps the settled fold")
+    assert.equal(createTurnFolds()(later, false, unchosen).rows.some(row => row.kind === "turnFold"), false, "another session has not seen the answer settle")
+    const close = (id: string) => id === fold.id ? false : undefined
+    assert.deepEqual(folds(later, false, close).rows.map(row => row.kind), ["userMessage", "turnFold", "text", "userMessage"], "the reader can close the settled fold")
+    assert.deepEqual(folds(viewOf([person, command, narration, answer]), true, close).rows.map(row => row.kind), ["userMessage", "turnFold", "text"], "recovery respects the reader's close")
   })
 
   test("stays open through a running frame with no answer yet", () => {
@@ -274,16 +278,6 @@ describe("a turn the window opened inside", () => {
     folds(viewOf([person, command, narration]), false, unchosen)
     const settled = folds(viewOf([person, command, narration, answer]), true, unchosen).rows
     assert.deepEqual(identities(settled), ["userMessage:person", openFold(settled).id, "toolGroup:tool:command", "text:narration", "text:answer"])
-  })
-
-  test("keeps a manual close through recovery independently of another session", () => {
-    const folds = createTurnFolds()
-    folds(viewOf([command, narration, answer]), true, unchosen)
-    const paged = viewOf([person, command, narration, answer])
-    assert.equal(openFold(folds(paged, true, unchosen).rows).open, true, "recovery keeps rows the reader saw")
-    const other = createTurnFolds()
-    assert.equal(openFold(other(paged, true, unchosen).rows).open, true, "another session starts open")
-    assert.deepEqual(folds(paged, true, () => false).rows.map(row => row.kind), ["userMessage", "turnFold", "text"], "the resident session keeps the close")
   })
 })
 

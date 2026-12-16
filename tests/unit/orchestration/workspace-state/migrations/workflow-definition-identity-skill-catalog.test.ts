@@ -102,9 +102,18 @@ describe("reconstructLegacyStepRecord", () => {
 })
 
 describe("migrateDefinitionIdentitySkillCatalog", () => {
-  it("normalizes member names without adopting an identity from a retained workflow file", () => {
+  it("normalizes healthy member names once without adopting identity or rewriting invalid JSON", () => {
     const dbFile = makeDbFile()
+    seedLegacyAggregate(dbFile, "malformed-session")
     seedLegacyAggregate(dbFile, "legacy-session")
+    const malformedPayload = "{{{not-json"
+    const db = new Database(dbFile)
+    try {
+      db.run(
+        "update event set payload = ? where aggregate_id = ? and type = 'workflow.control.initialized'",
+        [malformedPayload, workflowAggregateId("malformed-session")],
+      )
+    } finally { db.close() }
 
     const result = migrate(dbFile)
 
@@ -116,9 +125,17 @@ describe("migrateDefinitionIdentitySkillCatalog", () => {
       bindingIds: [...STEP_IDS],
       hasStepDefinitions: false,
     })
-    const adoptions = adoptionPayloads(dbFile, "legacy-session")
-    expect(adoptions).toEqual([])
+    expect(adoptionPayloads(dbFile, "legacy-session")).toEqual([])
     expect(legacyIdentity(replay(dbFile, "legacy-session").definitionIdentity).bindings.map(({ bindingId }) => bindingId)).toEqual([...STEP_IDS])
+
+    const afterFirst = readRows(dbFile)
+    expect(afterFirst.find(({ aggregateId, type }) =>
+      aggregateId === workflowAggregateId("malformed-session") && type === "workflow.control.initialized")?.payload).toBe(malformedPayload)
+
+    expect(migrate(dbFile)).toEqual({ normalized: [], adopted: [] })
+    expect(readRows(dbFile)).toEqual(afterFirst)
+    expect(migrationFacts(dbFile).map(({ migrationId }) => migrationId))
+      .toEqual([DEFINITION_IDENTITY_UNIFIED_CATALOG_MIGRATION_ID])
   })
 
   it("preserves a legacy-missing handoff contract through representation normalization", () => {
@@ -149,9 +166,9 @@ describe("migrateDefinitionIdentitySkillCatalog", () => {
       ?.payload.includes("overrides")).toBe(false)
   })
 
-  it("reads a paused aggregate from the same attempt under its recorded identity", () => {
+  it("keeps the paused attempt and its companion facts under the recorded step ids", async () => {
     const dbFile = makeDbFile()
-    seedLegacyAggregate(dbFile, "paused-session", { status: "paused" })
+    seedLegacyAggregate(dbFile, "paused-session", { status: "paused", companions: true })
     const staged = replayStaged(dbFile, "paused-session")
 
     expect(migrate(dbFile).adopted).toEqual([])
@@ -161,21 +178,13 @@ describe("migrateDefinitionIdentitySkillCatalog", () => {
     expect(legacyIdentity(resumed.definitionIdentity).bindings.map(({ bindingId }) => bindingId)).toEqual([...STEP_IDS])
     expect(resumed.attempts).toEqual(staged.attempts)
     expect(resumed.frontier).toEqual(staged.frontier)
-  })
-
-  it("keeps the recorded step ids of a named run and its companion facts", async () => {
-    const dbFile = makeDbFile()
-    seedLegacyAggregate(dbFile, "companion-session", { companions: true })
-
-    expect(migrate(dbFile).adopted).toEqual([])
-
-    const queue = await foldedQueue(dbFile, "companion-session")
+    const queue = await foldedQueue(dbFile, "paused-session")
     expect(queue.attempts.map(({ definitionId }) => definitionId)).toEqual([...STEP_IDS])
     expect(queue.attempts.map(({ briefId }) => briefId)).toEqual([...STEP_IDS])
-    expect(contextEntries(dbFile, "companion-session").map(({ definitionId }) => definitionId)).toEqual([SPEC_CREATE_SKILL_ID])
+    expect(contextEntries(dbFile, "paused-session").map(({ definitionId }) => definitionId)).toEqual([SPEC_CREATE_SKILL_ID])
   })
 
-  it("keeps the recorded step ids of an aggregate that does not adopt", async () => {
+  it("normalizes the identity without adopting a changed snapshot or rewriting companion ids", async () => {
     const dbFile = makeDbFile()
     seedLegacyAggregate(dbFile, "drifted-companions", {
       companions: true,
@@ -183,7 +192,10 @@ describe("migrateDefinitionIdentitySkillCatalog", () => {
         stepId === SPEC_CREATE_SKILL_ID ? { ...record, promptBody: `${record.promptBody} ` } : record,
     })
 
-    expect(migrate(dbFile).adopted).toEqual([])
+    expect(migrate(dbFile)).toEqual({ normalized: [workflowAggregateId("drifted-companions")], adopted: [] })
+    expect(adoptionPayloads(dbFile, "drifted-companions")).toEqual([])
+    expect(legacyIdentity(replay(dbFile, "drifted-companions").definitionIdentity).bindings.map(({ bindingId }) => bindingId))
+      .toEqual([...STEP_IDS])
 
     const queue = await foldedQueue(dbFile, "drifted-companions")
     expect(queue.attempts.map(({ definitionId }) => definitionId)).toEqual([...STEP_IDS])
@@ -253,43 +265,6 @@ describe("migrateDefinitionIdentitySkillCatalog", () => {
     expect(queue.attempts.map(({ status }) => status)).toEqual(["completed", "pending", "pending"])
   })
 
-  it("does nothing on a second run", () => {
-    const dbFile = makeDbFile()
-    seedLegacyAggregate(dbFile, "legacy-session")
-    migrate(dbFile)
-    const afterFirst = readRows(dbFile)
-
-    expect(migrate(dbFile)).toEqual({ normalized: [], adopted: [] })
-    expect(readRows(dbFile)).toEqual(afterFirst)
-    expect(migrationFacts(dbFile).map(({ migrationId }) => migrationId))
-      .toEqual([DEFINITION_IDENTITY_UNIFIED_CATALOG_MIGRATION_ID])
-  })
-
-  it("chains after the earlier pass repairs context in place", () => {
-    const dbFile = makeDbFile()
-    seedLegacyAggregate(dbFile, "oldest-session", { omitContextMembers: true })
-
-    migrateWorkflowDefinitionIdentityContext(dbFile, processDirectories)
-    expect(migrate(dbFile).adopted).toEqual([])
-
-    expect(adoptionPayloads(dbFile, "oldest-session").map(({ migrationId }) => migrationId))
-      .toEqual([])
-    expect(legacyIdentity(replay(dbFile, "oldest-session").definitionIdentity).bindings.map(({ bindingId }) => bindingId)).toEqual([...STEP_IDS])
-  })
-
-  it("normalizes the shape but appends no adoption when a recorded snapshot differs", () => {
-    const dbFile = makeDbFile()
-    seedLegacyAggregate(dbFile, "drifted-session", {
-      rewriteSnapshot: (record, stepId) =>
-        stepId === SPEC_CREATE_SKILL_ID ? { ...record, promptBody: `${record.promptBody} ` } : record,
-    })
-
-    expect(migrate(dbFile)).toEqual({ normalized: [workflowAggregateId("drifted-session")], adopted: [] })
-    expect(adoptionPayloads(dbFile, "drifted-session")).toEqual([])
-    expect(legacyIdentity(replay(dbFile, "drifted-session").definitionIdentity).bindings.map(({ bindingId }) => bindingId))
-      .toEqual([...STEP_IDS])
-  })
-
   it("appends no adoption when an identity hash names no recorded snapshot", () => {
     const dbFile = makeDbFile()
     seedLegacyAggregate(dbFile, "hash-mismatch", {
@@ -336,30 +311,6 @@ describe("migrateDefinitionIdentitySkillCatalog", () => {
 
     expect(result).toEqual({ normalized: [workflowAggregateId("ambiguous-session")], adopted: [] })
     expect(adoptionPayloads(dbFile, "ambiguous-session")).toEqual([])
-  })
-
-  it("migrates healthy candidates while leaving invalid JSON byte-identical", () => {
-    const dbFile = makeDbFile()
-    seedLegacyAggregate(dbFile, "malformed-session")
-    seedLegacyAggregate(dbFile, "healthy-session")
-    const malformedPayload = "{{{not-json"
-    const db = new Database(dbFile)
-    db.run(
-      "update event set payload = ? where aggregate_id = ? and type = 'workflow.control.initialized'",
-      [malformedPayload, workflowAggregateId("malformed-session")],
-    )
-    db.close()
-
-    expect(migrate(dbFile)).toEqual({
-      normalized: [workflowAggregateId("healthy-session")],
-      adopted: [],
-    })
-    const verification = new Database(dbFile)
-    const row = verification.query<{ payload: string }, [string]>(
-      "select payload from event where aggregate_id = ? and type = 'workflow.control.initialized'",
-    ).get(workflowAggregateId("malformed-session"))
-    verification.close()
-    expect(row?.payload).toBe(malformedPayload)
   })
 
   it("keeps an unreadable snapshot byte for byte while normalizing its control", () => {

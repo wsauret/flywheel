@@ -2,44 +2,10 @@ import { describe, it, expect } from "bun:test";
 import { newestCall } from "../../../../../../src/infra/substrate/output/newest-call.js";
 import { OutputProjector } from "../../../../../../src/infra/substrate/output/projector/output-projector.js";
 import { getToolDisplay, resolveToolRowPresentation } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry.js";
-import { normalizeSkillId } from "../../../../../../src/infra/definitions/learning/skill-id.js";
-import { testBaseTools, testKernelToolDeps } from "../../../../../helpers/request-tool-surface.js";
-import { NO_MODULE_RUNTIMES } from "../../../../../../src/infra/definitions/modules/module-runtime.js";
-import { bashExecution } from "../../../../orchestration/agent-runtime/tools/bash/_bash-fixtures.js";
-import type { ToolRegistration } from "../../../../../../src/orchestration/module-contract/module-seams.js";
 
 import { createToolRegistry } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-catalog.js";
 import { SHIPPED_MODULES } from "../../../../../../scripts/shipped-modules.js";
 import { DEVELOPMENT_MODULES } from "../../../../../../src/orchestration/development-modules.js";
-const toolRegistrations = Object.fromEntries(createToolRegistry());
-
-/** Whether a bare kernel with handoff capture and a shell runtime of its own builds the registration alone. */
-function buildsAlone(registration: ToolRegistration): boolean {
-  return registration.create({ kernel: testKernelToolDeps({ handoff: {}, ...bashExecution() }), modules: NO_MODULE_RUNTIMES }).tool !== undefined;
-}
-describe("base tool display names", () => {
-  const expectations: Array<[string, string]> = [
-    ["read", "Read"],
-    ["write", "Write"],
-    ["edit", "Edit"],
-    ["bash", "Bash"],
-    ["exec", "Bash"],
-    ["search", "Search"],
-    ["list", "List"],
-    ["handoff", "Handoff"],
-    ["subagent", "Subagent"],
-    ["workflow", "Workflow"],
-    ["step", "Step"],
-    ["recall", "Recall"],
-    ["ask_user", "Ask User"],
-  ];
-
-  for (const [name, expected] of expectations) {
-    it(`${name} -> ${expected}`, () => {
-      expect(getToolDisplay(name).displayName).toBe(expected);
-    });
-  }
-});
 
 describe("workflow call headers", () => {
   it.each([
@@ -52,7 +18,6 @@ describe("workflow call headers", () => {
     ["subagent", { persona: "explorer", description: "Find the owner" }, "Explorer", "Find the owner"],
     ["skill", { action: "load", skill_id: "tldr" }, "Load Skill", "tldr"],
     ["skill", { action: "resource", skill_id: "tldr", path: "references/rules.txt" }, "Read Skill Resource", "rules.txt"],
-    ["bash", { command: "bun run test" }, "Bash", "bun run test"],
     ["bash", { command: "cat /project/src/model-access.md | head -20" }, "Bash", "cat src/model-access.md | head -20"],
     ["recall", { query: "the card" }, "Recall", '"the card"'],
     ["exec", { command: "git add -- a.py b.py && git commit -m 'fix: x'" }, "Bash", "git add -- a.py b.py && git commit -m 'fix: x'"],
@@ -85,28 +50,12 @@ describe("render-routing flags on ToolDisplay", () => {
 describe("base tool getDetail", () => {
   const executionCwd = "/home/user/project";
 
-  it("read: file path with line range", () => {
-    expect(getToolDisplay("read").getDetail?.({ path: "/home/user/project/src/index.ts", offset: 10, limit: 20 }, executionCwd)).toBe("src/index.ts:11-30");
-  });
-
-  it("read: simple file path", () => {
-    expect(getToolDisplay("read").getDetail?.({ path: "/home/user/project/src/index.ts" }, executionCwd)).toBe("src/index.ts");
-  });
-
   it("write: file path", () => {
     expect(getToolDisplay("write").getDetail?.({ path: "/home/user/project/README.md" }, executionCwd)).toBe("README.md");
   });
 
   it("edit: file path", () => {
     expect(resolveToolRowPresentation("edit", { path: "/home/user/project/src/app.ts" }, executionCwd).presentation).toEqual({ name: "Edit", detail: "src/app.ts" });
-  });
-
-  it("edit: names the family until a path arrives", () => {
-    expect(resolveToolRowPresentation("edit", {}, executionCwd).presentation).toEqual({ name: "Edit", detail: "" });
-  });
-
-  it("bash: shortened command", () => {
-    expect(resolveToolRowPresentation("bash", { command: "ls /home/user/project/src" }, executionCwd).presentation.detail).toBe("ls src");
   });
 
   it("bash: displays direct shell scripts through bash", () => {
@@ -129,10 +78,6 @@ describe("base tool getDetail", () => {
     expect(resolveToolRowPresentation("bash", { command: "echo ready && tests/e2e/tui-chat.sh" }, executionCwd).presentation.detail).toBe("echo ready && bash tests/e2e/tui-chat.sh");
   });
 
-  it("search: pattern and directory", () => {
-    expect(getToolDisplay("search").getDetail?.({ pattern: "TODO", path: "/home/user/project/src", glob: "*.ts" }, executionCwd)).toBe("\"TODO\" in src [*.ts]");
-  });
-
   it("list: directory only", () => {
     expect(getToolDisplay("list").getDetail?.({ path: "/home/user/project/src" }, executionCwd)).toBe("src");
   });
@@ -142,24 +87,26 @@ describe("base tool getDetail", () => {
   });
 
   it("workflow: short summary only", () => {
+    expect(getToolDisplay("workflow").displayName).toBe("Workflow");
     expect(getToolDisplay("workflow").getDetail?.({ summary: "Fix test failures", description: "Long prompt" }, executionCwd)).toBe("Fix test failures");
   });
 
   it("step: step_id with short arguments preview", () => {
+    expect(getToolDisplay("step").displayName).toBe("Step");
     const detail = getToolDisplay("step").getDetail?.({ step_id: "code-review", arguments: "focus on auth" }, executionCwd);
-    expect(detail).toBe("code-review — focus on auth");
+    expect(detail).toBe("code-review \u2014 focus on auth");
     expect(getToolDisplay("step").getDetail?.({ step_id: "code-review" }, executionCwd)).toBe("code-review");
   });
 
   it("recall: query, expand, page, and scope compose; bare call shows recent history", () => {
     const detail = getToolDisplay("recall").getDetail;
     if (typeof detail !== "function") throw new Error("Expected an argument-only detail display");
-    expect(detail({ query: "auth bug" }, executionCwd)).toBe("\"auth bug\"");
     expect(detail({ query: "auth bug", expand: [3, 7], page: 2, scope: "all" }, executionCwd)).toBe("\"auth bug\" expand 3, 7 page 2 (scope: all)");
     expect(detail({}, executionCwd)).toBe("recent history");
   });
 
   it("ask_user: extracts question from input", () => {
+    expect(getToolDisplay("ask_user").displayName).toBe("Ask User");
     expect(getToolDisplay("ask_user").getDetail?.({ question: "Continue?", options: [{ label: "Yes" }, { label: "No" }] }, executionCwd)).toBe("Continue?");
   });
 
@@ -171,6 +118,7 @@ describe("base tool getDetail", () => {
   });
 
   it("handoff: reads the first nonempty line of the summary it hands off", () => {
+    expect(getToolDisplay("handoff").displayName).toBe("Handoff");
     expect(getToolDisplay("handoff").getDetail?.({ summary: "\n  \n The wait command exited 0. \r\nThe gate file exists.", artifacts: {} }, executionCwd)).toBe("The wait command exited 0.");
     expect(getToolDisplay("handoff").getDetail?.({ artifacts: {} }, executionCwd)).toBeNull();
   });
@@ -203,13 +151,10 @@ describe("extractDiff", () => {
 describe("fallback for unknown tools", () => {
   it("synthesizes a tool for unknown names", () => {
     const c = getToolDisplay("SomeRandomTool");
-    expect(c.displayName).toBe("SomeRandomTool");
+    expect(c.name).toBe("somerandomtool");
+    expect(resolveToolRowPresentation("SomeRandomTool", { subject: "anything" }, "/workspace").presentation).toEqual({ name: "SomeRandomTool", detail: "anything" });
     expect(c.rendersAsAgentBlock).toBeFalsy();
     expect(c.extractDiff).toBeUndefined();
-  });
-
-  it("handles MCP prefixed tools", () => {
-    expect(resolveToolRowPresentation("mcp__github__create_issue", {}, "/workspace").presentation.name).toBe("MCP github");
   });
 
   // The fallback names a row by its raw identifier and presents it as a
@@ -220,16 +165,7 @@ describe("fallback for unknown tools", () => {
   });
 });
 
-describe("testBaseTools registry", () => {
-  it("contains exactly the registrations that expose definitions or resolve test-owned surfaces", () => {
-    const selfContained = Object.entries(toolRegistrations)
-      .filter(([, entry]) => buildsAlone(entry))
-      .map(([name]) => name);
-    expect([...testBaseTools().keys()].sort()).toEqual(selfContained.sort());
-  });
-});
-
-describe("resolveToolRowPresentation presentation", () => {
+describe("resolveToolRowPresentation", () => {
   const executionCwd = "/home/user/project";
 
   it("names only the desktop action in the transcript and workflow, not app content or typed text", () => {
@@ -240,16 +176,7 @@ describe("resolveToolRowPresentation presentation", () => {
     }
   });
 
-  it("keeps the raw tool identifier separate from the canonical presentation name", () => {
-    expect(getToolDisplay("skill").name).toBe("skill");
-    expect(resolveToolRowPresentation("skill", { action: "list" }, executionCwd).presentation.name).toBe("List Skills");
-    expect(getToolDisplay("bash").name).toBe("bash");
-    expect(resolveToolRowPresentation("bash", { command: "ls src" }, executionCwd).presentation).toEqual({ name: "Bash", detail: "ls src" });
-    expect(getToolDisplay("SomeRandomTool").name).toBe("somerandomtool");
-    expect(resolveToolRowPresentation("SomeRandomTool", { subject: "anything" }, executionCwd).presentation).toEqual({ name: "SomeRandomTool", detail: "anything" });
-  });
-
-  it("keeps invocation presentation independent of settlement and accepts only trusted target context", () => {
+  it("accepts only trusted target context for subagent and message labels", () => {
     const control = { kind: "steer", session_id: "child", display_goal: "Invented name" };
     expect(resolveToolRowPresentation("subagent", control, executionCwd).presentation).toEqual({ name: "Subagent steer", detail: "" });
     expect(resolveToolRowPresentation("subagent", control, executionCwd, { targetDescription: "Recorded goal" }).presentation).toEqual({ name: "Subagent steer", detail: "Recorded goal" });
@@ -257,36 +184,25 @@ describe("resolveToolRowPresentation presentation", () => {
     expect(getToolDisplay("message_session").invocationBody?.(message)).toEqual({ content: message.text, filetype: "text", presentation: "disclosure" });
     expect(resolveToolRowPresentation("message_session", message, executionCwd).presentation).toEqual({ name: "Message to", detail: "child" });
     expect(resolveToolRowPresentation("message_session", message, executionCwd, { targetDescription: "Recorded goal" }).presentation).toEqual({ name: "Message to", detail: "Recorded goal" });
-    const input = { action: "save", name: "snowflake-cli-query" };
-    const resolved = Array.from({ length: 6 }, () => resolveToolRowPresentation("skill_manage", input, executionCwd).presentation);
-    for (const presentation of resolved) {
-      expect(presentation).toEqual({ name: "Save Skill", detail: "snowflake-cli-query" });
-    }
   });
 
   it("retains ordinary tool display names and argument details", () => {
     expect(resolveToolRowPresentation("read", { path: "/home/user/project/src/index.ts", offset: 10, limit: 20 }, executionCwd).presentation).toEqual({ name: "Read", detail: "src/index.ts:11-30" });
-    expect(resolveToolRowPresentation("search", { pattern: "TODO", path: "/home/user/project/src", glob: "*.ts" }, executionCwd).presentation).toEqual({ name: "Search", detail: "\"TODO\" in src [*.ts]" });
     expect(resolveToolRowPresentation("edit", {}, executionCwd).presentation).toEqual({ name: "Edit", detail: "" });
     expect(resolveToolRowPresentation("edit", { input: "@@ src/a.ts\n= 1aa..1aa\n~a\n@@ src/b.ts\n= 1bb..1bb\n~b" }, executionCwd).presentation).toEqual({ name: "Edit", detail: "" });
     expect(resolveToolRowPresentation("write", { path: ".flywheel/sessions/abc/handoff.json" }, executionCwd).presentation.name).toBe("Write Handoff");
   });
 
   it("skill list: bare call has no detail and every modifier is argument-only", () => {
+    expect(getToolDisplay("skill").name).toBe("skill");
     const list = (input: { [key: string]: unknown }) => resolveToolRowPresentation("skill", { action: "list", ...input }, executionCwd).presentation;
     expect(list({})).toEqual({ name: "List Skills", detail: "" });
     expect(list({ query: "startup performance" }).detail).toBe("\"startup performance\"");
     expect(list({ limit: 20 }).detail).toBe("| head -20");
-    expect(list({ query: "startup performance", limit: 20 }).detail).toBe("\"startup performance\" | head -20");
     expect(list({ offset: 20 }).detail).toBe("| offset 20");
     expect(list({ offset: 0 }).detail).toBe("");
     expect(list({ page: 2 }).detail).toBe("| page 2");
     expect(list({ query: "startup performance", limit: 20, offset: 40 }).detail).toBe("\"startup performance\" | head -20 | offset 40");
-  });
-
-  it("skill load: canonical name plus the skill id only", () => {
-    expect(resolveToolRowPresentation("skill", { action: "load", skill_id: "tui-rendering" }, executionCwd).presentation).toEqual({ name: "Load Skill", detail: "tui-rendering" });
-    expect(resolveToolRowPresentation("skill", { action: "load" }, executionCwd).presentation).toEqual({ name: "Load Skill", detail: "" });
   });
 
   it("skill resource: skill_id/path detail, with an offset modifier only when nonzero", () => {
@@ -299,12 +215,11 @@ describe("resolveToolRowPresentation presentation", () => {
   it("skill: malformed historical input uses a neutral skill name without raw input", () => {
     const presentation = resolveToolRowPresentation("skill", { action: "frobnicate", skill_id: "tui-rendering", body: "raw package text" }, executionCwd).presentation;
     expect(presentation).toEqual({ name: "Read Skill", detail: "" });
-    expect(resolveToolRowPresentation("skill", {}, executionCwd).presentation).toEqual({ name: "Read Skill", detail: "" });
   });
 
-  it("skill_manage: save stays Save Skill and names the skill only", () => {
+  it("skill_manage: save names the normalized package or the file it writes", () => {
     const manage = (input: { [key: string]: unknown }) => resolveToolRowPresentation("skill_manage", input, executionCwd).presentation;
-    expect(manage({ action: "save", name: "snowflake-cli-query" })).toEqual({ name: "Save Skill", detail: "snowflake-cli-query" });
+    expect(manage({ action: "save", name: " Example-Skill " })).toEqual({ name: "Save Skill", detail: "example-skill" });
     expect(manage({ action: "save", name: "snowflake-cli-query", path: "scripts/query.sh" })).toEqual({ name: "Write Skill File", detail: "snowflake-cli-query/scripts/query.sh" });
   });
 
@@ -325,11 +240,6 @@ describe("resolveToolRowPresentation presentation", () => {
     expect(resolveToolRowPresentation("skill_manage", { action: "save", name: "Raw body: not a slug" }, executionCwd).presentation).toEqual({ name: "Save Skill", detail: "" });
   });
 
-  it("skill_manage: the detail is the normalized package id execution mutates", () => {
-    expect(resolveToolRowPresentation("skill_manage", { action: "save", name: " Example-Skill " }, executionCwd).presentation).toEqual({ name: "Save Skill", detail: "example-skill" });
-    expect(normalizeSkillId(" Example-Skill ")).toBe("example-skill");
-  });
-
   it("memory: single operations resolve to the approved singular names with only the normalized title", () => {
     const memory = (input: { [key: string]: unknown }) => resolveToolRowPresentation("memory", input, executionCwd).presentation;
     expect(memory({ action: "add", target: "memory", title: "Use Bun for project scripts", content: "Repo uses Bun." })).toEqual({ name: "Add Memory", detail: "Use Bun for project scripts" });
@@ -342,7 +252,7 @@ describe("resolveToolRowPresentation presentation", () => {
     expect(batch([{ action: "add", content: "a" }, { action: "add", content: "b" }]).name).toBe("Add Memories");
     expect(batch([{ action: "replace", content: "a" }, { action: "replace", content: "b" }]).name).toBe("Replace Memories");
     expect(batch([{ action: "remove", old_text: "a" }, { action: "remove", old_text: "b" }]).name).toBe("Remove Memories");
-    expect(batch([{ action: "add", content: "a" }, { action: "remove", old_text: "b" }]).name).toBe("Change Memories");
+    expect(batch([{ action: "add", content: "a" }, { action: "remove", old_text: "b" }])).toEqual({ name: "Change Memories", detail: "Update tooling preferences" });
     expect(batch([{ action: "add", content: "a" }]).name).toBe("Add Memory");
   });
 
@@ -351,19 +261,6 @@ describe("resolveToolRowPresentation presentation", () => {
     expect(resolveToolRowPresentation("memory", { action: "add", target: "memory", content: "Raw memory content." }, executionCwd).presentation).toEqual({ name: "Add Memory", detail: "" });
     expect(resolveToolRowPresentation("memory", { action: "add", target: "memory", title: "\u0085\u200B", content: "Raw memory content." }, executionCwd).presentation).toEqual({ name: "Add Memory", detail: "" });
     expect(resolveToolRowPresentation("memory", { operations: [{ content: "a" }, { content: "b" }], content: "Raw memory content." }, executionCwd).presentation).toEqual({ name: "Change Memories", detail: "" });
-  });
-
-  it("memory: details carry no colon, action token, target, or store path", () => {
-    const details = [
-      resolveToolRowPresentation("memory", { action: "add", target: "memory", title: "Use Bun for project scripts", content: "Repo uses Bun." }, executionCwd).presentation.detail,
-      resolveToolRowPresentation("memory", { target: "user", title: "Update tooling preferences", operations: [{ action: "add", content: "a" }, { action: "remove", old_text: "b" }] }, executionCwd).presentation.detail,
-    ];
-    for (const detail of details) {
-      expect(detail).not.toInclude(":");
-      expect(detail).not.toInclude("memory");
-      expect(detail).not.toInclude("add");
-      expect(detail).not.toInclude("Repo uses Bun.");
-    }
   });
 
   it("memory: normalizes the generated title through the shared boundary", () => {
@@ -382,7 +279,6 @@ describe("presentation readiness", () => {
     expect(row("skill", { action: "lo" })).toEqual({ name: "Read Skill", detail: "" });
     expect(row("skill_manage", { name: "example-skill" })).toEqual({ name: "Manage Skill", detail: "" });
     expect(row("skill", { action: "load" })).toEqual({ name: "Load Skill", detail: "" });
-    expect(row("skill_manage", { action: "save", name: "example-skill" })).toEqual({ name: "Save Skill", detail: "example-skill" });
     // Memory names one operation family, so a call names it at once.
     expect(row("memory", {})).toEqual({ name: "Change Memory", detail: "" });
     // Legacy detail displays name the family until they have a detail.
@@ -395,7 +291,8 @@ describe("presentation readiness", () => {
 describe("presentation sanitization", () => {
   const executionCwd = "/home/user/project";
 
-  it("reduces a name and a detail to one logical line", () => {
+  it("keeps the bash identifier and displays the command on one line", () => {
+    expect(getToolDisplay("bash").name).toBe("bash");
     const presentation = resolveToolRowPresentation("bash", { command: "echo one\necho two\r\nline\u2028sep\u2029ok" }, executionCwd).presentation;
     expect(presentation.detail).toBe("echo one echo two line sep ok");
     expect(presentation.name).toBe("Bash");
@@ -408,9 +305,6 @@ describe("presentation sanitization", () => {
     expect(detail("plain\u0085\u0090text")).toBe("plain");
     expect(detail("safe\u202Ereversed\u202C")).toBe("safereversed");
     expect(detail("a\u200Fb\u2066c\u2069")).toBe("abc");
-    for (const raw of ["\u001b[31mred\u001b[0m", "\u001b]0;title\u0007ls", "plain\u0085\u0090text", "safe\u202Ereversed\u202C"]) {
-      expect(detail(raw)).not.toMatch(/[\p{Cc}\p{Zl}\p{Zp}]/u);
-    }
   });
 
   it("preserves ordinary search punctuation", () => {

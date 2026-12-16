@@ -328,23 +328,6 @@ afterEach(async () => {
   await disposeSavePointContext(ctx);
 });
 
-describe("ConversationTreeWriter — idle vs in-turn writes", () => {
-  it("queues a follow-up user message that arrives while in-turn", async () => {
-    const writer = createConversationTreeWriter({ tree });
-    await writer.commitUserTurn(userMessage("first"));
-    writer.beginTurn();
-    // User sends a follow-up before the previous turn settles.
-    const queuedId = await writer.commitUserTurn(userMessage("queued"));
-    const beforeFlush = await readEntries(tree);
-    expect(queuedId).toBeNull();
-    expect(beforeFlush.length).toBe(1); // first only — queued is pending
-    await writer.flushSavePoint();
-    const afterFlush = await readEntries(tree);
-    expect(afterFlush.length).toBe(2);
-    expect(messageContent(afterFlush[1])?.content).toBe("queued");
-  });
-});
-
 describe("ConversationTreeWriterController — commit ids", () => {
   it("returns a durable entry id while idle and null for in-turn buffered commits", async () => {
     const controller = createConversationTreeWriterController({
@@ -361,6 +344,11 @@ describe("ConversationTreeWriterController — commit ids", () => {
       expect(entryId).toBe(branch[0]!.id);
       controller.beginTurn();
       await expect(controller.commitUserTurn("buffered")).resolves.toBeNull();
+      expect(await readEntries(tree)).toHaveLength(1);
+      await controller.flushSavePoint();
+      const flushed = await readEntries(tree);
+      expect(flushed).toHaveLength(2);
+      expect(messageContent(flushed[1])?.content).toBe("buffered");
     } finally {
       await controller.dispose();
     }
@@ -368,7 +356,7 @@ describe("ConversationTreeWriterController — commit ids", () => {
 });
 
 describe("ConversationTreeWriter — save-point flush ordering", () => {
-  it("flushes pending entries in request order with a single batch and preserves parent links", async () => {
+  it("flushes pending entries in request order and preserves parent links", async () => {
     const writer = createConversationTreeWriter({ tree });
     await writer.commitUserTurn(userMessage("ask"));
     writer.beginTurn();
@@ -467,16 +455,10 @@ describe("ConversationTreeWriter — flush race", () => {
 describe("ConversationTree — projection gate", () => {
   it("refuses a batch that would project adjacent complete assistant messages", async () => {
     await tree.appendMessage(userMessage("hi"));
-    await tree.appendMessage(assistantMessage("first"));
+    expect((await tree.appendMessages([assistantMessage("first")])).kind).toBe("committed");
     const outcome = await tree.appendMessages([assistantMessage("second")]);
     expect(outcome.kind).toBe("notCommitted");
     expect((await readEntries(tree)).length).toBe(2);
-  });
-
-  it("accepts a trailing assistant (prefill resolves at the next user turn)", async () => {
-    await tree.appendMessage(userMessage("hi"));
-    const outcome = await tree.appendMessages([assistantMessage("answer")]);
-    expect(outcome.kind).toBe("committed");
   });
 
   it("preserves incomplete assistant before continuation", async () => {

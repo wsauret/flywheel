@@ -9,9 +9,8 @@ import { createSessionManager } from "../../../../src/orchestration/session/mana
 import { createSessionFactWriter } from "../../../../src/orchestration/session/persistence/session-fact-writer"
 import { contextEvent, recordRuntimeEvent } from "./_budget-store-fixtures"
 import { createSessionViewLoader, toSessionView } from "../../../../src/orchestration/app-service/projections/session-view"
-import { createConversationTree, tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
+import { openExistingTree } from "./_transcript-projection-fixtures"
 import type { SessionEntry } from "../../../../src/orchestration/session-store/types"
-import { createStoredSession } from "./_session-metadata-test-helpers"
 import { loadQueueSnapshotFromReader } from "../../../../src/workflows/vm/recovery/workflow-view"
 import { publishTestWorkflow, startTestWorkflowMember } from "./_session-manager-fixtures"
 import { entryRuntimeDefaults } from "../../../../src/orchestration/session-store/entry-defaults"
@@ -29,46 +28,6 @@ afterEach(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true })
 })
 
-function baseSession(lifecycleState: "active" | "inactive" = "inactive") {
-  return {
-    label: "Saved session",
-    lastUpdated: "2026-05-08T00:00:00.000Z",
-    lifecycleState,
-    name: "Saved session",
-    executionCwd: tmpDir,
-    createdAt: "2026-05-08T00:00:00.000Z",
-  }
-}
-
-// Loadability is tree-gated (audit item 13): a durable chat opens iff its
-// conversation has a committed user turn. Opens the manager-minted tree when it
-// exists; mints one for fixtures written via raw metadata (createStoredSession
-// bypasses the manager).
-async function commitUserTurn(conversationId: string, sessionId: string): Promise<void> {
-  const options = { conversationId, sessionId, store: asAsyncEventReadSurface(reader), writer: asAsyncEventWriter(reader) }
-  const tree = await tryOpenConversationTree(options)
-    ?? await createConversationTree(options)
-  await tree.appendMessage({ kind: "user", content: "hello" })
-  await tree.dispose()
-}
-
-async function recordBudget(sessionId: string, opts: { cost?: number; input?: number; output?: number; contextPrompt?: number; contextWindow?: number }): Promise<void> {
-  const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(reader) })
-  if (opts.cost !== undefined || opts.input !== undefined || opts.output !== undefined) {
-    await recordRuntimeEvent(writer.record, {
-      type: "model.turn.completed",
-      data: {
-        total_cost_usd: opts.cost ?? 0,
-        usage: { input_tokens: opts.input ?? 0, output_tokens: opts.output ?? 0 },
-      },
-    })
-  }
-  if (opts.contextPrompt !== undefined || opts.contextWindow !== undefined) {
-    await recordRuntimeEvent(writer.record, contextEvent(opts.contextPrompt ?? 0, opts.contextWindow ?? 0))
-  }
-  writer.dispose()
-}
-
 async function memberSession() {
   const manager = createSessionManager({ projectRoot: tmpDir, executionCwd: tmpDir, store: reader })
   const workflowId = await publishTestWorkflow(manager)
@@ -84,22 +43,7 @@ describe("toSessionView", () => {
       runner: null,
       conversationId: "conv-awaiting",
       description: "Awaiting chat",
-      outputBlocks: () => [],
-      outputSequenceStart: 0,
-      streamingToolText: {},
-      tokens: 0,
-      cost: 0,
-      contextPercent: 0,
-      streamingOutputChars: 0,
-      contextPromptTokens: 0,
-      startedAt: 1,
-      streamPhase: null,
       runnerState: "awaiting_user",
-      streamingStartedAt: null,
-      accumulatedActiveMs: 0,
-      connectionState: "connected",
-      compactionStartedAt: null,
-      activeSubagents: new Set<string>(),
     } satisfies Extract<SessionEntry, { kind: "chat" }>
 
     const view = toSessionView("chat-awaiting", entry, "active")
@@ -114,9 +58,15 @@ function loadView(sessionId: string) {
 }
 
 describe("session view loading", () => {
-  it("loads a workflow member's own output and budget independently from the run queue", async () => {
+  it("loads a workflow member's own tokens and rounded context usage independently from the run queue", async () => {
     const { sessionId, workflowId } = await memberSession()
-    await recordBudget(sessionId, { cost: 0.25, input: 30, output: 12, contextPrompt: 50, contextWindow: 100 })
+    const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(reader) })
+    await recordRuntimeEvent(writer.record, {
+      type: "model.turn.completed",
+      data: { total_cost_usd: 0.25, usage: { input_tokens: 30, output_tokens: 12 } },
+    })
+    await recordRuntimeEvent(writer.record, contextEvent(10_447, 1_050_000))
+    writer.dispose()
 
     const view = await loadView(sessionId)
 
@@ -125,47 +75,42 @@ describe("session view loading", () => {
     // Durable views carry no rendered blocks: the indexed range reader serves them.
     expect(view.outputBlocks).toEqual([])
     expect(view.workflowMembership.workflowId).toBe(workflowId)
+    expect(await loadView(workflowId)).toBeNull()
     const queue = await loadQueueSnapshotFromReader(asAsyncEventReadSurface(reader), workflowId)
     expect(queue?.attempts).toHaveLength(1)
     expect(queue?.attempts[0]?.status).toBe("running")
     expect("attempts" in view).toBe(false)
     expect(view.tokens).toBe(42)
-    expect(view.contextPercent).toBe(50)
+    expect(view.contextPercent).toBe(1)
   })
 
-  it("rounds persisted context utilization for restored views", async () => {
-    const { sessionId } = await memberSession()
-    await recordBudget(sessionId, { contextPrompt: 10447, contextWindow: 1050000 })
-
-    const view = await loadView(sessionId)
-
-    expect(view?.contextPercent).toBe(1)
-  })
-
-  it("does not expose a non-session workflow through the session view", async () => {
+  it("returns no view before a chat exists or before its first user turn, then loads seed context and duration", async () => {
     const manager = createSessionManager({ projectRoot: tmpDir, executionCwd: tmpDir, store: reader })
-    const sessionId = await publishTestWorkflow(manager)
+    const conversationId = "conv-1"
+    const sessionId = "chat-1"
+    expect(await loadView(sessionId)).toBeNull()
+    await manager.createChat({ id: sessionId, conversationId, initialState: "inactive" })
+    await manager.updateChatMetadata(sessionId, { seedContext: "Workflow summary" })
+    expect(await loadView(sessionId)).toBeNull()
 
-    const view = await loadView(sessionId)
-
-    expect(view).toBeNull()
-  })
-
-  it("loads chat view with conversation id", async () => {
-    const sessionId = await createStoredSession({ ...baseSession("inactive"), kind: "chat", command: "chat", conversationId: "conv-1" }, tmpDir, "chat-1")
-    await commitUserTurn("conv-1", sessionId)
-    await createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(reader) }).record({
+    const tree = await openExistingTree({ conversationId, sessionId, store: reader })
+    await tree.appendMessage({ kind: "user", content: "hello" })
+    tree.dispose()
+    const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(reader) })
+    await writer.record({
       type: "session.duration.recorded",
       version: 1,
       actor: "flywheel",
       payload: { accumulatedActiveMs: 123_000 },
     })
 
+    writer.dispose()
     const view = await loadView(sessionId)
 
     expect(view?.kind).toBe("chat")
     if (view?.kind !== "chat") throw new Error("expected chat view")
-    expect(view.conversationId).toBe("conv-1")
+    expect(view.conversationId).toBe(conversationId)
+    expect(view.seedContext).toBe("Workflow summary")
     // The chat loads because its tree has a user turn; the view carries no blocks.
     expect(view.outputBlocks).toEqual([])
     expect(view.activity).toBe("absent")
@@ -173,66 +118,40 @@ describe("session view loading", () => {
     expect(view.accumulatedActiveMs).toBe(123_000)
     expect("steps" in view).toBe(false)
   })
-
-  it("loads chat seed context", async () => {
-    const sessionId = await createStoredSession({ ...baseSession("inactive"), kind: "chat", command: "chat", conversationId: "conv-seed", seedContext: "Workflow summary" }, tmpDir, "chat-seed")
-    await commitUserTurn("conv-seed", sessionId)
-
-    const view = await loadView(sessionId)
-
-    expect(view?.kind).toBe("chat")
-    if (view?.kind !== "chat") throw new Error("expected chat view")
-    expect(view.seedContext).toBe("Workflow summary")
-  })
-
-  it("returns null for missing session", async () => {
-    expect(await loadView("missing")).toBeNull()
-  })
-
-
-  it("gates chat loadability on the tree, not the render index", async () => {
-    const mgr = createSessionManager({ projectRoot: tmpDir, executionCwd: tmpDir, store: reader })
-    // A chat with no committed user turn is not a conversation (recovery
-    // tombstones it) -- not loadable.
-    const outputOnlyChat = await mgr.createChat({ name: "Output only", initialState: "inactive" })
-    expect(await loadView(outputOnlyChat)).toBeNull()
-
-    // A chat with a committed user turn and zero rendered output IS loadable.
-    const committedChat = await mgr.createChat({ name: "Committed", initialState: "inactive" })
-    const conversationId = (await mgr.listMetadata()).sessions.find((s) => s.id === committedChat)!.conversationId!
-    await commitUserTurn(conversationId, committedChat)
-    expect((await loadView(committedChat))?.kind).toBe("chat")
-  })
-
 })
 
 describe("createSessionViewLoader", () => {
-  it("dedupes concurrent loads but re-reads after settlement", async () => {
+  it("shares only queued loads and refreshes the label after settlement", async () => {
     const { manager, sessionId } = await memberSession()
-    const loader = createSessionViewLoader({ reader: asAsyncEventReadSurface(reader), projectionReader: asAsyncEventReadSurface(reader) })
+    const surface = asAsyncEventReadSurface(reader)
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const loader = createSessionViewLoader({
+      reader: surface,
+      projectionReader: {
+        ...surface,
+        async readPage(...args) {
+          const page = await surface.readPage(...args)
+          started.resolve()
+          await release.promise
+          return page
+        },
+      },
+    })
 
-    const [first, second] = await Promise.all([loader.load(sessionId), loader.load(sessionId)])
-    expect(first).toBe(second)
-
-    await manager.updateLabel(sessionId, { label: "Completed work" }, "user")
-    const later = await loader.load(sessionId)
-
-    expect(later).not.toBe(first)
-    expect(later?.description).toBe("Completed work")
-  })
-
-  it("reads again for a load asked for after a running load started", async () => {
-    const { manager, sessionId } = await memberSession()
-    const loader = createSessionViewLoader({ reader: asAsyncEventReadSurface(reader), projectionReader: asAsyncEventReadSurface(reader) })
-
+    await manager.updateLabel(sessionId, { label: "Started" }, "user")
     const running = loader.load(sessionId)
-    // One microtask lets the running load start before the write commits.
-    await Promise.resolve()
+    await started.promise
+    await manager.updateLabel(sessionId, { label: "In progress" }, "user")
+    const queued = loader.load(sessionId)
+    const shared = loader.load(sessionId)
+    release.resolve()
+    const [earlier, current, same] = await Promise.all([running, queued, shared])
+    expect(earlier?.description).toBe("Started")
+    expect(current?.description).toBe("In progress")
+    expect(same).toBe(current)
     await manager.updateLabel(sessionId, { label: "Completed work" }, "user")
-    const asked = loader.load(sessionId)
-
-    expect(await asked).not.toBe(await running)
-    const view = await asked
-    expect(view?.description).toBe("Completed work")
+    expect((await loader.load(sessionId))?.description).toBe("Completed work")
+    expect(current?.description).toBe("In progress")
   })
 })

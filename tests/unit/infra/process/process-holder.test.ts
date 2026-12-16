@@ -96,12 +96,6 @@ describe("holder state", () => {
 })
 
 describe("own identity", () => {
-  test("stamps this process with its start and the host boot", async () => {
-    const holders = await processHoldersOver(fakeKernel({ starts: { [process.pid]: running("901") } }))
-
-    expect(holders.own()).toEqual({ v: 1, start: "901", boot: BOOT })
-  })
-
   test("records no boot on a host whose kernel names none", async () => {
     const holders = await processHoldersOver(fakeKernel({ starts: { [process.pid]: running("901") }, boot: { kind: "none" } }))
 

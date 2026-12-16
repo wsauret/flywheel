@@ -99,36 +99,32 @@ describe("installCrashPolicy", () => {
 
     policy.unhandledRejection(abortReason())
     policy.unhandledRejection(abortReason())
-    policy.unhandledRejection(new Error("request lost"))
+    const failure = new Error("request lost")
+    policy.unhandledRejection(failure)
 
     expect(records.map((record) => record.fields.count)).toEqual([undefined, 1])
-    expect(fatals).toHaveLength(1)
+    expect(fatals).toEqual([{ error: failure, kind: "unhandled rejection" }])
   })
 
-  test("gives a TimeoutError and a plain Error rejection to the fatal function", () => {
-    for (const reason of [new DOMException("The operation timed out.", "TimeoutError"), new Error("request lost")]) {
-      const { policy, fatals, records } = recordedPolicy()
-      policy.unhandledRejection(reason)
-      expect(fatals).toEqual([{ error: reason, kind: "unhandled rejection" }])
-      expect(records).toEqual([])
-    }
+  test("treats a timeout rejection as fatal, not as a withdrawn operation", () => {
+    const { policy, fatals, records } = recordedPolicy()
+    const reason = new DOMException("The operation timed out.", "TimeoutError")
+
+    policy.unhandledRejection(reason)
+
+    expect(fatals).toEqual([{ error: reason, kind: "unhandled rejection" }])
+    expect(records).toEqual([])
   })
 
-  test("gives every uncaught exception to the fatal function, an abort-named one too", () => {
-    const { policy, fatals } = recordedPolicy()
+  test("treats an uncaught abort as fatal and exits immediately on a second failure", () => {
+    const { policy, fatals, exits } = recordedPolicy()
     const reason = abortReason()
 
     policy.uncaughtException(reason)
-
     expect(fatals).toEqual([{ error: reason, kind: "uncaught exception" }])
-  })
+    expect(exits()).toBe(0)
 
-  test("a second fatal failure while the fatal function runs ends the process without it", () => {
-    const { policy, fatals, exits } = recordedPolicy()
-
-    policy.uncaughtException(new Error("corrupt state"))
     policy.unhandledRejection(new Error("request lost"))
-
     expect(fatals).toHaveLength(1)
     expect(exits()).toBe(1)
   })

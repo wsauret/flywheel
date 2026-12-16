@@ -39,7 +39,7 @@ function fakeSecurity(options: { readonly keepsSettings?: boolean; readonly fail
 }
 
 describe("the token store of a macOS login", () => {
-  test("is a private keychain, made once with a password that never reaches a command line, and named as the only and default keychain of the login's home before each launch", async () => {
+  test("reuses the private default keychain without exposing its password and refuses to replace it if the password file disappears", async () => {
     const loginDir = temporaryDirectory("flywheel-antigravity-keychain-")
     const security = fakeSecurity()
     const home = join(loginDir, "home")
@@ -72,6 +72,10 @@ describe("the token store of a macOS login", () => {
     expect(security.calls.every((call) => JSON.stringify(call.env) === JSON.stringify({ HOME: home }))).toBe(true)
     // `security` keeps a home's search list only in a preferences folder that exists.
     expect(existsSync(join(home, "Library", "Preferences"))).toBe(true)
+
+    rmSync(join(loginDir, "keychain-password"))
+    await expect(prepareTokenStore(loginDir, { platform: "darwin", run: security.run })).rejects.toMatchObject({ reason: "keychain-unprepared" })
+    expect(security.calls.filter((call) => call.words[0] === "create-keychain")).toHaveLength(1)
   })
 
   test("is refused before any launch when the keychain settings do not read back, as when `security` keeps no search list", async () => {
@@ -93,16 +97,6 @@ describe("the token store of a macOS login", () => {
     await expect(prepareTokenStore(loginDir, { platform: "darwin", run: security.run })).rejects.toMatchObject({ reason: "keychain-unprepared" })
     expect(await prepareTokenStore(loginDir, { platform: "darwin", run: security.run })).toBe("private-keychain")
     expect(security.calls.filter((call) => call.words[0] === "set-keychain-settings")).toHaveLength(2)
-    expect(security.calls.filter((call) => call.words[0] === "create-keychain")).toHaveLength(1)
-  })
-
-  test("is refused when its password file is gone, and no new keychain replaces the one that holds the token", async () => {
-    const loginDir = temporaryDirectory("flywheel-antigravity-keychain-")
-    const security = fakeSecurity()
-    await prepareTokenStore(loginDir, { platform: "darwin", run: security.run })
-    rmSync(join(loginDir, "keychain-password"))
-
-    await expect(prepareTokenStore(loginDir, { platform: "darwin", run: security.run })).rejects.toMatchObject({ reason: "keychain-unprepared" })
     expect(security.calls.filter((call) => call.words[0] === "create-keychain")).toHaveLength(1)
   })
 })

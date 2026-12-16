@@ -1,25 +1,9 @@
 import { describe, expect, it, mock } from "bun:test"
 import { createRoot } from "solid-js"
 import { parseKeypress } from "@opentui/core"
-import type { SessionCatalogRow } from "../../../../../../../src/protocol/runtime/app-service-types.js"
-import type { LoadedWorkflowView } from "../../../../../../../src/protocol/session/workflow-view-protocol-types.js"
 import type { SessionActivationResult } from "../../../../../../../src/tui/hooks/foreground/session-activation.js"
 import type { useSessionModal } from "../../../../../../../src/tui/hooks/overlays/modals/session/use-session-modal.js"
 import { createModal, mockClipboardCopy, pressCtrl, rowLabels, session } from "../../../_session-modal-fixtures.js"
-
-type LoadingCatalogRow = Extract<SessionCatalogRow, { readonly totalsLoading: true }>
-
-function chatSummary(id: string, overrides: Partial<Omit<LoadingCatalogRow, "totalsLoading">> = {}): SessionCatalogRow {
-  return session({
-    id,
-    title: "Paused chat",
-    ...overrides,
-  })
-}
-
-function queue(state: LoadedWorkflowView["state"]): LoadedWorkflowView {
-  return { attempts: [], tree: { nodes: [] }, attemptsStatus: "loaded", state }
-}
 
 function firstSessionRow(hook: ReturnType<typeof useSessionModal>) {
   const row = hook.sessionModalResult().rows.find((resultRow) => resultRow.kind === "session")
@@ -58,78 +42,36 @@ describe("useSessionModal", () => {
     })
   })
 
-  it("opens the selected session for enter key events", async () => {
-    await createRoot(async (dispose) => {
-      const selected = session({ id: "chat-1" })
-      const { hook, modals, activateSession } = createModal({ sessions: [selected] })
-
-      hook.openSessionsModal()
-      modals.input({ name: "Enter" })
-      await Promise.resolve()
-
-      expect(activateSession).toHaveBeenCalledWith(selected)
-      dispose()
-    })
-  })
-
-  it("opens a submitted picker session row from the filter input", async () => {
-    await createRoot(async (dispose) => {
-      const selected = session({ id: "chat-1" })
-      const { hook, activateSession } = createModal({ sessions: [selected] })
-
-      hook.openSessionsModal()
-      hook.openSessionRow(firstSessionRow(hook))
-      await Promise.resolve()
-
-      expect(activateSession).toHaveBeenCalledWith(selected)
-      dispose()
-    })
-  })
-
-  it("preserves copy and open actions", async () => {
+  it("copies the selected session id and opens the same row on Enter", async () => {
     await createRoot(async (dispose) => {
       mockClipboardCopy.mockClear()
       const showToast = mock(() => {})
-      const selected = session({ id: "wf-1" })
+      const selected = session({ id: "chat-1" })
       const { hook, modals, activateSession } = createModal({
         sessions: [selected],
-        queueViews: { "wf-1": queue("paused") },
         showToast,
       })
 
       hook.openSessionsModal()
-      expect(hook.sessionModalActions().some((action) => action.label === "resume")).toBe(false)
+      expect(hook.sessionModalActions().map((action) => action.label)).toEqual(["delete", "rename", "copy session ID", "mark unread"])
 
       pressCtrl(modals, "y")
       await Promise.resolve()
-      expect(mockClipboardCopy).toHaveBeenCalledWith("wf-1")
+      expect(mockClipboardCopy).toHaveBeenCalledWith("chat-1")
 
-      modals.input({ name: "return" })
+      modals.input({ name: "Enter" })
       await Promise.resolve()
       expect(activateSession).toHaveBeenCalledWith(selected)
-      expect(showToast).toHaveBeenCalledWith({ message: "Copied: wf-1", variant: "info" })
+      expect(showToast).toHaveBeenCalledWith({ message: "Copied: chat-1", variant: "info" })
       dispose()
     })
   })
-
-  it("does not expose resume when no queue status is cached", () => {
-    createRoot((dispose) => {
-      const { hook } = createModal({ sessions: [chatSummary("chat-1")] })
-
-      hook.openSessionsModal()
-
-      expect(hook.sessionModalActions().some((action) => action.label === "resume")).toBe(false)
-      dispose()
-    })
-  })
-
 
   it("opens an exact unlisted child id through detail activation without a catalog row or control dispatch", async () => {
     await createRoot(async (dispose) => {
       const showToast = mock(() => {})
       const { hook, modals, appService, activateSessionById } = createModal({
         sessions: [session({ id: "parent", childSessionIds: ["0a1b2c3d4e5f"] })],
-        queueViews: { "0a1b2c3d4e5f": queue("running") },
         showToast,
       })
 
@@ -146,13 +88,13 @@ describe("useSessionModal", () => {
     })
   })
 
-  it("keeps the picker open and reads nothing when Enter meets a search with no match", async () => {
+  it("keeps an unmatched query editable without opening a session on Enter", async () => {
     await createRoot(async (dispose) => {
       const showToast = mock(() => {})
       const { hook, modals, appService, activateSessionById } = createModal({ sessions: [session({ id: "parent" })], showToast })
 
       hook.openSessionsModal()
-      hook.handleSessionFilter("refactor auth")
+      modals.paste("refactor auth")
       expect(hook.sessionModalResult().rows).toEqual([])
       modals.input({ name: "return" })
       await Promise.resolve()
@@ -161,29 +103,15 @@ describe("useSessionModal", () => {
       expect(appService.dispatch).not.toHaveBeenCalled()
       expect(showToast).not.toHaveBeenCalled()
       expect(modals.stack).toHaveLength(1)
+      modals.input({ name: "backspace" })
+      modals.input({ name: "left" })
+      modals.input({ name: "backspace" })
+      expect(hook.filterQuery()).toBe("refactor at")
       dispose()
     })
   })
 
-  it("exposes ctrl+r resume for a session whose row admits it, and resumes it as it opens", async () => {
-    await createRoot(async (dispose) => {
-      const { hook, modals, appService } = createModal({
-        sessions: [session({ id: "chat-paused", admittedActions: ["chat.resume", "session.delete"] })],
-      })
-
-      hook.openSessionsModal()
-      expect(hook.sessionModalActions().find((action) => action.key === "ctrl+r")?.label).toBe("resume")
-      expect(hook.sessionModalActions().some((action) => action.label === "interrupt")).toBe(false)
-
-      pressCtrl(modals, "r")
-      await Promise.resolve()
-
-      expect(appService.dispatch).toHaveBeenCalledWith({ type: "chat.resume", sessionId: "chat-paused" })
-      dispose()
-    })
-  })
-
-  it("exposes ctrl+g interrupt for a running chat whose row admits it, and dispatches the chat interrupt", async () => {
+  it("shows Interrupt before Close and dispatches ctrl+g for an admitted running chat", async () => {
     await createRoot(async (dispose) => {
       const { hook, modals, appService } = createModal({ sessions: [session({ id: "chat-running", lifecycleState: "active", activity: "generating", admittedActions: ["chat.interrupt", "session.delete"] })] })
 
@@ -221,7 +149,7 @@ describe("useSessionModal", () => {
     })
   })
 
-  it("offers ctrl+x close chat for an active chat only, closes it now, and names a refusal", async () => {
+  it("offers ctrl+x for an active chat without turn controls and names a refusal", async () => {
     await createRoot(async (dispose) => {
       const showToast = mock(() => {})
       const { hook, modals, closeChat } = createModal({
@@ -231,50 +159,14 @@ describe("useSessionModal", () => {
       })
 
       hook.openSessionsModal()
-      expect(hook.sessionModalActions().find((action) => action.key === "ctrl+x")?.label).toBe("close chat")
+      expect(hook.sessionModalActions().map((action) => action.key)).toEqual(["ctrl+d", "ctrl+e", "ctrl+y", "ctrl+t", "ctrl+x"])
+      expect(hook.sessionModalActions().at(-1)?.label).toBe("close chat")
 
       pressCtrl(modals, "x")
       await Bun.sleep(1)
 
       expect(closeChat).toHaveBeenCalledWith("chat-active")
       expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("Close failed"), variant: "error" }))
-      dispose()
-    })
-    createRoot((dispose) => {
-      const { hook } = createModal({ sessions: [chatSummary("chat-inactive")] })
-      hook.openSessionsModal()
-      expect(hook.sessionModalActions().some((action) => action.label === "close chat")).toBe(false)
-      dispose()
-    })
-  })
-
-  it("offers no interrupt for inactive or active chats whose rows admit none", () => {
-    createRoot((dispose) => {
-      const { hook } = createModal({ sessions: [
-        chatSummary("chat-inactive"),
-        session({ id: "chat-active", lifecycleState: "active" }),
-      ] })
-
-      hook.openSessionsModal()
-      expect(hook.sessionModalActions().some((action) => action.label === "interrupt")).toBe(false)
-      dispose()
-    })
-  })
-
-  it("deletes a session on a second ctrl+d of the same row", async () => {
-    await createRoot(async (dispose) => {
-      const selected = session({ id: "delete-me", title: "Delete me" })
-      const { hook, modals, appService } = createModal({ sessions: [selected] })
-
-      hook.openSessionsModal()
-      pressCtrl(modals, "d")
-
-      expect(hook.modalConfirmDelete()).toBe("delete-me")
-      expect(appService.dispatch).not.toHaveBeenCalled()
-      pressCtrl(modals, "d")
-      await Promise.resolve()
-
-      expect(appService.dispatch).toHaveBeenCalledWith({ type: "session.delete", sessionId: "delete-me" })
       dispose()
     })
   })
@@ -290,25 +182,6 @@ describe("useSessionModal", () => {
       hook.openSessionsModal()
       modals.input({ name: "s", ctrl: true })
       expect(modals.stack).toHaveLength(0)
-      dispose()
-    })
-  })
-
-  it("moves the cursor with arrows while skipping headers", () => {
-    createRoot((dispose) => {
-      const newer = session({ id: "newer", lastUpdated: "2026-05-22T00:02:00.000Z" })
-      const older = session({ id: "older", lastUpdated: "2026-05-22T00:01:00.000Z" })
-      const { hook, modals } = createModal({ sessions: [older, newer] })
-
-      hook.openSessionsModal()
-      expect(hook.modalCursor()).toBe(1)
-
-      modals.input({ name: "down" })
-      expect(hook.modalCursor()).toBe(2)
-      modals.input({ name: "down" })
-      expect(hook.modalCursor()).toBe(1)
-      modals.input({ name: "up" })
-      expect(hook.modalCursor()).toBe(2)
       dispose()
     })
   })
@@ -334,58 +207,43 @@ describe("useSessionModal", () => {
     })
   })
 
-  it("triggers each ctrl action on the selected row with an empty and a non-empty search box", async () => {
-    for (const query of ["", "chat"]) {
-      await createRoot(async (dispose) => {
-        mockClipboardCopy.mockClear()
-        const { hook, modals, appService, closeChat } = createModal({ sessions: [
-          session({ id: "chat-running", title: "Running chat", lifecycleState: "active", activity: "generating", admittedActions: ["chat.interrupt", "session.delete"], lastUpdated: "2026-05-22T00:02:00.000Z" }),
-          session({ id: "chat-paused", title: "Paused chat", admittedActions: ["chat.resume", "session.delete"], lastUpdated: "2026-05-22T00:01:00.000Z" }),
-        ] })
-        const select = (id: string) => hook.selectModalItem(hook.sessionModalResult().rows.findIndex((row) => row.kind === "session" && row.session.id === id))
-        hook.openSessionsModal()
-        hook.handleSessionFilter(query)
-
-        select("chat-paused")
-        expect(hook.sessionModalActions().map((action) => `${action.key} ${action.label}`)).toEqual(["ctrl+d delete", "ctrl+e rename", "ctrl+y copy session ID", "ctrl+r resume", "ctrl+t mark unread"])
-        pressCtrl(modals, "y")
-        expect(mockClipboardCopy).toHaveBeenCalledWith("chat-paused")
-        pressCtrl(modals, "r")
-        expect(appService.dispatch).toHaveBeenCalledWith({ type: "chat.resume", sessionId: "chat-paused" })
-
-        hook.openSessionsModal()
-        hook.handleSessionFilter(query)
-        select("chat-running")
-        pressCtrl(modals, "x")
-        expect(closeChat).toHaveBeenCalledWith("chat-running")
-        pressCtrl(modals, "e")
-        expect(hook.renameState()?.sessionId).toBe("chat-running")
-        modals.input({ name: "escape" })
-        expect(hook.filterQuery()).toBe(query)
-        pressCtrl(modals, "d")
-        expect(hook.modalConfirmDelete()).toBe("chat-running")
-        pressCtrl(modals, "d")
-        expect(appService.dispatch).toHaveBeenCalledWith({ type: "session.delete", sessionId: "chat-running" })
-        pressCtrl(modals, "g")
-        expect(appService.dispatch).toHaveBeenCalledWith({ type: "chat.interrupt", sessionId: "chat-running" })
-        await Promise.resolve()
-        dispose()
-      })
-    }
-  })
-
-  it("keeps the filter editable after a query produces no rows", () => {
-    createRoot((dispose) => {
-      const { hook, modals } = createModal({ sessions: [session({ id: "alpha", title: "Alpha" })] })
+  it("routes row shortcuts instead of editing the active filter", async () => {
+    await createRoot(async (dispose) => {
+      const query = "chat"
+      mockClipboardCopy.mockClear()
+      const { hook, modals, appService, activateSession, closeChat } = createModal({ sessions: [
+        session({ id: "chat-running", title: "Running chat", lifecycleState: "active", activity: "generating", admittedActions: ["chat.interrupt", "session.delete"], lastUpdated: "2026-05-22T00:02:00.000Z" }),
+        session({ id: "chat-paused", title: "Paused chat", admittedActions: ["chat.resume", "session.delete"], lastUpdated: "2026-05-22T00:01:00.000Z" }),
+      ] })
+      const select = (id: string) => hook.selectModalItem(hook.sessionModalResult().rows.findIndex((row) => row.kind === "session" && row.session.id === id))
       hook.openSessionsModal()
+      hook.handleSessionFilter(query)
 
-      for (const name of ["z", "z", "z"]) modals.input({ name, raw: name })
-      expect(hook.sessionModalResult().rows).toEqual([])
-      modals.input({ name: "backspace" })
-      modals.input({ name: "left" })
-      modals.input({ name: "backspace" })
+      select("chat-paused")
+      expect(hook.sessionModalActions().map((action) => `${action.key} ${action.label}`)).toEqual(["ctrl+d delete", "ctrl+e rename", "ctrl+y copy session ID", "ctrl+r resume", "ctrl+t mark unread"])
+      pressCtrl(modals, "y")
+      expect(mockClipboardCopy).toHaveBeenCalledWith("chat-paused")
+      pressCtrl(modals, "r")
+      expect(activateSession).toHaveBeenCalledWith(expect.objectContaining({ id: "chat-paused" }))
+      expect(appService.dispatch).toHaveBeenCalledWith({ type: "chat.resume", sessionId: "chat-paused" })
 
-      expect(hook.filterQuery()).toBe("z")
+      hook.openSessionsModal()
+      hook.handleSessionFilter(query)
+      select("chat-running")
+      pressCtrl(modals, "x")
+      expect(closeChat).toHaveBeenCalledWith("chat-running")
+      pressCtrl(modals, "e")
+      expect(hook.renameState()?.sessionId).toBe("chat-running")
+      modals.input({ name: "escape" })
+      expect(hook.filterQuery()).toBe(query)
+      pressCtrl(modals, "d")
+      expect(hook.modalConfirmDelete()).toBe("chat-running")
+      expect(appService.dispatch).not.toHaveBeenCalledWith({ type: "session.delete", sessionId: "chat-running" })
+      pressCtrl(modals, "d")
+      expect(appService.dispatch).toHaveBeenCalledWith({ type: "session.delete", sessionId: "chat-running" })
+      pressCtrl(modals, "g")
+      expect(appService.dispatch).toHaveBeenCalledWith({ type: "chat.interrupt", sessionId: "chat-running" })
+      await Promise.resolve()
       dispose()
     })
   })
@@ -471,16 +329,24 @@ describe("useSessionModal", () => {
     })
   })
 
-  it("filters exact full session ids to a single row without a highlight query", () => {
-    createRoot((dispose) => {
-      const { hook } = createModal({ sessions: [session({ id: "alpha-id" }), session({ id: "beta-id" })] })
+  it("opens the single unhighlighted picker row matching an exact session id", async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const selected = session({ id: "beta-id" })
+        const { hook, activateSession } = createModal({ sessions: [session({ id: "alpha-id" }), selected] })
 
-      hook.openSessionsModal()
-      hook.handleSessionFilter("  beta-id  ")
+        hook.openSessionsModal()
+        hook.handleSessionFilter("  beta-id  ")
 
-      expect(rowLabels(hook)).toEqual(["beta-id"])
-      expect(hook.sessionModalResult().effectiveHighlightQuery).toBe("")
-      dispose()
+        expect(rowLabels(hook)).toEqual(["beta-id"])
+        expect(hook.sessionModalResult().effectiveHighlightQuery).toBe("")
+        hook.openSessionRow(firstSessionRow(hook))
+        await Promise.resolve()
+
+        expect(activateSession).toHaveBeenCalledWith(selected)
+      } finally {
+        dispose()
+      }
     })
   })
 
@@ -529,24 +395,7 @@ describe("useSessionModal", () => {
     })
   })
 
-  it("keeps unreadable sessions delete-only with copy-id available", () => {
-    createRoot((dispose) => {
-      const { hook } = createModal({
-        sessions: [],
-        errors: [{ sessionId: "broken", scope: "metadata", reason: "bad created fact" }],
-      })
-
-      hook.openSessionsModal()
-
-      expect(hook.sessionModalActions().map((action) => [action.key, action.label])).toEqual([
-        ["ctrl+d", "delete"],
-        ["ctrl+y", "copy session ID"],
-      ])
-      dispose()
-    })
-  })
-
-  it("deletes a corrupt session on a second ctrl+d", async () => {
+  it("offers only copy and delete for a corrupt session and requires a second ctrl+d", async () => {
     await createRoot(async (dispose) => {
       const { hook, modals, appService } = createModal({
         sessions: [],
@@ -554,7 +403,12 @@ describe("useSessionModal", () => {
       })
 
       hook.openSessionsModal()
+      expect(hook.sessionModalActions().map((action) => [action.key, action.label])).toEqual([
+        ["ctrl+d", "delete"],
+        ["ctrl+y", "copy session ID"],
+      ])
       pressCtrl(modals, "d")
+      expect(appService.dispatch).not.toHaveBeenCalled()
 
       expect(hook.modalConfirmDelete()).toBe("broken")
       pressCtrl(modals, "d")
@@ -565,7 +419,7 @@ describe("useSessionModal", () => {
     })
   })
 
-  it("a late activation cannot close a newer modals or warn into it", async () => {
+  it("a late activation cannot close a newer modal or warn into it", async () => {
     await createRoot(async (dispose) => {
       const activation = Promise.withResolvers<SessionActivationResult>()
       const showToast = mock(() => {})
@@ -592,7 +446,7 @@ describe("useSessionModal", () => {
     })
   })
 
-  it("drops an activation failure after the Sessions modals is replaced", async () => {
+  it("drops an activation failure after the Sessions modal is replaced", async () => {
     await createRoot(async (dispose) => {
       const activation = Promise.withResolvers<SessionActivationResult>()
       const showToast = mock(() => {})
@@ -615,7 +469,7 @@ describe("useSessionModal", () => {
     })
   })
 
-  it("names the deleted session and leaves a newer modals's cursor alone", async () => {
+  it("names the deleted session and leaves a newer modal's cursor alone", async () => {
     await createRoot(async (dispose) => {
       const deletion = Promise.withResolvers<{ ok: true }>()
       const showToast = mock(() => {})

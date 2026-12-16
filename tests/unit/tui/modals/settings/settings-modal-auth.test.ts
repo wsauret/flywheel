@@ -95,40 +95,10 @@ describe("useSettingsModal auth profiles", () => {
     })
   })
 
-  it("opens delete confirmation with Cancel selected and dispatches after confirmation", async () => {
+  it("confirms deletion from the profile cursor without rerunning closed confirmations", async () => {
     clearMocks()
     await createRoot(async (dispose) => {
-      const { modal, modals, dispatch, showToast } = createModal()
-      modal.openSettingsModal()
-      activate(modal, "auth-profiles")
-      modals.input({ name: "down" })
-      const choice = modal.settingsView()
-      if (choice.kind !== "single-select") throw new Error("Expected profile selector")
-      expect(choice.hotkeyHint).toContain("d delete")
-      const cursorRow = choice.result.rows[choice.cursor]
-      expect(cursorRow?.kind === "option" ? cursorRow.option.title : "").toBe("Work")
-      modals.input({ name: "down" })
-      const createChoice = modal.settingsView()
-      if (createChoice.kind !== "single-select") throw new Error("Expected profile selector")
-      expect(createChoice.hotkeyHint).not.toContain("d delete")
-      modals.input({ name: "up" })
-      modals.input({ name: "d", raw: "d" })
-      await flush()
-      expect(modal.settingsView()).toMatchObject({ kind: "confirmation", choice: "cancel", actionLabel: "Delete" })
-      modals.input({ name: "left" })
-      modals.input({ name: "enter" })
-      await flush()
-
-      expect(dispatch).toHaveBeenCalledWith({ type: "auth.profile.delete", scope: { kind: "defaults" }, id: "work", successorId: "default" })
-      expect(showToast).toHaveBeenCalledWith({ message: "Profile Work deleted", variant: "success" })
-      dispose()
-    })
-  })
-
-  it("leaves nothing of a closed delete confirmation to run again on a later deletion", async () => {
-    clearMocks()
-    await createRoot(async (dispose) => {
-      const { modal, modals, dispatch, query } = createModal()
+      const { modal, modals, dispatch, query, showToast } = createModal()
       // Each preview counts the reads of its kind, so a confirmation that was
       // closed and still derives its view shows on its own preview.
       const reads: number[] = []
@@ -142,17 +112,14 @@ describe("useSettingsModal auth profiles", () => {
       })
       // The terminal keypress listener runs with no Solid owner.
       const press = (name: string) => runWithOwner(null, () => modals.input({ name, raw: name }))
-      const openDeleteConfirmation = async () => {
+      const closedConfirmations = 5
+      for (let opened = 0; opened < closedConfirmations; opened += 1) {
         modal.openSettingsModal()
         activate(modal, "auth-profiles")
         press("down")
         press("d")
         await flush()
         expect(modal.settingsView()).toMatchObject({ kind: "confirmation", phase: "ready" })
-      }
-      const closedConfirmations = 5
-      for (let opened = 0; opened < closedConfirmations; opened += 1) {
-        await openDeleteConfirmation()
         press("escape")
         press("escape")
         expect(modals.stack).toHaveLength(0)
@@ -160,12 +127,28 @@ describe("useSettingsModal auth profiles", () => {
 
       const readsOfClosed = () => reads.slice(0, closedConfirmations).reduce((sum, count) => sum + count, 0)
       const before = readsOfClosed()
-      await openDeleteConfirmation()
+      modal.openSettingsModal()
+      activate(modal, "auth-profiles")
+      press("down")
+      const choice = modal.settingsView()
+      if (choice.kind !== "single-select") throw new Error("Expected profile selector")
+      expect(choice.hotkeyHint).toContain("d delete")
+      const cursorRow = choice.result.rows[choice.cursor]
+      expect(cursorRow?.kind === "option" ? cursorRow.option.title : "").toBe("Work")
+      press("down")
+      const createChoice = modal.settingsView()
+      if (createChoice.kind !== "single-select") throw new Error("Expected profile selector")
+      expect(createChoice.hotkeyHint).not.toContain("d delete")
+      press("up")
+      press("d")
+      await flush()
+      expect(modal.settingsView()).toMatchObject({ kind: "confirmation", phase: "ready", choice: "cancel", actionLabel: "Delete" })
       press("left")
       press("enter")
       await flush()
 
       expect(dispatch).toHaveBeenCalledWith({ type: "auth.profile.delete", scope: { kind: "defaults" }, id: "work", successorId: "default" })
+      expect(showToast).toHaveBeenCalledWith({ message: "Profile Work deleted", variant: "success" })
       expect(readsOfClosed()).toBe(before)
       dispose()
     })

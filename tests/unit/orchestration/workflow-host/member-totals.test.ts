@@ -300,14 +300,16 @@ describe("readWorkflowUsage", () => {
     }
   })
 
-  it("counts an agent that joins after the first read, and its usage", async () => {
+  it("adds a late member's usage and subtracts it on deletion", async () => {
     const store = workflowWithMembers(2)
     try {
       const reader = asAsyncEventReadSurface(store)
       expect((await readWorkflowUsage(reader, "wf")).policy.totalCost).toBe(4)
       append(store, memberCreated("late", "wf", "chat"))
       append(store, usageV4Fact(0, "late", "late-initial", 5))
-      expect((await readWorkflowUsage(reader, "wf")).policy.totalCost).toBe(9)
+      expect(await readWorkflowUsage(reader, "wf")).toMatchObject({ policy: { totalCost: 9 }, display: { totalCost: 9 } })
+      store.append({ aggregateId: "session:late", sessionId: "late", type: "session.deleted", version: 1, actor: "flywheel", timestamp: 1, payload: { lastUpdated: "2026-01-01T00:00:00.000Z" } })
+      expect(await readWorkflowUsage(reader, "wf")).toMatchObject({ policy: { totalCost: 4 }, display: { totalCost: 4 } })
     } finally {
       store.close()
     }
@@ -349,18 +351,6 @@ describe("readWorkflowUsage", () => {
       // A fold that seeds over the same rows keeps them too.
       const seeded = await readWorkflowMemberTotals(asAsyncEventReadSurface(store), "wf")
       expect({ time: seeded.durations.bySession.get("m0"), cost: seeded.display.totalCost }).toEqual({ time: 5_000, cost: 4 })
-    } finally {
-      store.close()
-    }
-  })
-
-  it("stops counting a member after its session is deleted", async () => {
-    const store = workflowWithMembers(3)
-    try {
-      const reader = asAsyncEventReadSurface(store)
-      expect((await readWorkflowUsage(reader, "wf")).display.totalCost).toBe(6)
-      store.append({ aggregateId: "session:m1", sessionId: "m1", type: "session.deleted", version: 1, actor: "flywheel", timestamp: 1, payload: { lastUpdated: "2026-01-01T00:00:00.000Z" } })
-      expect((await readWorkflowUsage(reader, "wf")).display.totalCost).toBe(4)
     } finally {
       store.close()
     }

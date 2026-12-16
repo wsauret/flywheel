@@ -3,19 +3,7 @@ import { describe, expect, it } from "bun:test";
 import { createForegroundBashHoldController } from "../../../../../../src/orchestration/session/control/background-work/foreground-bash-hold.js";
 
 describe("foreground Bash hold controller", () => {
-  it("publishes active raw tool call IDs and releases one hold", async () => {
-    const publications: (readonly string[])[] = [];
-    const controller = createForegroundBashHoldController((ids) => publications.push(ids));
-    const hold = controller.register("toolu_raw");
-
-    expect(publications).toEqual([["toolu_raw"]]);
-    expect(controller.release("toolu_raw")).toBe(true);
-    await expect(hold.released).resolves.toBe("user_detach");
-    expect(publications).toEqual([["toolu_raw"], []]);
-    expect(controller.release("toolu_raw")).toBe(false);
-  });
-
-  it("rejects a duplicate before mutation and preserves the first hold", async () => {
+  it("rejects duplicate registration and releases the original hold exactly once", async () => {
     const publications: (readonly string[])[] = [];
     const controller = createForegroundBashHoldController((ids) => publications.push(ids));
     const first = controller.register("duplicate");
@@ -24,6 +12,10 @@ describe("foreground Bash hold controller", () => {
     expect(publications).toEqual([["duplicate"]]);
     expect(controller.release("duplicate")).toBe(true);
     await expect(first.released).resolves.toBe("user_detach");
+    expect(publications).toEqual([["duplicate"], []]);
+    expect(controller.release("duplicate")).toBe(false);
+    first.cleanup();
+    controller.dispose();
   });
 
   // A planned replacement's cut interrupts the turn only after this settles,

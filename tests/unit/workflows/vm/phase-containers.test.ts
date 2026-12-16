@@ -76,15 +76,13 @@ function withStates(
 const states = (control: CommittedWorkflowControl) => Object.fromEntries(control.graph.nodes.map(({ id, state }) => [id, state._tag]));
 
 describe("workflow machine phase containers", () => {
-  it("opens a phase in a preparation sweep so its agents are the first frontier", () => {
-    const prepared = prepareExecution(phaseControl());
-    expect(states(prepared.control)).toEqual({ [OUTER]: "running", [ONE]: "ready", [TWO]: "ready", [THREE]: "pending" });
-    expect(prepared.control.status).toBe("ready");
-    expect(prepared.facts).toEqual([]);
-  });
+  it("opens the named agents first and releases the next phase when both finish", () => {
+    const opened = prepareExecution(phaseControl());
+    expect(states(opened.control)).toEqual({ [OUTER]: "running", [ONE]: "ready", [TWO]: "ready", [THREE]: "pending" });
+    expect(opened.control.status).toBe("ready");
+    expect(opened.facts).toEqual([]);
 
-  it("settles a phase once its agents end and releases the work after it", () => {
-    const control = withStates(phaseControl(),
+    const control = withStates(opened.control,
       { [OUTER]: { _tag: "running" }, [ONE]: { _tag: "completed" }, [TWO]: { _tag: "completed" } },
       { [ONE]: { _tag: "completed" }, [TWO]: { _tag: "completed" } });
     const prepared = prepareExecution(control);

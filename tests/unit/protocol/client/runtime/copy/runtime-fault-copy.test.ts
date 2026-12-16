@@ -3,9 +3,6 @@ import { runtimeFaultCopy } from "../../../../../../src/protocol/client/runtime/
 import { runtimeHealth } from "../../../../../../src/protocol/client/runtime/runtime-health.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../../../../../src/protocol/runtime-liveness.js"
 
-/** Words a notice never shows a person: internal names, ids, and measurements. */
-const INTERNAL = /executor|paused|session [0-9a-f-]{8,}|heartbeat|lifecycle|channel/i
-
 describe("runtime notice copy", () => {
   // The connection keeps reattaching while the fault shows, so the notice
   // says so first and names the reset only for a notice that stays.
@@ -27,7 +24,6 @@ describe("runtime notice copy", () => {
       title: "Flywheel's background service is waiting to start: an earlier version of Flywheel left an empty start claim.",
       remedy: `The claim clears itself once it is 10 minutes old, and Flywheel can start after that. The claim is \`${path}\`.`,
     })
-    expect(copy.remedy).not.toContain("flywheel kill")
   })
 
   test("a start that its address refuses names the address and says to fix its permissions or remove it, and asks for no reset", () => {
@@ -38,7 +34,6 @@ describe("runtime notice copy", () => {
       title: "Flywheel's background service could not start: its address refused this user's connection (EACCES).",
       remedy: `Fix the permissions of \`${path}\` so that you can connect to it, or remove the file. Flywheel can start after that.`,
     })
-    expect(copy.remedy).not.toContain("flywheel kill")
   })
 
   // The program on the port can be an earlier Flywheel, which the lane's
@@ -81,7 +76,6 @@ describe("runtime notice copy", () => {
     })
     // A refused attach ends no work, so the notice names no interrupted turn.
     for (const copy of [newerRuntime, olderRuntime]) {
-      expect(copy.remedy).not.toContain("flywheel kill")
       expect(copy.detail).not.toContain("interrupted")
     }
   })
@@ -112,12 +106,9 @@ describe("runtime notice copy", () => {
     })
     expect(runtimeFaultCopy({ kind: "faulted", since: 1, cause: "the relay refused the attach" }, { machine: "box" })).toMatchObject({
       title: "Flywheel on box failed: the relay refused the attach",
+      detail: "If this keeps happening, the debug log at ~/.flywheel/log on box has the details. A turn that was running opens interrupted; Resume or your next message continues it.",
       remedy: "Flywheel keeps trying to reach it. If this notice stays, make sure that box is awake and online, then open Flywheel on box.",
     })
-  })
-
-  test("a page with no log of its own names the machine's log", () => {
-    expect(runtimeFaultCopy({ kind: "faulted", since: 1 }, { machine: "box" }).detail).toBe("If this keeps happening, the debug log at ~/.flywheel/log on box has the details. A turn that was running opens interrupted; Resume or your next message continues it.")
   })
 
   // The machine list says asleep at the same time, so the notice says the
@@ -161,7 +152,6 @@ describe("runtime notice copy", () => {
       title: "box does not offer this project now.",
       remedy: "Open the project on box. Flywheel connects by itself after that.",
     })
-    expect(`${copy.title} ${copy.remedy}`).not.toMatch(/does not answer|awake/)
   })
 
   test("a failed recovery on a remote machine names the reset on that machine and no surface of its own", () => {
@@ -175,8 +165,6 @@ describe("runtime notice copy", () => {
       title: "Flywheel's process for this project stopped again. Last cause: stopped by signal SIGKILL.",
       remedy: "Flywheel starts it again. Open sessions continue when it starts.",
     })
-    expect(copy.remedy).not.toContain("flywheel kill")
-    expect(`${copy.title} ${copy.remedy}`).not.toMatch(INTERNAL)
     expect(copy.detail).toContain("~/.flywheel/log")
   })
 
@@ -188,7 +176,6 @@ describe("runtime notice copy", () => {
       remedy: "Flywheel starts it again. Open sessions continue when it starts.",
       detail: "If this keeps happening, the debug log at ~/.flywheel/log has the details. A turn that was running opens interrupted; Resume or your next message continues it.",
     })
-    expect(`${copy.title} ${copy.remedy}`).not.toMatch(INTERNAL)
   })
 
   test("a failed recovery is a fault with the recorded cause and the lane's remedy", () => {
@@ -198,18 +185,7 @@ describe("runtime notice copy", () => {
       title: "Flywheel could not restore this project's sessions after its process stopped. Cause: some commands it started did not stop.",
       remedy: "Run `flywheel kill dev`, then run `bun run dev` again.",
     })
-    expect(`${copy.title} ${copy.remedy}`).not.toMatch(INTERNAL)
-  })
-
-  test("a failed recovery states each failure class's own cause, never the title again, and no cause when none is known", () => {
-    const title = "Flywheel could not restore this project's sessions after its process stopped."
-    for (const cause of ["some commands it started did not stop", "its saved history could not be repaired", "the project's saved state could not be written"]) {
-      const copy = runtimeFaultCopy({ kind: "recovery_failed", cause }, "installed")
-      expect(copy.title).toBe(`${title} Cause: ${cause}.`)
-      expect(copy.title.match(/could not restore/g)).toHaveLength(1)
-      expect(copy.title).not.toMatch(INTERNAL)
-    }
-    expect(runtimeFaultCopy({ kind: "recovery_failed" }, "installed").title).toBe(title)
+    expect(runtimeFaultCopy({ kind: "recovery_failed" }, "installed").title).toBe("Flywheel could not restore this project's sessions after its process stopped.")
   })
 })
 

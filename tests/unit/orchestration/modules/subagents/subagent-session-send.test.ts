@@ -105,18 +105,7 @@ describe("a person's message to a subagent", () => {
     expect(await here.unread()).toEqual(["Look at the parser first."])
   })
 
-  test("keeps the message when the child cannot start again, and says so", async () => {
-    const here = await project(async () => ({ outcome: "error", content: "The parent session is closing." }))
-    await here.record(buildSubagentPaused({ childRunId: `${here.child}-run`, pausedBy: "person" }))
-
-    expect(await here.protocol.send("subagent", here.child, "Look at the parser first.")).toEqual({
-      ok: false,
-      error: "The parent session is closing. Your message is kept, and the subagent reads it when it resumes.",
-    })
-    expect(await here.unread()).toEqual(["Look at the parser first."])
-  })
-
-  test("answers a copy of a message it holds with a receipt that its transcript retires, starts an interrupted child again, refuses no child that ended since, and holds the message once", async () => {
+  test("keeps a message after a failed start and acknowledges retries without duplicating it or restarting a finished child", async () => {
     // The first copy's start fails, as when the runtime stops before the
     // child starts, so only the copy the client sends again can start it.
     const starts: ("ok" | "error")[] = ["error", "ok"]
@@ -125,22 +114,18 @@ describe("a person's message to a subagent", () => {
     const message = { text: "Look at the parser first.", submissionIds: ["submission-1"] }
     const receipt = { ok: true as const, confirmedSubmissionIds: ["submission-1"], inTranscript: true }
 
-    expect(await here.protocol.send("subagent", here.child, message)).toMatchObject({ ok: false })
+    expect(await here.protocol.send("subagent", here.child, message)).toEqual({
+      ok: false,
+      error: "The parent session is closing. Your message is kept, and the subagent reads it when it resumes.",
+    })
+    expect(await here.unread()).toEqual([message.text])
     expect(await here.protocol.send("subagent", here.child, message)).toEqual(receipt)
     expect(here.resumed).toEqual([here.child, here.child])
     await here.record(buildSubagentCompleted({ childRunId: `${here.child}-run`, status: "completed", isError: false, content: "done", durationMs: 1 }))
     expect(await here.protocol.send("subagent", here.child, message)).toEqual(receipt)
-    expect(here.resumed).toEqual([here.child, here.child])
-    expect(await here.unread()).toEqual(["Look at the parser first."])
-  })
-
-  test("refuses a child that ended, and starts nothing", async () => {
-    const here = await project(async () => ({ outcome: "ok" }))
-    await here.record(buildSubagentCompleted({ childRunId: `${here.child}-run`, status: "completed", isError: false, content: "done", durationMs: 1 }))
-
     expect(await here.protocol.send("subagent", here.child, "one more thing")).toEqual({ ok: false, error: "This subagent completed and is final, so it reads no more messages." })
-    expect(here.resumed).toEqual([])
-    expect(await here.unread()).toEqual([])
+    expect(here.resumed).toEqual([here.child, here.child])
+    expect(await here.unread()).toEqual([message.text])
   })
 })
 

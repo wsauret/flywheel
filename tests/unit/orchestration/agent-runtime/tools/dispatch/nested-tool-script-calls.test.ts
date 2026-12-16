@@ -1,9 +1,9 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { readFileSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { Effect } from "effect";
 import { asRecord } from "../../../../../../src/infra/guards/record.js";
-import type { EventPayload } from "../../../../../../src/infra/substrate/store/event-store-types.js";
+import type { StoredFact } from "../../../../../../src/infra/substrate/store/event-store-types.js";
 import type { GitAiAttributionService } from "../../../../../../src/orchestration/agent-runtime/git-ai-attribution-service.js";
 import { FUNCTION_TOOL_PRESENTATION } from "../../../../../../src/orchestration/agent-runtime/llm/types.js";
 import { stableSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
@@ -37,12 +37,12 @@ describe("script calls of direct tools", () => {
     return { ...nestedTool("bash", execute), inputSchema: { type: "object", properties: { command: { type: "string" } } }, codeMode: "shared", codeModeOutput: textCodeModeOutput };
   }
 
-  async function scriptValue(bash: RuntimeTool, root: string, options: { readonly results?: ToolResult[]; readonly whitelist?: ExecutionWhitelist } = {}) {
+  async function scriptValue(bash: RuntimeTool, root: string, whitelist?: ExecutionWhitelist) {
     const batch = createNestedToolDispatchBatch({
       executionAdmission: () => ({ ok: true }), tools: new RequestToolMap([["bash", bash]]),
       context: { ...nestedContext(), projectRoot: root, executionCwd: root }, gate: createToolConcurrencyGate(10), parentToolUseId: "outer",
-      publisher: { ...eventPublisher([]), result: (_call, result) => { options.results?.push(result); } },
-      ...(options.whitelist ? { executionWhitelist: options.whitelist } : {}),
+      publisher: eventPublisher([]),
+      ...(whitelist ? { executionWhitelist: whitelist } : {}),
     });
     const { result, tool: resolved } = await Effect.runPromise(batch.execute("bash", { command: "make" }));
     await Effect.runPromise(batch.close());
@@ -68,50 +68,52 @@ describe("script calls of direct tools", () => {
     const counted = (result: ToolResult, policy?: RuntimeTool["executionPolicy"]) => ({ ...bashReturning(result, policy), execute: async () => { executions += 1; return result; } });
     const ran: ToolResult = { content: "ran\n[exit code: 0]", outcome: "ok", details: { background: false, exitCode: 0, durationMs: 1 } };
     expect(await scriptValue(counted(ran, async () => "Refused: this command deletes the project."), root)).toEqual({ kind: "reject", text: "Refused: this command deletes the project." });
-    expect(await scriptValue(counted(ran), root, { whitelist: { tools: new Set(), deniedReason: () => "bash is not granted" } })).toEqual({ kind: "reject", text: "bash is not granted" });
+    expect(await scriptValue(counted(ran), root, { tools: new Set(), deniedReason: () => "bash is not granted" })).toEqual({ kind: "reject", text: "bash is not granted" });
     expect(await scriptValue(counted({ content: "Error: 'persist_after_exit=true' requires 'background=true'", outcome: "error" }), root)).toEqual({ kind: "reject", text: "Error: 'persist_after_exit=true' requires 'background=true'" });
     expect(executions).toBe(1);
   });
 
-  it("saves the output a command dropped through the tool-output boundary, and records where", async () => {
+  it("reports the same retained output to the script, transcript and durable result", async () => {
     const root = directory("script-bash-");
-    const results: ToolResult[] = [];
-    const full = Array.from({ length: 50 }, (_, index) => `test ${index} passed`).join("\n");
-    const compressed = bashReturning({ content: "50 tests passed\n[exit code: 0]", fullContent: full, outcome: "ok", details: { background: false, exitCode: 0, durationMs: 10 }, commandOutput: { output: "50 tests passed" } });
-    const script = await scriptValue(compressed, root, { results });
-    expect(script).toMatchObject({ kind: "value", value: { output: "50 tests passed", truncated: true, exit_code: 0 } });
-    const path = String(asRecord("value" in script ? script.value : undefined)?.full_output_path);
-    expect(path.startsWith(join(root, ".flywheel", "agent-outputs"))).toBe(true);
-    expect(readFileSync(path, "utf8")).toBe(full);
-    // The transcript row reads what a direct call's would: the kept text and the boundary's notice.
-    expect(results).toHaveLength(1);
-    expect(results[0]?.content).toEqual([{ type: "text", text: expect.stringMatching(/^50 tests passed\n\[exit code: 0\]\n\[Full output saved to .+\]$/) }]);
-    expect(results[0]?.retainedFullContent).toEqual({ path, bytes: Buffer.byteLength(full), sha256: new Bun.CryptoHasher("sha256").update(full).digest("hex") });
-  });
-
-  it("records a dropped output's recovery in the durable result fact", async () => {
-    const root = directory("script-bash-");
-    const facts: Array<{ readonly type: string; readonly payload: EventPayload }> = [];
-    const durableContext = { ...nestedContext(), projectRoot: root, executionCwd: root, sessionEventWriter: factRecordingWriter(facts) };
+    const applied: StoredFact[] = [];
+    const durableContext = {
+      ...nestedContext(), projectRoot: root, executionCwd: root, sessionEventWriter: factRecordingWriter([]),
+      applyNestedStoredFact: (fact: StoredFact) => { applied.push(fact); },
+    };
     const full = Array.from({ length: 50 }, (_, index) => `test ${index} passed`).join("\n");
     const compressed = bashReturning({ content: "50 tests passed\n[exit code: 0]", fullContent: full, outcome: "ok", details: { background: false, exitCode: 0, durationMs: 10 }, commandOutput: { output: "50 tests passed" } });
     const batch = createNestedToolDispatchBatch({
       executionAdmission: () => ({ ok: true }), tools: new RequestToolMap([["bash", compressed]]),
       context: durableContext, gate: createToolConcurrencyGate(10), parentToolUseId: "outer", modelRequestId: "request", publisher: createNestedToolFactPublisher(durableContext),
     });
-    expect((await Effect.runPromise(batch.execute("bash", { command: "make" }))).result.outcome).toBe("ok");
+    const { result, tool } = await Effect.runPromise(batch.execute("bash", { command: "make" }));
     await Effect.runPromise(batch.close());
 
-    const recorded = facts.find((fact) => fact.type === "tool.result.recorded")?.payload;
-    const path = asRecord(recorded)?.fullContentPath;
-    expect(recorded).toMatchObject({
+    expect(result.outcome).toBe("ok");
+    const encoded = tool!.codeModeOutput!.encode(result); // SAFETY: bash resolves with its script transport.
+    expect(encoded.script).toBe("json");
+    const script: unknown = JSON.parse(encoded.content);
+    expect(script).toMatchObject({ output: "50 tests passed", truncated: true, exit_code: 0 });
+    const path = asRecord(script)?.full_output_path;
+    if (typeof path !== "string") throw new Error("missing retained output path");
+    expect(path.startsWith(join(root, ".flywheel", "agent-outputs"))).toBe(true);
+    expect(readFileSync(path, "utf8")).toBe(full);
+    const displayedPath = relative(root, path).replaceAll(sep, "/");
+    const bytes = Buffer.byteLength(full);
+    const sha256 = new Bun.CryptoHasher("sha256").update(full).digest("hex");
+    expect(result.retainedFullContent).toEqual({ path, bytes, sha256 });
+
+    const recorded = applied.filter((fact) => fact.type === "tool.result.recorded");
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]?.payload).toMatchObject({
+      content: `50 tests passed\n[exit code: 0]\n[Full output saved to ${displayedPath}]`,
+      fullContentPath: path,
       outcome: "ok",
       contentTruncated: true,
-      originalContentBytes: Buffer.byteLength(full),
-      originalContentSha256: new Bun.CryptoHasher("sha256").update(full).digest("hex"),
+      originalContentBytes: bytes,
+      originalContentSha256: sha256,
       semanticOutputTruncated: true,
     });
-    expect(typeof path === "string" && readFileSync(path, "utf8")).toBe(full);
   });
 
   // The machine refuses the write as a read-only mount does. A read-only directory mode would state the same premise

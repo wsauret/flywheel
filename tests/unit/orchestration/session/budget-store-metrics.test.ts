@@ -1,68 +1,28 @@
 import { describe, it, expect, afterEach } from "bun:test";
-import * as fs from "node:fs";
-import * as path from "node:path";
-import * as os from "node:os";
+import { cleanupTmpRoot, committedUsageEvent, contextEvent, makeSessionBudgetStore, makeTmpDir, newSessionId, readBudgetSummary, resultEvent } from "./_budget-store-fixtures";
 
-import type { RuntimeEvent } from "../../../../src/infra/substrate/runtime-facts/runtime-event-types";
-import { committedUsageEvent, contextEvent, makeSessionBudgetStore } from "./_budget-store-fixtures";
-
-const TMP_ROOT = path.join(
-  os.tmpdir(),
-  `flywheel-budget-snapshot-test-${process.pid}-${Date.now()}`,
-);
-
-function makeTmpDir(): string {
-  const dir = path.join(TMP_ROOT, crypto.randomUUID());
-  fs.mkdirSync(dir, { recursive: true });
-  return dir;
-}
-
-function newSessionId(): string {
-  return crypto.randomUUID().replace(/-/g, "").slice(0, 12);
-}
-
-function resultEvent(costUsd: number, inputTokens = 1000, outputTokens = 500): RuntimeEvent {
-  return {
-    type: "model.turn.completed",
-    data: {
-      type: "model.turn.completed",
-      subtype: "success",
-      session_id: "abc-123",
-      total_cost_usd: costUsd,
-      billed_cost_usd: costUsd,
-      usage: { input_tokens: inputTokens, output_tokens: outputTokens },
-    },
-  };
-}
-
-afterEach(() => {
-  try {
-    fs.rmSync(TMP_ROOT, { recursive: true, force: true });
-  } catch {
-    // May not exist
-  }
-});
+afterEach(cleanupTmpRoot);
 
 const zero = { tokens: 0, cost: 0, billedCost: 0, priceUnavailable: false, contextPercent: 0, contextPromptTokens: 0 };
 
 describe("SessionBudgetStore metrics", () => {
-  it("returns zeros before any events", async () => {
-    const budgetStore = makeSessionBudgetStore(makeTmpDir(), newSessionId());
-
+  it("reports cumulative cost, non-cache tokens and measured context from an empty budget", async () => {
+    const baseDir = makeTmpDir();
+    const sessionId = newSessionId();
+    const budgetStore = makeSessionBudgetStore(baseDir, sessionId);
     expect(await budgetStore.metrics()).toEqual(zero);
 
-    budgetStore.dispose();
-  });
+    await budgetStore.recordRuntimeEvent(resultEvent(0.031, 1000, 500, 15_000, 2_000));
+    expect((await budgetStore.metrics()).cost).toBeCloseTo(0.031, 10);
+    expect(await budgetStore.getTokensUsed()).toBe(1500);
 
-  it("returns the cost and the tokens after result events", async () => {
-    const budgetStore = makeSessionBudgetStore(makeTmpDir(), newSessionId());
-
-    await budgetStore.recordRuntimeEvent(resultEvent(0.025, 1000, 500));
     await budgetStore.recordRuntimeEvent(resultEvent(0.04, 1200, 700));
-
     expect(await budgetStore.metrics()).toEqual({ ...zero, cost: 0.04, billedCost: 0.04, tokens: 1900 });
     expect(await budgetStore.getTokensUsed()).toBe(1900);
+    expect((await readBudgetSummary(sessionId, baseDir)).outputTokens).toBe(700);
 
+    await budgetStore.recordRuntimeEvent(contextEvent(90_000, 1_000_000));
+    expect(await budgetStore.metrics()).toEqual({ ...zero, cost: 0.04, billedCost: 0.04, tokens: 1900, contextPercent: 9, contextPromptTokens: 90_000 });
     budgetStore.dispose();
   });
 
@@ -98,14 +58,4 @@ describe("SessionBudgetStore metrics", () => {
     budgetStore.dispose();
   });
 
-  it("carries the measured context with the cost", async () => {
-    const budgetStore = makeSessionBudgetStore(makeTmpDir(), newSessionId());
-
-    await budgetStore.recordRuntimeEvent(resultEvent(0.02, 10, 5));
-    await budgetStore.recordRuntimeEvent(contextEvent(90_000, 1_000_000));
-
-    expect(await budgetStore.metrics()).toEqual({ ...zero, cost: 0.02, billedCost: 0.02, tokens: 15, contextPercent: 9, contextPromptTokens: 90_000 });
-
-    budgetStore.dispose();
-  });
 });

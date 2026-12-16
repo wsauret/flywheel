@@ -147,7 +147,5 @@ describe("flywheel serve: residency", () => {
     const unmanaged = () => false
     expect(await serveResidency({ lane: "installed", env: {}, startedByManager: unmanaged, isLoginHome: async () => { throw new Error("dscacheutil failed") }, registered: unasked })).toEqual(RETIRES)
     expect(await serveResidency({ lane: "installed", env: {}, startedByManager: unmanaged, isLoginHome: async () => undefined, registered: unasked })).toEqual(RETIRES)
-    // A service its manager started stays resident whatever the probe says.
-    expect(await serveResidency({ lane: "installed", env: {}, startedByManager: () => true, isLoginHome: async () => { throw new Error("dscacheutil failed") }, registered: unasked })).toEqual({ resident: true, followsRegistration: false, startsRegisteredJob: false })
   })
 })

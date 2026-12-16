@@ -131,7 +131,7 @@ describe("workflow fact source", () => {
     }
   })
 
-  it.each(["recreated", "deleted"] as const)("folds the latest SQLite status rows in position order when %s", async (state) => {
+  it("folds SQLite status rows in position order through recreation and deletion", async () => {
     const db = new Database(":memory:")
     try {
       const writer = createSqliteEventInserter(db)
@@ -142,10 +142,10 @@ describe("workflow fact source", () => {
         { type: "queue.deleted", version: 1, actor: "flywheel", payload: {} },
         { type: "queue.created", version: 9, actor: "flywheel", payload: { queue: { steps: [], cursor: 0, status: "paused", mutationLog: [] } } },
       ]))
-      if (state === "deleted") writer.insertEventRows(storedWorkflowFacts([{ type: "queue.deleted", version: 1, actor: "flywheel", payload: {} }], 5))
-      expect(await readWorkflowStatees(["session"], asAsyncEventReadSurface(createSqliteEventReadSurface(db)))).toEqual({
-        statuses: new Map([["session", state === "recreated" ? "paused" : undefined]]), errors: [],
-      })
+      const projectionReader = asAsyncEventReadSurface(createSqliteEventReadSurface(db))
+      expect(await readWorkflowStatees(["session"], projectionReader)).toEqual({ statuses: new Map([["session", "paused"]]), errors: [] })
+      writer.insertEventRows(storedWorkflowFacts([{ type: "queue.deleted", version: 1, actor: "flywheel", payload: {} }], 5))
+      expect(await readWorkflowStatees(["session"], projectionReader)).toEqual({ statuses: new Map([["session", undefined]]), errors: [] })
     } finally {
       db.close()
     }

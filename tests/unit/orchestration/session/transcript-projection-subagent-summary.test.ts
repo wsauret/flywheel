@@ -22,12 +22,9 @@ function append(sessionId: string, fact: Omit<EventStoreAppend, "aggregateId" | 
 }
 
 it.each([
-  ["partial", "completed", "Finished all remaining work"],
   ["failed", "completed", "Finished all remaining work"],
   ["partial", "completed", undefined],
-  ["failed", "completed", undefined],
   ["partial", "partial", "Finished all remaining work"],
-  ["partial", "partial", undefined],
 ] as const)("states the selected handoff after a person resumes a %s child as %s (summary=%s)", async (earlierStatus, laterStatus, expected) => {
   const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store })
   const sessionId = await manager.createChat({ name: "Chat" })

@@ -84,53 +84,40 @@ describe("tool entry multi-file disclosure", () => {
     }
   })
 
-  it("restores one file's disclosure after the tool row remounts", async () => {
+  it("keeps only the selected file expanded through a same-manifest repave and row remount", async () => {
     const disclosure = createBlockDisclosureChannel()
-    const { block, fixture } = await canonicalMultiFileEditEntry()
-    const first = await renderToolEntry(block, { height: 96, disclosure, evidenceReader: fixture.reader })
-    try {
-      await first.renderOnce()
-      await first.mockMouse.click(4, 0)
-      for (let frame = 0; frame < 3; frame++) { await first.renderOnce(); await fixture.settle() }
-      const rows = first.captureCharFrame().split("\n")
-      const secondHeadingRow = rows.findLastIndex((line) => line.includes("src/second.ts"))
-      await first.mockMouse.click(8, secondHeadingRow)
-      expect((await settledFrameLines(first, fixture)).filter((line) => line.includes("const filler22 = 22"))).toHaveLength(1)
-    } finally {
-      first.renderer.destroy()
-    }
-
-    const remounted = await renderToolEntry(block, { height: 96, disclosure, evidenceReader: fixture.reader })
-    try {
-      const restored = await settledFrameLines(remounted, fixture)
-      expect(restored.filter((line) => line.includes("const filler22 = 22"))).toHaveLength(1)
-      expect(restored.filter((line) => line.includes("... +6 lines (click to expand)"))).toHaveLength(1)
-      expect(restored.filter((line) => line.includes("(click to collapse)"))).toHaveLength(1)
-    } finally {
-      remounted.renderer.destroy(); fixture.reader.dispose()
-    }
-  })
-
-  it("keeps only the selected file expanded when its row is repaved with the same manifest", async () => {
     const { block: initial, fixture } = await canonicalMultiFileEditEntry()
     const [block, setBlock] = createSignal<ToolEntryType>(initial)
     const hydrate = mock((_blockId: string) => {})
-    const result = await renderToolEntry(block, { height: 96, onHydrateBody: hydrate, evidenceReader: fixture.reader })
+    const options = { height: 96, disclosure, onHydrateBody: hydrate, evidenceReader: fixture.reader }
     try {
-      await result.renderOnce()
-      await result.mockMouse.click(4, 0)
-      for (let frame = 0; frame < 3; frame++) { await result.renderOnce(); await fixture.settle() }
-      const rows = result.captureCharFrame().split("\n")
-      const secondHeadingRow = rows.findLastIndex((line) => line.includes("src/second.ts"))
-      await result.mockMouse.click(8, secondHeadingRow)
-      setBlock({ ...initial, mutationEvidence: { ...fixture.evidence, manifest: { ...fixture.evidence.manifest } } })
-      const hydrated = await settledFrameLines(result, fixture)
-      expect(hydrate).not.toHaveBeenCalled()
-      expect(hydrated.filter((line) => line.includes("const filler22 = 22"))).toHaveLength(1)
-      expect(hydrated.filter((line) => line.includes("... +6 lines (click to expand)"))).toHaveLength(1)
-      expect(hydrated.filter((line) => line.includes("(click to collapse)"))).toHaveLength(1)
+      const result = await renderToolEntry(block, options)
+      try {
+        await result.renderOnce()
+        await result.mockMouse.click(4, 0)
+        for (let frame = 0; frame < 3; frame++) { await result.renderOnce(); await fixture.settle() }
+        const rows = result.captureCharFrame().split("\n")
+        const secondHeadingRow = rows.findLastIndex((line) => line.includes("src/second.ts"))
+        await result.mockMouse.click(8, secondHeadingRow)
+        setBlock({ ...initial, mutationEvidence: { ...fixture.evidence, manifest: { ...fixture.evidence.manifest } } })
+        const repaved = await settledFrameLines(result, fixture)
+        expect(hydrate).not.toHaveBeenCalled()
+        expect(repaved.filter((line) => line.includes("const filler22 = 22"))).toHaveLength(1)
+        expect(repaved.filter((line) => line.includes("... +6 lines (click to expand)"))).toHaveLength(1)
+        expect(repaved.filter((line) => line.includes("(click to collapse)"))).toHaveLength(1)
+
+        result.renderer.destroy()
+        const remounted = await renderToolEntry(block(), options)
+        try {
+          expect(await settledFrameLines(remounted, fixture)).toEqual(repaved)
+        } finally {
+          remounted.renderer.destroy()
+        }
+      } finally {
+        result.renderer.destroy()
+      }
     } finally {
-      result.renderer.destroy(); fixture.reader.dispose()
+      fixture.reader.dispose()
     }
   })
 

@@ -45,16 +45,6 @@ describe("createToolConcurrencyGate path admission", () => {
     (await acquireB)();
   });
 
-  test("writes to the same path serialize", async () => {
-    const gate = createToolConcurrencyGate(10);
-    const releaseA = await gate.acquire(paths(resolve("/repo/a.ts")));
-    const acquireB = gate.acquire(paths(resolve("/repo/a.ts")));
-    expect(await settled(acquireB)).toBe(false);
-    releaseA();
-    expect(await settled(acquireB)).toBe(true);
-    (await acquireB)();
-  });
-
   test("subtree overlap serializes: a directory reservation conflicts with a file inside it", async () => {
     const gate = createToolConcurrencyGate(10);
     const releaseDir = await gate.acquire(paths(resolve("/repo/src")));
@@ -83,7 +73,7 @@ describe("createToolConcurrencyGate path admission", () => {
     (await acquireOtherWrite)();
   });
 
-  test("arrival order holds: a queued conflicting write is not starved by later safe calls", async () => {
+  test("same-path writes serialize and later safe calls cannot overtake a queued write", async () => {
     const gate = createToolConcurrencyGate(10);
     const releaseA = await gate.acquire(paths(resolve("/repo/a.ts")));
     // Conflicts with the running write, so it queues at the head.

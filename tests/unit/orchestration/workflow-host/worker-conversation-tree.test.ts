@@ -100,10 +100,9 @@ function makeCapturingFactory(captured: CapturedRun[], assistantText: string): A
  *  reopened attempt continues; by default the attempt that runs. */
 function makeWorker(createAgent: AgentFactory, workerSessionId = sessionId, eventWriter: AsyncEventWriter = asAsyncEventWriter(store), inputs?: WorkflowAgentInputs, attachChildProjection?: AttachChildSessionProjection, openerAttemptId?: string) {
   const bus = new EventBus()
-  return async (...args: Parameters<ReturnType<typeof createWorkerCallback>["worker"]>) => {
-    const conversationId = args[3]
-    const workflowId = `${workerSessionId}-${conversationId ?? "missing"}`
-    const { manager } = await publishWorkerAttempt({ projectRoot: baseDir, reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), workflowId, attemptId: openerAttemptId ?? args[0].id, conversationId: conversationId ?? "missing" })
+  return async (attempt: AttemptRow, brief: ComposeAttemptBrief, signal: AbortSignal | undefined, conversationId: string) => {
+    const workflowId = `${workerSessionId}-${conversationId}`
+    const { manager } = await publishWorkerAttempt({ projectRoot: baseDir, reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), workflowId, attemptId: openerAttemptId ?? attempt.id, conversationId })
     const base = makeWorkflowDeps()
     return createWorkerCallback({
     ...base,
@@ -130,7 +129,7 @@ function makeWorker(createAgent: AgentFactory, workerSessionId = sessionId, even
     eventWriter,
     resolvedAgents: new Map([["work", definition]]),
     ...(attachChildProjection ? { attachChildProjection } : {}),
-    }).worker(...args)
+    }).worker(attempt, brief, signal, conversationId)
   }
 }
 
@@ -214,23 +213,7 @@ describe("worker conversation tree", () => {
     expect(store.readInFlight(member.sessionId, "chat.queued_background_notification").map((row) => row.payload.text)).toEqual(["later command"])
   })
 
-  it("isolates foreground Bash holds and background work between agent sessions", async () => {
-    const captured: CapturedRun[] = []
-    const worker = makeWorker(makeCapturingFactory(captured, "done"))
-
-    await worker(makeStep(), attemptBrief("first"), undefined, "worker-hold-first")
-    await worker(makeStep(), attemptBrief("second"), undefined, "worker-hold-second")
-
-    const first = captured[0]?.runtimeSurfaces
-    const second = captured[1]?.runtimeSurfaces
-    expect(first?.foregroundBashHold).toBeDefined()
-    expect(second?.foregroundBashHold).not.toBe(first?.foregroundBashHold)
-    expect(first?.background).toBeDefined()
-    expect(second?.background).toBeDefined()
-    expect(second?.background).not.toBe(first?.background)
-  })
-
-  it("isolates concurrent workflow-session prompts and conversation trees", async () => {
+  it("isolates concurrent workers' prompts, conversation trees, Bash holds and background work", async () => {
     const captured: CapturedRun[] = []
     const completions: Array<() => void> = []
     let sends = 0
@@ -272,6 +255,14 @@ describe("worker conversation tree", () => {
       "alpha-only prompt",
       "beta-only prompt",
     ])
+    const first = captured[0]?.runtimeSurfaces
+    const second = captured[1]?.runtimeSurfaces
+    expect(first?.foregroundBashHold).toBeDefined()
+    expect(second?.foregroundBashHold).toBeDefined()
+    expect(second?.foregroundBashHold).not.toBe(first?.foregroundBashHold)
+    expect(first?.background).toBeDefined()
+    expect(second?.background).toBeDefined()
+    expect(second?.background).not.toBe(first?.background)
 
     for (const { sessionId: concurrentSessionId, conversationId, prompt } of sessions) {
       const tree = await tryOpenConversationTree({ conversationId, sessionId: concurrentSessionId, store: asAsyncEventReadSurface(store) })
@@ -286,22 +277,25 @@ describe("worker conversation tree", () => {
     }
   })
 
-  it("persists the worker conversation to conversation:<conversationId> and resumes it", async () => {
+  it("opens the live view with the brief and resumes the worker from its recorded conversation", async () => {
     const conversationId = "conv-worker-1"
-
-    // First run: empty tree → worker seeds the prompt and records one assistant turn.
+    let seed: readonly AnyBlock[] | undefined
+    const attach = childSessionProjectionAttachment({
+      openSessionRuntime: (options) => { seed = options.priorBlocks; return options.sessionId },
+      updateChatEntry: () => {},
+      remove: async () => {},
+    })
     const firstCaptured: CapturedRun[] = []
-    await makeWorker(makeCapturingFactory(firstCaptured, "first-answer"))(
+    await makeWorker(makeCapturingFactory(firstCaptured, "first-answer"), sessionId, asAsyncEventWriter(store), undefined, attach)(
       makeStep(),
       attemptBrief("do the work", "step task"),
       undefined,
       conversationId,
     )
 
-    // First run: the worker committed the context and the task to the empty
-    // tree as one opening turn (stamped origin="system": an assembled step
-    // prompt, not a human keystroke), so the runner receives it as
-    // priorMessages.
+    expect(seed?.map((block) => block.kind === "userMessage" ? { kind: block.kind, content: block.content, injected: block.injected } : { kind: block.kind })).toEqual([
+      { kind: "userMessage", content: "do the work\n\nstep task", injected: false },
+    ])
     expect(firstCaptured[0]?.priorMessages).toEqual([{ kind: "user", content: "do the work\n\nstep task", origin: "system" }])
     expect(firstCaptured[0]?.proactiveCompactionThreshold).toBe(270_000)
 
@@ -337,44 +331,21 @@ describe("worker conversation tree", () => {
     expect(branch2).toHaveLength(4)
   })
 
-  // Launch images open every agent of the run as images (PI-INTERACTION-193).
-  it("opens a fresh agent with the images of its brief as image blocks after the brief text", async () => {
+  it("opens with text then images and keeps both in the reset brief across resume", async () => {
     const captured: CapturedRun[] = []
-    const attachments = [{ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" }]
-    await makeWorker(makeCapturingFactory(captured, "answer"))(makeStep(), async () => ({ userPrompt: "do the work", task: "step task", attachments }), undefined, "conv-worker-images")
-    expect(captured[0]?.priorMessages).toEqual([{
-      kind: "user",
-      content: [{ type: "text", text: "do the work\n\nstep task" }, { type: "image", mediaType: "image/png", data: "iVBORw0KGgo=" }],
-      origin: "system",
-    }])
-  })
-
-  // A build before 2026-10-14 kept the step task in the system prompt, so the
-  // tree that it seeded holds only the context. Remove after 2027-04-13.
-  // The live view of a running agent holds the turns its tree held when the
-  // view attached, and the agent view opens with the brief.
-  it("seeds a fresh agent's live view with its brief", async () => {
-    let seed: readonly AnyBlock[] | undefined
-    const attach = childSessionProjectionAttachment({
-      openSessionRuntime: (options) => { seed = options.priorBlocks; return options.sessionId },
-      updateChatEntry: () => {},
-      remove: async () => {},
-    })
-    await makeWorker(makeCapturingFactory([], "answer"), sessionId, asAsyncEventWriter(store), undefined, attach)(makeStep(), attemptBrief("do the work", "step task"), undefined, "conv-worker-live-brief")
-    expect(seed?.map((block) => block.kind === "userMessage" ? { kind: block.kind, content: block.content, injected: block.injected } : { kind: block.kind })).toEqual([
-      { kind: "userMessage", content: "do the work\n\nstep task", injected: false },
-    ])
-  })
-
-  it("gives the reset opening the brief read from its recorded entry with its images, fresh and after a resume", async () => {
     const briefs: Array<StandingBrief | undefined> = []
     const factory: AgentFactory = (options) => {
-      const agent = makeCapturingFactory([], "answer")(options)
+      const agent = makeCapturingFactory(captured, "answer")(options)
       return { ...agent, done: agent.done.then(async (result) => { briefs.push(await options.standingBrief?.()); return result }) }
     }
     const worker = makeWorker(factory)
     const brief = async () => ({ userPrompt: "do the work", task: "step task", attachments: [{ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" }] })
     await worker(makeStep(), brief, undefined, "conv-worker-standing-brief")
+    expect(captured[0]?.priorMessages).toEqual([{
+      kind: "user",
+      content: [{ type: "text", text: "do the work\n\nstep task" }, { type: "image", mediaType: "image/png", data: "iVBORw0KGgo=" }],
+      origin: "system",
+    }])
     await worker(makeStep(), brief, undefined, "conv-worker-standing-brief")
     const expected = { text: expect.stringContaining("do the work\n\nstep task"), images: [{ type: "image" as const, mediaType: "image/png", data: "iVBORw0KGgo=" }] }
     expect(briefs).toEqual([expected, expected])
@@ -416,6 +387,8 @@ describe("worker conversation tree", () => {
     expect(afterReset).toEqual([body, body, null])
   })
 
+  // A build before 2026-10-14 kept the step task in the system prompt, so the
+  // tree that it seeded holds only the context. Remove after 2027-04-13.
   it("restates the task once to a step whose tree an earlier build seeded without it", async () => {
     const conversationId = "conv-worker-system-task"
     const tree = await memberTree(conversationId)
@@ -506,12 +479,6 @@ describe("worker conversation tree", () => {
       "user",
       "assistant",
     ])
-  })
-
-  it("rejects a worker invocation with no conversationId (must be minted before the first turn)", async () => {
-    await expect(
-      makeWorker(makeCapturingFactory([], "x"))(makeStep(), attemptBrief("prompt"), undefined, undefined),
-    ).rejects.toThrow(/conversationId/)
   })
 })
 

@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import type { ProviderAvailability } from "../../../../../../src/orchestration/agent-runtime/llm/routing/provider-availability-types.js";
 import { AllCandidatesExhaustedError, QuotaExhaustedError } from "../../../../../../src/orchestration/agent-runtime/llm/errors.js";
 import { normalizeProviderAttemptFailure } from "../../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
 import {
@@ -19,22 +18,6 @@ import {
 } from "../_provider-chain-harness.js";
 
 describe("expired-suppression probes", () => {
-  /** Chain whose sub fails terminally until `healthy` flips, with a metered
-   *  fallback that always serves. */
-  function probeChain(availability: ProviderAvailability, healthy: () => boolean) {
-    return chain({
-      candidates: [singletonCandidate("openai_api"), singletonCandidate("openrouter")],
-      build: async (provider) => fakeClient(provider, provider === "openrouter"
-        ? textStream("openrouter")
-        : async function* () {
-          if (!healthy()) throw new QuotaExhaustedError("You exceeded your current quota.");
-          yield textDelta("openai_api");
-        }),
-      availability,
-    });
-  }
-
-
   test("a quota probe the request could not conclude is handed back at once", async () => {
     const availability = fakeAvailability({});
     const client = chain({
@@ -54,7 +37,7 @@ describe("expired-suppression probes", () => {
     expect(availability.availability.serviceStanding("openai_api").kind).toBe("suppressed");
   });
 
-  test("a probe whose request preparation fails is handed back at once", async () => {
+  test("a probe whose execution fails is handed back at once", async () => {
     const availability = fakeAvailability({});
     const client = chain({ candidates: [singletonCandidate("openai_api")], availability: availability.availability });
     availability.availability.markQuotaExhausted(singletonCandidate("openai_api"));
@@ -69,7 +52,7 @@ describe("expired-suppression probes", () => {
     expect(availability.availability.genericQuotaStanding(singletonCandidate("openai_api"))).toEqual({ kind: "probe_due" });
   });
 
-  test("a probe whose provider client cannot be built is handed back at once", async () => {
+  test("a failed build releases the probe and each subsequent request builds its own adapter", async () => {
     const availability = fakeAvailability({});
     let builds = 0;
     const client = chain({
@@ -90,19 +73,27 @@ describe("expired-suppression probes", () => {
     expect(availability.availability.genericQuotaStanding(singletonCandidate("openai_api"))).toEqual({ kind: "probe_due" });
     expect(await requestEvents(client)).toEqual([textDelta("recovered")]);
     expect(builds).toBe(2);
+    expect(await requestEvents(client)).toEqual([textDelta("recovered")]);
+    expect(builds).toBe(3);
   });
 
   test("a rejected live publication hands the probe back", async () => {
     const base = fakeAvailability({});
     base.availability.markQuotaExhausted(singletonCandidate("openai_api"));
     base.advance(SAFE_RECHECK_MS + 1);
-    const client = probeChain({ ...base.availability, markQuotaLive: () => false }, () => true);
+    const client = chain({
+      candidates: ["openai_api", "openrouter"],
+      availability: { ...base.availability, markQuotaLive: () => false },
+    });
 
+    expect((await client.plannedAttempt()).accessProvider).toBe("openai_api");
+    expect(base.availability.genericQuotaStanding(singletonCandidate("openai_api"))).toEqual({ kind: "probe_due" });
+    expect(base.probeReleases).toEqual([]);
     expect(await run(client)).toEqual([textDelta("openai_api")]);
     expect(base.probeReleases).toEqual(["openai_api"]);
   });
 
-  test("a request stopped while an earlier candidate builds leaves the next candidate's due recheck unclaimed", async () => {
+  test("a stop leaves a later probe unclaimed and releases an already selected probe", async () => {
     const stopped = async (stopAt: "build" | "served") => {
       const availability = fakeAvailability({});
       const anthropic = subscriptionCandidate("anthropic");
@@ -133,22 +124,4 @@ describe("expired-suppression probes", () => {
     expect(await stopped("build")).toEqual([]);
     expect(await stopped("served")).toEqual(["anthropic"]);
   });
-
-  test("a planning read predicts the probe without claiming it", async () => {
-    const availability = fakeAvailability({});
-    const client = chain({
-      candidates: [singletonCandidate("openai_api")],
-      build: async (provider) => fakeClient(provider, textStream("openai_api")),
-      availability: availability.availability,
-    });
-    availability.availability.markQuotaExhausted(singletonCandidate("openai_api"));
-    availability.advance(SAFE_RECHECK_MS + 1);
-
-    await client.plannedAttempt();
-
-    // No lease was taken: the planning read issues no request, so the fleet's
-    // one recheck stays claimable by the request that will.
-    expect(availability.availability.genericQuotaStanding(singletonCandidate("openai_api"))).toEqual({ kind: "probe_due" });
-  });
-
 });

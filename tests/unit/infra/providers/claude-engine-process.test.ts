@@ -58,10 +58,15 @@ async function readAll(stream: NodeJS.ReadableStream): Promise<string> {
 }
 
 describe("the owned CLI spawn seam", () => {
-  test("launches the SDK's command in a nested owned scope and bridges stdin, stdout, and stderr lines", async () => {
-    const launcher = recordingLauncher(['{"type":"system"}\n'], ["[debug] one\n[deb", "ug] two\n", "tail"]);
+  test("launches the SDK's command in a nested owned scope and bridges stdin, stdout, and bounded stderr lines", async () => {
+    const errorLine = `[ERROR] API error (attempt 1/1): 400 400 {"type":"error","error":{"type":"invalid_request_error","message":"${"x".repeat(5_000)}"}}`;
+    const launcher = recordingLauncher(['{"type":"system"}\n'], ["[debug] one\n[deb", "ug] two\n", `${errorLine}\n`, `${"y".repeat(1_100_000)}\n`, "tail"]);
     const lines: string[] = [];
-    const process = ownedClaudeProcess(launcher.parent, (line) => lines.push(line), REFRESH_HOLD);
+    const drained = Promise.withResolvers<void>();
+    const process = ownedClaudeProcess(launcher.parent, (line) => {
+      lines.push(line);
+      if (line === "tail") drained.resolve();
+    }, REFRESH_HOLD);
     const spawned = process.spawn({ command: "/bin/claude", args: ["--output-format", "stream-json"], cwd: "/work", env: { HOME: "/home/person" }, signal: new AbortController().signal });
 
     // The SDK writes before the container exists; the seam holds the write.
@@ -77,24 +82,9 @@ describe("the owned CLI spawn seam", () => {
     expect(output).toBe('{"type":"system"}\n');
     expect(await exit).toEqual({ code: 0, signal: null });
     expect(launcher.record.stdin).toEqual(["first\n", "<end>"]);
-    expect(lines).toEqual(["[debug] one", "[debug] two", "tail"]);
+    await drained.promise;
+    expect(lines).toEqual(["[debug] one", "[debug] two", errorLine, "y".repeat(1_048_576), "tail"]);
     expect(spawned.exitCode).toBe(0);
-  });
-
-  test("an HTTP error line arrives whole with its response body, and only a line above one mebibyte is cut", async () => {
-    const errorLine = `[ERROR] API error (attempt 1/1): 400 400 {"type":"error","error":{"type":"invalid_request_error","message":"${"x".repeat(5_000)}"}}`;
-    const runaway = "y".repeat(1_100_000);
-    const launcher = recordingLauncher([], [`${errorLine}\n`, `${runaway}\n`, "tail"]);
-    const lines: string[] = [];
-    const process = ownedClaudeProcess(launcher.parent, (line) => lines.push(line), REFRESH_HOLD);
-    const spawned = process.spawn({ command: "/bin/claude", args: [], env: {}, signal: new AbortController().signal });
-    launcher.ready();
-    const exit = new Promise((resolve) => spawned.on("exit", resolve));
-    launcher.exit.resolve(EXIT);
-    await exit;
-    await Bun.sleep(0);
-
-    expect(lines).toEqual([errorLine, "y".repeat(1_048_576), "tail"]);
   });
 
   test("a kill before the container exists ends it through its supervisor once it does", async () => {

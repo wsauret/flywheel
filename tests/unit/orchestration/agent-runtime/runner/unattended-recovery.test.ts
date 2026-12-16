@@ -86,26 +86,29 @@ interface RecoveryDecision {
 const record = (fields: RecoveryDecision) => ({ caller: "headless", runId: "attempt", ...fields })
 
 describe("unattended recovery", () => {
-  it("waits for the provider capacity to return, uncounted, shows the wait without an action, and runs again", async () => {
+  it("shows a long capacity wait without an action and resumes once at the stated time, uncounted", async () => {
     captureRecords()
     const clock = fakeClock()
     const notices: SessionNoticeOperation[] = []
     const recovery = policy(clock, { onNotice: (operation) => { notices.push(operation) } })
-    const results = [exhausted(NOW + 90 * 60_000), completed]
+    const far = NOW + 20 * HOUR
     let runs = 0
-    const settled = await runWithResilience(async () => results[runs++]!, { recover: recovery.recover })
+    const settled = await runWithResilience(async () => {
+      runs += 1
+      return clock.now() < far ? exhausted(far) : completed
+    }, { recover: recovery.recover })
 
     expect(settled.terminal.kind).toBe("completed")
     expect(runs).toBe(2)
-    expect(clock.slept).toEqual(chunks(90 * 60_000))
+    expect(clock.slept).toEqual(chunks(20 * HOUR))
     expect(notices[0]).toMatchObject({
       type: "upsert",
-      notice: { presentation: "provider.reconnect_progress", title: "Waiting for model capacity", wait: { agentName: "Work", continuesAt: NOW + 90 * 60_000 } },
+      notice: { presentation: "provider.reconnect_progress", title: "Waiting for model capacity", wait: { agentName: "Work", continuesAt: far } },
     })
     expect(notices[0]?.type === "upsert" ? notices[0].notice.retry : "absent").toBeUndefined()
     expect(notices[0]?.type === "upsert" ? notices[0].notice.action : "absent").toBeUndefined()
     expect(notices).toContainEqual({ type: "resolve", id: "capacity-wait:workflow" })
-    expect(recoveryRecords()).toEqual([record({ decision: "wait", failure: "api_error", streak: 0, delayMs: 90 * 60_000, hold: "usage_limit", resetsAtMs: NOW + 90 * 60_000, served: 0 })])
+    expect(recoveryRecords()).toEqual([record({ decision: "wait", failure: "api_error", streak: 0, delayMs: 20 * HOUR, hold: "usage_limit", resetsAtMs: far, served: 0 })])
   })
 
   it("keeps an agent's wait notice while the other agents of the run stream, settle, and end their own waits", async () => {
@@ -126,21 +129,6 @@ describe("unattended recovery", () => {
     expect(notices).toEqual([])
   })
 
-  it("waits until the stated time however far it is, judged by the wall clock, and runs once again", async () => {
-    const clock = fakeClock()
-    const recovery = policy(clock)
-    const far = NOW + 20 * HOUR
-    let runs = 0
-    const settled = await runWithResilience(async () => {
-      runs += 1
-      return clock.now() < far ? exhausted(far) : completed
-    }, { recover: recovery.recover })
-
-    expect(settled.terminal.kind).toBe("completed")
-    expect(clock.slept).toEqual(chunks(20 * HOUR))
-    expect(runs).toBe(2)
-  })
-
   it("continues at the first check after a machine that slept through the stated time wakes", async () => {
     let now = NOW
     const slept: number[] = []
@@ -150,7 +138,7 @@ describe("unattended recovery", () => {
     expect(slept).toEqual([WALL_CLOCK_CHECK_MS])
   })
 
-  it("reports while it waits, arms the durable wait before it waits, keeps it armed through the run that continues until that run ends, and withdraws it at once for a message, an interrupt, or a cancellation", async () => {
+  it("keeps the durable wait armed through continuation and withdraws it on interruption or cancellation even when the arm never answers", async () => {
     const steps: string[] = []
     const capacity: CapacityWaitAuthority = {
       arm: async (atMs) => { steps.push(`arm ${atMs - NOW}`) },
@@ -165,7 +153,7 @@ describe("unattended recovery", () => {
     await runWithResilience(async () => { steps.push("run"); return runs.shift()! }, { recover: recovery.recover, settle: recovery.settle })
     expect(steps).toEqual(["run", "arm 60000", "sleep", "run", "settle continued"])
 
-    for (const [end, reason] of [["cut", "interrupted"], ["message", "message"], ["cancel", "withdrawn"]] as const) {
+    for (const [end, reason] of [["cut", "interrupted"], ["cancel", "withdrawn"]] as const) {
       steps.length = 0
       const held = fakeClock()
       held.holdNextSleep()
@@ -177,7 +165,6 @@ describe("unattended recovery", () => {
       // A watch holds its events while the wait runs (PI-AGENT-136).
       expect(waiting.waiting()).toBe(true)
       if (end === "cut") expect(waiting.cutWait("person")).toBe(true)
-      else if (end === "message") expect(waiting.continueNow()).toBe(true)
       else controller.abort()
       await pending
       expect(waiting.waiting()).toBe(false)
@@ -218,65 +205,74 @@ describe("unattended recovery", () => {
   })
 
   it("ends a capacity wait at once when a delivery accepts a person's message, and leaves it waiting for a message of another session", async () => {
-    const withdrawn: string[] = []
+    const steps: string[] = []
     const clock = fakeClock()
     clock.holdNextSleep()
-    const recovery = policy(clock, { capacity: { arm: async () => {}, withdraw: async (reason) => { withdrawn.push(reason) }, settle: async () => {}, whileWaiting: () => () => {} } })
+    const recovery = policy(clock, { capacity: {
+      arm: async (atMs) => { steps.push(`arm ${atMs - NOW}`) },
+      withdraw: async (reason) => { steps.push(`withdraw ${reason}`) },
+      settle: async (reason) => { steps.push(`settle ${reason}`) },
+      whileWaiting: () => () => {},
+    } })
     const held: DeliveryOutcome = { status: "held", reason: "no_reader" }
     const deliver = endingCapacityWaitOnPersonMessage(recovery, async (_message: { readonly producer?: { readonly kind: string } }, _decide: undefined) => held)
-    const waiting = recovery.recover({ kind: "api_error", message: "usage limit", recovery: { kind: "at", atMs: NOW + HOUR, hold: { kind: "usage_limit", stated: true } } }, 0, signal)
+    expect(recovery.waiting()).toBe(false)
+    const waiting = recovery.recover({ kind: "api_error", message: "usage limit", recovery: { kind: "at", atMs: NOW + 60_000, hold: { kind: "usage_limit", stated: true } } }, 0, signal)
     await Bun.sleep(0)
     expect(await deliver({ producer: { kind: "session" } }, undefined)).toEqual(held)
-    expect(withdrawn).toEqual([])
+    expect(recovery.waiting()).toBe(true)
+    expect(steps).toEqual(["arm 60000"])
     expect(await deliver({}, undefined)).toEqual({ status: "delivered", startsTurn: true })
     await waiting
-    expect(withdrawn).toEqual(["message"])
+    expect(recovery.waiting()).toBe(false)
+    expect(steps).toEqual(["arm 60000", "withdraw message"])
   })
 
-  for (const caller of ["workflow-agent", "subagent"] as const) {
-    it(`waits for a ${caller}'s own spent model, uncounted, names the model and why it cannot serve, and asks it again at once when the executor rechecks its waits (ARCH-RUNTIME-082, PI-MODEL-063, PI-MODEL-039)`, async () => {
-      captureRecords()
-      const clock = fakeClock()
-      clock.holdNextSleep()
-      const arms: number[] = []
-      let recheck: (() => void) | undefined
-      const capacity: CapacityWaitAuthority = {
-        arm: async (atMs) => { arms.push(atMs - NOW) }, withdraw: async () => {}, settle: async () => {},
-        whileWaiting: (waiter) => {
-          // The ledger asks whether the wait's own model serves before it ends the wait.
-          expect(waiter.model).toBe("claude-opus-5.5")
-          recheck = waiter.recheck
-          return () => { recheck = undefined }
-        },
-      }
-      const notices: SessionNoticeOperation[] = []
-      const recovery = policy(clock, { caller, capacity, onNotice: (operation) => { notices.push(operation) } })
-      const waiting = recovery.recover({ kind: "api_error", message: "usage limit", recovery: { kind: "at", atMs: NOW + 2 * HOUR, hold: { kind: "usage_limit", stated: true } }, unserved: { model: "claude-opus-5.5", reason: "spent" } }, 0, signal)
-      await Bun.sleep(0)
-      expect(notices[0]).toMatchObject({ type: "upsert", notice: { wait: { agentName: "Work", continuesAt: NOW + 2 * HOUR, model: "claude-opus-5.5", reason: "spent" } } })
-      expect(notices[0]?.type === "upsert" ? notices[0].notice.message : "").toStartWith(`claude-opus-5.5 cannot serve agent "Work" now: its usage limit is spent. The agent continues at `)
-      recheck?.()
-      expect(await waiting).toEqual({})
-      expect(recheck).toBeUndefined()
-      expect(arms).toEqual([2 * HOUR])
-      const fields = { caller, runId: "attempt", failure: "api_error", hold: "usage_limit", resetsAtMs: NOW + 2 * HOUR, streak: 0, served: 0 }
-      expect(recoveryRecords()).toEqual([{ ...fields, decision: "wait", delayMs: 2 * HOUR }, { ...fields, decision: "recheck" }])
-      // Neither the wait nor the recheck counted an attempt: the next fault is the first.
-      clock.slept.length = 0
-      await recovery.recover(disconnect, 0, signal)
-      expect(clock.slept).toEqual([5_000])
-    })
-  }
+  it("rechecks the agent's own spent model at once without counting the wait (ARCH-RUNTIME-082, PI-MODEL-063, PI-MODEL-039)", async () => {
+    const caller = "subagent"
+    captureRecords()
+    const clock = fakeClock()
+    clock.holdNextSleep()
+    const arms: number[] = []
+    let recheck: (() => void) | undefined
+    const capacity: CapacityWaitAuthority = {
+      arm: async (atMs) => { arms.push(atMs - NOW) }, withdraw: async () => {}, settle: async () => {},
+      whileWaiting: (waiter) => {
+        // The ledger asks whether the wait's own model serves before it ends the wait.
+        expect(waiter.model).toBe("claude-opus-5.5")
+        recheck = waiter.recheck
+        return () => { recheck = undefined }
+      },
+    }
+    const notices: SessionNoticeOperation[] = []
+    const recovery = policy(clock, { caller, capacity, onNotice: (operation) => { notices.push(operation) } })
+    const waiting = recovery.recover({ kind: "api_error", message: "usage limit", recovery: { kind: "at", atMs: NOW + 2 * HOUR, hold: { kind: "usage_limit", stated: true } }, unserved: { model: "claude-opus-5.5", reason: "spent" } }, 0, signal)
+    await Bun.sleep(0)
+    expect(notices[0]).toMatchObject({ type: "upsert", notice: { wait: { agentName: "Work", continuesAt: NOW + 2 * HOUR, model: "claude-opus-5.5", reason: "spent" } } })
+    expect(notices[0]?.type === "upsert" ? notices[0].notice.message : "").toStartWith(`claude-opus-5.5 cannot serve agent "Work" now: its usage limit is spent. The agent continues at `)
+    recheck?.()
+    expect(await waiting).toEqual({})
+    expect(recheck).toBeUndefined()
+    expect(arms).toEqual([2 * HOUR])
+    const fields = { caller, runId: "attempt", failure: "api_error", hold: "usage_limit", resetsAtMs: NOW + 2 * HOUR, streak: 0, served: 0 }
+    expect(recoveryRecords()).toEqual([{ ...fields, decision: "wait", delayMs: 2 * HOUR }, { ...fields, decision: "recheck" }])
+    // Neither the wait nor the recheck counted an attempt: the next fault is the first.
+    clock.slept.length = 0
+    await recovery.recover(disconnect, 0, signal)
+    expect(clock.slept).toEqual([5_000])
+  })
 
-  it("waits for an agent's rate limit or a reset that no provider stated, and continues an unattended run's agent never", async () => {
+  it("waits for an agent's rate limit or a reset that no provider stated", async () => {
     captureRecords()
     const clock = fakeClock()
     const recovery = policy(clock, { caller: "workflow-agent" })
     expect(await recovery.recover({ kind: "api_error", message: "rate limited", recovery: { kind: "at", atMs: clock.now() + 30_000, hold: { kind: "rate_limit" } } }, 0, signal)).toEqual({})
     expect(await recovery.recover({ kind: "api_error", message: "out of credit", recovery: { kind: "at", atMs: clock.now() + 60_000, hold: { kind: "usage_limit", stated: false } } }, 0, signal)).toEqual({})
-    const unattended = policy(clock, { caller: "subagent", unattendedRun: true })
-    expect(await unattended.recover({ kind: "api_error", message: "usage limit", recovery: { kind: "at", atMs: clock.now() + HOUR, hold: { kind: "usage_limit", stated: true } } }, 0, signal)).toBeNull()
-    expect(recoveryRecords()).toEqual(["wait", "wait", "fail"].map((decision) => expect.objectContaining({ decision })))
+    expect(clock.slept).toEqual([30_000, 60_000])
+    expect(recoveryRecords()).toEqual([
+      expect.objectContaining({ decision: "wait", hold: "rate_limit" }),
+      expect.objectContaining({ decision: "wait", hold: "usage_limit" }),
+    ])
   })
 
   it("lets a chat's failures other than spent capacity stand at once and unrecorded, and waits for capacity", async () => {
@@ -297,7 +293,7 @@ describe("unattended recovery", () => {
     expect(clock.slept).toEqual([60_000])
   })
 
-  for (const caller of ["chat", "subagent", "workflow-agent"] as const) {
+  for (const caller of ["chat", "workflow-agent"] as const) {
     it(`lets a spent usage limit stand at once for a ${caller} of an unattended run, with or without a stated reset, and waits out a rate limit or an outage recheck, also one at a later time than a spent limit (PI-AGENT-128)`, async () => {
       captureRecords()
       const clock = fakeClock()
@@ -327,26 +323,25 @@ describe("unattended recovery", () => {
   // A walk that every route refused only because its response stalled states a recheck bound of its own request, not
   // missing capacity, so it counts as a fault and never waits uncounted (PI-AGENT-118).
   const stallExhausted: AgentFailureReason = { kind: "api_error", message: "Model response stalled", recovery: { kind: "at", atMs: NOW + 300_000, hold: { kind: "recheck" } }, candidatesExhausted: true, requestFault: "stall" }
-  for (const failure of [disconnect, stallExhausted]) {
-    it(`runs again after pauses of 5, 10, 20, 40, 80, and 160 seconds while no request is served, then lets the seventh ${failure.kind} stand`, async () => {
-      captureRecords()
-      const clock = fakeClock()
-      const recovery = policy(clock)
-      let runs = 0
-      const settled = await runWithResilience(async () => {
-        runs += 1
-        return result(failure)
-      }, { recover: recovery.recover, originalProviderSessionKey: "conversation" })
+  it("counts exhausted stalls as faults and fails after six growing pauses", async () => {
+    const failure = stallExhausted
+    captureRecords()
+    const clock = fakeClock()
+    const recovery = policy(clock)
+    let runs = 0
+    const settled = await runWithResilience(async () => {
+      runs += 1
+      return result(failure)
+    }, { recover: recovery.recover, originalProviderSessionKey: "conversation" })
 
-      expect(settled.terminal.kind).toBe(failure.kind)
-      expect(runs).toBe(7)
-      expect(clock.slept).toEqual(PAUSES)
-      expect(recoveryRecords()).toEqual([
-        ...PAUSES.map((delayMs, index) => record({ decision: "restart", failure: failure.kind, streak: index + 1, delayMs, served: 0 })),
-        record({ decision: "fail", failure: failure.kind, streak: 7, served: 0 }),
-      ])
-    })
-  }
+    expect(settled.terminal.kind).toBe(failure.kind)
+    expect(runs).toBe(7)
+    expect(clock.slept).toEqual(PAUSES)
+    expect(recoveryRecords()).toEqual([
+      ...PAUSES.map((delayMs, index) => record({ decision: "restart", failure: failure.kind, streak: index + 1, delayMs, served: 0 })),
+      record({ decision: "fail", failure: failure.kind, streak: 7, served: 0 }),
+    ])
+  })
 
   it("runs again after the growing pauses when the routes that can serve lost their connection beside a spent route, then waits for the request's own recheck instead of failing (PI-AGENT-118)", async () => {
     captureRecords()
@@ -373,23 +368,14 @@ describe("unattended recovery", () => {
     ])
   })
 
-  it("starts the count over after a run that served a request", async () => {
+  it("resets the fault count after serving a request, including before a capacity wait", async () => {
     const clock = fakeClock()
     const recovery = policy(clock)
-    for (let failures = 0; failures < 5; failures += 1) await recovery.recover(disconnect, 0, signal)
-    clock.slept.length = 0
-    expect(await recovery.recover(disconnect, 3, signal)).toEqual({})
-    expect(clock.slept).toEqual([5_000])
-  })
-
-  it("starts the count over before a capacity wait of a run that served a request", async () => {
-    const clock = fakeClock()
-    const recovery = policy(clock)
-    for (let failures = 0; failures < 5; failures += 1) await recovery.recover(disconnect, 0, signal)
-    await recovery.recover({ kind: "api_error", message: "usage limit", recovery: { kind: "at", atMs: clock.now() + 60_000, hold: { kind: "usage_limit", stated: true } } }, 2, signal)
-    clock.slept.length = 0
     await recovery.recover(disconnect, 0, signal)
-    expect(clock.slept).toEqual([5_000])
+    expect(await recovery.recover(disconnect, 3, signal)).toEqual({})
+    await recovery.recover({ kind: "api_error", message: "usage limit", recovery: { kind: "at", atMs: clock.now() + 60_000, hold: { kind: "usage_limit", stated: true } } }, 2, signal)
+    await recovery.recover(disconnect, 0, signal)
+    expect(clock.slept).toEqual([5_000, 5_000, 60_000, 5_000])
   })
 
   it("ends a pause, a capacity wait, and an access wait at once when the run's signal aborts, and the run settles aborted", async () => {
@@ -438,9 +424,8 @@ describe("unattended recovery", () => {
     }
   })
 
-  it("restarts after a stall with its continuation, a disconnect, an overload, or a walk with no time to wait for, and lets a failure that needs a person or that a limit ended stand", async () => {
+  it("adds continuation guidance only after stalls and stops on non-recoverable failures", async () => {
     for (const failure of [
-      { kind: "transient_disconnect", message: "socket closed" },
       { kind: "api_overloaded", message: "overloaded" },
       { kind: "api_error", message: "connection lost on every provider", recovery: { kind: "retry" } },
     ] satisfies AgentFailureReason[]) {

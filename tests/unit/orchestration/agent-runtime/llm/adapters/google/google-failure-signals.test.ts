@@ -51,10 +51,6 @@ let lastRequest: UnknownRecord | undefined;
 /** Runs before the stream yields chunk `index`; a test that models provider silence advances time here. */
 let beforeChunk: ((index: number) => void) | undefined;
 
-function throwError(error: Error): never {
-  throw error;
-}
-
 const fakeGoogleClient: NonNullable<NonNullable<Parameters<typeof createGoogleAdapter>[3]>["client"]> = {
   async generateContentStream(request) {
     invocationOrder.push("sdk");
@@ -64,7 +60,7 @@ const fakeGoogleClient: NonNullable<NonNullable<Parameters<typeof createGoogleAd
         beforeChunk?.(index);
         yield Object.assign(new GenerateContentResponse(), chunk);
       }
-      if (streamError) throwError(streamError);
+      if (streamError) throw streamError;
     })();
   },
   apiErrorStatus: (error: unknown) => error instanceof TestApiError ? error.status : undefined,
@@ -121,19 +117,9 @@ it("Google settles dispatch before SDK invocation and rejection prevents invocat
   expect(invocationOrder).toEqual([]);
 });
 
-// A short-form tool's open object root (ARCH-CONTEXT-038) reaches Google unchanged.
-it("declares a short-form tool's open object schema to Google unchanged", async () => {
+it("declares the short-form open schema and the custom tool's function description in one Google request", async () => {
   streamChunks = [{ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "ok" }] } }], usageMetadata: USAGE }];
   const schema = { type: "object", properties: {}, additionalProperties: true };
-  const client = await createTestGoogleAdapter();
-
-  for await (const _event of client.streamWithTools({ messages: [{ kind: "user", content: "hi" }], tools: [{ name: "web", description: "Research the web.", input_schema: schema }], systemPrompt: stableSystemPrompt("sys") })) {}
-
-  expect(lastRequest?.config).toMatchObject({ tools: [{ functionDeclarations: [{ name: "web", parametersJsonSchema: schema }] }] });
-});
-
-it("declares a custom-wire tool to Google with the description it declares for the function wire", async () => {
-  streamChunks = [{ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "ok" }] } }], usageMetadata: USAGE }];
   const applyPatch = {
     name: "apply_patch",
     description: "A FREEFORM tool",
@@ -142,9 +128,14 @@ it("declares a custom-wire tool to Google with the description it declares for t
   };
   const client = await createTestGoogleAdapter();
 
-  for await (const _event of client.streamWithTools({ messages: [{ kind: "user", content: "hi" }], tools: [applyPatch], systemPrompt: stableSystemPrompt("sys") })) {}
-
-  expect(lastRequest?.config).toMatchObject({ tools: [{ functionDeclarations: [{ name: "apply_patch", description: "Put the patch in the input string" }] }] });
+  const { error } = await collectWithError(client, { tools: [
+    { name: "web", description: "Research the web.", input_schema: schema }, applyPatch,
+  ] });
+  expect(error).toBeUndefined();
+  expect(lastRequest?.config).toMatchObject({ tools: [{ functionDeclarations: [
+    { name: "web", parametersJsonSchema: schema },
+    { name: "apply_patch", description: "Put the patch in the input string" },
+  ] }] });
 });
 
 // Gemini 3 and later take a thinking level, and Gemini 4 refuses a thinking budget and the minimal level, so it gets
@@ -180,7 +171,6 @@ it("sends XHIGH only to a model whose catalog declares it, and clamps the effort
   expect(await thinkingLevel(declared, "ultra")).toEqual({ includeThoughts: true, thinkingLevel: "XHIGH" });
   expect(await thinkingLevel(declared, "high")).toEqual({ includeThoughts: true, thinkingLevel: "HIGH" });
   expect(await thinkingLevel(["low", "medium", "high"], "xhigh")).toEqual({ includeThoughts: true, thinkingLevel: "HIGH" });
-  expect(await thinkingLevel(["low", "medium", "high"], "max")).toEqual({ includeThoughts: true, thinkingLevel: "HIGH" });
 });
 
 // The SDK sums promptTokenCount over the continuation hops of a long decode; the request's context is the first hop's.
@@ -332,12 +322,17 @@ describe("Google failure signals", () => {
     expect(error).toMatchObject({ failure: { _tag: failure } });
   });
 
-  it("keeps lower-bound usage but never dispatches a call interrupted between fields", async () => {
-    streamChunks = [{ ...callFrame({ name: "record", partialArgs: [{ jsonPath: "$.memo", stringValue: "complete" }], willContinue: true }), usageMetadata: USAGE }];
+  it("reports the latest partial usage but never dispatches an interrupted call", async () => {
+    streamChunks = [
+      { ...callFrame({ name: "record", partialArgs: [{ jsonPath: "$.memo", stringValue: "complete" }], willContinue: true }), usageMetadata: USAGE },
+      { usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 9, thoughtsTokenCount: 3 } },
+    ];
     streamError = new Error("socket hang up");
     const { events, error } = await collectWithError(await createTestGoogleAdapter("123"), { tools: [RECORD] });
     expect(events.some((event) => event.kind === "tool_use" || event.kind === "done")).toBe(false);
-    expect(events.filter((event) => event.kind === "usage")).toEqual([expect.objectContaining({ final: false })]);
+    expect(events.filter((event) => event.kind === "usage")).toEqual([expect.objectContaining({
+      final: false, inputTokens: 100, outputTokens: 12, reasoningTokens: 3,
+    })]);
     expect(error).toMatchObject({ failure: { _tag: "TransientNetworkFailure" } });
   });
 
@@ -452,30 +447,6 @@ describe("Google failure signals", () => {
     expect(events.filter((event) => event.kind === "usage")).toEqual([expect.objectContaining({ final: true })]);
   });
 
-  it("emits the latest cumulative usage before an iterator failure", async () => {
-    streamChunks = [{ usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 7, thoughtsTokenCount: 3 } }];
-    streamError = new Error("prompt is too long");
-    const client = await createTestGoogleAdapter();
-
-    const { events, error } = await collectWithError(client);
-
-    expect(error).toBeDefined();
-    expect(events.filter((event) => event.kind === "usage")).toEqual([expect.objectContaining({
-      final: false,
-      inputTokens: 100,
-      outputTokens: 10,
-      reasoningTokens: 3,
-    })]);
-  });
-
-  it("emits no usage when a failed stream reports no usage metadata", async () => {
-    streamError = new Error("prompt is too long");
-    const client = await createTestGoogleAdapter();
-
-    const { events } = await collectWithError(client);
-
-    expect(events.filter((event) => event.kind === "usage")).toHaveLength(0);
-  });
 
   it("surfaces MALFORMED_FUNCTION_CALL with the raw reason instead of a silent success", async () => {
     streamChunks = [{
@@ -520,15 +491,15 @@ describe("Google failure signals", () => {
     expect(events.filter((event) => event.kind === "usage")).toEqual([expect.objectContaining({ final: true })]);
   });
 
-  it("classifies a terminal quota-exceeded stream as chain-failover evidence", async () => {
+  it("reports a spent quota without inventing usage for a stream that failed before its first frame", async () => {
     streamError = new Error("429 RESOURCE_EXHAUSTED: token quota_exceeded for this billing account");
     const client = await createTestGoogleAdapter();
 
-    const { error } = await collectWithError(client);
+    const { events, error } = await collectWithError(client);
 
     expect(error).toBeInstanceOf(ProviderAttemptFailure);
     expect(error).toMatchObject({ failure: { _tag: "QuotaExhaustedFailure" } });
-    expect(lastRequest?.retryOptions).toBeUndefined();
+    expect(events.filter((event) => event.kind === "usage")).toHaveLength(0);
   });
 
 

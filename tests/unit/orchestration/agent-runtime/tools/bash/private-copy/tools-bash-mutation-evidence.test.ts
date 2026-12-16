@@ -193,16 +193,6 @@ it("records shared session-folder evidence when a later build lands the command"
   expect(fs.readFileSync(path.join(root, ".flywheel/sessions/session-1/scratch/notes/checkpoint.md"), "utf8")).toBe("before\nafter\n");
 });
 
-it("reports no changes when only excluded session runtime files change", async () => {
-  const root = project([[".flywheel/sessions/own/scratch/notes/a.md", "unchanged\n"]]);
-  const scratchDir = path.join(root, ".flywheel/sessions/own/scratch");
-  const { result } = await runMutation(root, () => {
-    fs.writeFileSync(path.join(scratchDir, "flywheel-agent-bg-test.log"), "runtime\n");
-    fs.writeFileSync(path.join(path.dirname(scratchDir), "owner.pid"), "2\n");
-  }, {}, { scratchDir });
-  expect(result.content).toContain("No project files changed.");
-});
-
 it("discards an interrupted foreground command's project mutation and removes its copy while retaining session-folder evidence", async () => {
   const root = project([["a.txt", "a\n"], [".flywheel/sessions/session-1/scratch/note.md", "before\n"]]);
   const controller = new AbortController();

@@ -29,26 +29,22 @@ const extension = {
 
 describe("capability module composition", () => {
   test("is independent of catalog order and sorts domains and ids", () => {
-    const forward = composeModules([core, extension]);
-    const reverse = composeModules([extension, core]);
+    const plain = { id: "plain", dependencies: [], contributions: [] } as const satisfies Module;
+    const forward = composeModules([core, extension, plain]);
+    const reverse = composeModules([plain, extension, core]);
     expect(reverse).toEqual(forward);
-    expect(forward.enabledModuleIds).toEqual(["core", "extension"]);
+    expect(forward.enabledModuleIds).toEqual(["core", "extension", "plain"]);
+    expect(forward.gates).toEqual(extension.gates);
+    expect(forward.observers).toEqual(core.observers);
     expect(forward.contributions.map(({ domain, id }) => `${String(domain)}:${id}`)).toEqual(["prompts:core", "tools:read", "tools:write"]);
   });
 
-  test("removes every declaration from a disabled module", () => {
+  test("keeps a disabled module installed but excludes its contributions and gates from execution", () => {
     const result = composeModules([core, extension], { disabledModuleIds: ["extension"] });
     expect(result.enabledModuleIds).toEqual(["core"]);
+    expect(result.installedContributions.map(({ id }) => id)).toEqual(["core", "read", "write"]);
     expect(result.contributions.map(({ id }) => id)).toEqual(["core", "read"]);
     expect(result.gates).toEqual([]);
-  });
-
-  test("a descriptor without observers or gates composes with none, and a gate composes as the one gate of its seam", () => {
-    const plain = { id: "plain", dependencies: [], contributions: [] } as const satisfies Module;
-    expect(composeModules([plain])).toMatchObject({ enabledModuleIds: ["plain"], observers: [], gates: [] });
-    const result = composeModules([plain, core, extension]);
-    expect(result.gates.map(({ seam }) => seam)).toEqual(["execution"]);
-    expect(result.observers.map(({ seam }) => seam)).toEqual(["turn"]);
   });
 
   test("a module whose dependency is off is off in the effective selection", () => {

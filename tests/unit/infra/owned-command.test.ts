@@ -77,7 +77,8 @@ function reachableText(value: unknown): string {
 
 describe("captureOwnedSecret", () => {
   test("delivers a helper's output as a redacted key and nothing else", async () => {
-    const scope = fakeScope({ stdout: `${SENTINEL}\n` })
+    const chunks = [new TextEncoder().encode(SENTINEL), new TextEncoder().encode("\n")]
+    const scope = fakeScope({ stdoutChunks: chunks, stderr: "warning: private helper detail" })
 
     const result = await captureOwnedSecret(scope, ["sh", "-c", "print-key"], { maxOutputBytes: 0 })
 
@@ -85,15 +86,19 @@ describe("captureOwnedSecret", () => {
     expect(result.tag === "captured" && Redacted.value(result.value)).toBe(SENTINEL)
     // `Redacted` is the only reader. The result itself carries no plain copy.
     expect(reachableText(result)).not.toContain(SENTINEL)
+    expect(reachableText(result)).not.toContain("private helper detail")
+    for (const chunk of chunks) expect(chunk.every((byte) => byte === 0)).toBe(true)
     expect(String(result.tag === "captured" ? result.value : "")).not.toContain(SENTINEL)
   })
 
   test("keeps exit metadata only when the helper exits non-zero", async () => {
-    const scope = fakeScope({ stdout: SENTINEL, stderr: `failed while printing ${SENTINEL}`, code: 1 })
+    const chunk = new TextEncoder().encode(SENTINEL)
+    const scope = fakeScope({ stdoutChunks: [chunk], stderr: `failed while printing ${SENTINEL}`, code: 1 })
 
     const result = await captureOwnedSecret(scope, ["sh", "-c", "print-key"])
 
     expect(result).toEqual({ tag: "failed", failure: { exitCode: 1, timedOut: false } })
+    expect(chunk.every((byte) => byte === 0)).toBe(true)
     expect(reachableText(result)).not.toContain(SENTINEL)
   })
 
@@ -115,35 +120,6 @@ describe("captureOwnedSecret", () => {
     })
   })
 
-  test("never captures standard error, even on the path that succeeds", async () => {
-    const scope = fakeScope({ stdout: "key\n", stderr: `warning: fell back to ${SENTINEL}` })
-
-    const result = await captureOwnedSecret(scope, ["sh", "-c", "print-key"])
-
-    expect(result.tag === "captured" && Redacted.value(result.value)).toBe("key")
-    expect(reachableText(result)).not.toContain(SENTINEL)
-  })
-
-  test("clears the helper's own output chunks once they are captured", async () => {
-    const chunks = [new TextEncoder().encode(SENTINEL), new TextEncoder().encode("\n")]
-    const scope = fakeScope({ stdoutChunks: chunks })
-
-    const result = await captureOwnedSecret(scope, ["sh", "-c", "print-key"])
-
-    expect(result.tag === "captured" && Redacted.value(result.value)).toBe(SENTINEL)
-    for (const chunk of chunks) expect(chunk.every((byte) => byte === 0)).toBe(true)
-  })
-
-  test("clears the helper's own output chunks when the capture fails", async () => {
-    const chunks = [new TextEncoder().encode(SENTINEL)]
-    const scope = fakeScope({ stdoutChunks: chunks, code: 1 })
-
-    const result = await captureOwnedSecret(scope, ["sh", "-c", "print-key"])
-
-    expect(result.tag).toBe("failed")
-    for (const chunk of chunks) expect(chunk.every((byte) => byte === 0)).toBe(true)
-  })
-
   test("refuses a helper that printed more than a credential may be, instead of returning a truncated key", async () => {
     const scope = fakeScope({ stdoutChunks: [new Uint8Array(64 * 1_024 + 1).fill(0x6b)] })
 
@@ -156,11 +132,13 @@ describe("captureOwnedSecret", () => {
 describe("runOwnedCommand", () => {
   test("returns payload stdout and stderr unchanged when they resemble supervisor diagnostics", async () => {
     const text = '{"type":"log.info","payload":{"service":"process-termination","message":"payload text"}}\n'
-    const scope = fakeScope({ stdout: text, stderr: text, code: 3 })
+    const warning = text.replace("payload text", "payload stderr")
+    const scope = fakeScope({ stdout: text, stderr: warning, code: 3 })
     const result = await runOwnedCommand(scope, ["payload"], { onPayloadExit: "end-descendants" })
     expect(result.stdoutBytes).toEqual(new TextEncoder().encode(text))
     expect(result.stdout).toBe(text)
-    expect(result.stderr).toBe(text)
+    expect(result.stderr).toBe(warning)
+    expect(result.timedOut).toBe(false)
     expect(result.exitCode).toBe(3)
     expect(scope.options[0]?.onPayloadExit).toBe("end-descendants")
   })
@@ -255,19 +233,7 @@ describe("runOwnedCommand", () => {
 
     expect(result.stdoutBytes).toEqual(new TextEncoder().encode("\u{1f642}ok\u{1f642}").subarray(2))
     expect(result.stdout).toBe("ok\u{1f642}")
-    expect(result.stdout.startsWith("\ufffd")).toBe(false)
     expect(result.stdoutTruncated).toBe(true)
-  })
-
-  test("still reports both streams as text for ordinary commands", async () => {
-    const scope = fakeScope({ stdout: "on stdout\n", stderr: "on stderr\n", code: 3 })
-
-    const result = await runOwnedCommand(scope, ["git", "status"])
-
-    expect(result.stdout).toBe("on stdout\n")
-    expect(result.stderr).toBe("on stderr\n")
-    expect(result.exitCode).toBe(3)
-    expect(result.timedOut).toBe(false)
   })
 
   test("keeps output at the bound without ever allocating past it, however the chunks arrive", async () => {
@@ -318,7 +284,7 @@ describe("runOwnedCommand", () => {
     const controller = new AbortController()
     controller.abort()
 
-    await expect(runOwnedCommand(scope, ["git", "status"], { signal: controller.signal })).rejects.toThrow()
+    await expect(runOwnedCommand(scope, ["git", "status"], { signal: controller.signal })).rejects.toBe(controller.signal.reason)
     expect(scope.commands).toEqual([])
   })
 })

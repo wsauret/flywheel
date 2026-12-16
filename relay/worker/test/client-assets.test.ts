@@ -1,21 +1,18 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test"
 import { Schema } from "effect"
 import type { Miniflare } from "miniflare"
 
 import {
   ASSET_CHUNK_BYTES,
-  asKeyPair,
   decodeRelayControlFrame,
   deviceAttachSigningBytes,
   encodeAssetChunk,
-  keyDigest,
-  ownedBytes,
   RELAY_PROTOCOL_VERSION,
   runtimeAttachSigningBytes,
-  toBase64Url,
   type Placement,
 } from "../../../src/protocol/modules/remote/relay-protocol.js"
 import { startLocalRelay } from "./local-relay.js"
+import { relayIdentity as runtimeKey } from "./relay-sockets.js"
 
 /** The relay's client asset route under workerd, with the real Worker and its
  *  real Durable Object on SQLite storage, and a machine that speaks the
@@ -50,18 +47,6 @@ interface Machine {
 let relay: Miniflare
 let origin: string
 let runtime: Awaited<ReturnType<typeof runtimeKey>>
-
-async function runtimeKey() {
-  const pair = asKeyPair(await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]))
-  const exported = await crypto.subtle.exportKey("raw", pair.publicKey)
-  if (!(exported instanceof ArrayBuffer)) throw new Error("expected raw key bytes")
-  const publicKey = new Uint8Array(exported)
-  return {
-    id: await keyDigest(publicKey),
-    publicKey: toBase64Url(publicKey),
-    sign: async (data: Uint8Array) => toBase64Url(new Uint8Array(await crypto.subtle.sign("Ed25519", pair.privateKey, ownedBytes(data)))),
-  }
-}
 
 /** Attaches one placement announcing `identity` and answers asset requests
  *  for it from `files` in chunk frames, the way the remote module does. */
@@ -120,7 +105,6 @@ beforeAll(async () => {
   const local = await startLocalRelay()
   relay = local.miniflare
   origin = local.origin
-  runtime = await runtimeKey()
 })
 
 afterAll(async () => {
@@ -128,10 +112,14 @@ afterAll(async () => {
 })
 
 describe("the relay serves a machine's client by identity", () => {
+  beforeEach(async () => {
+    runtime = await runtimeKey()
+  })
+
   const a = bundle(1)
   const b = bundle(2)
 
-  test("a cold identity streams from the machine with immutable, cross-origin headers", async () => {
+  test("a cold client streams with immutable cross-origin headers and stays cached after disconnect", async () => {
     const machine = await attachMachine(IDENTITY_A, a)
     try {
       const { response, body } = await load(IDENTITY_A)
@@ -161,12 +149,9 @@ describe("the relay serves a machine's client by identity", () => {
     } finally {
       await machine.close()
     }
-  })
-
-  test("a cached identity is served with no machine connected", async () => {
-    const { response, body } = await load(IDENTITY_A)
-    expect(response.status).toBe(200)
-    expect(hex(body)).toBe(hex(a.get("webview.js")!))
+    const offline = await load(IDENTITY_A)
+    expect(offline.response.status).toBe(200)
+    expect(hex(offline.body)).toBe(hex(a.get("webview.js")!))
   })
 
   test("an identity never streamed answers 503 and must not be cached", async () => {
@@ -202,12 +187,12 @@ describe("the relay serves a machine's client by identity", () => {
     // under any name and type. The relay serves the phone shell's two files,
     // typed by their names, and asks the machine for nothing else.
     const page = new TextEncoder().encode("<!doctype html><title>Sign in</title><form>")
-    const hostile = new Map([["index.html", page], ["webview.html", page], ["login.js", page], ["webview.svg", page], ["webview.js", page]])
-    const key = await runtimeKey()
-    const machine = await attachMachine(IDENTITY_C, hostile, "h".repeat(43), key)
+    const forbidden = ["index.html", "webview.html", "login.js", "webview.svg", "webview.wasm", "webview.js.map", "WEBVIEW.JS"]
+    const hostile = new Map([...forbidden, "webview.js"].map((file) => [file, page] as const))
+    const machine = await attachMachine(IDENTITY_C, hostile)
     try {
-      for (const file of ["index.html", "webview.html", "login.js", "webview.svg"]) {
-        const { response } = await load(IDENTITY_C, file, key.id)
+      for (const file of forbidden) {
+        const { response } = await load(IDENTITY_C, file)
         expect(response.status).toBe(404)
         expect(response.headers.get("content-type")).toBe("text/plain;charset=UTF-8")
         expect(response.headers.get("x-content-type-options")).toBe("nosniff")
@@ -216,7 +201,7 @@ describe("the relay serves a machine's client by identity", () => {
       expect(machine.requests).toEqual([])
       // An allowed name carrying a page is served as script, which no
       // browser renders: the machine's own word on the type is not read.
-      const script = await load(IDENTITY_C, "webview.js", key.id)
+      const script = await load(IDENTITY_C)
       expect(script.response.status).toBe(200)
       expect(script.response.headers.get("content-type")).toBe("text/javascript; charset=utf-8")
       expect(script.response.headers.get("x-content-type-options")).toBe("nosniff")
@@ -225,27 +210,13 @@ describe("the relay serves a machine's client by identity", () => {
     }
   })
 
-  test("a replaced identity stays served until its successor is streamed, then is evicted", async () => {
-    const machine = await attachMachine(IDENTITY_B, b)
-    try {
-      // A is no longer announced, and B has not been streamed: A stays.
-      expect((await load(IDENTITY_A)).response.status).toBe(200)
-      const cold = await load(IDENTITY_B)
-      expect(hex(cold.body)).toBe(hex(b.get("webview.js")!))
-    } finally {
-      await machine.close()
-    }
-    expect((await load(IDENTITY_B)).response.status).toBe(200)
-    expect((await load(IDENTITY_A)).response.status).toBe(503)
-  })
-
   test("two identities announced together are both kept", async () => {
     const c = bundle(3)
     const installed = await attachMachine(IDENTITY_B, b, "i".repeat(43))
     const development = await attachMachine(IDENTITY_C, c, "d".repeat(43))
     try {
+      expect(hex((await load(IDENTITY_B)).body)).toBe(hex(b.get("webview.js")!))
       expect(hex((await load(IDENTITY_C)).body)).toBe(hex(c.get("webview.js")!))
-      expect((await load(IDENTITY_B)).response.status).toBe(200)
     } finally {
       await installed.close()
       await development.close()
@@ -337,7 +308,7 @@ describe("the device lane keeps its version 3 shape", () => {
 describe("which client a runtime serves", () => {
   const currentUrl = (runtimeId: string) => `${origin}/client/${runtimeId}/current`
 
-  test("answers the live identity, then the newest cached one, then 503", async () => {
+  test("prefers live announcements but only replaces the offline client after streaming its successor", async () => {
     const key = await runtimeKey()
     const never = await relay.dispatchFetch(currentUrl(key.id))
     expect(never.status).toBe(503)
@@ -360,12 +331,24 @@ describe("which client a runtime serves", () => {
     expect(await (await relay.dispatchFetch(currentUrl(key.id))).json()).toEqual({ identity: IDENTITY_A })
 
     // A live announcement wins over the cache, even before it was streamed.
-    const second = await attachMachine(IDENTITY_B, bundle(5), "r".repeat(43), key)
+    const b = bundle(5)
+    const second = await attachMachine(IDENTITY_B, b, "r".repeat(43), key)
     try {
       expect(await (await relay.dispatchFetch(currentUrl(key.id))).json()).toEqual({ identity: IDENTITY_B })
     } finally {
       await second.close()
     }
     expect(await (await relay.dispatchFetch(currentUrl(key.id))).json()).toEqual({ identity: IDENTITY_A })
+
+    const replacement = await attachMachine(IDENTITY_B, b, "r".repeat(43), key)
+    try {
+      expect((await load(IDENTITY_A, "webview.js", key.id)).response.status).toBe(200)
+      expect(hex((await load(IDENTITY_B, "webview.js", key.id)).body)).toBe(hex(b.get("webview.js")!))
+    } finally {
+      await replacement.close()
+    }
+    expect((await load(IDENTITY_B, "webview.js", key.id)).response.status).toBe(200)
+    expect((await load(IDENTITY_A, "webview.js", key.id)).response.status).toBe(503)
+    expect(await (await relay.dispatchFetch(currentUrl(key.id))).json()).toEqual({ identity: IDENTITY_B })
   })
 })

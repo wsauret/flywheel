@@ -95,9 +95,11 @@ describe("final workflow cards", () => {
   const readsMembers = (requests: ReturnType<ReturnType<typeof countStateRequests>["take"]>) =>
     requests.filter(({ query }) => (query?.aggregateIds ?? [query?.aggregateId]).some((id) => id?.startsWith("session:final-parent-workflow")) && query?.types?.some((type) => memberTypes.has(type)))
 
-  test("a final card states the entry that its first measurement records, equal to the full computation, also after the store reopens under a new build", async () => {
+  test("completed cards survive a late runtime pause and match a full computation across builds", async () => {
     const { parent, launches } = await parentWithCompletedWorkflows(2)
     const [first, second] = launches.map(({ toolUseId }) => toolUseId)
+    const { workflowId } = launches[1]!
+    store.append({ aggregateId: `workflow:${workflowId}`, sessionId: workflowId, type: "queue.state.changed", version: 1, timestamp: 6, actor: "flywheel", payload: { status: "paused", cursor: 0 } })
     const cache = openProjectionFoldCache(join(root, "folds.sqlite"), "test-code", {})
     // The process after an install folds with another code identity.
     const nextBuild = openProjectionFoldCache(join(root, "folds.sqlite"), "next-build-code", {})
@@ -112,6 +114,7 @@ describe("final workflow cards", () => {
       const { measured, next } = await measureAll(summaries)
       const full = measured.get(first!)
       expect(full).toMatchObject({ status: "completed", totalToolCount: 2, totalTokens: 220, card: { done: 1, total: 1 } })
+      expect(measured.get(second!)).toMatchObject({ status: "completed", card: { done: 1, total: 1 } })
       // The next replay states the entry itself, which a measurement returns as it is.
       const entry = next.summaries.get(first!)
       expect(entry).toEqual(full!)
@@ -247,15 +250,6 @@ describe("final workflow cards", () => {
     const measured = await snapshot.measure(snapshot.summaries.get(toolUseId)!)
     expect(measured.card).toMatchObject({ done: 1 })
     expect((await summaries.replay()).summaries.get(toolUseId)).toEqual(measured)
-  })
-
-  test("a run whose completed control a later runtime stop aborted shows completed", async () => {
-    const { parent, launches } = await parentWithCompletedWorkflows(1)
-    const { workflowId, toolUseId } = launches[0]!
-    store.append({ aggregateId: `workflow:${workflowId}`, sessionId: workflowId, type: "queue.state.changed", version: 1, timestamp: 6, actor: "flywheel", payload: { status: "paused", cursor: 0 } })
-    const summaries = createWorkflowToolSummaryReader(asAsyncEventReadSurface(store), parent)
-    const snapshot = await summaries.replay()
-    expect(await snapshot.measure(snapshot.summaries.get(toolUseId)!)).toMatchObject({ status: "completed", card: { done: 1, total: 1 } })
   })
 
   test("an unrelated parent fact costs the same reads whatever the number of final cards or the parent's history", async () => {

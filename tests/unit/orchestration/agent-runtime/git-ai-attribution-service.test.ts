@@ -9,7 +9,6 @@ import { createGitAiAttributionService } from "../../../../src/orchestration/age
 
 const ok: OwnedCommandResult = { exitCode: 0, timedOut: false, stdoutBytes: new Uint8Array(), stdout: "", stderr: "" }
 const REPOSITORY_ROOT = resolvePath("/repo")
-interface Environment { [key: string]: string | undefined }
 
 function request() {
   return {
@@ -22,14 +21,25 @@ function request() {
 }
 
 describe("GitAiAttributionService", () => {
-  test("emits one exact human and ai_agent pair for a direct job", async () => {
+  test("emits one exact human and ai_agent pair without passing secrets to either checkpoint", async () => {
     const calls: Array<{ command: readonly string[]; options?: OwnedCommandOptions }> = []
     const run: OwnedCommandRunner = async (command, options) => { calls.push({ command, options }); return ok }
-    const service = createGitAiAttributionService({ canonicalRepositoryRoot: REPOSITORY_ROOT, runOwnedCommand: run, resolveExecutable: () => "git-ai" })
-    const identity = service.registerRequest(request())!
-
-    service.direct({ identity, files: [{ path: "src/a.ts", beforeContent: "before\n", afterContent: "after\n" }] })
-    await service.dispose()
+    const previous = process.env.FLYWHEEL_GIT_AI_TEST_SECRET
+    process.env.FLYWHEEL_GIT_AI_TEST_SECRET = "must-not-cross"
+    try {
+      const service = createGitAiAttributionService({ canonicalRepositoryRoot: REPOSITORY_ROOT, runOwnedCommand: run, resolveExecutable: () => "git-ai" })
+      try {
+        const identity = service.registerRequest(request())!
+        await expect(service.checkAvailability()).resolves.toEqual({ kind: "available" })
+        expect(calls).toEqual([])
+        service.direct({ identity, files: [{ path: "src/a.ts", beforeContent: "before\n", afterContent: "after\n" }] })
+      } finally {
+        await service.dispose()
+      }
+    } finally {
+      if (previous === undefined) delete process.env.FLYWHEEL_GIT_AI_TEST_SECRET
+      else process.env.FLYWHEEL_GIT_AI_TEST_SECRET = previous
+    }
 
     expect(calls.map((call) => call.command)).toEqual([
       ["git-ai", "checkpoint", "agent-v1", "--hook-input", "stdin"],
@@ -51,17 +61,11 @@ describe("GitAiAttributionService", () => {
       model: "openai/gpt-5",
       conversation_id: "conversation-1",
     })
-    expect(calls.every((call) => call.options?.cwd === REPOSITORY_ROOT && call.options.timeoutMs === 2_000)).toBe(true)
-  })
-
-  test("checks availability without launching the executable", async () => {
-    const commands: string[][] = []
-    const run: OwnedCommandRunner = async (command) => { commands.push([...command]); return ok }
-    const service = createGitAiAttributionService({ canonicalRepositoryRoot: REPOSITORY_ROOT, runOwnedCommand: run, resolveExecutable: () => "/bin/git-ai" })
-
-    await expect(service.checkAvailability()).resolves.toEqual({ kind: "available" })
-    await service.dispose()
-    expect(commands).toEqual([])
+    for (const { options } of calls) {
+      expect(options).toMatchObject({ cwd: REPOSITORY_ROOT, timeoutMs: 2_000 })
+      expect(options?.env).toBeDefined()
+      expect(options?.env?.FLYWHEEL_GIT_AI_TEST_SECRET).toBeUndefined()
+    }
   })
 
   test("finds and runs git-ai on a login shell PATH that arrives after the startup check", async () => {
@@ -87,24 +91,6 @@ describe("GitAiAttributionService", () => {
     await service.dispose()
     expect(runs).toHaveLength(2)
     expect(runs.every((entry) => entry.command[0] === "/scratch/login/bin/git-ai" && entry.path === LOGIN_PATH)).toBe(true)
-  })
-
-  test("launches checkpoints with an explicit secret-minimized environment", async () => {
-    const environments: Array<Environment | undefined> = []
-    const run: OwnedCommandRunner = async (_command, options) => { environments.push(options?.env); return ok }
-    const service = createGitAiAttributionService({ canonicalRepositoryRoot: REPOSITORY_ROOT, runOwnedCommand: run, resolveExecutable: () => "/bin/git-ai" })
-    const identity = service.registerRequest(request())!
-    process.env.FLYWHEEL_GIT_AI_TEST_SECRET = "must-not-cross"
-    try {
-      service.direct({ identity, files: [{ path: "a.ts", beforeContent: "a", afterContent: "b" }] })
-      await service.dispose()
-    } finally {
-      delete process.env.FLYWHEEL_GIT_AI_TEST_SECRET
-    }
-
-    expect(environments).toHaveLength(2)
-    expect(environments.every((env) => env !== undefined)).toBe(true)
-    expect(environments.every((env) => env?.FLYWHEEL_GIT_AI_TEST_SECRET === undefined)).toBe(true)
   })
 
   test("bounds queued operations while a repository lane is busy", async () => {

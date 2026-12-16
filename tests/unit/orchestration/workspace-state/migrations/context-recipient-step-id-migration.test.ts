@@ -36,15 +36,10 @@ describe("migrateContextRecipientStepId", () => {
 
     expect(migrateContextRecipientStepId(dbFile)).toEqual({ repaired: 1 })
 
-    const fact = parse(readRow(dbFile))
+    const migrated = readRow(dbFile)
+    const fact = parse(migrated)
     if (fact.type !== "context.accumulated") throw new Error("Migrated fact is not accumulated context")
     expect(fact.payload.entry).toEqual({ ...LEGACY_ENTRY, recipientStepId: null })
-  })
-
-  it("does nothing on a second run", () => {
-    const dbFile = seed({ entry: LEGACY_ENTRY })
-    migrateContextRecipientStepId(dbFile)
-    const migrated = readRow(dbFile)
 
     expect(migrateContextRecipientStepId(dbFile)).toEqual({ repaired: 0 })
     expect(readRow(dbFile)).toEqual(migrated)

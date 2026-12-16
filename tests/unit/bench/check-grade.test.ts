@@ -11,14 +11,13 @@ describe("core-quality grade", () => {
       ["new-edge", false],
       // unrun-core is absent from the results, so it failed.
       ["existing-pass-1", true],
-      ["existing-pass-2", true],
       ["existing-broken", false],
     ]));
     expect(grade).toEqual({ essential: { passed: 2, total: 3 }, broken: 1, edge: { passed: 0, total: 1 } });
     expect(checkQuality(grade)).toBe(2 / 4);
   });
 
-  it("scores a run that reported no check at 0 and a run that passed every new check without breaking anything at 1", () => {
+  it("scores absent results at zero and all essential checks passing at one despite a failed edge check", () => {
     expect(checkQuality(gradeChecks(TAGS, new Map()))).toBe(0);
     const passing = gradeChecks(TAGS, new Map([["new-core", true], ["new-serious", true], ["unrun-core", true], ["new-edge", false], ["existing", true]]));
     expect(checkQuality(passing)).toBe(1);

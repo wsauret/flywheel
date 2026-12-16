@@ -204,11 +204,12 @@ describe("QuestionDock", () => {
     }
   })
 
-  it("renders Other as one editable row with inline validation", async () => {
+  it("validates Other inline and tracks the caret as the person corrects the draft", async () => {
     const { result, input } = await renderQuestionDock()
 
     try {
       const initialFrame = result.captureCharFrame()
+      expect(initialFrame).toContain("Ask User")
       expect(initialFrame).toContain("Other -")
       expect(initialFrame).toContain("1-9 select")
 
@@ -221,13 +222,31 @@ describe("QuestionDock", () => {
       expect(invalidFrame).toContain("Enter a response")
       expect(invalidFrame).toContain("shift/ctrl+enter newline · enter submit")
       expect(invalidFrame).not.toContain("1-9 select")
+
+      for (const char of "abc") input.input({ name: char, sequence: char, raw: char })
+      await result.renderOnce()
+
+      expect(result.captureCharFrame()).toContain("Other - abc")
+      expect(cursorAt(result)).toEndWith("Other - abc")
+
+      input.input({ name: "left" })
+      await result.renderOnce()
+
+      // The cursor covers the letter it inserts before and adds no cell.
+      expect(result.captureCharFrame()).toContain("Other - abc")
+      expect(cursorAt(result)).toEndWith("Other - ab")
+
+      input.input({ name: "up" })
+      await result.renderOnce()
+
+      expect(result.renderer.getCursorState().visible).toBe(false)
     } finally {
       result.renderer.destroy()
     }
   })
 
-  it("starts every editable option answer immediately after its title", async () => {
-    const { result } = await renderQuestionDock({ question: textQuestion })
+  it("places the caret after the recommended title and validation below it", async () => {
+    const { result, input } = await renderQuestionDock({ question: textQuestion })
     try {
       const titleLine = result.captureCharFrame().split("\n").find((line) => line.includes("Revise"))
       const recommended = result.captureSpans().lines
@@ -237,6 +256,17 @@ describe("QuestionDock", () => {
       expect(titleLine).toContain("Revise - Name the revision (Recommended) - ")
       expect(cursorAt(result)).toEndWith("(Recommended) - ")
       expect(recommended?.fg.equals(theme.success)).toBe(true)
+
+      input.input({ name: "return" })
+      input.input({ name: "return" })
+      await result.renderOnce()
+
+      const lines = result.captureCharFrame().split("\n")
+      const message = lines.findIndex((line) => line.includes("Enter a response"))
+      const choice = lines.findIndex((line) => line.includes("1. Revise"))
+      expect(choice).toBeGreaterThanOrEqual(0)
+      expect(message).toBeGreaterThan(choice)
+      expect(message).toBeLessThan(lines.findIndex((line) => line.includes("2. Other")))
     } finally {
       result.renderer.destroy()
     }
@@ -279,7 +309,7 @@ describe("QuestionDock", () => {
 
   it("wraps the complete pasted Other draft and settles the dock height", async () => {
     const { result, input, onAnswer } = await renderQuestionDock({ width: 80, docked: true })
-    const answer = "This answer must remain fully visible through the final words. ".repeat(5).trim()
+    const answer = "This answer must remain fully visible through the final words. ".repeat(5) + "End."
 
     try {
       for (let frame = 0; frame < 6; frame++) await result.renderOnce()
@@ -289,7 +319,7 @@ describe("QuestionDock", () => {
 
       const frame = result.captureCharFrame()
       expect(frame).toContain("This answer must remain")
-      expect(frame).toContain("words")
+      expect(frame).toContain("End.")
       for (let nextFrame = 0; nextFrame < 6; nextFrame++) {
         await result.renderOnce()
         expect(result.captureCharFrame()).toBe(frame)
@@ -310,33 +340,6 @@ describe("QuestionDock", () => {
       await result.renderOnce()
 
       expect(result.captureCharFrame()).toContain("abc")
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
-  it("renders the caret after the last typed character", async () => {
-    const { result, input } = await renderQuestionDock()
-
-    try {
-      input.input({ name: "down" })
-      for (const char of "abc") input.input({ name: char, sequence: char, raw: char })
-      await result.renderOnce()
-
-      expect(result.captureCharFrame()).toContain("Other - abc")
-      expect(cursorAt(result)).toEndWith("Other - abc")
-
-      input.input({ name: "left" })
-      await result.renderOnce()
-
-      // The cursor covers the letter it inserts before and adds no cell.
-      expect(result.captureCharFrame()).toContain("Other - abc")
-      expect(cursorAt(result)).toEndWith("Other - ab")
-
-      input.input({ name: "up" })
-      await result.renderOnce()
-
-      expect(result.renderer.getCursorState().visible).toBe(false)
     } finally {
       result.renderer.destroy()
     }
@@ -411,7 +414,7 @@ describe("QuestionDock", () => {
 
     try {
       input.input({ name: "down" })
-      for (const char of answer) input.input({ name: char.toLowerCase(), sequence: char, raw: char })
+      input.paste(answer)
       await result.renderOnce()
 
       const lines = result.captureCharFrame().split("\n")
@@ -436,7 +439,7 @@ describe("QuestionDock", () => {
 
     try {
       input.input({ name: "down" })
-      for (const char of "alpha beta gamma") input.input({ name: char, sequence: char, raw: char })
+      input.paste("alpha beta gamma delta epsilon zeta eta gamma")
       for (let index = 0; index < 5; index++) input.input({ name: "left", shift: true })
       await result.renderOnce()
 
@@ -458,12 +461,6 @@ describe("QuestionDock", () => {
       expect(titleLine).toBe("Workflow")
     } finally {
       titled.result.renderer.destroy()
-    }
-    const untitled = await renderQuestionDock()
-    try {
-      expect(untitled.result.captureCharFrame()).toContain("Ask User")
-    } finally {
-      untitled.result.renderer.destroy()
     }
   })
 
@@ -495,34 +492,6 @@ describe("QuestionDock", () => {
       input.input({ name: "right" })
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("space toggle · enter submit")
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
-  it("shows a missing-text message under the choice that needs the text", async () => {
-    const block: QuestionBlock = {
-      ...question,
-      questions: [{
-        question: "Describe the change",
-        choices: [
-          { kind: "option", choiceId: "revise", label: "Revise", requiresText: true },
-          { kind: "option", choiceId: "keep", label: "Keep" },
-          { kind: "freeform", label: "Other" },
-        ],
-        multiSelect: false,
-      }],
-    }
-    const { result, input } = await renderQuestionDock({ question: block })
-    try {
-      input.input({ name: "return" })
-      input.input({ name: "return" })
-      await result.renderOnce()
-
-      const lines = result.captureCharFrame().split("\n")
-      const message = lines.findIndex((line) => line.includes("Enter a response"))
-      expect(message).toBeGreaterThan(lines.findIndex((line) => line.includes("1. Revise")))
-      expect(message).toBeLessThan(lines.findIndex((line) => line.includes("2. Keep")))
     } finally {
       result.renderer.destroy()
     }

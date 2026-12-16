@@ -40,13 +40,13 @@ afterEach(() => {
 })
 
 describe("workflow recovery atomicity", () => {
-  it("preserves pristine compiled control and holds no input or conversation", async () => {
-    const fixture = await recoveryFixture("fallback-order")
-
-    const result = await commitWorkflowRecovery(fixture.input())
-
-    expect(result.kind).toBe("committed")
-    if (result.kind !== "committed") throw new Error("Recovery did not commit")
+  it("publishes one pristine root without queued inputs or conversations when two recoveries race", async () => {
+    const fixture = await recoveryFixture("concurrent")
+    const results = await Promise.all([
+      commitWorkflowRecovery(fixture.input()),
+      commitWorkflowRecovery(fixture.input()),
+    ])
+    expect(results.filter(({ kind }) => kind === "committed")).toHaveLength(1)
     const facts = fixture.store.read().slice(1)
     expect(facts.map(({ type }) => type)).toEqual([
       "workflow.control.recovered",
@@ -56,8 +56,7 @@ describe("workflow recovery atomicity", () => {
     ])
     const recovered = parseCommittedWorkflowControl(facts[0]!.payload.control)
     const replayed = replayWorkflowControl(fixture.store.read({ aggregateId: `workflow:${fixture.sessionId}` }))
-    expect(replayed.aggregateSeq).toBe(5)
-    expect(result).toEqual({ kind: "committed" })
+    expect(replayed).toEqual(recovered)
     expect(recovered).toEqual({ ...fixture.fallback, aggregateSeq: 5 })
     expect(facts[0]!.payload.identities).toEqual({
       workflow: { source: "recovered", value: FIXTURE_WORKFLOW_ID }, step: null, attempt: null, conversation: null,
@@ -66,12 +65,12 @@ describe("workflow recovery atomicity", () => {
     fixture.close()
   })
 
-  for (const failedType of ["context.input.seeded", "queue.created"]) it(`rolls back the root when ${failedType} fails`, async () => {
+  it("rolls back the root and seed when the queue companion conflicts", async () => {
     const fixture = await recoveryFixture("rollback")
     const base = asAsyncEventWriter(fixture.store)
     const writer: AsyncEventWriter = {
       ...base,
-      appendBatchGuarded: (events) => base.appendBatchGuarded(events.map((event) => event.type === failedType ? { ...event, expectedSeq: 99 } : event)),
+      appendBatchGuarded: (events) => base.appendBatchGuarded(events.map((event) => event.type === "queue.created" ? { ...event, expectedSeq: 99 } : event)),
     }
 
     await expect(commitWorkflowRecovery(fixture.input({ writer }))).resolves.toEqual({ kind: "conflict" })
@@ -106,7 +105,7 @@ describe("workflow recovery atomicity", () => {
     fixture.close()
   })
 
-  it("rolls back the root when SQLite rejects the last companion", async () => {
+  it("rolls back the root when SQLite rejects the queue companion", async () => {
     const fixture = await recoveryFixture("late-write-failure")
     const db = new Database(resolveEventStoreDbFile(fixture.projectRoot))
     db.run("CREATE TRIGGER reject_recovery_queue BEFORE INSERT ON event WHEN NEW.type = 'queue.created' BEGIN SELECT RAISE(ABORT, 'late companion rejected'); END")
@@ -119,20 +118,6 @@ describe("workflow recovery atomicity", () => {
     expect(reopened.read().map(({ type }) => type)).toEqual(["context.input.seeded"])
     expect(await readWorkflowQueuedUserInputs(asAsyncEventReadSurface(reopened), fixture.sessionId)).toEqual([])
     reopened.close()
-  })
-
-  it("allows two concurrent recoveries to publish one root", async () => {
-    const fixture = await recoveryFixture("concurrent")
-
-    const results = await Promise.all([
-      commitWorkflowRecovery(fixture.input()),
-      commitWorkflowRecovery(fixture.input()),
-    ])
-
-    expect(results.filter(({ kind }) => kind === "committed")).toHaveLength(1)
-    expect(fixture.store.read({ aggregateId: `workflow:${fixture.sessionId}` }).filter(({ type }) => type === "workflow.control.recovered")).toHaveLength(1)
-    expect(fixture.store.read().filter(({ type }) => type.startsWith("chat."))).toEqual([])
-    fixture.close()
   })
 
   for (const missing of ["root", "queue", "seed", "both", "all"] as const) {

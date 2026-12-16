@@ -135,8 +135,9 @@ describe("conversation history correction", () => {
     }
   })
 
-  test("puts the real results of a false interrupted result and a lowered gap back after their calls", async () => {
-    const storage = await damaged("tombstone", falseTombstoneThenLoweredGap())
+  test("restores the real results from a lowered gap only once", async () => {
+    const conversationId = "tombstone"
+    const storage = await damaged(conversationId, falseTombstoneThenLoweredGap())
     const plan = await storage.correctHistory()
     expect(plan).toMatchObject({ kind: "correct", corrections: [{ cause: "unmatched-tool-results", exchanges: 1 }] })
 
@@ -147,36 +148,35 @@ describe("conversation history correction", () => {
       result("a1", "Answer: yes"),
     ])
     expect(runToCompletion(buildCommittedForkMessagesWork(branch)).map((message) => message.kind)).toEqual(["user", "assistant", "toolResult", "toolResult", "assistant", "user"])
+    const after = conversationFacts(conversationId).length
+    expect(await storage.correctHistory()).toEqual({ kind: "clean" })
+    expect(conversationFacts(conversationId)).toHaveLength(after)
     storage.dispose()
   })
 
-  test("closes a closed exchange that misses a result with an interrupted result and restates the entry after it", async () => {
-    const storage = await damaged("missing", [
-      entry("ask", null, { kind: "user", content: "read both" }),
-      entry("calls", "ask", calls(["x1", "read"], ["x2", "read"])),
-      entry("first", "calls", result("x1", "one")),
-      entry("next", "first", { kind: "user", content: "go on" }),
-    ])
-    expect((await storage.correctHistory()).kind).toBe("correct")
-
-    const branch = await storage.getActiveBranch()
-    expect(branch.map((item) => item.kind === "message" ? item.message.kind : item.kind)).toEqual(["user", "assistant", "toolResult", "toolResult", "user"])
-    expect(branch[3]).toMatchObject({ parentId: "first", message: { toolUseId: "x2", isError: true, interrupted: true } })
-    expect(branch[4]).toMatchObject({ id: "next", parentId: branch[3]?.id })
-    storage.dispose()
-  })
-
-  test("leaves an open tail exchange to its turn owner", async () => {
+  test("inserts an interrupted result only after a later turn closes the exchange", async () => {
     const conversationId = "tail"
     const storage = await damaged(conversationId, [
       entry("ask", null, { kind: "user", content: "read both" }),
       entry("calls", "ask", calls(["x1", "read"], ["x2", "read"])),
       entry("first", "calls", result("x1", "one")),
     ])
-    const before = conversationFacts(conversationId).length
-    expect(await storage.correctHistory()).toEqual({ kind: "clean" })
-    expect(conversationFacts(conversationId)).toHaveLength(before)
-    storage.dispose()
+    try {
+      const before = conversationFacts(conversationId).length
+      expect(await storage.correctHistory()).toEqual({ kind: "clean" })
+      expect(conversationFacts(conversationId)).toHaveLength(before)
+
+      await appendBelowWriteGate(asAsyncEventWriter(store), { conversationId, sessionId: SESSION_ID }, [
+        entry("next", "first", { kind: "user", content: "go on" }),
+      ])
+      expect((await storage.correctHistory()).kind).toBe("correct")
+      const branch = await storage.getActiveBranch()
+      expect(branch.map((item) => item.kind === "message" ? item.message.kind : item.kind)).toEqual(["user", "assistant", "toolResult", "toolResult", "user"])
+      expect(branch[3]).toMatchObject({ parentId: "first", message: { toolUseId: "x2", isError: true, interrupted: true } })
+      expect(branch[4]).toMatchObject({ id: "next", parentId: branch[3]?.id })
+    } finally {
+      storage.dispose()
+    }
   })
 
   test("reads a legacy gap that held a failed response's exchange as that exchange, with a not-run result for each unrun call", async () => {
@@ -224,16 +224,6 @@ describe("conversation history correction", () => {
     const results = (await storage.getActiveBranch()).filter((item) => item.kind === "message" && item.message.kind === "toolResult")
     expect(results).toHaveLength(2)
     expect(new Set(results.map((item) => item.id)).size).toBe(2)
-    storage.dispose()
-  })
-
-  test("records a correction once: a second run is clean and appends nothing", async () => {
-    const conversationId = "twice"
-    const storage = await damaged(conversationId, falseTombstoneThenLoweredGap())
-    expect((await storage.correctHistory()).kind).toBe("correct")
-    const after = conversationFacts(conversationId).length
-    expect(await storage.correctHistory()).toEqual({ kind: "clean" })
-    expect(conversationFacts(conversationId)).toHaveLength(after)
     storage.dispose()
   })
 })

@@ -21,15 +21,12 @@ async function parentConversation() {
 }
 
 describe("child completion conversation", () => {
-  test("opens a readable parent conversation for publication", async () => {
-    const { sessionId, conversationId, input } = await parentConversation()
+  test("a readable parent stops accepting publication after an undecodable fact", async () => {
+    const { store, sessionId, conversationId, input } = await parentConversation()
     const tree = await readChildCompletionConversation({ input }, sessionId, conversationId)
     expect(tree).not.toBeNull()
     tree?.dispose()
-  })
 
-  test("refuses a parent conversation that holds a fact this build cannot decode", async () => {
-    const { store, sessionId, conversationId, input } = await parentConversation()
     // An entry batch in a shape no registered schema or salvage rule reads.
     store.append({ aggregateId: `conversation:${conversationId}`, sessionId, timestamp: Date.now(), type: "chat.entries.appended", version: 1, actor: "flywheel", payload: { conversationId, entries: [{ unexpected: true }] } })
 

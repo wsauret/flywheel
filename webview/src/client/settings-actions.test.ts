@@ -189,7 +189,7 @@ const WORKSPACE_SWITCHES = [
 for (const { name, kind, id } of WORKSPACE_SWITCHES) describe(`${name} settings action`, () => {
   const off: PanelSettings = { ...nordSettings, [id]: false }
 
-  test("writes the workspace opt-out and refreshes the projection", async () => {
+  test("writes the workspace opt-out once even when selected again", async () => {
     const fixture = settingsActionsFixture({ kind: "committed", revision: 2 }, off)
 
     assert.deepEqual(await fixture.actions.applySetting({ kind, on: false }), { kind: "applied" })
@@ -199,13 +199,8 @@ for (const { name, kind, id } of WORKSPACE_SWITCHES) describe(`${name} settings 
     }])
     assert.equal(fixture.settings()[id], false)
     assert.equal(fixture.refreshes(), 1)
-  })
-
-  test("does not dispatch when the selected value is unchanged", async () => {
-    const fixture = settingsActionsFixture({ kind: "committed", revision: 2 })
-
-    assert.deepEqual(await fixture.actions.applySetting({ kind, on: true }), { kind: "applied" })
-    assert.deepEqual(fixture.mutations, [])
+    assert.deepEqual(await fixture.actions.applySetting({ kind, on: false }), { kind: "applied" })
+    assert.equal(fixture.mutations.length, 1)
   })
 
   test("can turn the setting on again from the current opt-out", async () => {
@@ -253,14 +248,9 @@ describe("Write syntax settings actions", () => {
     }])
     assert.equal(fixture.settings().writeSyntaxTheme, "vesper")
     assert.equal(fixture.refreshes(), 1)
-  })
-
-  test("does not dispatch when the selected theme is unchanged", async () => {
-    const fixture = settingsActionsFixture({ kind: "committed", revision: 2 })
-
-    assert.deepEqual(await fixture.actions.applySetting({ kind: "set-write-syntax-theme", theme: "nord" }), { kind: "applied" })
-    assert.deepEqual(fixture.mutations, [])
-    assert.equal(fixture.refreshes(), 1)
+    assert.deepEqual(await fixture.actions.applySetting({ kind: "set-write-syntax-theme", theme: "vesper" }), { kind: "applied" })
+    assert.equal(fixture.mutations.length, 1)
+    assert.equal(fixture.refreshes(), 2)
   })
 
   test("surfaces stale refusal and keeps the refreshed canonical theme", async () => {

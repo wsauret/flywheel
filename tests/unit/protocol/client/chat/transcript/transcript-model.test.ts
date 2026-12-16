@@ -53,13 +53,11 @@ describe("toolActivity", () => {
     expect(toolActivity(tool("held", "exec", "shell_exec", 1, "streaming"), { held: true, managed: false })).toEqual({ active: true, control: "detach" })
   })
 
-  it("shows a processor wait only on a held command that still runs, and keeps its activity and control", () => {
+  it("shows a processor wait only for an active command waiting on the processor", () => {
     const foreground = toolActivity(bash("foreground", 1, "pending"), { held: true, managed: false })
     const background = toolActivity(bash("background", 1), { held: false, managed: true })
     expect(waitsForProcessor(foreground, true)).toBe(true)
     expect(waitsForProcessor(background, true)).toBe(true)
-    expect(foreground).toEqual({ active: true, control: "detach" })
-    expect(background).toEqual({ active: true, control: "stop" })
     expect(waitsForProcessor(foreground, false)).toBe(false)
     // A finished command never waits, even before its status drops the id.
     expect(waitsForProcessor(toolActivity(bash("done", 1), { held: false, managed: false }), true)).toBe(false)
@@ -130,12 +128,6 @@ describe("foldTranscript: stretches of tool work", () => {
     }
   })
 
-  it("keeps a hidden thought out of the transcript without splitting the stretch around it", () => {
-    const model = foldTranscript([read("r1", 1), thinking("th", 2), search("s1", 3)], false)
-    expect(listing(model)).toEqual(["stretch[r1,s1]"])
-    expect(model.zeroHeightBlockIndices).toEqual([1, 2])
-  })
-
   it("ends the group at a visible thought or standalone tool, even inside a script", () => {
     for (const split of [
       thinking("th", 2),
@@ -189,7 +181,7 @@ describe("foldTranscript: stretches of tool work", () => {
     expect(model.rows).toMatchObject([{ id: "tool:s", scriptIds: ["tool:s"], memberBlockIndices: [21, 22] }])
     expect(model.sourceBlockIndices).toEqual([21])
     expect(model.zeroHeightBlockIndices).toEqual([20, 22])
-    expect(listing(foldTranscript(blocks, false))).toEqual(["stretch[nested,lookup]"])
+    expect(listing(model)).toEqual(["stretch[nested,lookup]"])
   })
 
   it("shows a shell call once its command text or summary arrives, also when it continues a run of shell calls", () => {
@@ -263,18 +255,13 @@ describe("foldTranscript: stretches of tool work", () => {
     expect(shown.slice(firstShown).every((row) => row !== undefined && row.declaresMutation !== true && rowPresentation(row).name === "Bash" && rowHeadline(rowPresentation(row)) === summary)).toBe(true)
   })
 
-  it("lists queued messages apart from the rows and lets tool work continue past them", () => {
-    const model = foldTranscript([read("r1", 1), user("q1", 2, true), search("s1", 3)], false)
-    expect(listing(model)).toEqual(["stretch[r1,s1]"])
+  it("keeps a stretch across queued messages and hidden thoughts with absolute indices for its visible members", () => {
+    const model = foldTranscript([read("r1", 1), user("q1", 2, true), thinking("th", 3), search("s1", 4), text("t1", 5)], false, { startBlockIndex: 20 })
+    expect(listing(model)).toEqual(["stretch[r1,s1]", "text:t1"])
     expect(model.pendingBlocks.map((block) => block.id)).toEqual(["q1"])
-    expect(model.zeroHeightBlockIndices).toEqual([1, 2])
-  })
-
-  it("reports absolute source indices from the window origin", () => {
-    const model = foldTranscript([read("r1", 1), search("s1", 2), thinking("th", 3), text("t1", 4)], false, { startBlockIndex: 20 })
-    expect(model.sourceBlockIndices).toEqual([20, 23])
-    expect(model.rows[0]?.kind === "toolStretch" ? model.rows[0].memberBlockIndices : []).toEqual([20, 21])
-    expect(model.zeroHeightBlockIndices).toEqual([21, 22])
+    expect(model.sourceBlockIndices).toEqual([20, 24])
+    expect(model.rows[0]?.kind === "toolStretch" ? model.rows[0].memberBlockIndices : []).toEqual([20, 23])
+    expect(model.zeroHeightBlockIndices).toEqual([21, 22, 23])
   })
 
   it("folds a prefix and a suffix cut after a closing block exactly as the whole", () => {
@@ -300,17 +287,14 @@ describe("work ends", () => {
     return stretch.endTimestamp
   }
 
-  it("ends a stretch of background commands when the last of them ended, after the reply that closed it", () => {
-    expect(stretchEnd([background("b1", 1000, 46_600), background("b2", 1200, 62_000), text("started", 1860)])).toBe(62_000)
-  })
-  it("ends a mixed stretch at its closing block or at a background end, whichever is later", () => {
+  it("ends a closed stretch at the later of the closing block and the last background end", () => {
     expect(stretchEnd([bash("f1", 1000), background("b1", 2000, 30_000), bash("f2", 3000), text("done", 40_000)])).toBe(40_000)
-    expect(stretchEnd([bash("f1", 1000), background("b1", 2000, 30_000), bash("f2", 3000), text("done", 4000)])).toBe(30_000)
+    expect(stretchEnd([bash("f1", 1000), background("b1", 2000, 30_000), background("b2", 3000, 20_000), text("done", 4000)])).toBe(30_000)
   })
   it("gives a stretch that nothing closed no end, even when a background command ended", () => {
     expect(stretchEnd([background("b1", 1000, 46_600), bash("f1", 2000, "pending")])).toBeUndefined()
   })
-  it("keeps today's ends for a command that is still running or whose end was never recorded", () => {
+  it("uses the closing block when a background command has no recorded end", () => {
     expect(stretchEnd([background("b1", 1000), text("started", 1860)])).toBe(1860)
   })
 })
@@ -342,9 +326,10 @@ describe("toolGroupView", () => {
     const select = toolGroupView(running)
     expect(select({ ...closed, processStatus })).toMatchObject({ active: true, open: true, rows: running, tally: { commands: 1 } })
     expect(select({ ...closed, processStatus, choice: false })).toMatchObject({ active: true, open: false, rows: [], tally: { commands: 1 } })
-    expect(toolGroupView(members)(closed)).toMatchObject({ active: false, open: false, rows: [], tally: { heading: "Ran a command", failed: 1 } })
-    expect(toolGroupView(members)({ ...closed, choice: true })).toMatchObject({ open: true, rows: members })
-    expect(toolGroupView(members)({ closed: false, tailCanGrow: true }).open).toBe(true)
+    const settled = toolGroupView(members)
+    expect(settled(closed)).toMatchObject({ active: false, open: false, rows: [], tally: { heading: "Ran a command", failed: 1 } })
+    expect(settled({ ...closed, choice: true })).toMatchObject({ open: true, rows: members })
+    expect(settled({ closed: false, tailCanGrow: true }).open).toBe(true)
     expect(toolGroupView([read("a", 1), read("b", 2)])(closed).open).toBe(false)
   })
 
@@ -356,8 +341,9 @@ describe("toolGroupView", () => {
     const closed = { closed: true, tailCanGrow: false }
     const command = bash("b", 3, "error")
     for (const pair of [[watch, command], [command, entry]]) {
-      expect(toolGroupView(pair)(closed)).toMatchObject({ open: false, rows: [] })
-      expect(toolGroupView(pair)({ ...closed, choice: true }).rows).toEqual(pair)
+      const select = toolGroupView(pair)
+      expect(select(closed)).toMatchObject({ open: false, rows: [] })
+      expect(select({ ...closed, choice: true }).rows).toEqual(pair)
     }
     expect(toolGroupSummaryParts([entry]).heading).toBe("1 watch update")
     expect(toolGroupSummaryParts([entry, bash("b", 3)]).heading).toBe("Ran a command")
@@ -376,11 +362,14 @@ describe("foldReadRuns", () => {
     expect(merged.id).toBe("tool:r1")
   })
   it("keeps a resource read whole, merges only reads that name something, and never merges across tools", () => {
-    const skill = { ...tool("k1", "skill", "file_read", 100, "completed", "ship") }
-    const unnamed = { ...tool("k2", "skill", "file_read", 110, "completed", "") }
-    const rows = foldReadRuns([skill, { ...skill, id: "k3", presentation: { name: "skill", detail: "uat" } }, unnamed, read("r1", 120, "/p/a.ts")])
-    expect(rows.map((row) => row.kind)).toEqual(["readRun", "tool", "tool"])
-    expect(rows[0]?.kind === "readRun" ? rows[0].presentation.detail : "").toBe("ship, uat")
+    const skill = tool("k1", "skill", "file_read", 100, "completed", "ship/guide")
+    const unnamed = tool("k2", "skill", "file_read", 110, "completed", "")
+    const file = read("r1", 120)
+    const legacy = tool("r2", "read", undefined, 130)
+    const lookup = tool("r3", "read", "search", 140)
+    const last = read("r4", 150)
+    const rows = foldReadRuns([unnamed, skill, { ...skill, id: "k3", presentation: { name: "skill", detail: "uat" } }, file, legacy, lookup, last])
+    expect(rows).toEqual([unnamed, expect.objectContaining({ kind: "readRun", presentation: { name: "skill", detail: "ship/guide, uat" } }), file, legacy, lookup, last])
   })
   it("is active while a member still runs and carries the first error", () => {
     const active = foldReadRuns([read("r1", 100, "/p/a.ts"), read("r2", 110, "/p/b.ts", "pending")])

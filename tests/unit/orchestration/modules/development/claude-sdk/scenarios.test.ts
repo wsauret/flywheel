@@ -52,14 +52,9 @@ describe("the scenario runner", () => {
   });
 
   test.each([true, false])("waits for all sessions and requires a launched workflow (launched: %s)", async (launched) => {
-    // The launched workflow works for two reads and rests. Its parent chat then starts a follow-up turn, as a
-    // parent does when its workflow completes, and works for five rest times: a wait that watches only the
-    // workflow would close the runtime during that turn.
-    const restMs = 20;
+    // The parent rests during the workflow and resumes when the workflow finishes.
     const calls: string[] = [];
     let reads = 0;
-    let parentWorkUntil: number | undefined;
-    const parentWorks = () => parentWorkUntil !== undefined && Date.now() < parentWorkUntil;
     const runtime: ScenarioRuntime = {
       ...refusingRuntime(calls),
       async openChat(workflows) { expect(workflows).toBe(true); return "parent-1"; },
@@ -70,15 +65,15 @@ describe("the scenario runner", () => {
       workflowSession: async () => launched ? "workflow-1" : undefined,
       async statuses() {
         reads += 1;
-        if (reads === 3) parentWorkUntil = Date.now() + 5 * restMs;
-        return [{ sessionId: "workflow-1", view: status(reads <= 2) }, { sessionId: "parent-1", view: status(reads <= 2 || parentWorks()) }];
+        const parent = { sessionId: "parent-1", view: status(reads === 1 || (launched && reads === 3)) };
+        return launched ? [parent, { sessionId: "workflow-1", view: status(reads === 2) }] : [parent];
       },
       // The workflow's generated title lands on its parent chat's row: the workflow has no row of its own.
       title: async (sessionId) => (sessionId === "parent-1" ? "Generated title" : undefined),
-      async dispose() { calls.push(parentWorks() ? "dispose while the parent works" : "dispose"); },
+      async dispose() { calls.push(reads < (launched ? 4 : 2) ? "disposed during work" : "dispose"); },
     };
 
-    const report = await run("workflow", runtime, { pollMs: 1, restMs });
+    const report = await run("workflow", runtime);
 
     expect(report).toMatchObject({ scenario: "workflow", completed: launched, sessionId: launched ? "workflow-1" : "parent-1", cleanup: { cliProcesses: 0, projectDirectory: false } });
     if (!launched) expect(report.failure).toContain("The chat launched no workflow");
@@ -114,13 +109,13 @@ function titleRuntime(quickReads: number) {
 
 describe("the title wait", () => {
   // The title request runs on its own query beside the turn, so closing the runtime when the turn rests would abort it.
-  test.each(["chat", "child", "title"] as const)("the %s scenario waits for the generated title before it disposes the runtime", async (name) => {
-    const { runtime, calls } = titleRuntime(3);
+  test("waits past the end of the chat turn for a generated title before disposal", async () => {
+    const { runtime, calls } = titleRuntime(2);
 
-    const report = await run(name, runtime, { titleWaitMs: 60_000 });
+    const report = await run("chat", runtime, { titleWaitMs: 60_000 });
 
-    expect(report).toMatchObject({ scenario: name, completed: true, titleGenerated: true });
-    expect(calls).toEqual(["title", "title", "title", "title", "dispose"]);
+    expect(report).toMatchObject({ scenario: "chat", completed: true, titleGenerated: true });
+    expect(calls).toEqual(["title", "title", "title", "dispose"]);
   });
 
   test("reports itself incomplete when only the quick title reaches the session row", async () => {

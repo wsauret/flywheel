@@ -66,61 +66,37 @@ async function settle(): Promise<void> {
 }
 
 describe("createUpdateStatusCache", () => {
-  it("hydrates the runtime's state and policy from the snapshot", async () => {
+  it("follows installation patches without rereading until reconnect", async () => {
     await createRoot(async (dispose) => {
-      const fake = fakeAppService(view({ revision: 3, autoInstall: autoInstall(false), status: { kind: "available", version: "1.2.3", blocking: "auto-install-off" } }))
-      const cache = createUpdateStatusCache({ appService: fake.service })
+      try {
+        const available = view({ revision: 3, autoInstall: autoInstall(false), status: { kind: "available", version: "2.0.0", blocking: "auto-install-off" } })
+        const fake = fakeAppService(available)
+        const cache = createUpdateStatusCache({ appService: fake.service })
+        expect(cache.view()).toBeUndefined()
+        await settle()
+        expect(cache.view()).toEqual(available)
 
-      expect(cache.view()).toBeUndefined()
-      await settle()
+        const enabled = view({ revision: 4, status: { kind: "available", version: "2.0.0", blocking: "nothing" } })
+        fake.live(enabled)
+        expect(cache.view()).toEqual(enabled)
+        const installing = view({ revision: 5, status: { kind: "installing", version: "2.0.0" } })
+        fake.live(installing)
+        expect(cache.view()).toEqual(installing)
+        const installed = view({ revision: 6, status: { kind: "installed", version: "2.0.0" } })
+        fake.live(installed)
+        expect(cache.view()).toEqual(installed)
+        fake.redeliverLastPatch()
+        expect(cache.view()).toEqual(installed)
+        expect(fake.snapshotCalls()).toBe(1)
 
-      expect(cache.view()).toEqual({ revision: 3, autoInstall: autoInstall(false), status: { kind: "available", version: "1.2.3", blocking: "auto-install-off" } })
-      dispose()
-    })
-  })
+        const reconnected = view({ revision: 12, autoInstall: autoInstall(false), status: { kind: "available", version: "4.0.0", blocking: "auto-install-off" } })
+        fake.setSnapshot(reconnected)
 
-  it("replaces the held view with the latest patch", async () => {
-    await createRoot(async (dispose) => {
-      const fake = fakeAppService(view())
-      const cache = createUpdateStatusCache({ appService: fake.service })
-      await settle()
+        fake.reconnect()
+        await settle()
 
-      fake.live(view({ revision: 2, status: { kind: "installing", version: "2.0.0" } }))
-      fake.live(view({ revision: 3, status: { kind: "installed", version: "2.0.0" } }))
-
-      expect(cache.view()).toEqual({ revision: 3, autoInstall: autoInstall(true), status: { kind: "installed", version: "2.0.0" } })
-      dispose()
-    })
-  })
-
-  it("publishes an externally changed policy without a resnapshot", async () => {
-    await createRoot(async (dispose) => {
-      const fake = fakeAppService(view())
-      const cache = createUpdateStatusCache({ appService: fake.service })
-      await settle()
-      const hydrationCalls = fake.snapshotCalls()
-
-      fake.live(view({ revision: 2, autoInstall: autoInstall(false) }))
-
-      expect(cache.view()?.autoInstall).toEqual(autoInstall(false))
-      expect(fake.snapshotCalls()).toBe(hydrationCalls)
-      dispose()
-    })
-  })
-
-  it("treats a redelivered patch as a no-op", async () => {
-    await createRoot(async (dispose) => {
-      const fake = fakeAppService(view())
-      const cache = createUpdateStatusCache({ appService: fake.service })
-      await settle()
-      const hydrationCalls = fake.snapshotCalls()
-
-      fake.live(view({ revision: 2, status: { kind: "available", version: "9.9.9", blocking: "nothing" } }))
-      fake.redeliverLastPatch()
-
-      expect(cache.view()).toEqual({ revision: 2, autoInstall: autoInstall(true), status: { kind: "available", version: "9.9.9", blocking: "nothing" } })
-      expect(fake.snapshotCalls()).toBe(hydrationCalls)
-      dispose()
+        expect(cache.view()).toEqual(reconnected)
+      } finally { dispose() }
     })
   })
 
@@ -138,22 +114,6 @@ describe("createUpdateStatusCache", () => {
       await settle()
 
       expect(cache.view()).toEqual(authoritative)
-      dispose()
-    })
-  })
-
-  it("resnapshots on reconnect", async () => {
-    await createRoot(async (dispose) => {
-      const fake = fakeAppService(view())
-      const cache = createUpdateStatusCache({ appService: fake.service })
-      await settle()
-      const reconnected = view({ revision: 12, autoInstall: autoInstall(false), status: { kind: "available", version: "4.0.0", blocking: "auto-install-off" } })
-      fake.setSnapshot(reconnected)
-
-      fake.reconnect()
-      await settle()
-
-      expect(cache.view()).toEqual(reconnected)
       dispose()
     })
   })

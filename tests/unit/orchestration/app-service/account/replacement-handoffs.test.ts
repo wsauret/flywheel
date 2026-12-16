@@ -73,31 +73,6 @@ async function until(label: string, accept: () => boolean): Promise<void> {
 }
 
 describe("replacement handoffs", () => {
-  test("the handoff names every project open at the cut, so work any of them admits after the cut is continued", async () => {
-    const { registry, project } = account()
-    const running = project("running")
-    const idle = project("idle")
-    const calls: string[] = []
-    const handoffs = createReplacementHandoffs({
-      lane: "installed",
-      ...noPhone,
-      registry,
-      openProjects: () => new Map([[running, openedProject(calls, "running")], [idle, openedProject(calls, "idle")]]),
-      open: async () => { throw new Error("the predecessor opens nothing") },
-    })
-
-    await handoffs.handOff("h1")
-
-    const [row, ...others] = registry.replacementHandoffs("installed")
-    expect(others).toEqual([])
-    if (!row) throw new Error("no handoff row")
-    expect(row.handoffId).toBe("h1")
-    expect([...row.projectRoots].sort()).toEqual([idle, running].sort())
-    expect(row.predecessorPid).toBe(process.pid)
-    expect(handoffs.predecessorPids(running)).toEqual([])
-    expect(calls.sort()).toEqual(["idle:interrupt_for_replacement:h1", "running:interrupt_for_replacement:h1"])
-  })
-
   test("a replacement writes its row with no project open, and a project whose executor serves during the handoff joins it", async () => {
     const { registry, project, roots } = account()
     const late = project("late")
@@ -123,7 +98,7 @@ describe("replacement handoffs", () => {
     expect(await handoffs.recordProjectStopped(root, { continuations: 1, handovers: 0 })).toBe(false)
   })
 
-  test("each project's stop narrows the row to the projects with work to continue, a command to adopt, or a surface to serve again", async () => {
+  test("the cut names all open projects until their stops rule out work, commands and held surfaces", async () => {
     const { registry, project, roots } = account()
     const empty = project("empty")
     const busy = project("busy")
@@ -138,6 +113,18 @@ describe("replacement handoffs", () => {
       open: async () => { throw new Error("unused") },
     })
     await handoffs.handOff("h1")
+
+    const [row, ...others] = registry.replacementHandoffs("installed")
+    expect(others).toEqual([])
+    if (!row) throw new Error("no handoff row")
+    expect(row.handoffId).toBe("h1")
+    expect([...row.projectRoots].sort()).toEqual([busy, empty, silent, viewed].sort())
+    expect(row.predecessorPid).toBe(process.pid)
+    expect(handoffs.predecessorPids(busy)).toEqual([])
+    expect(calls.sort()).toEqual([
+      "busy:interrupt_for_replacement:h1", "empty:interrupt_for_replacement:h1",
+      "silent:interrupt_for_replacement:h1", "viewed:interrupt_for_replacement:h1",
+    ])
 
     expect(await handoffs.recordProjectStopped(empty, { continuations: 0, handovers: 0 })).toBe(false)
     // `busy` holds one continuation row and one handover row for the successor.
@@ -319,23 +306,7 @@ describe("replacement handoffs", () => {
     expect(held.count).toBe(0)
   })
 
-  test("a live pid that serves none of its row's projects is not waited for", async () => {
-    const { registry, project } = account()
-    const named = project("named")
-    // A live process that is not a service of this lane, such as a reused pid.
-    await registry.recordReplacementHandoff("installed", { handoffId: "h1", requestedAt: 1, predecessorPid: process.ppid, projectRoots: [named], phoneAwakeRoots: [] })
-    const calls: string[] = []
-    const held = { count: 0 }
-    const projects = new Map([[named, openedProject(calls, "named")]])
-    const handoffs = createReplacementHandoffs({ lane: "installed", ...noPhone, registry, openProjects: () => new Map(), open: opener(projects, held) })
-
-    const started = Date.now()
-    await handoffs.continueAll()
-    expect(Date.now() - started).toBeLessThan(1_000)
-    expect(calls).toEqual(["named:continue_after_replacement:h1"])
-  })
-
-  test("asking whether the predecessor still serves never re-creates a project the person deleted", async () => {
+  test("checking a live pid that serves no named project neither waits nor re-creates a deleted project", async () => {
     const { root, registry, project } = account()
     const kept = project("kept")
     const deleted = join(root, "deleted")
@@ -346,7 +317,9 @@ describe("replacement handoffs", () => {
     const projects = new Map([[kept, openedProject(calls, "kept")]])
     const handoffs = createReplacementHandoffs({ lane: "installed", ...noPhone, registry, openProjects: () => new Map(), open: opener(projects, held) })
 
+    const started = Date.now()
     await handoffs.continueAll()
+    expect(Date.now() - started).toBeLessThan(1_000)
     expect(existsSync(deleted)).toBe(false)
     expect(calls).toEqual(["kept:continue_after_replacement:h1"])
     expect(registry.replacementHandoffs("installed")).toEqual([])

@@ -66,12 +66,13 @@ describe("code tool text drift", () => {
   })
 
   test("a request without code-only tools reads the file and shell tool description", () => {
-    expect(codeTool(false).description).toBe([
+    const tool = codeTool(false)
+    expect(tool.description).toBe([
       "Run JavaScript in a confined interpreter: the input is the raw body of an async function (not JSON, no code fence). Tools are `await tools.<name>(args)`: your permitted file and shell tools. Calls resolve to JSON values, or text for tools without an output type, and reject on failure, unless a tool with an output type resolves with a value reporting it (check its fields). Only what you `return` or `text()` comes back, so filter, join and count inside the script.",
       'Before first use, `return searchCatalog({ includeNative: true, query: "name or keywords" })` shows exact paths, descriptions and signatures for all tools you can call. Omit `query` to browse.',
       'Also: `console.log()`, `store(key, value)`/`load(key)` across calls, an optional first line `// @options: {"max_output_tokens": 10000, "timeout_ms": 60000}`.',
     ].join("\n"))
-    expect(codeTool(false).promptGuidelines).toEqual(["Use code to batch independent tool calls (Promise.allSettled), chain them, or filter large output, instead of many separate calls."])
+    expect(tool.promptGuidelines).toEqual(["Use code to batch independent tool calls (Promise.allSettled), chain them, or filter large output, instead of many separate calls."])
   })
 })
 
@@ -80,12 +81,15 @@ describe("code tool provider input", () => {
 
   test("both wire forms teach repeated replacements only when the tree offers both script registrations", () => {
     for (const catalog of [false, true]) {
+      const both = definition(codeTool(catalog, [applyPatchDefinition, editDefinition]))
+      const neither = definition(codeTool(catalog))
+      const editOnly = definition(codeTool(catalog, [editDefinition]))
+      const patchOnly = definition(codeTool(catalog, [applyPatchDefinition]))
       for (const presentation of [OPENAI_RESPONSES_TOOL_PRESENTATION, FUNCTION_TOOL_PRESENTATION]) {
-        const present = (...tools: RuntimeTool[]) => presentation.present(definition(codeTool(catalog, tools)))
-        const { kind: form, description } = present(applyPatchDefinition, editDefinition)
-        const plain = present().description
-        expect(present(editDefinition).description).toBe(plain)
-        expect(present(applyPatchDefinition).description).toBe(plain)
+        const { kind: form, description } = presentation.present(both)
+        const plain = presentation.present(neither).description
+        expect(presentation.present(editOnly).description).toBe(plain)
+        expect(presentation.present(patchOnly).description).toBe(plain)
         expect(plain).not.toContain("tools.edit")
         expect(plain).toContain("searchCatalog({ includeNative: true")
         expect(plain).toContain("`store(key, value)`/`load(key)` across calls")

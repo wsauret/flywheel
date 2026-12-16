@@ -9,7 +9,7 @@ import { Effect, Layer } from "effect"
 import { Socket } from "effect/socket"
 import type { RuntimeEventFrame } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { createRuntimeConnection } from "../../../../../src/protocol/client/runtime/connection.js"
-import { heartbeatRuntime, unixSocketLayer, waitFor } from "./_connection-fixtures.js"
+import { heartbeatRuntime, heldBackoff, unixSocketLayer, waitFor } from "./_connection-fixtures.js"
 
 /** A socket that accepts a connection and then says nothing, which is the shape
  *  of every runtime that is alive and simply has nothing to send yet. */
@@ -26,6 +26,7 @@ function silentServer() {
   server.listen(path)
   return {
     path,
+    count: () => sockets.length,
     waitForConnections: (expected: number) => {
       if (sockets.length >= expected) return Promise.resolve()
       return new Promise<void>((resolve) => { waiters.set(expected, resolve) })
@@ -140,7 +141,7 @@ async function settlesWithin(promise: Promise<unknown>, ms: number): Promise<boo
     timer = setTimeout(() => resolve(false), ms)
   })
   try {
-    return await Promise.race([promise.then(() => true, () => true), timeout])
+    return await Promise.race([promise.then(() => true), timeout])
   } finally {
     if (timer) clearTimeout(timer)
   }
@@ -211,7 +212,7 @@ describe("runtime connection find-or-start", () => {
 describe("runtime connection client identity", () => {
   const identity = "a".repeat(64)
 
-  test("the page's identity rides on every event attach", async () => {
+  test("the event attach sends the page's identity", async () => {
     const runtime = await heartbeatRuntime({ identity })
     const connection = createRuntimeConnection({ socket: runtime.client, clientIdentity: identity })
     try {
@@ -227,21 +228,21 @@ describe("runtime connection client identity", () => {
 
   test("a refused identity reports the mismatch once and never reattaches", async () => {
     const runtime = await heartbeatRuntime({ identity })
+    const backoff = heldBackoff()
     let mismatches = 0
     const events: string[] = []
     const connection = createRuntimeConnection({
       socket: runtime.client,
       clientIdentity: "0".repeat(64),
+      waitForBackoff: backoff.waitForBackoff,
       random: () => 0,
       onClientMismatch: () => { mismatches += 1 },
     })
     try {
       connection.subscribe((event) => { events.push(event.type) })
-      await waitFor(() => mismatches === 1)
-      // A reattach would dial a second socket; the backoff for attempt zero
-      // is at most 250ms, so this window would show one.
-      await new Promise((resolve) => setTimeout(resolve, 400))
+      await waitFor(() => mismatches > 0)
       assert.equal(mismatches, 1)
+      assert.equal(backoff.waiting(), 0)
       assert.equal(runtime.connections(), 1)
       assert.deepEqual(runtime.attaches, ["0".repeat(64)])
       assert.equal(events.includes("runtime.connected"), false)
@@ -256,63 +257,41 @@ describe("runtime connection lifecycle", () => {
   const server = silentServer()
   after(() => server.close())
 
-  test("close settles while the event lane is still open", async () => {
+  test("close settles with an open event lane and a second close is harmless", async () => {
     // The regression this exists for: a healthy subscription never ends on its
     // own, because the runtime heartbeats into it for as long as it lives.
     // Waiting for the stream to finish before closing is waiting for something
     // that cannot happen, and the editor host hangs on deactivate.
     const connection = createRuntimeConnection({ socket: unixSocketLayer(server.path) })
+    const before = server.count()
     connection.subscribe(() => {})
+    await server.waitForConnections(before + 1)
 
     assert.equal(await settlesWithin(connection.close(), 5_000), true, "close must not wait on the event lane")
     assert.equal(connection.state, "closed")
-  })
-
-  test("close settles when nothing ever subscribed", async () => {
-    const connection = createRuntimeConnection({ socket: unixSocketLayer(server.path) })
-    assert.equal(await settlesWithin(connection.close(), 5_000), true)
-  })
-
-  test("close is idempotent", async () => {
-    const connection = createRuntimeConnection({ socket: unixSocketLayer(server.path) })
-    connection.subscribe(() => {})
     await connection.close()
-    assert.equal(await settlesWithin(connection.close(), 5_000), true)
   })
 
-  test("rejects calls made after close rather than hanging on a dead runtime", async () => {
-    const connection = createRuntimeConnection({ socket: unixSocketLayer(server.path) })
-    await connection.close()
-    await assert.rejects(() => connection.query({ type: "snapshot" }), /closed/)
-  })
-
-  test("reports state transitions to listeners", async () => {
+  test("closing an unused connection notifies listeners and rejects later calls", async () => {
     const connection = createRuntimeConnection({ socket: unixSocketLayer(server.path) })
     const seen: string[] = []
     connection.onStateChange((state) => seen.push(state))
     await connection.close()
     assert.deepEqual(seen, ["closed"])
-  })
-
-  test("dropping the last subscriber releases the event loop", async () => {
-    const connection = createRuntimeConnection({ socket: unixSocketLayer(server.path) })
-    const unsubscribe = connection.subscribe(() => {})
-    unsubscribe()
-    // With no subscriber the loop must stop rather than stay parked on a
-    // subscription nothing reads.
-    assert.equal(await settlesWithin(connection.close(), 5_000), true)
+    await assert.rejects(() => connection.query({ type: "snapshot" }), /closed/)
   })
 
   test("an immediate replacement subscriber starts a fresh event lane", async () => {
     const connection = createRuntimeConnection({ socket: unixSocketLayer(server.path) })
+    const before = server.count()
     const unsubscribe = connection.subscribe(() => {})
-    await server.waitForConnections(1)
+    await server.waitForConnections(before + 1)
 
     unsubscribe()
     const unsubscribeReplacement = connection.subscribe(() => {})
-    await server.waitForConnections(2)
+    await server.waitForConnections(before + 2)
 
     unsubscribeReplacement()
-    await connection.close()
+    assert.equal(await settlesWithin(connection.close(), 5_000), true)
   })
 })

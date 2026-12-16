@@ -110,8 +110,12 @@ test("automatic questions retain episode identity across scopes and queue behind
         await tick()
         expect(shown).toEqual(["episode"])
         expect(modal.authView()).toMatchObject({ kind: "login-question", question })
+        setPublished(auth(undefined, [question, second]))
+        await tick()
+        expect(modal.authView()).toMatchObject({ kind: "login-question", question })
         setPublished(undefined)
         await tick()
+        expect(modals.stack).toHaveLength(1)
         setPublished({ ...auth(undefined, [question, second]), profile: { ...auth().profile, id: "other" } })
         await tick()
         expect(shown).toEqual(["episode"])
@@ -198,19 +202,6 @@ test("uses the exact hidden-profile question, accepts one code and correlates se
   expect(f.requests.filter((request) => request.type === "auth.login.cancel")).toEqual([])
 })
 
-test("declines once on close, but owner removal closes without a mutation", () => {
-  const f = fixture()
-  f.helper.open(question)
-  f.helper.cancel()
-  f.helper.cancel()
-  expect(f.requests).toEqual([{ type: "auth.login.decline", providerId: question.providerId, loginQuestionId: "episode" }])
-  const remote = fixture()
-  remote.helper.open(question)
-  remote.publish(auth(undefined, []))
-  expect(remote.closes()).toBe(1)
-  expect(remote.requests).toEqual([])
-})
-
 test("close before URL cancels exactly its question and ignores a late response", async () => {
   const pending = Promise.withResolvers<{ readonly kind: "browser"; readonly providerId: string; readonly operationId: string; readonly authorizeUri: string }>()
   const f = fixture(pending.promise)
@@ -266,30 +257,6 @@ test.each(["left", "replace", "dispose"] as const)("the modal's %s route cancels
       expect(f.requests.filter((request) => request.type === "auth.login.cancel")).toEqual([{ type: "auth.login.cancel", loginQuestionId: "episode", operationId: "op" }])
       if (route === "left") expect(modals.stack).toHaveLength(0)
     } finally { dispose() }
-  })
-})
-
-test("owner removal is silent across equivalent reactive publications and disposal removes observation", async () => {
-  await createRoot(async (dispose) => {
-    const f = fixture()
-    const [published, setPublished] = createSignal<RuntimeAuthView | undefined>(auth())
-    const { modal, modals } = createModal("default", published, { appService: { dispatch: f.dispatch, query: async () => { throw new Error("unexpected query") }, subscribe: () => () => {}, onLane: fakeLanes().onLane } })
-    await tick()
-    modal.openLoginQuestion("episode")
-    setPublished({ ...auth() })
-    await tick()
-    expect(modal.authView().kind).toBe("login-question")
-    setPublished(undefined)
-    await tick()
-    expect(modals.stack).toHaveLength(1)
-    setPublished(auth(undefined, []))
-    await tick()
-    expect(modals.stack).toHaveLength(0)
-    expect(f.requests).toEqual([])
-    dispose()
-    setPublished(auth())
-    await tick()
-    expect(modals.stack).toHaveLength(0)
   })
 })
 

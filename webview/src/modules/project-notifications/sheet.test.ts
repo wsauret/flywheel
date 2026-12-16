@@ -56,25 +56,11 @@ test("resolution keeps the notification article and current actions until dismis
   } finally { mounted.dispose() }
 })
 
-test("resolved notifications keep their content and actions without warning styling", () => {
-  for (const missing of [undefined, null]) {
-    const loading = renderNotifications(missing)
-    assert.match(loading, /aria-busy="true">Reading/)
-    assert.doesNotMatch(loading, /Nothing needs your attention/)
-  }
+test("the sheet distinguishes loading, empty, and a notice with only Dismiss", () => {
+  const loading = renderNotifications(null)
+  assert.match(loading, /aria-busy="true">Reading/)
+  assert.doesNotMatch(loading, /Nothing needs your attention/)
   assert.match(renderNotifications([]), /Nothing needs your attention/)
-  const html = renderNotifications([{
-    id: "episode", sourceId: "remote.relay", title: "Relay unavailable",
-    message: "Could not connect.", severity: "alert", action: { kind: "open-settings" },
-    createdAt: 100, resolvedAt: 101, expiresAt: Number.MAX_SAFE_INTEGER,
-  }])
-  assert.match(html, /notification-resolved/)
-  assert.doesNotMatch(html, /notification-alert/)
-  assert.match(html, />resolved</)
-  assert.match(html, /Relay unavailable/)
-  assert.match(html, /Could not connect\./)
-  assert.match(html, /Open settings/)
-  assert.match(html, /Dismiss/)
   const notice = renderNotifications([{
     id: "notice", sourceId: "development:bug-report-triage", title: "Bug reports need triage",
     message: "1 bug report waits for triage. Run /bug-report-triage.", severity: "warning",
@@ -101,18 +87,17 @@ test("generic auth notification opens the providers root", () => {
   assert.deepEqual(runNotificationAction({ kind: "open-auth" }), [["providers", undefined]])
 })
 
-test("settings and usage notifications open the client's own sheets", () => {
-  assert.deepEqual(runNotificationAction({ kind: "open-settings" }), [["settings", undefined]])
+test("a usage notification opens the client's usage surface", () => {
   assert.deepEqual(runNotificationAction({ kind: "open-usage" }), [["usage"]])
 })
 
 test("the toolbar badge counts unresolved visible episodes and is absent with none", () => {
   const episode = (id: string) => ({ id, sourceId: `source-${id}`, title: id, message: id, severity: "warning" as const, action: { kind: "open-settings" as const }, createdAt: 10, expiresAt: Number.MAX_SAFE_INTEGER })
   assert.match(renderBadge([episode("one"), episode("two")]), /title="2 notifications"/)
-  assert.match(renderBadge([episode("one")]), /title="1 notification"/)
-  assert.match(renderBadge([episode("one")]), /toolbar-badge-warning/)
+  const single = renderBadge([episode("open"), { ...episode("fixed"), resolvedAt: 11 }])
+  assert.match(single, /title="1 notification"/)
+  assert.match(single, /toolbar-badge-warning/)
   assert.doesNotMatch(renderBadge([]), /toolbar-badge/)
   assert.doesNotMatch(renderBadge([{ ...episode("gone"), dismissedAt: 11 }]), /toolbar-badge/)
-  assert.match(renderBadge([episode("open"), { ...episode("fixed"), resolvedAt: 11 }, { ...episode("fixed-too"), resolvedAt: 12 }]), /title="1 notification"/)
   assert.doesNotMatch(renderBadge([{ ...episode("fixed"), resolvedAt: 11 }]), /toolbar-badge/)
 })

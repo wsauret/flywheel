@@ -39,10 +39,10 @@ function parks() {
 }
 
 /** An MCP client that reaches `server` as the engine does: over HTTP, with the bearer token in every request. */
-async function connect(server: Pick<RegisteredToolServer, "url" | "token">, url = server.url): Promise<Client> {
+async function connect(server: Pick<RegisteredToolServer, "url" | "token">): Promise<Client> {
   const client = new Client({ name: "antigravity-client", version: "0.0.0" })
   clients.push(client)
-  await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { Authorization: `Bearer ${Redacted.value(server.token)}` } } }))
+  await client.connect(new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers: { Authorization: `Bearer ${Redacted.value(server.token)}` } } }))
   return client
 }
 
@@ -147,7 +147,7 @@ describe("the Antigravity tool listener", () => {
     expect(p.calls).toEqual([])
   })
 
-  test("ends a waiting call with an MCP error when its process is unregistered, and refuses the path afterwards", async () => {
+  test("unregistering before the first listing rejects readiness, ends pending calls, and closes the path", async () => {
     const tools = openListener()
     const p = parks()
     const server = tools.register("process-p", { tools: [READ], onCall: p.onCall })
@@ -160,17 +160,11 @@ describe("the Antigravity tool listener", () => {
 
     tools.unregister("process-p")
     await expect(call).rejects.toThrow("The engine process's tool server was closed")
+    await expect(server.ready).rejects.toThrow("The engine process's tool server was closed")
     expect(p.calls[0]?.signal.aborted).toBe(true)
     expect(await late.send()).toMatchObject({ id: 9, error: { message: expect.stringContaining("The engine process's tool server was closed") } })
     expect(p.calls).toHaveLength(1)
     await expect(connect(server)).rejects.toThrow()
-  })
-
-  test("rejects the readiness of a process that is unregistered before it listed its tools", async () => {
-    const tools = openListener()
-    const server = tools.register("process-p", { tools: [READ], onCall: parks().onCall })
-    tools.unregister("process-p")
-    await expect(server.ready).rejects.toThrow("The engine process's tool server was closed")
   })
 
   test("releases a park when the engine gives up its HTTP request or cancels the call", async () => {

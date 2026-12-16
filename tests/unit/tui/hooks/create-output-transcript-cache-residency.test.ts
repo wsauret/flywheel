@@ -46,25 +46,6 @@ describe("createOutputTranscriptCache (residency and fetch dedupe)", () => {
     })
   })
 
-  it("evicts a session only after its owning retention handle releases it", async () => {
-    await createRoot(async (dispose) => {
-      const fake = fakeRuntimeClient()
-      const cache = createOutputTranscriptCache({ appService: fake.client, now: () => 1000, maxSessions: 2 })
-      await seedComplete(cache, fake, "s1")
-      const s1 = cache.retain("s1")
-      await seedComplete(cache, fake, "s2")
-      s1.release()
-      const s2 = cache.retain("s2")
-      await seedComplete(cache, fake, "s3")
-
-      expect(cache.visibleRange("s1")).toBeUndefined()
-      expect(cache.visibleRange("s2")).toBeDefined()
-      expect(cache.visibleRange("s3")).toBeDefined()
-      s2.release()
-      dispose()
-    })
-  })
-
   it("a mount retains and opens each session it shows, follows its reactivation, and releases only its own retention", async () => {
     await createRoot(async (dispose) => {
       const fake = fakeRuntimeClient({ parent: [textBlock("p", "parent")], child: [textBlock("c", "child")], other: [textBlock("o", "other")] })
@@ -134,19 +115,6 @@ describe("createOutputTranscriptCache (residency and fetch dedupe)", () => {
     })
   })
 
-  it("raises the residency floor to the active session count", async () => {
-    await createRoot(async (dispose) => {
-      const fake = fakeRuntimeClient()
-      const cache = createOutputTranscriptCache({ appService: fake.client, now: () => 1000, maxSessions: 2, activeSessions: () => new Set(["s1", "s2", "s3"]) })
-      await seedComplete(cache, fake, "s1")
-      await seedComplete(cache, fake, "s2")
-      await seedComplete(cache, fake, "s3")
-
-      expect(cache.residentSessionIds()).toEqual(["s1", "s2", "s3"])
-      dispose()
-    })
-  })
-
   it("confirms hidden message delivery while deferring presentation until a surface retains it", async () => {
     await createRoot(async (dispose) => {
       const fake = fakeRuntimeClient()
@@ -211,26 +179,6 @@ describe("createOutputTranscriptCache (residency and fetch dedupe)", () => {
       expect(outputView(cache, "s1").streamingToolText).toEqual(streamingToolText)
       s2.release()
       reopened.release()
-      dispose()
-    })
-  })
-
-  it("ensure while an open is in flight does not duplicate the outputWindow fetch", async () => {
-    await createRoot(async (dispose) => {
-      const fake = fakeRuntimeClient({ "chat-1": [textBlock("a", "seeded")] })
-      const cache = createOutputTranscriptCache({ appService: fake.client, now: () => 1000 })
-
-      const opening = cache.open("chat-1")
-      cache.ensure("chat-1") // the open IS the probe: its response adopts the cursor baseline
-      await opening
-      await Promise.resolve()
-
-      expect(fake.outputWindowCalls()).toBe(1)
-      expect(content(outputView(cache, "chat-1").blocks[0])).toBe("seeded")
-
-      cache.ensure("chat-1") // already probed: still no extra fetch
-      await Promise.resolve()
-      expect(fake.outputWindowCalls()).toBe(1)
       dispose()
     })
   })

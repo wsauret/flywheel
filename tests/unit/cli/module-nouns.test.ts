@@ -84,27 +84,28 @@ describe("a synthetic module noun", () => {
     expect(await isSubcommand("probe", [probeModule])).toBe(true)
     expect(await isSubcommand("probe")).toBe(false)
     expect(Object.hasOwn(SUBCOMMANDS, "probe")).toBe(false)
-    expect(await subcommandDispatch("probe", [probeModule])).toBeDefined()
   })
 
-  it("dispatches its verb with the command context when the project enables the module", async () => {
+  it("dispatches the enabled verb with its command context and the noun's declared leading option", async () => {
     const directories = projectDisabling()
-
-    await (await probeDispatch())(["ping", "--json", "x"], directories, launcher, resources)
+    const local = { ...probeModule, contributions: [{ domain: "cli", id: "probe", value: { ...probeModule.contributions[0].value, leadingOptions: ["--local"] } }] } as const satisfies FirstPartyModule
+    const dispatch = await subcommandDispatch("probe", [local]) ?? expect.unreachable("the catalog declares the probe noun")
+    await dispatch(["--local", "ping", "--json", "x"], directories, launcher, resources)
 
     expect(errors).toEqual([])
     expect(process.exitCode).toBe(originalExitCode)
     expect(invocations).toHaveLength(1)
-    expect(invocations[0]?.args).toEqual(["--json", "x"])
+    expect(invocations[0]?.args).toEqual(["--local", "--json", "x"])
     expect(invocations[0]?.context).toEqual({ directories, launcher, resources, accountRequest: expect.any(Function), prompt: expect.any(Function), cancelledPromptStatus: expect.any(Function), enabledModuleIds: expect.any(Array) })
   })
 
   it("answers a missing or unknown verb with the reason and the noun's usage on stderr and exit code 2", async () => {
     const dispatch = await probeDispatch()
 
-    await dispatch([], projectDisabling(), launcher, resources)
-    await dispatch(["pong"], projectDisabling(), launcher, resources)
-    await dispatch(["--json", "ping"], projectDisabling(), launcher, resources)
+    const directories = projectDisabling()
+    await dispatch([], directories, launcher, resources)
+    await dispatch(["pong"], directories, launcher, resources)
+    await dispatch(["--json", "ping"], directories, launcher, resources)
 
     expect(errors).toEqual([
       "Usage: flywheel probe ping [args]",
@@ -121,7 +122,8 @@ describe("a synthetic module noun", () => {
     const originalLog = console.log
     console.log = (...args: unknown[]) => { printed.push(args.map(String).join(" ")) }
     try {
-      for (const help of ["help", "--help", "-h"]) await dispatch([help], projectDisabling(PROBE_ID), launcher, resources)
+      const directories = projectDisabling(PROBE_ID)
+      for (const help of ["help", "--help", "-h"]) await dispatch([help], directories, launcher, resources)
     } finally {
       console.log = originalLog
     }
@@ -140,11 +142,12 @@ describe("a synthetic module noun", () => {
     const originalLog = console.log
     console.log = (...args: unknown[]) => { printed.push(args.map(String).join(" ")) }
     try {
-      await dispatch(["ping", "x", "--help"], projectDisabling(), launcher, resources)
-      await dispatch(["ping", "-h"], projectDisabling(), launcher, resources)
+      const directories = projectDisabling()
+      await dispatch(["ping", "x", "--help"], directories, launcher, resources)
+      await dispatch(["ping", "-h"], directories, launcher, resources)
       await dispatch(["explain", "--help"], projectDisabling(PROBE_ID), launcher, resources)
-      await dispatch(["ping", "--", "tool", "--help"], projectDisabling(), launcher, resources)
-      await dispatch(["explain", "-h"], projectDisabling(), launcher, resources)
+      await dispatch(["ping", "--", "tool", "--help"], directories, launcher, resources)
+      await dispatch(["explain", "-h"], directories, launcher, resources)
     } finally {
       console.log = originalLog
     }
@@ -153,13 +156,6 @@ describe("a synthetic module noun", () => {
     expect(errors).toEqual([])
     expect(process.exitCode).toBe(originalExitCode)
     expect(invocations.map(({ args }) => args)).toEqual([["--", "tool", "--help"], ["-h"]])
-  })
-
-  it("hands a leading option the noun declares to the verb that follows it", async () => {
-    await (await subcommandDispatch("probe", [{ ...probeModule, contributions: [{ domain: "cli", id: "probe", value: { ...probeModule.contributions[0].value, leadingOptions: ["--local"] } }] }]))?.(["--local", "ping", "x"], projectDisabling(), launcher, resources)
-
-    expect(errors).toEqual([])
-    expect(invocations.map(({ args }) => args)).toEqual([["--local", "x"]])
   })
 
   it("refuses with one line and exit code 2 when the project turns the module off", async () => {

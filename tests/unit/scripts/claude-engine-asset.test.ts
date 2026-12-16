@@ -50,7 +50,7 @@ async function tarball(binary: string, bytes: Uint8Array): Promise<Uint8Array> {
 }
 
 describe("the Claude engine of a release archive", () => {
-  test("stages the installed platform package of the locked version, executable, and the staged engine verifies", async () => {
+  test("stages the locked executable and verifies it only until its bytes change", async () => {
     const root = await checkout({ installed: { platformArch: "darwin-arm64", version: VERSION, bytes: ENGINE } });
     const native = temporaryDirectory("claude-engine-native-");
 
@@ -59,6 +59,9 @@ describe("the Claude engine of a release archive", () => {
     expect(readFileSync(join(native, "claude"))).toEqual(Buffer.from(ENGINE));
     if (process.platform !== "win32") expect(statSync(join(native, "claude")).mode & 0o111).not.toBe(0);
     await expect(verifyClaudeEngine(root, native, "darwin-arm64")).resolves.toBeUndefined();
+
+    writeFileSync(join(native, "claude"), "a different engine");
+    await expect(verifyClaudeEngine(root, native, "darwin-arm64")).rejects.toThrow("is 18 bytes, and the SDK manifest states 17");
   });
 
   test("a cross build takes the engine from the lockfile's tarball of the target, never from another platform's package", async () => {
@@ -80,16 +83,6 @@ describe("the Claude engine of a release archive", () => {
 
     await expect(stageClaudeEngine(root, native, "darwin-arm64")).rejects.toThrow("has SHA-256");
     expect(existsSync(join(native, "claude"))).toBe(false);
-  });
-
-  test("refuses a staged engine that changed after staging", async () => {
-    const root = await checkout({ installed: { platformArch: "darwin-arm64", version: VERSION, bytes: ENGINE } });
-    const native = temporaryDirectory("claude-engine-native-");
-    await stageClaudeEngine(root, native, "darwin-arm64");
-
-    writeFileSync(join(native, "claude"), "a different engine", { mode: 0o755 });
-
-    await expect(verifyClaudeEngine(root, native, "darwin-arm64")).rejects.toThrow("is 18 bytes, and the SDK manifest states 17");
   });
 
   test("never uses a cached tarball that the lockfile's integrity does not name", async () => {

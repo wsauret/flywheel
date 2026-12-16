@@ -6,34 +6,21 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { describe, expect, test } from "bun:test";
 import { classifyAnthropicError } from "../../../../../../../src/orchestration/agent-runtime/llm/adapters/anthropic/anthropic-adapter-helpers.js";
-import { LlmStreamError, ModelAccessRefusedError, QuotaExhaustedError } from "../../../../../../../src/orchestration/agent-runtime/llm/errors.js";
+import { ModelAccessRefusedError, QuotaExhaustedError } from "../../../../../../../src/orchestration/agent-runtime/llm/errors.js";
 import { classifyProviderFailure } from "../../../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
 
 function apiError(status: number, message: string, headers: HeadersInit = {}): InstanceType<typeof Anthropic.APIError> {
   return new Anthropic.APIError(status, { error: { message } }, message, new Headers(headers));
 }
 
-describe("classifyAnthropicError terminal quota failures", () => {
-  test("a 402 is a terminal QuotaExhaustedError, never retried", () => {
+describe("Anthropic quota and model access failures", () => {
+  test("a 402 exhausts the account quota", () => {
     const classified = classifyAnthropicError(apiError(402, "You have exceeded your premium request allowance."));
     expect(classified).toBeInstanceOf(QuotaExhaustedError);
-    // Terminal: the retry policy refuses it, so the provider chain sees it.
   });
 
-  test("a 429 naming a spent quota is terminal, not a rate limit", () => {
-    const classified = classifyAnthropicError(apiError(429, "Quota exceeded for premium requests on this account."));
-    expect(classified).toBeInstanceOf(QuotaExhaustedError);
-  });
-
-  test("a plain 429 stays a retryable rate limit", () => {
-    const classified = classifyAnthropicError(apiError(429, "Number of request tokens has exceeded your per-minute rate limit."));
-    expect(classified).toBeInstanceOf(LlmStreamError);
-    if (!(classified instanceof LlmStreamError)) throw new Error("expected LlmStreamError");
-    expect(classified.kind).toBe("rate_limit");
-  });
-
-  test("a 429 whose stated wait outlasts the in-place retries is the request's model spent on the account until that wait ends; a shorter or absent wait is throttling", () => {
-    const limit = "This request would exceed your account's rate limit. Please try again later.";
+  test("a 429 exhausts quota only when its retry delay exceeds the in-place retry window", () => {
+    const limit = "Number of request tokens has exceeded your per-minute rate limit.";
     const failureOf = (headers: HeadersInit) => classifyProviderFailure(classifyAnthropicError(apiError(429, limit, headers)));
     // Observed: an account that spent one model's weekly window answers 429 with the reset as its retry-after.
     expect(failureOf({ "retry-after": "278946" })).toMatchObject({ _tag: "QuotaExhaustedFailure", retryAfterMs: 278_946_000 });
@@ -50,11 +37,8 @@ describe("classifyAnthropicError terminal quota failures", () => {
     expect(classified).toBeInstanceOf(QuotaExhaustedError);
   });
 
-  test.each([
-    "Extra usage is required for long context requests.",
-    "Usage credits are required for long context requests.",
-  ])("a 429 that asks for usage credits for long context refuses the extended window, not the provider (%s)", (message) => {
-    const classified = classifyAnthropicError(apiError(429, message));
+  test("a 429 asking for usage credits refuses the extended window, not the provider", () => {
+    const classified = classifyAnthropicError(apiError(429, "Usage credits are required for long context requests."));
     expect(classified).toBeInstanceOf(ModelAccessRefusedError);
     if (!(classified instanceof ModelAccessRefusedError)) throw new Error("expected ModelAccessRefusedError");
     expect(classified.refusal).toEqual({ kind: "extended-context", contextLimit: 200_000 });

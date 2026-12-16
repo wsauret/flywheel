@@ -31,6 +31,7 @@ function holdingExecutor() {
 const runnerChanges = (executor: ReturnType<typeof privateExecutor>, sessionId: string) =>
   executor.commands.flatMap((command) => "sessionId" in command && command.sessionId === sessionId ? [command.type] : [])
 const settled = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+const twentyMinutes = 20 * 60 * 1000
 
 /** The hold grace's timers, which a test runs out, and the project holds the
  *  account takes for a connection that ended. */
@@ -151,6 +152,7 @@ describe("account project control client session holds", () => {
     // project stays open on its behalf. No client shows the session, so the
     // executor hides it at once.
     expect(runnerChanges(executor, "chat")).toEqual(["session.activate", "session.activate", "session.activate", "hide"])
+    expect(clock.delays).toEqual([twentyMinutes])
     expect(clock.projectHolds()).toBe(1)
     clock.runOut()
     await settled()
@@ -164,7 +166,7 @@ describe("account project control client session holds", () => {
     await executor.bus.clear()
   })
 
-  test("a release or a disconnect during an activation's durable work reaches the executor after the activation", async () => {
+  test("release, tab close and disconnect wait for the pending activation of each session", async () => {
     const executor = holdingExecutor()
     const f = fixture(executor.client)
     f.metadata.set("chat", durableRow("chat"))
@@ -174,7 +176,7 @@ describe("account project control client session holds", () => {
       ...f.options.state.sessions,
       read: async (id) => { await metadataRead.promise; return f.options.state.sessions.read(id) },
     }
-    const clock = graceClock()
+    const clock = graceClock(2 * twentyMinutes)
     const client = createProjectControlClient({ ...f.options, ...clock.options, state: { ...f.options.state, sessions } })
     const terminal = new Rpc.ServerClient(1)
     const browser = new Rpc.ServerClient(2)
@@ -183,43 +185,19 @@ describe("account project control client session holds", () => {
       client.dispatch({ type: "session.activate", sessionId: "other" }, browser),
     ])
     await client.dispatch({ type: "session.release", sessionId: "chat" }, terminal)
+    const close = client.dispatch({ type: "session.close", sessionId: "chat", atRest: true }, terminal)
     client.disconnect(browser)
+    expect(clock.delays).toEqual([twentyMinutes])
     await settled()
     expect(executor.commands).toEqual([])
 
     metadataRead.resolve()
     expect((await activations).map((result) => result.ok)).toEqual([true, true])
+    expect(await close).toEqual({ ok: true, sessionId: "chat" })
     clock.runOut()
     await settled()
-    expect(runnerChanges(executor, "chat")).toEqual(["session.activate", "session.release"])
-    expect(runnerChanges(executor, "other")).toEqual(["session.activate", "hide", "session.release"])
-    expect(f.failures).toEqual([])
-    await client.close()
-    await executor.bus.clear()
-  })
-
-  test("a tab's close during an activation's durable work reaches the executor after the activation, so the activation cannot cancel it", async () => {
-    const executor = holdingExecutor()
-    const f = fixture(executor.client)
-    f.metadata.set("chat", durableRow("chat"))
-    const metadataRead = Promise.withResolvers<void>()
-    const sessions: ProjectControlClientOptions["state"]["sessions"] = {
-      ...f.options.state.sessions,
-      read: async (id) => { await metadataRead.promise; return f.options.state.sessions.read(id) },
-    }
-    const client = createProjectControlClient({ ...f.options, ...graceClock().options, state: { ...f.options.state, sessions } })
-    const terminal = new Rpc.ServerClient(1)
-    const activation = client.dispatch({ type: "session.activate", sessionId: "chat" }, terminal)
-    await client.dispatch({ type: "session.release", sessionId: "chat" }, terminal)
-    const close = client.dispatch({ type: "session.close", sessionId: "chat", atRest: true }, terminal)
-    await settled()
-    expect(runnerChanges(executor, "chat")).toEqual([])
-
-    metadataRead.resolve()
-    expect((await activation).ok).toBe(true)
-    expect(await close).toEqual({ ok: true, sessionId: "chat" })
-    await settled()
     expect(runnerChanges(executor, "chat")).toEqual(["session.activate", "session.release", "session.close"])
+    expect(runnerChanges(executor, "other")).toEqual(["session.activate", "hide", "session.release"])
     expect(f.failures).toEqual([])
     await client.close()
     await executor.bus.clear()
@@ -282,7 +260,8 @@ describe("account project control client session holds", () => {
     executor.client.hideSession = (sessionId) => g.generations.withdraw((runtime) => runtime.hideSession(sessionId))
     const f = fixture(executor.client)
     f.metadata.set("chat", durableRow("chat"))
-    const client = createProjectControlClient({ ...f.options, ...graceClock().options })
+    const clock = graceClock()
+    const client = createProjectControlClient({ ...f.options, ...clock.options })
     await settle()
     const phone = new Rpc.ServerClient(1)
     await client.dispatch({ type: "session.activate", sessionId: "chat" }, phone)
@@ -296,6 +275,8 @@ describe("account project control client session holds", () => {
     reattached.resolve()
     await settled()
     expect(runnerChanges(executor, "chat")).toEqual(["session.activate", "hide", "session.activate"])
+    expect(clock.pending()).toBe(0)
+    expect(clock.projectHolds()).toBe(0)
     expect(sends).toBe(2)
     expect(g.executors).toHaveLength(1)
     expect(f.failures).toEqual([])
@@ -379,7 +360,7 @@ describe("account project control client session holds", () => {
     await executor.bus.clear()
   })
 
-  test("a connection that ends after the client's new connection showed its session gives that session no grace and no hide", async () => {
+  test("a stale disconnect does not hide the returned session, and a new activation follows its release in order", async () => {
     const executor = holdingExecutor()
     const f = fixture(executor.client)
     f.metadata.set("chat", durableRow("chat"))
@@ -395,45 +376,10 @@ describe("account project control client session holds", () => {
     expect(clock.projectHolds()).toBe(0)
 
     await client.dispatch({ type: "session.release", sessionId: "chat" }, returned)
+    await client.dispatch({ type: "session.activate", sessionId: "chat" }, returned)
     await settled()
-    expect(runnerChanges(executor, "chat")).toEqual(["session.activate", "session.activate", "session.release"])
+    expect(runnerChanges(executor, "chat")).toEqual(["session.activate", "session.activate", "session.release", "session.activate"])
     expect(f.failures).toEqual([])
-    await client.close()
-    await executor.bus.clear()
-  })
-
-  test("an override of the project's idle grace bounds the hold grace, and one that turns the idle close off leaves it", async () => {
-    const twentyMinutes = 20 * 60 * 1000
-    const cases: ReadonlyArray<readonly [number | undefined, number]> = [[undefined, twentyMinutes], [1_000, 1_000], [2 * twentyMinutes, twentyMinutes], [0, twentyMinutes]]
-    for (const [projectIdleGraceMs, graceMs] of cases) {
-      const executor = holdingExecutor()
-      const f = fixture(executor.client)
-      f.metadata.set("chat", durableRow("chat"))
-      const clock = graceClock(projectIdleGraceMs)
-      const client = createProjectControlClient({ ...f.options, ...clock.options })
-      const phone = new Rpc.ServerClient(1)
-      await client.dispatch({ type: "session.activate", sessionId: "chat" }, phone)
-      client.disconnect(phone)
-      expect({ projectIdleGraceMs, delays: clock.delays }).toEqual({ projectIdleGraceMs, delays: [graceMs] })
-      await client.close()
-      await executor.bus.clear()
-    }
-  })
-
-  test("a grace that every session's new activation takes over ends with no release", async () => {
-    const executor = holdingExecutor()
-    const f = fixture(executor.client)
-    f.metadata.set("chat", durableRow("chat"))
-    const clock = graceClock()
-    const client = createProjectControlClient({ ...f.options, ...clock.options })
-    const phone = new Rpc.ServerClient(1)
-    await client.dispatch({ type: "session.activate", sessionId: "chat" }, phone)
-    client.disconnect(phone)
-    await client.dispatch({ type: "session.activate", sessionId: "chat" }, new Rpc.ServerClient(2))
-    await settled()
-    expect(clock.pending()).toBe(0)
-    expect(clock.projectHolds()).toBe(0)
-    expect(runnerChanges(executor, "chat")).toEqual(["session.activate", "hide", "session.activate"])
     await client.close()
     await executor.bus.clear()
   })
@@ -443,7 +389,7 @@ describe("account project control client session holds", () => {
     const f = fixture(executor.client)
     f.metadata.set("chat", durableRow("chat"))
     f.metadata.set("other", durableRow("other"))
-    const clock = graceClock()
+    const clock = graceClock(0)
     const client = createProjectControlClient({ ...f.options, ...clock.options })
     client.disconnect(new Rpc.ServerClient(1))
     expect(clock.pending()).toBe(0)
@@ -455,6 +401,7 @@ describe("account project control client session holds", () => {
     await client.dispatch({ type: "session.activate", sessionId: "other" }, terminal)
     await settled()
     client.disconnect(phone)
+    expect(clock.delays).toEqual([twentyMinutes])
     expect(clock.pending()).toBe(1)
     expect(clock.projectHolds()).toBe(1)
     await client.close()
@@ -537,21 +484,6 @@ describe("account project control client session holds", () => {
     await settled()
     expect((await client.query({ type: "snapshot" })).rows.find((row) => row.id === "chat")?.admittedActions).toContain("chat.resume")
     expect(f.failures).toEqual([])
-    await client.close()
-    await executor.bus.clear()
-  })
-
-  test("a connection that shows the session again after its release reaches the executor in the order asked", async () => {
-    const executor = holdingExecutor()
-    const f = fixture(executor.client)
-    f.metadata.set("chat", durableRow("chat"))
-    const client = createProjectControlClient(f.options)
-    const terminal = new Rpc.ServerClient(1)
-    await client.dispatch({ type: "session.activate", sessionId: "chat" }, terminal)
-    await client.dispatch({ type: "session.release", sessionId: "chat" }, terminal)
-    await client.dispatch({ type: "session.activate", sessionId: "chat" }, terminal)
-    await settled()
-    expect(runnerChanges(executor, "chat")).toEqual(["session.activate", "session.release", "session.activate"])
     await client.close()
     await executor.bus.clear()
   })

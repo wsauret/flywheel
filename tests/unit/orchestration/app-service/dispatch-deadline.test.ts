@@ -4,36 +4,24 @@ import { CONTROL_RPC_DEADLINE_MS, MODEL_CONFIG_RPC_DEADLINE_MS, OUTPUT_HISTORY_R
 import { applyRuntimeCallPolicy, RuntimeCallTimeout, runtimeCallPolicies } from "../../../../src/protocol/rpc/runtime-client-deadlines.js"
 
 describe("runtimeCallPolicies", () => {
-  test("all user-action and mutation calls are lossless", () => {
-    expect({
-      dispatch: runtimeCallPolicies.dispatch,
-      recallQueuedMessage: runtimeCallPolicies.recallQueuedMessage,
-    }).toEqual({
-      dispatch: { _tag: "Lossless" },
-      recallQueuedMessage: { _tag: "Lossless" },
-    })
+  test("dispatch and queued-message recall are lossless and delayed dispatch delivers its result", async () => {
+    expect(runtimeCallPolicies.dispatch).toEqual({ _tag: "Lossless" })
+    expect(runtimeCallPolicies.recallQueuedMessage).toEqual({ _tag: "Lossless" })
+    const result = await Effect.runPromise(applyRuntimeCallPolicy(
+      Effect.sleep(15).pipe(Effect.as("delivered")),
+      runtimeCallPolicies.dispatch,
+    ))
+    expect(result).toBe("delivered")
   })
 
-  test("retryable reads retain their best-effort deadline tiers", () => {
+  test("retryable reads use bounded deadlines and time out when the runtime does not respond", async () => {
     expect(runtimeCallPolicies.snapshot).toEqual({ _tag: "BestEffort", deadlineMs: CONTROL_RPC_DEADLINE_MS })
     expect(runtimeCallPolicies.outputWindow).toEqual({ _tag: "BestEffort", deadlineMs: OUTPUT_HISTORY_RPC_DEADLINE_MS })
     expect(runtimeCallPolicies.outputRange).toEqual({ _tag: "BestEffort", deadlineMs: OUTPUT_HISTORY_RPC_DEADLINE_MS })
     expect(runtimeCallPolicies.modelOptions).toEqual({ _tag: "BestEffort", deadlineMs: MODEL_CONFIG_RPC_DEADLINE_MS })
-  })
-
-  test("lossless calls survive longer than a deadline that would previously have fired", async () => {
-    const result = await Effect.runPromise(applyRuntimeCallPolicy(
-      Effect.sleep(15).pipe(Effect.as("delivered")),
-      { _tag: "Lossless" },
-    ))
-
-    expect(result).toBe("delivered")
-  })
-
-  test("best-effort calls still time out", async () => {
     const result = Effect.runPromise(applyRuntimeCallPolicy(
       Effect.never,
-      { _tag: "BestEffort", deadlineMs: 5 },
+      { ...runtimeCallPolicies.snapshot, deadlineMs: 5 },
     ))
 
     await expect(result).rejects.toBeInstanceOf(RuntimeCallTimeout)

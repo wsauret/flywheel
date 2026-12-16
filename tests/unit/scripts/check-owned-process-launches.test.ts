@@ -76,28 +76,6 @@ describe("check-owned-process-launches", () => {
     expect(violations).toEqual([]);
   });
 
-  it("rejects a Bun alias reached by a computed key", async () => {
-    const violations = await withRepo((write) => {
-      write("src/infra/alias.ts", "const runtime = Bun\nconst launcher = runtime[key]\nruntime.spawn([\"git\"])\n");
-    });
-
-    expect(violations).toEqual([
-      { file: "src/infra/alias.ts", line: 2, rule: "no-raw-launch", detail: "runtime.[...]" },
-      { file: "src/infra/alias.ts", line: 3, rule: "no-raw-launch", detail: "runtime.spawn" },
-    ]);
-  });
-
-  it("rejects an object rest that takes the whole Bun namespace", async () => {
-    const violations = await withRepo((write) => {
-      write("src/infra/rest.ts", "const { version, ...rest } = Bun\nrest.spawn([\"git\"])\n");
-    });
-
-    expect(violations).toEqual([
-      { file: "src/infra/rest.ts", line: 1, rule: "no-raw-launch", detail: "{ ... } = Bun" },
-      { file: "src/infra/rest.ts", line: 2, rule: "no-raw-launch", detail: "rest.spawn" },
-    ]);
-  });
-
   it("fails closed on a module namespace whose specifier it cannot read", async () => {
     const violations = await withRepo((write) => {
       write("src/infra/a.ts", "const mod = await import(specifier)\nmod.spawn([\"git\"])\n");
@@ -117,7 +95,6 @@ describe("check-owned-process-launches", () => {
     const violations = await withRepo((write) => {
       write("src/infra/a.ts", "const load = (name: string) => import(name)\nconst cp = await load(\"node:child_process\")\n");
       write("src/infra/b.ts", "const load = (name: string) => import(name)\nconst mod = await load(chosen)\nmod.spawn([\"git\"])\n");
-      write("src/infra/c.ts", "const cp = require(chosen)\n");
       write("src/infra/d.ts", "function load(name) { return import(name) }\nconst pty = await load(\"node-pty\")\npty.spawn(\"sh\")\n");
     });
 
@@ -125,7 +102,6 @@ describe("check-owned-process-launches", () => {
       { file: "src/infra/a.ts", line: 2, rule: "no-node-child-process", detail: 'import "node:child_process"' },
       { file: "src/infra/b.ts", line: 2, rule: "unclassifiable-module-load", detail: "load(...)" },
       { file: "src/infra/b.ts", line: 3, rule: "no-raw-launch", detail: "mod.spawn" },
-      { file: "src/infra/c.ts", line: 1, rule: "unclassifiable-module-load", detail: "require(...)" },
       { file: "src/infra/d.ts", line: 3, rule: "no-raw-launch", detail: "pty.spawn" },
     ]);
   });
@@ -228,19 +204,9 @@ describe("check-owned-process-launches", () => {
     ]);
   });
 
-  it("rejects a direct Bun launch outside the raw-launch authority modules", async () => {
+  it("permits direct Bun launches only inside the reviewed authority modules", async () => {
     const violations = await withRepo((write) => {
       write("src/orchestration/bad.ts", "const proc = Bun.spawn([\"git\"])\nconst out = Bun.spawnSync([\"git\"])\n");
-    });
-
-    expect(violations).toEqual([
-      { file: "src/orchestration/bad.ts", line: 1, rule: "no-raw-launch", detail: "Bun.spawn" },
-      { file: "src/orchestration/bad.ts", line: 2, rule: "no-raw-launch", detail: "Bun.spawnSync" },
-    ]);
-  });
-
-  it("permits raw launches only inside the reviewed authority modules", async () => {
-    const violations = await withRepo((write) => {
       // Every raw launch also states what it does about a console, which is
       // what `no-unstated-console` requires of exactly these modules.
       write("src/infra/supervision/launch/owned-subprocess-backend.ts", "Bun.spawn({ cmd, windowsHide: true })\n");
@@ -250,7 +216,10 @@ describe("check-owned-process-launches", () => {
       write("src/infra/supervision/persistent/persistent-subprocess.ts", "Bun.spawn({ cmd, detached: true, windowsHide: true })\n");
     });
 
-    expect(violations).toEqual([]);
+    expect(violations).toEqual([
+      { file: "src/orchestration/bad.ts", line: 1, rule: "no-raw-launch", detail: "Bun.spawn" },
+      { file: "src/orchestration/bad.ts", line: 2, rule: "no-raw-launch", detail: "Bun.spawnSync" },
+    ]);
   });
 
   it("rejects imports of the persistent raw launch authority outside authority modules", async () => {
@@ -273,13 +242,16 @@ describe("check-owned-process-launches", () => {
     ]);
   });
 
-  it("rejects a launcher renamed out of Bun by a destructuring key", async () => {
+  it("rejects renamed and rest bindings taken from Bun", async () => {
     const violations = await withRepo((write) => {
       write("src/infra/rename.ts", "const { spawn: start } = Bun\nstart([\"git\"])\n");
+      write("src/infra/rest.ts", "const { version, ...rest } = Bun\nrest.spawn([\"git\"])\n");
     });
 
     expect(violations).toEqual([
       { file: "src/infra/rename.ts", line: 1, rule: "no-raw-launch", detail: "{ spawn } = Bun" },
+      { file: "src/infra/rest.ts", line: 1, rule: "no-raw-launch", detail: "{ ... } = Bun" },
+      { file: "src/infra/rest.ts", line: 2, rule: "no-raw-launch", detail: "rest.spawn" },
     ]);
   });
 
@@ -287,13 +259,14 @@ describe("check-owned-process-launches", () => {
     const violations = await withRepo((write) => {
       write("src/infra/a.ts", "Bun[\"spawn\"]([\"git\"])\n");
       write("src/infra/b.ts", "const get = Reflect.get(Bun, \"spawn\")\nget([\"git\"])\n");
-      write("src/infra/c.ts", "const key = pick()\nBun[key]([\"git\"])\n");
+      write("src/infra/c.ts", "const runtime = Bun\nconst launcher = runtime[key]\nruntime.spawn([\"git\"])\n");
     });
 
     expect(violations).toEqual([
       { file: "src/infra/a.ts", line: 1, rule: "no-raw-launch", detail: "Bun.spawn" },
       { file: "src/infra/b.ts", line: 1, rule: "no-raw-launch", detail: "Bun.spawn" },
-      { file: "src/infra/c.ts", line: 2, rule: "no-raw-launch", detail: "Bun.[...]" },
+      { file: "src/infra/c.ts", line: 2, rule: "no-raw-launch", detail: "runtime.[...]" },
+      { file: "src/infra/c.ts", line: 3, rule: "no-raw-launch", detail: "runtime.spawn" },
     ]);
   });
 

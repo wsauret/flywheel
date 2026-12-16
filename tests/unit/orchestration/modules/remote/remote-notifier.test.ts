@@ -75,15 +75,6 @@ describe("remote notifier", () => {
   }
   const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
 
-  test("pushes a pending question with the session title and an attention link", async () => {
-    const h = harness()
-    h.emit(patch("s1", { kind: "session.added", row: row("Fix the flaky test") }, "session"))
-    h.emit(question("q1"))
-    await settle()
-    expect(h.sent).toEqual([{ title: "Flywheel has a question · Laptop · Flywheel", body: "Fix the flaky test", url: "https://remote.example.test/#runtime=machine&placement=project&session=s1&attention=question", tag: "s1:q1" }])
-    await h.notifier.dispose()
-  })
-
   const stop = (stopKey: string, ending: StoppedChat["ending"] = { kind: "completed" }): StoppedChat => ({ sessionId: "s1", ending, stoppedAt: 0, stopKey })
 
   test("pushes once for each stop that the set announces, with the words for finished or for an error and a link that opens the chat", async () => {
@@ -149,8 +140,9 @@ describe("remote notifier", () => {
     await h.notifier.dispose()
   })
 
-  test("cancels answered questions, ignores repeated updates, and alerts for each new question", async () => {
+  test("cancels answered questions and sends one titled attention link per pending question", async () => {
     const h = harness()
+    h.emit(patch("s1", { kind: "session.added", row: row("Fix the flaky test") }, "session"))
     h.emit(question("answered"))
     h.emit(patch("s1", { kind: "question.removed" }, "question"))
     await settle()
@@ -159,7 +151,7 @@ describe("remote notifier", () => {
     await settle()
     h.emit(question("q1"))
     await settle()
-    expect(h.sent).toHaveLength(1)
+    expect(h.sent).toEqual([{ title: "Flywheel has a question · Laptop · Flywheel", body: "Fix the flaky test", url: "https://remote.example.test/#runtime=machine&placement=project&session=s1&attention=question", tag: "s1:q1" }])
     h.emit(question("q2"))
     await settle()
     expect(h.sent.map((message) => message.tag)).toEqual(["s1:q1", "s1:q2"])

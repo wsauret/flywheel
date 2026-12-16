@@ -76,8 +76,9 @@ describe("workflow auth owner", () => {
       }
     }
     // More workflows than the held projection limit of 64 per family.
-    expect(await costOfList(100)).toEqual(await costOfList(3))
-    expect((await costOfList(3)).inspections).toBe(1)
+    const small = await costOfList(3)
+    expect(small.inspections).toBe(1)
+    expect(await costOfList(100)).toEqual(small)
   })
 
   it("keeps a completed run, which takes no turn again, out of the list and gives it no resident profile", async () => {

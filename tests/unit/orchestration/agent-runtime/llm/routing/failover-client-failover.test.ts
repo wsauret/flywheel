@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { AccessProviderId } from "../../../../../../src/infra/providers/llm/access/access-provider.js";
 import { blockedFailureRecord, describeAgentFailure, formatAgentFailure } from "../../../../../../src/orchestration/agent-runtime/runner/failure-message.js";
 import { toFailureReason } from "../../../../../../src/orchestration/agent-runtime/runner/errors.js";
-import type { ProviderAvailability, RequestAdmission, SubscriptionAllowanceAdmission } from "../../../../../../src/orchestration/agent-runtime/llm/routing/provider-availability-types.js";
+import type { ProviderAvailability, RequestAdmission } from "../../../../../../src/orchestration/agent-runtime/llm/routing/provider-availability-types.js";
 import { AllCandidatesExhaustedError, ModelAccessRefusedError, QuotaCoordinationError, QuotaExhaustedError } from "../../../../../../src/orchestration/agent-runtime/llm/errors.js";
 import { createSubscriptionSpendEnvelope } from "../../../../../../src/infra/providers/auth/subscription/subscription-spend-consent.js";
 import {
@@ -76,7 +76,7 @@ describe("streamed failover", () => {
       execute: async ({ attempt, prepared: requestSnapshot, client: adapter }) => {
         executions += 1;
         expect(requestSnapshot.attempt).toBe(attempt);
-        expect(prepared.get("openrouter") === requestSnapshot).toBe(true);
+        expect(prepared.get("openrouter")).toBe(requestSnapshot);
         return executeStream(adapter, streamOptions);
       },
     });
@@ -161,12 +161,9 @@ describe("streamed failover", () => {
   test.each([
     { name: "typed quota", raw: undefined },
     { name: "HTTP 402", raw: Object.assign(new Error("Payment required"), { status: 402 }) },
-    { name: "wrapped HTTP 402", raw: new Error("SDK operation failed", { cause: Object.assign(new Error("Payment required"), { status: 402 }) }) },
-    { name: "HTTP 429 quota code", raw: Object.assign(new Error("You exceeded your current quota. Add credits."), { status: 429, code: "insufficient_quota" }) },
-    { name: "wrapped HTTP 429 quota code", raw: new Error("SDK operation failed", { cause: Object.assign(new Error("You exceeded your current quota. Add credits."), { status: 429, code: "insufficient_quota" }) }) },
+    { name: "HTTP 429 quota code", raw: Object.assign(new Error("Request denied"), { status: 429, code: "insufficient_quota" }) },
     { name: "wrapped HTTP 429 quota message", raw: new Error("SDK operation failed", { cause: Object.assign(new Error("usage limit reached"), { status: 429 }) }) },
     { name: "statusless quota stream", raw: Object.assign(new Error("You exceeded your current quota. Add credits."), { code: "insufficient_quota" }) },
-    { name: "wrapped statusless quota stream", raw: new Error("SDK operation failed", { cause: Object.assign(new Error("You exceeded your current quota. Add credits."), { code: "insufficient_quota" }) }) },
   ])("settles exact-candidate quota before immediate fallback without an outage ($name)", async ({ raw }) => {
     const availability = fakeAvailability({});
     const built: AccessProviderId[] = [];
@@ -199,19 +196,23 @@ describe("streamed failover", () => {
         expect(result.failure._tag).toBe("QuotaExhaustedFailure");
         expect(attempt.accessProviderCandidate).toEqual(singletonCandidate("openai_api"));
         expect(built).toEqual(["openai_api"]);
-        availability.availability.markQuotaExhausted(singletonCandidate("openai_api"), resetsAtMs);
+        if (raw === undefined) availability.availability.markQuotaExhausted(singletonCandidate("openai_api"), resetsAtMs);
         return result;
       },
     });
     expect(events).toEqual([textDelta("served")]);
-    expect(availability.availability.genericQuotaStanding(singletonCandidate("openai_api")).kind).toBe("suppressed");
+    const standing = availability.availability.genericQuotaStanding(singletonCandidate("openai_api"));
+    expect(standing).toMatchObject({
+      kind: "suppressed",
+      exhaustion: raw === undefined ? { resetsAtMs } : { hold: { kind: "usage_limit", stated: false } },
+    });
     expect(built).toEqual(["openai_api", "openrouter"]);
     expect(attempts).toEqual(["openai_api", "openrouter"]);
     expect(sleep.delays).toEqual([]);
     expect(availability.serviceEntryCount()).toBe(0);
   });
 
-  test("does not suppress or select a replacement when deferred settlement fails", async () => {
+  test("stops before fallback when the quota write fails", async () => {
     const base = fakeAvailability({});
     const built: AccessProviderId[] = [];
     const client = chain({
@@ -227,14 +228,7 @@ describe("streamed failover", () => {
         return fakeClient(provider, throwingStream(new QuotaExhaustedError("hard cap")));
       },
     });
-    await expect((await client.admitRequest()).run({
-      prepare: preparedRequest,
-      execute: async ({ client: adapter }) => {
-        const result = await executeStream(adapter, streamOptions);
-        if (result.kind === "success") throw new Error("expected quota failure");
-        throw new QuotaCoordinationError({ message: "locked", provider: "openai_api", reason: "SQLITE_BUSY" });
-      },
-    })).rejects.toThrow(QuotaCoordinationError);
+    await expect(requestEvents(client)).rejects.toThrow(QuotaCoordinationError);
     expect(base.genericEntryCount()).toBe(0);
     expect(built).toEqual(["openai_api"]);
   });
@@ -279,42 +273,27 @@ describe("terminal quota failover recording", () => {
 });
 
 describe("coordination failures stop the request before any provider I/O", () => {
-  /** The chain is the only thing that builds an adapter, so a walk that never
-   *  builds one is a request no provider was sent. */
-  async function rejectedWalk(availability: ProviderAvailability, deps: Partial<Parameters<typeof chain>[0]> = {}): Promise<{ error: unknown; built: AccessProviderId[] }> {
+  test("an availability read the process could not coordinate rejects before any adapter is built", async () => {
     const built: AccessProviderId[] = [];
     const client = chain({
-      ...deps,
-      availability,
+      availability: {
+        ...fakeAvailability({}).availability,
+        refreshProjection: () => {
+          throw new QuotaCoordinationError({
+            message: "the accounts this request would spend from could not be read",
+            provider: "chatgpt, openai_api",
+            reason: "SQLITE_BUSY: database is locked",
+          });
+        },
+      },
       build: async (provider) => {
         built.push(provider);
         return fakeClient(provider, textStream(provider));
       },
     });
-    const error = await requestEvents(client).then(
-      () => { throw new Error("expected the request to reject") },
-      (thrown) => thrown,
-    );
-    return { error, built };
-  }
-
-  test("an availability read the process could not coordinate rejects before any adapter is built", async () => {
-    const availability = fakeAvailability({});
-    const { error, built } = await rejectedWalk({
-      ...availability.availability,
-      refreshProjection: () => {
-        throw new QuotaCoordinationError({
-          message: "the accounts this request would spend from could not be read",
-          provider: "chatgpt, openai_api",
-          reason: "SQLITE_BUSY: database is locked",
-        });
-      },
-    });
-
-    expect(error).toBeInstanceOf(QuotaCoordinationError);
+    await expect(requestEvents(client)).rejects.toThrow(QuotaCoordinationError);
     expect(built).toEqual([]);
   });
-
 });
 
 describe("all candidates exhausted", () => {
@@ -342,7 +321,7 @@ describe("all candidates exhausted", () => {
 
     const reason = toFailureReason(error);
     // A workflow step waits for the same bound that the copy states.
-    expect(reason).toMatchObject({ kind: "api_error", recovery: { kind: "at", atMs: earliestResetsAtMs, hold: { kind: "usage_limit", stated: true } } });
+    expect(reason).toMatchObject({ kind: "api_error", candidatesExhausted: true, message: error.message, recovery: { kind: "at", atMs: earliestResetsAtMs, hold: { kind: "usage_limit", stated: true } } });
     const copy = describeAgentFailure(reason);
     expect(copy.title).toBe("Out of credits");
     expect(copy.message).toContain(new Date(earliestResetsAtMs).toLocaleString());
@@ -385,7 +364,9 @@ describe("all candidates exhausted", () => {
     const paid = await outOfCredit([{ candidate: openrouter, wireModelId: "vendor/model", dataUse: "standard" }]);
     expect(paid.recovery).toMatchObject({ kind: "at", hold: { kind: "usage_limit", stated: false } });
     expect(describeAgentFailure(toFailureReason(paid)).message).toContain("No reset time is known.");
-    const free = await outOfCredit([{ candidate: openrouter, wireModelId: "vendor/model:free", dataUse: "standard", routeKind: "free" }]);
+    const freeAvailability = fakeAvailability({});
+    const free = await outOfCredit([{ candidate: openrouter, wireModelId: "vendor/model:free", dataUse: "standard", routeKind: "free" }], freeAvailability.availability);
+    expect(freeAvailability.genericEntryCount()).toBe(0);
     expect(free.recovery).toMatchObject({ kind: "at", hold: { kind: "usage_limit", stated: false } });
     // Another route's usage limit that resets in an hour: the earlier recheck of the spent credit decides the time, and
     // what holds it is still a spent limit.
@@ -436,12 +417,6 @@ describe("all candidates exhausted", () => {
     expect(copy.detail).toContain("the quota recheck could not be coordinated");
     expect(copy.message).not.toContain("Capacity returns at");
   });
-
-
-  test("toFailureReason maps the tag to an api_error carrying the message", () => {
-    const error = new AllCandidatesExhaustedError({ message: 'No access provider can run "gpt-5.5" right now.', recovery: { kind: "none" } });
-    expect(toFailureReason(error)).toEqual({ kind: "api_error", message: error.message, recovery: { kind: "none" }, candidatesExhausted: true });
-  });
 });
 
 describe("spend-mode admission", () => {
@@ -471,7 +446,6 @@ describe("spend-mode admission", () => {
   async function builtFor(
     candidate: ReturnType<typeof subscription>,
     authorized = true,
-    subscriptionAllowance?: SubscriptionAllowanceAdmission,
   ) {
     const base = fakeAvailability({}).availability;
     const built: string[] = [];
@@ -480,14 +454,14 @@ describe("spend-mode admission", () => {
       candidates: [candidate, { kind: "singleton", providerId: "openrouter", spendMode: "aggregator" }],
       availability: base,
       subscriptionSpendAuthorizationFor: authorized ? () => authorizationFor(candidate) : () => undefined,
-      subscriptionAllowanceFor: () => { allowanceReads += 1; return subscriptionAllowance ?? { allowance: "unknown" }; },
+      subscriptionAllowanceFor: () => { allowanceReads += 1; return { allowance: "refused", detail: "the local monthly cap has been reached." }; },
       build: async (provider) => {
         built.push(provider);
         return fakeClient(provider, textStream(provider));
       },
     });
     await requestEvents(client);
-    if (candidate.spendMode !== "included") expect(allowanceReads).toBe(0);
+    expect(allowanceReads).toBe(0);
     return built;
   }
 
@@ -523,7 +497,7 @@ describe("spend-mode admission", () => {
     expect(mixed.message).not.toContain("Every configured provider");
   });
 
-  test("accepted paid modes work without provider usage evidence", async () => {
+  test("accepted paid modes need no usage evidence and never consult the included allowance", async () => {
     expect(await builtFor(subscription("chatgpt", "prepaid"))).toEqual(["chatgpt"]);
     expect(await builtFor(subscription("github_copilot", "automatic"))).toEqual(["github_copilot"]);
   });
@@ -551,14 +525,6 @@ describe("spend-mode admission", () => {
     expect(built).toEqual(["openrouter"]);
   });
 
-  test("an allowance refusal gates included usage, not accepted paid modes", async () => {
-    const refusal = { allowance: "refused", detail: "the local monthly cap has been reached." } as const;
-    expect(await builtFor(subscription("github_copilot", "included"), false, refusal)).toEqual(["openrouter"]);
-    expect(await builtFor(subscription("github_copilot", "automatic"), true, refusal)).toEqual(["github_copilot"]);
-    expect(await builtFor(subscription("chatgpt", "prepaid"), true, refusal)).toEqual(["chatgpt"]);
-    expect(await builtFor(subscription("github_copilot", "automatic"), false, refusal)).toEqual(["openrouter"]);
-  });
-
   test("Copilot allowance admission follows the exact credential instance", async () => {
     const base = fakeAvailability({}).availability;
     const first = subscription("github_copilot", "included", "pooled-account");
@@ -575,8 +541,8 @@ describe("spend-mode admission", () => {
           ? { allowance: "refused", detail: "the local monthly cap has been reached." }
           : { allowance: "finite", freshness: "fresh" };
       },
-      build: async (provider) => {
-        built.push(provider);
+      build: async (provider, { candidate }) => {
+        built.push(candidate.kind === "subscription" ? candidate.instanceId : provider);
         return fakeClient(provider, textStream(provider));
       },
     });
@@ -584,7 +550,7 @@ describe("spend-mode admission", () => {
     await requestEvents(client);
 
     expect(seen).toEqual(["pooled-account", "finite-account"]);
-    expect(built).toEqual(["github_copilot"]);
+    expect(built).toEqual(["finite-account"]);
   });
 
   test("a provider quota refusal on prepaid falls through to automatic and preserves its reason", async () => {

@@ -40,50 +40,15 @@ describe("createFilteredSubagentStream final assistant text", () => {
     ])).toBe("");
   });
 
-  it("keeps every text block of the final message", () => {
-    expect(observe([[{ type: "text", text: "First part." }, { type: "text", text: "Second part." }]])).toBe("First part.\n\nSecond part.");
-  });
-
-  it("keeps the answer when a later message holds only thinking", () => {
+  it("keeps all answer blocks when a later message holds only thinking", () => {
     expect(observe([
-      [{ type: "text", text: "The answer is 42." }],
+      [{ type: "text", text: "First part." }, { type: "text", text: "Second part." }],
       [{ type: "thinking", thinking: "nothing more to add" }],
-    ])).toBe("The answer is 42.");
+    ])).toBe("First part.\n\nSecond part.");
   });
 });
 
 describe("createFilteredSubagentStream result accounting", () => {
-  it("reads cost and usage from the typed model.turn.completed union member", () => {
-    const stats = createSubagentStats();
-    const filtered = createFilteredSubagentStream({
-      onRenderEvent: () => {},
-      agentType: "test-agent",
-      stats,
-      textState: makeTextState(),
-    });
-
-    filtered(
-      createRuntimeEvent("model.turn.completed", {
-        type: "model.turn.completed",
-        total_cost_usd: 0.4271,
-        usage: {
-          input_tokens: 1200,
-          output_tokens: 340,
-          cache_read_input_tokens: 800,
-          cache_creation_input_tokens: 64,
-          reasoning_tokens: 16,
-        },
-      }),
-    );
-
-    expect(stats.totalCostUsd).toBe(0.4271);
-    expect(stats.totalInputTokens).toBe(1200);
-    expect(stats.totalOutputTokens).toBe(340);
-    expect(stats.totalCacheReadTokens).toBe(800);
-    expect(stats.totalCacheCreateTokens).toBe(64);
-    expect(stats.totalReasoningTokens).toBe(16);
-  });
-
   it("falls back to 0 only when the runtime fact genuinely omits the optional field", () => {
     const stats = createSubagentStats();
     const filtered = createFilteredSubagentStream({
@@ -103,7 +68,7 @@ describe("createFilteredSubagentStream result accounting", () => {
 });
 
 describe("createFilteredSubagentStream usage forwarding", () => {
-  it("forwards live usage while suppressing the per-turn child result", () => {
+  it("forwards live usage and records all token counts without forwarding the terminal result", () => {
     const stats = createSubagentStats();
     const forwarded: string[] = [];
     const filtered = createFilteredSubagentStream({
@@ -129,7 +94,7 @@ describe("createFilteredSubagentStream usage forwarding", () => {
         type: "model.turn.completed",
         total_cost_usd: 0.02,
         billed_cost_usd: 0.02,
-        usage: { input_tokens: 100, output_tokens: 40 },
+        usage: { input_tokens: 100, output_tokens: 40, cache_read_input_tokens: 80, cache_creation_input_tokens: 64, reasoning_tokens: 16 },
         parent_tool_use_id: "toolu_dispatch",
       }),
     );
@@ -137,15 +102,20 @@ describe("createFilteredSubagentStream usage forwarding", () => {
     expect(forwarded).toContain("model.usage.measured");
     expect(forwarded).not.toContain("model.turn.completed");
     expect(stats.totalCostUsd).toBe(0.02);
+    expect(stats.totalInputTokens).toBe(100);
+    expect(stats.totalOutputTokens).toBe(40);
+    expect(stats.totalCacheReadTokens).toBe(80);
+    expect(stats.totalCacheCreateTokens).toBe(64);
+    expect(stats.totalReasoningTokens).toBe(16);
   });
 });
 
 describe("createFilteredSubagentStream tool accounting", () => {
-  it("passes typed tool input and outcome to the observer without copying the input", () => {
+  it("counts completed inputs, not placeholders, and reports the original inputs and outcomes", () => {
     const stats = createSubagentStats();
     const toolInput = { path: "a.ts", unused: { nested: true } };
     const content = [{ type: "text" as const, text: "result" }];
-    let observedInput: UnknownRecord | undefined;
+    const uses: Array<{ id: string; name: string; input: UnknownRecord }> = [];
     let observedOutcome: string | undefined;
     const filtered = createFilteredSubagentStream({
       onRenderEvent: () => {},
@@ -153,9 +123,7 @@ describe("createFilteredSubagentStream tool accounting", () => {
       stats,
       textState: makeTextState(),
       turnLog: {
-        recordToolUse: (_id, _name, input) => {
-          observedInput = input;
-        },
+        recordToolUse: (id, name, input) => uses.push({ id, name, input }),
         recordToolResult: (_id, result) => {
           observedOutcome = result;
         },
@@ -171,10 +139,21 @@ describe("createFilteredSubagentStream tool accounting", () => {
       content,
     });
 
+    filtered(assistantMessage([{ type: "tool_use", id: "call_1", name: "read", input: {} }]));
+    expect(stats.toolUseCount).toBe(0);
     filtered(inputEvent);
+    expect(uses[0]?.input).toBe(inputEvent.data.tool_use.input);
+    filtered(createRuntimeEvent("tool.input.completed", {
+      type: "tool.input.completed",
+      tool_use: { id: "call_2", name: "bash", input: { command: "bun run test" } },
+    }));
+    expect(stats.toolUseCount).toBe(2);
+    expect(uses).toEqual([
+      { id: "call_1", name: "read", input: toolInput },
+      { id: "call_2", name: "bash", input: { command: "bun run test" } },
+    ]);
     filtered(resultEvent);
 
-    expect(observedInput).toBe(inputEvent.data.tool_use.input);
     expect(observedOutcome).toBe("ok");
     filtered(createRuntimeEvent("tool.result.recorded", {
       type: "tool.result.recorded", tool_use_id: "blocked", content, is_error: true, outcome: "blocked",
@@ -186,80 +165,10 @@ describe("createFilteredSubagentStream tool accounting", () => {
     expect(observedOutcome).toBe("stopped");
   });
 
-  it("counts tool.input.completed, not assistant tool_use placeholders", () => {
-    const stats = createSubagentStats();
-    const uses: Array<{ id: string; name: string; input: UnknownRecord }> = [];
-    const filtered = createFilteredSubagentStream({
-      onRenderEvent: () => {},
-      agentType: "test-agent",
-      stats,
-      textState: makeTextState(),
-      turnLog: {
-        recordToolUse: (id, name, input) => uses.push({ id, name, input }),
-        recordToolResult: () => {},
-      },
-    });
-
-    // A non-bash call streams a placeholder assistant message first...
-    filtered(
-      createRuntimeEvent("model.assistant_message.recorded", {
-        type: "model.assistant_message.recorded",
-        message: { content: [{ type: "tool_use", id: "call_1", name: "read", input: {} }] },
-      }),
-    );
-    filtered(
-      createRuntimeEvent("tool.input.completed", {
-        type: "tool.input.completed",
-        tool_use: { id: "call_1", name: "read", input: { path: "a.ts" } },
-      }),
-    );
-    // ...and a second tool call counts off the same producer fact.
-    filtered(
-      createRuntimeEvent("tool.input.completed", {
-        type: "tool.input.completed",
-        tool_use: { id: "call_2", name: "bash", input: { command: "bun run test" } },
-      }),
-    );
-
-    expect(stats.toolUseCount).toBe(2);
-    expect(uses).toEqual([
-      { id: "call_1", name: "read", input: { path: "a.ts" } },
-      { id: "call_2", name: "bash", input: { command: "bun run test" } },
-    ]);
-  });
-
-  it("counts a validation-failed call as one attempted operation", () => {
+  it("counts a validation failure only if the input did not already count its tool-use id", () => {
     // The historical group expansion folds one child per tool-use id from both
     // producer facts, and the settled group hydration asserts that fold against
     // this count, so a call rejected before execution must be counted too.
-    const stats = createSubagentStats();
-    const filtered = createFilteredSubagentStream({
-      onRenderEvent: () => {},
-      agentType: "test-agent",
-      stats,
-      textState: makeTextState(),
-    });
-
-    filtered(
-      createRuntimeEvent("tool.input.completed", {
-        type: "tool.input.completed",
-        tool_use: { id: "call_ok", name: "read", input: { path: "a.ts" } },
-      }),
-    );
-    filtered(
-      createRuntimeEvent("tool.validation.failed", {
-        type: "tool.validation.failed",
-        tool_use_id: "call_rejected",
-        tool_name: "memory",
-        input: { action: "add" },
-        reason: "content is required for add",
-      }),
-    );
-
-    expect(stats.toolUseCount).toBe(2);
-  });
-
-  it("counts one operation per tool-use id when both producer facts name the same call", () => {
     const stats = createSubagentStats();
     const filtered = createFilteredSubagentStream({
       onRenderEvent: () => {},
@@ -285,5 +194,16 @@ describe("createFilteredSubagentStream tool accounting", () => {
     );
 
     expect(stats.toolUseCount).toBe(1);
+    filtered(
+      createRuntimeEvent("tool.validation.failed", {
+        type: "tool.validation.failed",
+        tool_use_id: "call_rejected",
+        tool_name: "memory",
+        input: { action: "add" },
+        reason: "content is required for add",
+      }),
+    );
+
+    expect(stats.toolUseCount).toBe(2);
   });
 });

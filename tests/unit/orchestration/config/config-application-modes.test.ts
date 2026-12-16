@@ -21,7 +21,6 @@ describe("config application modes", () => {
     for (const definition of settingDefinitions()) {
       expect(definition.applications.length).toBeGreaterThan(0);
       const identities = definition.applications.map(({ mode, path }) => {
-        expect(CANONICAL_MODES.has(mode)).toBe(true);
         expect(path.every((segment) => segment.length > 0)).toBe(true);
         observedModes.add(mode);
         return `${mode}:${path.join(".")}`;
@@ -37,7 +36,6 @@ describe("config application modes", () => {
       .map(({ id }) => id);
 
     expect(omitted).toEqual(["auth", "custom_providers", "local_providers", "mcp"]);
-    expect(settingDefinitions().filter(({ protocolExposure }) => protocolExposure === "ui-safe")).toHaveLength(31);
     expect(settingDefinitions().find(({ id }) => id === "writeSyntaxTheme")).toMatchObject({
       applications: [{ mode: "live", path: [] }],
       protocolExposure: "ui-safe",

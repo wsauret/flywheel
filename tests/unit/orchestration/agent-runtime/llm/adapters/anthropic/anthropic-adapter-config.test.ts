@@ -183,6 +183,7 @@ describe("Anthropic adapter request configuration", () => {
     expect(extended.params.context_management).toEqual({ edits: [{ type: "clear_thinking_20251015", keep: "all" }] });
     expect(extended.params.thinking).toEqual({ type: "adaptive", display: "summarized" });
     expect(extended.params.output_config).toEqual({ effort: "medium" });
+    expect(extended.params.messages).toMatchObject([{ role: "user" }, { role: "system", content: [], output_config: { effort: "medium" } }]);
 
     const standard = prepare(200_000, "medium");
     expect(standard.betaHeader).not.toContain("context-1m-2025-08-07");
@@ -198,32 +199,31 @@ describe("Anthropic adapter request configuration", () => {
       { kind: "assistant", content: [{ type: "text", text: "Hello." }] },
       { kind: "user", content: "Next." },
     ];
-    const prepare = (model: string, reasoningEffort: ReasoningEffort, accessProvider: AccessProviderId = "anthropic_api", messages = history) => {
+    const prepare = (model: string, reasoningEffort: ReasoningEffort, accessProvider: AccessProviderId = "anthropic_api") => {
       const info: ModelInfo = { ...MODEL_INFO, id: model, reasoning: true, reasoningEfforts: ["low", "medium", "high", "max"], outputLimit: 64_000 };
-      return prepareAnthropicRequest({ accessProvider, model, wireModel: model, info, options: { messages, tools: [], systemPrompt: stableSystemPrompt("system"), reasoningEffort } });
+      return prepareAnthropicRequest({ accessProvider, model, wireModel: model, info, options: { messages: history, tools: [], systemPrompt: stableSystemPrompt("system"), reasoningEffort } });
     };
     const roles = ({ params }: ReturnType<typeof prepare>) => params.messages.map((message) => "output_config" in message ? { role: message.role, content: message.content, output_config: message.output_config } : message.role);
 
+    // The engine sends no beta for a system message inside the conversation since CLI 2.1.306.
+    const betas = (request: ReturnType<typeof prepare>) => request.betaHeader.split(",").filter((beta) => beta === "mid-conversation-system-2026-04-07" || beta === "per-turn-control-2026-07-01");
     // claude-fable-5-3 has no entry of its own and inherits Fable 5.2's per-turn effort.
     for (const model of ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-1", "claude-fable-5-3"]) {
-      expect(roles(prepare(model, "low")), model).toEqual(["user", { role: "system", content: [], output_config: { effort: "low" } }, "assistant", "user"]);
+      const request = prepare(model, "low");
+      expect(roles(request), model).toEqual(["user", { role: "system", content: [], output_config: { effort: "low" } }, "assistant", "user"]);
+      expect(betas(request), model).toEqual(["per-turn-control-2026-07-01"]);
     }
     const sonnet = prepare("claude-sonnet-5-5", "xhigh");
     expect(sonnet.params.output_config).toEqual({ effort: "max" });
     expect(roles(sonnet)).toEqual(["user", { role: "system", content: [], output_config: { effort: "max" } }, "assistant", "user"]);
-    expect(roles(prepare("claude-sonnet-5-5", "medium", "anthropic_api", [{ kind: "user", content: "hi" }]))).toEqual(["user", { role: "system", content: [], output_config: { effort: "medium" } }]);
     // No copy without an effort, on a model that the engine gives no per-turn effort, or off the first-party route.
     expect(roles(prepare("claude-sonnet-5-5", "off"))).toEqual(["user", "assistant", "user"]);
-    expect(roles(prepare("claude-opus-4-6", "low"))).toEqual(["user", "assistant", "user"]);
+    const opus = prepare("claude-opus-4-6", "low");
+    expect(roles(opus)).toEqual(["user", "assistant", "user"]);
+    expect(betas(opus)).toEqual([]);
     expect(roles(prepare("claude-sonnet-5-5", "low", "github_copilot"))).toEqual(["user", "assistant", "user"]);
-    // The beta that opens the copy follows the engine's model rule too. The engine sends no beta for a system message
-    // inside the conversation since CLI 2.1.306.
-    const betas = (model: string) => prepare(model, "low").betaHeader.split(",").filter((beta) => beta === "mid-conversation-system-2026-04-07" || beta === "per-turn-control-2026-07-01");
-    expect(betas("claude-sonnet-5-5")).toEqual(["per-turn-control-2026-07-01"]);
-    expect(betas("claude-fable-5-3")).toEqual(["per-turn-control-2026-07-01"]);
-    expect(betas("claude-mythos-5-1")).toEqual([]);
-    expect(betas("claude-opus-4-6")).toEqual([]);
-    expect(betas("claude-sonnet-4-5-20250929")).toEqual([]);
+    expect(betas(prepare("claude-mythos-5-1", "low"))).toEqual([]);
+    expect(betas(prepare("claude-sonnet-4-5-20250929", "low"))).toEqual([]);
   });
 
   beforeEach(() => {
@@ -288,7 +288,6 @@ describe("Anthropic adapter request configuration", () => {
 
   it.each([
     ["claude-haiku-4.5", false],
-    ["claude-haiku-4-5", false],
     ["claude-haiku-4-5-20251001", false],
     ["claude-opus-4.6", true],
   ] as const)("selects the Copilot tool streaming mode for %s from its compat row", async (model, eager) => {
@@ -305,10 +304,8 @@ describe("Anthropic adapter request configuration", () => {
     ["claude-haiku-4-5", "disabled"],
     ["claude-haiku-5.5", "disabled"],
     ["claude-opus-5", "disabled"],
-    ["claude-opus-5-5", "adaptive"],
     ["claude-opus-5.5", "adaptive"],
     ["claude-sonnet-5-5", "adaptive"],
-    ["claude-sonnet-5.5", "adaptive"],
   ] as const)("sends accepted off thinking for %s with no temperature or effort", async (model, thinking) => {
     const client = await createTestAnthropicAdapter("sk-test", model, {
       ...MODEL_INFO,
@@ -419,17 +416,6 @@ describe("Anthropic adapter request configuration", () => {
     });
   });
 
-  it("keeps Copilot's advertised Claude wire id unchanged", async () => {
-    const client = await createTestAnthropicAdapter("copilot", "claude-sonnet-4-6", { ...MODEL_INFO, id: "claude-sonnet-4-6" }, {
-      accessProvider: "github_copilot",
-    });
-
-    await collect(client);
-
-    expect(client.model).toBe("claude-sonnet-4-6");
-    expect(lastCreateParams?.model).toBe("claude-sonnet-4-6");
-  });
-
   it("sends speed and the fast-mode beta when providerOptions request fast mode", async () => {
     const client = await createTestAnthropicAdapter("[redacted secret]", "claude-opus-4-6", {
       ...MODEL_INFO,
@@ -444,7 +430,7 @@ describe("Anthropic adapter request configuration", () => {
     expect(beta).toContain("fast-mode-2026-02-01");
   });
 
-  it("never sends fast mode on the Copilot path", async () => {
+  it("preserves Copilot's advertised model and omits fast mode on its wire", async () => {
     const client = await createTestAnthropicAdapter("copilot", "claude-sonnet-4-6", {
       ...MODEL_INFO,
       id: "claude-sonnet-4-6",
@@ -452,57 +438,37 @@ describe("Anthropic adapter request configuration", () => {
 
     await collect(client, { providerOptions: { anthropic: { speed: "fast" } } });
 
+    expect(client.model).toBe("claude-sonnet-4-6");
+    expect(lastCreateParams?.model).toBe("claude-sonnet-4-6");
     expect(lastCreateParams?.speed).toBeUndefined();
     const beta = new Headers(lastCreateOptions?.headers).get("anthropic-beta") ?? "";
     expect(beta).not.toContain("fast-mode-2026-02-01");
   });
 
-  it("strips a reserved speed key from extra_body so it cannot bypass the typed option", async () => {
+  it("accepts extra_body sampling parameters under the compatible API version but strips reserved speed", async () => {
     const client = await createTestAnthropicAdapter("[redacted secret]", "claude-opus-4-6", {
       ...MODEL_INFO,
       id: "claude-opus-4-6",
       reasoning: true,
     });
 
-    await collect(client, { providerOptions: { anthropic: { extra_body: { speed: "fast" } } } });
+    await collect(client, { providerOptions: { anthropic: { extra_body: { speed: "fast", top_p: 0.9, top_k: 5 } } } });
 
     expect(lastCreateParams?.speed).toBeUndefined();
     const beta = new Headers(lastCreateOptions?.headers).get("anthropic-beta") ?? "";
     expect(beta).not.toContain("fast-mode-2026-02-01");
-  });
-
-  it("sends extra_body sampling parameters under the API version that accepts them", async () => {
-    const client = await createTestAnthropicAdapter("test-key", "claude-opus-4-6", { ...MODEL_INFO, id: "claude-opus-4-6" });
-
-    await collect(client, { providerOptions: { anthropic: { extra_body: { top_p: 0.9, top_k: 5 } } } });
-
     expect(lastCreateParams).toMatchObject({ top_p: 0.9, top_k: 5 });
     expect(lastCreateOptions?.headers.get("anthropic-version")).toBe("2023-06-01");
   });
 
-  it("sends the API key as x-api-key, which an Anthropic-protocol proxy requires, and never as a bearer token", async () => {
+  it("sends the proxy API key without bearer auth and records SDK build time", async () => {
     const seen: Headers[] = [];
-    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(request) {
-      seen.push(request.headers);
-      return Response.json({ type: "error", error: { type: "invalid_request_error", message: "captured" } }, { status: 400 });
-    } });
-    try {
-      const client = await createAnthropicAdapter(Redacted.make("proxy-key"), "claude-opus-4-6", MODEL_INFO, { baseURL: `http://127.0.0.1:${server.port}` });
-      await collect(client).catch(() => {});
-    } finally {
-      await server.stop(true);
-    }
-
-    expect(seen[0]?.get("x-api-key")).toBe("proxy-key");
-    expect(seen[0]?.get("authorization")).toBeNull();
-  });
-
-  it("An Anthropic request records its timing through the plain timing fetch", async () => {
     // Every clock read advances one millisecond: only a fetch that stamps its own send time can measure SDK build
     // time after the send began, because the fallback stamp equals the send time.
     let clock = performance.now();
     const now = spyOn(performance, "now").mockImplementation(() => (clock += 1));
-    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch() {
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(request) {
+      seen.push(request.headers);
       return wireResponse([
         { type: "message_start", message: { id: "msg_timing", usage: { input_tokens: 1, output_tokens: 0 } } },
         { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } },
@@ -511,13 +477,15 @@ describe("Anthropic adapter request configuration", () => {
     } });
     const timings: UnknownRecord[] = [];
     try {
-      const client = await createAnthropicAdapter(Redacted.make("key"), "claude-haiku-4-5", MODEL_INFO, { baseURL: `http://127.0.0.1:${server.port}` });
+      const client = await createAnthropicAdapter(Redacted.make("proxy-key"), "claude-haiku-4-5", MODEL_INFO, { baseURL: `http://127.0.0.1:${server.port}` });
       await collect(client, { telemetry: { observe(observation) { if (observation.kind === "timing") timings.push({ ...observation.metadata }); } } });
     } finally {
       now.mockRestore();
       await server.stop(true);
     }
 
+    expect(seen[0]?.get("x-api-key")).toBe("proxy-key");
+    expect(seen[0]?.get("authorization")).toBeNull();
     expect(timings).toHaveLength(1);
     expect(timings[0]?.sdkBuildMs).toBeGreaterThan(0);
   });

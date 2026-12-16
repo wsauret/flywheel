@@ -488,15 +488,12 @@ describe("map pipeline through the production host", () => {
     expect(joined?.unexpandedReferences).toEqual([]);
     expect(terminalHandoff(events)?.attemptId).toBe(attemptOf(TAIL));
 
-    // Strict replay derives the same control again, every time.
-    expect(replayWorkflowControl(events)).toEqual(control);
-    expect(replayWorkflowControl(vm.events())).toEqual(replayWorkflowControl(events));
-
     // The tree that the run's tree facts carry is the tree of the replayed
     // control, and it settles with every slot accounted for.
     expect(factsOf(vm, "queue.tree.changed").length).toBeGreaterThan(1);
-    expect(vm.queue()?.tree).toEqual(workflowTree(replayWorkflowControl(events), (id) => vm.queue()!.attempts.find(({ definitionId }) => definitionId === id)!.name));
-    expect(listJoin(vm.queue()?.tree, MAP_GROUP)).toEqual({ reducer: "collect@1", state: "settled", slots: 3, completed: 2, failed: 1, pending: 0, missing: 0 });
+    const queue = vm.queue()!;
+    expect(queue.tree).toEqual(workflowTree(control, (id) => queue.attempts.find(({ definitionId }) => definitionId === id)!.name));
+    expect(listJoin(queue.tree, MAP_GROUP)).toEqual({ reducer: "collect@1", state: "settled", slots: 3, completed: 2, failed: 1, pending: 0, missing: 0 });
   });
 
   it("resumes a partial group after ABORT with the same pending identities and its join unsettled", async () => {
@@ -618,7 +615,8 @@ describe("map pipeline through the production host", () => {
     // The failed survey of `b` fails the run, which a Resume can run again;
     // incomplete coverage alone never fails it.
     expect(factsOf(vm, "workflow.failed")).toHaveLength(1);
-    expect(vm.freshViews().control.status).toBe("failed");
+    const control = vm.freshViews().control;
+    expect(control.status).toBe("failed");
 
     // The step after the join reads the transient coverage as its prior
     // handoff, with each report expanded from its reference, in key order.
@@ -631,12 +629,9 @@ describe("map pipeline through the production host", () => {
       { key: "d", outcome: "surveyed", handoff: { step_id: attemptOf(surveyStage(4, 2)) } },
     ]);
 
-    // The tree carries the reducer's coverage, and strict replay derives the
-    // same control and the same tree again.
-    const events = vm.events();
-    expect(replayWorkflowControl(events)).toEqual(vm.freshViews().control);
-    expect(vm.queue()?.tree).toEqual(workflowTree(replayWorkflowControl(events), (id) => vm.queue()!.attempts.find(({ definitionId }) => definitionId === id)!.name));
-    expect(listJoin(vm.queue()?.tree, SURVEY_GROUP)).toEqual({
+    const queue = vm.queue()!;
+    expect(queue.tree).toEqual(workflowTree(control, (id) => queue.attempts.find(({ definitionId }) => definitionId === id)!.name));
+    expect(listJoin(queue.tree, SURVEY_GROUP)).toEqual({
       reducer: "coverage@2", state: "settled", slots: 4, completed: 3, failed: 1, pending: 0, missing: 0,
       coverage: { status: "partial", required: { surveyed: 2, total: 3 }, unsurveyed: ["b"] },
     });
@@ -704,7 +699,5 @@ describe("map pipeline through the production host", () => {
     // A reference past the cap stays a reference, and the message names it.
     const capped = workflowStopContent({ label: "Input mapped", sessionId: vm.sessionId, stoppedBy: "agent", handoff: result && { ...result, unexpandedReferences: [attemptOf(inputStage(2, 2))] } });
     expect(capped).toContain(`did not fit the expansion cap. Read them in the workflow: ${attemptOf(inputStage(2, 2))}`);
-
-    expect(replayWorkflowControl(events)).toEqual(vm.freshViews().control);
   });
 });

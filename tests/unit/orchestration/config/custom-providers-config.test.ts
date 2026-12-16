@@ -17,8 +17,11 @@ function install(custom: ConfigProviderSections["custom_providers"], local: Conf
 }
 
 describe("publishCustomProvidersFromConfig", () => {
-  it("installs a valid entry with defaults applied", () => {
-    const warnings = install({ local_llama: { base_url: "http://localhost:8080/v1/", models: ["Llama-3.3-70B"] } });
+  it("applies defaults only to providers that omit the display name, catalog id and context limit", () => {
+    const warnings = install({
+      local_llama: { base_url: "http://localhost:8080/v1/", models: ["Llama-3.3-70B"] },
+      proxy: { base_url: "https://proxy.example/v1", models: ["m1"], display_name: "My Proxy", catalog_id: "groq", context_limit: 32_000 },
+    });
     expect(warnings).toEqual([]);
     const entry = customProviderById("local_llama");
     expect(entry?.displayName).toBe("local_llama");
@@ -27,13 +30,7 @@ describe("publishCustomProvidersFromConfig", () => {
     expect(customProviderModelUnavailableReason("local_llama", "llama-3.3-70b")).toBeUndefined();
     expect(entry?.contextLimit).toBe(128_000);
     expect(entry?.catalogId).toBeUndefined();
-  });
-
-  it("retains ownership of a contributor wire under its canonical model identity", () => {
-    install({ local: { base_url: "http://localhost:8080/v1", models: ["local-contributor"] } });
-
-    expect(isCustomProviderModel("local")).toBe(true);
-    expect(customProviderModelUnavailableReason("local", "local")).toBeUndefined();
+    expect(customProviderById("proxy")).toMatchObject({ displayName: "My Proxy", catalogId: "groq", contextLimit: 32_000 });
   });
 
   it("classifies a mixed-case contributor spelling as the contributor offering of its lowercase model", () => {
@@ -47,44 +44,24 @@ describe("publishCustomProvidersFromConfig", () => {
     ]));
   });
 
-  it("keeps declared display name, catalog id, and context limit", () => {
-    install({ proxy: { base_url: "https://proxy.example/v1", models: ["m1"], display_name: "My Proxy", catalog_id: "groq", context_limit: 32_000 } });
-    const entry = customProviderById("proxy");
-    expect(entry?.displayName).toBe("My Proxy");
-    expect(entry?.catalogId).toBe("groq");
-    expect(entry?.contextLimit).toBe(32_000);
-  });
-
-  it("drops an entry whose id is malformed", () => {
-    const warnings = install({ "Bad Id": { base_url: "http://localhost:1/v1", models: ["m"] } });
-    expect(customProviderIds()).toEqual([]);
-    expect(warnings.join("\n")).toContain("[custom_providers.Bad Id]");
-  });
-
-  it("drops an entry that shadows a first-party provider id", () => {
-    const warnings = install({ openrouter: { base_url: "http://localhost:1/v1", models: ["m"] } });
-    expect(customProviderIds()).toEqual([]);
-    expect(warnings.join("\n")).toContain("first-party provider id");
-  });
-
-  it("drops an invalid base_url without exposing it in diagnostics", () => {
-    const sentinel = "ftp://user:secret-token@host/v1";
-    const warnings = install({ bad: { base_url: sentinel, models: ["m"] } });
-    expect(customProviderIds()).toEqual([]);
-    expect(warnings.join("\n")).toContain("base_url must be an http(s) URL");
-    expect(warnings.join("\n")).not.toContain(sentinel);
-  });
-
-  it("drops an entry with no models", () => {
-    const warnings = install({ empty: { base_url: "http://localhost:1/v1", models: [] } });
-    expect(customProviderIds()).toEqual([]);
-    expect(warnings.join("\n")).toContain("declares no models");
-  });
-
-  it("drops model ids with terminal control characters", () => {
-    const warnings = install({ unsafe: { base_url: "http://localhost:1/v1", models: ["gpt-5\u001b[2J"] } });
-    expect(customProviderIds()).toEqual([]);
-    expect(warnings.join("\n")).toContain("must not contain terminal control characters");
+  it("publishes valid siblings and reports each rejected entry without exposing credentials or terminal controls", () => {
+    const base_url = "http://localhost:8080/v1";
+    const warnings = install({
+      "Bad Id": { base_url, models: ["m"] },
+      openrouter: { base_url, models: ["m"] },
+      bad: { base_url: "ftp://user:secret-token@host/v1", models: ["m"] },
+      empty: { base_url, models: [] },
+      unsafe: { base_url, models: ["gpt-5\u001b[2J"] },
+      valid: { base_url, models: ["m"] },
+    });
+    expect(customProviderIds()).toEqual(["valid"]);
+    expect(warnings).toHaveLength(5);
+    expect(warnings).toContainEqual(expect.stringContaining("[custom_providers.Bad Id]: provider ids must be lowercase"));
+    expect(warnings).toContainEqual(expect.stringContaining('[custom_providers.openrouter]: "openrouter" is a first-party provider id'));
+    expect(warnings).toContainEqual(expect.stringContaining("[custom_providers.bad]: base_url must be an http(s) URL"));
+    expect(warnings).toContainEqual(expect.stringContaining("[custom_providers.empty]: it declares no models"));
+    expect(warnings).toContainEqual(expect.stringContaining("[custom_providers.unsafe]: model ids must not contain terminal control characters"));
+    expect(warnings.join("\n")).not.toContain("secret-token");
     expect(warnings.join("\n")).not.toContain("\u001b");
   });
 
@@ -99,16 +76,12 @@ describe("publishCustomProvidersFromConfig", () => {
     expect(warnings.join("\n")).toContain("the first declaration wins");
   });
 
-  it("installs a local provider from its address alone, taking its models from the endpoint", () => {
-    const warnings = install({}, { ollama: { base_url: "http://localhost:11434/v1" } });
+  it("accepts omitted models for both keyless and keyed endpoint catalogs", () => {
+    const warnings = install({ groq: { base_url: "https://proxy.example/v1" } }, { ollama: { base_url: "http://localhost:11434/v1" } });
     expect(warnings).toEqual([]);
+    expect(customProviderById("groq")).toMatchObject({ section: "custom_providers", modelIds: undefined });
     expect(customProviderById("ollama")).toMatchObject({ section: "local_providers", displayName: "ollama", baseUrl: "http://localhost:11434/v1", modelIds: undefined, contextLimit: 128_000 });
     expect(customProviderModelUnavailableReason("ollama", "inkling-2-mini:latest")).toBeUndefined();
-  });
-
-  it("takes a custom provider's models from the endpoint when it declares none", () => {
-    install({ groq: { base_url: "https://api.groq.com/openai/v1" } });
-    expect(customProviderById("groq")).toMatchObject({ section: "custom_providers", modelIds: undefined });
   });
 
   it("drops a local entry whose id a custom entry or a first-party provider already uses", () => {

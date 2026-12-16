@@ -73,6 +73,7 @@ export function fixture(options: {
   const processorHolds: Parameters<Parameters<ProcessorAdmission["join"]>[0]["send"]>[0][] = []
   const blockersRequests: number[] = []
   const launched = Promise.withResolvers<void>()
+  const credentialsDelivered = Promise.withResolvers<void>()
   let launchCommand: readonly string[] | undefined
   let launchCwd: string | undefined
   let launchPriority: string | undefined
@@ -107,10 +108,18 @@ export function fixture(options: {
     const init = decodeProjectExecutorInitialization(JSON.parse(launch!.env!.FLYWHEEL_PROJECT_EXECUTOR!))
     if (!init) throw new Error("expected valid project executor initialization")
     initialization = init
-    for (const kind of ["control", "state", "output", "lifecycle"] as const) {
+    const pending = new Set(["control", "state", "output", "lifecycle"] as const)
+    for (const kind of pending) {
       const connection = servers.get(init.endpoints[kind])!()
       connectionByKind.set(kind, connection)
       const { peer } = connection
+      // The client registered its credential handler first. Let its startup
+      // continuation run after the last credential before the test proceeds.
+      const unsubscribe = connection.local.onMessage(() => {
+        unsubscribe()
+        pending.delete(kind)
+        if (pending.size === 0) setImmediate(credentialsDelivered.resolve)
+      })
       const credential = encodeProjectExecutorCredential({ projectId: init.projectId, generation: init.generation, endpoint: kind, credential: init.credentials[kind] })
       void peer.send(options.wrongCredential ? { ...credential, credential: "invalid-credential-invalid-credential" } : credential)
       if (kind === "lifecycle") {
@@ -203,6 +212,7 @@ export function fixture(options: {
     initialization: () => initialization,
     /** Settles once the executor process is launched. */
     launched: launched.promise,
+    credentialsDelivered: credentialsDelivered.promise,
     /** The command line the executor was launched with. */
     command: () => launchCommand,
     launch: () => ({ cwd: launchCwd, priority: launchPriority, ...(launchChildrenBreakAway === undefined ? {} : { childrenBreakAway: launchChildrenBreakAway }) }),

@@ -8,7 +8,7 @@ afterEach(cleanupReplyWaitTest)
 describe("the published addressees", () => {
   // A status names what a session waits on from the waits it stores, so a
   // wait lists while it is open and every change to it is readable.
-  test("list each stored wait while it is open, also while no run holds it, and clear it at a reply, a stop, and an unavailable addressee", async () => {
+  test("list each stored wait while it is open, and clear it at a reply, a stop, and an unavailable addressee", async () => {
     const here = project()
     const waiter = await here.manager.createChat({ name: "Waiter" })
     const first = await childWorkflow(here, waiter, "Spec review")
@@ -47,14 +47,6 @@ describe("the published addressees", () => {
       await deleteSession(here, second)
       await settle()
       expect(await listed(waiter)).toEqual([])
-
-      // The host of the waiter closes, as a planned replacement does: the
-      // wait stays stored for the next run, so it stays listed until then.
-      await message(here.messaging, { id: waiter, tasks: w.tasks }, "ask-4", { to: first, text: "And the tests?", wait: true })
-      const restoredOpened = (await listed(waiter))[0]!.openedAtMs
-      await w.tasks.terminateAll()
-      await settle()
-      expect(await listed(waiter)).toEqual([{ sessionId: first, name: "Spec review", openedAtMs: restoredOpened, isParent: false }])
     } finally {
       stop()
     }
@@ -88,9 +80,10 @@ describe("the published addressees", () => {
       // The host of the waiter closes: the wait stays stored for the next
       // run, and no run here holds it when its reply comes.
       await message(here.messaging, { id: waiter, tasks: w.tasks }, "ask-2", { to: addressee, text: "And the tests?", wait: true })
+      const openedAtMs = (await listed(waiter))[0]!.openedAtMs
       await w.tasks.terminateAll()
       await settle()
-      expect(await listed(waiter)).toHaveLength(1)
+      expect(await listed(waiter)).toEqual([{ sessionId: addressee, name: "Spec review", openedAtMs, isParent: false }])
       changed.length = 0
       await message(here.messaging, { id: addressee }, "answer-2", { to: waiter, text: "They pass." })
       expect(await listed(waiter)).toEqual([])

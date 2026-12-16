@@ -51,6 +51,8 @@ describe("FlywheelAppService shutdown admission", () => {
 
     let barrierResult: RuntimeShutdownResult | null = null
     const barrier = runRuntimeShutdownBarrier(service.shutdown).then((result) => { barrierResult = result; return result })
+    await Promise.resolve()
+    expect(order).toEqual(["dispose-runners"])
     await drainMicrotasks()
 
     // Closed admission: a command that had not started is refused outright, so
@@ -64,7 +66,6 @@ describe("FlywheelAppService shutdown admission", () => {
     expect(later).toEqual({ ok: false, error: ADMISSION_CLOSED_ERROR })
     // Runner interruption is requested in parallel with the admission join, but
     // the barrier stays in stop-runners until the accepted command returns.
-    expect(order).toEqual(["dispose-runners"])
     expect(barrierResult).toBeNull()
 
     releaseOpenChat()

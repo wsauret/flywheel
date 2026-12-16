@@ -3,7 +3,6 @@ import { describe, expect, test } from "bun:test";
 import { listModelOptionsForSlot } from "../../../../src/orchestration/config/models/model-assignments.js";
 import { installedConfigSchema } from "../../../../src/orchestration/config/schema/schema.js";
 import { makeModelsClient, modelInfo } from "../../../helpers/model-tier-fixtures.js";
-import { fakeListingClient } from "../../../helpers/fake-listing-client.js";
 import { USER_DATA_ROOT, NO_CREDENTIALS } from "./_config-models-fixtures.js";
 import { composeFirstPartyModules } from "../../../../src/orchestration/module-contract/module-composition.js";
 
@@ -40,13 +39,12 @@ describe("model release metadata", () => {
           explicitlyEnabled: true,
           transport: "anthropic-messages" as const,
         }])),
-        listingClient: fakeListingClient(new Map([["anthropic", new Set(["claude-opus-4-6", "claude-opus-4-5"])]] as const)),
         modelsClient,
       },
     );
 
     expect(rows.map((row) => row.model)).toEqual(["claude-opus-4.6", "claude-opus-4.5"]);
-    expect(rows[1]).toMatchObject({ current: true, tier: "powerful" });
+    expect(rows[1]).toMatchObject({ current: true, selectable: true, tier: "powerful" });
     expect(rows[0]).toMatchObject({ selectable: true, tier: "powerful" });
   });
 });

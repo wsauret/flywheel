@@ -29,6 +29,6 @@ describe("provider request identity", () => {
   });
 
   test("rejects an OpenCode Go request without a stable session identity", async () => {
-    expect(openCodeGoRequestHeaders(undefined)).rejects.toThrow("OpenCode Go requests require a provider session key");
+    await expect(openCodeGoRequestHeaders(undefined)).rejects.toThrow("OpenCode Go requests require a provider session key");
   });
 });

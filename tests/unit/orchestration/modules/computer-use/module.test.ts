@@ -20,12 +20,13 @@ describe("Computer use", () => {
 
   test("ships in Tools with the privacy disclosure and follows the account selection", () => {
     const row = (source: string) => moduleProtocolRows(decodeModuleState(source).moduleIds).find(({ id }) => id === "computer-use")
-    expect(row("")).toMatchObject({
+    const installed = row("")
+    expect(installed).toMatchObject({
       installed: true,
       effective: true,
       setting: { label: "Computer use", topic: "Tools & permissions", control: "binary" },
     })
-    const description = row("")?.setting?.description
+    const description = installed?.setting?.description
     for (const disclosure of ["across projects", "unmasked screenshots", "model providers", "Chat history"]) expect(description).toContain(disclosure)
     expect(row('disabled_modules = ["computer-use"]')?.effective).toBe(false)
     expect(MODULE_PRESETS.full.moduleIds).toContain("computer-use")

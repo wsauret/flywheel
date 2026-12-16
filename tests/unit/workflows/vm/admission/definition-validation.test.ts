@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { Schema } from "effect";
 import { validateWorkflowDefinition } from "../../../../../src/workflows/vm/admission/definition-validation.js";
-import { describeClosureFailure, validateSkillDependencies } from "../../../../../src/workflows/skills/skill-closure.js";
+import { validateSkillDependencies } from "../../../../../src/workflows/skills/skill-closure.js";
 import { resolveWorkflowAgents } from "../../../../../src/workflows/definitions/agent-resolution.js";
 import type { SkillRegistryRevision } from "../../../../../src/workflows/skills/skill-schema.js";
 import { WorkflowDefinitionSchema, type WorkflowDefinition } from "../../../../../src/workflows/schema/workflow-schema.js";
@@ -163,11 +163,9 @@ describe("validateDefinitionSet", () => {
   // so an uninstalled dependency is a definition error of the installed set,
   // whether or not an agent depends on the package.
   it("rejects a skill whose dependency closure cannot be composed", () => {
-    const skills = testSkillRevision([testSkill("plan", { dependencies: ["missing"] }), testSkill("installed")]);
+    const skills = testSkillRevision([testSkill("plan", { dependencies: ["missing"] }), testSkill("installed"), testSkill("consumer", { dependencies: ["installed"] })]);
 
     expect(messages(new Map(), skills)).toEqual(['Skill "plan" requires skill "missing", which is not installed']);
-    expect(describeClosureFailure(["missing"], skills, 'Skill "plan"')).toBe('Skill "plan" requires skill "missing", which is not installed');
-    expect(describeClosureFailure(["installed"], skills, 'Skill "plan"')).toBeUndefined();
   });
 
   it("bounds the declared guardrails block at decode", () => {

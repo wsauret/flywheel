@@ -38,45 +38,34 @@ function containedEntries(directory: ContainedDirectory): SkillDirectoryEntry[] 
   });
 }
 
-let packageLimitRoot: string | undefined;
-
-/** Limit cases read the same real packages; only the traversal case adds one. */
-function packageLimitFixture(): string {
-  if (packageLimitRoot) return packageLimitRoot;
-  packageLimitRoot = join(TMP, "package-limit");
-  for (let index = 0; index <= SKILL_LIMITS.packages; index++) {
-    writeSkill(packageLimitRoot, `pkg-${String(index).padStart(4, "0")}`, VALID_SKILL);
-  }
-  return packageLimitRoot;
-}
-
 afterAll(() => {
   rmSync(TMP, { recursive: true, force: true });
 });
 
 describe("skill root admission", () => {
-  it("admits no more external packages than the limit", () => {
-    const load = loadSkillDefinitions(external(packageLimitFixture()));
-
-    expect(load.skills.size).toBe(SKILL_LIMITS.packages);
-    expect(load.failedSelectionIds.size).toBe(1);
-  });
-
-  it("refuses the package over the limit without reading it, and never opens a later root", () => {
-    const root = packageLimitFixture();
+  it("stops at the first excess package without reading it or opening a later root", () => {
+    const packageLimitRoot = join(TMP, "package-limit");
+    for (let index = 0; index < SKILL_LIMITS.packages + 2; index++) {
+      writeSkill(packageLimitRoot, `pkg-${String(index).padStart(4, "0")}`, VALID_SKILL);
+    }
     writeSkill(SHARED_ROOT, "shared-extra", VALID_SKILL);
     chmodSync(SHARED_ROOT, 0o000);
     let scans = 0;
-    const countScans = (directory: ContainedDirectory): Iterable<SkillDirectoryEntry> => {
+    let examined = 0;
+    function* countScans(directory: ContainedDirectory): Generator<SkillDirectoryEntry> {
       scans++;
-      return containedEntries(directory);
-    };
+      for (const entry of containedEntries(directory).sort((a, b) => a.name.localeCompare(b.name))) {
+        if (entry.type === "directory") examined++;
+        yield entry;
+      }
+    }
 
     try {
-      const load = loadSkillDefinitions({ ...external(root, SHARED_ROOT), entriesOf: countScans });
+      const load = loadSkillDefinitions({ ...external(packageLimitRoot, SHARED_ROOT), entriesOf: countScans });
 
       // One listing of the root, one resource walk per admitted package, and
       // nothing at all for the package the limit refuses.
+      expect(examined).toBe(SKILL_LIMITS.packages + 1);
       expect(scans).toBe(SKILL_LIMITS.packages + 1);
       expect(load.skills.size).toBe(SKILL_LIMITS.packages);
       expect([...load.failedSelectionIds]).toEqual(["pkg-0256"]);
@@ -110,22 +99,6 @@ describe("skill root admission", () => {
 
     expect(load.skills.size).toBe(0);
     expect(load.unreadableRoots).toEqual([USER_ROOT]);
-  });
-
-  it("stops listing a skill root at the package bound instead of examining every entry", () => {
-    // One directory past the limit is enough to refuse the load; the rest of
-    // the root is never examined, so a root of any size costs the same walk.
-    const root = packageLimitFixture();
-    const extra = `pkg-${String(SKILL_LIMITS.packages + 1).padStart(4, "0")}`;
-    writeSkill(root, extra, VALID_SKILL);
-    try {
-      const load = loadSkillDefinitions(external(root));
-
-      expect(load.skills.size).toBe(SKILL_LIMITS.packages);
-      expect(load.failedSelectionIds.size).toBe(1);
-    } finally {
-      rmSync(join(root, extra), { recursive: true, force: true });
-    }
   });
 
   it("refuses a skill root that spends the entry budget before it reaches the package bound", () => {

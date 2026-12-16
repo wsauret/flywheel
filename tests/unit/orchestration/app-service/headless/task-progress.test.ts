@@ -18,6 +18,8 @@ describe("createTaskProgressWriter", () => {
   test("writes bounded runtime progress without tool input", async () => {
     const lines = await collectProgress((emit) => {
       emit("agent.provider_response.started", { sessionId: "session", data: {} })
+      emit("tool.input.delta", { sessionId: "session", data: { tool_use_id: "tool-1", partial_json: "secret" } })
+      emit("model.content.delta", { sessionId: "session", data: { delta: { type: "text_delta", text: "secret" } } })
       emit("tool.input.completed", {
         sessionId: "session",
         data: { content: [], tool_use: { id: "tool-1", name: "bash", input: { secret: "must-not-appear" } } },
@@ -42,8 +44,6 @@ describe("createTaskProgressWriter", () => {
       "error observed",
       "response completed",
     ])
-    expect(lines.join("\n")).not.toContain("must-not-appear")
-    expect(lines.join("\n")).not.toContain("provider failed")
   })
 
   test("writes bounded workflow queue and step progress", async () => {
@@ -68,16 +68,6 @@ describe("createTaskProgressWriter", () => {
       "workflow failed after=1: worker",
       "workflow completed attempts=2",
     ])
-    expect(lines.join("\n")).not.toContain("sensitive summary")
-  })
-
-  test("ignores adjacent streaming events", async () => {
-    const lines = await collectProgress((emit) => {
-      emit("tool.input.delta", { sessionId: "session", data: { tool_use_id: "tool-1", partial_json: "secret" } })
-      emit("model.content.delta", { sessionId: "session", data: { delta: { type: "text_delta", text: "secret" } } })
-    })
-
-    expect(lines).toEqual([])
   })
 
   test("streams each new line of a running command once, across a shifting tail", async () => {

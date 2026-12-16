@@ -16,29 +16,7 @@ function singleQuestion(prompt: string, labels: string[], multi = false): Questi
 }
 
 describe("question dock Escape and number keys", () => {
-  it("keeps the answer already given when Escape skips a later question", () => {
-    createRoot((dispose) => {
-      const onAnswer = mock(() => {})
-      const onCancel = mock(() => {})
-      const block: QuestionBlock = {
-        kind: "question",
-        toolUseId: "tool-question",
-        questions: [singleQuestion("Option?", ["A", "B"]), singleQuestion("Filename?", ["one.txt", "two.txt"])],
-        timestamp: 1,
-      }
-      const form = createQuestionForm({ question: () => block, onAnswer, onCancel })
-
-      form.handleKey({ name: "return" })
-      expect(form.tab()).toBe(1)
-      form.handleKey({ name: "escape" })
-
-      expect(onAnswer).toHaveBeenCalledWith({ "Option?": { kind: "choice", selections: [{ choiceId: "choice-1" }], text: "A" } })
-      expect(onCancel).not.toHaveBeenCalled()
-      dispose()
-    })
-  })
-
-  it("keeps the recommended picks of another question as its answer when Escape skips a later question", () => {
+  it("keeps explicit and recommended answers when Escape skips a later question", () => {
     createRoot((dispose) => {
       const onAnswer = mock(() => {})
       const onCancel = mock(() => {})
@@ -47,6 +25,7 @@ describe("question dock Escape and number keys", () => {
         kind: "question",
         toolUseId: "tool-question",
         questions: [
+          singleQuestion("Option?", ["A", "B"]),
           { ...review, choices: review.choices.map((choice) => choice.kind === "option" && choice.label === "Objective" ? { ...choice, recommended: true } : choice) },
           singleQuestion("Filename?", ["one.txt", "two.txt"]),
         ],
@@ -54,11 +33,16 @@ describe("question dock Escape and number keys", () => {
       }
       const form = createQuestionForm({ question: () => block, onAnswer, onCancel })
 
-      form.handleKey({ name: "right" })
+      form.handleKey({ name: "return" })
       expect(form.tab()).toBe(1)
+      form.handleKey({ name: "right" })
+      expect(form.tab()).toBe(2)
       form.handleKey({ name: "escape" })
 
-      expect(onAnswer).toHaveBeenCalledWith({ "Review which?": { kind: "choice", selections: [{ choiceId: "choice-2" }], text: "Objective" } })
+      expect(onAnswer).toHaveBeenCalledWith({
+        "Option?": { kind: "choice", selections: [{ choiceId: "choice-1" }], text: "A" },
+        "Review which?": { kind: "choice", selections: [{ choiceId: "choice-2" }], text: "Objective" },
+      })
       expect(onCancel).not.toHaveBeenCalled()
       dispose()
     })

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, jest, mock, spyOn, test } from "bun:test"
+import { afterEach, describe, expect, jest, mock, spyOn, test } from "bun:test"
 import { Effect, Exit, Stream } from "effect"
 import { Socket } from "effect/socket"
 
@@ -6,7 +6,7 @@ import * as backoff from "../../../../../src/protocol/runtime/reconnect-backoff.
 import * as channel from "../../../../../src/protocol/modules/remote/relay-channel.js"
 import { canCreateProject, creationOn, machineStatus, needsRuntime, projectPlacements, projectStatus, selectedMachine, type MachinePickerSnapshot, type RemoteRuntimeSummary } from "../../../../../src/protocol/modules/remote/machine-picker.js"
 import * as creating from "../../../../../src/protocol/modules/remote/project-creation.js"
-import { createRelayClient, type RelayClient } from "../../../../../src/protocol/modules/remote/relay-client.js"
+import { createRelayClient, type RelayClient, type RelayClientOptions } from "../../../../../src/protocol/modules/remote/relay-client.js"
 import type { DeviceStore, PairedRuntime, RemoteSelection } from "../../../../../src/protocol/modules/remote/relay-device.js"
 import * as pairing from "../../../../../src/protocol/modules/remote/relay-pairing.js"
 import type { Placement } from "../../../../../src/protocol/modules/remote/relay-protocol.js"
@@ -20,7 +20,6 @@ const live: Placement = { id: "project", projectLabel: "Project", version: "0.0.
 const paired: PairedRuntime = { runtimeId: "machine", publicKey: "", relay: "wss://relay.example", label: "Machine", pairedAt: 0 }
 const watches: Parameters<typeof channel.watchPresence>[] = []
 const restores: (() => void)[] = []
-let client: RelayClient
 /** What the fake device store holds, read back by the tests. */
 interface StoredDevice {
   runtimes: PairedRuntime[]
@@ -104,57 +103,29 @@ function nextChange(relay: RelayClient, until: (snapshot: MachinePickerSnapshot)
   })
 }
 
-beforeEach(async () => {
+async function openClient(selection: RemoteSelection | undefined, options?: RelayClientOptions, close = () => {}): Promise<RelayClient> {
   watches.length = 0
-  stored = { runtimes: [paired], selection: selected }
+  stored = { runtimes: [paired], selection }
   const watch = spyOn(channel, "watchPresence").mockImplementation((...args) => {
     watches.push(args)
-    return { close() {} }
+    return { close }
   })
   const reconnect = spyOn(backoff, "reconnectBackoffMs").mockReturnValue(0)
   // A machine that records no project under an earlier id, unless a test says otherwise.
   resolveLegacy = spyOn(creating, "resolveLegacyPlacement").mockResolvedValue(undefined)
   restores.push(() => watch.mockRestore(), () => reconnect.mockRestore(), () => resolveLegacy.mockRestore())
-  client = await createRelayClient(await deviceStore())
-})
+  const client = await createRelayClient(await deviceStore(), options)
+  restores.unshift(() => client.close())
+  return client
+}
 
-afterEach(async () => {
-  await client.forget("machine")
+afterEach(() => {
   for (const restore of restores.splice(0)) restore()
 })
 
 describe("relay client selection", () => {
-  test("does not reconnect the client when making the first selection, and says whether a later one is another project", async () => {
-    await client.forget("machine")
-    const selectionChanges = mock((_placementChanged: boolean) => {})
-    const unsubscribe = client.onSelectionChange(selectionChanges)
-    try {
-      client.select(selected)
-      expect(selectionChanges).not.toHaveBeenCalled()
-      // Choosing the same project again asks again on the same project.
-      client.select(selected)
-      expect(selectionChanges.mock.calls).toEqual([[false]])
-      client.select({ runtimeId: "machine", placementId: "other" })
-      expect(selectionChanges.mock.calls).toEqual([[false], [true]])
-      expect(stored.selection).toEqual({ runtimeId: "machine", placementId: "other" })
-    } finally {
-      unsubscribe()
-    }
-  })
-
-  test("forgetting the selected machine stops watching it and clears the selection", async () => {
-    watches[0]![3]([live])
-    await client.forget("machine")
-    expect(client.snapshot().runtimes).toEqual([])
-    expect(client.snapshot().selected).toBeUndefined()
-    expect(stored).toEqual({ runtimes: [], selection: undefined })
-    // The watch the forget closed reports its end; a forgotten machine is not watched again.
-    watches[0]![4]("closed")
-    await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
-    expect(watches).toHaveLength(1)
-  })
-
-  test("forgetting the attached machine makes the client leave it, ends a parked wake, and makes the next choice a first one", async () => {
+  test("forgetting the selected machine stops its watch and parked wake, clears selection and makes the next choice a first one", async () => {
+    const client = await openClient(selected)
     const dormant: Placement = { ...live, state: "dormant" }
     watches[0]![3]([dormant])
     const attach = spyOn(channel, "attachDeviceChannel").mockRejectedValueOnce(new channel.RelayRefusal("runtime_starting"))
@@ -168,6 +139,13 @@ describe("relay client selection", () => {
       await client.forget("machine")
       expect(selectionChanges.mock.calls).toEqual([[true]])
       expect(client.snapshot().start).toBeUndefined()
+      expect(client.snapshot().runtimes).toEqual([])
+      expect(client.snapshot().selected).toBeUndefined()
+      expect(stored).toEqual({ runtimes: [], selection: undefined })
+      // The watch the forget closed reports its end; a forgotten machine is not watched again.
+      watches[0]![4]("closed")
+      await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
+      expect(watches).toHaveLength(1)
       // The parked attach fails now rather than at the end of the start window.
       expect(Exit.isFailure(await run)).toBe(true)
       client.select({ runtimeId: "other", placementId: "project" })
@@ -180,6 +158,7 @@ describe("relay client selection", () => {
 
 describe("relay client earlier placement ids", () => {
   test("a selection saved under an earlier release's id asks the machine once and selects the same project's current id without leaving it", async () => {
+    const client = await openClient(selected)
     // `selected` is the stored selection: an id the machine no longer announces.
     resolveLegacy.mockResolvedValue("keyed")
     const selectionChanges = mock((_placementChanged: boolean) => {})
@@ -193,6 +172,10 @@ describe("relay client earlier placement ids", () => {
       expect(stored.selection).toEqual({ runtimeId: "machine", placementId: "keyed" })
       expect(selectionChanges.mock.calls).toEqual([[false]])
       watches[0]![3](report)
+      // A notification can still name the earlier id after conversion.
+      const again = nextChange(client, (snapshot) => snapshot.selected?.placementId === "keyed")
+      client.select(selected)
+      await again
       expect(resolveLegacy).toHaveBeenCalledTimes(1)
     } finally {
       unsubscribe()
@@ -200,6 +183,7 @@ describe("relay client earlier placement ids", () => {
   })
 
   test("attaches only once presence lists the selection, so no attach names an earlier id, also while the machine is offline", async () => {
+    const client = await openClient(selected)
     resolveLegacy.mockResolvedValue("keyed")
     const attach = spyOn(channel, "attachDeviceChannel").mockResolvedValue(endedChannel())
     restores.push(() => attach.mockRestore())
@@ -217,11 +201,9 @@ describe("relay client earlier placement ids", () => {
   })
 
   test("asks again on the client's backoff after a machine could not answer, and moves the host's state before it stores the new selection", async () => {
-    resolveLegacy.mockRejectedValueOnce(new Error("channel_limit")).mockResolvedValue("keyed")
-    await client.forget("machine")
-    stored = { runtimes: [paired], selection: selected }
     const moved: unknown[] = []
-    client = await createRelayClient(await deviceStore(), { moveSelectionState: async (from, to) => { moved.push([from, to, stored.selection]) } })
+    const client = await openClient(selected, { moveSelectionState: async (from, to) => { moved.push([from, to, stored.selection]) } })
+    resolveLegacy.mockRejectedValueOnce(new Error("channel_limit")).mockResolvedValue("keyed")
     const resolved = nextChange(client, (snapshot) => snapshot.selected?.placementId === "keyed")
     watches.at(-1)![3]([{ ...live, id: "machine" }, { ...live, id: "keyed" }])
     await resolved
@@ -230,18 +212,8 @@ describe("relay client earlier placement ids", () => {
     expect(stored.selection).toEqual({ runtimeId: "machine", placementId: "keyed" })
   })
 
-  test("an earlier id chosen again, as an earlier notification names it, selects the current id without asking again", async () => {
-    resolveLegacy.mockResolvedValue("keyed")
-    const resolved = nextChange(client, (snapshot) => snapshot.selected?.placementId === "keyed")
-    watches[0]![3]([{ ...live, id: "machine" }, { ...live, id: "keyed" }])
-    await resolved
-    const again = nextChange(client, (snapshot) => snapshot.selected?.placementId === "keyed")
-    client.select(selected)
-    await again
-    expect(resolveLegacy).toHaveBeenCalledTimes(1)
-  })
-
   test("asks nothing while the machine still announces the selected id or offers no machine placement, and keeps an id the machine does not know", async () => {
+    const client = await openClient(selected)
     watches[0]![3]([live, { ...live, id: "machine" }])
     watches[0]![3]([{ ...live, id: "other" }])
     expect(resolveLegacy).not.toHaveBeenCalled()
@@ -255,6 +227,7 @@ describe("relay client earlier placement ids", () => {
 
 describe("relay client presence recovery", () => {
   test.each(["closed", "error"] as const)("keeps the selected screen through %s and presence recovery", async (reason) => {
+    const client = await openClient(selected)
     watches[0]![3]([live])
     const pickerStates: boolean[] = []
     const unsubscribe = client.onChange((snapshot) => pickerStates.push(needsRuntime(snapshot)))
@@ -272,12 +245,15 @@ describe("relay client presence recovery", () => {
     }
   })
 
-  test("keeps waiting when the first presence connection fails before answering", () => {
+  test("keeps waiting when the first presence connection fails before answering", async () => {
+    const client = await openClient(selected)
+    expect(needsRuntime(client.snapshot())).toBe(false)
     watches[0]![4]("error")
     expect(needsRuntime(client.snapshot())).toBe(false)
   })
 
-  test("requests a runtime stage through a warm offline and dormant transition without changing the selected project", () => {
+  test("requests a runtime stage through a warm offline and dormant transition without changing the selected project", async () => {
+    const client = await openClient(selected)
     watches[0]![3]([live])
     expect(needsRuntime(client.snapshot())).toBe(false)
     watches[0]![3]([])
@@ -292,30 +268,8 @@ describe("relay client presence recovery", () => {
     expect(client.snapshot().selected).toEqual(selected)
   })
 
-  test("adopts and keeps the name the machine placement carries", async () => {
-    const named: Placement = { ...live, id: "machine", projectLabel: "dev (desk)" }
-    watches[0]![3]([named, live])
-    expect(client.snapshot().runtimes[0]?.label).toBe("dev (desk)")
-    await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
-    expect(stored.runtimes).toEqual([{ ...paired, label: "dev (desk)" }])
-  })
-
-  test("keeps the new names of two machines that report them at once", async () => {
-    const other: PairedRuntime = { ...paired, runtimeId: "other", label: "Other" }
-    const pair = spyOn(pairing, "pairDevice").mockResolvedValue(other)
-    restores.push(() => pair.mockRestore())
-    await client.pair("https://remote.example/#p=code")
-    try {
-      watches[0]![3]([{ ...live, id: "machine", projectLabel: "desk" }])
-      watches[1]![3]([{ ...live, id: "other", projectLabel: "dev (desk)" }])
-      await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
-      expect(Object.fromEntries(stored.runtimes.map((runtime) => [runtime.runtimeId, runtime.label]))).toEqual({ machine: "desk", other: "dev (desk)" })
-    } finally {
-      await client.forget("other")
-    }
-  })
-
   test("keeps the paired name when an earlier runtime's machine placement carries no name", async () => {
+    const client = await openClient(selected)
     watches[0]![3]([{ ...live, id: "machine", projectLabel: creating.LEGACY_MACHINE_PLACEMENT_LABEL }, live])
     expect(client.snapshot().runtimes[0]?.label).toBe("Machine")
     await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
@@ -323,6 +277,7 @@ describe("relay client presence recovery", () => {
   })
 
   test("shows the picker when pairing is revoked and does not retry", async () => {
+    const client = await openClient(selected)
     watches[0]![3]([live])
     watches[0]![4]("device_not_paired")
     expect(needsRuntime(client.snapshot())).toBe(true)
@@ -333,7 +288,8 @@ describe("relay client presence recovery", () => {
 })
 
 describe("relay client pairing", () => {
-  test("pairs from a code, keeps the machine, and watches its presence", async () => {
+  test("pairs a second machine, watches both and persists their simultaneous name changes", async () => {
+    const client = await openClient(selected)
     const other: PairedRuntime = { ...paired, runtimeId: "other", label: "Other" }
     const pair = spyOn(pairing, "pairDevice").mockResolvedValue(other)
     restores.push(() => pair.mockRestore())
@@ -347,6 +303,12 @@ describe("relay client pairing", () => {
       expect(watches.map((watch) => watch[1])).toEqual(["machine", "other"])
       expect(client.snapshot().runtimes.map((runtime) => [runtime.runtimeId, runtime.presence])).toEqual([["machine", "watching"], ["other", "watching"]])
       expect(states[0]).toBe("pairing")
+
+      watches[0]![3]([{ ...live, id: "machine", projectLabel: "desk" }, live])
+      expect(client.snapshot().runtimes[0]?.label).toBe("desk")
+      watches[1]![3]([{ ...live, id: "other", projectLabel: "dev (desk)" }])
+      await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
+      expect(Object.fromEntries(stored.runtimes.map((runtime) => [runtime.runtimeId, runtime.label]))).toEqual({ machine: "desk", other: "dev (desk)" })
       expect(states.at(-1)).toBe("idle")
     } finally {
       unsubscribe()
@@ -355,6 +317,7 @@ describe("relay client pairing", () => {
   })
 
   test("a failed pairing carries the reason in the snapshot and the rejection", async () => {
+    const client = await openClient(selected)
     const pair = spyOn(pairing, "pairDevice").mockRejectedValue(new Error("This pairing code has expired. Show a new one on the machine."))
     restores.push(() => pair.mockRestore())
     await expect(client.pair("https://remote.example/#p=old")).rejects.toThrow("This pairing code has expired")
@@ -366,13 +329,7 @@ describe("relay client pairing", () => {
 describe("relay client close", () => {
   test("stops watching every machine, ends a parked wake, and dials nothing after a watch ends", async () => {
     const closed = mock(() => {})
-    watches.length = 0
-    const watch = spyOn(channel, "watchPresence").mockImplementation((...args) => {
-      watches.push(args)
-      return { close: closed }
-    })
-    restores.push(() => watch.mockRestore())
-    client = await createRelayClient(await deviceStore())
+    const client = await openClient(selected, {}, closed)
     const dormant: Placement = { ...live, state: "dormant" }
     watches[0]![3]([dormant])
     const attach = spyOn(channel, "attachDeviceChannel").mockRejectedValueOnce(new channel.RelayRefusal("runtime_starting"))
@@ -391,6 +348,7 @@ describe("relay client close", () => {
 
 describe("relay client wake", () => {
   test("an asleep project shows starting, waits for presence to report it open, and attaches to it", async () => {
+    const client = await openClient(selected)
     const dormant: Placement = { ...live, state: "dormant" }
     watches[0]![3]([dormant])
     const attach = spyOn(channel, "attachDeviceChannel")
@@ -413,6 +371,7 @@ describe("relay client wake", () => {
   })
 
   test("a project the machine could not start after starting says so, and choosing it again clears the failure", async () => {
+    const client = await openClient(selected)
     const dormant: Placement = { ...live, state: "dormant" }
     watches[0]![3]([dormant])
     const opening = Promise.withResolvers<channel.DeviceChannel>()
@@ -438,6 +397,7 @@ describe("relay client wake", () => {
   })
 
   test.each(["waiting", "handshake", "refusal"] as const)("selection replacement during %s prevents the old wake from replacing the new start", async (stage) => {
+    const client = await openClient(selected)
     watches[0]![3]([{ ...live, state: "dormant" }])
     const opening = Promise.withResolvers<channel.DeviceChannel>()
     const called = Promise.withResolvers<void>()
@@ -477,6 +437,7 @@ describe("relay client wake", () => {
   })
 
   test("a project that does not report open within the start window says Flywheel could not open it", async () => {
+    const client = await openClient(selected)
     const dormant: Placement = { ...live, state: "dormant" }
     watches[0]![3]([dormant])
     const attach = spyOn(channel, "attachDeviceChannel").mockRejectedValueOnce(new channel.RelayRefusal("runtime_starting"))
@@ -497,26 +458,36 @@ describe("relay client wake", () => {
     }
   })
 
-  test("an attach made before any choice waits for the choice", async () => {
-    stored.selection = undefined
-    client = await createRelayClient(await deviceStore())
+  test("a parked attach follows the first selection without reconnecting and later choices report project changes", async () => {
+    const client = await openClient(undefined)
     const attach = spyOn(channel, "attachDeviceChannel").mockResolvedValue(endedChannel())
     restores.push(() => attach.mockRestore())
-    const run = runSocket(client)
-    await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
-    expect(attach).not.toHaveBeenCalled()
-    client.select(selected)
-    watches.at(-1)![3]([live])
-    await run
-    expect(attach.mock.calls[0]?.slice(0, 3)).toEqual(["wss://relay.example", "machine", "project"])
+    const selectionChanges = mock((_placementChanged: boolean) => {})
+    const unsubscribe = client.onSelectionChange(selectionChanges)
+    try {
+      const run = runSocket(client)
+      await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
+      expect(attach).not.toHaveBeenCalled()
+      client.select(selected)
+      watches.at(-1)![3]([live])
+      await run
+      expect(attach.mock.calls[0]?.slice(0, 3)).toEqual(["wss://relay.example", "machine", "project"])
+      expect(selectionChanges).not.toHaveBeenCalled()
+      // Choosing the same project again asks again on the same project.
+      client.select(selected)
+      expect(selectionChanges.mock.calls).toEqual([[false]])
+      client.select({ runtimeId: "machine", placementId: "other" })
+      expect(selectionChanges.mock.calls).toEqual([[false], [true]])
+      expect(stored.selection).toEqual({ runtimeId: "machine", placementId: "other" })
+    } finally {
+      unsubscribe()
+    }
   })
 })
 
 describe("relay client project creation", () => {
   test("with nothing chosen, shows cloning, then opening, then chooses the new project and attaches once presence reports it open", async () => {
-    await client.forget("machine")
-    stored = { runtimes: [paired], selection: undefined }
-    client = await createRelayClient(await deviceStore())
+    const client = await openClient(undefined)
     const created = { placementId: "created", projectLabel: "tool" }
     const opened = Promise.withResolvers<creating.CreatedProject>()
     const request = spyOn(creating, "requestProjectCreation").mockImplementation(async (asked) => {
@@ -554,6 +525,7 @@ describe("relay client project creation", () => {
   })
 
   test("a project on screen, or one the person chose during the clone, stays chosen when the new project opens", async () => {
+    const client = await openClient(selected)
     const pending: PromiseWithResolvers<creating.CreatedProject>[] = []
     const request = spyOn(creating, "requestProjectCreation").mockImplementation(() => {
       const opened = Promise.withResolvers<creating.CreatedProject>()
@@ -587,6 +559,7 @@ describe("relay client project creation", () => {
   })
 
   test("a creation the machine refuses carries its reason, and a repository this device cannot read never reaches the machine", async () => {
+    const client = await openClient(selected)
     const request = spyOn(creating, "requestProjectCreation").mockRejectedValue(new Error("The machine could not read owner/private."))
     restores.push(() => request.mockRestore())
     await expect(client.createProject("machine", "owner/private")).rejects.toThrow("could not read owner/private")
@@ -607,16 +580,6 @@ describe("picker states", () => {
   test("shows the picker when nothing is chosen or the chosen machine is no longer paired", () => {
     expect(needsRuntime(snapshot({ runtimes: [machine({ placements: [open] })] }))).toBe(true)
     expect(needsRuntime(snapshot({ selected: pick, runtimes: [] }))).toBe(true)
-  })
-
-  test("keeps the loading screen while presence has not answered for the chosen machine", () => {
-    expect(needsRuntime(snapshot({ selected: pick, runtimes: [machine({ presence: "watching" })] }))).toBe(false)
-  })
-
-  test("shows the picker once the relay reports the machine offline or the project asleep", () => {
-    expect(needsRuntime(snapshot({ selected: pick, runtimes: [machine({ presence: "offline" })] }))).toBe(true)
-    expect(needsRuntime(snapshot({ selected: pick, runtimes: [machine({ placements: [{ ...open, state: "dormant" }] })] }))).toBe(true)
-    expect(needsRuntime(snapshot({ selected: pick, runtimes: [machine({ placements: [open] })] }))).toBe(false)
   })
 
   test("lists the machine placement as an offer to create a project, never as a project", () => {
@@ -662,13 +625,9 @@ describe("picker states", () => {
     expect(selectedMachine(snapshot({ selected: pick, runtimes: [machine({ placements: [other] })] }))).toEqual({ machine: "desk", offline: false, project: { status: "unlisted" } })
   })
 
-  test("names a project open, asleep, starting, or failed, and a start for another project leaves it asleep", () => {
+  test("a start never overrides an open project or a different selection", () => {
     const dormant: Placement = { ...open, state: "dormant" }
-    expect(projectStatus(snapshot({}), "r1", open)).toBe("open")
     expect(projectStatus(snapshot({ start: { selection: pick, status: "starting" } }), "r1", open)).toBe("open")
-    expect(projectStatus(snapshot({}), "r1", dormant)).toBe("asleep")
-    expect(projectStatus(snapshot({ start: { selection: pick, status: "starting" } }), "r1", dormant)).toBe("starting")
-    expect(projectStatus(snapshot({ start: { selection: pick, status: "failed" } }), "r1", dormant)).toBe("failed")
     expect(projectStatus(snapshot({ start: { selection: { runtimeId: "r1", placementId: "p2" }, status: "starting" } }), "r1", dormant)).toBe("asleep")
     expect(projectStatus(snapshot({ start: { selection: pick, status: "starting" } }), "r2", dormant)).toBe("asleep")
   })

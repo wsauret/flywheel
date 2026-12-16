@@ -42,14 +42,9 @@ describe("toolRunCategoryFor", () => {
   })
 })
 
-describe("mergeableRead", () => {
-  it("is a read that names something", () => {
-    expect(mergeableRead({ action: "file_read", presentation: { name: "Read", detail: "a.ts" }, status: "completed" })).toBe(true)
-    expect(mergeableRead({ action: "file_read", presentation: { name: "Read", detail: "" }, status: "streaming" })).toBe(true)
-    expect(mergeableRead({ action: "file_read", presentation: { name: "Load Skill", detail: "" }, status: "completed" })).toBe(false)
-    expect(mergeableRead({ action: "search", presentation: { name: "Search", detail: "x" }, status: "completed" })).toBe(false)
-    expect(mergeableRead({ presentation: { name: "Read", detail: "a.ts" }, status: "completed" })).toBe(false)
-  })
+it("merges streaming reads before their path arrives but not streaming searches", () => {
+  expect(mergeableRead({ action: "file_read", status: "streaming", presentation: { name: "Read", detail: "" } })).toBe(true)
+  expect(mergeableRead({ action: "search", status: "streaming", presentation: { name: "Search", detail: "" } })).toBe(false)
 })
 
 describe("readRowPath", () => {

@@ -158,8 +158,21 @@ describe("session-metadata-projection invariants", () => {
   })
 
   test("session_metadata valid-current strict-projection accepts the registered current wire", async () => {
-    appendCreated("current-1")
-    expect(sessionMetadataStateOf(await createSessionMetadataProjection(asAsyncEventReadSurface(store)).replay(), "current-1").sessions["current-1"]).toBeDefined()
+    const catalog = createSessionMetadataProjection(asAsyncEventReadSurface(store))
+    appendCreated("first-1")
+    const first = await catalog.replay()
+    expect(sessionMetadataStateOf(first, "first-1").sessions["first-1"]).toBeDefined()
+    const firstCopy = structuredClone(flatCatalog(first))
+    expect(await catalog.replay()).toBe(first)
+
+    appendLabelUpdated("first-1")
+    appendCreated("second-1")
+    const second = await catalog.replay()
+
+    expect(second).not.toBe(first)
+    expect(flatCatalog(first)).toEqual(firstCopy)
+    expect(flatCatalog(second).sessions["first-1"]?.label).toBe("Renamed")
+    expect(Object.keys(flatCatalog(second).sessions).toSorted()).toEqual(["first-1", "second-1"])
   })
 
   test("decorations tool-result-without-tool-use decoration-reader preserves metadata by tool identity", async () => {
@@ -204,23 +217,6 @@ describe("session-metadata-projection invariants", () => {
     expect(perFact.getState().sessions).toEqual({ "keep-2": oneCatchUp.sessions["keep-2"]! })
     // Snapshot 5 is the state right after the deletion.
     expect(snapshots[4]?.deleted).toEqual({ "gone-1": true })
-  })
-
-  test("a catch-up that folds facts publishes a new state and leaves earlier states unchanged", async () => {
-    const catalog = createSessionMetadataProjection(asAsyncEventReadSurface(store))
-    appendCreated("first-1")
-    const first = await catalog.replay()
-    const firstCopy = structuredClone(flatCatalog(first))
-    expect(await catalog.replay()).toBe(first)
-
-    appendLabelUpdated("first-1")
-    appendCreated("second-1")
-    const second = await catalog.replay()
-
-    expect(second).not.toBe(first)
-    expect(flatCatalog(first)).toEqual(firstCopy)
-    expect(flatCatalog(second).sessions["first-1"]?.label).toBe("Renamed")
-    expect(Object.keys(flatCatalog(second).sessions).toSorted()).toEqual(["first-1", "second-1"])
   })
 
   test("aggregate salvage recovers a session quarantined by a readable fact", async () => {
@@ -464,20 +460,6 @@ describe("conversation-projection invariants", () => {
     expect(caught.kind).toBe("missing-producer-event")
   })
 
-  test("entry referencing a missing parent degrades without changing topology", async () => {
-    const sessionId = "tree-missing-parent"
-    appendConversationTreeCreated(sessionId)
-    appendEntries(sessionId, [leafEntry("child-1", "ghost-parent", null)])
-
-    const state = await createConversationTreeProjection(asAsyncEventReadSurface(store), sessionId).replay()
-
-    expect(state.entriesById).toEqual({})
-    expect(state.leafId).toBeNull()
-    expect(state.degraded.length).toBe(1)
-    expect(state.degraded.materialize()[0]?.sourceParentId).toBe("ghost-parent")
-    expect(state.degraded.materialize()[0]?.block.failureClass).toBe("structural_violation")
-  })
-
   test("a store written before turn fragments were retired still opens, ignoring them", async () => {
     // The whole compatibility story for retiring a fact family: the fold
     // selects by type, so an unlisted type is never read. No adapter, no
@@ -512,14 +494,19 @@ describe("conversation-projection invariants", () => {
     expect(state.degraded.materialize().map((record) => record.sourceEntryId)).toEqual(["e1"])
   })
 
-  test("degraded replay appends into one projection-owned sequence", async () => {
+  test("missing parents append structural failures to one sequence without changing topology", async () => {
     const sessionId = "tree-degraded-sequence"
     appendConversationTreeCreated(sessionId)
     const projection = createConversationTreeProjection(asAsyncEventReadSurface(store), sessionId)
     await projection.replay()
     const sequence = projection.getState().degraded
     appendEntries(sessionId, [leafEntry("first", "missing", null)])
-    await projection.replay()
+    const first = await projection.replay()
+    expect(first.entriesById).toEqual({})
+    expect(first.leafId).toBeNull()
+    expect(first.degraded.materialize()).toMatchObject([
+      { sourceParentId: "missing", block: { failureClass: "structural_violation" } },
+    ])
     appendEntries(sessionId, [leafEntry("second", "missing", null)])
     const state = await projection.replay()
 

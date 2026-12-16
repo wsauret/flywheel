@@ -157,7 +157,7 @@ describe("the Agent SDK bridge client", () => {
     }));
     await Effect.runPromise(Scope.close(lifetime, Exit.void));
 
-    expect(failure).toBeDefined();
+    expect(failure?.message).toContain("no CLI in a unit test");
     expect(recorded.configs).toMatchObject([{ enginePath: "/scratch/bin/claude", configDir, launcher: noLaunch, cliEnvironment: { ANTHROPIC_BASE_URL: "http://127.0.0.1:1" } }]);
     // The CLI adds its own system prefix and tool prefix, so the query holds the canonical prompt tiers and
     // Flywheel's tool names.
@@ -222,7 +222,7 @@ describe("the Agent SDK bridge client", () => {
     expect(toolPresentation.canonicalName?.("mcp__runtime__mcp__runtime__ask_user")).toBe("ask_user");
   });
 
-  test("each client that shares a conversation key keeps its own bridge and CLI session, which its later queries reuse", async () => {
+  test("rebuilt and paid clients of one conversation have distinct CLI sessions and the original client reuses its session", async () => {
     // A rebuilt client and a learning review share the conversation's key. Their CLIs run side by side, so a
     // shared session id would let one rotation transcript overwrite or delete the other's.
     const lifetime = Effect.runSync(Scope.make());
@@ -230,32 +230,16 @@ describe("the Agent SDK bridge client", () => {
     const configDir = temporaryDirectory("claude-config-");
     const first = await (await stageClaudeClient(build({ launcher: noLaunch, lifetime, configDir }), recorded.seams)).connect();
     const second = await (await stageClaudeClient(build({ launcher: noLaunch, lifetime, configDir }), recorded.seams)).connect();
-    const request = { messages: [{ kind: "user", origin: "human", content: "Read a." }] satisfies ConversationMessage[], tools: [], systemPrompt: { stable: "Stable prompt.", session: "", conversation: "" } };
-
-    const failures = [await streamFailure(first.streamWithTools(request)), await streamFailure(second.streamWithTools(request)), await streamFailure(first.streamWithTools(request))];
-    await Effect.runPromise(Scope.close(lifetime, Exit.void));
-
-    expect(failures.map((failure) => failure?.message)).toEqual(Array.from({ length: 3 }, () => expect.stringContaining("no CLI in a unit test")));
-    const [firstId, secondId, firstAgain] = recorded.launches.map(({ session }) => session.id);
-    expect(recorded.launches).toHaveLength(3);
-    expect(firstId).not.toBe(secondId);
-    expect(firstAgain).toBe(firstId);
-  });
-
-  test("the included and the paid client of one lifetime, login, and model keep separate bridges and CLI sessions", async () => {
-    const lifetime = Effect.runSync(Scope.make());
-    const recorded = recordingLaunches();
-    const configDir = temporaryDirectory("claude-config-");
-    const included = await (await stageClaudeClient(build({ launcher: noLaunch, lifetime, configDir }), recorded.seams)).connect();
     const paid = await (await stageClaudeClient(build({ launcher: noLaunch, lifetime, spendMode: "automatic", configDir }), recorded.seams)).connect();
     const request = { messages: [{ kind: "user", origin: "human", content: "Read a." }] satisfies ConversationMessage[], tools: [], systemPrompt: { stable: "Stable prompt.", session: "", conversation: "" } };
 
-    const failures = [await streamFailure(included.streamWithTools(request)), await streamFailure(paid.streamWithTools(request))];
+    const failures = [await streamFailure(first.streamWithTools(request)), await streamFailure(second.streamWithTools(request)), await streamFailure(paid.streamWithTools(request)), await streamFailure(first.streamWithTools(request))];
     await Effect.runPromise(Scope.close(lifetime, Exit.void));
 
-    expect(failures.map((failure) => failure?.message)).toEqual([expect.stringContaining("no CLI in a unit test"), expect.stringContaining("no CLI in a unit test")]);
-    const [first, second] = recorded.launches.map(({ session }) => session.id);
-    expect(recorded.launches).toHaveLength(2);
-    expect(first).not.toBe(second);
+    expect(failures.map((failure) => failure?.message)).toEqual(Array.from({ length: 4 }, () => expect.stringContaining("no CLI in a unit test")));
+    const [firstId, secondId, paidId, firstAgain] = recorded.launches.map(({ session }) => session.id);
+    expect(recorded.launches).toHaveLength(4);
+    expect(new Set([firstId, secondId, paidId]).size).toBe(3);
+    expect(firstAgain).toBe(firstId);
   });
 });

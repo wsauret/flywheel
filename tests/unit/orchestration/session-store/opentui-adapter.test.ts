@@ -1,11 +1,10 @@
-import { afterEach, describe, expect, it } from "bun:test"
+import { afterEach, describe, expect, it, spyOn } from "bun:test"
 import { EventBus, createEmit } from "../../../../src/infra/substrate/events/event-bus.js"
 import { createRuntimeEvent } from "../../../../src/infra/substrate/runtime-facts/runtime-event-factory.js"
 import type { RuntimeEvent } from "../../../../src/infra/substrate/runtime-facts/runtime-event-types.js"
-import type { AnyBlock } from "../../../../src/infra/substrate/events/output-blocks.js"
 import type { ChatEntryPatch } from "../../../../src/orchestration/session-store/types.js"
 import { SessionEventAdapter } from "../../../../src/orchestration/session-store/event-adapter.js"
-import { createOutputSession, type OutputSession } from "../../../../src/orchestration/session-store/output-session.js"
+import { createOutputSession } from "../../../../src/orchestration/session-store/output-session.js"
 
 type Emit = ReturnType<typeof createEmit>
 
@@ -21,70 +20,22 @@ describe("SessionEventAdapter", () => {
     adapter = null
   })
 
-  it("projects ask_user waiting as awaiting_user", () => {
+  it("pauses the clock for ask_user, resumes at the event timestamp and keeps it running while parked on work", () => {
     const bus = new EventBus()
     const emit = createEmit(bus)
     const patches: ChatEntryPatch[] = []
-
-    adapter = new SessionEventAdapter({
-      updateEntry: (patch) => patches.push(patch),
-      outputSession: createOutputSession({ executionCwd: "/workspace", updateEntry: (patch) => patches.push(patch) }),
-    })
+    adapter = chatAdapter(patches)
     adapter.connect(bus)
-
     emit("agent.user_input.awaiting", { sessionId: "s1", data: {} })
 
     expect(patches).toEqual([{ runnerState: "awaiting_user", streamingStartedAt: null, waitingOnBackgroundWork: false }])
-  })
-
-  it("projects ask_user resume as streaming with a fresh timestamp", () => {
-    const bus = new EventBus()
-    const emit = createEmit(bus)
-    const patches: ChatEntryPatch[] = []
-
-    adapter = new SessionEventAdapter({
-      updateEntry: (patch) => patches.push(patch),
-      outputSession: createOutputSession({ executionCwd: "/workspace", updateEntry: (patch) => patches.push(patch) }),
-    })
-    adapter.connect(bus)
-
-    emit("agent.user_input.resumed", { sessionId: "s1", data: {} })
-
-    expect(patches).toHaveLength(1)
-    expect(patches[0]?.runnerState).toBe("streaming")
-    expect(typeof patches[0]?.streamingStartedAt).toBe("number")
-  })
-
-  it("clears the active-clock anchor on park with no background work running", () => {
-    const bus = new EventBus()
-    const emit = createEmit(bus)
-    const patches: ChatEntryPatch[] = []
-
-    adapter = new SessionEventAdapter({
-      updateEntry: (patch) => patches.push(patch),
-      outputSession: createOutputSession({ executionCwd: "/workspace", updateEntry: (patch) => patches.push(patch) }),
-    })
-    adapter.connect(bus)
-
-    emit("agent.turn.parked", { sessionId: "s1", data: { handoffWritten: false, turnCount: 1, activeBackgroundCount: 0, parkedOnBackgroundWork: false, userResumeRequired: false, park: "idle" } })
-
-    expect(patches).toEqual([{ runnerState: "idle", streamingStartedAt: null, waitingOnBackgroundWork: false }])
-  })
-
-  it("keeps the active-clock anchor running on a park that waits on background work", () => {
-    const bus = new EventBus()
-    const emit = createEmit(bus)
-    const patches: ChatEntryPatch[] = []
-
-    adapter = new SessionEventAdapter({
-      updateEntry: (patch) => patches.push(patch),
-      outputSession: createOutputSession({ executionCwd: "/workspace", updateEntry: (patch) => patches.push(patch) }),
-    })
-    adapter.connect(bus)
+    emit("agent.user_input.resumed", { sessionId: "s1", timestamp: 1234, data: {} })
+    expect(patches).toHaveLength(2)
+    expect(patches[1]).toEqual({ runnerState: "streaming", streamingStartedAt: 1234, waitingOnBackgroundWork: false })
 
     emit("agent.turn.parked", { sessionId: "s1", data: { handoffWritten: false, turnCount: 1, activeBackgroundCount: 2, parkedOnBackgroundWork: false, userResumeRequired: false, park: "waiting_on_work" } })
 
-    expect(patches).toEqual([{ runnerState: "idle", waitingOnBackgroundWork: true }])
+    expect(patches.slice(2)).toEqual([{ runnerState: "idle", waitingOnBackgroundWork: true }])
   })
 
   it("reports an interrupted turn idle only when the loop parks after its record", () => {
@@ -92,10 +43,7 @@ describe("SessionEventAdapter", () => {
     const emit = createEmit(bus)
     const patches: ChatEntryPatch[] = []
 
-    adapter = new SessionEventAdapter({
-      updateEntry: (patch) => patches.push(patch),
-      outputSession: createOutputSession({ executionCwd: "/workspace", updateEntry: (patch) => patches.push(patch) }),
-    })
+    adapter = chatAdapter(patches)
     adapter.connect(bus)
 
     emit("agent.turn.interrupted", { sessionId: "s1", data: {} })
@@ -112,10 +60,7 @@ describe("SessionEventAdapter", () => {
     const emit = createEmit(bus)
     const patches: ChatEntryPatch[] = []
 
-    adapter = new SessionEventAdapter({
-      updateEntry: (patch) => patches.push(patch),
-      outputSession: createOutputSession({ executionCwd: "/workspace", updateEntry: (patch) => patches.push(patch) }),
-    })
+    adapter = chatAdapter(patches)
     adapter.connect(bus)
 
     emit("agent.logical_turn.started", { sessionId: "s1", data: { origin: "user", reason: "new_input" } })
@@ -125,6 +70,7 @@ describe("SessionEventAdapter", () => {
     emit("agent.logical_turn.started", { sessionId: "s1", data: { origin: "background", reason: "queued_input" } })
     emit("agent.turn.parked", { sessionId: "s1", data: { handoffWritten: false, turnCount: 2, activeBackgroundCount: 0, parkedOnBackgroundWork: false, userResumeRequired: false, park: "idle" } })
 
+    expect(patches.at(-1)).toEqual({ runnerState: "idle", streamingStartedAt: null, waitingOnBackgroundWork: false })
     expect(patches.flatMap((patch) => patch.runnerState ?? [])).toEqual(["streaming", "streaming", "idle"])
   })
 
@@ -158,57 +104,31 @@ describe("SessionEventAdapter", () => {
     }
   })
 
-  it("syncs an injected user message synchronously (echo latency)", async () => {
+  it("publishes the queued echo and its delivery in their respective emit ticks", () => {
     const bus = new EventBus()
     const emit = createEmit(bus)
     const patches: ChatEntryPatch[] = []
-
     adapter = chatAdapter(patches)
     adapter.connect(bus)
-    // Arm the 16ms sync debounce (a fresh session's first change syncs
-    // immediately): the user message must bypass the armed window.
-    adapter.flush()
-    patches.length = 0
-
-    emit("agent.message.injected", { sessionId: "wf-1", data: { message: "queued", origin: "user", pending: true } })
-
-    const blockPatch = patches.filter((p) => p.outputBlocks !== undefined).pop()
-    expect(blockPatch).toBeDefined()
-    expect(blockPatch!.outputBlocks).toHaveLength(1)
+    const clock = spyOn(performance, "now").mockReturnValue(1000)
+    try {
+      // Both events must bypass the active store debounce window.
+      adapter.flush()
+      patches.length = 0
+      emit("agent.message.injected", { sessionId: "s1", data: { message: "queued", origin: "user", pending: true } })
+      expect(patches.at(-1)?.outputBlocks).toEqual([expect.objectContaining({ kind: "userMessage", content: "queued", pending: true, injected: false })])
+      patches.length = 0
+      emitRuntime(emit, "s1", { type: "model.user_message.recorded", data: { type: "model.user_message.recorded", message: { content: "queued", origin: "user" } } })
+      expect(patches.at(-1)?.outputBlocks).toEqual([expect.objectContaining({ kind: "userMessage", content: "queued", pending: false })])
+    } finally {
+      clock.mockRestore()
+    }
   })
 
-  it("flushes a user runtime event in the emit tick on the direct critical seam", () => {
-    const bus = new EventBus()
-    const emit = createEmit(bus)
-    const calls: string[] = []
-
-    adapter = new SessionEventAdapter({ updateEntry: () => {}, outputSession: recordingOutputSession(calls) })
-    adapter.connect(bus)
-
-    emitRuntime(emit, "s1", { type: "model.user_message.recorded", data: { type: "model.user_message.recorded", message: { content: "hello", origin: "user" } } })
-
-    expect(calls).toEqual(["dispatch:model.user_message.recorded", "drainQueued", "flush"])
-  })
-
-  it("drives the compaction spinner from main-agent compaction events", () => {
+  it("shows compaction only for the main agent", () => {
     const bus = new EventBus()
     const emit = createEmit(bus)
     const patches: ChatEntryPatch[] = []
-
-    adapter = chatAdapter(patches)
-    adapter.connect(bus)
-
-    emit("agent.compaction.started", { sessionId: "s1", data: { type: "agent.compaction.started" } })
-
-    expect(patches).toHaveLength(1)
-    expect(typeof patches[0]?.compactionStartedAt).toBe("number")
-  })
-
-  it("ignores subagent compaction events (parentToolUseId set)", () => {
-    const bus = new EventBus()
-    const emit = createEmit(bus)
-    const patches: ChatEntryPatch[] = []
-
     adapter = chatAdapter(patches)
     adapter.connect(bus)
 
@@ -217,12 +137,12 @@ describe("SessionEventAdapter", () => {
     adapter.flush()
 
     expect(patches.some((p) => "compactionStartedAt" in p)).toBe(false)
-    const blockPatch = patches.filter((p) => p.outputBlocks !== undefined).pop()
-    const blocks = blockPatch?.outputBlocks ?? []
-    expect(blocks.some((b) => b.kind === "system")).toBe(false)
+    expect(patches.at(-1)?.outputBlocks).toEqual([])
+    emit("agent.compaction.started", { sessionId: "s1", data: { type: "agent.compaction.started" } })
+    expect(patches.at(-1)).toEqual({ compactionStartedAt: expect.any(Number) })
   })
 
-  it("carries review mutations from a live system message onto the system block", async () => {
+  it("keeps review evidence on its own system block and off the next error", async () => {
     const bus = new EventBus()
     const emit = createEmit(bus)
     const patches: ChatEntryPatch[] = []
@@ -238,62 +158,18 @@ describe("SessionEventAdapter", () => {
       sessionId: "s1",
       data: { id: "review-notice:run-1", message: "Updated skill: `provider-quirks`. Created skill: `new-package`.", mutationEvidence },
     })
-    await Promise.resolve()
-
-    const blocks = patches.filter((p) => p.outputBlocks !== undefined).pop()?.outputBlocks ?? []
-    const systemBlock = blocks.find((b): b is Extract<AnyBlock, { kind: "system" }> => b.kind === "system")
-    expect(systemBlock).toBeDefined()
-    expect(systemBlock!.message).toBe("Updated skill: `provider-quirks`. Created skill: `new-package`.")
-    expect(systemBlock!.mutationEvidence).toEqual(mutationEvidence)
-    expect(systemBlock!.id).toBe("review-notice:run-1")
-  })
-
-  it("leaves review mutations absent on an ordinary system message and keeps its level", async () => {
-    const bus = new EventBus()
-    const emit = createEmit(bus)
-    const patches: ChatEntryPatch[] = []
-
-    adapter = chatAdapter(patches)
-    adapter.connect(bus)
+    const review = patches.at(-1)?.outputBlocks?.find((block) => block.kind === "system")
+    expect(review).toMatchObject({ id: "review-notice:run-1", message: "Updated skill: `provider-quirks`. Created skill: `new-package`.", mutationEvidence })
 
     emit("agent.system_message.recorded", { sessionId: "s1", data: { message: "worker tree flush failed", level: "error" } })
-    await Promise.resolve()
-
-    const blocks = patches.filter((p) => p.outputBlocks !== undefined).pop()?.outputBlocks ?? []
-    const systemBlock = blocks.find((b): b is Extract<AnyBlock, { kind: "system" }> => b.kind === "system")
-    expect(systemBlock).toBeDefined()
-    expect(systemBlock!.level).toBe("error")
-    expect("reviewMutations" in systemBlock!).toBe(false)
+    const ordinary = patches.at(-1)?.outputBlocks?.at(-1)
+    expect(ordinary).toMatchObject({ kind: "system", message: "worker tree flush failed", level: "error" })
+    expect(ordinary).not.toHaveProperty("mutationEvidence")
   })
-
 })
 
 /** The adapter of a session that has a transcript of its own, as a chat's. */
 function chatAdapter(patches: ChatEntryPatch[]): SessionEventAdapter {
   const push = (patch: ChatEntryPatch) => { patches.push(patch) }
   return new SessionEventAdapter({ updateEntry: push, outputSession: createOutputSession({ executionCwd: "/workspace", updateEntry: push }) })
-}
-
-function recordingOutputSession(calls: string[]): OutputSession {
-  return {
-    dispatchRuntimeEvent(event) { calls.push(`dispatch:${event.type}`) },
-    applyProjectionEvent() {},
-    beginTurn() {},
-    pushUserMessage() {},
-    seedBlocks() {},
-    hasQueued: () => false,
-    drainQueued() { calls.push("drainQueued"); return [] },
-    withdrawQueued: () => null,
-    pushSystemMessage() {},
-    pushDivider() {},
-    pushQuestion() {},
-    answerQuestion() {},
-    cancelQuestion() {},
-    getBlocks: () => [],
-    endTurn() {},
-    streamPhase: null,
-    sessionId: "s1",
-    flush() { calls.push("flush") },
-    dispose() {},
-  }
 }

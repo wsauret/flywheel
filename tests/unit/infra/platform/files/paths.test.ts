@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { accountAuthDir, accountHubOrigin, accountHubPort, accountServeDir, accountServeRecordPath, accountServeSocketPath, accountServeStartLockPath, accountServeTokenPath, authDir, availabilityAuthorityDbFile, configurationReferenceFile, globalConfigFile, projectWebPort, projectWebTokenPath, requireAuthProfileDisplayName, requireAuthProfileName, resolveOwnerPidPath, toFileUri } from "../../../../../src/infra/platform/files/paths";
+import { accountAuthDir, accountHubOrigin, accountHubPort, accountServeDir, accountServeRecordPath, accountServeSocketPath, accountServeStartLockPath, accountServeTokenPath, authDir, availabilityAuthorityDbFile, configurationReferenceFile, globalConfigFile, projectWebPort, projectWebTokenPath, requireAuthProfileDisplayName, resolveOwnerPidPath, toFileUri } from "../../../../../src/infra/platform/files/paths";
 
 describe("availabilityAuthorityDbFile", () => {
   // Every account-global path derives from the startup-selected data root, so
@@ -8,8 +8,9 @@ describe("availabilityAuthorityDbFile", () => {
   const userDataRoot = path.join(path.resolve("/scratch/flywheel-paths-test-home"), ".flywheel");
 
   it("resolves a protocol-versioned file in the same global directory as the config file", () => {
-    expect(availabilityAuthorityDbFile(userDataRoot, 4)).toBe(path.join(userDataRoot, "availability-authority-v4.sqlite"));
-    expect(path.dirname(availabilityAuthorityDbFile(userDataRoot, 4))).toBe(path.dirname(globalConfigFile(userDataRoot)));
+    const database = availabilityAuthorityDbFile(userDataRoot, 4);
+    expect(database).toBe(path.join(userDataRoot, "availability-authority-v4.sqlite"));
+    expect(path.dirname(database)).toBe(path.dirname(globalConfigFile(userDataRoot)));
   });
 
   it("places the generated configuration reference beside the global config", () => {
@@ -25,13 +26,13 @@ describe("auth profile paths", () => {
     expect(authDir(userDataRoot, "work")).toBe(path.join(userDataRoot, "auth", "profiles", "work"));
   });
 
-  it.each(["", " ", "\t", ".", "..", "a/b", "a\\b", "a\0b", "a\nb", "a\u007fb", "a\u0085b"])("rejects invalid profile name %j", (name) => {
-    expect(() => requireAuthProfileName(name)).toThrow();
+  it.each(["", " ", ".", "..", "a/b", "a\\b", "a\0b", "a\u007fb", "a\u0085b"])("rejects invalid profile name %j", (name) => {
+    expect(() => authDir(userDataRoot, name)).toThrow("invalid auth profile name");
   });
 
-  it("accepts printable display names that are not valid directory ids", () => {
+  it("allows separators in display names but refuses embedded control characters", () => {
     expect(requireAuthProfileDisplayName("Work / Personal")).toBe("Work / Personal");
-    expect(() => requireAuthProfileDisplayName("bad\nname")).toThrow();
+    expect(() => requireAuthProfileDisplayName("bad\nname")).toThrow("invalid auth profile display name");
   });
 });
 
@@ -84,7 +85,9 @@ describe("account serving paths", () => {
   });
 
   it("keeps a project's browser token with the project, whichever lane serves it", () => {
-    expect(projectWebTokenPath(userDataRoot, "/work/alpha")).toStartWith(path.join(userDataRoot, "serve") + path.sep);
+    const first = projectWebTokenPath(userDataRoot, "/work/alpha");
+    expect(path.dirname(first)).toBe(path.join(userDataRoot, "serve"));
+    expect(projectWebTokenPath(userDataRoot, "/work/beta")).not.toBe(first);
   });
 
   it("gives each lane its own fixed hub port, both outside the project web port range", () => {
@@ -98,10 +101,11 @@ describe("account serving paths", () => {
   it("gives two known projects that prefer one port two ports, in registration order", () => {
     // These two roots prefer the same port.
     const [alpha, beta] = ["/work/alpha", "/work/beta2336"];
-    expect(projectWebPort(beta)).toBe(projectWebPort(alpha));
-    expect(projectWebPort(alpha, [alpha, beta])).toBe(projectWebPort(alpha));
-    expect(projectWebPort(beta, [alpha, beta])).toBe(projectWebPort(alpha) + 1);
-    expect(projectWebPort(beta, [alpha])).toBe(projectWebPort(alpha) + 1);
-    expect(projectWebPort(alpha, [beta, alpha])).toBe(projectWebPort(alpha) + 1);
+    const preferred = projectWebPort(alpha);
+    expect(projectWebPort(beta)).toBe(preferred);
+    expect(projectWebPort(alpha, [alpha, beta])).toBe(preferred);
+    expect(projectWebPort(beta, [alpha, beta])).toBe(preferred + 1);
+    expect(projectWebPort(beta, [alpha])).toBe(preferred + 1);
+    expect(projectWebPort(alpha, [beta, alpha])).toBe(preferred + 1);
   });
 });

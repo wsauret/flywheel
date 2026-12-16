@@ -107,9 +107,10 @@ describe("benchmark rejudge", () => {
     writeFileSync(join(plan, "acceptance", "value.test.ts"), "// hidden acceptance test\n");
     writeFileSync(join(plan, "checks.json"), JSON.stringify({ "acceptance/value.test.ts > fixes": "core" }));
     const catalog = createBenchmarkCatalog(root);
-    const [task] = await catalog.implementTasks();
+    const tasks = await catalog.implementTasks();
+    const [task] = tasks;
     const version = currentScoringVersion("implement");
-    const QUALITY_SCORING_VERSION = await qualityScoringVersion(await catalog.implementTasks());
+    const QUALITY_SCORING_VERSION = await qualityScoringVersion(tasks);
     const header: CampaignHeader = { kind: "campaign", version: 1, persona: "implementer", mode: "implement", stamp: "s1", judge: OWN, scoringVersion: version, personaGuidanceIdentity: "g" };
     const implementation = (repeat: number): CellLine => ({
       kind: "cell", variant: "model-a@medium", model: "model-a", effort: "medium", task: "plan-task", taskIdentity: task!.contentIdentity, repeat, durationMs: 1,

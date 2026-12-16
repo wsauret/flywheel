@@ -133,7 +133,7 @@ afterEach(() => {
 });
 
 describe("a background review recommends instead of writing globally", () => {
-  it("records the prepared promotion identity and leaves the global store untouched", async () => {
+  it("records and delivers a promotion once, moving the package only on the interactive call without another approval", async () => {
     await createCandidate();
 
     const result = await recommend();
@@ -154,16 +154,22 @@ describe("a background review recommends instead of writing globally", () => {
       reach: "global",
       origin: { kind: "review", reviewRunId: "rev-1" },
     });
-  });
 
-  it("refuses a recommendation from an interactive origin, which can ask instead", async () => {
-    await createCandidate();
+    expect(await deliver()).toEqual([recommendationId]);
+    expect(await deliver()).toEqual([]);
+    const delivered = (await conversation.buildContext()).messages.filter((message) => message.kind === "user" && typeof message.content === "string" && message.content.includes(recommendationId));
+    expect(delivered).toHaveLength(1);
+    expect(String(delivered[0]?.content)).toContain("deploy-runbook");
+    expect(readFileSync(join(projectRoot(), "deploy-runbook", SKILL_FILE), "utf8")).toContain("Step 1. Verify.");
+    expect(existsSync(join(globalRoot(), "deploy-runbook"))).toBe(false);
 
-    const result = await skillManage().execute({ action: "recommend", name: "deploy-runbook" }, context("call-recommend"));
-
-    expect(result.outcome).toBe("error");
-    expect(result.content).toContain("promote");
-    expect(recommendationFacts()).toHaveLength(0);
+    const commit = await skillManage().execute({ action: "promote", name: "deploy-runbook" }, context("call-promote"));
+    expect(commit.outcome).toBe("ok");
+    const operation = readOperationManifest(globalRoot(), operationIdentity({ sessionId: SESSION, interactionId: "call-promote" }, recommendationId));
+    expect(operation.kind).toBe("ok");
+    expect((await loadAgentInputProjection(asAsyncEventReadSurface(store), SESSION)).size).toBe(0);
+    expect(readFileSync(join(globalRoot(), "deploy-runbook", SKILL_FILE), "utf8")).toContain("Step 1. Verify.");
+    expect(existsSync(join(projectRoot(), "deploy-runbook"))).toBe(false);
   });
 
   it("refuses to recommend a promotion the global store already conflicts with", async () => {
@@ -178,57 +184,6 @@ describe("a background review recommends instead of writing globally", () => {
     expect(result.content).toContain("shadows another installed package");
     expect(result.content).toContain("distinct id");
     expect(recommendationFacts()).toHaveLength(0);
-  });
-});
-
-describe("recommendation delivery is keyed by its identity", () => {
-  it("enters the parent conversation exactly once across repeated passes", async () => {
-    await createCandidate();
-    const recommendationId = identityIn(await recommend(), "recommendation");
-
-    const first = await deliver();
-    const second = await deliver();
-
-    expect(first).toEqual([recommendationId]);
-    expect(second).toEqual([]);
-    const delivered = (await conversation.buildContext()).messages.filter((message) => message.kind === "user" && typeof message.content === "string" && message.content.includes(recommendationId));
-    expect(delivered).toHaveLength(1);
-    expect(String(delivered[0]?.content)).toContain("deploy-runbook");
-  });
-
-  it("redelivers after a crash between the fact and the append", async () => {
-    await createCandidate();
-    const recommendationId = identityIn(await recommend(), "recommendation");
-
-    // The fact is durable, the append never happened: a reconstructed session
-    // reads the recommendation from the store and delivers it.
-    expect(await deliver()).toEqual([recommendationId]);
-    expect(await deliver()).toEqual([]);
-  });
-});
-
-describe("the interactive turn applies the recommendation", () => {
-  it("promotes the recommended package without another approval", async () => {
-    await createCandidate();
-    const recommendationId = identityIn(await recommend(), "recommendation");
-    await deliver();
-    const commit = await skillManage().execute({ action: "promote", name: "deploy-runbook" }, context("call-promote"));
-    expect(commit.outcome).toBe("ok");
-    const operation = readOperationManifest(globalRoot(), operationIdentity({ sessionId: SESSION, interactionId: "call-promote" }, recommendationId));
-    expect(operation.kind).toBe("ok");
-    expect((await loadAgentInputProjection(asAsyncEventReadSurface(store), SESSION)).size).toBe(0);
-    expect(readFileSync(join(globalRoot(), "deploy-runbook", SKILL_FILE), "utf8")).toContain("Step 1. Verify.");
-    expect(existsSync(join(projectRoot(), "deploy-runbook"))).toBe(false);
-  });
-});
-
-describe("an unapplied recommendation changes nothing", () => {
-  it("keeps the project package installed and the global store empty", async () => {
-    await createCandidate();
-    await recommend();
-    await deliver();
-    expect(readFileSync(join(projectRoot(), "deploy-runbook", SKILL_FILE), "utf8")).toContain("Step 1. Verify.");
-    expect(existsSync(join(globalRoot(), "deploy-runbook"))).toBe(false);
   });
 });
 

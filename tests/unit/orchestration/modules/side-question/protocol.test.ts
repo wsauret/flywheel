@@ -42,64 +42,55 @@ function sideHost(run: Parameters<typeof createSideQuestionHost>[0]["run"] = asy
   return createSideQuestionHost({ signal: new AbortController().signal, capture: async () => [], run })
 }
 
-test("reads answer only a resident host and never open a chat runner", async () => {
-  for (const kind of ["chat", "subagent", "workflow-agent"] as const) {
-    const patches: RuntimeUiPatchInput[] = []
-    const runtime = createSideQuestionProtocol({
-      enabled: () => true,
-      sessionStore: residentStore({ session: kind }),
-      openChatRunner: async (sessionId) => { throw new Error(`A read must not open ${sessionId}`) },
-      publish: (patch) => { patches.push(patch); return undefined },
-      snapshotPosition: () => 3,
-      manager: { read: async () => null, createChatFromContext: async () => "unused" },
-    })
-    expect(await runtime.serve.sideQuestionSnapshot({ type: "sideQuestionSnapshot", sessionId: "session" })).toEqual({ view: null, snapshotPosition: 3 })
-    expect(await runtime.serve.sideQuestionRequestSnapshot({ type: "sideQuestionRequestSnapshot", sessionId: "session" })).toEqual({ view: null, snapshotPosition: 3 })
-    expect(patches).toEqual([])
-    runtime.dispose()
-  }
-})
-
-test("an attached runner's host publishes on both cursors, including a question asked outside the protocol", async () => {
-  const store = residentStore({ parent: "chat" })
+test("snapshots stay silent until attachment, then both cursors follow the resident host", async () => {
   const patches: RuntimeUiPatchInput[] = []
+  const store = residentStore({ parent: "chat", child: "subagent", worker: "workflow-agent" })
   const runtime = createSideQuestionProtocol({
     enabled: () => true,
     sessionStore: store,
+    openChatRunner: async (sessionId) => { throw new Error(`A read must not open ${sessionId}`) },
     publish: (patch) => { patches.push(patch); return undefined },
-    snapshotPosition: () => 0,
+    snapshotPosition: () => 3,
     manager: { read: async () => null, createChatFromContext: async () => "unused" },
   })
   const first = sideHost()
-  store.attach("parent", { chatModuleHosts: composeModuleRuntimes([["side-question", first]]) })
-  expect(patches.map((patch) => patch.payload)).toEqual([
-    { kind: "side-question.changed", view: { revision: 0, exchanges: [] } },
-    { kind: "side-question-request.changed", view: { current: null } },
-  ])
-  // `/btw` asks the host through the command path, not through a mutation.
-  await first.ask("question")
-  await first.settled()
-  expect(patches.at(-1)?.payload).toMatchObject({ kind: "side-question-request.changed", view: { current: { question: "question", state: "done" } } })
   const replacement = sideHost()
-  store.attach("parent", { chatModuleHosts: composeModuleRuntimes([["side-question", replacement]]) })
-  expect(patches.slice(-2).map((patch) => patch.payload)).toEqual([
-    { kind: "side-question.changed", view: { revision: 0, exchanges: [] } },
-    { kind: "side-question-request.changed", view: { current: null } },
-  ])
-  const published = patches.length
-  await first.ask("stale")
-  await first.settled()
-  expect(patches).toHaveLength(published)
-  store.attach("parent", null)
-  expect(patches.slice(-2).map((patch) => patch.payload)).toEqual([
-    { kind: "side-question.changed", view: null },
-    { kind: "side-question-request.changed", view: null },
-  ])
-  await replacement.ask("detached")
-  await replacement.settled()
-  expect(patches).toHaveLength(published + 2)
-  runtime.dispose()
-  await Promise.all([first.dispose(), replacement.dispose()])
+  try {
+    for (const sessionId of store.allIds()) {
+      expect(await runtime.serve.sideQuestionSnapshot({ type: "sideQuestionSnapshot", sessionId })).toEqual({ view: null, snapshotPosition: 3 })
+      expect(await runtime.serve.sideQuestionRequestSnapshot({ type: "sideQuestionRequestSnapshot", sessionId })).toEqual({ view: null, snapshotPosition: 3 })
+    }
+    expect(patches).toEqual([])
+    store.attach("parent", { chatModuleHosts: composeModuleRuntimes([["side-question", first]]) })
+    expect(patches.map((patch) => patch.payload)).toEqual([
+      { kind: "side-question.changed", view: { revision: 0, exchanges: [] } },
+      { kind: "side-question-request.changed", view: { current: null } },
+    ])
+    // `/btw` asks the host through the command path, not through a mutation.
+    await first.ask("question")
+    await first.settled()
+    expect(patches.at(-1)?.payload).toMatchObject({ kind: "side-question-request.changed", view: { current: { question: "question", state: "done" } } })
+    store.attach("parent", { chatModuleHosts: composeModuleRuntimes([["side-question", replacement]]) })
+    expect(patches.slice(-2).map((patch) => patch.payload)).toEqual([
+      { kind: "side-question.changed", view: { revision: 0, exchanges: [] } },
+      { kind: "side-question-request.changed", view: { current: null } },
+    ])
+    const published = patches.length
+    await first.ask("stale")
+    await first.settled()
+    expect(patches).toHaveLength(published)
+    store.attach("parent", null)
+    expect(patches.slice(-2).map((patch) => patch.payload)).toEqual([
+      { kind: "side-question.changed", view: null },
+      { kind: "side-question-request.changed", view: null },
+    ])
+    await replacement.ask("detached")
+    await replacement.settled()
+    expect(patches).toHaveLength(published + 2)
+  } finally {
+    runtime.dispose()
+    await Promise.all([first.dispose(), replacement.dispose()])
+  }
 })
 
 test("a store change for one session reads only that session, however many chats are resident", async () => {

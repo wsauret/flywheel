@@ -21,7 +21,7 @@ type Send = Extract<FrontendMutation, { type: "session.send" }>
 /** The words of a dispatched message, whichever input shape carries them. */
 const sentText = (command: Send) => typeof command.input === "string" ? command.input : command.input.text
 
-test("a tap on a child moves the selection at once and names the destination and its parent until its detail arrives", async () => {
+test("a child tap shows the destination and parent immediately but waits for detail before sending", async () => {
   const gate = Promise.withResolvers<"row">()
   const runtime = navigationConnection({ detail: () => gate.promise })
   const session = createRuntimeSession({ connection: runtime.connection })
@@ -35,10 +35,18 @@ test("a tap on a child moves the selection at once and names the destination and
     assert.equal(frame.destinationName, "Review agent")
     // Back to the parent shows while the child loads: the tap knew it.
     assert.equal(frame.parentSessionId, "chat")
+    const sending = session.send("focus on tests")
+    await settle()
+    assert.equal(runtime.dispatched.some(command => command.type === "session.send"), false)
     gate.resolve("row")
-    await opening
+    await Promise.all([opening, sending])
     assert.equal(session.opening, undefined)
     assert.equal(project(session).sessionId, "child")
+    const [entry] = session.localSubmissions
+    assert.ok(entry && entry.delivery.kind !== "failed")
+    assert.deepEqual(runtime.dispatched.filter(command => command.type === "session.send"), [
+      { type: "session.send", sessionId: "child", input: { text: "focus on tests", submissionIds: [entry.id] } },
+    ])
   } finally { gate.resolve("row"); session.dispose() }
 })
 
@@ -67,24 +75,6 @@ test("a child that cannot open says why in its pane, and the same tap tries agai
     assert.equal(session.opening, undefined)
     assert.equal(session.sessionId, "child")
   } finally { session.dispose() }
-})
-
-test("a message sent into a child that is still opening waits for its detail and then reaches it", async () => {
-  const gate = Promise.withResolvers<"row">()
-  const runtime = navigationConnection({ detail: () => gate.promise })
-  const session = createRuntimeSession({ connection: runtime.connection })
-  try {
-    await settle()
-    void session.select("child", { label: "Review agent" })
-    const sending = session.send("focus on tests")
-    gate.resolve("row")
-    await sending
-    const [entry] = session.localSubmissions
-    assert.notEqual(entry?.delivery.kind, "failed")
-    assert.deepEqual(runtime.dispatched.filter((command) => command.type === "session.send"), [
-      { type: "session.send", sessionId: "child", input: { text: "focus on tests", submissionIds: [entry?.id] } },
-    ])
-  } finally { gate.resolve("row"); session.dispose() }
 })
 
 test("a message the runtime took while the person was in another chat and the lane broke is not queued when they come back", async () => {
@@ -296,7 +286,7 @@ test("Close chat on an empty chat in view moves the pane to the next chat withou
   } finally { session.dispose() }
 })
 
-test("New chat opens a pending destination at once and the created chat shows its intro under the New chat name", async () => {
+test("New chat reopens the same pending destination and shows its intro until the catalog names it", async () => {
   const gate = Promise.withResolvers<void>()
   const listed = Promise.withResolvers<void>()
   const runtime = navigationConnection({ open: () => gate.promise, created: () => listed.promise })
@@ -313,8 +303,15 @@ test("New chat opens a pending destination at once and the created chat shows it
     runtime.publishCatalog()
     assert.equal(session.sessionId, undefined)
 
+    await session.select("chat")
+    assert.equal(session.sessionId, "chat")
+    const returning = session.openNew()
+    assert.equal(session.sessionId, undefined)
+    assert.equal(project(session).destinationName, "New chat")
+
     gate.resolve()
-    await opening
+    await Promise.all([opening, returning])
+    assert.deepEqual(runtime.opened, ["new-1"])
     assert.equal(session.sessionId, "new-1")
     // The created chat is empty, so it shows its intro without a read, and
     // it keeps the New chat name until its catalog row names it.
@@ -327,27 +324,6 @@ test("New chat opens a pending destination at once and the created chat shows it
     await settle()
     assert.equal(project(session).destinationName, "Named chat")
   } finally { gate.resolve(); listed.resolve(); session.dispose() }
-})
-
-test("a New chat tap after leaving a pending New chat moves back to it, and the one creation settles there", async () => {
-  const gate = Promise.withResolvers<void>()
-  const runtime = navigationConnection({ open: () => gate.promise })
-  const session = createRuntimeSession({ connection: runtime.connection })
-  const project = createViewProjection()
-  try {
-    await settle()
-    const first = session.openNew()
-    await session.select("chat")
-    assert.equal(session.sessionId, "chat")
-    const second = session.openNew()
-    assert.equal(session.sessionId, undefined)
-    assert.equal(project(session).destinationName, "New chat")
-
-    gate.resolve()
-    await Promise.all([first, second])
-    assert.deepEqual(runtime.opened, ["new-1"])
-    assert.equal(session.sessionId, "new-1")
-  } finally { gate.resolve(); session.dispose() }
 })
 
 test("a New chat that fails says so in its pane, and a tap elsewhere leaves it", async () => {
@@ -437,7 +413,7 @@ test("a slash command while a New chat is created joins that creation", async ()
   } finally { gate.resolve(); session.dispose() }
 })
 
-test("a first message with no chat open shows at once in a pending New chat and moves to the created chat", async () => {
+test("the first message shows immediately and both queued sends reach one new chat in order", async () => {
   const gate = Promise.withResolvers<void>()
   const runtime = navigationConnection({ rows: [], open: () => gate.promise })
   const session = createRuntimeSession({ connection: runtime.connection })
@@ -452,35 +428,19 @@ test("a first message with no chat open shows at once in a pending New chat and 
     // The words are the new chat's whole content, so they show, not a loading screen.
     assert.equal(pending.opening, undefined)
 
-    gate.resolve()
-    await sending
-    const [entry] = session.localSubmissions
-    assert.equal(session.sessionId, "new-1")
-    assert.equal(entry?.input.text, "hello")
-    assert.deepEqual(runtime.dispatched.map((command) => ({ type: command.type, sessionId: command.type === "chat.open" ? "named" : "sessionId" in command ? command.sessionId : undefined })), [
-      { type: "chat.open", sessionId: "named" },
-      { type: "session.activate", sessionId: "new-1" },
-      { type: "session.send", sessionId: "new-1" },
-    ])
-    const sent = runtime.dispatched.at(-1)
-    if (sent?.type !== "session.send") assert.fail("the last dispatch is not the message")
-    assert.deepEqual(typeof sent.input === "string" ? undefined : sent.input.submissionIds, [entry?.id])
-  } finally { gate.resolve(); session.dispose() }
-})
-
-test("two messages sent before the new chat exists both land in the one chat it creates", async () => {
-  const gate = Promise.withResolvers<void>()
-  const runtime = navigationConnection({ rows: [], open: () => gate.promise })
-  const session = createRuntimeSession({ connection: runtime.connection })
-  try {
-    await settle()
-    const first = session.send("one")
     const second = session.send("two")
     gate.resolve()
-    await Promise.all([first, second])
+    await Promise.all([sending, second])
     assert.deepEqual(runtime.opened, ["new-1"])
     assert.equal(session.sessionId, "new-1")
-    assert.deepEqual(runtime.dispatched.filter((command) => command.type === "session.send").map((command) => `${command.sessionId} ${sentText(command)}`), ["new-1 one", "new-1 two"])
+    const entries = session.localSubmissions
+    assert.deepEqual(entries.map(entry => entry.input.text), ["hello", "two"])
+    assert.equal(runtime.dispatched[0]?.type, "chat.open")
+    assert.deepEqual(runtime.dispatched.slice(1), [
+      { type: "session.activate", sessionId: "new-1" },
+      { type: "session.send", sessionId: "new-1", input: { text: "hello", submissionIds: [entries[0]!.id] } },
+      { type: "session.send", sessionId: "new-1", input: { text: "two", submissionIds: [entries[1]!.id] } },
+    ])
   } finally { gate.resolve(); session.dispose() }
 })
 

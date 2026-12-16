@@ -26,12 +26,12 @@ describe("the prompt-cache lifetime that a session's purpose asks for", () => {
     expect(defaultCacheRetention(purpose)).toBe(lifetime)
   })
 
-  test.each(PURPOSES)("a provider policy replaces the lifetime of %o, and an uncached request stays uncached", (purpose, lifetime) => {
-    const cacheRetention = defaultCacheRetention(purpose)
-    expect(resolveCacheRetention("anthropic_api", { cacheRetention })).toBe(lifetime)
-    for (const policy of ["5m", "1h"] as const) {
-      expect(resolveCacheRetention("anthropic_api", { cacheRetention, cacheRetentionPolicies: { anthropic_api: policy } })).toBe(policy)
-      expect(resolveCacheRetention("anthropic_api", { cacheRetention: "none", cacheRetentionPolicies: { anthropic_api: policy } })).toBe("none")
-    }
+  test("only the selected provider overrides the default, never an uncached request", () => {
+    const cacheRetentionPolicies = { anthropic_api: "5m", claude_agent_sdk: "1h" } as const
+    expect(resolveCacheRetention("anthropic_api", { cacheRetention: "1h", cacheRetentionPolicies })).toBe("5m")
+    expect(resolveCacheRetention("claude_agent_sdk", { cacheRetention: "5m", cacheRetentionPolicies })).toBe("1h")
+    expect(resolveCacheRetention("github_copilot", { cacheRetention: "5m", cacheRetentionPolicies })).toBe("5m")
+    expect(resolveCacheRetention("anthropic_api", { cacheRetention: "1h" })).toBe("1h")
+    expect(resolveCacheRetention("anthropic_api", { cacheRetention: "none", cacheRetentionPolicies })).toBe("none")
   })
 })

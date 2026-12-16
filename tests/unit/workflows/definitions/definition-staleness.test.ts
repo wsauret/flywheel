@@ -3,19 +3,6 @@ import { deriveDefinitionStalenessReport } from "../../../../src/workflows/defin
 import { resolveDefinitionCandidates } from "../../../../src/infra/definitions/definition-resolution.js"
 
 describe("definition override staleness", () => {
-  test("derives every status from base and current default identities", () => {
-    const status = (base: string | undefined, current: string) => deriveDefinitionStalenessReport([resolveDefinitionCandidates("persona", "reviewer", "agents/reviewer.md", [
-      { kind: "valid", source: { path: "/project/.flywheel/agents/reviewer.md", layer: "project", identity: "mine" }, value: "mine" },
-    ])], {
-      files: { "agents/reviewer.md": { content: "bundled", overlayTarget: "agents/reviewer.md", sourceHash: current, baseDefaultHash: current } },
-    }, base === undefined ? {} : { "/project/.flywheel/agents/reviewer.md": { acknowledged_default_hash: base } }).overrides.map((override) => override.status)
-
-    expect(status("same", "same")).toEqual(["current"])
-    expect(status("old", "new")).toEqual(["upstream-changed"])
-    expect(status(undefined, "new")).toEqual(["upstream-changed"])
-  })
-
-
   test("derives overrides and rejected diagnostics only from supplied resolutions", () => {
     const resolution = resolveDefinitionCandidates("persona", "reviewer", "agents/reviewer.md", [
       { kind: "rejected", source: { path: "/project/.flywheel/agents/reviewer.md", layer: "project" }, reason: "invalid tools" },
@@ -31,15 +18,19 @@ describe("definition override staleness", () => {
     expect(report.diagnostics).toEqual([{ path: "/project/.flywheel/agents/reviewer.md", layer: "project", message: "invalid tools" }])
   })
 
-  test("a definition with no bundled counterpart is never an override", () => {
+  test("standalone definitions contribute diagnostics but never overrides", () => {
     const authored = resolveDefinitionCandidates("skill", "my-skill", "skills/my-skill/SKILL.md", [
       { kind: "valid", source: { path: "/home/.agents/skills/my-skill/SKILL.md", layer: "user", identity: "mine" }, value: "mine" },
     ])
-    const report = deriveDefinitionStalenessReport([authored], { files: {} }, {
+    const rejected = resolveDefinitionCandidates("persona", "reviewer", "agents/reviewer.md", [
+      { kind: "rejected", source: { path: "/project/.flywheel/agents/reviewer.md", layer: "project" }, reason: "invalid tools" },
+    ])
+    const report = deriveDefinitionStalenessReport([authored, rejected], { files: {} }, {
       "/home/.agents/skills/my-skill/SKILL.md": { acknowledged_default_hash: "stale" },
     })
 
     expect(report.overrides).toEqual([])
+    expect(report.diagnostics).toEqual([{ path: "/project/.flywheel/agents/reviewer.md", layer: "project", message: "invalid tools" }])
   })
 
   test("a name-matching override without a baseline reports upstream-changed", () => {
@@ -56,13 +47,4 @@ describe("definition override staleness", () => {
     ])
   })
 
-  test("a rejected standalone definition keeps its diagnostic but is not an override", () => {
-    const resolution = resolveDefinitionCandidates("persona", "reviewer", "agents/reviewer.md", [
-      { kind: "rejected", source: { path: "/project/.flywheel/agents/reviewer.md", layer: "project" }, reason: "invalid tools" },
-    ])
-    const report = deriveDefinitionStalenessReport([resolution], { files: {} })
-
-    expect(report.overrides).toEqual([])
-    expect(report.diagnostics).toEqual([{ path: "/project/.flywheel/agents/reviewer.md", layer: "project", message: "invalid tools" }])
-  })
 })

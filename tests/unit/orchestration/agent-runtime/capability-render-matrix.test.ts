@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -35,6 +35,7 @@ import { createProjectDefinitionRegistry } from "../../../../src/workflows/defin
 import { compileOutput } from "../../../../src/workflows/output-contract/compile.js";
 import { offeredSkillResources, readSkillResource } from "../../../../src/workflows/skills/skill-context.js";
 import { renderSkillContext, renderSkillResourceWindow } from "../../../../src/workflows/skills/skill-render.js";
+import type { SkillDefinition } from "../../../../src/workflows/skills/skill-schema.js";
 import { makeContext } from "./tools/_fixtures.js";
 import { resetOpening } from "./context/_loop-fixtures.js";
 
@@ -125,6 +126,30 @@ interface Render {
   readonly planned: PlannedRequest;
 }
 
+// Bundled files are fixed for this catalog. Reuse a render only when the new reader agrees on every term
+// the real body, header, and resource renderers consulted, including terms that hid a resource.
+const skillVariants = new Map<SkillDefinition, { answers: [string, boolean][]; entries: Rendered[] }[]>();
+function skillSurfaces(skill: SkillDefinition, reader: CapabilityCheck): readonly Rendered[] {
+  const variants = skillVariants.get(skill) ?? [];
+  const match = variants.find(({ answers }) => answers.every(([term, answer]) => reader(term) === answer));
+  if (match) return match.entries;
+
+  const answers = new Map<string, boolean>();
+  const check: CapabilityCheck = (term) => {
+    const answer = reader(term);
+    answers.set(term, answer);
+    return answer;
+  };
+  const entries = [{ surface: `skill load ${skill.id}`, text: renderSkillContext(skill, check), shared: false }];
+  for (const resource of offeredSkillResources(skill, check)) {
+    const window = readSkillResource(skill, resource.path, 0, Number.MAX_SAFE_INTEGER, check);
+    entries.push({ surface: `skill resource ${skill.id}/${resource.path}`, text: renderSkillResourceWindow(skill, resource.path, window, 0), shared: false });
+  }
+  variants.push({ answers: [...answers], entries });
+  skillVariants.set(skill, variants);
+  return entries;
+}
+
 /** Every surface that one request of `purpose` renders under `capture`, with `live` as the agent's own selection.
  *  Workflows is Off exactly while its module is off (`workflowsModeOf`); `ask` selects Ask while it is on. */
 async function render(capture: FirstPartyModuleComposition, live: FirstPartyModuleComposition, purpose: AgentPurpose, servingModel = PROFILES[0]!, ask = false, disabledTypes: readonly string[] = []): Promise<Render> {
@@ -156,10 +181,7 @@ async function render(capture: FirstPartyModuleComposition, live: FirstPartyModu
 
   for (const skill of catalogDefinitions.skills.skills.values()) {
     if (!reader(`skill:${skill.id}`)) continue;
-    own(`skill load ${skill.id}`, renderSkillContext(skill, reader));
-    for (const resource of offeredSkillResources(skill, reader)) {
-      own(`skill resource ${skill.id}/${resource.path}`, renderSkillResourceWindow(skill, resource.path, readSkillResource(skill, resource.path, 0, Number.MAX_SAFE_INTEGER, reader), 0));
-    }
+    rendered.push(...skillSurfaces(skill, reader));
   }
   // A persona renders for its own projected grant: its declared tools that the live selection serves and the
   // dispatcher's plan can run, with the tools every child gets (ARCH-STRUCTURE-031).
@@ -228,9 +250,7 @@ async function waitExpiredNotice(): Promise<string> {
   return notice;
 }
 
-/** Every surface of one configuration: a chat under each interaction profile, a subagent, and an agent of a
- *  workflow, each labeled with its purpose and model. */
-async function renderConfiguration(composition: FirstPartyModuleComposition, disabledTypes: readonly string[] = []): Promise<Rendered[]> {
+async function renderRequests(composition: FirstPartyModuleComposition, disabledTypes: readonly string[] = []) {
   const requests = [
     ...PROFILES.map((profile) => [CHAT, profile] as const),
     [UNATTENDED_CHAT, PROFILES[0]!] as const,
@@ -238,8 +258,23 @@ async function renderConfiguration(composition: FirstPartyModuleComposition, dis
     [GENERAL_SUBAGENT, PROFILES[0]!] as const,
     [WORKFLOW_AGENT, PROFILES[0]!] as const,
   ];
-  const renders = await Promise.all(requests.map(async ([purpose, profile]) => (await render(composition, composition, purpose, profile, false, disabledTypes)).rendered.map((entry) => ({ ...entry, surface: `${purpose.kind}${purpose.kind === "subagent" ? `:${purpose.renderAs}` : ""} ${profile.model} ${entry.surface}` }))));
-  return renders.flat();
+  // Resolve this configuration once before all profiles request the same snapshot in parallel.
+  await catalogAvailability(composition, disabledTypes);
+  return Promise.all(requests.map(async ([purpose, profile]) => ({
+    purpose, profile, ...await render(composition, composition, purpose, profile, false, disabledTypes),
+  })));
+}
+
+/** Render every request, but scan identical text only once per configuration. Keep its first source for diagnostics. */
+async function renderConfiguration(composition: FirstPartyModuleComposition, disabledTypes: readonly string[] = []): Promise<Rendered[]> {
+  const unique = new Map<string, Rendered>();
+  for (const { purpose, profile, rendered } of await renderRequests(composition, disabledTypes)) {
+    const label = `${purpose.kind}${purpose.kind === "subagent" ? `:${purpose.renderAs}` : ""} ${profile.model}`;
+    for (const entry of rendered) {
+      if (!unique.has(entry.text)) unique.set(entry.text, { ...entry, surface: `${label} ${entry.surface}` });
+    }
+  }
+  return [...unique.values()];
 }
 
 /** Each place where a rendered text names a capability of a module in `off`, as "<surface>: <module> <mention>". */
@@ -302,9 +337,12 @@ const SHORT_FORM_HINT = "Call with {} to read its full contract first.";
 const turnedOff = (composition: FirstPartyModuleComposition): string[] => ALL_IDS.filter((id) => !composition.enabledModuleIds.includes(id));
 
 describe("capability render matrix", () => {
+  let allOn: Awaited<ReturnType<typeof renderRequests>>;
+  beforeAll(async () => { allOn = await renderRequests(selection([])); });
+
   // An off case proves something only for a module that the all-on render names.
-  test("the all-on render names every optional module", async () => {
-    const named = new Set(capabilityMentions((await renderConfiguration(selection([]))).map((entry) => entry.text).join("\n"), NAMED).map((mention) => mention.module));
+  test("the all-on render names every optional module", () => {
+    const named = new Set(capabilityMentions(allOn.flatMap(({ rendered }) => rendered.map((entry) => entry.text)).join("\n"), NAMED).map((mention) => mention.module));
     expect(NAMED.map((module) => module.id).filter((id) => !named.has(id))).toEqual([]);
   });
 
@@ -318,11 +356,8 @@ describe("capability render matrix", () => {
   // ARCH-CONTEXT-035: a rule has one home in a request. The homes are the system prompt parts, with the tool context
   // split into each tool's guidelines, each tool's examples, and each cross-tool guideline, and each tool description
   // and each field of each tool schema.
-  test("no sentence of one request appears in two homes", async () => {
-    const capture = selection([]);
-    const requests = [...PROFILES.map((profile) => [CHAT, profile] as const), [UNATTENDED_CHAT, PROFILES[0]!] as const, [SUBAGENT, PROFILES[0]!] as const, [GENERAL_SUBAGENT, PROFILES[0]!] as const, [WORKFLOW_AGENT, PROFILES[0]!] as const];
-    const duplicates = await Promise.all(requests.map(async ([purpose, profile]) => {
-      const { rendered, planned } = await render(capture, capture, purpose, profile);
+  test("no sentence of one request appears in two homes", () => {
+    const duplicates = allOn.flatMap(({ purpose, profile, rendered, planned }) => {
       const homes = [
         ...rendered.filter((entry) => entry.surface.startsWith("prompt ")).flatMap((entry) => entry.surface === "prompt tool context"
           ? toolContextHomes(planned.tools, entry.text)
@@ -334,15 +369,14 @@ describe("capability render matrix", () => {
         for (const sentence of sentencesOf(text)) seen.set(sentence, (seen.get(sentence) ?? new Set()).add(home));
       }
       return [...seen].filter(([sentence, at]) => at.size > 1 && !exempt(at) && sentence !== SHORT_FORM_HINT).map(([sentence, at]) => `${purpose.kind} ${profile.model}: "${sentence}" in ${[...at].join(", ")}`);
-    }));
-    expect(duplicates.flat()).toEqual([]);
+    });
+    expect(duplicates).toEqual([]);
   });
 
   // An agent that delegates work on an image that it sees forwards the image, not a description (PI-AGENT-142). The
   // subagent, message_session, and workflow tools each give the rule, and the request states it once.
-  test("a chat with several tools that forward images states the rule to forward the image itself once", async () => {
-    const capture = selection([]);
-    const { rendered, planned } = await render(capture, capture, CHAT, PROFILES[0]!);
+  test("a chat with several tools that forward images states the rule to forward the image itself once", () => {
+    const { rendered, planned } = allOn.find(({ purpose, profile }) => purpose === CHAT && profile === PROFILES[0])!;
     expect(["subagent", "workflow"].filter((name) => !planned.tools.has(name))).toEqual([]);
     const context = rendered.find((entry) => entry.surface === "prompt tool context")?.text ?? "";
     expect(context.split("pass the image itself in `images`, by the id shown next to it, and never only a description of it.")).toHaveLength(2);
@@ -354,38 +388,40 @@ describe("capability render matrix", () => {
     expect(mentions(await renderConfiguration(composition), ALL_IDS)).toEqual([]);
   });
 
-  for (const mode of ["off", "ask", "on"] as const) {
-    test(`Workflows ${mode} names workflows only where the chat can launch one`, async () => {
-      const composition = selection(mode === "off" ? ["workflows"] : []);
-      const launchMentions = mentions((await render(composition, composition, CHAT, PROFILES[0], mode === "ask")).rendered, ["workflows"]);
-      if (mode === "off") expect(launchMentions).toEqual([]);
-      else expect(launchMentions.length).toBeGreaterThan(0);
-    });
-  }
+  test("a chat names workflows in On mode", () => {
+    const on = allOn.find(({ purpose, profile }) => purpose === CHAT && profile === PROFILES[0])!;
+    expect(mentions(on.rendered, ["workflows"]).length).toBeGreaterThan(0);
+  });
 
-  for (const purpose of [SUBAGENT, WORKFLOW_AGENT]) {
-    test(`a tree-hosted ${purpose.kind} keeps the tree's shared bytes after a live disable, and its own text names no module turned off`, async () => {
+  test("a chat names workflows in Ask mode", async () => {
+    const composition = selection([]);
+    const ask = await render(composition, composition, CHAT, PROFILES[0], true);
+    expect(mentions(ask.rendered, ["workflows"]).length).toBeGreaterThan(0);
+  });
+
+  test.each([SUBAGENT, WORKFLOW_AGENT])(
+    "a tree-hosted $kind keeps the tree's shared bytes after a live disable, and its own text names no module turned off", async (purpose) => {
       const capture = selection([]);
-      const allOn = await render(capture, capture, purpose);
+      const original = allOn.find((request) => request.purpose === purpose)!;
       const sharedOf = (rendered: readonly Rendered[]) => rendered.filter((entry) => entry.shared).map((entry) => `${entry.surface}\n${entry.text}`);
       const modelsTool = (rendered: readonly Rendered[]) => rendered.filter((entry) => entry.surface.startsWith("tool models "));
       for (const id of ["subagents", "workflows", "web", "recall"]) {
         const live = selection([id]);
         const off = turnedOff(live);
         const narrowed = await render(capture, live, purpose);
-        expect(sharedOf(narrowed.rendered)).toEqual(sharedOf(allOn.rendered));
+        expect(sharedOf(narrowed.rendered)).toEqual(sharedOf(original.rendered));
         expect(mentions(narrowed.rendered, off, (entry) => !entry.shared)).toEqual([]);
         expect(createCapabilityNarrowing(() => capture).due([], { moduleIds: narrowed.planned.turnedOff, types: [] })?.moduleIds).toEqual(expect.arrayContaining(off.filter((offId) => capture.contributions.some((contribution) => contribution.module === offId && contribution.domain === "tools"))));
         // A child gets no workflow starter, so only `models` of the Workflows tools reaches it; it stays advertised.
         if (id === "workflows") {
-          expect(allOn.rendered.some((entry) => entry.surface.startsWith("tool workflow "))).toBe(false);
+          expect(original.rendered.some((entry) => entry.surface.startsWith("tool workflow "))).toBe(false);
           expect(modelsTool(narrowed.rendered).length).toBeGreaterThan(0);
-          expect(modelsTool(narrowed.rendered)).toEqual(modelsTool(allOn.rendered));
+          expect(modelsTool(narrowed.rendered)).toEqual(modelsTool(original.rendered));
           expect(narrowed.planned.usable.has("models")).toBe(false);
         }
       }
-    });
-  }
+    },
+  );
 
   /** Each pointer in `rendered` to a skill, or a resource of a skill, that an agent with every tool reads with every
    *  type on and that leaves with `disabledTypes`: a skill id or a resource file name in backticks. */

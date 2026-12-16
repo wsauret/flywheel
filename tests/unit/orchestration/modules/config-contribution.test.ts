@@ -54,18 +54,16 @@ function kernelOver(config: FlywheelConfig): Omit<ModuleProcessServices, "module
 }
 
 describe("a synthetic module under the config contribution contract", () => {
-  it("composes the section into the setting definitions, the recognized root keys, and the loader schema", () => {
+  it("loads a private section with its own default but excludes it from the kernel view", () => {
     expect(installedConfigSections(catalog)).toEqual([probeSection])
     expect(settingDefinitions(catalog).find((definition) => definition.id === "probe")).toMatchObject({ kind: "retained-section", key: "probe", owner: "probe greeting", protocolExposure: "secret" })
-    expect(Object.keys(installedConfigSchema(catalog).fields).at(-1)).toBe("probe")
-    const decoded = Schema.decodeUnknownSync(installedConfigSchema(catalog))({ probe: { greeting: "hi" } })
-    expect(configSection(decoded, probeSection)).toEqual({ greeting: "hi" })
-    expect(decoded.show_thinking).toBe(CONFIG_DEFAULTS.show_thinking)
-  })
-
-  it("reads the section's own default from a config that carries none, and never projects it into the kernel view", () => {
+    const schema = installedConfigSchema(catalog)
+    expect(Object.keys(schema.fields).at(-1)).toBe("probe")
     expect(configSection(CONFIG_DEFAULTS, probeSection)).toEqual({ greeting: "hello" })
-    const view = runtimeConfigView({ revision: 1, config: Schema.decodeUnknownSync(installedConfigSchema(catalog))({ probe: { greeting: "private" } }), warnings: [], diagnostics: [], sourceIdentity: "test", status: { kind: "valid" } }, "/scratch/project")
+    const config = Schema.decodeUnknownSync(schema)({ probe: { greeting: "private" } })
+    expect(configSection(config, probeSection)).toEqual({ greeting: "private" })
+    expect(config.show_thinking).toBe(CONFIG_DEFAULTS.show_thinking)
+    const view = runtimeConfigView({ revision: 1, config, warnings: [], diagnostics: [], sourceIdentity: "test", status: { kind: "valid" } }, "/scratch/project")
     expect(JSON.stringify(view)).not.toContain("private")
     expect(view.values).not.toHaveProperty("probe")
   })
@@ -75,13 +73,18 @@ describe("a synthetic module under the config contribution contract", () => {
     expect(() => installedConfigSections([mismatched])).toThrow("Config contribution id other must equal its section key probe")
   })
 
-  it("builds the section's reader only while the module is on", () => {
+  it("builds the section's reader only when the module turns on", async () => {
     const config = Schema.decodeUnknownSync(installedConfigSchema(catalog))({ probe: { greeting: "hi" } })
-    const on = composeModuleProcessServices(catalog, () => composeModules(catalog).enabledModuleIds, kernelOver(config))
-    on.reconcile()
-    expect(on.services.get(probeService)?.greeting).toBe("hi")
-    const off = composeModuleProcessServices(catalog, () => composeModules(catalog, { disabledModuleIds: ["probe"] }).enabledModuleIds, kernelOver(config))
-    off.reconcile()
-    expect(off.services.get(probeService)).toBeUndefined()
+    let selection = composeModules(catalog, { disabledModuleIds: ["probe"] })
+    const host = composeModuleProcessServices(catalog, () => selection.enabledModuleIds, kernelOver(config))
+    try {
+      host.reconcile()
+      expect(host.services.get(probeService)).toBeUndefined()
+      selection = composeModules(catalog)
+      host.reconcile()
+      expect(host.services.get(probeService)?.greeting).toBe("hi")
+    } finally {
+      await host.dispose()
+    }
   })
 })

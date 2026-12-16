@@ -62,7 +62,7 @@ describe("the claude-sdk setup", () => {
     expect(config).not.toHaveProperty("roles");
   });
 
-  test("adds only the profile to an account that already exists: its settings, active profile, and other profiles stay as they were", async () => {
+  test("an existing account requires profile-only setup, which preserves settings and other profiles", async () => {
     const root = temporaryDirectory("claude-sdk-account-");
     const userDataRoot = join(root, ".flywheel");
     const { accounts } = loggedInAccount(root);
@@ -75,6 +75,9 @@ describe("the claude-sdk setup", () => {
     const personal = authDir(userDataRoot, "Personal");
     const personalFiles = readdirSync(personal).sort();
 
+    await expect(setupClaudeSdkHome({ userDataRoot, accounts })).rejects.toThrow("--profile-only");
+    expect((await store.list()).map(({ id }) => id)).toEqual(["Personal"]);
+
     await setupClaudeSdkProfile({ userDataRoot, accounts });
     const result = await setupClaudeSdkProfile({ userDataRoot, accounts });
 
@@ -86,43 +89,22 @@ describe("the claude-sdk setup", () => {
     expect((await store.list()).map(({ id }) => id).toSorted()).toEqual(["Personal", CLAUDE_SDK_PROFILE]);
   });
 
-  test("refuses to prepare a whole home that already holds an account, and leaves the account as it was", async () => {
+  test("profile-only setup refuses a missing home but accepts one with only logs", async () => {
     const root = temporaryDirectory("claude-sdk-account-");
     const userDataRoot = join(root, ".flywheel");
-    const settings = 'proactive_compaction_threshold = 100000\n';
-    mkdirSync(userDataRoot, { recursive: true });
-    writeFileSync(join(userDataRoot, "flywheel.toml"), settings);
-    const store = new AuthProfileStore(userDataRoot);
-    (await store.create("Personal")).close();
-    await store.writeStickyProfile("Personal");
+    const { accounts } = loggedInAccount(root);
 
-    await expect(setupClaudeSdkHome({ userDataRoot, accounts: loggedInAccount(root).accounts })).rejects.toThrow("--profile-only");
-
-    expect(readFileSync(join(userDataRoot, "flywheel.toml"), "utf8")).toBe(settings);
-    expect(await store.readStickyProfile()).toBe("Personal");
-    expect((await store.list()).map(({ id }) => id)).toEqual(["Personal"]);
-  });
-
-  test("refuses to add only the profile to a home that holds no account, so a mistyped home creates nothing", async () => {
-    const root = temporaryDirectory("claude-sdk-account-");
-    const userDataRoot = join(root, ".flywheel");
-
-    await expect(setupClaudeSdkProfile({ userDataRoot, accounts: loggedInAccount(root).accounts })).rejects.toThrow("holds no Flywheel account");
-
+    await expect(setupClaudeSdkProfile({ userDataRoot, accounts })).rejects.toThrow("holds no Flywheel account");
     expect(existsSync(userDataRoot)).toBe(false);
-  });
 
-  test("treats a home that holds any Flywheel data as an account, even with no settings file or auth store", async () => {
-    const root = temporaryDirectory("claude-sdk-account-");
-    const userDataRoot = join(root, ".flywheel");
     mkdirSync(join(userDataRoot, "log"), { recursive: true });
 
     // A whole-home setup would set the active profile of a home that a person already used.
-    const { accounts } = loggedInAccount(root);
     await expect(setupClaudeSdkHome({ userDataRoot, accounts })).rejects.toThrow("--profile-only");
     expect(existsSync(join(userDataRoot, "flywheel.toml"))).toBe(false);
     await setupClaudeSdkProfile({ userDataRoot, accounts });
-    expect((await new AuthProfileStore(userDataRoot).list()).map(({ id }) => id)).toEqual([CLAUDE_SDK_PROFILE]);
-    expect(await new AuthProfileStore(userDataRoot).readStickyProfile()).toBeUndefined();
+    const store = new AuthProfileStore(userDataRoot);
+    expect((await store.list()).map(({ id }) => id)).toEqual([CLAUDE_SDK_PROFILE]);
+    expect(await store.readStickyProfile()).toBeUndefined();
   });
 });

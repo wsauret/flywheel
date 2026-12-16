@@ -121,7 +121,6 @@ describe("config settings persistence", () => {
 
   test("appends an absent setting without changing multiline string bytes", async () => {
     const source = 'notes = """before \\"""\ntheme = "inside"\nafter"""\n';
-    expect(() => Bun.TOML.parse(source)).not.toThrow();
     await withConfig(source, async (path) => {
       expect(updateDefinedSetting("theme", "aura", { configPath: path })).toEqual({ ok: true });
       expect(await readFile(path, "utf8")).toBe(`${source}theme = "aura"\n`);
@@ -130,11 +129,15 @@ describe("config settings persistence", () => {
 
   test("resets modal-owned config values without changing roles", async () => {
     await withConfig('theme = "aura"\nshow_thinking = true\ndiff_colors = "standard"\nproactive_compaction_threshold = 400000\nfeatures = ["skills"]\n\n[profiles.personal.roles.chat]\nmodel = "gpt-5.4-mini"\n\n[updates]\nauto_install = false\n\n[web_search]\nprovider = "exa"\n', async (path) => {
+      expect(updateDefinedSetting("writeSyntaxTheme", "vesper", { configPath: path })).toEqual({ ok: true });
+      expect(await readFile(path, "utf8")).toContain('write_syntax_theme = "vesper"');
+      expect(loadConfig(path, {}).config.write_syntax_theme).toBe("vesper");
       await resetSettings(path);
 
       const text = await readFile(path, "utf8");
       const config = loadConfig(path, {}).config;
       expect(config.theme).toBe("flywheel");
+      expect(config.write_syntax_theme).toBe("nord");
       expect(config.show_thinking).toBe(false);
       expect(config.diff_colors).toBe("theme");
       expect(config.proactive_compaction_threshold).toBe(500_000);
@@ -145,20 +148,9 @@ describe("config settings persistence", () => {
     });
   });
 
-  test("persists and resets the Write syntax theme at the TOML root", async () => {
-    await withConfig("", async (path) => {
-      expect(updateDefinedSetting("writeSyntaxTheme", "vesper", { configPath: path })).toEqual({ ok: true });
-      expect(await readFile(path, "utf8")).toContain('write_syntax_theme = "vesper"');
-      expect(loadConfig(path, {}).config.write_syntax_theme).toBe("vesper");
-
-      await resetSettings(path);
-      expect(loadConfig(path, {}).config.write_syntax_theme).toBe("nord");
-    });
-  });
-
   test("persists proactive compaction threshold as a bare TOML root number before sections", async () => {
     await withConfig('[profiles.personal.roles.chat]\nmodel = "gpt-5.4-mini"\n', async (path) => {
-      updateDefinedSetting("proactiveCompactionThreshold", 300_000, { configPath: path });
+      expect(updateDefinedSetting("proactiveCompactionThreshold", 300_000, { configPath: path })).toEqual({ ok: true });
 
       const text = await readFile(path, "utf8");
       expect(text).toContain("proactive_compaction_threshold = 300000");
@@ -168,8 +160,9 @@ describe("config settings persistence", () => {
     });
   });
 
-  test("rejects proactive compaction thresholds below the safe floor as a typed failure without writing", async () => {
-    await withConfig("proactive_compaction_threshold = 270000\n", async (path) => {
+  test("rejects a below-floor threshold without writing or exposing secrets in the typed error", async () => {
+    const source = 'proactive_compaction_threshold = 270000\n[providers.anthropic]\napi_key = "sk-ant-secret-value"\n';
+    await withConfig(source, async (path) => {
       // The runtime write reaches us from a live TUI handler, so an invalid value
       // is a typed failure value -- not a throw into the reactive handler -- and
       // the failed write leaves the file untouched.
@@ -178,18 +171,11 @@ describe("config settings persistence", () => {
       if (result.ok) throw new Error("expected a failed write")
       expect(result.error).toBeInstanceOf(ConfigWriteError)
       expect(result.error._tag).toBe("ConfigWriteError")
-      expect(result.error.message.length).toBeGreaterThan(0)
-      expect(await readFile(path, "utf8")).toBe("proactive_compaction_threshold = 270000\n")
+      expect(result.error.message).toContain("proactive_compaction_threshold")
+      expect(result.error.message).not.toContain("sk-ant-secret-value")
+      expect(await readFile(path, "utf8")).toBe(source)
     })
   })
-
-  test("persists a zero threshold as the proactive compaction opt-out", async () => {
-    await withConfig("", async (path) => {
-      expect(updateDefinedSetting("proactiveCompactionThreshold", 0, { configPath: path })).toEqual({ ok: true })
-      expect(loadConfig(path, {}).config.proactive_compaction_threshold).toBe(0)
-    })
-  })
-
 
   test("patches profile caps without disturbing comments, attribution, or roles", () => {
     const source = "# account\n[profiles.work]\ngit_ai_attribution = true # keep\n\n[profiles.work.roles.review]\nmodel = \"gpt-5.4-mini\"\n";
@@ -268,22 +254,21 @@ describe("config settings persistence", () => {
     })
   })
 
-  test("composes settings updates from an empty file", async () => {
+  test("composes settings from an empty file and retains the zero threshold opt-out", async () => {
     await withConfig("", async (path) => {
-      updateDefinedSetting("showThinking", false, { configPath: path });
-      updateDefinedSetting("diffColors", "standard", { configPath: path });
-      updateDefinedSetting("proactiveCompactionThreshold", 300_000, { configPath: path });
+      expect(updateDefinedSetting("showThinking", false, { configPath: path })).toEqual({ ok: true });
+      expect(updateDefinedSetting("diffColors", "standard", { configPath: path })).toEqual({ ok: true });
+      expect(updateDefinedSetting("proactiveCompactionThreshold", 0, { configPath: path })).toEqual({ ok: true });
 
       const text = await readFile(path, "utf8");
       expect(text).toContain("show_thinking = false");
       expect(text).toContain('diff_colors = "standard"');
-      expect(text).toContain("proactive_compaction_threshold = 300000");
-      expect(text).not.toContain('show_thinking = "false"');
+      expect(text).toContain("proactive_compaction_threshold = 0");
 
       const config = loadConfig(path, {}).config;
       expect(config.show_thinking).toBe(false);
       expect(config.diff_colors).toBe("standard");
-      expect(config.proactive_compaction_threshold).toBe(300_000);
+      expect(config.proactive_compaction_threshold).toBe(0);
     });
   });
 
@@ -335,7 +320,7 @@ describe("config settings persistence", () => {
     });
   });
 
-  test("persists updates.auto_install in its own section", async () => {
+  test("persists updates.auto_install in one section and preserves an explicit false when seeding", async () => {
     await withConfig('show_thinking = true\n\n[roles.chat]\nmodel = "gpt-5.4-mini"\n', async (path) => {
       expect(updateDefinedSetting("autoInstall", false, { configPath: path })).toEqual({ ok: true });
 
@@ -345,28 +330,22 @@ describe("config settings persistence", () => {
       expect(occurrences(text, "[updates]")).toBe(1);
       expect(loadConfig(path, {}).config.updates.auto_install).toBe(false);
 
+      expect(seedConfigDefaults({ configPath: path })).toEqual({ ok: true });
+      expect(occurrences(await readFile(path, "utf8"), "auto_install")).toBe(1);
+      expect(loadConfig(path, {}).config.updates.auto_install).toBe(false);
+
       expect(updateDefinedSetting("autoInstall", true, { configPath: path })).toEqual({ ok: true });
       expect(occurrences(await readFile(path, "utf8"), "[updates]")).toBe(1);
       expect(loadConfig(path, {}).config.updates.auto_install).toBe(true);
     });
   });
 
-  test("auto-install defaults to true when the config states nothing", async () => {
-    await withConfig("show_thinking = true\n", async (path) => {
-      expect(loadConfig(path, {}).config.updates.auto_install).toBe(true);
-    });
-  });
-
-  test("seeds updates.auto_install as true and never overwrites an explicit false", async () => {
+  test("seeds updates.auto_install as true in an empty file", async () => {
     await withConfig("", async (path) => {
+      expect(loadConfig(path, {}).config.updates.auto_install).toBe(true);
       expect(seedConfigDefaults({ configPath: path })).toEqual({ ok: true });
       expect(await readFile(path, "utf8")).toContain("[updates]\nauto_install = true");
       expect(loadConfig(path, {}).config.updates.auto_install).toBe(true);
-    });
-    await withConfig("[updates]\nauto_install = false\n", async (path) => {
-      expect(seedConfigDefaults({ configPath: path })).toEqual({ ok: true });
-      expect(occurrences(await readFile(path, "utf8"), "auto_install")).toBe(1);
-      expect(loadConfig(path, {}).config.updates.auto_install).toBe(false);
     });
   });
 
@@ -470,14 +449,5 @@ describe("the private config boundary", () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
-  });
-
-  test("keeps config secrets out of a failed write error", async () => {
-    await withConfig('[providers.anthropic]\napi_key = "sk-ant-secret-value"\n', async (path) => {
-      const result = updateDefinedSetting("proactiveCompactionThreshold", MIN_PROACTIVE_COMPACTION_THRESHOLD - 1, { configPath: path });
-      expect(result.ok).toBe(false);
-      if (result.ok) throw new Error("expected a failed write");
-      expect(result.error.message).not.toContain("sk-ant-secret-value");
-    });
   });
 });

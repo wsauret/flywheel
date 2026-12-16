@@ -50,27 +50,15 @@ describe("resolveToolPath", () => {
     expect(resolveToolPath(tmpDir, "~/file.txt")).toBe(path.join(tmpDir, "~", "file.txt"));
   });
 
-  it("recovers a unique Unicode space separator in an existing path", () => {
-    const real = path.join(tmpDir, "Screenshot 2026-09-22 at 12.24.53\u202FPM.png");
-    fs.writeFileSync(real, "img");
-
-    expect(resolveToolPath(tmpDir, path.join(tmpDir, "Screenshot 2026-09-22 at 12.24.53 PM.png"))).toBe(real);
-  });
-
-  it("recovers Unicode space separators in directory segments", () => {
+  it("recovers Unicode spaces in directories and filenames only while the match is unique", () => {
     const directory = path.join(tmpDir, "Visual\u202FAssets");
     fs.mkdirSync(directory);
-    const real = path.join(directory, "shot.png");
+    const real = path.join(directory, "Screenshot 2026-09-22 at 12.24.53\u202FPM.png");
+    const requested = path.join(tmpDir, "Visual Assets", "Screenshot 2026-09-22 at 12.24.53 PM.png");
     fs.writeFileSync(real, "img");
+    expect(resolveToolPath(tmpDir, requested)).toBe(real);
 
-    expect(resolveToolPath(tmpDir, path.join(tmpDir, "Visual Assets", "shot.png"))).toBe(real);
-  });
-
-  it("does not choose between ambiguous Unicode space equivalents", () => {
-    fs.writeFileSync(path.join(tmpDir, "shot\u202Fone.png"), "narrow");
-    fs.writeFileSync(path.join(tmpDir, "shot\u00A0one.png"), "no-break");
-    const requested = path.join(tmpDir, "shot one.png");
-
+    fs.writeFileSync(path.join(directory, "Screenshot 2026-09-22 at 12.24.53\u00A0PM.png"), "no-break");
     expect(resolveToolPath(tmpDir, requested)).toBe(requested);
   });
 });
@@ -92,14 +80,6 @@ describe("healMissingPathInput", () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  it("re-roots a path that is missing one leading directory", async () => {
-    file("src/tui/app.ts");
-
-    expect(await healMissingPathInput({ path: "tui" }, { executionCwd: root }, "directory")).toEqual({
-      repair: { input: { path: "src/tui" }, notice: "[Path 'tui' does not exist; showing 'src/tui' instead.]" },
-    });
-  });
-
   it("finds the one file with the requested name under the nearest existing parent and keeps a selector suffix", async () => {
     file("src/tools/read/read.ts");
 
@@ -107,13 +87,6 @@ describe("healMissingPathInput", () => {
     const result = await healMissingPathInput({ path: "src/tools/read.ts:5-9", limit: 3 }, { executionCwd: root }, "file", split);
 
     expect(result.repair?.input).toEqual({ path: "src/tools/read/read.ts:5-9", limit: 3 });
-  });
-
-  it("does not heal an existing path or a path of the wrong kind", async () => {
-    file("src/tui/app.ts");
-
-    expect(await healMissingPathInput({ path: "src/tui" }, { executionCwd: root }, "directory")).toEqual({});
-    expect(await healMissingPathInput({ path: "tui" }, { executionCwd: root }, "file")).toEqual({});
   });
 
   it("expands home paths with a note and never recovers a tilde path inside the project", async () => {
@@ -129,8 +102,11 @@ describe("healMissingPathInput", () => {
     expect(sessionPathInput({ path: "~/new.txt" }, scope, "new-file").repair?.input.path).toBe(path.join(os.homedir(), "new.txt"));
   });
 
-  it("never chooses between two fits and names both in the miss hint", async () => {
+  it("leaves existing and wrong-kind paths alone and names both ambiguous directory matches", async () => {
     file("src/tui/app.ts");
+    expect(await healMissingPathInput({ path: "src/tui" }, { executionCwd: root }, "directory")).toEqual({});
+    expect(await healMissingPathInput({ path: "tui" }, { executionCwd: root }, "file")).toEqual({});
+
     file("web/tui/app.ts");
 
     expect(await healMissingPathInput({ path: "tui" }, { executionCwd: root }, "directory")).toEqual({ ambiguous: true });
@@ -145,7 +121,9 @@ describe("healMissingPathInput", () => {
     file("src/ignored.tsx");
     fs.writeFileSync(path.join(root, ".gitignore"), "out/\nsrc/generated/\nsrc/ignored.tsx\n");
 
-    expect((await healMissingPathInput({ path: "tui" }, { executionCwd: root }, "directory")).repair?.input).toEqual({ path: "src/tui" });
+    expect(await healMissingPathInput({ path: "tui" }, { executionCwd: root }, "directory")).toEqual({
+      repair: { input: { path: "src/tui" }, notice: "[Path 'tui' does not exist; showing 'src/tui' instead.]" },
+    });
     expect((await healMissingPathInput({ path: "generated/report.txt" }, { executionCwd: root }, "file")).repair?.input).toEqual({ path: "web/generated/report.txt" });
     expect((await healMissingPathInput({ path: "src/ignored.ts" }, { executionCwd: root }, "file")).repair).toBeUndefined();
   });
@@ -234,8 +212,9 @@ describe("healMissingPathInput", () => {
     file("src/widget.tsx");
     file("worktree/src/widget.ts");
     const scope = { executionCwd: path.join(root, "worktree"), projectRoot: root };
-    await expect(healMissingPathInput({ path: "src/widget.tsx" }, scope, "file")).rejects.toThrow("src/widget.ts");
-    await expect(healMissingPathInput({ path: "src/widget.tsx" }, scope, "file")).rejects.toThrow(path.join(root, "src/widget.tsx"));
+    const competing = healMissingPathInput({ path: "src/widget.tsx" }, scope, "file");
+    await expect(competing).rejects.toThrow("src/widget.ts");
+    await expect(competing).rejects.toThrow(path.join(root, "src/widget.tsx"));
   });
 
   it("refuses competing literal project or session paths and local path lists", async () => {
@@ -243,8 +222,9 @@ describe("healMissingPathInput", () => {
     file("worktree/a.txt");
     file("worktree/b.txt");
     const scope = { executionCwd: path.join(root, "worktree"), projectRoot: root };
-    await expect(prepareReadOnlyPathInput({ path: "a.txt b.txt" }, scope, "file", "read")).rejects.toThrow(path.join(root, "a.txt b.txt"));
-    await expect(prepareReadOnlyPathInput({ path: "a.txt b.txt" }, scope, "file", "read")).rejects.toThrow("'a.txt', 'b.txt'");
+    const competing = prepareReadOnlyPathInput({ path: "a.txt b.txt" }, scope, "file", "read");
+    await expect(competing).rejects.toThrow(path.join(root, "a.txt b.txt"));
+    await expect(competing).rejects.toThrow("'a.txt', 'b.txt'");
     fs.renameSync(path.join(root, "a.txt b.txt"), path.join(root, "a.txt\u00A0b.txt"));
     const batch = await prepareReadOnlyPathInput({ path: "a.txt b.txt" }, scope, "file", "read");
     expect(batch.repair?.input.path).toEqual(["a.txt", "b.txt"]);
@@ -311,19 +291,6 @@ describe("session-relative paths", () => {
 
   afterEach(() => {
     fs.rmSync(project, { recursive: true, force: true });
-  });
-
-  it("heals a read of a scratch path that exists only in the session directory and keeps a selector suffix", async () => {
-    file(sessionDir, "scratch/workflows/review.workflow.yaml");
-    const sessionFile = path.join(sessionDir, "scratch", "workflows", "review.workflow.yaml");
-    const split = (raw: string) => ({ path: raw.replace(/:\d+-\d+$/, ""), suffix: raw.match(/:\d+-\d+$/)?.[0] ?? "" });
-
-    expect(await healMissingPathInput({ path: "scratch/workflows/review.workflow.yaml:1-5" }, scope, "file", split)).toEqual({
-      repair: {
-        input: { path: `${sessionFile}:1-5` },
-        notice: `[Path 'scratch/workflows/review.workflow.yaml' does not exist in the execution directory; using '${sessionFile}' in the session directory instead.]`,
-      },
-    });
   });
 
   it("keeps a path that exists in the project, and never heals into the session without a scratch directory in context", async () => {

@@ -21,27 +21,25 @@ import {
 
 
 describe("Shell state derived memos", () => {
-  it("outputTranscript has no window when no foreground session", () => {
-    const sessionStore = createSessionStore(runtime, runtime.runSync(EventReaderService))
-    const { signals } = buildShellState(sessionStore)
-    expect(signals.outputTranscript().visibleRange()).toBeUndefined()
-  })
-
   it("foregroundRevision advances on every foreground write, same value included", () => {
-    const sessionStore = createSessionStore(runtime, runtime.runSync(EventReaderService))
-    const { signals } = buildShellState(sessionStore)
+    createRoot((dispose) => {
+      try {
+        const sessionStore = createSessionStore(runtime, runtime.runSync(EventReaderService))
+        const { signals } = buildShellState(sessionStore)
 
-    const start = signals.foregroundRevision()
-    signals.setForegroundId("a")
-    expect(signals.foregroundRevision()).toBe(start + 1)
+        const start = signals.foregroundRevision()
+        signals.setForegroundId("a")
+        expect(signals.foregroundRevision()).toBe(start + 1)
 
-    signals.setForegroundId("b")
-    signals.setForegroundId("a")
-    expect(signals.foregroundId()).toBe("a")
-    expect(signals.foregroundRevision()).toBe(start + 3)
+        signals.setForegroundId("b")
+        signals.setForegroundId("a")
+        expect(signals.foregroundId()).toBe("a")
+        expect(signals.foregroundRevision()).toBe(start + 3)
 
-    signals.setForegroundId("a")
-    expect(signals.foregroundRevision()).toBe(start + 4)
+        signals.setForegroundId("a")
+        expect(signals.foregroundRevision()).toBe(start + 4)
+      } finally { dispose() }
+    })
   })
 
   it("counts exactly the sessions the Sessions list shows, which leaves out the foreground's empty new chat", async () => {
@@ -83,34 +81,30 @@ describe("Shell state derived memos", () => {
   })
 
   it("answers no latest turn times until the unread set's first read answers, then its times", async () => {
-    const turnsOf = async (unreadChatsSnapshot: () => Promise<{ readonly stopped: []; readonly unread: []; readonly turns: { readonly [sessionId: string]: number }; readonly snapshotPosition: number }>) => {
-      const answer = Promise.withResolvers<void>()
-      return createRoot(async (dispose) => {
-        try {
-          const { signals } = createShellState({
-            appService: { query: runtimeQuery({ unreadChatsSnapshot: async () => { await answer.promise; return unreadChatsSnapshot() } }, async () => { throw new Error("not served") }), dispatch: runtimeDispatch({}), subscribe: () => () => {}, ...fakeLanes().client },
-            runtimeConfig: { view: () => undefined, settlePublication: async () => false },
-            now: () => 0, projectRoot: "/scratch/flywheel-test", setTerminalTitle: () => {}, showToast: () => {},
-          })
-          const before = signals.chatTurns()
-          answer.resolve()
-          await waitForAssertion(() => expect(signals.chatTurns()).toBeDefined())
-          return [before, signals.chatTurns()]
-        } finally { dispose() }
-      })
-    }
-    expect(await turnsOf(async () => ({ stopped: [], unread: [], turns: { chat: 5 }, snapshotPosition: 0 }))).toEqual([undefined, { chat: 5 }])
-  })
-
-  it("agentState defaults to idle when no foreground session", () => {
-    const sessionStore = createSessionStore(runtime, runtime.runSync(EventReaderService))
-    const { signals } = buildShellState(sessionStore)
-    expect(signals.agentState()).toBe("idle")
+    const answer = Promise.withResolvers<void>()
+    await createRoot(async (dispose) => {
+      try {
+        const query = runtimeQuery({
+          unreadChatsSnapshot: async () => {
+            await answer.promise
+            return { stopped: [], unread: [], turns: { chat: 5 }, snapshotPosition: 0 }
+          },
+        }, async () => { throw new Error("not served") })
+        const { signals } = createShellState({
+          appService: { query, dispatch: runtimeDispatch({}), subscribe: () => () => {}, ...fakeLanes().client },
+          runtimeConfig: { view: () => undefined, settlePublication: async () => false },
+          now: () => 0, projectRoot: "/scratch/flywheel-test", setTerminalTitle: () => {}, showToast: () => {},
+        })
+        expect(signals.chatTurns()).toBeUndefined()
+        answer.resolve()
+        await waitForAssertion(() => expect(signals.chatTurns()).toEqual({ chat: 5 }))
+      } finally { dispose() }
+    })
   })
 
   it("updates active foreground roles from the ordered cache", async () => {
-    await new Promise<void>((resolve) => {
-      createRoot(async (dispose) => {
+    await createRoot(async (dispose) => {
+      try {
         const sessionStore = createSessionStore(runtime, runtime.runSync(EventReaderService))
         sessionStore.openSessionRuntime({ sessionId: "chat-roles", conversationId: "conversation-roles" })
         sessionStore.attachChatRunner("chat-roles", createMockChatRunner("chat-roles"))
@@ -177,9 +171,7 @@ describe("Shell state derived memos", () => {
         })
         expect(reads).toBeGreaterThan(readsAfterJoin)
 
-        dispose()
-        resolve()
-      })
+      } finally { dispose() }
     })
   })
 
@@ -191,16 +183,10 @@ describe("Shell state derived memos", () => {
       try {
         const { signals } = buildShellState(sessionStore)
         signals.setForegroundId("chat-live")
-        const blocks = () => signals.outputTranscript().visibleRange()?.blocks ?? []
-
-        // Output renders through the transcript store, fed by the live projector
-        // from the output-projection
-        // observing SessionStore output. Driving the store mirror is the real
-        // production path. The async query boundary means the cache may first
-        // seed from outputWindow; live deltas then coalesce on the frame timer.
+        const turns = () => Array.from(signals.outputTranscript().visibleRange()?.blocks ?? [], block => block.kind === "text" ? block.content : undefined)
 
         sessionStore.updateChatEntry("chat-live", { outputBlocks: [{ kind: "text", id: "t1", content: "turn one", timestamp: 1 }], visibleMessageCountSuffix: 1 })
-        await waitForAssertion(() => expect(blocks().length).toBe(1))
+        await waitForAssertion(() => expect(turns()).toEqual(["turn one"]))
 
         sessionStore.updateChatEntry("chat-live", { outputBlocks: [
           { kind: "text", id: "t1", content: "turn one", timestamp: 1 },
@@ -208,7 +194,7 @@ describe("Shell state derived memos", () => {
         ], visibleMessageCountSuffix: 2 })
 
         await waitForAssertion(() => {
-          expect(blocks().length).toBe(2)
+          expect(turns()).toEqual(["turn one", "turn two"])
         })
       } finally {
         dispose()
@@ -254,36 +240,23 @@ describe("Shell state derived memos", () => {
     })
   })
 
-  it("The display view applies defaults once: showBuild false and fontTipDismissed false for an empty config", () => {
+  it("uses display defaults until config loads and returns to them on disposal", () => {
     createRoot((dispose) => {
       try {
         const [view, setView] = createSignal<RuntimeConfigView | undefined>()
         const sessionStore = createSessionStore(runtime, runtime.runSync(EventReaderService))
         const { signals } = buildShellState(sessionStore, () => 0, {}, { view, settlePublication: async () => false })
         // The context gauge waits for the person's threshold, so it has no default.
-        expect({ ...signals.display }).toEqual({ showBuild: false, fontTipDismissed: false, showThinking: false, diffColors: "theme", compactionThreshold: undefined })
+        const defaults = { showBuild: false, fontTipDismissed: false, showThinking: false, diffColors: "theme" as const, compactionThreshold: undefined }
+        expect({ ...signals.display }).toEqual(defaults)
 
-        setView(configView({ showBuild: true, fontTipDismissed: true, showThinking: true, diffColors: "standard", proactiveCompactionThreshold: 150_000 }))
+        const configured = configView({ showBuild: true, fontTipDismissed: true, showThinking: true, diffColors: "standard", proactiveCompactionThreshold: 150_000 })
+        setView(configured)
         expect({ ...signals.display }).toEqual({ showBuild: true, fontTipDismissed: true, showThinking: true, diffColors: "standard", compactionThreshold: 150_000 })
-      } finally {
-        dispose()
-      }
-    })
-  })
 
-  it("The display view shows what the Settings modal shows: the defaults once the configuration owner is disposed", () => {
-    createRoot((dispose) => {
-      try {
-        const disposed: RuntimeConfigView = {
-          ...configView({ showBuild: true, fontTipDismissed: true, showThinking: true, diffColors: "standard", proactiveCompactionThreshold: 150_000 }),
-          status: { kind: "disposed", message: "The configuration owner is disposed." },
-        }
-        const sessionStore = createSessionStore(runtime, runtime.runSync(EventReaderService))
-        const { signals } = buildShellState(sessionStore, () => 0, {}, { view: () => disposed, settlePublication: async () => false })
-        expect({ ...signals.display }).toEqual({ showBuild: false, fontTipDismissed: false, showThinking: false, diffColors: "theme", compactionThreshold: undefined })
-      } finally {
-        dispose()
-      }
+        setView({ ...configured, status: { kind: "disposed", message: "The configuration owner is disposed." } })
+        expect({ ...signals.display }).toEqual(defaults)
+      } finally { dispose() }
     })
   })
 })

@@ -50,34 +50,6 @@ const texts = (items: readonly ConversationMessage[]) => items.map((item) => ite
 const instant = { now: () => 0, sleep: async () => {} }
 
 describe("minimal agent loop", () => {
-  test("an edit made before a call is adopted, with a note, and sent by that call", async () => {
-    const transcript = startedTranscript()
-    editTranscript(transcript, [{ kind: "user", content: "shorter task" }])
-    const model = scripted([answer("done")])
-    const result = await runLoop({ transcript, items: task, ...model, runBash: async () => "unused", ...instant })
-    expect(result).toEqual({ status: "done", summary: "done", turns: 1 })
-    expect(texts(model.calls[0] ?? [])).toEqual(["shorter task", "[harness] loaded your edited transcript.json (1 -> 1 items)."])
-  })
-
-  test("an edit made by a command of the turn keeps the items of the current turn after the edited ones", async () => {
-    const transcript = startedTranscript()
-    const model = scripted([bashCall("call-1"), answer("done")])
-    const runBash = async () => {
-      editTranscript(transcript, [{ kind: "user", content: "rewritten" }])
-      return "a\n[exit 0, 0.0s]"
-    }
-    await runLoop({ transcript, items: task, ...model, runBash, ...instant })
-    const second = model.calls[1] ?? []
-    expect(texts(second).slice(0, 4)).toEqual([
-      "rewritten",
-      "assistant",
-      "toolResult",
-      "[harness] loaded your edited transcript.json (1 -> 1 items; the 2 items of the current turn were appended after them).",
-    ])
-    expect(second[2]).toEqual({ kind: "toolResult", toolUseId: "call-1", content: [{ type: "text", text: "a\n[exit 0, 0.0s]" }] })
-    expect(texts(second)[4]).toStartWith("[harness] turn 1 | ")
-  })
-
   test("a provider that rejects an edited transcript gets the last accepted one back with a note", async () => {
     const transcript = startedTranscript()
     const model = scripted([bashCall("call-1"), rejected, answer("done")])
@@ -112,16 +84,21 @@ describe("minimal agent loop", () => {
     const model = scripted([bashCall("call-1"), answer("done")])
     const runBash = async () => {
       editTranscript(transcript, [{ kind: "user", content: "rewritten" }])
-      return "[exit 0, 0.0s]"
+      return "a\n[exit 0, 0.0s]"
     }
-    await runLoop({ transcript, items: task, ...model, runBash, ...instant })
-    expect(texts(model.calls[1] ?? []).slice(0, 5)).toEqual([
+    const result = await runLoop({ transcript, items: task, ...model, runBash, ...instant })
+    expect(result).toEqual({ status: "done", summary: "done", turns: 2 })
+    expect(texts(model.calls[0] ?? [])).toEqual(["first", "second", "[harness] loaded your edited transcript.json (1 -> 2 items)."])
+    const second = model.calls[1] ?? []
+    expect(texts(second).slice(0, 5)).toEqual([
       "rewritten",
       "[harness] loaded your edited transcript.json (1 -> 2 items).",
       "assistant",
       "toolResult",
       "[harness] loaded your edited transcript.json (2 -> 1 items; the 3 items of the current turn were appended after them).",
     ])
+    expect(second[3]).toEqual({ kind: "toolResult", toolUseId: "call-1", content: [{ type: "text", text: "a\n[exit 0, 0.0s]" }] })
+    expect(texts(second)[5]).toStartWith("[harness] turn 1 | ")
   })
 
   test("a rejection without a pending edit stops the run with the error", async () => {
@@ -138,19 +115,14 @@ describe("minimal agent loop", () => {
     expect(texts(model.calls[0] ?? [])[1]).toStartWith("[harness] transcript.json was edited but could not be loaded (expected {\"items\"")
   })
 
-  test("each turn ends with the upstream status line, with the estimated cost labeled", async () => {
+  test("the status line totals usage but drops the cost estimate after an unpriced request", async () => {
     const transcript = startedTranscript()
-    const times = [0, 90_000]
-    const model = scripted([answer("done")])
-    await runLoop({ transcript, items: task, ...model, runBash: async () => "", now: () => times.shift() ?? 90_000, sleep: async () => {} })
-    expect(texts(savedItems(transcript)).at(-1)).toBe("[harness] turn 1 | context 1,234 tokens | total in 1,234 (cached 1,000) out 56 | $0.01 (estimate) | 1.5 min elapsed")
-  })
-
-  test("the status line shows the model's context window when the route states it", async () => {
-    const transcript = startedTranscript()
-    const model = scripted([{ ...answer("done"), window: 1_000_000 }])
-    await runLoop({ transcript, items: task, ...model, runBash: async () => "", ...instant })
-    expect(texts(savedItems(transcript)).at(-1)).toBe("[harness] turn 1 | context 1,234 / 1,000,000 tokens | total in 1,234 (cached 1,000) out 56 | $0.01 (estimate) | 0.0 min elapsed")
+    const times = [0, 90_000, 120_000]
+    const model = scripted([bashCall("call-1"), { ...answer("done"), window: 1_000_000, usage: [{ ...usage, estimatedCostUsd: undefined }] }])
+    await runLoop({ transcript, items: task, ...model, runBash: async () => "", now: () => times.shift() ?? 120_000, sleep: async () => {} })
+    const saved = texts(savedItems(transcript))
+    expect(saved.at(-3)).toBe("[harness] turn 1 | context 1,234 tokens | total in 1,234 (cached 1,000) out 56 | $0.01 (estimate) | 1.5 min elapsed")
+    expect(saved.at(-1)).toBe("[harness] turn 2 | context 1,234 / 1,000,000 tokens | total in 2,468 (cached 2,000) out 112 | 2.0 min elapsed")
   })
 
   test("every attempt of a call counts, also the attempts of a failed call", async () => {
@@ -177,13 +149,6 @@ describe("minimal agent loop", () => {
     await runLoop({ transcript, items: task, ...model, runBash: async () => { ran += 1; return "" }, ...instant })
     expect(ran).toBe(0)
     expect(model.calls[1]?.[1]).toEqual({ kind: "toolResult", toolUseId: "bad", content: [{ type: "text", text: "bash: arguments are not valid JSON (Unexpected end of JSON input)" }] })
-  })
-
-  test("the status line leaves the cost out once a request has no price", async () => {
-    const transcript = startedTranscript()
-    const model = scripted([{ ...answer("done"), usage: [{ ...usage, estimatedCostUsd: undefined }] }])
-    await runLoop({ transcript, items: task, ...model, runBash: async () => "", ...instant })
-    expect(texts(savedItems(transcript)).at(-1)).toBe("[harness] turn 1 | context 1,234 tokens | total in 1,234 (cached 1,000) out 56 | 0.0 min elapsed")
   })
 
   test("stop conditions: turn limit, cost cap, empty replies, and a full context", async () => {

@@ -201,24 +201,10 @@ describe("project execution recovery after a generation closes", () => {
     expect(await recorded(cut)).toBe(15_000)
   })
 
-  test("a process start claims only the active sessions whose owner process is gone", async () => {
+  test("startup claims an abandoned chat but defers a live owner's turn until a successor takes over", async () => {
     const { reader, writer, manager, directories } = fixture()
-    // Both were left active; this process still owns the held one, and the
-    // abandoned one's owner record is gone the way a killed service leaves it.
-    const held = await manager.createChat({ name: "held", initialState: "active" })
     const abandoned = await manager.createChat({ name: "abandoned", initialState: "active" })
     removeOwnerPid(abandoned, directories.projectRoot)
-
-    const recovery = await recoverProject({ directories, reader, writer }, "ownerless")
-
-    expect(recovery.sessionIds).toEqual([abandoned])
-    expect(recovery.degraded).toEqual([])
-    expect(await manager.read(held)).toMatchObject({ lifecycleState: "active" })
-    expect(await manager.read(abandoned)).toMatchObject({ lifecycleState: "inactive" })
-  })
-
-  test("a successor recovers an active turn owned by its still-live predecessor", async () => {
-    const { reader, writer, manager, directories } = fixture()
     const id = await manager.createChat({ name: "predecessor", initialState: "active" })
     const session = await manager.read(id)
     if (session?.kind !== "chat") throw new Error("expected chat")
@@ -228,7 +214,9 @@ describe("project execution recovery after a generation closes", () => {
       const asked = await tree.appendMessages([{ kind: "user", content: "unfinished", origin: "human" }])
       if (asked.kind !== "committed") throw asked.cause
       const deferred = await recoverProject({ directories, reader, writer }, "ownerless")
-      expect(deferred.sessionIds).toEqual([])
+      expect(deferred.sessionIds).toEqual([abandoned])
+      expect(deferred.degraded).toEqual([])
+      expect(await manager.read(abandoned)).toMatchObject({ lifecycleState: "inactive" })
       expect(await manager.read(id)).toMatchObject({ lifecycleState: "active" })
       expect(await readChatTurnEnd(reader, session.conversationId)).toMatchObject({ recorded: false })
       const result = await recoverProject({ directories, reader, writer, predecessorPids: [process.pid] }, "ownerless")

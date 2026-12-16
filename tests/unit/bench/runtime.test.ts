@@ -149,8 +149,15 @@ describe("benchmark process runtime", () => {
     }
   });
 
-  it("acquires provider availability before dependency preparation, starts the module services before the first cell, and releases availability last", async () => {
+  it("starts services before the first cell and closes background work, Bash, services, generation and availability once in order", async () => {
     const order: string[] = [];
+    const hold: ForegroundBashHoldController = {
+      register: () => { throw new Error("not used"); },
+      release: () => false,
+      transferForReplacement: async () => {},
+      awaitSettlement: async () => { order.push("foreground-settled"); },
+      dispose: () => { order.push("foreground-disposed"); },
+    };
     const root = directory("benchmark-definitions-");
     const definitions = createInstalledDefinitionRegistry({
       projectRoot: root,
@@ -162,76 +169,23 @@ describe("benchmark process runtime", () => {
       async (_directories, { definitions: selectedDefinitions }) => {
         expect(selectedDefinitions).toBe(definitions);
         order.push("deps-prepared");
-        return preparedRuntime(async () => { order.push("generation-disposed"); }, order);
+        return {
+          ...preparedRuntime(async () => { order.push("generation-disposed"); }, order),
+          background: { ...background, close: async () => { order.push("background-closed"); } },
+          foregroundBashHold: hold,
+        };
       },
     ) });
 
     expect(order).toEqual(["availability-acquired", "deps-prepared", "module-services-started", "module-services-settled"]);
     expect(runtime.profileId).toBe("fixture");
-    expect(runtime.foregroundBashHold).toBe(foregroundBashHold);
+    expect(runtime.foregroundBashHold).toBe(hold);
     runtime.assertUsageAuthority(runtime.usageAuthority);
     await runtime[Symbol.asyncDispose]();
     await runtime[Symbol.asyncDispose]();
     expect(order).toEqual([
       "availability-acquired",
       "deps-prepared",
-      "module-services-started",
-      "module-services-settled",
-      "module-services-disposed",
-      "generation-disposed",
-      "availability-disposed",
-    ]);
-  });
-
-  it("creates foreground Bash ownership after generation validation", async () => {
-    const source = await Bun.file(new URL("../../../bench/shared/runtime.ts", import.meta.url)).text();
-    const registrations = [
-      "await launcher.dispose()",
-      "await configOwner.dispose()",
-      "usagePool.closeAdmission()",
-      "await residentUsage.release()",
-      "await usageOwner.settled()",
-      "await profileRuntime.dispose()",
-      "const deps = await profileRuntime.prepare()",
-      "if (stored) profileRuntime.assertGeneration(stored)",
-      "const background = createBackgroundExecutionOwner",
-      "const foregroundBashHold = createForegroundBashHoldController",
-      "const generationResources = resources.move()",
-    ];
-    let previous = -1;
-    for (const registration of registrations) {
-      const index = source.indexOf(registration);
-      expect(index, registration).toBeGreaterThan(previous);
-      previous = index;
-    }
-  });
-});
-
-describe("benchmark process runtime disposal", () => {
-  it("closes background execution, then foreground Bash, then the module services, before the generation", async () => {
-    const order: string[] = [];
-    const hold: ForegroundBashHoldController = {
-      register: () => { throw new Error("not used"); },
-      release: () => false,
-      transferForReplacement: async () => {},
-      awaitSettlement: async () => { order.push("foreground-settled"); },
-      dispose: () => { order.push("foreground-disposed"); },
-    };
-    const runtime = await createBenchmarkRuntime(process.cwd(), { composition: composition(order,
-      async () => ({
-        ...preparedRuntime(async () => { order.push("generation-disposed"); }, order),
-        background: {
-          ...background,
-          close: async () => { order.push("background-closed"); },
-        },
-        foregroundBashHold: hold,
-      }),
-    ) });
-
-    await runtime[Symbol.asyncDispose]();
-
-    expect(order).toEqual([
-      "availability-acquired",
       "module-services-started",
       "module-services-settled",
       "background-closed",

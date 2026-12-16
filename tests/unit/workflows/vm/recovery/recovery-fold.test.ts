@@ -61,21 +61,26 @@ async function recoveryOf(facts: readonly Row[]): Promise<WorkflowRecoveryClassi
   return readWorkflowRecovery(store.reader, workflowIdOf(facts))
 }
 
-/** Reads the history through one held reader, which advances by the facts
- *  committed since its last read and seeds again from the whole prefix when
- *  its fold cannot answer or a damaged row arrives. The answer at each read
- *  must equal the validators' answer for that whole prefix. By default the
- *  reader reads after every fact, which also covers prefixes inside a batch.
- *  Each seed is the one full read of the history, so the count of full reads
- *  is the count of seeds. */
-async function expectFoldMatchesValidators(facts: readonly Row[], readsAfter: readonly number[] = facts.map((_, index) => index + 1)) {
+/** The two readers advance independently. At a batch boundary both can use
+ *  the same fresh validation of the whole prefix. Count full reads only on
+ *  the reader that observes the real commits. */
+async function expectFoldMatchesValidators(facts: readonly Row[], options: { batchEnds?: readonly number[]; readsAfter?: readonly number[] } = {}) {
   const workflowId = workflowIdOf(facts)
   const held = historyStore()
   const counter = countStateRequests(held.reader)
-  for (const end of readsAfter) {
+  const byFact = options.batchEnds && historyStore()
+  for (const end of options.batchEnds ?? options.readsAfter ?? facts.map((_, index) => index + 1)) {
+    const expected = await recoveryOf(facts.slice(0, end))
+    if (byFact) {
+      for (let prefix = byFact.committed() + 1; prefix <= end; prefix++) {
+        byFact.commit(facts.slice(prefix - 1, prefix))
+        const classification = await readWorkflowRecovery(byFact.reader, workflowId)
+        expect({ prefix, classification }).toEqual({ prefix, classification: prefix === end ? expected : await recoveryOf(facts.slice(0, prefix)) })
+      }
+    }
     held.commit(facts.slice(held.committed(), end))
     const classification = await readWorkflowRecovery(counter.reader, workflowId)
-    expect({ end, classification }).toEqual({ end, classification: await recoveryOf(facts.slice(0, end)) })
+    expect({ end, classification }).toEqual({ end, classification: expected })
   }
   return { seeded: counter.take().filter(({ method }) => method === "readSlice").length }
 }
@@ -133,8 +138,7 @@ describe("workflow recovery fold", () => {
   for (const scenario of canonicalScenarios) {
     it(`answers as the validators do after every prefix of canonical run ${scenario.id}, and seeds only at its launch and its first proposal`, async () => {
       const { events, batchEnds } = await runCanonicalScenario(scenario)
-      await expectFoldMatchesValidators(events)
-      expect(await expectFoldMatchesValidators(events, batchEnds)).toEqual({ seeded: 2 })
+      expect(await expectFoldMatchesValidators(events, { batchEnds })).toEqual({ seeded: 2 })
     })
   }
 
@@ -206,21 +210,16 @@ describe("workflow recovery fold", () => {
   })
 
   it("reads the same control after the pruner removes a proposal batch's leading replace-only companion", async () => {
-    const resumedStore = async () => {
-      const store = createMemoryStore(initialFacts())
-      await recordProposal(store, { type: "START" })
-      await recordProposal(store, { type: "PAUSE", reason: "person" })
-      await recordProposal(store, { type: "RESUME", readers: {} })
-      return store
-    }
-    const complete = await resumedStore()
-    const pruned = await resumedStore()
+    const complete = createMemoryStore(initialFacts())
+    await recordProposal(complete, { type: "START" })
+    await recordProposal(complete, { type: "PAUSE", reason: "person" })
+    await recordProposal(complete, { type: "RESUME", readers: {} })
     // The resume batch is queue.state.changed, workflow.resumed, then the
     // terminal commit. A later queue state supersedes the leading companion, so
     // the pruner removes it and the batch then starts with a control fact.
-    const resumed = pruned.events.findIndex(({ type }) => type === "workflow.resumed")
-    expect(pruned.events[resumed - 1]?.type).toBe("queue.state.changed")
-    pruned.events.splice(resumed - 1, 1)
+    const resumed = complete.events.findIndex(({ type }) => type === "workflow.resumed")
+    expect(complete.events[resumed - 1]?.type).toBe("queue.state.changed")
+    const pruned = inMemoryEventReader(complete.events.toSpliced(resumed - 1, 1))
 
     const expected = await readWorkflowControl(asAsyncEventReadSurface(complete), "session")
     expect(expected.status).toBe("ready")
@@ -233,6 +232,7 @@ describe("workflow recovery fold", () => {
     const index = healthy.findLastIndex(({ type }) => type === "context.accumulated")
     const paused = healthy.map((fact, position) => position === index ? { ...fact, payload: {} } : fact)
     expect((await recoveryOf(paused)).plan.executable).toBe(false)
+    await expectFoldMatchesValidators(paused)
     expect((await readWorkflowControl(asAsyncEventReadSurface(inMemoryEventReader(paused)), id)).status).toBe("completed")
     const damaged = healthy.map((fact, position) => position === index ? corrupted(fact) : fact)
     const local = inMemoryEventReader(healthy)
@@ -243,7 +243,7 @@ describe("workflow recovery fold", () => {
     const facts = storedWorkflowFacts(repeatBoundHistory.map(parseWorkflowSessionFact))
     const proposals = facts.flatMap(({ type }, index) => type === "workflow.control.committed" ? [index + 1] : [])
     // The first read follows the first proposal, so the fold seeds once and advances through the run.
-    expect((await expectFoldMatchesValidators(facts, [...proposals, facts.length])).seeded).toBe(1)
+    expect((await expectFoldMatchesValidators(facts, { readsAfter: [...proposals, facts.length] })).seeded).toBe(1)
   })
 
   it("seeds again at a recovery root and advances the recovered run", async () => {
@@ -303,16 +303,7 @@ describe("workflow recovery fold", () => {
     const tooMany = Array.from({ length: 6 }, (_, index) => ({ id: `item-${index}` }))
     const { events, batchEnds } = await runCanonicalScenario({ ...scenario, outcomes: [{ ...source, handoff: { ...source.handoff, items: tooMany } }, ...rest] })
     expect(events.map(({ type }) => type)).toContain("group.expansion_rejected")
-    await expectFoldMatchesValidators(events)
-    expect((await expectFoldMatchesValidators(events, batchEnds)).seeded).toBe(2)
-  })
-
-  it("answers as the validators do when a readable context fact has a body this build rejects", async () => {
-    const healthy = await scenarioHistory("linear-three-phase-completion")
-    const index = healthy.findLastIndex(({ type }) => type === "context.accumulated")
-    const facts = healthy.map((fact, position) => position === index ? { ...fact, payload: {} } : fact)
-    expect((await recoveryOf(facts)).plan.executable).toBe(false)
-    await expectFoldMatchesValidators(facts)
+    expect((await expectFoldMatchesValidators(events, { batchEnds })).seeded).toBe(2)
   })
 
   it("holds a definition drift rejection until control moves on", async () => {

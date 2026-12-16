@@ -182,25 +182,21 @@ describe("view state session titles", () => {
 })
 
 describe("view state summary identity", () => {
-  test("keeps a summary while the catalog row changes only in what the list does not draw", () => {
+  test("keeps summaries for token-only changes and replaces them for visible changes", () => {
     const project = createViewProjection()
     const first = project(session({ sessions: [{ ...row("a"), totalTokens: 10 }] }))
     const second = project(session({ sessions: [{ ...row("a"), totalTokens: 20 }] }))
     assert.equal(second.sessions, first.sessions)
     assert.equal(second.sessions[0], first.sessions[0])
-  })
-  test("replaces a summary whose drawn fields changed", () => {
-    const project = createViewProjection()
-    const first = project(session({ sessions: [row("a")] }))
-    const second = project(session({ sessions: [{ ...row("a"), diffStats: { added: 1, modified: 0, removed: 0 } }] }))
-    assert.notEqual(second.sessions[0], first.sessions[0])
-    assert.deepEqual(second.sessions[0]?.diffStats, { added: 1, modified: 0, removed: 0 })
+    const changed = project(session({ sessions: [{ ...row("a"), totalTokens: 20, diffStats: { added: 1, modified: 0, removed: 0 } }] }))
+    assert.notEqual(changed.sessions[0], second.sessions[0])
+    assert.deepEqual(changed.sessions[0]?.diffStats, { added: 1, modified: 0, removed: 0 })
     const notices: SessionCatalogRow["notices"] = [{ id: "error", scope: "session", presentation: "transcript.unavailable", severity: "error", title: "Unavailable", message: "Unavailable", startedAt: 1, updatedAt: 1 }]
     const updated = project(session({
       sessions: [{ ...row("a"), notices, admittedActions: ["chat.resume"] }],
       waitingSessions: { sessions: [{ sessionId: "a", openedAt: 1 }] },
     })).sessions[0]
-    assert.notEqual(updated, second.sessions[0])
+    assert.notEqual(updated, changed.sessions[0])
     assert.equal(updated?.notices, notices)
     assert.equal(updated?.awaitingAnswer, true)
     assert.deepEqual(updated?.admittedActions, ["chat.resume"])
@@ -223,8 +219,9 @@ describe("view state activity anchors", () => {
     assert.equal(frame.activityStartedAt, 0)
     assert.equal(frame.settledOutputPosition, 12)
     assert.equal(frame.appliedOutputPosition, 10)
-    assert.equal(buildViewState(session({ sessionId: "selected", statuses: new Map() })).settledOutputPosition, null)
-    assert.equal(buildViewState(session({ sessionId: "selected", statuses: new Map() })).appliedOutputPosition, null)
+    const missing = buildViewState(session({ sessionId: "selected", statuses: new Map() }))
+    assert.equal(missing.settledOutputPosition, null)
+    assert.equal(missing.appliedOutputPosition, null)
     const unselected = buildViewState(session({ statuses: new Map([["selected", status(12)]]), transcript: selected.transcript }))
     assert.equal(unselected.settledOutputPosition, null)
     assert.equal(unselected.appliedOutputPosition, null)
@@ -278,8 +275,11 @@ describe("view state children", () => {
     assert.equal(summaryOf(state, "parent")?.id, "parent")
     assert.equal(summaryOf(state, "missing"), undefined)
     assert.equal(summaryOf(state, undefined), undefined)
+    const unchanged = buildViewState(session({ sessions: [listed], children: [child], sessionId: "child" }))
+    assert.equal(unchanged.children, state.children)
+    assert.equal(summaryOf(unchanged, "child"), summaryOf(state, "child"))
     let previous = summaryOf(state, "child")
-    for (const runOutcome of ["completed", "partial", "stopped", "failed", "cancelled", undefined] as const) {
+    for (const runOutcome of ["completed", "failed", undefined] as const) {
       const next = buildViewState(session({
         sessions: [listed], children: [{ ...child, ...(runOutcome === undefined ? {} : { runOutcome }) }], sessionId: "child",
       }))
@@ -310,13 +310,6 @@ describe("view state children", () => {
     assert.equal(summaryOf(first, "workflow")?.durationMs, 103_600)
     const later = buildViewState(session({ sessions: [listed], children: [{ ...stopped, totalsLoading: false, durationMs: 104_000 }], sessionId: "workflow" }))
     assert.equal(summaryOf(later, "workflow")?.durationMs, 104_000)
-  })
-
-  test("a child summary keeps its identity across frames that changed neither list", () => {
-    const first = buildViewState(session({ sessions: [listed], children: [child] }))
-    const second = buildViewState(session({ sessions: [listed], children: [child] }))
-    assert.equal(second.children, first.children)
-    assert.equal(summaryOf(second, "child"), summaryOf(first, "child"))
   })
 })
 

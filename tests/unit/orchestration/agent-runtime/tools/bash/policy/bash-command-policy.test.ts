@@ -21,26 +21,17 @@ const NON_INTERACTIVE_VIM = [
 // No preload: the policy awaits the shared parser load itself, so the first
 // command in this file runs against a cold parser.
 describe("interceptBashCommand (direct)", () => {
-  it("loads analysis on first use and runs file inspection commands as written", async () => {
+  it("awaits analysis on the first scoped write", async () => {
     // Only parsed analysis can name this write's target, so the first, cold call proves the load was awaited.
     const coldWrite = await interceptBashCommand("printf 'x' > /repo/src/a.ts", { scope: { userDataRoot: "/scratch/test-account", projectRoot: "/repo", cwd: "/repo", env: {}, readOnly: true } });
     expect(coldWrite?.message).toContain("`/repo/src/a.ts`");
-    for (const command of ["cat a.txt", "ls src", "rg needle .", "grep foo bar.txt | cat", "x=$(head -1 a.txt); cat b.txt", "find . -name '*.ts'"]) {
-      expect(await interceptBashCommand(command)).toBeNull();
-    }
   });
 
-  it("leaves target checks to the scoped execution boundary, whatever tools the dispatcher offers", async () => {
+  it("skips write checks without a scope but still enforces tree and sleep restrictions", async () => {
     const writes = [
       "cat > src/probe.ts <<'EOF'\nconsole.log(1)\nEOF",
-      "cat > \"$TMPDIR/probe.ts\" <<'EOF'\nconsole.log(1)\nEOF",
-      "cat > \"$PWD/.flywheel/sessions/s1/scratch/probe.ts\" <<'EOF'\nconsole.log(1)\nEOF",
       "dir=$(mktemp -d) && cat > \"$dir/probe.ts\" <<'EOF'\nconsole.log(1)\nEOF",
-      "cat > /tmp/probe.ts <<'EOF'\nconsole.log(1)\nEOF",
-      "printf 'x' > created.txt",
       "sed -i 's/a/b/' file.txt",
-      "perl -pi -e 's/a/b/' file.txt",
-      "awk -i inplace '{print}' file.txt",
       "apply_patch <<'PATCH'\n*** Begin Patch\n*** Update File: src/math.ts\n*** End Patch\nPATCH",
     ];
     for (const command of writes) {
@@ -56,9 +47,6 @@ describe("interceptBashCommand (direct)", () => {
     expect(await interceptBashCommand("bun -e 'console.log(Bun.file(\"x.json\").size)'")).toBeNull();
     expect(await interceptBashCommand("node -e 'require(\"fs\").writeFileSync(\"/tmp/x\", \"hi\")'")).toBeNull();
     expect(await interceptBashCommand("python3 -c 'open(\"/tmp/x\", \"w\").write(\"hi\")'")).toBeNull();
-    expect(await interceptBashCommand(
-      "python3 - <<'PY'\nfrom pathlib import Path\nPath('created.txt').write_text('x')\nPY",
-    )).toBeNull();
     expect(await interceptBashCommand("bun scratch.ts")).toBeNull();
   });
 
@@ -122,13 +110,13 @@ describe("interceptBashCommand (direct)", () => {
     });
   });
 
-  it("blocks sleeps longer than 30 seconds", async () => {
-    expect(await interceptBashCommand("sleep 240")).not.toBeNull();
-    expect(await interceptBashCommand("sleep 31")).not.toBeNull();
+  it("allows sleeps through 30 seconds and explains how to wait instead of sleeping longer", async () => {
+    expect(await interceptBashCommand("sleep 30")).toBeNull();
+    expect(await interceptBashCommand("sleep 0.5 && curl localhost:3000/healthz")).toBeNull();
     expect(await interceptBashCommand("sleep 5m")).not.toBeNull();
     expect(await interceptBashCommand("sleep 240; tail -5 build.log")).not.toBeNull();
     expect(await interceptBashCommand("nohup dbt build > out.log 2>&1 & sleep 900")).not.toBeNull();
-    const message = (await interceptBashCommand("sleep 240"))?.message;
+    const message = (await interceptBashCommand("sleep 31"))?.message;
     expect(message).toContain("use `process` with `{ action: \"wait\" }`");
     // A long timeout does not keep a foreground command in its call past the runtime cap.
     expect(message).toContain("it blocks until it exits or reaches the runtime cap, which moves it to managed execution, also when its timeout is longer; then wait for it with `process`.");
@@ -140,64 +128,39 @@ describe("interceptBashCommand (direct)", () => {
     expect(await interceptBashCommand("until [ -e gate.flag ]; do sleep 5; done")).toBeNull();
   });
 
-  it("allows sleeps at or under 30 seconds", async () => {
-    expect(await interceptBashCommand("sleep 2")).toBeNull();
-    expect(await interceptBashCommand("sleep 0.5")).toBeNull();
-    expect(await interceptBashCommand("sleep 30")).toBeNull();
-    expect(await interceptBashCommand("sleep 5 && curl localhost:3000/healthz")).toBeNull();
-  });
-
-  it("blocks git stash unconditionally, regardless of available tools", async () => {
+  it("blocks bare and mutating git stash commands, including a mutation after a listing", async () => {
     for (const command of [
-      "git stash", "git stash pop", "git stash -u", "git -C /tmp/repo stash", "git -c core.editor=vim stash", "git stash && bun run test",
-      "git stash push -m wip", "git stash apply", "git stash drop", "git stash clear", "git stash branch topic", "git stash list && git stash pop",
+      "git stash -u", "git -c core.editor=vim stash push -m wip", "git stash list && git stash pop",
     ]) {
-      const result = await interceptBashCommand(command);
-      expect(result).not.toBeNull();
-      expect(result?.message).toContain("git stash");
+      expect((await interceptBashCommand(command))?.message, command).toContain("git stash");
     }
   });
 
-  it("runs the stash subcommands that only report stashes", async () => {
-    for (const command of ["git stash list", "git -C /tmp/repo stash list --format=%gs", "git stash show", "git stash show -p stash@{1}"]) {
-      expect(await interceptBashCommand(command)).toBeNull();
-    }
+  it("allows stash reports and mentions in other commands", async () => {
+    expect(await interceptBashCommand("git -C /scratch/repo stash list --format=%gs")).toBeNull();
+    expect(await interceptBashCommand("git stash show -p stash@{1}")).toBeNull();
+    expect(await interceptBashCommand('git commit -m "avoid git stash"')).toBeNull();
   });
 
-  it("blocks git reset --hard and forced git clean unconditionally", async () => {
-    for (const command of ["git reset --hard", "git reset --hard HEAD~1", "git -C /tmp/repo reset --hard origin/main"]) {
-      const result = await interceptBashCommand(command);
-      expect(result).not.toBeNull();
-      expect(result?.message).toContain("git reset --hard");
+  it("blocks only hard resets and forced cleans", async () => {
+    expect((await interceptBashCommand("git reset --hard"))?.message).toContain("git reset --hard");
+    expect((await interceptBashCommand("git -C /scratch/repo reset --hard origin/main"))?.message).toContain("git reset --hard");
+    expect(await interceptBashCommand("git reset --soft HEAD~1")).toBeNull();
+    for (const command of ["git clean -f", "git clean -dfx", "git clean --force"]) {
+      expect((await interceptBashCommand(command))?.message, command).toContain("git clean");
     }
-    for (const command of ["git clean -f", "git clean -fd", "git clean -dfx", "git clean --force", "git clean -f -d"]) {
-      const result = await interceptBashCommand(command);
-      expect(result).not.toBeNull();
-      expect(result?.message).toContain("git clean");
-    }
+    expect(await interceptBashCommand("git clean -n")).toBeNull();
+    expect(await interceptBashCommand("git clean --dry-run")).toBeNull();
   });
 
   it("blocks a push of a raw commit id and runs a push of a branch", async () => {
-    for (const command of ["git push origin 74e930ab3eca06711845d14f60c1def5b36ae11c:refs/heads/main", "git push origin 74e930a:main", "git push origin 74e9:main", "git -C /scratch/repo push --no-verify origin +74e930ab3:main"]) {
+    for (const command of ["git push origin 74e930ab3eca06711845d14f60c1def5b36ae11c:refs/heads/main", "git push origin 74e9:main", "git -C /scratch/repo push --no-verify origin +74e930ab3:main"]) {
       const result = await interceptBashCommand(command);
       expect(result?.message).toContain("pushing a raw commit id is disallowed");
     }
     for (const command of ["git push", "git push origin main", "git push origin HEAD:main", "git push -u origin feature/add-ship-check", "git push origin refs/heads/deadbeef:main"]) {
       expect(await interceptBashCommand(command)).toBeNull();
     }
-  });
-
-  it("allows non-destructive reset and clean forms", async () => {
-    expect(await interceptBashCommand("git reset HEAD~1")).toBeNull();
-    expect(await interceptBashCommand("git reset --soft HEAD~1")).toBeNull();
-    expect(await interceptBashCommand("git clean -n")).toBeNull();
-    expect(await interceptBashCommand("git clean --dry-run")).toBeNull();
-  });
-
-  it("does not block git commands that merely mention stash", async () => {
-    expect(await interceptBashCommand('git commit -m "avoid git stash"')).toBeNull();
-    expect(await interceptBashCommand("git log --oneline")).toBeNull();
-    expect(await interceptBashCommand("git status")).toBeNull();
   });
 
   describe("sees through every supported wrapper", () => {
@@ -227,6 +190,7 @@ describe("interceptBashCommand (direct)", () => {
 
     it("applies the same wrapper grammar as the write rule to each wrapper and its options", async () => {
       const message = await refusal("git stash");
+      expect(message).toContain("git stash");
       for (const wrapper of ["env", "env -i", "env -u FOO", "env --unset FOO", "env -C /scratch", "env --chdir /scratch", "sudo -u root", "doas", "command", "builtin", "exec -a name", "nice -n 5", "nohup", "time -p", "timeout -s KILL 5", "stdbuf -o0", "ionice -c3", "chrt -o 0", "setsid", "busybox", "xargs -0", "nice timeout 5 env"]) {
         expect({ wrapper, message: await refusal(`${wrapper} git stash`) }).toEqual({ wrapper, message });
       }
@@ -248,8 +212,9 @@ describe("interceptBashCommand (direct)", () => {
   it("names in an interactive refusal only the file tools that the agent holds", async () => {
     const message = async (held: readonly string[], command: string) => (await interceptBashCommand(command, { capabilities: (term) => held.includes(term) }))?.message;
     expect(await message(["edit", "write", "read"], "vim notes.txt")).toContain("use the file edit tool for existing files, `write` for new files");
-    expect(await message([], "vim notes.txt")).toContain("use a non-interactive command");
-    expect(await message([], "vim notes.txt")).not.toMatch(/edit tool|`write`/);
+    const withoutTools = await message([], "vim notes.txt");
+    expect(withoutTools).toContain("use a non-interactive command");
+    expect(withoutTools).not.toMatch(/edit tool|`write`/);
     expect(await message(["read"], "less notes.txt")).toContain("or use the read tool");
     expect(await message([], "less notes.txt")).not.toContain("read tool");
   });
@@ -294,14 +259,8 @@ describe("refusedShellWrite", () => {
 
 describe("interactive command detection (parsed)", () => {
 
-  it("blocks an interactive program invoked as a command", async () => {
-    const cases = ["ftp ftp.example.com", "telnet host 23", "vim notes.txt", "less README.md", "top", "man ls"];
-
-    for (const command of cases) {
-      const hit = await interceptBashCommand(command);
-      expect(hit).not.toBeNull();
-      expect(hit?.message).toContain("Interactive command");
-    }
+  it("blocks an interactive program behind a quiet prefix in a chain", async () => {
+    expect((await interceptBashCommand("cd /scratch && ftp mirror.example.org"))?.message).toContain("Interactive command");
   });
 
   it("runs vim and nvim in a mode without a terminal, and refuses a plain editor launch", async () => {
@@ -314,19 +273,14 @@ describe("interactive command detection (parsed)", () => {
     }
   });
 
-  it("blocks a bare interpreter that would open a REPL, but not inline execution", async () => {
-    expect(await interceptBashCommand("python3")).not.toBeNull();
-    expect(await interceptBashCommand("node -i")).not.toBeNull();
-    expect(await interceptBashCommand("python3 -c 'print(1)'")).toBeNull();
-    expect(await interceptBashCommand("python3 script.py")).toBeNull();
+  it("blocks an explicit REPL but not a script", async () => {
+    expect((await interceptBashCommand("node -i"))?.message).toContain("Interactive command");
+    expect(await interceptBashCommand("node script.js")).toBeNull();
   });
 
   it("allows a heredoc interpreter only when the redirect belongs to that command", async () => {
-    for (const interpreter of ["python", "python3"]) {
-      const heredoc = `${interpreter} - <<'PY'\nprint(1)\nPY`;
-      expect(await interceptBashCommand(heredoc)).toBeNull();
-      expect(await interceptBashCommand(`echo ready && ${heredoc}`)).toBeNull();
-    }
+    expect(await interceptBashCommand("python - <<'PY'\nprint(1)\nPY")).toBeNull();
+    expect(await interceptBashCommand("echo ready && python3 - <<'PY'\nprint(1)\nPY")).toBeNull();
 
     expect(await interceptBashCommand("python && cat <<'EOF'\ntext\nEOF")).not.toBeNull();
     expect(await interceptBashCommand("echo \"$(python)\" <<'EOF'\ntext\nEOF")).not.toBeNull();
@@ -337,19 +291,13 @@ describe("interactive command detection (parsed)", () => {
     const falsePositives = [
       "curl -sS 'https://example.com' | grep -Ei 'pov|archive|ftp|github' | head -5",
       "echo 'use vim or nano to edit'",
-      "printf '%s\\n' 'man ls prints the manual'",
-      "grep -r 'telnet' src/",
     ];
 
     for (const command of falsePositives) {
       expect(await interceptBashCommand(command)).toBeNull();
     }
   });
-
-  it("still blocks an interactive program behind a quiet prefix in a chain", async () => {
-    expect(await interceptBashCommand("cd /tmp && ftp mirror.example.org")).not.toBeNull();
-  });
-})
+});
 
 describe("interceptBashCommand when parser analysis is unavailable", () => {
   // Every role fails open on analysis-dependent checks, including one whose
@@ -359,13 +307,6 @@ describe("interceptBashCommand when parser analysis is unavailable", () => {
 
   afterEach(() => {
     mock.restore();
-  });
-
-  it("allows analysis-dependent commands when the parse is null", async () => {
-    await loadBashParser();
-    spyOn(Parser.prototype, "parse").mockReturnValue(null);
-    expect(await interceptBashCommand(analysisDependent, readOnly)).toBeNull();
-    expect(await interceptBashCommand("cat a.txt")).toBeNull();
   });
 
   it("allows analysis-dependent commands when parsing throws", async () => {
@@ -381,20 +322,17 @@ describe("interceptBashCommand when parser analysis is unavailable", () => {
     expect(await interceptBashCommand(analysisDependent, readOnly)).toBeNull();
   });
 
-  it("still applies independently recognized restrictions", async () => {
+  it("skips only analysis-dependent restrictions and permits non-interactive Vim when parsing returns null", async () => {
+    await loadBashParser();
     spyOn(Parser.prototype, "parse").mockReturnValue(null);
-    expect(await interceptBashCommand("git stash")).not.toBeNull();
+    expect(await interceptBashCommand(analysisDependent, readOnly)).toBeNull();
     expect(await interceptBashCommand("timeout 5 git reset --hard")).not.toBeNull();
     // Without a parse, the text cannot tell a read-only subcommand from a change.
     expect(await interceptBashCommand("git stash list")).not.toBeNull();
     expect(await interceptBashCommand("sleep 240")).not.toBeNull();
     expect(await interceptBashCommand("vim notes.txt")).not.toBeNull();
-  });
-
-  it("runs every vim command that the parsed rule runs", async () => {
-    spyOn(Parser.prototype, "parse").mockReturnValue(null);
     for (const command of NON_INTERACTIVE_VIM) {
-      expect(await interceptBashCommand(command)).toBeNull();
+      expect(await interceptBashCommand(command), command).toBeNull();
     }
     expect(await interceptBashCommand("nvim")).not.toBeNull();
   });

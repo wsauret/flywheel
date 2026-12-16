@@ -9,9 +9,9 @@ import stat
 import sys
 import tarfile
 import tempfile
-import threading
 import time
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
 
@@ -131,17 +131,6 @@ class TakeSnapshotTest(unittest.TestCase):
         # The task image's PATH stays; only the shim's own virtual environment leaves it.
         self.assertEqual(environment["PATH"], "/runtime:/opt/task/bin:/usr/bin")
 
-    def test_the_trial_home_holds_the_config_and_states_the_benchmark_rules_as_user_global_instructions(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            work = Path(directory)
-            config = work / "config.toml"
-            config.write_text("[models]\n")
-            home = shim._install_home(work, config, "benchmark", Path(shim.__file__).parent / "benchmark-rules.md", self._image_home(work))
-            self.assertEqual((home / ".flywheel" / "flywheel.toml").read_text(), "[models]\n")
-            self.assertTrue((home / ".flywheel" / "auth" / "profiles" / "benchmark").is_dir())
-            # Flywheel reads `<HOME>/.agents/AGENTS.md` as user-global instructions, so the rule stays out of its product prompt.
-            self.assertEqual((home / ".agents" / "AGENTS.md").read_text(), BENCHMARK_RULES)
-
     def test_a_package_without_benchmark_rules_gives_a_trial_home_without_user_global_instructions(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
@@ -159,7 +148,7 @@ class TakeSnapshotTest(unittest.TestCase):
         (image_home / ".gitconfig").write_text("[user]\n")
         return image_home
 
-    def test_the_trial_home_shows_the_task_image_home_so_its_tool_caches_stay_in_place(self) -> None:
+    def test_trial_home_keeps_image_caches_but_uses_its_own_profile_config_and_rules(self) -> None:
         # Tools resolve their caches and user installs under HOME, so a trial
         # home that hid the image's home made pre-fetched modules and installed
         # toolchains look absent.
@@ -176,6 +165,7 @@ class TakeSnapshotTest(unittest.TestCase):
             self.assertTrue((home / "go" / "pkg" / "mod" / "cache").is_dir())
             # Flywheel's own account state stays in the trial home, which the evidence export reads.
             self.assertFalse((home / ".flywheel").is_symlink())
+            self.assertTrue((home / ".flywheel" / "auth" / "profiles" / "benchmark").is_dir())
             self.assertEqual((home / ".flywheel" / "flywheel.toml").read_text(), "[models]\n")
             self.assertEqual((home / ".agents" / "AGENTS.md").read_text(), BENCHMARK_RULES)
 
@@ -264,19 +254,6 @@ class PackageRuntimeTest(unittest.TestCase):
 
 
 class ExportEvidenceTest(unittest.TestCase):
-    def test_records_the_analysis_of_the_store_that_it_captures(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            _store(root / "project", "ordinary event")
-            logs, private = root / "logs", root / "private"
-            logs.mkdir()
-            private.mkdir(mode=0o700)
-            publication, withheld = shim.export_evidence(root / "project", private, logs, _executable(root), _analyzer(root))
-            self.assertIsNone(withheld)
-            self.assertEqual(sorted(path.name for path in logs.iterdir()), [shim.ANALYSIS_NAME])
-            self.assertEqual(json.loads((logs / shim.ANALYSIS_NAME).read_text())["store"], {"sha256": publication.sha256, "size": publication.size})
-            self.assertEqual(hashlib.sha256((private / ".flywheel" / "flywheel.sqlite").read_bytes()).hexdigest(), publication.sha256)
-
     def test_records_nothing_when_the_analysis_fails(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -293,35 +270,14 @@ class ExportEvidenceTest(unittest.TestCase):
 class RunShutdownTest(unittest.TestCase):
     """Drives `shim.run` with a stub child, as Flywheel behaves when Harbor closes stdin or sends SIGTERM."""
 
-    def _run(self, root: Path, export_command: list[str] | None = None, child_code: str = "pass") -> tuple[int, dict, float, bytes]:
-        """Run the shim on a Harbor input that holds one prompt and stays open, and return its status, summary, time, and Harbor output."""
+    def _run(self, root: Path, export_command: list[str] | None = None, child_code: str = "pass") -> tuple[int, dict, bytes]:
+        """Run the shim with one prompt and an open input. Return status, summary and Harbor output."""
         project, logs = root / "project", root / "logs"
         logs.mkdir(exist_ok=True)
         tools = root / "tools"
         tools.mkdir()
         _executable(tools)
         analyzer = _analyzer(tools)
-        harbor_in_read, harbor_in_write = os.pipe()
-        harbor_out_read, harbor_out_write = os.pipe()
-        os.write(harbor_in_write, json.dumps(PROMPT).encode() + b"\n")
-        harbor_in = os.fdopen(harbor_in_read, "rb")
-        self.addCleanup(os.close, harbor_out_read)
-        self.addCleanup(os.close, harbor_out_write)
-        self.addCleanup(os.close, harbor_in_write)
-        stubs = [
-            patch.object(shim, "read_build_record", lambda _root: {"build_id": "b" * 12, "flywheel_source": {"commit": "c" * 40}, "runtime_archive": {"path": "archive", "sha256": "d" * 64}, "flywheel_config": {"path": "config"}, "store_analyzer": {"path": str(analyzer)}, "benchmark_rules": None, "claude_engine": {"sha256": "e" * 64}}),
-            patch.object(shim, "_install_runtime", lambda _work, _archive, _engine: tools),
-            patch.object(shim, "_install_home", lambda work, *_: work / "home"),
-            patch.object(shim, "_child_command", lambda *_: [sys.executable, "-c", child_code]),
-        ]
-        self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
-        if export_command is not None:
-            stubs.append(patch.object(shim, "_command", lambda _step: export_command))
-        for stub in stubs:
-            stub.start()
-            self.addCleanup(stub.stop)
-        os.set_blocking(harbor_out_read, False)
-        self.harbor_output_at_summary = None
         real_summary = shim._write_run_summary
 
         def summary_then_note_output(*arguments, **keywords):
@@ -329,19 +285,48 @@ class RunShutdownTest(unittest.TestCase):
             self.harbor_output_at_summary = _drain(harbor_out_read)
             return written
 
-        summary_stub = patch.object(shim, "_write_run_summary", summary_then_note_output)
-        summary_stub.start()
-        self.addCleanup(summary_stub.stop)
-        started = time.monotonic()
-        status = shim.run({shim.SNAPSHOT_ENV: json.dumps(SNAPSHOT), "HOME": str(root)}, project, logs, root, harbor_in, harbor_out_write)
-        elapsed = time.monotonic() - started
-        output = self.harbor_output_at_summary + _drain(harbor_out_read)
-        return status, json.loads((logs / "flywheel-run-summary.json").read_text()), elapsed, output
+        with ExitStack() as run:
+            harbor_in_read, harbor_in_write = os.pipe()
+            harbor_in = run.enter_context(os.fdopen(harbor_in_read, "rb"))
+            # Close the writer first so the relay can leave its blocking read.
+            run.callback(os.close, harbor_in_write)
+            harbor_out_read, harbor_out_write = os.pipe()
+            run.callback(os.close, harbor_out_read)
+            run.callback(os.close, harbor_out_write)
+            os.set_blocking(harbor_out_read, False)
+            os.write(harbor_in_write, json.dumps(PROMPT).encode() + b"\n")
+            run.callback(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
+            run.enter_context(patch.object(shim, "read_build_record", lambda _root: {"build_id": "b" * 12, "flywheel_source": {"commit": "c" * 40}, "runtime_archive": {"path": "archive", "sha256": "d" * 64}, "flywheel_config": {"path": "config"}, "store_analyzer": {"path": str(analyzer)}, "benchmark_rules": None, "claude_engine": {"sha256": "e" * 64}}))
+            run.enter_context(patch.object(shim, "_install_runtime", lambda _work, _archive, _engine: tools))
+            run.enter_context(patch.object(shim, "_install_home", lambda work, *_: work / "home"))
+            run.enter_context(patch.object(shim, "_child_command", lambda *_: [sys.executable, "-c", child_code]))
+            run.enter_context(patch.object(shim, "_write_run_summary", summary_then_note_output))
+            if export_command is not None:
+                run.enter_context(patch.object(shim, "_command", lambda _step: export_command))
+            self.harbor_output_at_summary = None
+            status = shim.run({shim.SNAPSHOT_ENV: json.dumps(SNAPSHOT), "HOME": str(root)}, project, logs, root, harbor_in, harbor_out_write)
+            output = self.harbor_output_at_summary + _drain(harbor_out_read)
+            return status, json.loads((logs / "flywheel-run-summary.json").read_text()), output
 
-    def _sigterm_after(self, delay: float) -> None:
-        sender = threading.Timer(delay, os.kill, (os.getpid(), signal.SIGTERM))
-        sender.start()
-        self.addCleanup(sender.cancel)
+    def _stop_after_output(self, root: Path, lines: str, export_command: list[str] | None = None) -> tuple[dict, float]:
+        """Signal the shim after it has processed the child's last line, while the child is still running."""
+        relay_output = shim._Relay.relay_output
+        sent_at = None
+
+        def signal_after_output(relay, source):
+            nonlocal sent_at
+            relay_output(relay, source)
+            sent_at = time.monotonic()
+            os.kill(os.getpid(), signal.SIGTERM)
+
+        child = f"import os, sys, time; sys.stdin.readline(); sys.stdout.write({lines!r}); sys.stdout.flush(); os.close(1); time.sleep(30)"
+        with patch.object(shim._Relay, "relay_output", signal_after_output):
+            status, summary, output = self._run(root, export_command, child)
+        ended = time.monotonic()
+        self.assertEqual(status, 143)
+        self.assertEqual(output, lines.encode())
+        self.assertIsNotNone(sent_at)
+        return summary, ended - sent_at
 
     def test_records_the_store_analysis_and_publishes_the_analyzed_store_and_every_log(self) -> None:
         # The child writes a log file into the account home, as Flywheel's
@@ -352,18 +337,19 @@ class RunShutdownTest(unittest.TestCase):
             _store(root / "project", "ordinary event")
             (root / "project" / ".flywheel" / "log").mkdir()
             (root / "project" / ".flywheel" / "log" / "1-project.jsonl").write_text("{}\n")
-            status, summary, _, _ = self._run(root, child_code=child)
+            status, summary, _ = self._run(root, child_code=child)
             analysis = json.loads((root / "logs" / shim.ANALYSIS_NAME).read_text())
             evidence = root / "logs" / trial_runtime.EVIDENCE_DIR_NAME / ".flywheel"
             self.assertEqual(status, 0)
             self.assertNotIn("evidence_withheld", summary)
             self.assertEqual(summary["adapter_settlement"], "normal")
-            self.assertEqual(summary["evidence_sha256"], analysis["store"]["sha256"])
-            self.assertEqual(hashlib.sha256((evidence / "flywheel.sqlite").read_bytes()).hexdigest(), analysis["store"]["sha256"])
+            store = (evidence / "flywheel.sqlite").read_bytes()
+            self.assertEqual(analysis["store"], {"sha256": hashlib.sha256(store).hexdigest(), "size": len(store)})
+            self.assertEqual(analysis["store"], {"sha256": summary["evidence_sha256"], "size": summary["evidence_size"]})
+            self.assertEqual(sorted(path.name for path in (root / "logs").iterdir()), sorted([shim.ANALYSIS_NAME, "flywheel-run-summary.json", trial_runtime.EVIDENCE_DIR_NAME]))
             self.assertEqual(sorted(path.name for path in (evidence / "log").iterdir()), ["1-project.jsonl", "2-account.jsonl"])
             self.assertEqual(summary["debug_evidence"], {"published": [".flywheel/flywheel.sqlite", ".flywheel/log/1-project.jsonl", ".flywheel/log/2-account.jsonl"], "withheld": {}})
             self.assertEqual(stat.S_IMODE((evidence / "flywheel.sqlite").stat().st_mode), 0o600)
-            self.assertFalse((root / "logs" / "state").exists())
 
     def test_withholds_evidence_that_holds_a_snapshot_credential_and_names_only_its_kind(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -382,7 +368,7 @@ class RunShutdownTest(unittest.TestCase):
             (root / "outside" / "auth.json").write_text(SNAPSHOT_KEY)
             (evidence / "log" / "link.jsonl").symlink_to(root / "outside" / "auth.json")
             (evidence.parent / "escape").symlink_to(root / "outside", target_is_directory=True)
-            status, summary, _, _ = self._run(root)
+            status, summary, _ = self._run(root)
             self.assertEqual(status, 0)
             self.assertTrue(summary["evidence_exported"])
             self.assertTrue((root / "logs" / shim.ANALYSIS_NAME).exists())
@@ -411,7 +397,7 @@ class RunShutdownTest(unittest.TestCase):
             outside.mkdir()
             (root / "logs").mkdir()
             (root / "logs" / trial_runtime.EVIDENCE_DIR_NAME).symlink_to(outside, target_is_directory=True)
-            status, summary, _, _ = self._run(root)
+            status, summary, _ = self._run(root)
             self.assertEqual(status, 0)
             self.assertTrue(summary["evidence_exported"])
             self.assertEqual(summary["debug_evidence"], {"failed": "publish_failed:exit_1"})
@@ -444,7 +430,7 @@ class RunShutdownTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(shim.tempfile, "mkdtemp", refuse_evidence):
             root = Path(directory).resolve()
             _store(root / "project", "ordinary event")
-            status, summary, _, _ = self._run(root)
+            status, summary, _ = self._run(root)
             self.assertEqual(status, 0)
             self.assertEqual(summary["evidence_withheld"], "export_failed:OSError")
             self.assertEqual(summary["debug_evidence"], {"failed": "publish_failed:OSError"})
@@ -457,7 +443,7 @@ class RunShutdownTest(unittest.TestCase):
             log.mkdir()
             (log / "1-project.jsonl").write_text("{}\n")
             os.mkfifo(log / "2-fifo.jsonl", 0o600)
-            status, summary, _, _ = self._run(root)
+            status, summary, _ = self._run(root)
             self.assertEqual(status, 0)
             self.assertEqual(summary["debug_evidence"], {"published": [".flywheel/flywheel.sqlite", ".flywheel/log/1-project.jsonl"], "withheld": {".flywheel/log/2-fifo.jsonl": "unsafe_source"}})
 
@@ -476,7 +462,7 @@ class RunShutdownTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             _store(root / "project", "ordinary event")
-            status, summary, _, output = self._run(root, child_code=child)
+            status, summary, output = self._run(root, child_code=child)
             self.assertEqual(status, 0)
             self.assertEqual(summary["adapter_settlement"], "normal")
             self.assertTrue(summary["evidence_exported"])
@@ -496,17 +482,14 @@ class RunShutdownTest(unittest.TestCase):
         # inside that window even when the child is still running at SIGTERM.
         # The publication that the deadline kills leaves the whole files of the
         # last snapshot and no partial copy in the evidence that Harbor collects.
-        sigterm_delay = 0.3
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             _store(root / "project", "ordinary event")
             log = _evidence_log(root / "logs")
             (log / "1-project.jsonl").write_text("{}\n")
             (log / f".1-project.jsonl{trial_runtime._PARTIAL_INFIX}0123456789abcdef").write_text("{")
-            self._sigterm_after(sigterm_delay)
-            status, summary, elapsed, _ = self._run(root, [sys.executable, "-c", "import time; time.sleep(30)"], "import time; time.sleep(30)")
-            self.assertEqual(status, 143)
-            self.assertLess(elapsed - sigterm_delay, 2)
+            summary, elapsed = self._stop_after_output(root, "", [sys.executable, "-c", "import time; time.sleep(30)"])
+            self.assertLess(elapsed, 2)
             self.assertEqual(summary["adapter_settlement"], "harbor-cancellation")
             self.assertEqual(summary["evidence_withheld"], "export_deadline")
             self.assertEqual(summary["debug_evidence"], {"failed": "publish_deadline"})
@@ -539,7 +522,7 @@ class RunShutdownTest(unittest.TestCase):
                 "shutil.copy(os.path.join(evidence, 'flywheel.sqlite'), collected)\n"
                 "for name in os.listdir(os.path.join(evidence, 'log')): shutil.copy(os.path.join(evidence, 'log', name), os.path.join(collected, 'log'))\n"
             )
-            status, _, _, _ = self._run(root, child_code=child)
+            status, _, _ = self._run(root, child_code=child)
             self.assertEqual(status, 0)
             image = (collected / "flywheel.sqlite").read_bytes()
             self.assertEqual((image[18], image[19]), (1, 1))
@@ -551,30 +534,28 @@ class RunShutdownTest(unittest.TestCase):
                 connection.close()
             self.assertEqual(sorted(path.name for path in (collected / "log").iterdir()), ["1-project.jsonl"])
 
-    def test_a_sigterm_after_a_settled_answer_is_a_normal_end(self) -> None:
+    def test_sigterm_cancels_only_a_prompt_without_a_settled_answer(self) -> None:
         # Flywheel answers only a settled turn: a model reply with background
         # work still running streams an update and no answer. Only the answer
         # to a prompt counts; an error to another request settles nothing.
         cases = (
-            ("answered", {"jsonrpc": "2.0", "id": 2, "result": {"stopReason": "end_turn"}}, "normal"),
-            ("failed", {"jsonrpc": "2.0", "id": 2, "error": {"code": -32603, "message": "The turn ended before it completed"}}, "normal"),
-            ("unanswered", {"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "root", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Done."}}}}, "harbor-cancellation"),
-            ("cancelled", {"jsonrpc": "2.0", "id": 2, "result": {"stopReason": "cancelled"}}, "harbor-cancellation"),
-            ("another request failed", {"jsonrpc": "2.0", "id": 1, "error": {"code": -32601, "message": "Method not found"}}, "harbor-cancellation"),
+            ("answered", [{"id": 2, "result": {"stopReason": "end_turn"}}], "normal"),
+            ("failed", [{"id": 2, "error": {"code": -32603, "message": "The turn ended before it completed"}}], "normal"),
+            ("cancelled", [
+                {"method": "session/update", "params": {"sessionId": "root", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Done."}}}},
+                {"id": 1, "error": {"code": -32601, "message": "Method not found"}},
+                {"id": 2, "result": {"stopReason": "cancelled"}},
+            ], "harbor-cancellation"),
         )
-        for name, message, settlement in cases:
+        for name, messages, settlement in cases:
             with self.subTest(name), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory).resolve()
                 _store(root / "project", "ordinary event")
-                self._sigterm_after(0.3)
-                line = json.dumps(message) + "\n"
-                child = f"import sys, time; sys.stdin.readline(); sys.stdout.write({line!r}); sys.stdout.flush(); time.sleep(30)"
-                status, summary, _, output = self._run(root, child_code=child)
-                self.assertEqual(status, 143)
+                lines = "".join(json.dumps({"jsonrpc": "2.0", **message}) + "\n" for message in messages)
+                summary, _ = self._stop_after_output(root, lines)
                 self.assertEqual(summary["adapter_settlement"], settlement)
                 self.assertEqual(summary["captured_after_cancellation"], settlement != "normal")
                 self.assertTrue(summary["evidence_exported"])
-                self.assertEqual(output, line.encode())
 
 
 class SettledEvidenceExportTest(unittest.TestCase):
@@ -601,32 +582,22 @@ class SettledEvidenceExportTest(unittest.TestCase):
         connection.commit()
         return connection
 
-    def test_publishes_a_verified_private_copy(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            workspace, _, evidence = self._workspace(Path(directory))
-            publication = trial_runtime._export_settled_sqlite(workspace, evidence)
-            exported = evidence / ".flywheel" / "flywheel.sqlite"
-            self.assertEqual(publication.sha256, hashlib.sha256(exported.read_bytes()).hexdigest())
-            self.assertEqual(stat.S_IMODE(exported.stat().st_mode), 0o600)
-            connection = sqlite3.connect(exported)
-            try:
-                self.assertEqual(connection.execute("SELECT value FROM facts").fetchone(), ("trusted",))
-            finally:
-                connection.close()
-
     def test_publishes_committed_rows_that_exist_only_in_the_wal(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             workspace, database, evidence = self._workspace(Path(directory))
             connection = self._wal(database)
             try:
                 self.assertTrue(database.with_name(f"{database.name}-wal").exists())
-                trial_runtime._export_settled_sqlite(workspace, evidence)
+                publication = trial_runtime._export_settled_sqlite(workspace, evidence)
             finally:
                 connection.close()
             # Only the store file is published, so its header must claim rollback
             # journaling: an in-memory open, as the analysis makes, refuses a
             # WAL-mode image because it cannot reach the sidecars.
-            image = (evidence / ".flywheel" / "flywheel.sqlite").read_bytes()
+            store = evidence / ".flywheel" / "flywheel.sqlite"
+            image = store.read_bytes()
+            self.assertEqual(publication.sha256, hashlib.sha256(image).hexdigest())
+            self.assertEqual(stat.S_IMODE(store.stat().st_mode), 0o600)
             self.assertEqual((image[18], image[19]), (1, 1))
             exported = sqlite3.connect(":memory:")
             try:

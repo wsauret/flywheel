@@ -37,10 +37,7 @@ const writer = persona("writer", "implementer", { tools: ["read", "memory"] })
 const lead = persona("lead", "lead", { subagentRoles: ["implementer"] })
 /** One grant hop from `reviewer`, which requires a skill. */
 const coordinator = persona("coordinator", "coordinator", { subagentRoles: ["lead", "reviewer"] })
-/** Requires a skill, two grant hops below `director`. */
-const drafter = persona("drafter", "drafter", { requiredSkills: ["code-review"] })
-const editor = persona("editor", "editor", { subagentRoles: ["drafter"] })
-const director = persona("director", "director", { subagentRoles: ["editor"] })
+const director = persona("director", "director", { subagentRoles: ["coordinator"] })
 const ping = persona("ping", "ping", { subagentRoles: ["pong"] })
 const pong = persona("pong", "pong", { requiredSkills: ["code-review"], subagentRoles: ["ping"] })
 
@@ -108,23 +105,18 @@ async function snapshotOf(capabilities: readonly ModuleId[], options: Parameters
   return (await owner(capabilities, options)).snapshot()
 }
 
-test("availability retains the project revision that owns its personas", async () => {
-  const personas = personaRevision(reviewer, writer)
-  const snapshot = await snapshotOf(["workflows", "skills", "subagents"], { personas })
-
-  expect(snapshot.definitionRevision.personaRevision).toBe(personas)
-  expect(snapshot.availablePersonas.get("reviewer")).toBe(personas.personas.get("reviewer"))
-})
-
 describe("definition availability", () => {
-  test("full selection makes every installed definition available", async () => {
-    const snapshot = await snapshotOf(["workflows", "skills", "subagents", "learning", "background-commands"])
+  test("full selection publishes skills and personas from the captured project revision", async () => {
+    const personas = personaRevision(reviewer, writer)
+    const snapshot = await snapshotOf(["workflows", "skills", "subagents", "learning", "background-commands"], { personas })
+    expect(snapshot.definitionRevision.personaRevision).toBe(personas)
+    expect(snapshot.availablePersonas.get("reviewer")).toBe(personas.personas.get("reviewer"))
     expect(snapshot.skills.get("plain")?.available).toBe(true)
     expect(snapshot.personas.get("reviewer")?.available).toBe(true)
     expect([...snapshot.availablePersonas.keys()].sort()).toEqual(["reviewer", "writer"])
   })
 
-  test("skills off makes every skill unavailable with one reason", async () => {
+  test("a disabled skill names the missing capability and how to enable it", async () => {
     const snapshot = await snapshotOf(["workflows", "subagents"])
     const skill = snapshot.skills.get("plain")
     expect(skill?.available).toBe(false)
@@ -132,66 +124,35 @@ describe("definition availability", () => {
     expect(skill?.reason).toBe("skills is turned off. Turn it on in Settings, or remove it from disabled_modules in flywheel.toml")
   })
 
-  test("workflows off leaves skills available", async () => {
-    const snapshot = await snapshotOf(["skills", "subagents"])
-    expect(snapshot.skills.get("plain")?.available).toBe(true)
-  })
-
-  test("a skill with authored agent slots requires subagents", async () => {
-    const snapshot = await snapshotOf(["skills", "workflows"])
+  test("agent slots require subagents for the skill, its dependents and workflows that bind it", async () => {
+    const captured = (await owner(["skills", "workflows"])).capture()
+    const { snapshot } = captured
     expect(snapshot.skills.get("plain")?.available).toBe(true)
     expect(snapshot.skills.get("delegating")?.missing).toEqual(["subagents"])
     expect(snapshot.skills.get("delegating")?.reason).toBe("subagents is turned off. Turn it on in Settings, or remove it from disabled_modules in flywheel.toml")
-  })
-
-  test("a skill dependency requirement is transitive", async () => {
-    const snapshot = await snapshotOf(["skills", "workflows"])
     expect(snapshot.skills.get("composed")?.missing).toEqual(["subagents"])
-  })
-
-  test("a workflow derives requirements through its bindings and their persona closures", async () => {
-    const captured = (await owner(["skills", "workflows"])).capture()
     expect(captured.workflowRequirements(workflow("plain-flow", ["plain"]))).toEqual(["skills", "workflows"])
     expect(captured.workflowRequirements(workflow("delegating-flow", ["delegating"]))).toEqual(["skills", "subagents", "workflows"])
   })
 
-  test("a cyclic dependency terminates and stays available", async () => {
+  test("plain and cyclic skills stay available without workflows", async () => {
     const snapshot = await snapshotOf(["skills"])
+    expect(snapshot.skills.get("plain")?.available).toBe(true)
     expect(snapshot.skills.get("cyclic-a")?.available).toBe(true)
     expect(snapshot.skills.get("cyclic-b")?.available).toBe(true)
   })
 
-  test("a persona derives requirements from requiredSkills and dispatchability, and its declared tools are a ceiling, not a requirement", async () => {
-    const withSubagents = await snapshotOf(["skills", "subagents"])
-    expect(withSubagents.personas.get("reviewer")?.available).toBe(true)
-    // Learning, which serves the declared memory tool, is off: the persona stays.
-    expect(withSubagents.personas.get("writer")?.available).toBe(true)
-
-    const withoutSkills = await snapshotOf(["subagents"])
+  test("required skills propagate through nested grants but declared tools do not require their modules", async () => {
+    const personas = personaRevision(reviewer, writer, lead, coordinator, director)
+    const withoutSkills = await snapshotOf(["subagents"], { personas })
     expect(withoutSkills.personas.get("reviewer")?.missing).toEqual(["skills"])
-    expect(withoutSkills.personas.get("writer")?.available).toBe(true)
+    expect(withoutSkills.personas.get("coordinator")?.missing).toEqual(["skills"])
+    expect(withoutSkills.personas.get("director")?.missing).toEqual(["skills"])
+    // Learning serves the memory tool that writer declares, but that list is only a ceiling.
+    expect([...withoutSkills.availablePersonas.keys()].sort()).toEqual(["lead", "writer"])
 
-    const withoutSubagents = await snapshotOf(["skills", "learning"])
-    expect(withoutSubagents.personas.get("reviewer")?.missing).toEqual(["subagents"])
-    expect([...withoutSubagents.availablePersonas.keys()]).toEqual([])
-  })
-
-  test("a persona requires what the personas its roles grant require", async () => {
-    const personas = personaRevision(reviewer, writer, lead, coordinator)
-    const snapshot = await snapshotOf(["subagents"], { personas })
-    // coordinator grants the reviewer role, and the only reviewer requires a skill.
-    expect(snapshot.personas.get("coordinator")?.missing).toEqual(["skills"])
-    expect([...snapshot.availablePersonas.keys()].sort()).toEqual(["lead", "writer"])
-  })
-
-  test("a persona requirement carries through nested role grants", async () => {
-    const personas = personaRevision(drafter, editor, director)
-    // director -> editor -> drafter for Skills.
-    const nested = await snapshotOf(["subagents"], { personas })
-    expect(nested.personas.get("director")?.missing).toEqual(["skills"])
-
-    const whole = await snapshotOf(["subagents", "skills"], { personas })
-    expect(whole.personas.get("director")?.available).toBe(true)
+    const enabled = await snapshotOf(["subagents", "skills"], { personas })
+    expect([...enabled.availablePersonas.keys()].sort()).toEqual(["coordinator", "director", "lead", "reviewer", "writer"])
   })
 
   test("a role grant cycle terminates and folds both members' requirements", async () => {
@@ -209,6 +170,7 @@ describe("definition availability", () => {
     const snapshot = await snapshotOf(["skills", "learning"], { personas })
 
     expect([...snapshot.availablePersonas.keys()]).toEqual([])
+    expect(snapshot.personas.get("reviewer")?.missing).toEqual(["subagents"])
     expect(snapshot.personas.get("coordinator")?.missing).toEqual(["subagents"])
   })
 
@@ -223,19 +185,28 @@ describe("definition availability", () => {
     expect(disabled.skills.get("invocable")).toMatchObject({ modelInvocable: false })
   })
 
-  test("a refresh observes a newly published project revision; an admitted snapshot does not", async () => {
+  test("admission uses the published revision without rereading it and keeps it through a refresh", async () => {
+    let reads = 0
     let definitions = projectRevision(personaRevision(reviewer))
     const availability = await createDefinitionAvailability({
-      definitions: { captureRevision: () => definitions },
+      definitions: { captureRevision: () => { reads += 1; return definitions } },
       modules: repoModules,
       capabilities: { state: () => moduleDescriptor(["skills", "subagents", "learning"], ["skills", "subagents", "learning"], true) },
     })
-    const admitted = availability.snapshot()
-    expect([...admitted.availablePersonas.keys()]).toEqual(["reviewer"])
+    expect(reads).toBe(1)
+    const published = availability.snapshot()
+    const captured = availability.capture()
+    expect(captured.underGrant(grantOf(["skills", "subagents", "learning"]))).toBe(published)
+    const narrowed = captured.underGrant(grantOf(["skills"]))
+    expect(narrowed.definitionRevision).toBe(definitions)
+    expect(narrowed.personas.get("reviewer")?.missing).toEqual(["subagents"])
+    expect(reads).toBe(1)
+    expect([...published.availablePersonas.keys()]).toEqual(["reviewer"])
 
     definitions = projectRevision(personaRevision(reviewer, writer))
-    expect([...admitted.availablePersonas.keys()]).toEqual(["reviewer"])
     expect([...(await availability.refresh()).availablePersonas.keys()].sort()).toEqual(["reviewer", "writer"])
+    expect([...published.availablePersonas.keys()]).toEqual(["reviewer"])
+    expect(captured.underGrant(grantOf(["skills", "subagents", "learning"]))).toBe(published)
   })
 
   test("a refresh republishes the snapshot and notifies only on a change", async () => {
@@ -248,7 +219,8 @@ describe("definition availability", () => {
     })
     const seen: number[] = []
     availability.onChange((snapshot) => { seen.push(snapshot.capabilities.length) })
-    expect(await availability.refresh()).toBe(availability.snapshot())
+    const published = availability.snapshot()
+    expect(await availability.refresh()).toBe(published)
     expect(seen).toEqual([])
 
     capabilities = []
@@ -256,30 +228,6 @@ describe("definition availability", () => {
     expect(seen).toEqual([0])
   })
 
-  test("admission captures the published project revision without another source read", async () => {
-    let reads = 0
-    const definitions = projectRevision(personaRevision(reviewer, writer))
-    const availability = await createDefinitionAvailability({
-      definitions: { captureRevision: () => { reads += 1; return definitions } },
-      modules: repoModules,
-      capabilities: { state: () => moduleDescriptor(["skills", "subagents", "learning"], ["skills", "subagents", "learning"], true) },
-    })
-    expect(reads).toBe(1)
-
-    const published = availability.snapshot()
-    const captured = availability.capture()
-    expect(captured.underGrant(grantOf(["skills", "subagents", "learning"]))).toBe(published)
-    const narrowed = captured.underGrant(grantOf(["skills"]))
-    expect(narrowed.definitionRevision).toBe(definitions)
-    expect(narrowed.personas.get("reviewer")?.missing).toEqual(["subagents"])
-    expect(reads).toBe(1)
-  })
-
-  test("a refresh of an unchanged project revision publishes the same snapshot", async () => {
-    const availability = await owner(["skills", "subagents", "learning"])
-    const published = availability.snapshot()
-    expect(await availability.refresh()).toBe(published)
-  })
 })
 
 describe("agent types turned off", () => {
@@ -295,16 +243,9 @@ describe("agent types turned off", () => {
   const available = async (disabledTypes: readonly string[], skills?: SkillRegistryRevision) =>
     [...(await snapshotOf(ALL, { personas, disabledTypes, ...(skills ? { skills } : {}) })).availablePersonas.keys()].sort()
 
-  test("a role turns off its personas, with a reason that names the type and the key", async () => {
-    const snapshot = await snapshotOf(ALL, { personas, disabledTypes: ["advisor"] })
-    expect(snapshot.personas.get("advisor")).toMatchObject({ available: false, missing: [], reason: offReason("advisor") })
-    expect(snapshot.disabledTypes).toEqual(["advisor"])
-    expect([...snapshot.availablePersonas.keys()].sort()).toEqual(["explorer", "general", "reviewer-code-quality", "reviewer-code-security", "triager"])
-  })
-
   test("the parent role reviewer turns off every reviewer role, and one reviewer role turns off alone", async () => {
-    expect(await available(["reviewer"])).toEqual(["advisor", "explorer", "general", "triager"])
     const parent = await snapshotOf(ALL, { personas, disabledTypes: ["reviewer"] })
+    expect([...parent.availablePersonas.keys()].sort()).toEqual(["advisor", "explorer", "general", "triager"])
     expect(parent.personas.get("reviewer-code-security")?.reason).toBe(offReason("reviewer"))
     expect(await available(["reviewer-security"])).toEqual(["advisor", "explorer", "general", "reviewer-code-quality", "triager"])
   })
@@ -314,9 +255,11 @@ describe("agent types turned off", () => {
     expect(await available(["triage"])).toEqual(["advisor", "explorer", "general", "reviewer-code-quality", "reviewer-code-security"])
   })
 
-  test("a type that is off leaves a grant, and the persona that grants it stays available", async () => {
-    // general grants the explorer role.
-    expect(await available(["explorer"])).toEqual(["advisor", "general", "reviewer-code-quality", "reviewer-code-security", "triager"])
+  test("disabling a granted role names the type and keeps its grantor available", async () => {
+    const snapshot = await snapshotOf(ALL, { personas, disabledTypes: ["explorer"] })
+    expect(snapshot.personas.get("explorer")).toMatchObject({ available: false, missing: [], reason: offReason("explorer") })
+    expect(snapshot.disabledTypes).toEqual(["explorer"])
+    expect([...snapshot.availablePersonas.keys()].sort()).toEqual(["advisor", "general", "reviewer-code-quality", "reviewer-code-security", "triager"])
   })
 
   test("a skill that declares an agent whose type is off is unavailable with that reason, through its dependents too", async () => {

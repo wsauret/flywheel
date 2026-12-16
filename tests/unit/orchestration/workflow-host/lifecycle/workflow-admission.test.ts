@@ -113,24 +113,8 @@ describe("workflow admission", () => {
     expect((await admitWorkflowOperation({ capabilities: wired.capabilities, availability: wired.availability, operation: "the plain-flow workflow", resolve: () => ({ ok: true, workflow }) })).ok).toBe(true)
   })
 
-  test("admits the definition's complete transitive requirement set in one request", async () => {
-    const wired = await harness(FULL)
-
-    const admission = await admitWorkflowOperation({
-      capabilities: wired.capabilities,
-      availability: wired.availability,
-      operation: "the delegating-flow workflow",
-      resolve: () => ({ ok: true, workflow: workflows.get("delegating-flow")! }),
-    })
-
-    expect(admission.ok).toBe(true)
-    expect(wired.requests).toEqual([{ operation: "the delegating-flow workflow", required: ["skills", "subagents", "workflows"] }])
-    if (!admission.ok) throw new Error(admission.reason)
-    expect(admission.grant.required).toEqual(["skills", "subagents", "workflows"])
-  })
-
-  test("admits the requirement closure of a definition that no registry holds", async () => {
-    const wired = await harness(FULL)
+  test("admits an unregistered definition's transitive requirements once and keeps the grant when settings change", async () => {
+    const wired = await harness(FULL, (change) => { change([]) })
     const authored = { ...workflows.get("delegating-flow")!, id: "authored-flow", name: "Authored flow" }
 
     const admission = await admitWorkflowOperation({
@@ -143,6 +127,10 @@ describe("workflow admission", () => {
     expect(wired.requests).toEqual([{ operation: "the workflow file authored.workflow.yaml", required: ["skills", "subagents", "workflows"] }])
     if (!admission.ok) throw new Error(admission.reason)
     expect(admission.workflow).toBe(authored)
+    expect(admission.grant.required).toEqual(["skills", "subagents", "workflows"])
+    expect(admission.availability.capabilities).toEqual(["skills", "subagents", "workflows"])
+    expect(admission.availability.skills.get("delegating")?.available).toBe(true)
+    expect([...admission.availability.availablePersonas.keys()]).toEqual(["reviewer"])
   })
 
   test("names the operation in a definition refusal and admits nothing", async () => {
@@ -158,24 +146,6 @@ describe("workflow admission", () => {
 
     expect(admission).toEqual({ ok: false, reason: "the workflow file bad.workflow.yaml is unavailable: the file is not valid", diagnostics })
     expect(wired.requests).toEqual([])
-  })
-
-  test("derives the admitted availability from the grant, never a later live read", async () => {
-    // The write lands in the window between the grant and the capture.
-    const wired = await harness(FULL, (change) => { change([]) })
-
-    const admission = await admitWorkflowOperation({
-      capabilities: wired.capabilities,
-      availability: wired.availability,
-      operation: "the delegating-flow workflow",
-      resolve: () => ({ ok: true, workflow: workflows.get("delegating-flow")! }),
-    })
-
-    expect(admission.ok).toBe(true)
-    if (!admission.ok) throw new Error(admission.reason)
-    expect(admission.availability.capabilities).toEqual(["skills", "subagents", "workflows"])
-    expect(admission.availability.skills.get("delegating")?.available).toBe(true)
-    expect([...admission.availability.availablePersonas.keys()]).toEqual(["reviewer"])
   })
 
   test("keeps one project revision across awaited capability admission", async () => {

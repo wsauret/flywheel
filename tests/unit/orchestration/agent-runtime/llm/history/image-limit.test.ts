@@ -51,23 +51,20 @@ describe("replayed images past the model's image limit", () => {
     expect(planHistoryLowering(screenshots(30), limited)).toEqual([]);
   });
 
-  test("passing the limit replaces the oldest images down to half the limit, user attachments and tool results alike", () => {
-    const lowered = lowerProviderHistory(screenshots(31), limited);
+  test("passing the limit replaces the oldest images down to half the limit and keeps that prefix until the next cut", () => {
+    const history = screenshots(31);
+    const kinds = history.map((message) => message.kind);
+    const lowered = lowerProviderHistory(history, limited);
     expect(keptImages(lowered)).toEqual(range(16, 31));
     expect(notes(lowered)).toBe(16);
     // The note takes the image's place, so each message keeps its role, its pairing, and its other blocks.
-    expect(lowered.map((message) => message.kind)).toEqual(lowerProviderHistory(screenshots(31), unlimited).map((message) => message.kind));
+    expect(lowered.map((message) => message.kind)).toEqual(kinds);
     expect(lowered[0]).toEqual({ kind: "user", content: [{ type: "text", text: "look 0" }, { type: "text", text: IMAGE_REMOVED }] });
     expect(lowered[2]).toEqual({ kind: "toolResult", toolUseId: "call-1", content: [{ type: "text", text: "shot 1" }, { type: "text", text: IMAGE_REMOVED }] });
-  });
 
-  test("later images keep the same replaced prefix until the limit is passed again, which moves the cut", () => {
-    const prefix = lowerProviderHistory(screenshots(31), limited);
-    for (let count = 32; count <= 46; count++) {
-      const lowered = lowerProviderHistory(screenshots(count), limited);
-      expect(lowered.slice(0, prefix.length)).toEqual(prefix);
-      expect(notes(lowered)).toBe(16);
-    }
+    const atLimit = lowerProviderHistory(screenshots(46), limited);
+    expect(atLimit.slice(0, lowered.length)).toEqual(lowered);
+    expect(notes(atLimit)).toBe(16);
     const moved = lowerProviderHistory(screenshots(47), limited);
     expect(keptImages(moved)).toEqual(range(32, 47));
     expect(notes(moved)).toBe(32);
@@ -127,8 +124,9 @@ describe("replayed images past the model's image limit", () => {
         estimatedContextTokens: 0, onEvent: () => {},
       });
       // A retry sends the same history again; a later request keeps the cut steady.
-      await send(screenshots(31));
-      await send(screenshots(31));
+      const initial = screenshots(31);
+      await send(initial);
+      await send(initial);
       await send(screenshots(32));
       await send(screenshots(47));
       const bounded = debug.mock.calls.filter(([message]) => message === "image limit bounded request");

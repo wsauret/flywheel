@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { createRuntimeEvent } from "../../../../../../src/infra/substrate/runtime-facts/runtime-event-factory.js";
 import { OutputProjector } from "../../../../../../src/infra/substrate/output/projector/output-projector.js";
 import { RuntimeEventProjector } from "../../../../../../src/infra/substrate/output/projector/runtime-event-projector.js";
-import { StructuredOutputBuilder } from "../../../../../../src/infra/substrate/output/projector/structured-output-builder.js";
 import type { ToolEntry } from "../../../../../../src/infra/substrate/events/output-blocks.js";
 import { selectFileChangeBody } from "../../../../../../src/protocol/client/chat/transcript/file-change-body.js";
 import { buildMutationEvidence } from "../../../../../../src/infra/substrate/file-mutations/mutation-evidence.js";
@@ -22,16 +21,6 @@ function dispatchTool(projector: RuntimeEventProjector, id: string, name: string
 }
 
 describe("file change materialization", () => {
-  test("an unclosed streaming row carries structural registration and a selectable proposal", () => {
-    const output = new OutputProjector({ executionCwd: "/workspace" });
-    output.apply({ type: "tool-use", toolUseId: "stream-write", name: "write", input: {}, timestamp: 1 });
-    expect(tool(output).fileChangeKind).toBe("create");
-    output.apply({ type: "tool-input-delta", toolUseId: "stream-write", partialJson: '{"path":"a.ts","content":"draft' });
-    const row = tool(output);
-    expect(row).toMatchObject({ id: "stream-write", status: "streaming", fileChangeKind: "create" });
-    const selected = selectFileChangeBody(row, output.snapshot().streamingToolText["stream-write"]);
-    expect(selected).toMatchObject({ kind: "proposed", proposedDiff: { files: [{ path: "a.ts", hunks: [{ lines: [{ text: "draft", partial: true }] }] }] } });
-  });
   test("an unclosed patch refines its registration before displaying multiple files", () => {
     const output = new OutputProjector({ executionCwd: "/workspace" });
     output.apply({ type: "tool-use", toolUseId: "stream-patch", name: "apply_patch", input: {}, timestamp: 1 });
@@ -42,7 +31,7 @@ describe("file change materialization", () => {
     const selected = selectFileChangeBody(row, output.snapshot().streamingToolText["stream-patch"]);
     expect(selected).toMatchObject({ kind: "proposed", proposedDiff: { files: [{ path: "first.ts" }, { path: "second.ts" }] } });
   });
-  test("registered write calls expose only a create proposal", () => {
+  test("recorded write and patch inputs yield their respective add proposals", () => {
     const output = new OutputProjector({ executionCwd: "/workspace" });
     const events = new RuntimeEventProjector(output);
     dispatchTool(events, "write-1", "write", { path: "src/a.ts", content: "const a = 1;" });
@@ -105,13 +94,5 @@ describe("file change materialization", () => {
     expect(tool(success)).not.toHaveProperty("diff");
     expect(tool(success)).not.toHaveProperty("filetype");
     expect(tool(success)).not.toHaveProperty("invocationBody");
-  });
-
-  test("direct builder settlement clears proposal fields on success", () => {
-    const proposal = { files: [{ id: "file-0", path: "a.ts", action: "add" as const, hunks: [] }] };
-    const builder = new StructuredOutputBuilder();
-    const index = builder.pushStandaloneToolEntry({ kind: "tool", id: "direct", name: "write", presentation: { name: "Write", detail: "a.ts" }, timestamp: 1, status: "pending", fileChangeKind: "create", proposedDiff: proposal });
-    builder.completeTool(index, { fileChangeKind: undefined, proposedDiff: undefined });
-    expect(builder.getBlocks()[index]).not.toHaveProperty("proposedDiff");
   });
 });

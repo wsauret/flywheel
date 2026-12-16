@@ -114,13 +114,10 @@ describe("authored session settings", () => {
 })
 
 describe("session settings publication", () => {
-  it("creates the authored snapshot atomically and refuses invalid current settings before writing", async () => {
+  it("refuses invalid current settings before writing", async () => {
     const root = makeTmpDir()
     const store = openStore(root)
     const metadata = makeMetadataStore(root, store)
-    await metadata.create(minimalSession(), "new", settings)
-    expect((await metadata.readOrThrow("new")).roleAssignments).toEqual({ defaults: {}, overrides: settings })
-    expect(store.read({ aggregateId: "session:new" }).map(({ type, version }) => [type, version])).toEqual([["session.created", 6], ["session.roles.snapshotted", 4]])
     await expect(metadata.create(minimalSession(), "invalid", { chat: { model: "", effort: "high" } })).rejects.toThrow()
     expect(store.countByAggregate("session:invalid")).toBe(0)
   })
@@ -136,11 +133,13 @@ describe("session settings publication", () => {
     expect((await second.readOrThrow("capture")).roleAssignments).toEqual({ defaults: {}, overrides: settings })
   })
 
-  it("updates, removes, and replaces settings with restart-safe replay", async () => {
+  it("publishes the initial settings with the session and replays edits after restart", async () => {
     const root = makeTmpDir()
     const store = openStore(root)
     const metadata = makeMetadataStore(root, store)
     await metadata.create(minimalSession(), "mutate", settings)
+    expect((await metadata.readOrThrow("mutate")).roleAssignments).toEqual({ defaults: {}, overrides: settings })
+    expect(store.read({ aggregateId: "session:mutate" }).map(({ type, version }) => [type, version])).toEqual([["session.created", 6], ["session.roles.snapshotted", 4]])
     await metadata.updateRoleAssignment("mutate", "chat", changed)
     await metadata.removeRoleAssignment("mutate", "workflow-agent")
     expect((await metadata.readOrThrow("mutate")).roleAssignments).toEqual({ defaults: {}, overrides: { chat: changed } })

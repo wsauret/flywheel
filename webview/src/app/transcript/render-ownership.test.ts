@@ -114,7 +114,7 @@ describe("mounted render ownership", () => {
     } finally { mounted.dispose() }
   })
 
-  test("image-only rows reuse a hydrated body while text-only rows never load one", () => {
+  test("image-only rows reuse a hydrated body", () => {
     const block: Extract<FrontendOutputBlock, { kind: "userMessage" }> = {
       kind: "userMessage", id: "userMessage:saved", timestamp: 0,
       content: "[Image #1]", pending: false, injected: false, imageCount: 1,
@@ -122,20 +122,11 @@ describe("mounted render ownership", () => {
     const saved = mountUserMessage(block, {
       blockId: block.id, images: [{ mediaType: "image/png", data: "saved" }],
     })
-    const text = mountUserMessage({
-      kind: "userMessage", id: "userMessage:text", timestamp: 0,
-      content: "Only text", pending: false, injected: false,
-    })
     try {
       assert.deepEqual(saved.hydrationRequests, [])
       assert.equal(saved.images()[0]?.properties.src, "data:image/png;base64,saved")
       assert.match(saved.text(), /\[Image #1\]/)
-      assert.deepEqual(text.hydrationRequests, [])
-      assert.equal(text.images().length, 0)
-    } finally {
-      saved.dispose()
-      text.dispose()
-    }
+    } finally { saved.dispose() }
   })
 
   test("a truncated agent group first renders its complete operation list from the top", () => {

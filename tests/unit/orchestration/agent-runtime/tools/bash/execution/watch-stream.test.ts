@@ -25,33 +25,28 @@ describe("watch stream", () => {
     const { watch, events } = stream();
     feed(watch, "one\n", 0);
     feed(watch, "two\nthr", 150);
+    expect(watch.settledPosition()).toBe(0);
+    expect(watch.unfinished()).toBe("thr");
     watch.tick(199);
     expect(events).toEqual([]);
     watch.tick(200);
     expect(events).toEqual([{ text: "one\ntwo", position: 8, dropped: 0 }]);
     feed(watch, "ee\n", 300);
+    expect(watch.settledPosition()).toBe(8);
     watch.tick(500);
     expect(events[1]).toEqual({ text: "three", position: 14, dropped: 0 });
   });
 
-  it("starts a successor at the given position and counts positions from there", () => {
-    const { watch, events } = stream(100);
-    feed(watch, "after handover\n", 0);
-    watch.tick(200);
-    expect(events).toEqual([{ text: "after handover", position: 115, dropped: 0 }]);
-  });
-
-  it("cuts a line at 500 characters and an event at 3,000, each with a marker", () => {
+  it("marks cuts at 500 characters per line and 3,000 per event without splitting a surrogate pair at the line limit", () => {
     const { watch, events } = stream();
-    feed(watch, `${"a".repeat(WATCH_LIMITS.lineChars + 20)}\n`, 0);
+    feed(watch, `${"b".repeat(501)}\n${"a".repeat(499)}\u{1F600}tail\n`, 0);
     watch.tick(200);
-    expect(events[0]?.text).toBe(`${"a".repeat(500)}...(truncated)`);
+    expect(events[0]?.text).toBe(`${"b".repeat(500)}...(truncated)\n${"a".repeat(499)}...(truncated)`);
     const lines = Array.from({ length: 40 }, (_, index) => `${String(index).padStart(2, "0")}${"b".repeat(98)}`);
     feed(watch, `${lines.join("\n")}\n`, 1_000);
     watch.tick(1_200);
     const text = events[1]?.text ?? "";
-    expect(text.endsWith("\n...(truncated)")).toBe(true);
-    expect(text.length).toBe(WATCH_LIMITS.eventChars + "\n...(truncated)".length);
+    expect(text).toBe(`${lines.join("\n").slice(0, 3_000)}\n...(truncated)`);
   });
 
   it("removes control characters and keeps the last state of a progress line", () => {
@@ -61,8 +56,8 @@ describe("watch stream", () => {
     expect(events[0]?.text).toBe("red\n100%");
   });
 
-  it("passes a burst of 10, then one event every 2 seconds, and states the count of dropped events in the next one", () => {
-    const { watch, events } = stream();
+  it("passes a burst of 10, reports drops at the next 2-second refill and keeps the recovered source running", () => {
+    const { watch, events, stops } = stream();
     // One event every 200 ms: the burst covers 200 to 2,000 ms, one token
     // returns at 2,200 ms, and the next at 4,200 ms.
     const eventAt = (now: number): void => { feed(watch, "x\n", now - WATCH_LIMITS.batchMs); watch.tick(now); };
@@ -78,6 +73,10 @@ describe("watch stream", () => {
     expect(events[10]?.dropped).toBe(0);
     // The dropped events advanced the position: nothing is read twice.
     expect(events[11]?.position).toBe(14 * 2);
+
+    for (let now = 10_000; now < 60_000; now += 2_500) eventAt(now);
+    expect(stops).toEqual([]);
+    expect(events).toHaveLength(32);
   });
 
   it("reports a source that stays over the limit for more than 30 seconds once, and delivers nothing after", () => {
@@ -97,14 +96,6 @@ describe("watch stream", () => {
     expect(stops).toHaveLength(1);
   });
 
-  it("does not stop a source whose drops end before 30 seconds", () => {
-    const { watch, stops } = stream();
-    let now = 0;
-    for (let index = 0; index < 15; index += 1, now += 250) { feed(watch, "x\n", now); watch.tick(now + 200); }
-    for (now = 10_000; now < 60_000; now += 2_500) { feed(watch, "x\n", now); watch.tick(now + 200); }
-    expect(stops).toEqual([]);
-  });
-
   it("keeps blank lines and indentation, and closes a batch whose window passed before it adds the next line", () => {
     const { watch, events } = stream();
     feed(watch, "  indented\n\n\tlast\n", 0);
@@ -122,13 +113,6 @@ describe("watch stream", () => {
     feed(watch, `${lines.join("\n")}\nleft out\n`, 0);
     watch.tick(200);
     expect(events[0]?.text).toBe(`${lines.join("\n")}\n...(truncated)`);
-  });
-
-  it("never cuts a line or an event inside a surrogate pair", () => {
-    const { watch, events } = stream();
-    feed(watch, `${"a".repeat(499)}\u{1F600}tail\n`, 0);
-    watch.tick(200);
-    expect(events[0]?.text).toBe(`${"a".repeat(499)}...(truncated)`);
   });
 
   it("keeps a refused event's lines and position, and stops reading at the line it could not add", () => {
@@ -171,14 +155,5 @@ describe("watch stream", () => {
     feed(successor.watch, "z\n", 4_300);
     successor.watch.tick(4_500);
     expect(successor.events).toEqual([{ text: "z", position: first.watch.settledPosition() + 4, dropped: 2 }]);
-  });
-
-  it("keeps the unfinished line for the last notice, and the settled position before the open batch", () => {
-    const { watch } = stream();
-    feed(watch, "sent\n", 0);
-    watch.tick(200);
-    feed(watch, "pending\npartial", 300);
-    expect(watch.settledPosition()).toBe(5);
-    expect(watch.unfinished()).toBe("partial");
   });
 });

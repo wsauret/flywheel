@@ -25,14 +25,24 @@ const temporary = temporaryDirectories()
 describe("a chat host built with a command handover", () => {
   let session: ChatRunner | null = null
 
+  let database: ReturnType<typeof createSqliteEventStore>
+  function openStore(dir: string) {
+    database = createSqliteEventStore(resolveEventStoreDbFile(dir))
+    return database
+  }
+
   afterEach(async () => {
-    await session?.dispose()
-    session = null
+    try {
+      await session?.dispose()
+    } finally {
+      session = null
+      database.close()
+    }
   })
 
   it("adopts the command handed to its conversation before its first request, and publishes that command's completion once", async () => {
     const dir = temporary("chat-command-handover-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
+    const store = openStore(dir)
     const sessionId = "chat-handover"
     const conversationId = `conversation-${sessionId}`
     const events: string[] = []
@@ -100,15 +110,17 @@ describe("a chat host built with a command handover", () => {
     expect(calls).toHaveLength(2)
     const delivered = JSON.stringify(calls[1]).split("fixture-command-finished").length - 1
     expect(delivered).toBe(1)
+    expect(calls[1]).toContainEqual(expect.objectContaining({
+      kind: "user", origin: "system", content: expect.stringContaining("<background_command_notification>"),
+    }))
     expect(JSON.stringify(calls[1])).toContain("exited with code 0")
-    store.close()
   })
 
   // A command's completion is keyed, so a second delivery of one the
   // conversation committed, from a stray hold or a repeat, adds nothing.
   it("commits a command's completion once: a repeat of one its conversation committed retires its hold and starts no turn", async () => {
     const dir = temporary("chat-command-repeat-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
+    const store = openStore(dir)
     const writer = asAsyncEventWriter(store)
     const sessionId = "chat-repeat"
     const conversationId = `conversation-${sessionId}`
@@ -154,15 +166,13 @@ describe("a chat host built with a command handover", () => {
     expect(store.read({ aggregateId: `conversation:${conversationId}`, types: ["chat.entries.appended"] })
       .flatMap((fact) => (Array.isArray(fact.payload.entries) ? fact.payload.entries : []))
       .filter((entry) => typeof entry === "object" && entry !== null && "id" in entry && entry.id === completion.key)).toHaveLength(1)
-    store.close()
   })
 
-  // The successor attaches the chat and adopts its command before it resumes
-  // the turn the replacement cut, so the command can end, and its completion
-  // commit, just as the Resume arrives.
-  it("runs the turn a Resume authorizes that arrives while a command's completion commits to the turn the replacement cut", async () => {
+  // A successor adopts the command before it resumes the cut turn. A Resume
+  // or a second publisher can arrive while the completion is still committing.
+  it.each(["Resume", "repeat delivery"] as const)("continues once when %s arrives during a command completion commit", async (arrival) => {
     const dir = temporary("chat-command-resume-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
+    const store = openStore(dir)
     const writer = asAsyncEventWriter(store)
     const sessionId = "chat-resume"
     const conversationId = `conversation-${sessionId}`
@@ -171,6 +181,9 @@ describe("a chat host built with a command handover", () => {
     const cut = interruptedTurnEnd("replacement")
     await tree.appendMessage({ kind: "user", content: interruptedTurnMessage(cut.pausedBy, false), origin: "system" }, turnEndEntryId(cut, crypto.randomUUID()))
     tree.dispose()
+    const parked = Promise.withResolvers<void>()
+    const eventBus = new EventBus()
+    eventBus.subscribeToType("agent.turn.parked", () => { parked.resolve() })
     const calls: ConversationMessage[][] = []
     const createClient = async () => asModelClient({
       accessProvider: "anthropic_api",
@@ -192,68 +205,7 @@ describe("a chat host built with a command handover", () => {
     const base = createTestChatSessionDeps({ sessionId, createAgent: (options) => newTestRunner(options, createClient) })
     session = createChatSession({ onError: () => {}, onEnded: () => {} }, {
       ...base,
-      conversationId,
-      infra: { ...base.infra, eventStore: asAsyncEventReadSurface(store) },
-      treeWriter: {
-        ...treeWriter,
-        async commitBackgroundNotification(notification) {
-          committing.resolve()
-          await commit.promise
-          return await treeWriter.commitBackgroundNotification(notification)
-        },
-      },
-    })
-    const completion = { key: "command:bash-bg-1", text: "<background_command_notification>fixture-command-finished, exited with code 0</background_command_notification>" }
-
-    const delivered = session.deliverBackgroundNotification(completion)
-    await committing.promise
-    expect(session.resume({ announce: false })).toBe(true)
-    commit.resolve()
-    expect(await delivered).toBe(true)
-    for (let wait = 0; wait < 50 && calls.length === 0; wait += 1) await Bun.sleep(10)
-
-    // One request continues the cut turn and reads the completion once.
-    expect(calls).toHaveLength(1)
-    expect(JSON.stringify(calls[0]).split("fixture-command-finished").length - 1).toBe(1)
-    expect(JSON.stringify(calls[0])).toContain(CONTINUATION_MESSAGES.resumed)
-    store.close()
-  })
-
-  // On the successor, the adopted command's own completion and the drain of
-  // held notices that the continuation runs can both deliver one completion.
-  // The second delivery arrives while the first commits to the cut turn.
-  it("commits a command's completion once when a second delivery arrives while the first commits", async () => {
-    const dir = temporary("chat-command-concurrent-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
-    const writer = asAsyncEventWriter(store)
-    const sessionId = "chat-concurrent"
-    const conversationId = `conversation-${sessionId}`
-    const tree = await createConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer })
-    await tree.appendMessage({ kind: "user", content: "keep the dev server running", origin: "human" })
-    const cut = interruptedTurnEnd("replacement")
-    await tree.appendMessage({ kind: "user", content: interruptedTurnMessage(cut.pausedBy, false), origin: "system" }, turnEndEntryId(cut, crypto.randomUUID()))
-    tree.dispose()
-    const calls: ConversationMessage[][] = []
-    const createClient = async () => asModelClient({
-      accessProvider: "anthropic_api",
-      modelFamily: "anthropic",
-      model: "test",
-      contextLimit: 100_000,
-      outputLimit: 8_000,
-      supportsReasoning: false,
-      priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" }),
-      async *streamWithTools(options: StreamOptions) {
-        calls.push([...options.messages])
-        yield { kind: "text_delta", text: "The server is up.", blockKey: "b0" } as const
-        yield { kind: "done", stopReason: "end_turn" } as const
-      },
-    })
-    const treeWriter = createConversationTreeWriterController({ conversationId, sessionId, projectRoot: dir, store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer })
-    const committing = Promise.withResolvers<void>()
-    const commit = Promise.withResolvers<void>()
-    const base = createTestChatSessionDeps({ sessionId, createAgent: (options) => newTestRunner(options, createClient) })
-    session = createChatSession({ onError: () => {}, onEnded: () => {} }, {
-      ...base,
+      eventBus,
       conversationId,
       infra: { ...base.infra, eventStore: asAsyncEventReadSurface(store) },
       treeWriter: {
@@ -269,21 +221,24 @@ describe("a chat host built with a command handover", () => {
 
     const first = session.deliverBackgroundNotification(completion)
     await committing.promise
-    const second = session.deliverBackgroundNotification(completion)
-    commit.resolve()
-    expect(await first).toBe(true)
-    expect(await second).toBe(true)
-    expect(session.resume({ announce: false })).toBe(true)
-    for (let wait = 0; wait < 50 && calls.length === 0; wait += 1) await Bun.sleep(10)
-    await Bun.sleep(50)
-
-    // One request continues the cut turn, reads the completion once, and the
-    // conversation holds one entry for it.
-    expect(calls).toHaveLength(1)
-    expect(JSON.stringify(calls[0]).split("fixture-command-finished").length - 1).toBe(1)
-    expect(store.read({ aggregateId: `conversation:${conversationId}`, types: ["chat.entries.appended"] })
-      .flatMap((fact) => (Array.isArray(fact.payload.entries) ? fact.payload.entries : []))
-      .filter((entry) => JSON.stringify(entry).includes("fixture-command-finished"))).toHaveLength(1)
-    store.close()
+    try {
+      if (arrival === "Resume") expect(session.resume({ announce: false })).toBe(true)
+      const second = arrival === "repeat delivery" ? session.deliverBackgroundNotification(completion) : undefined
+      commit.resolve()
+      expect(await first).toBe(true)
+      if (second) {
+        expect(await second).toBe(true)
+        expect(session.resume({ announce: false })).toBe(true)
+      }
+      await parked.promise
+      expect(calls).toHaveLength(1)
+      expect(JSON.stringify(calls[0]).split("fixture-command-finished").length - 1).toBe(1)
+      expect(JSON.stringify(calls[0])).toContain(CONTINUATION_MESSAGES.resumed)
+      expect(store.read({ aggregateId: `conversation:${conversationId}`, types: ["chat.entries.appended"] })
+        .flatMap((fact) => (Array.isArray(fact.payload.entries) ? fact.payload.entries : []))
+        .filter((entry) => JSON.stringify(entry).includes("fixture-command-finished"))).toHaveLength(1)
+    } finally {
+      commit.resolve()
+    }
   })
 })

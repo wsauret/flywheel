@@ -32,26 +32,6 @@ async function settleLazyView(result: Awaited<ReturnType<typeof renderLazyView>>
 }
 
 describe("createLazyTuiView", () => {
-  it("forwards typed props and caches a successful import", async () => {
-    let attempts = 0
-    const Loaded: Component<{ body: string }> = (props) => <text>{props.body}</text>
-    const LazyView = createLazyTuiView("Sessions", async () => {
-      attempts += 1
-      return Loaded
-    })
-
-    for (const body of ["First mount", "Second mount"]) {
-      const result = await renderLazyView(LazyView, body)
-      try {
-        await settleLazyView(result)
-        expect(result.captureCharFrame()).toContain(body)
-      } finally {
-        result.renderer.destroy()
-      }
-    }
-    expect(attempts).toBe(1)
-  })
-
   it("shows a failure state and retries a rejected import on the next mount", async () => {
     let attempts = 0
     const Loaded: Component<{ body: string }> = (props) => <text>{props.body}</text>
@@ -78,15 +58,12 @@ describe("createLazyTuiView", () => {
     }
   })
 
-  it("shares one pending import across concurrent mounts", async () => {
+  it("shares one import across concurrent mounts and reuses it with fresh props on reopen", async () => {
     let attempts = 0
-    let resolveLoad!: (component: Component<{ body: string }>) => void
-    const load = new Promise<Component<{ body: string }>>((resolve) => {
-      resolveLoad = resolve
-    })
+    const load = Promise.withResolvers<LazyHarness>()
     const LazyView = createLazyTuiView("Sessions", () => {
       attempts += 1
-      return load
+      return load.promise
     })
     const result = await testRender(
       () => createComponent(ThemeProvider, {
@@ -100,7 +77,7 @@ describe("createLazyTuiView", () => {
 
     try {
       await result.renderOnce()
-      resolveLoad((props) => <text>{props.body}</text>)
+      load.resolve((props) => <text>{props.body}</text>)
       await Promise.resolve()
       await Promise.resolve()
       await Promise.resolve()
@@ -112,18 +89,24 @@ describe("createLazyTuiView", () => {
     } finally {
       result.renderer.destroy()
     }
+
+    const reopened = await renderLazyView(LazyView, "Reopened")
+    try {
+      await settleLazyView(reopened)
+      expect(reopened.captureCharFrame()).toContain("Reopened")
+      expect(attempts).toBe(1)
+    } finally {
+      reopened.renderer.destroy()
+    }
   })
 
   it("settles safely after its original mount is disposed", async () => {
-    let resolveLoad!: (component: Component<{ body: string }>) => void
-    const load = new Promise<Component<{ body: string }>>((resolve) => {
-      resolveLoad = resolve
-    })
-    const LazyView = createLazyTuiView("Sessions", () => load)
+    const load = Promise.withResolvers<LazyHarness>()
+    const LazyView = createLazyTuiView("Sessions", () => load.promise)
     const first = await renderLazyView(LazyView, "Closed")
     await first.renderOnce()
     first.renderer.destroy()
-    resolveLoad((props) => <text>{props.body}</text>)
+    load.resolve((props) => <text>{props.body}</text>)
     await Promise.resolve()
     await Promise.resolve()
 

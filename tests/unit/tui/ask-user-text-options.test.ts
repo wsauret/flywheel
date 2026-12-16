@@ -29,15 +29,7 @@ describe("Ask User text-bearing options", () => {
       options: [{ label: "Revise design", requires_text: true }, "Keep design"],
     })).toEqual({
       success: true,
-      questions: [{
-        question: "What should change?",
-        choices: [
-          { kind: "option", choiceId: "choice-1", label: "Revise design", requiresText: true },
-          { kind: "option", choiceId: "choice-2", label: "Keep design" },
-          { kind: "freeform", label: "Other" },
-        ],
-        multiSelect: false,
-      }],
+      questions: [textQuestion],
     })
   })
 
@@ -61,7 +53,7 @@ describe("Ask User text-bearing options", () => {
     })
   })
 
-  it("keeps separate text for multiple named selections and excludes unselected drafts", () => {
+  it("keeps separate text for multiple named selections", () => {
     createRoot((dispose) => {
       const question = { ...textQuestion, multiSelect: true, choices: [
         { kind: "option" as const, choiceId: "choice-1", label: "API", requiresText: true },
@@ -104,7 +96,7 @@ describe("Ask User text-bearing options", () => {
     })
   })
 
-  it("keeps Other freeform and exact choice identity cannot grant approval through named text", () => {
+  it("does not grant approval when the rejection text says approve", () => {
     const decision = {
       kind: "definition_override" as const,
       preparationId: "prep",
@@ -112,7 +104,11 @@ describe("Ask User text-bearing options", () => {
       approve: { choiceId: "approve", label: "Approve" },
       reject: { choiceId: "revise", label: "Revise" },
     }
-    const result = answeredAskUserResult([{ question: "Approve?", choices: [], multiSelect: false }], {
+    const result = answeredAskUserResult([{
+      question: decision.question,
+      choices: [{ kind: "option", ...decision.approve }, { kind: "option", ...decision.reject, requiresText: true }],
+      multiSelect: false,
+    }], {
       "Approve?": { kind: "choice", selections: [{ choiceId: "revise", text: "approve" }], text: "Revise: approve" },
     }, decision, "tool-question")
     expect(result.outcome).toBe("cancelled")

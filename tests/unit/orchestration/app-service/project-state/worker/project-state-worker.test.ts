@@ -1,4 +1,4 @@
-import { describe, expect, test, afterEach, spyOn } from "bun:test"
+import { describe, expect, test, afterEach, setSystemTime, spyOn } from "bun:test"
 import { cleanup, closeFixtures, enqueue, fixture, served } from "../../_project-state-worker-fixture.js"
 import { Database } from "bun:sqlite"
 import { pack } from "msgpackr"
@@ -71,19 +71,33 @@ describe("project state worker scheduler", () => {
       expect(JSON.parse(record.raw)).toEqual(record.payload)
     }
   })
-  test("serves the session reads of one tick as one request with each reader's own result", async () => {
+  test("one request serves a tick's session reads in each reader's order even for tied timestamps", async () => {
     const { client, manager, service } = await fixture()
-    const first = await manager.createChat({ name: "first", initialState: "inactive" })
-    const second = await manager.createChat({ name: "second", initialState: "inactive" })
+    let first: string
+    let second: string
+    let third: string
+    setSystemTime(new Date("2026-10-25T00:00:00.000Z"))
+    try {
+      first = await manager.createChat({ name: "first", initialState: "inactive" })
+      second = await manager.createChat({ name: "second", initialState: "inactive" })
+      third = await manager.createChat({ name: "third", initialState: "inactive" })
+    } finally {
+      setSystemTime()
+    }
+    // Warm the rows so tied timestamps follow the requested order, not read completion order.
+    await manager.listForIds([first, second, third])
+    const repeated = [second, first, second, "missing"]
     const reads = [
-      () => client.sessions.listForIds([first]),
-      () => client.sessions.listForIds([second, "missing"]),
+      () => client.sessions.listForIds(repeated),
+      () => client.sessions.listForIds([first, second]),
+      () => client.sessions.listForIds([third, first]),
       () => client.sessions.read(first),
       () => client.sessions.listActive(),
     ]
     const commands = [
-      { kind: "session.list-for-ids", ids: [first] },
-      { kind: "session.list-for-ids", ids: [second, "missing"] },
+      { kind: "session.list-for-ids", ids: repeated },
+      { kind: "session.list-for-ids", ids: [first, second] },
+      { kind: "session.list-for-ids", ids: [third, first] },
       { kind: "session.read", id: first },
       { kind: "session.list-active" },
     ] as const
@@ -91,13 +105,19 @@ describe("project state worker scheduler", () => {
     const sent = () => enqueued.mock.calls.map(([, operation]) => operation)
     const alone = []
     for (const read of reads) alone.push(await read())
+    const repeatedResult = await manager.listForIds(repeated)
+    expect(alone.slice(0, 3)).toEqual([
+      repeatedResult,
+      await manager.listForIds([first, second]),
+      await manager.listForIds([third, first]),
+    ])
     expect(sent()).toEqual(commands.map((command) => ({ kind: "session.control", command: { kind: "session.read-batch", reads: [command] } })))
     enqueued.mockClear()
 
-    const batched = await Promise.all(reads.map((read) => read()))
+    const batched = await Promise.all([...reads.map((read) => read()), client.sessions.listForIds([...repeated])])
 
     expect(sent()).toEqual([{ kind: "session.control", command: { kind: "session.read-batch", reads: commands } }])
-    expect(batched).toEqual(alone)
+    expect(batched).toEqual([...alone, repeatedResult])
   })
 
   test("committed retained admission changes notify before acknowledgement, conflicts do not", async () => {
@@ -564,8 +584,15 @@ describe("project state read and write boundary", () => {
     expect(closes).toBe(1)
   })
 
+  test("a failed commit notification fails no response", async () => {
+    const { client, failNextStored } = await fixture()
+    failNextStored()
+    const stored = await client.writer.append(fact())
+    expect(await client.capturePosition()).toBe(stored.position)
+  })
+
   test("every response carries a head that its commit notifications reached first", async () => {
-    const { store, service, storedNotifications, holdContentStaging } = await fixture()
+    const { store, service, client, storedNotifications, holdContentStaging } = await fixture()
     const notified = () => Math.max(0, ...storedNotifications.flat().map((event) => event.position))
     const appended = await served(service, "control", { kind: "append", item: { sessionId: "s", events: [fact()] } })
     expect(appended.head).toBe(store.currentPosition())
@@ -577,6 +604,7 @@ describe("project state read and write boundary", () => {
       toolUseId: "old", outcome: "ok",
       details: { mutation: { version: 1, files: [{ path: "a", change: "modified", unifiedDiff: "-old\n+new\n" }], omissions: [] } },
     }), type: "tool.result.recorded", actor: "flywheel" })
+    const captured = client.capturePosition().then((position) => ({ position, notified: notified() }))
     let answered = false
     const answer = served(service, "control", { kind: "aggregate.count", aggregateId: "session:s" }).then((response) => {
       answered = true
@@ -585,6 +613,7 @@ describe("project state read and write boundary", () => {
     await Bun.sleep(1)
     expect(answered).toBe(false)
     staging.resolve()
+    expect(await captured).toEqual({ position: committed.position, notified: committed.position })
     expect(await answer).toEqual({ result: { kind: "count", count: 2 }, head: committed.position, notified: committed.position })
   })
 

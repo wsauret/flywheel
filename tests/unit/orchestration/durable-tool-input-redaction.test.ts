@@ -33,23 +33,13 @@ function factPayload(event: RuntimeEvent): FactPayload {
   return fact.payload
 }
 
-describe("the durable record of a learning-store tool call", () => {
-  test("redacts the memory tool's entry content at emission", () => {
-    const input = { action: "add", title: "Save the key", content: `Remember ${SECRET}` }
-
-    expect(inputOf(emitted("memory", input))).toEqual({
-      action: "add",
-      title: "Save the key",
-      content: `Remember ${REDACTED}`,
-    })
-  })
-
-  test("redacts every operation of a memory batch, however deep", () => {
+describe("durable tool inputs", () => {
+  test("redacts nested memory content without changing adjacent text or operations", () => {
     const input = {
       title: "Consolidate",
       operations: [
         { action: "remove", old_text: "stale" },
-        { action: "add", content: SECRET },
+        { action: "add", content: `Remember ${SECRET}` },
       ],
     }
 
@@ -57,7 +47,7 @@ describe("the durable record of a learning-store tool call", () => {
       title: "Consolidate",
       operations: [
         { action: "remove", old_text: "stale" },
-        { action: "add", content: REDACTED },
+        { action: "add", content: `Remember ${REDACTED}` },
       ],
     })
   })
@@ -80,7 +70,7 @@ describe("the durable record of a learning-store tool call", () => {
     })
   })
 
-  test("redacts every tool input before durable publication", () => {
+  test("also redacts commands outside the learning tools", () => {
     const input = { command: `echo ${SECRET}` }
 
     expect(inputOf(emitted("bash", input))).toEqual({ command: `echo ${REDACTED}` })
@@ -98,11 +88,10 @@ describe("the durable record of a learning-store tool call", () => {
     const payload = factPayload(event)
     expect(payload.input).toEqual({ action: "add", content: REDACTED })
     // The evidence measures what is retained, not what was handed in.
-    expect(payload.inputPreview).not.toContain(SECRET)
-    expect(payload.inputSha256).toBe(factPayload(createRuntimeEvent("tool.input.completed", {
-      model_request_id: "request-1",
-      tool_use: { id: "tool-1", name: "memory", provider_call_id: "call-1", provider_tool_name: "memory", executable_tool_name: "memory", input: { action: "add", content: REDACTED }, execution: EXECUTION },
-    })).inputSha256)
+    const retained = JSON.stringify({ action: "add", content: REDACTED })
+    expect(payload.inputPreview).toBe(retained)
+    expect(payload.inputBytes).toBe(Buffer.byteLength(retained))
+    expect(payload.inputSha256).toBe(new Bun.CryptoHasher("sha256").update(retained).digest("hex"))
   })
 
   test("redacts the input of a call that failed validation", () => {

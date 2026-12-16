@@ -115,9 +115,6 @@ describe("RuntimeSupervisor re-activation seeds prior history into the shell", (
     expect(blocks.map((block) => block.kind === "userMessage" || block.kind === "text" ? block.content : "")).toEqual(["Output the numbers 1 to 40", answer])
     expect(entry?.outputSequenceStart).toBe(0)
     expect((await ctx.manager.read(sessionId))?.lifecycleState).toBe("inactive")
-    // seedContext (the model-resume path) is independent of the display blocks.
-    expect(entry?.kind === "chat" ? entry.outputBlocks().length : 0).toBe(2)
-
     await supervisor.disposeAll()
   })
 
@@ -162,6 +159,7 @@ describe("RuntimeSupervisor re-activation seeds prior history into the shell", (
     const entry = ctx.sessionStore.get(sessionId)
     const seed = entry?.outputBlocks() ?? []
     const codeIndex = seed.findIndex((block) => block.kind === "tool" && block.id === "code-in-tail")
+    expect(codeIndex).toBeGreaterThanOrEqual(0)
     expect(seed[codeIndex + 1]).toMatchObject({ id: "read-in-tail", runCategoryOverride: "execute" })
 
     const durable = await readOutputSequence(sessionId, await ctx.manager.read(sessionId), {
@@ -177,21 +175,22 @@ describe("RuntimeSupervisor re-activation seeds prior history into the shell", (
     await supervisor.disposeAll()
   })
 
-  test("reactivation joins durable and runtime visible message counts without double counting", async () => {
+  test("reactivation keeps the last 64 messages and counts the durable prefix once", async () => {
     const sessionId = "reactivate-visible-count"
     await ctx.manager.createChat({ name: "Visible Count", initialState: "inactive", id: sessionId })
-    await appendConversation(sessionId, Array.from(
-      { length: 70 },
-      (_, index): ConversationMessage => ({ kind: "user", content: `line ${index}` }),
-    ))
+    const history = Array.from({ length: 70 }, (_, i) => ({ kind: "user" as const, content: `line ${i}` }))
+    await appendConversation(sessionId, history)
     const supervisor = createRuntimeSupervisor({
       ...supervisorBaseDeps(ctx),
       sessionViewLoader: createSessionViewLoader({ reader: asAsyncEventReadSurface(ctx.store), projectionReader: asAsyncEventReadSurface(ctx.store) }),
     })
 
     expect(await supervisor.activateSession(sessionId)).toBe(true)
-    expect(ctx.sessionStore.get(sessionId)?.visibleMessageCountPrefix).toBe(6)
-    expect(ctx.sessionStore.get(sessionId)?.visibleMessageCountSuffix).toBe(64)
+    const entry = ctx.sessionStore.get(sessionId)
+    expect(entry?.outputSequenceStart).toBe(6)
+    expect(entry?.outputBlocks().map((block) => block.kind === "userMessage" ? block.content : "")).toEqual(history.slice(6).map((message) => message.content))
+    expect(entry?.visibleMessageCountPrefix).toBe(6)
+    expect(entry?.visibleMessageCountSuffix).toBe(64)
     expect(ctx.sessionStore.appendPreRunnerOutput(sessionId, {
       kind: "text",
       id: "runtime-text",
@@ -211,7 +210,7 @@ describe("RuntimeSupervisor re-activation seeds prior history into the shell", (
     await supervisor.disposeAll()
   })
 
-  test("activation folds its conversation tree once", async () => {
+  test("activation folds its conversation tree once and displays the unindexed user turn", async () => {
     const sessionId = "reactivate-single-tree-fold"
     await ctx.manager.createChat({ name: "Single Fold", initialState: "inactive", id: sessionId, initialRoles: {} })
     await commitUserTurn(sessionId)
@@ -234,6 +233,9 @@ describe("RuntimeSupervisor re-activation seeds prior history into the shell", (
     // The registered tolerant projection folds the conversation tree once and
     // serves both recovery and display from that state.
     expect(treeFolds).toBe(1)
+    const entry = ctx.sessionStore.get(sessionId)
+    expect(entry?.outputBlocks()).toMatchObject([{ kind: "userMessage", content: "hello" }])
+    expect(entry?.outputSequenceStart).toBe(0)
     await supervisor.disposeAll()
   })
 
@@ -638,55 +640,4 @@ describe("RuntimeSupervisor re-activation seeds prior history into the shell", (
 
     await supervisor.disposeAll()
   })
-
-  test("a turn the index never captured is synthesized from the tree into the seed", async () => {
-    const sessionId = "reactivate-killed-in-debounce"
-    await ctx.manager.createChat({ name: "Killed Chat", initialState: "inactive", id: sessionId })
-    // Cold send committed the user turn durably, then the process died inside
-    // the flush debounce: the tree has the conversation, the index has nothing.
-    await commitUserTurn(sessionId)
-
-    const supervisor = createRuntimeSupervisor({
-      ...supervisorBaseDeps(ctx),
-      sessionViewLoader: createSessionViewLoader({ reader: asAsyncEventReadSurface(ctx.store), projectionReader: asAsyncEventReadSurface(ctx.store) }),
-    })
-
-    expect(await supervisor.activateSession(sessionId)).toBe(true)
-
-    const entry = ctx.sessionStore.get(sessionId)
-    const blocks = entry?.outputBlocks() ?? []
-    expect(blocks).toHaveLength(1)
-    expect(blocks[0]?.kind).toBe("userMessage")
-    if (blocks[0]?.kind === "userMessage") expect(blocks[0].content).toBe("hello")
-    // The synthesized tail comes from durable tree history; its display input
-    // begins at the first block in the logical sequence.
-    expect(entry?.outputSequenceStart).toBe(0)
-
-    await supervisor.disposeAll()
-  })
-
-  test("a long history retains only the bounded tail with its absolute sequence boundary", async () => {
-    const sessionId = "reactivate-seed-tail"
-    await ctx.manager.createChat({ name: "Long Chat", initialState: "inactive", id: sessionId })
-    const history = Array.from({ length: 100 }, (_, i) => ({ kind: "user" as const, content: `line ${i}` }))
-    await appendConversation(sessionId, history)
-
-    const supervisor = createRuntimeSupervisor({
-      ...supervisorBaseDeps(ctx),
-      sessionViewLoader: createSessionViewLoader({ reader: asAsyncEventReadSurface(ctx.store), projectionReader: asAsyncEventReadSurface(ctx.store) }),
-    })
-
-    expect(await supervisor.activateSession(sessionId)).toBe(true)
-
-    const entry = ctx.sessionStore.get(sessionId)
-    // Activation is O(tail): the shell retains the last 64 blocks for display
-    // continuity, while the sequence boundary remains in absolute coordinates
-    // so durable history owns the prefix before it.
-    const blocks = entry?.outputBlocks() ?? []
-    expect(blocks.map((block) => block.kind === "userMessage" ? block.content : "")).toEqual(history.slice(36).map((message) => message.content))
-    expect(entry?.outputSequenceStart).toBe(36)
-
-    await supervisor.disposeAll()
-  })
-
 })

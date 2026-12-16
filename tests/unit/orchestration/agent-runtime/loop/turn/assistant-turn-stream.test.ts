@@ -7,10 +7,10 @@ import { streamAssistantTurn } from "../../../../../../src/orchestration/agent-r
 import { ProviderRequestValidationError, QuotaExhaustedError } from "../../../../../../src/orchestration/agent-runtime/llm/errors";
 import { normalizeProviderAttemptFailure } from "../../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
 import type { ProviderRequestAuditHandle, ProviderRequestAuditWriter } from "../../../../../../src/orchestration/agent-runtime/llm/provider-request-audit";
-import { FUNCTION_TOOL_PRESENTATION, type LLMClient, type ModelClient, type ProviderStreamEvent, type ServingAttempt, type StreamOptions, type StreamEvent } from "../../../../../../src/orchestration/agent-runtime/llm/types";
+import type { LLMClient, ModelClient, ProviderStreamEvent, StreamOptions, StreamEvent } from "../../../../../../src/orchestration/agent-runtime/llm/types";
 import { createAnthropicAdapter, operationsFromAnthropicClient } from "../../../../../../src/orchestration/agent-runtime/llm/adapters/anthropic/anthropic";
 import { wireResponse } from "../../llm/_wire-fixtures.js";
-import { asModelClient, ownHistoryTarget, withRequestAdmission } from "../../_model-client";
+import { asModelClient, fakeAttempt, withRequestAdmission } from "../../_model-client";
 import { DEFAULT_MODEL_INTERACTION_PROFILE } from "../../../../../../src/orchestration/agent-runtime/request/prompt/model-interaction-profile.js";
 import { pricedUsage } from "../../../../../helpers/usage-price-fixtures.js";
 import { chain, fakeAvailability } from "../../llm/_provider-chain-harness.js";
@@ -26,57 +26,46 @@ const runTurn = (input: Omit<TurnInput, "executionCwd" | "interactionProfile" | 
   ...input,
 });
 
-
 function fakeClient(
   stream: (opts: StreamOptions) => AsyncGenerator<ProviderStreamEvent>,
-  observe?: (opts: StreamOptions) => void,
   priceFor: LLMClient["priceFor"] = () => ({ status: "unavailable", reason: "missing-rate-card" } as const),
 ): ModelClient {
   return asModelClient({
-    accessProvider: "anthropic_api",
-    modelFamily: "anthropic",
-    model: "test-model",
-    toolPresentation: FUNCTION_TOOL_PRESENTATION,
-    contextLimit: 100_000,
-    outputLimit: 8_000,
-    supportsReasoning: false,
+    ...fakeAttempt("anthropic_api", "test-model"),
     priceFor,
-    streamWithTools(opts: StreamOptions) {
-      observe?.(opts);
-      return stream(opts);
-    },
+    streamWithTools: stream,
   });
 }
 
-function fakeAttempt(
-  accessProvider: ServingAttempt["accessProvider"],
-  model: string,
-  priceFor: ServingAttempt["priceFor"] = () => ({ status: "unavailable", reason: "missing-rate-card" } as const),
-  spendMode: "included" | "direct_api" = "direct_api",
-): ServingAttempt {
-  return {
-    accessProvider,
-    accessProviderCandidate: spendMode === "included"
-      ? { kind: "subscription", providerId: accessProvider, instanceId: "seat", spendMode }
-      : { kind: "singleton", providerId: accessProvider, spendMode },
-    modelFamily: accessProvider === "anthropic_api" ? "anthropic" : "openai",
-    model,
-    toolPresentation: FUNCTION_TOOL_PRESENTATION,
-    contextLimit: 100_000,
-    outputLimit: 8_000,
-    supportsReasoning: false,
-    priceFor,
-  };
-}
-
-
-describe("streamAssistantTurn canonical shell identity", () => { test("uses canonical bash for definitions and current calls", () => withDebugTier(async () => {
-    const captured: StreamOptions[] = []; const auditTools: StreamOptions["tools"][] = []; const normalizedNames: unknown[] = []; const forwardedNames: string[] = [];
+describe("streamAssistantTurn canonical shell identity", () => {
+  test("forwards the planned shell schema and canonicalizes calls before audit and publication", () => withDebugTier(async () => {
+    const schema = {
+      type: "object",
+      properties: {
+        command: { type: "string" },
+        cwd: { type: "string" },
+        timeout: { type: "number" },
+        background: { type: "boolean" },
+        raw_output: { type: "boolean" },
+        persist_after_exit: { type: "boolean" },
+      },
+      required: ["command"],
+    };
+    const shell = { name: "bash", description: "Execute a shell command", input_schema: schema };
+    const captured: StreamOptions[] = [];
+    const auditTools: StreamOptions["tools"][] = [];
+    const normalizedNames: unknown[] = [];
+    const forwardedNames: string[] = [];
     const client = withRequestAdmission({
       model: "gpt-6.1-sol", modelFamily: "openai",
-      plannedAttempt: async () => fakeAttempt("openai_api", "gpt-6.1-sol"), async *streamWithTools(options) {
+      plannedAttempt: async () => fakeAttempt("openai_api", "gpt-6.1-sol"),
+      async *streamWithTools(options) {
         captured.push(options);
-        yield { kind: "tool_input_start", toolUseId: "call-1", name: "Bash" }; yield { kind: "tool_use", toolCall: { id: "call-1", name: "Bash", input: { command: "pwd" } } }; yield { kind: "done", stopReason: "tool_use" };
+        yield { kind: "tool_input_start", toolUseId: "call-1", name: "Bash" };
+        yield { kind: "tool_use", toolCall: { id: "call-1", name: "Bash", input: { command: "pwd" } } };
+        yield { kind: "tool_use", toolCall: { id: "call-2", name: "bash", input: { command: "ls" } } };
+        yield { kind: "tool_use", toolCall: { id: "call-exec", name: "exec", input: { command: "pwd" } } };
+        yield { kind: "done", stopReason: "tool_use" };
       },
     });
     const requestAudit: ProviderRequestAuditWriter = { recordRequest(input) { auditTools.push(input.tools); return { requestId: "request-1", turn: input.turn }; },
@@ -84,7 +73,7 @@ describe("streamAssistantTurn canonical shell identity", () => { test("uses cano
       recordStreamEvent(_handle, event) { if (event.source === "normalized" && (event.kind === "tool_input_start" || event.kind === "tool_use")) normalizedNames.push(event.metadata.name); },
       recordStreamCompleted() {} };
     const result = await runTurn({
-      client, messages: [], tools: [{ name: "bash", description: "shell", input_schema: { type: "object", properties: { background: { type: "boolean" } } } }], systemPrompt: stableSystemPrompt("system"),
+      client, messages: [], tools: [structuredClone(shell)], systemPrompt: stableSystemPrompt("system"),
       interactionProfile: DEFAULT_MODEL_INTERACTION_PROFILE,
       reasoningEffort: undefined, signal: undefined, cacheRetention: "1h", providerSessionKey: undefined, promptCacheKey: undefined, providerOptions: undefined, requestAudit,
       staleMasking: undefined, turn: 1, messageCount: 0, estimatedContextTokens: 0,
@@ -92,28 +81,18 @@ describe("streamAssistantTurn canonical shell identity", () => { test("uses cano
       canonicalizeToolName: (name) => name === "Bash" ? "bash" : name,
       onEvent: (event) => { if (event.kind === "tool_input_start" || event.kind === "tool_use") forwardedNames.push(event.kind === "tool_input_start" ? event.name : event.toolCall.name); },
     });
-    expect(captured[0]?.tools[0]?.name).toBe("bash"); expect(auditTools[0]?.[0]?.name).toBe("bash"); expect(captured[0]?.tools[0]).not.toHaveProperty("promptGuidelines");
-    expect(result.toolCalls[0]).toMatchObject({ name: "bash", repairedFrom: "Bash" });
-    expect(normalizedNames).toEqual(["bash", "bash"]); expect(forwardedNames).toEqual(["bash", "bash"]);
-  })); });
-
-  test("leaves an unadvertised exec call noncanonical", async () => {
-    const result = await runTurn({
-      client: fakeClient(async function* () {
-        yield { kind: "tool_use", toolCall: { id: "call-exec", name: "exec", input: { command: "pwd" } } };
-        yield { kind: "done", stopReason: "tool_use" };
-      }),
-      messages: [], tools: [{ name: "bash", description: "shell", input_schema: {} }], systemPrompt: stableSystemPrompt("system"),
-      reasoningEffort: undefined, signal: undefined, cacheRetention: "1h", providerSessionKey: undefined, promptCacheKey: undefined,
-      providerOptions: undefined, requestAudit: undefined, staleMasking: undefined,
-      turn: 1, messageCount: 0, estimatedContextTokens: 0,
-      canonicalizeToolCall: (call) => call,
-      onEvent: () => {},
-    });
-
-    expect(result.toolCalls[0]).toEqual({ id: "call-exec", name: "exec", input: { command: "pwd" } });
-  });
-
+    expect(captured[0]?.tools).toEqual([shell]);
+    expect(captured[0]?.tools[0]).not.toHaveProperty("promptGuidelines");
+    expect(auditTools[0]?.[0]?.name).toBe("bash");
+    expect(result.toolCalls).toEqual([
+      { id: "call-1", name: "bash", repairedFrom: "Bash", input: { command: "pwd" }, modelRequestId: "request-1" },
+      { id: "call-2", name: "bash", input: { command: "ls" }, modelRequestId: "request-1" },
+      { id: "call-exec", name: "exec", input: { command: "pwd" }, modelRequestId: "request-1" },
+    ]);
+    expect(normalizedNames).toEqual(["bash", "bash", "bash", "exec"]);
+    expect(forwardedNames).toEqual(["bash", "bash", "bash", "exec"]);
+  }));
+});
 
 describe("streamAssistantTurn usage attribution stamping", () => {
   test("stamps usage events and the turn with the serving provider, following failover", async () => {
@@ -131,14 +110,14 @@ describe("streamAssistantTurn usage attribution stamping", () => {
     const client = chain({
       candidates: ["anthropic_api", "openai_api"],
       availability: fakeAvailability({}).availability,
-      build: async (provider) => ({ historyTarget: ownHistoryTarget,
+      build: async (provider) => ({
         ...fakeAttempt(provider, provider === "anthropic_api" ? "test-model" : "fallback-model"),
         async *streamWithTools() {
           yield usage;
           if (provider === "anthropic_api") throw normalizeProviderAttemptFailure(new QuotaExhaustedError("spent"));
           yield { kind: "text_delta", text: "fallback answer", blockKey: "provider-text" };
-          // A chat-completions adapter names no access provider on its turn (`chat-completions.ts`).
-          yield { kind: "done", stopReason: "end_turn", metadata: { api: "openai-responses", provider: "openai", model: "fallback-model", timestamp: 1 } };
+          // The adapter names the model but not the access provider.
+          yield { kind: "done", stopReason: "stop_sequence", metadata: { api: "openai-responses", provider: "openai", model: "fallback-model", timestamp: 1 } };
         },
       }),
     });
@@ -151,7 +130,7 @@ describe("streamAssistantTurn usage attribution stamping", () => {
       messages: [{ kind: "user", content: "hello" }],
       tools: [],
       systemPrompt: stableSystemPrompt("system"),
-      reasoningEffort: undefined,
+      reasoningEffort: "high",
       signal: undefined,
       cacheRetention: "5m",
       providerSessionKey: undefined, promptCacheKey: undefined,
@@ -179,7 +158,8 @@ describe("streamAssistantTurn usage attribution stamping", () => {
     expect(reservations).toEqual(["entry-1", "entry-2"]);
     expect(new Set(released)).toEqual(new Set(["entry-1"]));
     expect(forwarded.find(event => event.kind === "text_delta")?.outputIdentity).toEqual({ entryId: "entry-2", blockKey: "entry-2:0" });
-    expect(result).toMatchObject({ entryId: "entry-2", assistantMetadata: { accessProvider: "openai_api", api: "openai-responses", model: "fallback-model" } });
+    expect(result.outcome).toEqual({ kind: "ok", stopReason: "stop_sequence" });
+    expect(result).toMatchObject({ entryId: "entry-2", assistantMetadata: { accessProvider: "openai_api", api: "openai-responses", model: "fallback-model", reasoningEffort: "high" } });
   });
 });
 
@@ -288,6 +268,7 @@ describe("streamAssistantTurn provider request audit", () => {
       },
     };
 
+    const dispatched: (string | undefined)[] = [];
     const seen: ProviderStreamEvent[] = [];
     const client = fakeClient(async function* (opts) {
       await opts.telemetry?.observe({ source: "provider", kind: "ping", metadata: { heartbeat: true } });
@@ -307,7 +288,7 @@ describe("streamAssistantTurn provider request audit", () => {
           responseId: "resp-1",
         },
       };
-    }, undefined, (tokens) => pricedUsage(1 / 1000, tokens));
+    }, (tokens) => pricedUsage(1 / 1000, tokens));
 
     const result = await runTurn({
       client,
@@ -324,6 +305,7 @@ describe("streamAssistantTurn provider request audit", () => {
       turn: 3,
       messageCount: 5,
       estimatedContextTokens: 1234,
+      canonicalizeToolCall: (call) => { dispatched.push(call.modelRequestId); return call; },
       onEvent: (event) => { seen.push(event); },
     });
 
@@ -369,124 +351,68 @@ describe("streamAssistantTurn provider request audit", () => {
     }]);
     expect(seen[0]).toEqual({ kind: "tool_input_start", toolUseId: "tool-1", name: "read", modelRequestId: requests[0]!.requestId });
     expect(seen[1]).toEqual({ kind: "tool_input_delta", toolUseId: "tool-1", partialJson: "{\"path\"", modelRequestId: requests[0]!.requestId });
+    expect(requests[0]!.requestId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(dispatched).toEqual([requests[0]!.requestId]);
     expect(result.toolCalls[0]?.modelRequestId).toBe(requests[0]!.requestId);
+    expect(result.usageAnchor).toEqual({ inputTokens: 100, cacheReadTokens: 50, cacheWriteTokens: 10, reasoningTokens: 5 });
   }));
 
-  test("stamps modelRequestId onto the tool call before canonicalization dispatches it", async () => {
-    // canonicalizeToolCall hands the call to the tool dispatcher, and every
-    // durable fact the executing call emits (tool.result.recorded,
-    // tool.execution_output.recorded) reads identity from that call. A call
-    // dispatched before stamping writes identity-less follow-up facts.
-    const requestAudit: ProviderRequestAuditWriter = {
-      recordRequest: (input) => ({ requestId: input.requestId, turn: input.turn }),
-      recordResponse() {}, recordUsage() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
-    };
-    const dispatched: (string | undefined)[] = [];
-    await runTurn({
-      client: fakeClient(async function* () {
-        yield { kind: "tool_use", toolCall: { id: "tool-1", name: "read", input: { path: "a.ts" } } };
-        yield { kind: "done", stopReason: "tool_use" };
-      }),
-      interactionProfile: DEFAULT_MODEL_INTERACTION_PROFILE,
-      messages: [], tools: [{ name: "read", description: "Read files", input_schema: {} }], systemPrompt: stableSystemPrompt("system"),
-      reasoningEffort: undefined, signal: undefined, cacheRetention: "1h", providerSessionKey: undefined, promptCacheKey: undefined,
-      providerOptions: undefined, requestAudit, staleMasking: undefined,
-      turn: 1, messageCount: 0, estimatedContextTokens: 0,
-      canonicalizeToolCall: (call) => { dispatched.push(call.modelRequestId); return call; },
-      onEvent: () => {},
-    });
-    expect(dispatched[0]).toMatch(/^[0-9a-f-]{36}$/);
-  });
-
-  test("awaits stream telemetry before forwarding or consuming the next provider delta", () => withDebugTier(async () => {
-    let releaseTelemetry: (() => void) | undefined; let yieldedSecond = false;
+  test("forwards a delta after telemetry acknowledges its size and hash without its text", () => withDebugTier(async () => {
+    const text = "A private café transcript";
+    const metadata: unknown[] = [];
+    const telemetryEntered = Promise.withResolvers<void>();
+    const releaseTelemetry = Promise.withResolvers<void>();
+    const nextRequested = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    let requestedNext = false;
     const seen: ProviderStreamEvent["kind"][] = [];
     const requestAudit: ProviderRequestAuditWriter = {
       recordRequest: (input) => ({ requestId: "request-pressure", turn: input.turn }),
       recordResponse() {}, recordUsage() {}, recordStreamStarted() {}, recordStreamCompleted() {},
-      recordStreamEvent: (_handle, input) => input.kind === "text_delta" ? new Promise<void>((resolve) => { releaseTelemetry = resolve; }) : undefined,
+      recordStreamEvent(_handle, input) {
+        if (input.kind !== "text_delta") return;
+        metadata.push(input.metadata);
+        telemetryEntered.resolve();
+        return releaseTelemetry.promise;
+      },
     };
     const promise = runTurn({
-      client: fakeClient(async function* () { yield { kind: "text_delta", text: "first", blockKey: "text" }; yieldedSecond = true; yield { kind: "done", stopReason: "end_turn" }; }),
+      client: fakeClient(async function* () {
+        yield { kind: "text_delta", text, blockKey: "text" };
+        requestedNext = true;
+        nextRequested.resolve();
+        await finish.promise;
+        yield { kind: "done", stopReason: "end_turn" };
+      }),
       interactionProfile: DEFAULT_MODEL_INTERACTION_PROFILE,
       messages: [{ kind: "user", content: "x" }], tools: [], systemPrompt: stableSystemPrompt("system"),
       reasoningEffort: undefined, signal: undefined, cacheRetention: "1h", providerSessionKey: undefined, promptCacheKey: undefined,
       providerOptions: undefined, requestAudit, turn: 1, messageCount: 1, estimatedContextTokens: 0,
       onEvent: (event) => { seen.push(event.kind); },
     });
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    const before = { seen: [...seen], yieldedSecond };
-    expect(releaseTelemetry).toBeDefined(); releaseTelemetry?.(); await promise;
-    expect(before).toEqual({ seen: [], yieldedSecond: false });
+    try {
+      await telemetryEntered.promise;
+      expect(seen).toEqual([]);
+      expect(requestedNext).toBe(false);
+      releaseTelemetry.resolve();
+      await nextRequested.promise;
+      expect(seen).toEqual(["text_delta"]);
+    } finally {
+      releaseTelemetry.resolve();
+      finish.resolve();
+      await promise;
+    }
+    expect((await promise).terminalEvent?.stopReason).toBe("end_turn");
+    expect(metadata).toEqual([{ text: { chars: text.length, bytes: Buffer.byteLength(text), xxhash32: Bun.hash.xxHash32(text, 0).toString(16) } }]);
     expect(seen).toEqual(["text_delta"]);
   }));
-
-  test("a request abandoned on a quota failure keeps its own usage; the fallback record gets none", async () => {
-    const usages: Array<{
-      requestId: string;
-      input: Parameters<ProviderRequestAuditWriter["recordUsage"]>[1];
-    }> = [];
-    const requests: Array<{ requestId: string; accessProvider: string }> = [];
-    let nextRequest = 0;
-    const requestAudit: ProviderRequestAuditWriter = {
-      recordRequest(input) {
-        nextRequest += 1;
-        const handle = { requestId: input.requestId, turn: input.turn };
-        requests.push({ requestId: handle.requestId, accessProvider: input.attribution.accessProvider });
-        return handle;
-      },
-      recordResponse() {},
-      recordUsage(handle, input) {
-        usages.push({ requestId: handle.requestId, input });
-      },
-      recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
-    };
-
-    // The chain's failover shape: the first provider reports usage, dies on a
-    // terminal quota failure with no durable content, and the fallback serves
-    // the turn without reporting usage of its own.
-    const client = chain({
-      candidates: ["anthropic_api", "openai_api"],
-      availability: fakeAvailability({}).availability,
-      build: async (provider) => ({ historyTarget: ownHistoryTarget,
-        ...fakeAttempt(provider, provider === "anthropic_api" ? "test-model" : "fallback-model", (tokens) => pricedUsage(0.25, tokens)),
-        async *streamWithTools() {
-          if (provider === "anthropic_api") {
-            yield { kind: "usage", final: true, inputTokens: 100, outputTokens: 20, cacheReadTokens: 50, cacheCreateTokens: 10, reasoningTokens: 5 };
-            throw normalizeProviderAttemptFailure(new QuotaExhaustedError("spent"));
-          }
-          yield { kind: "text_delta", text: "served", blockKey: "text" };
-          yield { kind: "done", stopReason: "end_turn" };
-        },
-      }),
-    });
-
-    const result = await runTurn({
-      client,
-      interactionProfile: DEFAULT_MODEL_INTERACTION_PROFILE,
-      messages: [], tools: [], systemPrompt: stableSystemPrompt("system"),
-      reasoningEffort: undefined, signal: undefined, cacheRetention: "1h", providerSessionKey: undefined, promptCacheKey: undefined,
-      providerOptions: undefined, requestAudit, staleMasking: undefined,
-      turn: 1, messageCount: 0, estimatedContextTokens: 0,
-      onEvent: () => {},
-    });
-
-    expect(result.outcome).toEqual({ kind: "ok", stopReason: "end_turn" });
-    expect(requests).toEqual([
-      { requestId: requests[0]!.requestId, accessProvider: "anthropic_api" },
-      { requestId: requests[1]!.requestId, accessProvider: "openai_api" },
-    ]);
-    // Exactly one usage record: the abandoned request's own, priced by the
-    // provider that reported it. Nothing is written under request-2.
-    expect(usages).toEqual([]);
-  });
 
   test("a request the provider rejects settles as a stream error instead of walking the chain", async () => {
     const prepared: string[] = [];
     const client = chain({
       candidates: ["anthropic_api", "openai_api"],
       availability: fakeAvailability({}).availability,
-      build: async (provider) => ({ historyTarget: ownHistoryTarget,
+      build: async (provider) => ({
         ...fakeAttempt(provider, "test-model"),
         async *streamWithTools() {
           prepared.push(provider === "anthropic_api" ? "first" : "fallback");
@@ -518,7 +444,7 @@ describe("streamAssistantTurn provider request audit", () => {
     const client = chain({
       candidates: ["anthropic_api", "openai_api"],
       availability: fakeAvailability({}).availability,
-      build: async (provider) => ({ historyTarget: ownHistoryTarget,
+      build: async (provider) => ({
         ...fakeAttempt(provider, "test-model"),
         async *streamWithTools() {
           prepared.push(provider === "anthropic_api" ? "first" : "fallback");
@@ -539,53 +465,3 @@ describe("streamAssistantTurn provider request audit", () => {
     expect(prepared).toEqual(["first"]);
   });
 });
-
-describe("streamAssistantTurn incremental event forwarding", () => {
-  test("an early provider stream event reaches onEvent before the assistant-turn promise resolves", async () => {
-    const seen: ProviderStreamEvent["kind"][] = [];
-    let earlyEventSeenWhilePromisePending = false;
-
-    let resolveDone: (() => void) | undefined;
-    const donePromise = new Promise<void>((resolve) => { resolveDone = resolve; });
-
-    const client = fakeClient(async function* () {
-      yield { kind: "text_delta", text: "hello", blockKey: "text" };
-      // Pause until the test signals the stream to complete.
-      await donePromise;
-      yield { kind: "done", stopReason: "end_turn" };
-    });
-
-    const promise = runTurn({
-      client,
-      messages: [{ kind: "user", content: "x" }],
-      tools: [],
-      systemPrompt: stableSystemPrompt("system"),
-      reasoningEffort: undefined,
-      signal: undefined,
-      cacheRetention: "1h",
-      providerSessionKey: undefined, promptCacheKey: undefined,
-      providerOptions: undefined,
-      requestAudit: undefined,
-      turn: 1,
-      messageCount: 1,
-      estimatedContextTokens: 0,
-      onEvent: (e) => {
-        seen.push(e.kind);
-        if (e.kind === "text_delta") earlyEventSeenWhilePromisePending = true;
-      },
-    });
-
-    // Yield to the event loop so the generator advances to the first yield.
-    await new Promise((r) => setTimeout(r, 5));
-    expect(earlyEventSeenWhilePromisePending).toBe(true);
-    expect(seen).toContain("text_delta");
-
-    // Release the pause so the turn completes. The terminal event is retained on
-    // the result for the settlement coordinator, never forwarded here.
-    resolveDone!();
-    const result = await promise;
-    expect(seen).not.toContain("done");
-    expect(result.terminalEvent?.stopReason).toBe("end_turn");
-  });
-});
-

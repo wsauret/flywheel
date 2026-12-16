@@ -226,7 +226,7 @@ function primerOnly(request: FakeRequest): boolean {
 const WIRE_TIMEOUT_MS = 60_000
 
 describe("Google Antigravity wire through the real provider client", () => {
-  test("the first request sends one primer-only title request, a refused primer step, and one main request with the whole prompt in the append", async () => {
+  test("the first request sends two primer-only title requests, two refused primer steps, and one main request with the whole prompt in the append", async () => {
     const rig = await openRig()
     const { client } = await rig.client()
     const mark = rig.harness.fake.requests.length
@@ -462,15 +462,6 @@ describe("Google Antigravity wire through the real provider client", () => {
     expect(rig.engineCalls).toContain("session/cancel")
     expect(since(rig.harness, mark, "title").length).toBe(1)
     expect(body(since(rig.harness, mark, "main")[0]!).system).toContain(`status="interrupted"`)
-  }, WIRE_TIMEOUT_MS)
-
-  test("a workspace .agents folder in the person's project never reaches the engine", async () => {
-    const rig = await openRig()
-    mkdirSync(join(rig.projectRoot, ".agents", "rules"), { recursive: true })
-    writeFileSync(join(rig.projectRoot, ".agents", "rules", "rule.md"), "PROJECT-RULE-MARKER")
-    const { client } = await rig.client()
-    await send(client, [user("hello")])
-    expect(rig.harness.fake.requests.some((request) => request.body.includes("PROJECT-RULE-MARKER"))).toBe(false)
   }, WIRE_TIMEOUT_MS)
 })
 

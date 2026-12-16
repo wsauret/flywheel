@@ -129,6 +129,8 @@ test("Back follows parents rather than the order in which chats were visited", (
     assert.equal(selected.at(-1), "parent")
     mounted.stack.back()
     assert.equal(mounted.stack.screen(), "sessions")
+    assert.deepEqual(selected, ["unrelated", "grandchild", "child", "parent"])
+    selected.push("elsewhere")
     mounted.stack.forward()
     assert.equal(mounted.stack.screen(), "chat")
     assert.equal(selected.at(-1), "parent")
@@ -207,28 +209,31 @@ test("an agent that a chat's inline card opened on a phone holds one entry with 
   }
 })
 
-test("Sessions from a level inside the shown chat goes to the list, and the next Back does not reopen a parent", () => {
+test("Sessions leaves a nested level, shows only the next tapped chat, and Back does not reopen a parent", () => {
   const memory = memoryNavigation()
-  const selected: string[] = []
-  const mounted = createRoot((dispose) => ({
-    dispose,
-    stack: createScreenStack(
+  const [selected, setSelected] = createSignal<readonly string[]>([])
+  const shown: (string | undefined)[] = []
+  const mounted = createRoot((dispose) => {
+    const stack = createScreenStack(
       () => undefined,
-      { selectedSessionId: () => selected.at(-1), selectSession: (sessionId) => selected.push(sessionId), parentSessionId: (id) => id === "run" ? "chat" : undefined },
+      { selectedSessionId: () => selected().at(-1), selectSession: (sessionId) => setSelected(current => [...current, sessionId]), parentSessionId: (id) => id === "run" ? "chat" : undefined },
       memory.navigation,
-    ),
-  }))
+    )
+    createEffect(() => { shown.push(stack.screen() === "chat" ? selected().at(-1) : undefined) })
+    return { dispose, stack }
+  })
   try {
     mounted.stack.openChat("run")
     const chatEntry: unknown = memory.navigation.state
     memory.navigation.pushState({ ...(chatEntry instanceof Object ? chatEntry : {}), flywheelWorkflowAgent: { sessionId: "run", nodeId: "agent" } })
     mounted.stack.showSessions()
     assert.equal(mounted.stack.screen(), "sessions")
-    assert.deepEqual(selected, ["run"])
+    assert.deepEqual(selected(), ["run"])
     mounted.stack.openChat("other")
+    assert.deepEqual(shown, [undefined, "run", undefined, "other"])
     mounted.stack.back()
     assert.equal(mounted.stack.screen(), "sessions")
-    assert.deepEqual(selected, ["run", "other"])
+    assert.deepEqual(selected(), ["run", "other"])
   } finally {
     mounted.dispose()
   }
@@ -269,37 +274,10 @@ test("a reload on a chat entry keeps it and opens no address again", () => {
   memory.navigation.replaceState({ flywheelScreen: "chat", flywheelSession: "kept" })
   const mounted = createRoot((dispose) => ({
     dispose,
-    stack: createScreenStack(() => undefined, { addressed: "run", selectedSessionId: () => "kept", selectSession: () => {}, parentSessionId: () => undefined }, memory.navigation),
+    stack: createScreenStack(() => undefined, { addressed: "run", selectedSessionId: () => "kept", selectSession: () => assert.fail("reload must not reselect a chat"), parentSessionId: () => undefined }, memory.navigation),
   }))
   try {
     assert.deepEqual(memory.entries(), [{ flywheelScreen: "chat", flywheelSession: "kept" }])
-  } finally {
-    mounted.dispose()
-  }
-})
-
-test("a directly entered child returns to its parent then the session list", () => {
-  const memory = memoryNavigation()
-  const selected: string[] = []
-  const mounted = createRoot((dispose) => ({
-    dispose,
-    stack: createScreenStack(
-      () => undefined,
-      { selectedSessionId: () => selected.at(-1), selectSession: (sessionId) => selected.push(sessionId), parentSessionId: (id) => id === "child" ? "parent" : undefined },
-      memory.navigation,
-    ),
-  }))
-  try {
-    mounted.stack.openChat("child")
-    mounted.stack.back()
-    assert.deepEqual(selected, ["child", "parent"])
-
-    mounted.stack.back()
-    assert.equal(mounted.stack.screen(), "sessions")
-    assert.deepEqual(selected, ["child", "parent"])
-    selected.push("elsewhere")
-    mounted.stack.forward()
-    assert.equal(selected.at(-1), "parent")
   } finally {
     mounted.dispose()
   }
@@ -330,26 +308,6 @@ test("reactive selection changes replace the chat and Sessions leaves a child di
     assert.equal(mounted.selectedSessionId(), "child")
     mounted.stack.back()
     assert.equal(mounted.selectedSessionId(), "parent")
-  } finally {
-    mounted.dispose()
-  }
-})
-
-test("a tap on a row after a return from another chat shows only the tapped chat, never the one left", () => {
-  const memory = memoryNavigation()
-  const mounted = createRoot((dispose) => {
-    const [selectedSessionId, selectSession] = createSignal<string>()
-    const stack = createScreenStack(() => undefined, { selectedSessionId, selectSession, parentSessionId: () => undefined }, memory.navigation)
-    // What presence reports: the selected chat while the chat screen is in front.
-    const shown: (string | undefined)[] = []
-    createEffect(() => { shown.push(stack.screen() === "chat" ? selectedSessionId() : undefined) })
-    return { dispose, stack, shown }
-  })
-  try {
-    mounted.stack.openChat("a")
-    mounted.stack.showSessions()
-    mounted.stack.openChat("b")
-    assert.deepEqual(mounted.shown, [undefined, "a", undefined, "b"])
   } finally {
     mounted.dispose()
   }

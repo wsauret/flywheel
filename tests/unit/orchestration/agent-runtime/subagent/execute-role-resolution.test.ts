@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 
 import * as os from "node:os";
 import * as path from "node:path";
@@ -7,8 +7,9 @@ import { rmSync } from "node:fs";
 import { createSubagentDispatch } from "../../../../../src/orchestration/modules/subagents/execution/tool.js";
 import { Schema } from "effect";
 import { RoleSettingsSchema } from "../../../../../src/infra/providers/role-settings.js";
+import type { ResolvedRole } from "../../../../../src/orchestration/config/roles.js";
 import type { RuntimeEvent } from "../../../../../src/infra/substrate/runtime-facts/runtime-event-types.js";
-import { buildRegistry, makeContext, makeDeps, makeMockRunnerFactory, runnerEffort, TEST_RATIONALE } from "./_fixtures.js";
+import { buildRegistry, makeContext, makeDeps, settleDispatchedWork, makeMockRunnerFactory, runnerEffort, TEST_RATIONALE } from "./_fixtures.js";
 
 function selectedModelLabels(events: readonly RuntimeEvent[]): string[] {
   return events.flatMap((event) => {
@@ -19,6 +20,8 @@ function selectedModelLabels(events: readonly RuntimeEvent[]): string[] {
 }
 
 describe("subagent tool — execute role resolution", () => {
+    afterEach(settleDispatchedWork);
+
     it.each([
       { model: "claude-sonnet-4-6", effort: "medium" },
       { model: "claude-sonnet-4-6" },
@@ -52,14 +55,15 @@ describe("subagent tool — execute role resolution", () => {
       expect(calls).toHaveLength(1);
     });
 
-    it("resolves persona roles at dispatch time", async () => {
+    it("resolves the current global persona role at each dispatch when the brief has no assignment", async () => {
       const { factory, calls } = makeMockRunnerFactory({ finalText: "done" });
       const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
-      const roles = new Map([
-        ["explorer", { roleId: "explorer", model: "claude-sonnet-4-6", effort: "medium" }],
+      const roles = new Map<string, ResolvedRole>([
+        ["explorer", { roleId: "explorer", model: "claude-sonnet-4-6", effort: "high", providerOptions: { anthropic: { speed: "fast" } } }],
       ]);
       const deps = makeDeps({
         sessionDir,
+        briefScope: { briefId: "code-review" },
         resolveRoles: async () => roles,
         createRunner: factory,
       });
@@ -67,11 +71,14 @@ describe("subagent tool — execute role resolution", () => {
 
       await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "find stuff" }, makeContext());
       expect(calls[0]?.options.model).toBe("claude-sonnet-4-6");
+      expect(await runnerEffort(calls[0]?.options)).toBe("high");
+      expect(calls[0]?.options.providerOptions).toEqual({ anthropic: { speed: "fast" } });
 
       roles.set("explorer", { roleId: "explorer", model: "claude-haiku-4-5", effort: "low" });
       await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "find newer stuff" }, makeContext());
 
       expect(calls[1]?.options.model).toBe("claude-haiku-4-5");
+      expect(await runnerEffort(calls[1]?.options)).toBe("low");
 
       rmSync(sessionDir, { recursive: true, force: true });
     });
@@ -137,78 +144,13 @@ describe("subagent tool — execute role resolution", () => {
       rmSync(sessionDir, { recursive: true, force: true });
     });
 
-    it("step-scoped agent role wins over global persona role", async () => {
-      const { factory, calls } = makeMockRunnerFactory({ finalText: "done" });
-      const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
-      const roles = new Map([
-        ["explorer", { roleId: "explorer", model: "claude-sonnet-4-6", effort: "medium" }],
-        ["brief.plan-review.persona.explorer", { roleId: "brief.plan-review.persona.explorer", model: "claude-opus-4-6", effort: "high" }],
-      ]);
-      const deps = makeDeps({
-        sessionDir,
-        resolveRoles: async () => roles,
-        briefScope: { briefId: "plan-review" },
-        createRunner: factory,
-      });
-      const tool = createSubagentDispatch(deps);
-      await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "find stuff" }, makeContext());
-
-      expect(calls[0]?.options.model).toBe("claude-opus-4-6");
-      expect(await runnerEffort(calls[0]?.options)).toBe("high");
-
-      rmSync(sessionDir, { recursive: true, force: true });
-    });
-
-    it("qualified skill slot ignores a runtime attempt role", async () => {
-      const { factory, calls } = makeMockRunnerFactory({ finalText: "done" });
-      const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
-      const roles = new Map([
-        ["explorer", { roleId: "explorer", model: "claude-haiku-4-5", effort: "low" }],
-        ["brief.plan-review.persona.explorer", { roleId: "brief.plan-review.persona.explorer", model: "claude-sonnet-4-6", effort: "medium" }],
-        ["brief.runtime-plan-review.persona.explorer", { roleId: "brief.runtime-plan-review.persona.explorer", model: "claude-opus-4-6", effort: "high" }],
-      ]);
-      const deps = makeDeps({
-        sessionDir,
-        resolveRoles: async () => roles,
-        briefScope: { briefId: "plan-review" },
-        createRunner: factory,
-      });
-      const tool = createSubagentDispatch(deps);
-      await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "find stuff" }, makeContext());
-
-      expect(calls[0]?.options.model).toBe("claude-sonnet-4-6");
-      expect(await runnerEffort(calls[0]?.options)).toBe("medium");
-
-      rmSync(sessionDir, { recursive: true, force: true });
-    });
-
-    it("global role fallback used when no step-scoped assignment exists", async () => {
-      const { factory, calls } = makeMockRunnerFactory({ finalText: "done" });
-      const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
-      const roles = new Map([
-        ["explorer", { roleId: "explorer", model: "claude-sonnet-4-6", effort: "medium" }],
-      ]);
-      const deps = makeDeps({
-        sessionDir,
-        resolveRoles: async () => roles,
-        briefScope: { briefId: "code-review" },
-        createRunner: factory,
-      });
-      const tool = createSubagentDispatch(deps);
-      await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "find stuff" }, makeContext());
-
-      expect(calls[0]?.options.model).toBe("claude-sonnet-4-6");
-      expect(await runnerEffort(calls[0]?.options)).toBe("medium");
-
-      rmSync(sessionDir, { recursive: true, force: true });
-    });
-
-    it("emitted subagent_model block reflects exact model/effort from step-scoped resolution", async () => {
+    it("uses the brief role over global and runtime roles for the runner and its displayed model", async () => {
       const emitted: RuntimeEvent[] = [];
-      const { factory } = makeMockRunnerFactory({ finalText: "done" });
+      const { factory, calls } = makeMockRunnerFactory({ finalText: "done" });
       const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
       const roles = new Map([
         ["explorer", { roleId: "explorer", model: "claude-haiku-4-5", effort: "low" }],
+        ["brief.runtime-plan-review.persona.explorer", { roleId: "brief.runtime-plan-review.persona.explorer", model: "claude-sonnet-4-6", effort: "medium" }],
         ["brief.plan-review.persona.explorer", { roleId: "brief.plan-review.persona.explorer", model: "claude-opus-4-6", effort: "xhigh" }],
       ]);
       const deps = makeDeps({
@@ -221,9 +163,9 @@ describe("subagent tool — execute role resolution", () => {
       const tool = createSubagentDispatch(deps);
       await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "find stuff", description: "Find" }, makeContext({ toolUseId: "tc_model_emit" }));
 
-      const modelEvent = emitted.find(e => e.type === "agent.subagent_model.selected");
-      expect(modelEvent).toBeDefined();
-      expect(modelEvent!.data.model).toBe("claude-opus-4-6 xhigh");
+      expect(calls[0]?.options.model).toBe("claude-opus-4-6");
+      expect(await runnerEffort(calls[0]?.options)).toBe("xhigh");
+      expect(selectedModelLabels(emitted)).toEqual(["claude-opus-4-6 xhigh"]);
       expect(deps.backgroundTasks.activeBackgroundCommands()).toEqual([expect.objectContaining({
         description: "Find",
         model: "claude-opus-4-6",

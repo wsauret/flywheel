@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { beforeAll, describe, expect, it } from "bun:test";
 import type { CommittedWorkflowControl } from "../../../../src/workflows/control-facts/committed-control.js";
 import { initializeWorkflow, replayDecodedWorkflow, transitionDecodedWorkflow } from "../../../../src/workflows/vm/control/transition.js";
 import { acknowledge, runningControl, startPreparedAttempt, success } from "./_machine-semantics-fixtures.js";
@@ -51,23 +51,6 @@ describe("a failed workflow step", () => {
     };
   }
 
-  it("fails only the failed step, runs the work that does not need it, and fails the run that needed it", () => {
-    const failed = acknowledge(transitionDecodedWorkflow(replayDecodedWorkflow(failingSourceControl()), {
-      type: "ATTEMPT_FAILED",
-      failure: { attemptId: "attempt", kind: "fatal", reason: "unauthorized", conversationId: "conversation" },
-    }));
-    expect(failed.state.lifecycle).not.toBe("paused");
-    const nodes = failed.state.context.committed.graph.nodes;
-    expect(nodes.map(({ id, state }) => [id, state._tag])).toEqual([["node", "failed"], ["reader", "blocked"], ["independent", "ready"]]);
-
-    const independent = startPreparedAttempt(failed);
-    expect(independent.command).toMatchObject({ kind: "run_attempts", attempts: [{ definitionId: "nested" }] });
-    const settled = acknowledge(success(independent.state, {}, "independent:attempt"));
-    expect(settled.state.lifecycle).toBe("failed");
-    expect(settled.state.context.committed.attempts.map(({ definitionId, state }) => [definitionId, state._tag]))
-      .toEqual([["work", "failed"], ["follow", "pending"], ["nested", "completed"]]);
-  });
-
   /** `base` with a step after its one node that reads that node's output. */
   function withReader(base: CommittedWorkflowControl): CommittedWorkflowControl {
     const step = base.graph.nodes.find(({ kind }) => kind === "agent");
@@ -95,12 +78,6 @@ describe("a failed workflow step", () => {
     failure: { attemptId, kind: "fatal", reason: "unauthorized", conversationId: "conversation" },
   } as const);
 
-  it("fails the run when its last step fails, because the parent reads that step's output", () => {
-    const failed = acknowledge(transitionDecodedWorkflow(replayDecodedWorkflow(runningControl()), fatal("attempt")));
-    expect(failed.state.lifecycle).toBe("failed");
-    expect(failed.state.context.committed.graph.nodes.map(({ id, state }) => [id, state._tag])).toEqual([["node", "failed"]]);
-  });
-
   it("completes the run when a failed step's output is read by no step and is not the result", () => {
     const control = failingSourceControl();
     const free: CommittedWorkflowControl = { ...control, graph: { ...control.graph, dependencies: [{ nodeId: "independent", dependsOn: "reader" }] } };
@@ -122,27 +99,15 @@ describe("a failed workflow step", () => {
     expect(failed.state.lifecycle).toBe("failed");
   });
 
-  it("skips the rest of a node's attempts after one fails, so a loop of control from before phases stops at its failed step", () => {
-    const base = runningControl();
-    const loop: CommittedWorkflowControl = withReader({
-      ...base,
-      attempts: [base.attempts[0]!, {
-        ...base.attempts[0]!, id: "attempt-2", definitionId: "follow", sequence: 2,
-        state: { _tag: "pending" }, conversationId: null, provenance: { _tag: "round", index: 1 },
-      }],
-      guardrails: { ...base.guardrails, attemptMutationsUsed: ["attempt", "attempt-2"].map((attemptId) => ({ attemptId, used: 0 })) },
-    });
-    const failed = acknowledge(transitionDecodedWorkflow(replayDecodedWorkflow(loop), fatal("attempt")));
-    expect(failed.state.context.committed.attempts.map(({ id, state }) => [id, state._tag]))
-      .toEqual([["attempt", "failed"], ["attempt-2", "skipped"], ["reader:attempt", "pending"]]);
-    expect(failed.state.context.committed.graph.nodes.map(({ id, state }) => [id, state._tag])).toEqual([["node", "failed"], ["reader", "blocked"]]);
-    expect(failed.state.lifecycle).toBe("failed");
-  });
-
-  it("resumes a failed run by running only its failed step and the work that waited on it", () => {
+  it("runs independent work once and resumes only the failed source and its blocked reader", () => {
     const failed = acknowledge(transitionDecodedWorkflow(replayDecodedWorkflow(failingSourceControl()), fatal("attempt")));
-    const ended = acknowledge(success(startPreparedAttempt(failed).state, {}, "independent:attempt"));
+    expect(failed.state.context.committed.graph.nodes.map(({ id, state }) => [id, state._tag])).toEqual([["node", "failed"], ["reader", "blocked"], ["independent", "ready"]]);
+    const independent = startPreparedAttempt(failed);
+    expect(independent.command).toMatchObject({ kind: "run_attempts", attempts: [{ definitionId: "nested" }] });
+    const ended = acknowledge(success(independent.state, {}, "independent:attempt"));
     expect(ended.state.lifecycle).toBe("failed");
+    expect(ended.state.context.committed.attempts.map(({ definitionId, state }) => [definitionId, state._tag]))
+      .toEqual([["work", "failed"], ["follow", "pending"], ["nested", "completed"]]);
 
     const resumed = acknowledge(transitionDecodedWorkflow(ended.state, { type: "RESUME", readers: {} }));
     expect(resumed.state.context.committed.graph.nodes.map(({ id, state }) => [id, state._tag])).toEqual([["node", "ready"], ["reader", "pending"], ["independent", "completed"]]);
@@ -162,24 +127,29 @@ describe("a failed workflow step", () => {
       .toEqual([["attempt", "failed"], [continuationId, "completed"], ["reader:attempt", "completed"], ["independent:attempt", "completed"]]);
   });
 
-  it("runs the attempts that a failure skipped again on Resume, and starts an overflowed step in a new conversation", () => {
+  it("stops a legacy loop on overflow, then resumes in a new conversation and restores the skipped round", () => {
     const base = runningControl();
-    const loop: CommittedWorkflowControl = {
+    const loop = withReader({
       ...base,
       attempts: [base.attempts[0]!, {
         ...base.attempts[0]!, id: "attempt-2", definitionId: "follow", sequence: 2,
         state: { _tag: "pending" }, conversationId: null, provenance: { _tag: "round", index: 1 },
       }],
       guardrails: { ...base.guardrails, attemptMutationsUsed: ["attempt", "attempt-2"].map((attemptId) => ({ attemptId, used: 0 })) },
-    };
+    });
     const failed = acknowledge(transitionDecodedWorkflow(replayDecodedWorkflow(loop), {
       type: "ATTEMPT_FAILED",
       failure: { attemptId: "attempt", kind: "context_overflow", reason: "context overflow", conversationId: "conversation" },
     }));
     expect(failed.state.context.committed.attempts[0]).toMatchObject({ state: { _tag: "failed" }, conversationId: null });
+    expect(failed.state.context.committed.attempts.map(({ id, state }) => [id, state._tag]))
+      .toEqual([["attempt", "failed"], ["attempt-2", "skipped"], ["reader:attempt", "pending"]]);
+    expect(failed.state.context.committed.graph.nodes.map(({ id, state }) => [id, state._tag])).toEqual([["node", "failed"], ["reader", "blocked"]]);
+    expect(failed.state.lifecycle).toBe("failed");
 
     const resumed = acknowledge(transitionDecodedWorkflow(failed.state, { type: "RESUME", readers: {} }));
-    expect(resumed.state.context.committed.attempts.filter(({ provenance }) => provenance._tag !== "continuation").map(({ id, state }) => [id, state._tag])).toEqual([["attempt", "failed"], ["attempt-2", "pending"]]);
+    expect(resumed.state.context.committed.attempts.filter(({ provenance }) => provenance._tag !== "continuation").map(({ id, state }) => [id, state._tag]))
+      .toEqual([["attempt", "failed"], ["attempt-2", "pending"], ["reader:attempt", "pending"]]);
     expect(resumed.command).toMatchObject({ kind: "prepare_attempt", attempt: { conversationId: null } });
     expect(resumed.state.context.committed.attempts.find(({ provenance }) => provenance._tag === "continuation")).toMatchObject({
       parentAttemptId: "attempt", state: { _tag: "pending" },
@@ -192,7 +162,8 @@ describe("a failed workflow step", () => {
       type: "ATTEMPT_FAILED",
       failure: { attemptId: "attempt", kind: "context_overflow", reason: "context overflow", conversationId: "conversation", toolUses },
     } as const);
-    const continued = acknowledge(transitionDecodedWorkflow(replayDecodedWorkflow(failingSourceControl()), overflow(4)));
+    const running = replayDecodedWorkflow(failingSourceControl());
+    const continued = acknowledge(transitionDecodedWorkflow(running, overflow(4)));
     expect(continued.state.context.committed.graph.nodes.map(({ id, state }) => [id, state._tag])).toEqual([["node", "running"], ["reader", "pending"], ["independent", "ready"]]);
     expect(continued.state.context.committed.attempts.slice(0, 2)).toMatchObject([
       { id: "attempt", state: { _tag: "failed" }, conversationId: null },
@@ -200,22 +171,13 @@ describe("a failed workflow step", () => {
     ]);
     expect(continued.command).toMatchObject({ kind: "prepare_attempt", attempt: { definitionId: "work", provenance: { _tag: "continuation", reason: "overflow" } } });
 
-    const failed = acknowledge(transitionDecodedWorkflow(replayDecodedWorkflow(failingSourceControl()), overflow(0)));
+    const failed = acknowledge(transitionDecodedWorkflow(running, overflow(0)));
     expect(failed.state.context.committed.graph.nodes.map(({ id, state }) => [id, state._tag])).toEqual([["node", "failed"], ["reader", "blocked"], ["independent", "ready"]]);
-    expect(failed.state.context.committed.attempts).toHaveLength(failingSourceControl().attempts.length);
+    expect(failed.state.context.committed.attempts).toHaveLength(3);
     expect(failed.state.context.committed.attempts[0]?.state).toMatchObject({ _tag: "failed", reason: "context overflow" });
     // A proposal of encoding 13 failed the step for every overflow, and strict replay keeps that.
-    const recorded = acknowledge(transitionDecodedWorkflow(replayDecodedWorkflow(failingSourceControl()), overflow(4), 13));
+    const recorded = acknowledge(transitionDecodedWorkflow(running, overflow(4), 13));
     expect(recorded.state.context.committed.graph.nodes[0]?.state._tag).toBe("failed");
-  });
-
-  it("keeps a completed run complete: a Resume proposes nothing", () => {
-    const completed = acknowledge(success(replayDecodedWorkflow(runningControl()), {}));
-    expect(completed.state.lifecycle).toBe("completed");
-    const resumed = transitionDecodedWorkflow(completed.state, { type: "RESUME", readers: {} });
-    expect(resumed.state.lifecycle).toBe("completed");
-    expect(resumed.state.context.pending).toBeNull();
-    expect(resumed.command).toEqual({ kind: "none" });
   });
 
   it("re-derives a recorded encoding 7 failure as the pause that it recorded", () => {
@@ -239,7 +201,10 @@ describe("a failed workflow step", () => {
 // finished one, so no finished agent call runs twice.
 describe("a Resume of a run that a failed step ended", () => {
   /** `work` completes and `review`, the last step, fails. */
-  async function failedRun() {
+  let failedEvents: ReturnType<typeof createMemoryStore>["events"];
+  let failedControl: CommittedWorkflowControl;
+  let runKind: string;
+  beforeAll(async () => {
     const store = createMemoryStore(initialFacts(sequentialWorkflow))
     const result = await testHost(store, {
       workflow: sequentialWorkflow,
@@ -249,14 +214,13 @@ describe("a Resume of a run that a failed step ended", () => {
           : { kind: "fatal", attemptId: input.attemptId, conversationId: active.conversationId, reason: "fatal error - unauthorized", toolUses: 5 },
       },
     }).run()
-    expect(result.kind).toBe("failed")
-    expect(loadQueueFromEvents(store.events)?.attempts.find(({ definitionId }) => definitionId === "review")?.toolUses).toBe(5)
-    return store
-  }
+    runKind = result.kind
+    failedEvents = store.events
+    failedControl = replayWorkflowControl(failedEvents)
+  })
 
   it("runs only the failed step again, in its own conversation, and the run then completes", async () => {
-    const store = await failedRun()
-    const failedControl = replayWorkflowControl(store.events)
+    const store = createMemoryStore(failedEvents)
     expect(resumesFailedAgents(store.events, failedControl)).toBe(true)
     const failedConversation = failedControl.attempts.find(({ definitionId }) => definitionId === "review")?.conversationId
     const ran: string[] = []
@@ -275,22 +239,30 @@ describe("a Resume of a run that a failed step ended", () => {
     expect(failedConversation).toEqual(expect.any(String))
     expect(ran).toEqual([`review:${failedConversation}`])
     const control = replayWorkflowControl(store.events)
+    const again = transitionDecodedWorkflow(replayDecodedWorkflow(control), { type: "RESUME", readers: {} })
+    expect(again.state.lifecycle).toBe("completed")
+    expect(again.state.context.pending).toBeNull()
+    expect(again.command).toEqual({ kind: "none" })
     expect(control.attempts.map(({ definitionId, state }) => [definitionId, state._tag])).toEqual([["work", "completed"], ["review", "failed"], ["review", "completed"]])
     expect(store.events.filter(({ type }) => type === "attempt.started")).toHaveLength(3)
     // The parent's completion names no failed step once the step finished.
     const queue = loadQueueFromEvents(store.events)
-    expect(failedAgents(store.events, queue?.attempts ?? [])).toEqual([])
+    if (!queue) throw new Error("Expected the resumed workflow queue")
+    expect(failedAgents(store.events, queue.attempts)).toEqual([])
   })
 
-  it("tells the parent which agent failed and that a Resume runs it again", async () => {
-    const store = await failedRun()
-    const queue = loadQueueFromEvents(store.events)
+  it("tells the parent which agent failed and that a Resume runs it again", () => {
+    expect(runKind).toBe("failed")
+    expect(failedControl.status).toBe("failed")
+    expect(failedControl.graph.nodes.find(({ id }) => id === failedControl.attempts.at(-1)?.logicalNodeId)?.state._tag).toBe("failed")
+    const queue = loadQueueFromEvents(failedEvents)
     if (!queue) throw new Error("Expected the failed workflow queue")
+    expect(queue.attempts.find(({ definitionId }) => definitionId === "review")?.toolUses).toBe(5)
     const content = workflowCompletionContent({
       status: "failed", label: "Host sequential", sessionId: "session",
-      results: agentResults(store.events, queue), handoff: null, tree: queue.tree,
-      failedAgents: failedAgents(store.events, queue?.attempts ?? []),
-      resumable: resumesFailedAgents(store.events, replayWorkflowControl(store.events)),
+      results: agentResults(failedEvents, queue), handoff: null, tree: queue.tree,
+      failedAgents: failedAgents(failedEvents, queue.attempts),
+      resumable: resumesFailedAgents(failedEvents, failedControl),
     })
     expect(content).toContain(`1 agent failed: "Review" (fatal error - unauthorized).`)
     // The parent reads each agent's result, failed ones as such, in graph order.
@@ -298,11 +270,10 @@ describe("a Resume of a run that a failed step ended", () => {
     expect(content).toContain(`A Resume runs the failed agents and the agents that wait on them again, and every finished agent that does not read a failed agent's output keeps its result: use process action "resume" with process_id "session".`)
   })
 
-  it("leaves a run that failed at encoding 7 or earlier failed", async () => {
-    const store = await failedRun()
-    const last = store.events.findLastIndex(({ type }) => type === "workflow.control.committed")
-    const recorded = store.events.map((event, index) => index === last ? { ...event, version: 7 } : event)
-    expect(resumesFailedAgents(recorded, replayWorkflowControl(store.events))).toBe(false)
+  it("leaves a run that failed at encoding 7 or earlier failed", () => {
+    const last = failedEvents.findLastIndex(({ type }) => type === "workflow.control.committed")
+    const recorded = failedEvents.map((event, index) => index === last ? { ...event, version: 7 } : event)
+    expect(resumesFailedAgents(recorded, failedControl)).toBe(false)
   })
 })
 
@@ -380,9 +351,10 @@ describe("a Resume of a failed agent while its sibling runs", () => {
     phases: [{ phase: "build", agents: [{ agent: "left", ...record("left") }, { agent: "right", ...record("right") }] }, { phase: "ship", ...record("ship") }],
   })
 
-  it("continues the failed agent's conversation inside the live run, runs its dependents after it, and completes the run", async () => {
+  it("allows live Resume only after failure, then waits for both agents before running dependents", async () => {
     const store = createMemoryStore(initialFacts(phaseWorkflow))
     const sibling = Promise.withResolvers<void>()
+    const failLeft = Promise.withResolvers<void>()
     const ran: string[] = []
     let conversations = 0
     const host = testHost(store, {
@@ -390,8 +362,9 @@ describe("a Resume of a failed agent while its sibling runs", () => {
       conversationId: () => `conversation-${++conversations}`,
       attemptRunner: {
         run: async (input, active) => {
-          ran.push(`${input.definitionId}:${input.attemptId}`)
+          ran.push(input.definitionId)
           if (input.definitionId === "left" && input.provenance._tag !== "continuation") {
+            await failLeft.promise
             return { kind: "fatal", attemptId: input.attemptId, conversationId: active.conversationId, reason: "unexpected error - database or disk is full" }
           }
           if (input.definitionId === "right") await sibling.promise
@@ -401,6 +374,10 @@ describe("a Resume of a failed agent while its sibling runs", () => {
     })
     const result = host.run()
     const control = () => replayWorkflowControl(store.events)
+    await waitFor(() => ran.includes("right"))
+    expect(await host.resumeFailedAgents()).toBe(false)
+    expect(store.events.some(({ type }) => type === "workflow.resumed")).toBe(false)
+    failLeft.resolve()
     await waitFor(() => control().attempts.some(({ definitionId, state }) => definitionId === "left" && state._tag === "failed"))
     expect(resumesLiveFailedAgents(control())).toBe(true)
     const failed = control().attempts.find(({ definitionId }) => definitionId === "left")
@@ -410,35 +387,14 @@ describe("a Resume of a failed agent while its sibling runs", () => {
     // The run did not fail while the resumed agent ran, and the next phase
     // waits for the sibling that still runs.
     expect(control().status).toBe("executing")
-    expect(ran.some((entry) => entry.startsWith("ship:"))).toBe(false)
+    expect(ran).not.toContain("ship")
     sibling.resolve()
 
     expect((await result).kind).toBe("completed")
     const left = control().attempts.filter(({ definitionId }) => definitionId === "left")
     expect(left.map(({ state }) => state._tag)).toEqual(["failed", "completed"])
     expect(left[1]).toMatchObject({ parentAttemptId: failed?.id, provenance: { _tag: "continuation", reason: "reopen", sourceConversationId: failed?.conversationId } })
-    expect(ran.map((entry) => entry.split(":")[0])).toEqual(["left", "right", "left", "ship"])
+    expect(ran).toEqual(["left", "right", "left", "ship"])
     expect(store.events.filter(({ type }) => type === "workflow.resumed")).toHaveLength(1)
-  })
-
-  it("refuses a live Resume while no agent failed", async () => {
-    const store = createMemoryStore(initialFacts(phaseWorkflow))
-    const sibling = Promise.withResolvers<void>()
-    const host = testHost(store, {
-      workflow: phaseWorkflow,
-      conversationId: () => `conversation-${crypto.randomUUID()}`,
-      attemptRunner: {
-        run: async (input, active) => {
-          if (input.definitionId === "right") await sibling.promise
-          return { kind: "success", attemptId: input.attemptId, conversationId: active.conversationId, handoff: { summary: input.definitionId }, reassessment: null }
-        },
-      },
-    })
-    const result = host.run()
-    await waitFor(() => replayWorkflowControl(store.events).attempts.some(({ definitionId, state }) => definitionId === "left" && state._tag === "completed"))
-    expect(await host.resumeFailedAgents()).toBe(false)
-    sibling.resolve()
-    expect((await result).kind).toBe("completed")
-    expect(store.events.filter(({ type }) => type === "workflow.resumed")).toHaveLength(0)
   })
 })

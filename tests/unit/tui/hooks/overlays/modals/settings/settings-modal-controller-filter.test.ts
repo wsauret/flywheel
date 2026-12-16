@@ -69,22 +69,14 @@ describe("settings modal controller filtering", () => {
 
   it("matches the live scope mark and ignores Enter after it no longer matches", () => {
     createRoot((dispose) => {
-      const { calls, modals, results, setProfile } = createFilterHarness()
-      modals.paste("personal")
+      const { calls, controller, modals, results, setProfile } = createFilterHarness()
+      modals.paste("per\nsonal")
+      expect(controller.view()).toMatchObject({ kind: "list", presentation: { value: "personal" } })
       expect(results()).toEqual([["Billing", "Usage & costs"]])
       setProfile("Work")
       expect(results()).toEqual([])
       modals.input({ name: "return" })
       expect(calls).toEqual([])
-      dispose()
-    })
-  })
-
-  it("delivers paste to the active settings filter", () => {
-    createRoot((dispose) => {
-      const { controller, modals } = createFilterHarness()
-      modals.paste("model\nchoice")
-      expect(controller.view()).toMatchObject({ kind: "list", presentation: { value: "modelchoice" } })
       dispose()
     })
   })

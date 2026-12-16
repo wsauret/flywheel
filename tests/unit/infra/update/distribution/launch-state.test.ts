@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -42,32 +42,29 @@ describe("launch state", () => {
     expect(takeLaunchState(path, state.projectRoot)).toEqual({ kind: "restore", state })
     expect(existsSync(path)).toBe(false)
   })
-  test("round-trips through a private file that the reader deletes", () => {
-    const dir = scratch()
-    const path = writeLaunchState(dir, state)
-    expect(path.startsWith(dir)).toBe(true)
-    if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600)
-
-    expect(takeLaunchState(path, state.projectRoot)).toEqual({ kind: "restore", state })
-    expect(existsSync(path)).toBe(false)
-  })
 
   test("round-trips a workflow agent's route", () => {
     const agent: LaunchState = { ...state, modal: { kind: "module", moduleId: "workflows", route: { workflowId: "workflow-1", agentNodeId: "lanes:1:probe", follow: false } } }
-    expect(takeLaunchState(writeLaunchState(scratch(), agent), state.projectRoot)).toEqual({ kind: "restore", state: agent })
-    const previous = join(scratch(), "previous.json")
+    const dir = scratch()
+    expect(takeLaunchState(writeLaunchState(dir, agent), state.projectRoot)).toEqual({ kind: "restore", state: agent })
+    const previous = join(dir, "previous.json")
     writeFileSync(previous, JSON.stringify({ ...state, version: 2, modal: { kind: "workflowAgent", sessionId: "workflow-1", agentNodeId: "lanes:1:probe", follow: false } }))
     expect(takeLaunchState(previous, state.projectRoot)).toEqual({ kind: "restore", state: agent })
   })
 
-  test("carries the messages that wait for the connection, and reads a file that a build before them wrote as none waiting", () => {
+  test("restores waiting messages from a private single-use file and treats an older v3 file as an empty outbox", () => {
     const waiting: LaunchState = { ...state, outbox: [
       { sessionId: "session-b", id: "submission-1", input: { text: "first [Image #1]", attachments: [{ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" }], submissionIds: ["submission-1"] }, timestamp: 10 },
       { sessionId: "session-b", id: "submission-2", input: { text: "second", invocation: { label: "Review", args: "second" }, submissionIds: ["submission-2"] }, timestamp: 11 },
     ] }
-    expect(takeLaunchState(writeLaunchState(scratch(), waiting), state.projectRoot)).toEqual({ kind: "restore", state: waiting })
+    const dir = scratch()
+    const path = writeLaunchState(dir, waiting)
+    expect(path.startsWith(dir)).toBe(true)
+    if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600)
+    expect(takeLaunchState(path, state.projectRoot)).toEqual({ kind: "restore", state: waiting })
+    expect(existsSync(path)).toBe(false)
     // The previous shape of version 3 has no outbox field.
-    const previous = join(scratch(), "previous-v3.json")
+    const previous = join(dir, "previous-v3.json")
     writeFileSync(previous, JSON.stringify(state))
     const taken = takeLaunchState(previous, state.projectRoot)
     expect(taken).toEqual({ kind: "restore", state })
@@ -96,14 +93,6 @@ describe("launch state", () => {
     const path = writeLaunchState(dir, state)
     const taken = takeLaunchState(path, "/work/other")
     expect(taken.kind).toBe("plain")
-    expect(readFileSyncOrNull(path)).toBeNull()
+    expect(existsSync(path)).toBe(false)
   })
 })
-
-function readFileSyncOrNull(path: string): string | null {
-  try {
-    return readFileSync(path, "utf8")
-  } catch {
-    return null
-  }
-}

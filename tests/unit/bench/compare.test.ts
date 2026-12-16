@@ -390,7 +390,7 @@ describe("cross-run comparison store", () => {
     expect(disposed).toBe(1);
   });
 
-  it("compares every unordered pair across three complete candidates and writes standings", async () => {
+  it("judges each unordered pair once and resumes only missing scores after interruption", async () => {
     const { tasks, projectRoot: root } = await comparisonTasks();
     const currentTaskIdentity = benchmarkTaskIdentity(tasks);
     await writeSource("source-a", tasks, currentTaskIdentity, undefined, 2);
@@ -399,19 +399,20 @@ describe("cross-run comparison store", () => {
     const comparison = join(root, "comparison");
     let judgeCalls = 0;
 
+    const deps = {
+      createRuntime: async () => dryRunBenchmarkRuntime(() => {}),
+      admitModels: async (_deps: Parameters<typeof admitBenchmark>[0], seats: readonly BenchmarkModelSeat[]) => admittedJudge(seats, async () => {
+        judgeCalls++;
+        return { text: '{"winner":"A","rationale":"better"}', accounting: ACCOUNTING };
+      }),
+      createComparisonStore: createCrossComparisonV2Store,
+    };
     await compareRuns([
       "--candidate", join(root, "source-a"), SOURCE_VARIANT.id,
       "--candidate", join(root, "source-b"), SOURCE_VARIANT.id,
       "--candidate", join(root, "source-c"), SOURCE_VARIANT.id,
       "--results", comparison,
-    ], root, {
-      createRuntime: async () => dryRunBenchmarkRuntime(() => {}),
-      admitModels: async (_deps, seats) => admittedJudge(seats, async () => {
-        judgeCalls++;
-        return { text: '{"winner":"A","rationale":"better"}', accounting: ACCOUNTING };
-      }),
-      createComparisonStore: createCrossComparisonV2Store,
-    });
+    ], root, deps);
 
     const store = await createCrossComparisonV2Store({ resultsRoot: root, directory: comparison });
     const config = await store.loadConfig();
@@ -425,37 +426,14 @@ describe("cross-run comparison store", () => {
     expect(evidence.attempts).toHaveLength(expectedPairCount);
     expect(evidence.scores).toHaveLength(expectedPairCount);
     const report = await Bun.file(join(comparison, "report.md")).text();
-    expect(report).toContain("| Rank | Candidate | Variant |");
     expect(report).toContain("| Rank | Candidate | Variant | Core quality | Edge |");
     // Each task's two repeats score core quality 100% and 50%, and their edge checks pass 1 of 4.
     for (const source of config.sources) expect(report).toContain(`| ${source.label} | ${source.variant.id} | 75.0% | 25.0% |`);
     expect(report).toContain(`Judge attempts: ${expectedPairCount}; failed: 0;`);
-  });
 
-  it("resumes an incomplete three-candidate ledger without rejudging successful evidence", async () => {
-    const { tasks, projectRoot: root } = await comparisonTasks();
-    const currentTaskIdentity = benchmarkTaskIdentity(tasks);
-    await writeSource("source-a", tasks, currentTaskIdentity, undefined, 2);
-    await writeSource("source-b", tasks, currentTaskIdentity, undefined, 2);
-    await writeSource("source-c", tasks, currentTaskIdentity, undefined, 2);
-    const comparison = join(root, "comparison");
-    const candidates = [
-      "--candidate", join(root, "source-a"), SOURCE_VARIANT.id,
-      "--candidate", join(root, "source-b"), SOURCE_VARIANT.id,
-      "--candidate", join(root, "source-c"), SOURCE_VARIANT.id,
-    ];
-    const deps = {
-      createRuntime: async () => dryRunBenchmarkRuntime(() => {}),
-      admitModels: async (_deps: Parameters<typeof admitBenchmark>[0], seats: readonly BenchmarkModelSeat[]) =>
-        admittedJudge(seats, async () => ({ text: '{"winner":"A","rationale":"better"}', accounting: ACCOUNTING })),
-      createComparisonStore: createCrossComparisonV2Store,
-    };
-    await compareRuns([...candidates, "--results", comparison], root, deps);
-    const initialStore = await createCrossComparisonV2Store({ resultsRoot: root, directory: comparison });
-    const initial = await initialStore.loadEvidence();
-    const retainedScore = initial.scores[0];
+    const retainedScore = evidence.scores[0];
     if (!retainedScore) throw new Error("Expected initial successful comparison evidence");
-    const retainedAttempt = initial.attempts.find((attempt) => attempt.attemptId === retainedScore.attemptId);
+    const retainedAttempt = evidence.attempts.find((attempt) => attempt.attemptId === retainedScore.attemptId);
     if (!retainedAttempt) throw new Error("Expected the score's successful judge attempt");
     const failedAttempt = {
       ...retainedAttempt,
@@ -466,25 +444,17 @@ describe("cross-run comparison store", () => {
     await Bun.write(join(comparison, "scores.jsonl"), `${JSON.stringify(retainedScore)}\n`);
     await Bun.write(join(comparison, "judge-attempts.jsonl"), `${JSON.stringify(retainedAttempt)}\n${JSON.stringify(failedAttempt)}\n`);
 
-    let resumedJudgeCalls = 0;
-    await compareRuns(["--resume", comparison], root, {
-      ...deps,
-      admitModels: async (_deps, seats) => admittedJudge(seats, async () => {
-        resumedJudgeCalls++;
-        return { text: '{"winner":"A","rationale":"better"}', accounting: ACCOUNTING };
-      }),
-    });
-
-    const completed = await initialStore.loadEvidence();
-    const expectedPairCount = tasks.length * 2 * 3;
-    expect(resumedJudgeCalls).toBe(expectedPairCount - 1);
+    judgeCalls = 0;
+    await compareRuns(["--resume", comparison], root, deps);
+    const completed = await store.loadEvidence();
+    expect(judgeCalls).toBe(expectedPairCount - 1);
     expect(completed.scores).toHaveLength(expectedPairCount);
     expect(completed.scores.filter((score) => score.attemptId === retainedScore.attemptId)).toEqual([retainedScore]);
     expect(completed.attempts).toHaveLength(expectedPairCount + 1);
     expect(completed.attempts.filter((attempt) => attempt.terminal !== "completed")).toEqual([failedAttempt]);
-    const report = await Bun.file(join(comparison, "report.md")).text();
-    expect(report).toContain(`Judge attempts: ${expectedPairCount + 1}; failed: 1; estimated equivalent: at least $${(expectedPairCount * 0.01 + 0.02).toFixed(4)};`);
-    expect(report.match(/^\| \d+ \| model@low\[source-[abc]\] \|/gm)).toHaveLength(3);
+    const resumedReport = await Bun.file(join(comparison, "report.md")).text();
+    expect(resumedReport).toContain(`Judge attempts: ${expectedPairCount + 1}; failed: 1; estimated equivalent: at least $${(expectedPairCount * 0.01 + 0.02).toFixed(4)};`);
+    expect(resumedReport.match(/^\| \d+ \| model@low\[source-[abc]\] \|/gm)).toHaveLength(3);
   });
 
   it("rejects malformed cross-attempt evidence before judge work", async () => {

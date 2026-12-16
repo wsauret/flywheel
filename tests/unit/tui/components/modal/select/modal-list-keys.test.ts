@@ -29,7 +29,7 @@ function harness(overrides: Partial<Parameters<typeof createListModalKeys<Row>>[
 }
 
 describe("createListModalKeys", () => {
-  it("moves over selectable rows with arrows and vim keys, skipping non-options and wrapping", () => {
+  it("wraps over selectable rows with arrows and vim keys, activates the cursor row and closes on escape", () => {
     const h = harness()
     h.handleKey({ name: "down" })
     expect(h.cursor()).toBe(2)
@@ -41,14 +41,10 @@ describe("createListModalKeys", () => {
     expect(h.cursor()).toBe(3)
     h.handleKey({ name: "up" })
     expect(h.cursor()).toBe(2)
-  })
-
-  it("activates the cursor row on return and enter, and closes on escape", () => {
-    const h = harness()
     h.handleKey({ name: "return" })
-    expect(h.onSelect).toHaveBeenCalledWith(1)
+    expect(h.onSelect).toHaveBeenCalledWith(2)
     h.handleKey({ name: "Enter" })
-    expect(h.onSelect).toHaveBeenCalledTimes(2)
+    expect(h.onSelect.mock.calls).toEqual([[2], [2]])
     h.handleKey({ name: "escape" })
     expect(h.onClose).toHaveBeenCalledTimes(1)
   })

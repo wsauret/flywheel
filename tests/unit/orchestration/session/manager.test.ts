@@ -31,33 +31,17 @@ function deletedTombstone(id: string) {
   })
 }
 
-// SessionMetadataStore — Theme 2: idempotent for missing aggregates.
-//
-// Writes against a missing session row return `false`. Real failures (e.g.
-// invalid kind for chat metadata) still throw. This lets callers stop wrapping
-// every metadata write in try/catch — the producer is the source of truth.
-
-describe("SessionMetadataStore idempotent writes for missing aggregates", () => {
-  it("updateLabel returns false when the session row does not exist", async () => {
-    const baseDir = makeTmpDir()
-    const store = makeStore(baseDir)
-
-    const result = await store.updateLabel("non-existent", { label: "L", shortLabel: "S" }, "generated")
-
-    expect(result).toBe(false)
+describe("SessionMetadataStore writes", () => {
+  it("reports a missing session without creating it on metadata or lifecycle updates", async () => {
+    const store = makeStore(makeTmpDir())
+    const id = "non-existent"
+    expect(await store.updateLabel(id, { label: "L", shortLabel: "S" }, "generated")).toBe(false)
+    expect(await store.updateChatMetadata(id, { providerConversationId: "c-1" })).toBe(false)
+    expect(await store.transitionLifecycle(id, "inactive")).toEqual({ kind: "missing" })
+    expect(await store.read(id)).toBeNull()
   })
 
-  it("updateLabel returns false when the new labels match the existing row (no-op)", async () => {
-    const baseDir = makeTmpDir()
-    const store = makeStore(baseDir)
-    const id = await store.create(minimalSession({ label: "Same", name: "Same", shortLabel: "Sm" }))
-
-    const result = await store.updateLabel(id, { label: "Same", shortLabel: "Sm" }, "generated")
-
-    expect(result).toBe(false)
-  })
-
-  it("a user rename marks the session user-named and refuses later generated titles", async () => {
+  it("a user rename blocks generated titles at write time and when a racing fact lands", async () => {
     const baseDir = makeTmpDir()
     const store = makeStore(baseDir)
     const id = await store.create(minimalSession())
@@ -67,29 +51,8 @@ describe("SessionMetadataStore idempotent writes for missing aggregates", () => 
 
     expect(await store.updateLabel(id, { label: "Generated Title", shortLabel: "Gen" }, "generated")).toBe(false)
     expect((await store.readOrThrow(id)).label).toBe("My Chat")
-  })
 
-  it("a user rename to the already-current labels still marks the session user-named", async () => {
-    const baseDir = makeTmpDir()
-    const store = makeStore(baseDir)
-    const id = await store.create(minimalSession({ label: "Same", name: "Same", shortLabel: "Sm" }))
-
-    expect(await store.updateLabel(id, { label: "Same", shortLabel: "Sm" }, "user")).toBe(true)
-    expect((await store.readOrThrow(id)).userNamed).toBe(true)
-
-    // A repeat of the identical user rename is now a true no-op.
-    expect(await store.updateLabel(id, { label: "Same", shortLabel: "Sm" }, "user")).toBe(false)
-  })
-
-  it("the projection refuses a generated label fact that committed after a user rename", async () => {
-    // Simulates the async-writer race: a generated title fact lands in the log
-    // AFTER the user rename (bypassing updateLabel's pre-append gate). The
-    // reducer must refuse it at apply and replay time -- user naming wins.
-    const baseDir = makeTmpDir()
-    const store = makeStore(baseDir)
-    const id = await store.create(minimalSession())
-    await store.updateLabel(id, { label: "My Chat", shortLabel: "My" }, "user")
-
+    // A racing generator can bypass the pre-append check. Replay must still honor the rename.
     await store.appendFacts([{
       aggregateId: `session:${id}`,
       type: "session.label.updated",
@@ -103,43 +66,15 @@ describe("SessionMetadataStore idempotent writes for missing aggregates", () => 
     expect((await store.readOrThrow(id)).label).toBe("My Chat")
   })
 
-  it("updateChatMetadata returns false when the session row does not exist", async () => {
-    const baseDir = makeTmpDir()
-    const store = makeStore(baseDir)
+  it("only the first user rename to the current labels changes ownership", async () => {
+    const store = makeStore(makeTmpDir())
+    const labels = { label: "Same", shortLabel: "Sm" }
+    const id = await store.create(minimalSession({ ...labels, name: "Same" }))
 
-    const result = await store.updateChatMetadata("non-existent", { providerConversationId: "c-1" })
-
-    expect(result).toBe(false)
-  })
-
-  it("transitionLifecycle reports missing when the session row does not exist", async () => {
-    const baseDir = makeTmpDir()
-    const store = makeStore(baseDir)
-
-    const result = await store.transitionLifecycle("non-existent", "inactive")
-
-    expect(result.kind).toBe("missing")
-  })
-
-  it("transitionLifecycle reports the transition when the row exists and lifecycle changed", async () => {
-    const baseDir = makeTmpDir()
-    const store = makeStore(baseDir)
-    const id = await store.create(minimalSession({ lifecycleState: "active" }))
-
-    const result = await store.transitionLifecycle(id, "inactive")
-
-    expect(result).toEqual({ kind: "transitioned", from: "active", to: "inactive" })
-    expect((await store.readOrThrow(id)).lifecycleState).toBe("inactive")
-  })
-
-  it("transitionLifecycle reports noop for a same-state request without appending", async () => {
-    const baseDir = makeTmpDir()
-    const store = makeStore(baseDir)
-    const id = await store.create(minimalSession({ lifecycleState: "active" }))
-
-    const result = await store.transitionLifecycle(id, "active")
-
-    expect(result.kind).toBe("noop")
+    expect(await store.updateLabel(id, labels, "generated")).toBe(false)
+    expect(await store.updateLabel(id, labels, "user")).toBe(true)
+    expect((await store.readOrThrow(id)).userNamed).toBe(true)
+    expect(await store.updateLabel(id, labels, "user")).toBe(false)
   })
 
   it("transitionLifecycle is atomic: two concurrent transitions from the same state -- exactly one wins", async () => {
@@ -147,17 +82,13 @@ describe("SessionMetadataStore idempotent writes for missing aggregates", () => 
     const store = makeStore(baseDir)
     const id = await store.create(minimalSession({ lifecycleState: "active" }))
 
-    // Both race from "active". active->inactive is valid; active->active is a
-    // noop. If validation read a stale snapshot across the append's await, both
-    // could observe "active" and both treat their request as fresh. The atomic
-    // critical section guarantees the second sees the first's committed state.
-    const [a, b] = await Promise.all([
+    const results = await Promise.all([
       store.transitionLifecycle(id, "inactive"),
       store.transitionLifecycle(id, "inactive"),
     ])
 
-    const kinds = [a.kind, b.kind].sort()
-    expect(kinds).toEqual(["noop", "transitioned"])
+    expect(results).toContainEqual({ kind: "transitioned", from: "active", to: "inactive" })
+    expect(results).toContainEqual({ kind: "noop" })
     expect((await store.readOrThrow(id)).lifecycleState).toBe("inactive")
   })
 
@@ -167,6 +98,10 @@ describe("SessionMetadataStore idempotent writes for missing aggregates", () => 
     ownedStores.push(eventStore)
     const store = createSessionMetadataStore({ reader: asAsyncEventReadSurface(eventStore), writer: asAsyncEventWriter(eventStore) })
     const id = await store.create(minimalSession({ lifecycleState: "active" }))
+
+    const initialSeq = eventStore.aggregateSeq(`session:${id}`)
+    expect(await store.transitionLifecycle(id, "active")).toEqual({ kind: "noop" })
+    expect(eventStore.aggregateSeq(`session:${id}`)).toBe(initialSeq)
 
     // The session's duration lands after the transition read the session's
     // sequence and before it appends, as a stop's close meets it.

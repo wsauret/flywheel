@@ -35,8 +35,9 @@ async function labelOf(projectRoot: string, sessionId: string) {
 }
 
 describe("titleWorkflowAgentSessions", () => {
-  it("does not skip a legacy creation that lands before the write transaction", async () => {
+  it("titles the original and a late creation by phase, then does no more work", async () => {
     const legacy = await legacyAgentSession()
+    expect(await labelOf(legacy.projectRoot, legacy.sessionId)).toBe(legacy.attemptId)
     const writer = new Database(legacy.dbFile)
     const exec = Database.prototype.exec
     let inserted = false
@@ -56,18 +57,12 @@ describe("titleWorkflowAgentSessions", () => {
       const first = titleWorkflowAgentSessions(legacy.dbFile)
       hook.mockRestore()
       expect(inserted).toBe(true)
+      expect(await labelOf(legacy.projectRoot, legacy.sessionId)).toBe("fixture-step")
       const second = titleWorkflowAgentSessions(legacy.dbFile)
       expect(first.titled + second.titled).toBe(2)
       expect(await labelOf(legacy.projectRoot, "late")).toBe("fixture-step")
+      expect(titleWorkflowAgentSessions(legacy.dbFile)).toEqual({ titled: 0 })
     } finally { hook.mockRestore(); writer.close() }
-  })
-  it("titles an agent session labeled with its attempt id by its phase, and changes nothing on a second open", async () => {
-    const legacy = await legacyAgentSession()
-    expect(await labelOf(legacy.projectRoot, legacy.sessionId)).toBe(legacy.attemptId)
-
-    expect(titleWorkflowAgentSessions(legacy.dbFile)).toEqual({ titled: 1 })
-    expect(await labelOf(legacy.projectRoot, legacy.sessionId)).toBe("fixture-step")
-    expect(titleWorkflowAgentSessions(legacy.dbFile)).toEqual({ titled: 0 })
   })
 
   it("keeps the label of a session whose run plan is unreadable", async () => {

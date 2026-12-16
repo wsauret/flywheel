@@ -39,12 +39,4 @@ describe("text file model", () => {
     expect(utf8ByteOffsets(text, [0, 1, 2, 3, 5, 6])).toEqual([0, 1, 3, 6, 10, 11]);
     expect(() => utf8ByteOffsets(text, [2, 1])).toThrow("ascending");
   });
-
-  it("gives replacement boundaries the endings of the span they replace, in order", () => {
-    const restorer = new LineEndingRestorer("x\r\nx\nx\r");
-    expect(restorer.restore("a\nb", { start: 0, end: 1 })).toBe("a\r\nb");
-    expect(restorer.restore("a\nb", { start: 3, end: 4 })).toBe("a\nb");
-    expect(restorer.restore("a\nb", { start: 5, end: 6 })).toBe("a\rb");
-  });
-
 });

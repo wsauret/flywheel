@@ -2,7 +2,6 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import type { ContainedDirectory } from "../../../../../src/infra/platform/files/descriptor-directory/descriptor-directory-contract.js";
 import { openContainedDirectory } from "../../../../../src/infra/platform/files/descriptor-directory.js";
 import {
   acquireLock,
@@ -99,13 +98,16 @@ describe("ownership file lock", () => {
     ownership = undefined;
   });
 
-  test("records and releases its owner", async () => {
+  test("publishes only the complete lock record and releases it only for its owner", async () => {
     const lockPath = makeTmpLockPath();
     ownership = await acquireLock(lockPath);
     expect(JSON.parse(await Bun.file(lockPath).text())).toEqual({ pid: process.pid, owner: ownership.owner, ...processHolders.own() });
+    expect(readdirSync(dirname(lockPath))).toEqual([basename(lockPath)]);
+    releaseLock({ path: lockPath, owner: "other-owner" });
+    expect(JSON.parse(readFileSync(lockPath, "utf-8")).owner).toBe(ownership.owner);
     releaseLock(ownership);
     ownership = undefined;
-    expect(existsSync(lockPath)).toBe(false);
+    expect(readdirSync(dirname(lockPath))).toEqual([]);
   });
 
   // A record without identity is waited for while its pid runs and is never
@@ -179,13 +181,6 @@ describe("ownership file lock", () => {
     expect(ownership.owner).not.toBe("dead-owner");
   });
 
-  test("steals a lock only after proving its owner is dead", async () => {
-    const lockPath = makeTmpLockPath();
-    writeFileSync(lockPath, JSON.stringify({ pid: DEAD_PID, owner: "dead-owner" }));
-    ownership = await acquireLock(lockPath);
-    expect(ownership.owner).not.toBe("dead-owner");
-  });
-
   // A kernel gives a freed pid to the next process, so a record whose pid
   // runs a process with another start stamp names a holder that is gone.
   test("reclaims a lock whose pid now runs another process", async () => {
@@ -212,13 +207,6 @@ describe("ownership file lock", () => {
     await expect(refusal).rejects.toThrow("version 99");
     expect(contentOf(directory, LOCK)).toBe(future);
     expect(directory.entryNames()).toEqual([LOCK]);
-  });
-
-  test("does not release a lock owned by another acquisition", async () => {
-    const lockPath = makeTmpLockPath();
-    ownership = await acquireLock(lockPath);
-    releaseLock({ path: lockPath, owner: "other-owner" });
-    expect(existsSync(lockPath)).toBe(true);
   });
 
   test("does not remove a replacement while reclaim for the observed owner is held", async () => {
@@ -349,7 +337,7 @@ describe("ownership file lock", () => {
     expect(tried.reclaimed).toBeUndefined();
   });
 
-  test("publishes every record through a link of a complete owner file", async () => {
+  test("links complete owner records and stages shared holders outside the sweep prefix", async () => {
     const dir = temporaryDirectory("auth-lock-spy-");
     writeFileSync(join(dir, "auth.json.lock"), JSON.stringify({ pid: DEAD_PID, owner: "dead-owner" }));
     const contained = openContainedDirectory(dir, []);
@@ -370,10 +358,21 @@ describe("ownership file lock", () => {
       regularFileModifiedAt: (name) => contained.regularFileModifiedAt(name),
     };
     try {
-      const hold = await acquireLockIn(spy, "auth.json.lock", 1);
-      const shared = registerSharedHolderIn(spy, "auth.json.lock");
-      releaseSharedHolderIn(spy, shared);
-      releaseLockIn(spy, hold);
+      const hold = await acquireLockIn(spy, LOCK, 1);
+      try {
+        const beforeShared = created.length;
+        const shared = registerSharedHolderIn(spy, LOCK);
+        try {
+          // Earlier builds sweep incomplete records under the shared prefix.
+          expect(created).toHaveLength(beforeShared + 1);
+          expect(created[beforeShared]?.startsWith(`${LOCK}.shared.`)).toBe(false);
+          expect(sharedHoldersIn(contained, LOCK)).toEqual({ pids: [process.pid], unreadable: 0 });
+        } finally {
+          releaseSharedHolderIn(spy, shared);
+        }
+      } finally {
+        releaseLockIn(spy, hold);
+      }
     } finally {
       contained.close();
     }
@@ -384,22 +383,18 @@ describe("ownership file lock", () => {
     expect(readdirSync(dir)).toEqual([]);
   });
 
-  test("publishes only complete canonical records and removes owner artifacts", async () => {
-    const lockPath = makeTmpLockPath();
-    ownership = await acquireLock(lockPath);
-    expect(JSON.parse(await Bun.file(lockPath).text())).toEqual({ pid: process.pid, owner: ownership.owner, ...processHolders.own() });
-    expect(readdirSync(dirname(lockPath)).filter((name) => name.includes(".owner."))).toEqual([]);
-  });
-
   test("serializes concurrent reclaimers", async () => {
     const lockPath = makeTmpLockPath();
     writeFileSync(lockPath, JSON.stringify({ pid: DEAD_PID, owner: "dead-owner" }));
     const first = acquireLock(lockPath);
     const second = acquireLock(lockPath);
     const firstOwnership = await first;
+    expect(firstOwnership.owner).not.toBe("dead-owner");
+    expect(JSON.parse(readFileSync(lockPath, "utf-8")).owner).toBe(firstOwnership.owner);
     releaseLock(firstOwnership);
     ownership = await second;
     expect(ownership.owner).not.toBe(firstOwnership.owner);
+    expect(JSON.parse(readFileSync(lockPath, "utf-8")).owner).toBe(ownership.owner);
   });
 
   // A foreign occupant (a directory, an oversized file) can never become a
@@ -478,49 +473,17 @@ describe("ownership file lock", () => {
 });
 
 describe("shared holders", () => {
-  function withGateDirectory<T>(use: (directory: ContainedDirectory, path: string) => T): T {
+  test.skipIf(POSIX_STAGING_UNAVAILABLE)("counts and keeps a holder it cannot read", () => {
     const path = temporaryDirectory("shared-holder-test-");
     const directory = openContainedDirectory(path, []);
     try {
-      return use(directory, path);
-    } finally {
-      directory.close();
-    }
-  }
-
-  test.skipIf(POSIX_STAGING_UNAVAILABLE)("counts and keeps a holder it cannot read", () => {
-    withGateDirectory((directory, path) => {
       const holder = join(path, `gate.lock.shared.${randomUUID()}`);
       writeFileSync(holder, JSON.stringify({ pid: DEAD_PID, owner: "hidden" }));
       chmodSync(holder, 0);
       expect(liveSharedHoldersIn(directory, "gate.lock")).toBe(1);
       expect(existsSync(holder)).toBe(true);
-    });
-  });
-
-  // An earlier build removes every entry under `<gate>.shared.` that it cannot
-  // read as a record, and a staging owner file is empty for a moment after it
-  // is created. A registration therefore stages its record outside that
-  // prefix, so no build's sweep can take the file out from under its link.
-  test("stages a holder's record outside the names any build sweeps", () => {
-    withGateDirectory((directory) => {
-      const created: string[] = [];
-      const spy: LockDirectory = {
-        readFile: (name, maxBytes) => directory.readFile(name, maxBytes),
-        createExclusive: (name, content) => {
-          created.push(name);
-          return directory.createExclusive(name, content);
-        },
-        linkFile: (existing, name) => directory.linkFile(existing, name),
-        removeFile: (name) => directory.removeFile(name),
-        entryNames: () => directory.entryNames(),
-        regularFileModifiedAt: (name) => directory.regularFileModifiedAt(name),
-      };
-      const hold = registerSharedHolderIn(spy, "gate.lock");
-      expect(created.length).toBe(1);
-      expect(created.filter((name) => name.startsWith("gate.lock.shared."))).toEqual([]);
-      expect(sharedHoldersIn(directory, "gate.lock")).toEqual({ pids: [process.pid], unreadable: 0 });
-      releaseSharedHolderIn(directory, hold);
-    });
+    } finally {
+      directory.close();
+    }
   });
 });

@@ -3,10 +3,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { AuthProfileManager } from "../../../../../src/orchestration/auth/auth-profile-manager.js"
-import { Schema } from "effect"
 import { DEFAULT_USAGE_ALERT_THRESHOLDS, subscriptionUsageConfigSection, usageAlertThresholds } from "../../../../../src/orchestration/modules/subscription-usage/config.js"
-import { configSection, installedModuleConfigSettings } from "../../../../../src/orchestration/config/schema/config-section.js"
-import { installedConfigSchema, CONFIG_DEFAULTS } from "../../../../../src/orchestration/config/schema/schema.js"
+import { configSection } from "../../../../../src/orchestration/config/schema/config-section.js"
 import { createRuntimeConfigOwner } from "../../../../../src/orchestration/config/runtime-config-owner.js"
 import { createRuntimeConfigProjection } from "../../../../../src/orchestration/app-service/projections/runtime-config-projection.js"
 import { loadConfig } from "../../../../../src/orchestration/config/loader.js"
@@ -61,17 +59,6 @@ describe("Usage module configuration", () => {
     }
   })
 
-  test("owns the threshold schema and defaults while the kernel schema contains no section", () => {
-    expect(CONFIG_DEFAULTS).not.toHaveProperty(subscriptionUsageConfigSection.key)
-    expect(usageAlertThresholds(configSection(CONFIG_DEFAULTS, subscriptionUsageConfigSection), "new")).toEqual(DEFAULT_USAGE_ALERT_THRESHOLDS)
-    const decode = Schema.decodeUnknownSync(installedConfigSchema())
-    const scoped = (values: readonly number[]) => configSection(decode({ subscription_usage: { profiles: { work: { alert_thresholds: values } } } }), subscriptionUsageConfigSection)
-    expect(usageAlertThresholds(scoped([]), "work")).toEqual([])
-    expect(usageAlertThresholds(scoped([]), "new")).toEqual([70, 90, 100])
-    for (const invalid of [[75, 75], [95, 75], [0, 100]]) expect(() => scoped(invalid)).toThrow()
-    expect(installedModuleConfigSettings().find(({ moduleId }) => moduleId === "subscription-usage")?.section).toBe(subscriptionUsageConfigSection)
-  })
-
   test("uses the default, migrates the exact retired seed, and preserves custom values", () => {
     for (const [source, expected] of [
       ["", [70, 90, 100]],
@@ -103,6 +90,7 @@ describe("Usage module configuration", () => {
       expect((await mutate("alert_thresholds", [80, 95], [90, 100])).kind).toBe("stale")
       expect((await mutate("unknown", [], [90])).kind).toBe("parse-or-decode-failed")
       expect((await mutate("alert_thresholds", [85, 100], [95, 80])).kind).toBe("parse-or-decode-failed")
+      expect((await mutate("alert_thresholds", [85, 100], [75, 75])).kind).toBe("parse-or-decode-failed")
       expect((await projection.mutate({ type: "config.reset", profileId: "default" })).kind).toBe("committed")
       expect(usageAlertThresholds(configSection(owner.snapshot().config, subscriptionUsageConfigSection), "default")).toEqual(DEFAULT_USAGE_ALERT_THRESHOLDS)
     } finally { projection.dispose(); await owner.dispose() }

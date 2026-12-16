@@ -37,7 +37,10 @@ describe("Usage account browser", () => {
     const { result, setProps } = await renderUsage({ currentScroll })
     try {
       const rendered = result.captureCharFrame()
+      const tabsLine = rendered.split("\n").find((line) => line.includes("[Accounts]  Spend  History"))!
+      expect(tabsLine.lastIndexOf("│") - tabsLine.indexOf("│") + 1).toBe(98)
       expect(rendered).toContain("ChatGPT Work  work@example.com")
+      expect(rendered).toContain("PROVIDER ALLOWANCE")
       expect(rendered.indexOf("PROVIDER ALLOWANCE")).toBeLessThan(rendered.indexOf("BANKED RESET"))
       expect(rendered.indexOf("BANKED RESET")).toBeLessThan(rendered.indexOf("THIS MONTH"))
       expect(rendered).toContain("Estimated billed $0.00")
@@ -67,12 +70,6 @@ describe("Usage account browser", () => {
     const accounts = { ...fixtures.usageAccounts, sources: [{ ...source, quotaAccounting: { state: "available", windows: [{ state: "window-unavailable", metricKey: "unknown_window" }] } as const }] }
     expect(await frame({ accounts })).toContain("unknown_window  Window unavailable")
   })
-  it("shows an expired sign-in as a short rail status and its recovery step in detail", async () => {
-    const rendered = await frame({ selectedSourceId: "anthropic:old" })
-    const rail = rendered.split("\n").map((line) => line.slice(0, 32)).join("\n")
-    expect(rail).toContain("Sign-in expired")
-    expect(rendered).toContain("Sign in again")
-  })
   it("uses a bounded narrow account indicator without hiding detail", async () => {
     const rendered = await frame({}, 36)
     expect(rendered).toContain("1/4 ChatGPT Work")
@@ -80,20 +77,18 @@ describe("Usage account browser", () => {
     expect(rendered).toContain("PROVIDER ALLOWANCE")
     expect(rendered.split("\n").every((line) => line.length <= 36)).toBe(true)
   })
-  it("shows metered API money as this-month account activity", async () => {
-    const rendered = await frame({ selectedSourceId: "api:openai" })
-    expect(rendered).toContain("Estimated billed $4.60")
-    expect(rendered).not.toContain("CURRENT USAGE WINDOWS")
-  })
   it("reads a metered key's reported balance in its rail row, or that none is left", async () => {
     const metered = fixtures.usageAccounts.sources.find((source) => source.sourceId === "api:openai")
     if (metered?.kind !== "metered") throw new Error("Expected metered fixture")
     const funded = { ...metered, observation: { state: "supported" as const, providerStatus: "ok" as const, observedAtMs: 0, metrics: [], spendSources: [{ kind: "prepaid" as const, availability: "funded" as const, remaining: { kind: "money" as const, value: 20, currency: "USD", provenance: "provider" as const, precision: "exact" as const } }] } }
-    expect(await frame({ accounts: { ...fixtures.usageAccounts, sources: [funded] }, selectedSourceId: "api:openai" })).toContain("$20.00 left")
-    const empty = { ...funded, observation: { ...funded.observation, providerStatus: "exhausted" as const, spendSources: [{ kind: "prepaid" as const, availability: "empty" as const }] } }
-    expect(await frame({ accounts: { ...fixtures.usageAccounts, sources: [empty] }, selectedSourceId: "api:openai" })).toContain("No balance left")
     const rail = (rendered: string) => rendered.split("\n").map((line) => line.slice(0, 32)).join("\n")
-    expect(rail(await frame({ selectedSourceId: "api:openai" }))).toContain("Metered")
+    expect(rail(await frame({ accounts: { ...fixtures.usageAccounts, sources: [funded] }, selectedSourceId: "api:openai" }))).toContain("$20.00 left")
+    const empty = { ...funded, observation: { ...funded.observation, providerStatus: "exhausted" as const, spendSources: [{ kind: "prepaid" as const, availability: "empty" as const }] } }
+    expect(rail(await frame({ accounts: { ...fixtures.usageAccounts, sources: [empty] }, selectedSourceId: "api:openai" }))).toContain("No balance left")
+    const rendered = await frame({ selectedSourceId: "api:openai" })
+    expect(rail(rendered)).toContain("Metered")
+    expect(rendered).toContain("Estimated billed $4.60")
+    expect(rendered).not.toContain("CURRENT USAGE WINDOWS")
   })
   it("lists a metered key's balance in its detail, where a narrow layout without a rail still shows it", async () => {
     const metered = fixtures.usageAccounts.sources.find((source) => source.sourceId === "api:openai")
@@ -110,10 +105,10 @@ describe("Usage account browser", () => {
     expect(rendered).toContain("Balance from an earlier reading")
     expect(rendered).toContain("$20.00 left")
   })
-  it("renders expiration variants, disabled, busy, and success states", async () => {
+  it("lists reset expirations and identifies credits with no expiry", async () => {
     const source = fixtures.usageAccounts.sources[0]
     if (source?.kind !== "subscription") throw new Error("Expected subscription fixture")
-    for (const count of [1, 2, 5]) {
+    for (const count of [1, 5]) {
       const credits = Array.from({ length: count }, (_, index) => ({ title: "Full reset", expiresAtMs: new Date(2026, 9, 22 + 7 * index, 12).getTime() }))
       const accounts = { ...fixtures.usageAccounts, sources: [{ ...source, bankedResets: { availableCount: count, credits } }] }
       const rendered = await frame({ accounts })
@@ -126,9 +121,6 @@ describe("Usage account browser", () => {
       expect(rendered).not.toContain(`${count} available`)
     }
     expect(await frame({ accounts: accountsWithNoExpiry() })).toContain("does not expire")
-    expect(await frame({ resetAttempt: busy })).toContain("Applying reset...")
-    expect(await frame({ resetAttempt: { kind: "idle", outcome: { sourceId: "chatgpt:work", message: "Banked reset applied · usage refreshed", applied: true } } })).toContain("Banked reset applied")
-    expect(await frame({ resetAttempt: { kind: "idle", outcome: { sourceId: "copilot:personal", message: "Banked reset applied · usage refreshed", applied: true } } })).not.toContain("Banked reset applied")
   })
   it("keeps the reading and the whole tab switch beside every status, and warns only for a failed refresh", async () => {
     const time = new Date(fixtures.usageAccounts.asOf).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
@@ -157,21 +149,18 @@ describe("Usage account browser", () => {
     expect(rendered).not.toContain("No active usage sources")
     expect(await frame({ accounts: undefined, failure: { kind: "delayed" } })).toContain("Fetching usage...")
   })
-  it("dispatches both reset confirmation mouse choices", async () => {
-    const onConfirmReset = mock(noop); const onCancelReset = mock(noop)
-    const { result } = await renderUsage({ resetAttempt: reviewing, onConfirmReset, onCancelReset })
+  it("dispatches both reset choices and disables close while applying the reset", async () => {
+    const onConfirmReset = mock(noop); const onCancelReset = mock(noop); const onClose = mock(noop)
+    const { result, setProps } = await renderUsage({ resetAttempt: reviewing, onConfirmReset, onCancelReset, onClose })
     try {
       expect(result.captureCharFrame()).not.toContain("PROVIDER ALLOWANCE")
-      await clickText(result, "Apply reset")
       await clickText(result, "Keep reset")
+      await clickText(result, "Apply reset")
       expect(onConfirmReset).toHaveBeenCalledTimes(1)
       expect(onCancelReset).toHaveBeenCalledTimes(1)
-    } finally { result.renderer.destroy() }
-  })
-  it("disables the close hit target while a reset is busy", async () => {
-    const onClose = mock(noop)
-    const { result } = await renderUsage({ resetAttempt: busy, onClose })
-    try {
+      setProps("resetAttempt", busy)
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("Applying reset...")
       const lines = result.captureCharFrame().split("\n")
       const y = lines.findIndex((line) => line.includes("Usage") && line.includes("x"))
       const x = y < 0 ? -1 : lines[y]?.lastIndexOf("x") ?? -1
@@ -180,16 +169,24 @@ describe("Usage account browser", () => {
       expect(onClose).not.toHaveBeenCalled()
     } finally { result.renderer.destroy() }
   })
-  it("updates the mounted detail when the selected source changes", async () => {
-    const { result, setProps } = await renderUsage()
+  it("shows only the selected account's reset outcome, metrics and sign-in guidance", async () => {
+    const { result, setProps } = await renderUsage({ resetAttempt: { kind: "idle", outcome: { sourceId: "chatgpt:work", message: "Banked reset applied · usage refreshed", applied: true } } })
     try {
       expect(result.captureCharFrame()).toContain("Primary Window")
+      expect(result.captureCharFrame()).toContain("Banked reset applied")
       setProps("selectedSourceId", "copilot:personal")
       await result.renderOnce(); await Promise.resolve(); await result.renderOnce()
+      expect(result.captureCharFrame()).not.toContain("Banked reset applied")
       expect(result.captureCharFrame()).toContain("Provider data is stale")
       expect(result.captureCharFrame()).toContain("AI Credits  70 of 3,900 used")
       expect(result.captureCharFrame()).toContain("Flywheel cap")
       expect(result.captureCharFrame()).toContain("2% used")
+      setProps("selectedSourceId", "anthropic:old")
+      await result.renderOnce(); await Promise.resolve(); await result.renderOnce()
+      const rendered = result.captureCharFrame()
+      const rail = rendered.split("\n").map((line) => line.slice(0, 32)).join("\n")
+      expect(rail).toContain("Sign-in expired")
+      expect(rendered).toContain("Sign in again")
     } finally { result.renderer.destroy() }
   })
   it("keeps clicked account rows in place and reveals offscreen selections", async () => {
@@ -243,7 +240,5 @@ describe("Usage account browser", () => {
     const split = await frame({}, 66)
     expect(split).not.toContain("1/4 ChatGPT Work")
     expect(split).toContain("▌ ChatGPT Work")
-    const tabsLine = (await frame({}, 120)).split("\n").find((line) => line.includes("[Accounts]  Spend  History"))!
-    expect(tabsLine.lastIndexOf("│") - tabsLine.indexOf("│") + 1).toBe(98)
   })
 })

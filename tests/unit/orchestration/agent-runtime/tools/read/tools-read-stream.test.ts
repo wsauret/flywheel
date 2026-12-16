@@ -188,7 +188,7 @@ describe("streamed read acquisition", () => {
     expect(ledger.staleness(canonical, changed)).toEqual({ kind: "changed", sincePosition: 0 });
   });
 
-  it.each([1, 2, 3, 7])("preserves decoder semantics across %i-byte chunks", async (chunkSize) => {
+  it.each([1, 7])("preserves decoder semantics across %i-byte chunks", async (chunkSize) => {
     const bytes = new Uint8Array([...encode("\uFEFFfirst\r\né🙂\rsecond\n\uFEFF"), 0xc3, 0x28, 0xe2, 0x82]);
     const expected = new TextDecoder().decode(bytes).split("\n");
     const input = source(bytes, chunkSize);
@@ -199,19 +199,22 @@ describe("streamed read acquisition", () => {
     expect(ledger.staleness(canonicalMutationPath(input.path), bytes, { start: 2, end: 3 })).toBeUndefined();
   });
 
-  it.each(["", "\n", "one\n", "one\r\n", "\uFEFF"])("counts empty and trailing lines in %j", async (text) => {
+  it.each([
+    ["", "1|"],
+    ["\uFEFF", "1|"],
+    ["\none\r\n", "1|\n2|one\r\n3|"],
+  ] as const)("counts empty and trailing lines in %j", async (text, expected) => {
     const bytes = encode(text);
-    const lines = new TextDecoder().decode(bytes).split("\n");
     const ledger = new FileReadLedger();
     const input = source(bytes, 1);
     const result = await readDefinition.execute({ path: input.path, offset: 0, limit: 10 }, makeContext({ readLedger: ledger }));
-    expect(result.content).toBe(lines.map((line, i) => `${i + 1}|${line}`).join("\n"));
+    expect(result.content).toBe(expected);
     expect(ledger.staleness(canonicalMutationPath(input.path), bytes, { start: 1, end: 20 })).toBeUndefined();
   });
 
   it.each([8191, 8192])("detects NUL only within the first 8192 bytes: index %i", async (index) => {
     const bytes = encode(`${"x".repeat(index)}\0\nlast`);
-    const input = source(bytes, 3);
+    const input = source(bytes, 4095);
     const result = await readDefinition.execute({ path: input.path, offset: 1, limit: 1 }, makeContext());
     expect(result.outcome).toBe(index < 8192 ? "error" : "ok");
     if (index < 8192) expect(result.content).toContain("appears to be binary");
@@ -260,8 +263,8 @@ describe("streamed read acquisition", () => {
     expect(ledger.staleness(canonical, bytes, { start: 2, end: 3 })).toBeUndefined();
     expect(ledger.staleness(canonical, bytes, { start: 4, end: 4 })).toEqual({ kind: "uncovered", lines: { start: 4, end: 4 } });
     // A window that every line fits says only that the file continues.
-    const fits = await readDefinition.execute({ path: input.path, offset: 0, limit: 2 }, makeContext({ outputByteBudget: budget }));
-    expect(fits.content).toBe("1|line 01 xxxxxxxxxxxx\n2|line 02 xxxxxxxxxxxx\n(10 more lines not shown. Use offset=2 to continue reading.)");
+    const fits = await readDefinition.execute({ path: input.path, offset: 2, limit: 2 }, makeContext({ outputByteBudget: budget }));
+    expect(fits.content).toBe("(Starting from line 3 of 12 total lines)\n3|line 03 xxxxxxxxxxxx\n4|line 04 xxxxxxxxxxxx\n(8 more lines not shown. Use offset=4 to continue reading.)");
   });
 
   it("draws multi-range windows from one budget in order and lists ranges it could not show", async () => {

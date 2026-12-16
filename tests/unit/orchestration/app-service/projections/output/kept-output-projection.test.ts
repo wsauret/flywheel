@@ -76,9 +76,9 @@ describe("the output of commands a keeper holds for a session no host holds", ()
     const { projection, published, notify } = projected(async () => { throw new Error("growth must not read history") })
     notify({ kind: "grew" }, { toolu_kept: TAIL })
     notify({ kind: "grew" }, { toolu_kept: TAIL, other: { content: "more\n" } })
-    await Bun.sleep(5)
+    await Bun.sleep(0)
     notify({ kind: "grew" }, { toolu_kept: { content: `${TAIL.content}ready\n` }, other: { content: "more\n" } })
-    await Bun.sleep(5)
+    await Bun.sleep(0)
 
     expect(published).toEqual([
       { cursor: outputCursor("paused"), payload: { kind: "output.delta", delta: { blocks: [], streamingToolTextOps: [APPEND, { toolUseId: "other", kind: "set", entry: { content: "more\n" } }] } } },
@@ -87,13 +87,14 @@ describe("the output of commands a keeper holds for a session no host holds", ()
     projection.dispose()
   })
 
-  test.each(["x".repeat(4096), "😀é".repeat(682) + "abcd"])("partitions kept output without loss (%#. case)", async (content) => {
+  test("partitions kept output without losing multibyte text at the append offset", async () => {
+    const content = "\u{1D11E}é".repeat(682) + "abcd"
     const { projection, published, notify } = projected()
     notify({ kind: "grew" }, { toolu_kept: TAIL })
-    await Bun.sleep(5)
+    await Bun.sleep(0)
     published.length = 0
     notify({ kind: "grew" }, { toolu_kept: { content: TAIL.content + content } })
-    await Bun.sleep(5)
+    await Bun.sleep(0)
     const bus = sink()
     let state: Parameters<typeof applyStreamingToolTextOps>[0] = { toolu_kept: TAIL }
     for (const input of published) {
@@ -108,30 +109,26 @@ describe("the output of commands a keeper holds for a session no host holds", ()
     projection.dispose()
   })
 
-  test.each(["toolu_kept", "code#1"])("publishes %s's final body and removes its live tail in one delta", async (toolUseId) => {
-    const final = { ...FINAL, id: toolUseId }
-    const remove: StreamingToolTextOp = { kind: "remove", toolUseId }
-    const { projection, published, notify } = projected(async () => ({ ...sequence(), ...indexOutputBlocks([final]) }))
-
-    notify({ kind: "grew" }, { [toolUseId]: TAIL })
-    await Bun.sleep(5)
+  test("settlement replaces each live tail with its final block and forgets the session only after the last", async () => {
+    const other = { ...FINAL, id: "code#1" }
+    const { projection, published, forgotten, notify } = projected(async () => ({ ...sequence(), ...indexOutputBlocks([FINAL, other]) }))
+    notify({ kind: "grew" }, { toolu_kept: TAIL, [other.id]: TAIL })
+    await Bun.sleep(0)
     published.length = 0
-    notify(settled(toolUseId), {})
-    await Bun.sleep(5)
-
-    expect(published).toEqual([{ cursor: outputCursor("paused"), payload: { kind: "output.delta", delta: { visibleMessageCount: 0, blocks: [{ kind: "upsert", index: 0, blockId: `tool:${toolUseId}`, block: final }], streamingToolTextOps: [remove] } } }])
-    projection.dispose()
-  })
-
-  test("forgets what the session's clients hold once the keeper holds no tail for it", async () => {
-    const { projection, forgotten, notify } = projected(async () => ({ ...sequence(), ...indexOutputBlocks([FINAL, { ...FINAL, id: "other" }]) }))
-    notify({ kind: "grew" }, { toolu_kept: TAIL, other: TAIL })
-    await Bun.sleep(5)
-    notify(settled("other"), { toolu_kept: TAIL })
-    await Bun.sleep(5)
+    notify(settled(other.id), { toolu_kept: TAIL })
+    await Bun.sleep(0)
+    expect(published).toEqual([{ cursor: outputCursor("paused"), payload: { kind: "output.delta", delta: {
+      visibleMessageCount: 0, blocks: [{ kind: "upsert", index: 1, blockId: "tool:code#1", block: other }],
+      streamingToolTextOps: [{ kind: "remove", toolUseId: other.id }],
+    } } }])
     expect(forgotten).toEqual([])
     notify(settled(), {})
-    await Bun.sleep(5)
+    await Bun.sleep(0)
+    expect(published).toHaveLength(2)
+    expect(published[1]).toEqual({ cursor: outputCursor("paused"), payload: { kind: "output.delta", delta: {
+      visibleMessageCount: 0, blocks: [{ kind: "upsert", index: 0, blockId: "tool:toolu_kept", block: FINAL }],
+      streamingToolTextOps: [REMOVE],
+    } } })
     expect(forgotten).toEqual(["paused"])
     projection.dispose()
   })
@@ -141,9 +138,9 @@ describe("the output of commands a keeper holds for a session no host holds", ()
     const { projection, published, shipped, notify } = projected(async () => { reads++; return sequence() })
     shipped.watch(["other"])
     notify({ kind: "grew" }, { toolu_kept: TAIL })
-    await Bun.sleep(5)
+    await Bun.sleep(0)
     notify(settled(), {})
-    await Bun.sleep(5)
+    await Bun.sleep(0)
     expect(reads).toBe(0)
     expect(published).toEqual([])
     projection.dispose()
@@ -158,17 +155,17 @@ describe("the output of commands a keeper holds for a session no host holds", ()
       return sequence(4)
     })
     notify({ kind: "grew" }, { toolu_kept: TAIL })
-    await Bun.sleep(5)
+    await Bun.sleep(0)
     published.length = 0
     notify(settled(), {})
     await entered.promise
     const more = { content: "more\n" }
     notify({ kind: "grew" }, { other: more })
     first.resolve(sequence(3))
-    await Bun.sleep(5)
+    await Bun.sleep(0)
     expect(published[0]?.payload).toEqual({ kind: "output.delta", delta: { visibleMessageCount: 3, blocks: [{ kind: "upsert", index: 0, blockId: "tool:toolu_kept", block: FINAL }], streamingToolTextOps: [REMOVE, { kind: "set", toolUseId: "other", entry: more }] } })
     notify({ kind: "grew" }, { other: { content: "more\nstill\n" } })
-    await Bun.sleep(5)
+    await Bun.sleep(0)
     expect(published[1]?.payload).toEqual({ kind: "output.delta", delta: { blocks: [], streamingToolTextOps: [{ kind: "edit", toolUseId: "other", edits: [{ kind: "append", path: ["content"], offset: 5, text: "still\n" }] }] } })
     expect(reads).toBe(1)
     projection.dispose()
@@ -183,13 +180,13 @@ describe("the output of commands a keeper holds for a session no host holds", ()
       return { ...sequence(4), ...indexOutputBlocks([FINAL, { ...FINAL, id: "other" }]) }
     })
     notify({ kind: "grew" }, { toolu_kept: TAIL, other: TAIL })
-    await Bun.sleep(5)
+    await Bun.sleep(0)
     published.length = 0
     notify(settled("other"), { toolu_kept: TAIL })
     await entered.promise
     notify(settled(), {})
     first.resolve({ ...sequence(), readBlock: () => ({ ...FINAL, status: "pending", content: "old" }) })
-    await Bun.sleep(5)
+    await Bun.sleep(0)
     expect(reads).toBe(2)
     expect(published).toEqual([{ cursor: outputCursor("paused"), payload: { kind: "output.delta", delta: { visibleMessageCount: 0, blocks: [
       { kind: "upsert", index: 1, blockId: "tool:other", block: { ...FINAL, id: "other" } },
@@ -212,13 +209,13 @@ describe("the output of commands a keeper holds for a session no host holds", ()
       } }
     })
     notify({ kind: "grew" }, { toolu_kept: TAIL, other: TAIL })
-    await Bun.sleep(5)
+    await Bun.sleep(0)
     published.length = 0
     notify(settled("other"), { toolu_kept: TAIL })
     await entered.promise
     notify(settled(), {})
     hydrated.resolve()
-    await Bun.sleep(5)
+    await Bun.sleep(0)
     expect(reads).toBe(2)
     expect(published).toEqual([{ cursor: outputCursor("paused"), payload: { kind: "output.delta", delta: { visibleMessageCount: 0, blocks: [
       { kind: "upsert", index: 1, blockId: "tool:other", block: { ...FINAL, id: "other" } },
@@ -242,7 +239,7 @@ describe("the output of commands a keeper holds for a session no host holds", ()
     await entered.promise
     projection.dispose()
     hydrated.resolve()
-    await Bun.sleep(5)
+    await Bun.sleep(0)
     expect(published).toEqual([])
   })
 
@@ -260,7 +257,7 @@ describe("the output of commands a keeper holds for a session no host holds", ()
 
     // The runner's turn ends; the keeper holds the command and its tail grows.
     notify({ kind: "grew" }, { toolu_kept: { content: `${TAIL.content}ready\n` } })
-    await Bun.sleep(5)
+    await Bun.sleep(0)
     expect(published).toEqual([{ cursor: outputCursor("paused"), payload: { kind: "output.delta", delta: { blocks: [], streamingToolTextOps: [
       { toolUseId: "toolu_kept", kind: "edit", edits: [{ kind: "append", path: ["content"], offset: TAIL.content.length, text: "ready\n" }] },
     ] } } }])

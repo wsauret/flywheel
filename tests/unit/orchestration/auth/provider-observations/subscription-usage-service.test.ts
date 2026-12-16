@@ -94,30 +94,6 @@ describe("subscription usage service", () => {
     await service.settled()
   })
 
-  test("hands each reader the runtime's launch authority, so a reader that asks a program starts it only in that scope", async () => {
-    const directory = profile("launcher")
-    const external: AccessProviderDefinition = {
-      ...definition("external"),
-      auth: { kind: "external", program: "Example CLI", statusRank: 1, accounts: () => [{ accountId: "uuid-a", identity: "a@example.com", configDir: "/scratch/a" }], problems: () => [], observe: () => () => {}, awaitLogin: async () => "declined", loginQuestions: () => [], answerLogin: () => undefined, settleLogin: () => {}, login: () => Promise.reject(new Error("no login")), logout: async () => {}, logoutProfile: async () => {} },
-    }
-    const launchers: unknown[] = []
-    const reader: SubscriptionUsageReader = async (context) => {
-      launchers.push(context.launcher)
-      return { kind: "unsupported" }
-    }
-    const service = createSubscriptionUsageService({
-      profile: () => ({ id: "default", directory }),
-      registry: () => registry([external], new Map([["external", reader]])),
-      thresholds: () => [],
-      launcher: refusingLauncher,
-    })
-
-    await service.check({ forceRefresh: true })
-
-    expect(launchers).toEqual([refusingLauncher])
-    await service.settled()
-  })
-
   test("an account whose own billing is metered, such as a usage-only enterprise login, is never read and joins Usage as a metered source", async () => {
     const directory = profile("metered-account")
     const external: AccessProviderDefinition = {
@@ -127,22 +103,23 @@ describe("subscription usage service", () => {
         { accountId: "uuid-enterprise", identity: "enterprise@example.com", configDir: "/scratch/enterprise", billing: "metered" },
       ], problems: () => [], observe: () => () => {}, awaitLogin: async () => "declined", loginQuestions: () => [], answerLogin: () => undefined, settleLogin: () => {}, login: () => Promise.reject(new Error("no login")), logout: async () => {}, logoutProfile: async () => {} },
     }
-    const read: string[] = []
+    const read: { accountId: string; launcher: unknown }[] = []
     const reader: SubscriptionUsageReader = async (context) => {
-      read.push(context.account.instanceId)
+      read.push({ accountId: context.account.instanceId, launcher: context.launcher })
       return { kind: "unsupported" }
     }
     const providers = registry([external], new Map([["external", reader]]))
     const service = createSubscriptionUsageService({
       profile: () => ({ id: "default", directory }),
       registry: () => providers,
+      launcher: refusingLauncher,
       thresholds: () => [],
     })
 
     const snapshot = await service.check({ forceRefresh: true })
 
     expect(snapshot?.accounts.map((state) => state.account.instanceId)).toEqual(["uuid-plan"])
-    expect(read).toEqual(["uuid-plan"])
+    expect(read).toEqual([{ accountId: "uuid-plan", launcher: refusingLauncher }])
     const usageDeps = createRuntimeUsageDeps({ moduleSelection: () => providers.composition, eventReader: { inFlightProfileKeys: async () => [] } })
     expect(usageDeps.meteredUsageSources({ id: "default", directory })).toEqual([{
       kind: "metered", sourceId: subscriptionSpendAccountCorrelationId("default", "external", "uuid-enterprise"), providerId: "external",
@@ -330,7 +307,7 @@ describe("subscription usage service", () => {
     }
   })
 
-  test("classifies exact metric evidence as fresh, retained, or unknown", async () => {
+  test("keeps a repeated reading supported and classifies its metric as unknown, fresh, then retained", async () => {
     const directory = profile("metric-evidence")
     const definitions = [definition("supported")]
     writeAccounts(directory, definitions)
@@ -347,31 +324,17 @@ describe("subscription usage service", () => {
     })
 
     expect(service.metric("supported", "account", "ai_credits")).toEqual({ kind: "unknown" })
-    await service.check({ forceRefresh: true })
+    expect((await service.check({ forceRefresh: true }))?.accounts[0]?.kind).toBe("supported")
     expect(service.metric("supported", "account", "ai_credits")).toMatchObject({ kind: "fresh", metric: { allowanceMode: "finite" } })
     expect(service.metric("supported", "account", "missing")).toEqual({ kind: "unknown" })
+    const repeated = (await service.check({ forceRefresh: true }))?.accounts[0]
+    expect(repeated).toMatchObject({ kind: "supported", snapshot: { observedAtMs: 10_000 } })
+    expect(repeated).not.toHaveProperty("message")
     now = 10_101
     expect(service.metric("supported", "account", "ai_credits")).toMatchObject({ kind: "retained", metric: { allowanceMode: "finite" } })
     await service.settled()
   })
 
-  test("a reading that the store already holds, such as a reader's cached rate-limit report read again, stays supported", async () => {
-    const directory = profile("repeated-reading")
-    const definitions = [definition("supported")]
-    writeAccounts(directory, definitions)
-    const service = createSubscriptionUsageService({
-      profile: () => ({ id: "default", directory }),
-      registry: () => registry(definitions, new Map([["supported", readerFor("supported")]])),
-      thresholds: () => [],
-      now: () => 10_000,
-    })
-
-    expect((await service.check({ forceRefresh: true }))?.accounts[0]?.kind).toBe("supported")
-    const repeated = (await service.check({ forceRefresh: true }))?.accounts[0]
-    expect(repeated).toMatchObject({ kind: "supported", snapshot: { observedAtMs: 10_000 } })
-    expect(repeated).not.toHaveProperty("message")
-    await service.settled()
-  })
   test("names the expired sign-in and /auth, and retains a prior reading for inspection", async () => {
     const expiredService = (name: string, retainedReading: boolean) => {
       const directory = profile(name)

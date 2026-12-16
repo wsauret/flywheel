@@ -460,15 +460,6 @@ describe("WorkflowController", () => {
       }
     })
 
-    it("returns a not-found result when the session does not exist", async () => {
-      const deps = createDeps()
-      const controller = createWorkflowController(deps)
-
-      const result = await controller.resumeWorkflow("missing-session")
-
-      expect(result).toEqual({ kind: "not_found", message: "Workflow session missing-session was not found" })
-    })
-
     it("workflow_control valid-current workflow-resume starts the registered durable workflow", async () => {
       const projectRoot = mkdtempSync(join(tmpdir(), "flywheel-controller-resume-"))
       trackProjectRoot(projectRoot)

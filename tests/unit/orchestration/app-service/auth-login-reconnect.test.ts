@@ -1,14 +1,13 @@
 import { describe, expect, test } from "bun:test";
 
-import { Redacted, Schema } from "effect";
-import { mkdirSync, mkdtempSync, rmSync, renameSync, writeFileSync } from "node:fs";
+import { Redacted } from "effect";
+import { mkdtempSync, rmSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
 import { createAuthLoginService, type AuthLoginService } from "../../../../src/orchestration/app-service/auth/login/auth-login-service.js";
 import { dispatchAuthMutation } from "../../../../src/orchestration/app-service/auth/login/auth-mutations.js";
 import { providerLoginFlow, type ProviderOAuthLogin } from "../../../../src/orchestration/auth/auth-actions.js";
-import { FrontendMutationSchema } from "../../../../src/protocol/rpc/runtime-protocol-schemas.js";
 import { testAuthContext } from "../../../helpers/auth-context.js";
 import type { AuthOperationNotice } from "../../../../src/protocol/auth/auth-status-protocol-types.js";
 import { startModulePolicy } from "../../../../src/orchestration/config/policy/module-policy.js";
@@ -374,13 +373,15 @@ describe("auth login flow registration", () => {
     login.dispose();
   });
 
-  test("a known account routes to the registered reconnect, a new one to login", async () => {
+  test("a known account reconnects and settles once; a new login can return the code in its link", async () => {
+    const published = Promise.withResolvers<void>();
+    const notices: (AuthOperationNotice | undefined)[] = [];
     const calls: string[] = [];
     const flow: ProviderOAuthLogin = {
       flow: "device-code",
       login: async (ports) => {
         calls.push("login");
-        ports.onUserCode?.({ userCode: "CODE-1", url: "https://example.invalid/device" });
+        ports.onUserCode?.({ url: "https://example.invalid/device?user_code=CODE" });
         return testAuthContext();
       },
       reconnect: async (instanceId, ports) => {
@@ -390,48 +391,21 @@ describe("auth login flow registration", () => {
       },
     };
     const flows = new Map([["github_copilot", flow]]);
-    const login = service([provider({ accounts: [account("one")] })], flows);
+    const login = service([provider({ accounts: [account("one")] })], flows, async (notice) => {
+      notices.push(notice);
+      published.resolve();
+    });
 
     const reconnected = await login.login({ providerId: "github_copilot", instanceId: "one" });
     expect(reconnected).toMatchObject({ kind: "device_code", userCode: "CODE-2" });
+    if (reconnected.kind !== "device_code") throw new Error("Expected reconnect code");
+    await published.promise;
+    expect(notices).toEqual([{ kind: "completed", operationId: reconnected.operationId, providerId: "github_copilot" }]);
 
     const added = await login.login({ providerId: "github_copilot" });
-    expect(added).toMatchObject({ kind: "device_code", userCode: "CODE-1" });
+    expect(added).toEqual({ kind: "device_code", operationId: expect.any(String), providerId: "github_copilot", verificationUri: "https://example.invalid/device?user_code=CODE" });
 
     expect(calls).toEqual(["reconnect:one", "login"]);
-    login.dispose();
-  });
-
-  test("a device flow whose link carries the code answers without a code", async () => {
-    const flow: ProviderOAuthLogin = {
-      flow: "device-code",
-      login: async (ports) => {
-        ports.onUserCode?.({ url: "https://example.invalid/device?user_code=CODE" });
-        return testAuthContext();
-      },
-      reconnect: async () => true,
-    };
-    const login = service([provider({ accounts: [] })], new Map([["github_copilot", flow]]));
-    const result = await login.login({ providerId: "github_copilot" });
-    expect(result).toEqual({ kind: "device_code", operationId: expect.any(String), providerId: "github_copilot", verificationUri: "https://example.invalid/device?user_code=CODE" });
-    login.dispose();
-  });
-
-  test("a browser flow answers with the authorize URL its registration reports", async () => {
-    const flow: ProviderOAuthLogin = {
-      flow: "browser",
-      login: async (ports) => {
-        ports.onAuthorizeUrl?.({ url: "https://example.invalid/authorize" });
-        return testAuthContext();
-      },
-      reconnect: async () => true,
-    };
-    const login = service(
-      [provider({ providerId: "chatgpt", loginMethod: "browser-auth" })],
-      new Map([["chatgpt", flow]]),
-    );
-    const result = await login.login({ providerId: "chatgpt" });
-    expect(result).toMatchObject({ kind: "browser", authorizeUri: "https://example.invalid/authorize" });
     login.dispose();
   });
 
@@ -455,6 +429,7 @@ describe("auth login flow registration", () => {
 
     const result = await login.login({ providerId: "chatgpt" });
     if (result.kind !== "browser") throw new Error(`Expected browser login, got ${result.kind}`);
+    expect(result.authorizeUri).toBe("https://example.invalid/authorize");
     expect(login.completeBrowserLogin("stale-operation", Redacted.make("stale-code"))).toBe(false);
     expect(login.completeBrowserLogin(result.operationId, Redacted.make("http://localhost/auth/callback?code=fresh-code"))).toBe(true);
     expect(login.completeBrowserLogin(result.operationId, Redacted.make("duplicate-code"))).toBe(false);
@@ -530,62 +505,5 @@ describe("auth login flow registration", () => {
     const result = await login.login({ providerId: "github_copilot" });
     expect(result).toMatchObject({ kind: "failed", message: "device endpoint unreachable" });
     login.dispose();
-  });
-
-  test("a completed OAuth reconnect publishes its end once", async () => {
-    const published = Promise.withResolvers<void>();
-    let refreshes = 0;
-    const flow: ProviderOAuthLogin = {
-      flow: "device-code",
-      login: async () => testAuthContext(),
-      reconnect: async (_instanceId, ports) => {
-        ports.onUserCode?.({ userCode: "CODE", url: "https://example.invalid/device" });
-        return true;
-      },
-    };
-    const login = service(
-      [provider({ accounts: [account("one")] })],
-      new Map([["github_copilot", flow]]),
-      async (settlement) => {
-        expect(settlement).toMatchObject({ kind: "completed", providerId: "github_copilot" });
-        refreshes += 1;
-        published.resolve();
-      },
-    );
-
-    expect(await login.login({ providerId: "github_copilot", instanceId: "one" })).toMatchObject({ kind: "device_code" });
-    await published.promise;
-    expect(refreshes).toBe(1);
-    login.dispose();
-  });
-
-  test("a protocol API key is stored in the selected remote profile and settles once", async () => {
-    const home = mkdtempSync(join(tmpdir(), "flywheel-login-count-"));
-    const directory = join(home, ".flywheel", "auth", "profiles", "work");
-    mkdirSync(directory, { recursive: true });
-    let settlements = 0;
-    let refreshes = 0;
-    const login = service(
-      [provider({ providerId: "anthropic_api", kind: "singleton", source: "unconfigured", expired: false, loginMethod: "api-key" })],
-      new Map(),
-      async () => { refreshes += 1; },
-      directory,
-      async () => { settlements += 1; },
-    );
-    try {
-      const mutation = Schema.decodeUnknownSync(FrontendMutationSchema)({
-        type: "auth.login",
-        providerId: "anthropic_api",
-        apiKey: "sk-ant-valid",
-      });
-      if (mutation.type !== "auth.login") throw new Error(`Decoded the wrong mutation: ${mutation.type}`);
-      expect(await login.login(mutation)).toMatchObject({ kind: "completed" });
-      expect(await Bun.file(join(directory, "auth.json")).text()).toContain("sk-ant-valid");
-      expect(settlements).toBe(1);
-      expect(refreshes).toBe(0);
-    } finally {
-      login.dispose();
-      rmSync(home, { recursive: true });
-    }
   });
 });

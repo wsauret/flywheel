@@ -3,31 +3,13 @@ import { createRoot } from "solid-js"
 import { activate, clearMocks, createModal, flush, installBundledFont, moduleRuntime, rowOf } from "./_settings-modal-fixtures.js"
 
 describe("useSettingsModal reset", () => {
-  it("defaults reset confirmation to Cancel and switches with left, right, and tab", () => {
-    clearMocks()
-    createRoot((dispose) => {
-      const { modal, modals } = createModal({ initialUpdateAutoInstall: false })
-      modal.openSettingsModal()
-      activate(modal, "reset-defaults")
-
-      expect(modal.settingsView()).toMatchObject({ kind: "confirmation", choice: "cancel", message: expect.stringContaining("Default") })
-      for (const key of ["left", "right", "tab"]) {
-        modals.input({ name: key })
-        expect(modal.settingsView()).toMatchObject({
-          kind: "confirmation",
-          choice: key === "right" ? "cancel" : "confirm",
-        })
-      }
-      dispose()
-    })
-  })
-
   it("leaves reset confirmation without writes on Cancel or Escape", () => {
     clearMocks()
     createRoot((dispose) => {
       const { modal, modals, runtime, setUpdateAutoInstall, configDispatch } = createModal({ initialUpdateAutoInstall: false })
       modal.openSettingsModal()
       activate(modal, "reset-defaults")
+      expect(modal.settingsView()).toMatchObject({ kind: "confirmation", choice: "cancel", message: expect.stringContaining("Default") })
       // Enter on the default Cancel choice returns to the list.
       modals.input({ name: "enter" })
       expect(modal.settingsView().kind).toBe("list")
@@ -99,8 +81,14 @@ describe("useSettingsModal reset", () => {
       const descriptorIdentity = runtime.capabilities.view()?.descriptorIdentity
       modal.openSettingsModal()
       activate(modal, "reset-defaults")
-      expect(modal.settingsView()).toMatchObject({ kind: "confirmation", message: expect.stringContaining("Default") })
-      modals.input({ name: "left" })
+      expect(modal.settingsView()).toMatchObject({ kind: "confirmation", choice: "cancel", message: expect.stringContaining("Default") })
+      for (const key of ["left", "right", "tab"]) {
+        modals.input({ name: key })
+        expect(modal.settingsView()).toMatchObject({
+          kind: "confirmation",
+          choice: key === "right" ? "cancel" : "confirm",
+        })
+      }
       modals.input({ name: "enter" })
       await flush()
 
@@ -145,7 +133,7 @@ describe("useSettingsModal reset", () => {
   })
 
   for (const failure of ["result", "rejection"] as const) {
-    it(`refreshes and reports a runtime ${failure} failure`, async () => {
+    it(`reports a partial reset on runtime ${failure} failure`, async () => {
       clearMocks()
       await createRoot(async (dispose) => {
         const runtime = moduleRuntime({ capabilities: [] })

@@ -88,7 +88,6 @@ describe("adapter provider boundaries", () => {
     const local = new Error("dispatch persistence rejected");
     const failure = await failureOf(client, { onDispatch: async () => { throw local; } });
     expect(failure).toBe(local);
-    expect(failure).not.toBeInstanceOf(ProviderAttemptFailure);
     expect(sends).toBe(0);
   });
 
@@ -106,14 +105,6 @@ describe("adapter provider boundaries", () => {
 
   it("normalizes OpenAI output overflow at the terminal decode seam", async () => {
     const failure = await failureOf(await openai([incomplete]));
-    expect(failure).toBeInstanceOf(ProviderAttemptFailure);
-    if (!(failure instanceof ProviderAttemptFailure)) throw new Error("Missing provider outcome");
-    expect(failure.failure._tag).toBe("OutputOverflowFailure");
-    expect(failure.cause).toBeInstanceOf(OutputLengthExceededError);
-  });
-
-  it("normalizes Anthropic max_tokens at the terminal decode seam", async () => {
-    const failure = await failureOf(await anthropic([{ type: "message_delta", delta: { stop_reason: "max_tokens" }, usage: { output_tokens: 1 } }]));
     expect(failure).toBeInstanceOf(ProviderAttemptFailure);
     if (!(failure instanceof ProviderAttemptFailure)) throw new Error("Missing provider outcome");
     expect(failure.failure._tag).toBe("OutputOverflowFailure");
@@ -292,10 +283,16 @@ type Entry = "http" | "stream" | "frame";
 
 /** An Anthropic adapter whose request fails with `body` at one entry point: the HTTP response, a stream error event
  *  that the SDK raises from its iterator, or an error frame that a route's own stream yields (the Claude engine). */
-function refusing(entry: Entry, body: { type: string; message: string }, route: { preparedBlock?: AnthropicOperations["preparedBlock"]; model?: ModelInfo } = {}) {
-  const sdk = new Anthropic({ apiKey: "test-key", maxRetries: 0, fetch: async () => entry === "http"
-    ? Response.json({ type: "error", error: body }, { status: 400 })
-    : wireResponse([{ type: "error", error: body }]) });
+function refusing(entry: Entry, body: { type: string; message: string }, route: { preparedBlock?: AnthropicOperations["preparedBlock"]; model?: ModelInfo; roles?: string[] } = {}) {
+  const sdk = new Anthropic({ apiKey: "test-key", maxRetries: 0, fetch: async (_url, init) => {
+    if (route.roles) {
+      const request: { messages: { role: string }[] } = JSON.parse(String(init?.body));
+      route.roles.push(...request.messages.map((message) => message.role));
+    }
+    return entry === "http"
+      ? Response.json({ type: "error", error: body }, { status: 400 })
+      : wireResponse([{ type: "error", error: body }]);
+  } });
   const frames: AnthropicOperations = {
     createStream: async () => ({ data: Object.assign((async function* () { yield { type: "error" as const, error: body }; })(), { controller: new AbortController() }), response: new Response(null) }),
     isBadRequestError: (error) => error instanceof Anthropic.BadRequestError,
@@ -311,7 +308,6 @@ async function refusalOf(entry: Entry, messages: ConversationMessage[], message:
   return failure;
 }
 
-const ENTRIES: Entry[] = ["http", "stream", "frame"];
 interface LocatedCase { entry: Entry; name: string; history: ConversationMessage[]; path: string; id: string; partIndex: number; effort?: boolean; engine?: boolean }
 interface UnlocatedCase { entry: Entry; name: string; history: ConversationMessage[]; message: string; engine?: boolean; model?: ModelInfo }
 const textOnlyModel: ModelInfo = { ...imageModel, modalities: { input: ["text"], output: ["text"] } };
@@ -320,16 +316,19 @@ const reminder: ConversationMessage = { kind: "user", origin: "system", content:
 const remindedGreeting: ConversationMessage[] = [{ kind: "user", content: "Say hello." }, { kind: "assistant", content: [{ type: "text", text: "Hello." }], ...sameProvider, timestamp: 1 }, reminder];
 
 describe("Anthropic content refusals", () => {
-  it.each(ENTRIES.flatMap((entry): LocatedCase[] => [
-    { entry, name: "native route", history: twoReads([{ type: "text", text: "b" }, imagePart]), path: "messages.2.content.1.tool_result.content.2.image.source.base64", id: "toolu_b", partIndex: 1 },
-    { entry, name: "native route behind the per-turn effort message", history: twoReads([{ type: "text", text: "b" }, imagePart]), path: "messages.3.content.1.tool_result.content.2.image.source.base64", id: "toolu_b", partIndex: 1, effort: true },
-    { entry, name: "Claude engine, which adds a message after the first", history: twoReads([{ type: "text", text: "b" }, imagePart]), path: "messages.3.content.1.tool_result.content.2.image.source.base64", id: "toolu_b", partIndex: 1, engine: true },
-    { entry, name: "reminders after the tool results on the Claude engine", history: twoReads([{ type: "text", text: "b" }, imagePart], undefined, sameProvider, [reminder]), path: "messages.3.content.1.tool_result.content.2.image.source.base64", id: "toolu_b", partIndex: 1, engine: true },
-    { entry, name: "an earlier reminder, which the Claude engine sends as its own message", history: [...remindedGreeting, ...twoReads([{ type: "text", text: "b" }, imagePart])], path: "messages.6.content.1.tool_result.content.2.image.source.base64", id: "toolu_b", partIndex: 1, engine: true },
-    { entry, name: "a whitespace text part that the wire drops (probe d4)", history: twoReads([{ type: "text", text: "  " }, imagePart, imagePart]), path: "messages.2.content.1.tool_result.content.1.image.source.base64", id: "toolu_b", partIndex: 1 },
-    { entry, name: "a foreign call id that the request rewrites", history: twoReads([{ type: "text", text: "b" }, imagePart], ["fc/a", "fc/b"], otherProvider), path: "messages.2.content.1.tool_result.content.2.image.source.base64", id: "fc/b", partIndex: 1 },
-  ]))("names the canonical tool result part: $name ($entry)", async ({ entry, history, path, id, partIndex, effort, engine }) => {
-    const failure = await refusalOf(entry, history, `${path}: ${D1_REASON}`, engine ? { preparedBlock: engineBlockLocation } : {}, { reasoningEffort: effort ? "low" : "off" });
+  const located: LocatedCase[] = [
+    { entry: "http", name: "native route", history: twoReads([{ type: "text", text: "b" }, imagePart]), path: "messages.2.content.1.tool_result.content.2.image.source.base64", id: "toolu_b", partIndex: 1 },
+    { entry: "http", name: "native route behind the per-turn effort message", history: twoReads([{ type: "text", text: "b" }, imagePart]), path: "messages.3.content.1.tool_result.content.2.image.source.base64", id: "toolu_b", partIndex: 1, effort: true },
+    { entry: "frame", name: "Claude engine, which adds a message after the first", history: twoReads([{ type: "text", text: "b" }, imagePart]), path: "messages.3.content.1.tool_result.content.2.image.source.base64", id: "toolu_b", partIndex: 1, engine: true },
+    { entry: "frame", name: "reminders after the tool results on the Claude engine", history: twoReads([{ type: "text", text: "b" }, imagePart], undefined, sameProvider, [reminder]), path: "messages.3.content.1.tool_result.content.2.image.source.base64", id: "toolu_b", partIndex: 1, engine: true },
+    { entry: "frame", name: "an earlier reminder, which the Claude engine sends as its own message", history: [...remindedGreeting, ...twoReads([{ type: "text", text: "b" }, imagePart])], path: "messages.6.content.1.tool_result.content.2.image.source.base64", id: "toolu_b", partIndex: 1, engine: true },
+    { entry: "stream", name: "a whitespace text part that the wire drops (probe d4)", history: twoReads([{ type: "text", text: "  " }, imagePart, imagePart]), path: "messages.2.content.1.tool_result.content.1.image.source.base64", id: "toolu_b", partIndex: 1 },
+    { entry: "http", name: "a foreign call id that the request rewrites", history: twoReads([{ type: "text", text: "b" }, imagePart], ["fc/a", "fc/b"], otherProvider), path: "messages.2.content.1.tool_result.content.2.image.source.base64", id: "fc/b", partIndex: 1 },
+  ];
+  it.each(located)("names the canonical tool result part: $name ($entry)", async ({ entry, history, path, id, partIndex, effort, engine }) => {
+    const roles: string[] | undefined = effort ? [] : undefined;
+    const failure = await refusalOf(entry, history, `${path}: ${D1_REASON}`, engine ? { preparedBlock: engineBlockLocation } : { roles }, { reasoningEffort: effort ? "low" : "off" });
+    if (effort) expect(roles).toEqual(["user", "system", "assistant", "user"]);
     expect(failure.failure._tag).toBe("InvalidRequestFailure");
     expect(failure.cause).toBeInstanceOf(ContentRefusedError);
     if (!(failure.cause instanceof ContentRefusedError)) return;
@@ -338,33 +337,23 @@ describe("Anthropic content refusals", () => {
     expect(failure.cause.cause.message).toContain(path);
   });
 
-  it("sends the per-turn effort message that shifts the native wire index", async () => {
-    let roles: unknown;
-    const sdk = new Anthropic({ apiKey: "test-key", maxRetries: 0, fetch: async (_url, init) => {
-      const body: { messages: { role: string }[] } = JSON.parse(String(init?.body));
-      roles = body.messages.map((message) => message.role);
-      return wireResponse([]);
-    } });
-    await failureOf(await createAnthropicAdapter(Redacted.make("test-key"), imageModel.id, imageModel, { operations: operationsFromAnthropicClient(sdk) }), { messages: twoReads([imagePart]), reasoningEffort: "low" });
-    expect(roles).toEqual(["user", "system", "assistant", "user"]);
-  });
-
-  it.each(ENTRIES.flatMap((entry): UnlocatedCase[] => [
-    { entry, name: "the message that holds the Claude engine's copy of earlier reminders", history: [...remindedGreeting, ...twoReads([{ type: "text", text: "b" }, imagePart])], message: `messages.4.content.1.tool_result.content.2.image.source.base64: ${D1_REASON}`, engine: true },
-    { entry, name: "the Claude engine's own section message", history: twoReads([{ type: "text", text: "b" }, imagePart]), message: `messages.1.content.1.tool_result.content.2.image.source.base64: ${D1_REASON}`, engine: true },
-    { entry, name: "a path whose wire part has another kind", history: twoReads([{ type: "text", text: "b" }, imagePart]), message: `messages.2.content.1.tool_result.content.0.image.source.base64: ${D1_REASON}` },
-    { entry, name: "a wire placeholder for an image that the model cannot read", history: twoReads([{ type: "text", text: "b" }, imagePart]), message: "messages.2.content.1.tool_result.content.1.text: The text is invalid", model: textOnlyModel },
-    { entry, name: "a user attachment", history: [{ kind: "user", content: [{ type: "text", text: "Look." }, imagePart] }], message: `messages.0.content.1.image.source.base64: ${D1_REASON}` },
-    { entry, name: "a lowered result", history: [{ kind: "user", content: "Read it." }, { kind: "assistant", content: [{ type: "text", text: "Earlier operation toolu_b: changed." }], ...sameProvider, timestamp: 1 }, { kind: "user", origin: "system", content: [{ type: "text", text: "Earlier operation toolu_b result:" }, imagePart] }], message: `messages.2.content.1.image.source.base64: ${D1_REASON}` },
-    { entry, name: "an image refusal with no path (probe d3)", history: twoReads([imagePart]), message: "Could not process image" },
-  ]))("refuses content without a located part: $name ($entry)", async ({ entry, history, message, engine, model }) => {
+  const unlocated: UnlocatedCase[] = [
+    { entry: "frame", name: "the message that holds the Claude engine's copy of earlier reminders", history: [...remindedGreeting, ...twoReads([{ type: "text", text: "b" }, imagePart])], message: `messages.4.content.1.tool_result.content.2.image.source.base64: ${D1_REASON}`, engine: true },
+    { entry: "frame", name: "the Claude engine's own section message", history: twoReads([{ type: "text", text: "b" }, imagePart]), message: `messages.1.content.1.tool_result.content.2.image.source.base64: ${D1_REASON}`, engine: true },
+    { entry: "http", name: "a path whose wire part has another kind", history: twoReads([{ type: "text", text: "b" }, imagePart]), message: `messages.2.content.1.tool_result.content.0.image.source.base64: ${D1_REASON}` },
+    { entry: "http", name: "a wire placeholder for an image that the model cannot read", history: twoReads([{ type: "text", text: "b" }, imagePart]), message: "messages.2.content.1.tool_result.content.1.text: The text is invalid", model: textOnlyModel },
+    { entry: "stream", name: "a user attachment", history: [{ kind: "user", content: [{ type: "text", text: "Look." }, imagePart] }], message: `messages.0.content.1.image.source.base64: ${D1_REASON}` },
+    { entry: "http", name: "a lowered result", history: [{ kind: "user", content: "Read it." }, { kind: "assistant", content: [{ type: "text", text: "Earlier operation toolu_b: changed." }], ...sameProvider, timestamp: 1 }, { kind: "user", origin: "system", content: [{ type: "text", text: "Earlier operation toolu_b result:" }, imagePart] }], message: `messages.2.content.1.image.source.base64: ${D1_REASON}` },
+    { entry: "stream", name: "an image refusal with no path (probe d3)", history: twoReads([imagePart]), message: "Could not process image" },
+  ];
+  it.each(unlocated)("refuses content without a located part: $name ($entry)", async ({ entry, history, message, engine, model }) => {
     const failure = await refusalOf(entry, history, message, { ...(engine ? { preparedBlock: engineBlockLocation } : {}), ...(model ? { model } : {}) });
     expect(failure.cause).toBeInstanceOf(ContentRefusedError);
     if (!(failure.cause instanceof ContentRefusedError)) return;
     expect(failure.cause.part).toBeUndefined();
   });
 
-  it.each(ENTRIES)("keeps a request error about another field unchanged (%s)", async (entry) => {
+  it.each(["http", "stream", "frame"] as const)("keeps a request error about another field unchanged (%s)", async (entry) => {
     const failure = await refusalOf(entry, twoReads([imagePart]), "temperature: Input should be a valid number");
     expect(failure.cause).not.toBeInstanceOf(ContentRefusedError);
     expect(failure.cause instanceof Error ? failure.cause.message : "").toContain("temperature: Input should be a valid number");

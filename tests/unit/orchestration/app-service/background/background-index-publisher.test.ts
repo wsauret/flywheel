@@ -70,7 +70,7 @@ describe("the background index owner", () => {
     expect(fixture.sessionReads.slice(reads)).toContain("chat")
   })
 
-  test("publishes each changed row whole, or its removal, on the cursor of the index's session, and nothing for an index let go", async () => {
+  test("publishes each changed row whole, or its removal, on the cursor of the index's session", async () => {
     const fixture = await chatWithWork()
     const { owner, patches } = ownedIndex(fixture)
     await owner.snapshot("chat")
@@ -80,10 +80,6 @@ describe("the background index owner", () => {
     fixture.sessions.set("chat", { ...fixture.sessions.get("chat")!, children: ["reviewer"] })
     fixture.store.append(buildSessionMetadataAppend("chat", buildSessionChildUnlinkedFact("finished", new Date(800).toISOString())))
     await Bun.sleep(5)
-    owner.release("chat")
-    await fixture.command("chat", { ...LINT, toolUseId: "toolu_build", processId: "bash-4", description: "bun run build" })
-    await Bun.sleep(5)
-
     const lint = (await fixture.index.rows("chat")).find((row) => row.id === "toolu_lint")
     if (!lint) throw new Error("expected the lint command's row")
     expect(patches.map((patch) => patch.payload)).toEqual([

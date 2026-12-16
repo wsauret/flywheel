@@ -5,13 +5,8 @@ import { heightEstimatesFromBlocks } from "../../../../../src/tui/transcript/tra
 import { makeView, renderWindow, snapshot, textBlock, windowOf } from "./_output-window-transcript.js"
 
 describe("OutputWindow resize", () => {
-  it.each([
-    { from: 30, to: 60, wrapped: false },
-    { from: 60, to: 30, wrapped: false },
-    { from: 30, to: 60, wrapped: true },
-    { from: 60, to: 30, wrapped: true },
-  ])("paints the reading anchor on the first resize frame with upstream spacers ($from to $to, wrapped $wrapped)", async ({ from, to, wrapped }) => {
-    const blocks = Array.from({ length: 10 }, (_, i) => textBlock(`b${i + 40}`, `block${i + 40}${wrapped ? " x".repeat(from) : ""}`))
+  it.each([false, true])("keeps the reading anchor on the first wider and narrower frames with upstream spacers (wrapped: %s)", async (wrapped) => {
+    const blocks = Array.from({ length: 10 }, (_, i) => textBlock(`b${i + 40}`, `block${i + 40}${wrapped ? " x".repeat(30) : ""}`))
     const { view } = makeView(snapshot({
       blocks,
       totalBlocks: 100,
@@ -21,7 +16,7 @@ describe("OutputWindow resize", () => {
       ],
       window: windowOf({ startBlockIndex: 40, endBlockIndex: 49, hasBefore: true, hasAfter: true }),
     }))
-    const { result, scrollbox, setCommand, slot } = await renderWindow(view, 10, from, "workflow-agent")
+    const { result, scrollbox, setCommand, slot } = await renderWindow(view, 10, 30, "workflow-agent")
     const top = () => result.captureCharFrame().split("\n")[scrollbox.viewport.y]?.trim() ?? ""
     try {
       setCommand({ id: 1, type: "half-page-down" })
@@ -32,9 +27,14 @@ describe("OutputWindow resize", () => {
       expect(saved).toBeDefined()
       const painted: string[] = []
       result.renderer.on("frame", () => { painted.push(top()) })
-      result.resize(to, 10)
+      result.resize(60, 10)
       await result.renderOnce()
-      expect(painted.length).toBeGreaterThan(0)
+      expect(painted[0]).toContain(reading!)
+      expect(slot.scroll?.textPosition).toEqual(saved)
+
+      painted.length = 0
+      result.resize(30, 10)
+      await result.renderOnce()
       expect(painted[0]).toContain(reading!)
       expect(slot.scroll?.textPosition).toEqual(saved)
     } finally { result.renderer.destroy(); await result.renderer.closed }

@@ -48,33 +48,31 @@ const idleNow = (): number => Date.now() + (SCRATCH_IDLE_DAYS + 1) * DAY_MS;
 const LARGE = SCRATCH_ENTRY_LIMIT_BYTES + 1;
 
 describe("the idle scratch sweep", () => {
-  it("removes a large entry nobody wrote to for the idle window, and keeps notes and small entries", async () => {
+  it("removes a large entry only after the idle window, and keeps notes, small entries and links to large files", async () => {
     const projectRoot = temporaryDirectory("flywheel-scratch-retention-");
     const scratch = scratchOf(projectRoot, "session-idle");
-    plantFile(path.join(scratch, "clone", "objects", "pack.bin"), LARGE);
+    const pack = plantFile(path.join(scratch, "clone", "objects", "pack.bin"), LARGE);
     const note = plantFile(path.join(scratch, "notes", "abc", "big.md"), LARGE);
+    const outside = plantFile(path.join(temporaryDirectory("flywheel-scratch-outside-"), "big.bin"), LARGE);
+    const linked = path.join(scratch, "linked", "big.bin");
+    fs.mkdirSync(path.dirname(linked), { recursive: true });
+    fs.symlinkSync(outside, linked);
     const script = plantFile(path.join(scratch, "audit.ts"), 4_096);
     const { runGit } = recordingGit();
+
+    const fresh = await sweepIdleScratch({ projectRoot, now: Date.now() + (SCRATCH_IDLE_DAYS - 1) * DAY_MS, signal: new AbortController().signal, runGit, mutationGit });
+    expect(fresh.removedEntries).toBe(0);
+    expect(fs.existsSync(pack)).toBe(true);
 
     const swept = await sweepIdleScratch({ projectRoot, now: idleNow(), signal: new AbortController().signal, runGit, mutationGit });
 
     expect(fs.existsSync(path.join(scratch, "clone"))).toBe(false);
     expect(fs.existsSync(note)).toBe(true);
     expect(fs.existsSync(script)).toBe(true);
+    expect(fs.lstatSync(linked).isSymbolicLink()).toBe(true);
+    expect(fs.existsSync(outside)).toBe(true);
     expect(swept.removedEntries).toBe(1);
     expect(swept.removedBytes).toBeGreaterThanOrEqual(LARGE);
-  });
-
-  it("keeps a large entry written within the idle window", async () => {
-    const projectRoot = temporaryDirectory("flywheel-scratch-retention-");
-    const scratch = scratchOf(projectRoot, "session-fresh");
-    const pack = plantFile(path.join(scratch, "clone", "pack.bin"), LARGE);
-    const { runGit } = recordingGit();
-
-    const swept = await sweepIdleScratch({ projectRoot, now: Date.now() + (SCRATCH_IDLE_DAYS - 1) * DAY_MS, signal: new AbortController().signal, runGit, mutationGit });
-
-    expect(fs.existsSync(pack)).toBe(true);
-    expect(swept.removedEntries).toBe(0);
   });
 
   it.each(["mutations", "edits"])("judges each private copy under %s on its own, including the previous directory name", async (directory) => {
@@ -155,20 +153,6 @@ describe("the idle scratch sweep", () => {
     expect((await sweep()).removedEntries).toBe(MUTATION_GIT_REMOVALS_PER_SWEEP);
     expect(fs.readdirSync(shims)).toHaveLength(1);
     expect((await sweep()).removedEntries).toBe(1);
-  });
-
-  it("measures a link as itself, never as what it points to", async () => {
-    const projectRoot = temporaryDirectory("flywheel-scratch-retention-");
-    const outside = plantFile(path.join(temporaryDirectory("flywheel-scratch-outside-"), "big.bin"), LARGE);
-    const scratch = scratchOf(projectRoot, "session-link");
-    fs.mkdirSync(path.join(scratch, "linked"), { recursive: true });
-    fs.symlinkSync(outside, path.join(scratch, "linked", "big.bin"));
-    const { runGit } = recordingGit();
-
-    const swept = await sweepIdleScratch({ projectRoot, now: idleNow(), signal: new AbortController().signal, runGit, mutationGit });
-
-    expect(swept.removedEntries).toBe(0);
-    expect(fs.existsSync(outside)).toBe(true);
   });
 
   it("removes the registration of a linked worktree inside a removed entry", async () => {

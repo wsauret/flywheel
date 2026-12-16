@@ -34,6 +34,7 @@ describe("a window that opened inside a turn", () => {
       assert.equal(mounted.foldOpen(), true)
       assert.equal(mounted.groupOpen(), true)
       assert.match(mounted.text(), /third/)
+      assert.deepEqual(groupOf(mounted)?.node.properties.scrolledIntoView, { block: "center", behavior: "instant" })
       mounted.toggle()
       mounted.publish({ blocks: [...whole] })
       assert.equal(mounted.groupOpen(), false, "an old mark is not an instruction to reopen")
@@ -196,8 +197,9 @@ describe("a window that opened inside a turn", () => {
     } finally { mounted.dispose() }
   })
 
-  test("keeps its rows and inherited open fold through overlapping and disjoint coordinate recovery and a session return", () => {
+  test("keeps the inherited fold through recovery and a session return, then restores the reader's close on reload", () => {
     const mounted = mountToolGroup(opened)
+    let reading
     try {
       mounted.publish({ ...rest, startBlockIndex: 2 })
       const group = groupOf(mounted)
@@ -222,7 +224,24 @@ describe("a window that opened inside a turn", () => {
       mounted.publish({ sessionId: "render-ownership", blocks: whole, startBlockIndex: 0 })
       assert.equal(mounted.foldOpen(), true, "a session return keeps its inherited openness, not the other session's close")
       assert.equal(groupOf(mounted)?.id, group?.id, "the resident session keeps its group key")
+      mounted.toggleFold()
+      assert.equal(mounted.foldOpen(), false)
+      mounted.publish({ windowGeneration: 3, blocks: [...whole] })
+      assert.equal(mounted.foldOpen(), false, "the replaced window keeps the close")
+      mounted.publish({ windowGeneration: 4, blocks: opened, startBlockIndex: 2 })
+      mounted.publish({ blocks: whole, startBlockIndex: 0 })
+      mounted.frame()
+      assert.equal(mounted.foldOpen(), false, "a window that opens inside the turn again keeps the close")
+      reading = mounted.reading()
+      assert.deepEqual(reading?.closed, ["turnFold:text:answer"])
     } finally { mounted.dispose() }
+    const reloaded = mountToolGroup(opened, reading)
+    try {
+      reloaded.publish({ ...rest, startBlockIndex: 2 })
+      reloaded.publish({ blocks: whole, startBlockIndex: 0 })
+      reloaded.frame()
+      assert.equal(reloaded.foldOpen(), false, "a reload restores the close")
+    } finally { reloaded.dispose() }
   })
 
   test("a reload keeps the open turn heading at the top of the viewport", async () => {
@@ -260,31 +279,6 @@ describe("a window that opened inside a turn", () => {
       work.node.properties.rectTop = 540
       for (let turn = 0; turn < 20; turn++) await Promise.resolve()
       assert.equal(viewport.scrollTop, 500)
-    } finally { reloaded.dispose() }
-  })
-
-  test("holds the person's close as a choice through a replaced window and a reload", () => {
-    const mounted = mountToolGroup(opened)
-    try {
-      mounted.publish({ ...rest, startBlockIndex: 2 })
-      mounted.publish({ blocks: whole, startBlockIndex: 0 })
-      mounted.frame()
-      assert.equal(mounted.foldOpen(), true)
-      mounted.toggleFold()
-      assert.equal(mounted.foldOpen(), false)
-      mounted.publish({ windowGeneration: 1, blocks: [...whole] })
-      assert.equal(mounted.foldOpen(), false, "the replaced window keeps the close")
-      mounted.publish({ windowGeneration: 2, blocks: opened, startBlockIndex: 2 })
-      mounted.publish({ blocks: whole, startBlockIndex: 0 })
-      mounted.frame()
-      assert.equal(mounted.foldOpen(), false, "a window that opens inside the turn again keeps the close")
-    } finally { mounted.dispose() }
-    const reloaded = mountToolGroup(opened, { sessionId: "render-ownership", following: true, open: [], closed: ["turnFold:text:answer"] })
-    try {
-      reloaded.publish({ ...rest, startBlockIndex: 2 })
-      reloaded.publish({ blocks: whole, startBlockIndex: 0 })
-      reloaded.frame()
-      assert.equal(reloaded.foldOpen(), false, "a reload restores the close")
     } finally { reloaded.dispose() }
   })
 })

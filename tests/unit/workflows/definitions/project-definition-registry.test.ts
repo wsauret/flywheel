@@ -55,63 +55,33 @@ function personaRole(definition: AgentDefinition | undefined): string | undefine
   return definition?.kind === "persona" ? definition.role : undefined;
 }
 describe("createProjectDefinitionRegistry", () => {
-  test("captures one deeply immutable project revision in constant time", () => {
-    const registry = createProjectDefinitionRegistry({ bundles: [], ...testDirectories(tempDir()), skillRoots: projectRoots(tempDir()) });
-    const revision = registry.captureRevision();
-
-    expect(registry.captureRevision()).toBe(revision);
-    expect(revision.skills).toBe(registry.skills());
-    expect(revision.personas).toBe(revision.personaRevision.personas);
-    expect(Object.isFrozen(revision)).toBe(true);
-    expect("clear" in revision.personas).toBe(false);
-  });
-
-  test("two owners keep their own project definitions and share the global packages", () => {
+  test("owners share bundled skills but isolate project personas and skill reloads", () => {
     const one = tempDir();
-    const other = tempDir();
+    const skillRoot = tempDir();
     writePersonaFile(join(one, ".flywheel", "agents"), "only-here", "reviewer");
 
-    const first = createProjectDefinitionRegistry({ bundles: [], ...testDirectories(one), skillRoots: projectRoots(tempDir()) });
-    const second = createProjectDefinitionRegistry({ bundles: [], ...testDirectories(other), skillRoots: projectRoots(tempDir()) });
+    const first = createProjectDefinitionRegistry({ bundles: [], ...testDirectories(one), skillRoots: projectRoots(skillRoot) });
+    const second = createProjectDefinitionRegistry({ bundles: [], ...testDirectories(tempDir()), skillRoots: projectRoots(tempDir()) });
 
     expect(first.personas().has("only-here")).toBe(true);
     expect(second.personas().has("only-here")).toBe(false);
     expect(second.skills().skills.has("implementation")).toBe(true);
     expect(first.skills().skills.has("implementation")).toBe(true);
-  });
 
-  test("workflow files in the project's folder stay unchanged and do not enter the catalog", () => {
-    const projectRoot = tempDir();
-    writeWorkflow(projectRoot, "needs-skill-flow", "needs-skill", "never-installed");
-    const kept = join(projectRoot, ".flywheel", "workflows", "needs-skill-flow.yaml");
-    const before = readFileSync(kept);
-    const registry = createProjectDefinitionRegistry({ bundles: [], ...testDirectories(projectRoot), skillRoots: projectRoots(tempDir()) });
-    registry.reload();
-    expect(registry.resolutions().some(({ selected }) => selected?.source.path === kept)).toBe(false);
-    expect(readFileSync(kept)).toEqual(before);
-  });
-
-  test("a reload publishes the next revision for its owner only", () => {
-    const skillRoot = tempDir();
-    const registry = createProjectDefinitionRegistry({ bundles: [], ...testDirectories(tempDir()), skillRoots: projectRoots(skillRoot) });
-    const other = createProjectDefinitionRegistry({ bundles: [], ...testDirectories(tempDir()), skillRoots: projectRoots(tempDir()) });
-    const before = registry.skills();
-    expect(before.skills.has("late-arrival")).toBe(false);
-
+    const before = first.skills();
     writeSkill(skillRoot, "late-arrival", "Installed after the owner was created.");
-    registry.reload();
+    first.reload();
 
-    expect(registry.skills().revision).toBe(before.revision + 1);
-    expect(registry.skills().skills.has("late-arrival")).toBe(true);
+    expect(first.skills().revision).toBe(before.revision + 1);
+    expect(first.skills().skills.has("late-arrival")).toBe(true);
     expect(before.skills.has("late-arrival")).toBe(false);
-    expect(other.skills().skills.has("late-arrival")).toBe(false);
-    expect(other.skills().revision).toBe(1);
+    expect(second.skills().skills.has("late-arrival")).toBe(false);
+    expect(second.skills().revision).toBe(1);
   });
 
   test("the definition watch observes persona and skill roots but not workflow folders", async () => {
     const projectRoot = tempDir();
     const skillRoot = tempDir();
-    writeSkill(skillRoot, "late-step", "Installed before the workflow that binds it.");
     const directories = { ...testDirectories(projectRoot), userDataRoot: tempDir() };
     const registry = createProjectDefinitionRegistry({ bundles: [], ...directories, skillRoots: projectRoots(skillRoot) });
     const roots = definitionRoots(directories, projectRoots(skillRoot));
@@ -123,29 +93,32 @@ describe("createProjectDefinitionRegistry", () => {
     const listeners = new Map<string, () => void>();
     const watch = watchDefinitionRoots({
       roots,
-      debounceMs: 5,
+      debounceMs: 0,
       watchDirectory: (dir, listener) => {
         listeners.set(dir, listener);
         return { on: () => {}, unref: () => {}, close: () => {} };
       },
     });
-    watch.bind({ reload: registry.reload });
-    // The runtime composition extends a copy of the owner; the copy must read
-    // the revision published after the reload, not the one it was made from.
-    const composed = { ...registry };
-
-    writePersonaFile(join(projectRoot, ".flywheel", "agents"), "late-persona", "reviewer");
-    listeners.get(join(directories.projectRoot, ".flywheel", "agents"))?.();
-    await Bun.sleep(15);
-
-    expect(composed.personas().has("late-persona")).toBe(true);
-    await watch.dispose();
+    const reloaded = Promise.withResolvers<void>();
+    try {
+      watch.bind({ reload: registry.reload, onReloaded: reloaded.resolve });
+      // Runtime composition copies the owner before the change arrives.
+      const composed = { ...registry };
+      const dir = join(directories.projectRoot, ".flywheel", "agents");
+      writePersonaFile(dir, "late-persona", "reviewer");
+      const changed = listeners.get(dir);
+      if (!changed) throw new Error("missing project persona watcher");
+      changed();
+      await reloaded.promise;
+      expect(composed.personas().has("late-persona")).toBe(true);
+    } finally {
+      await watch.dispose();
+    }
   });
 
   test("a reload keeps a published persona whose file breaks, and skips a broken file that was never published", () => {
     const projectRoot = tempDir();
     const skillRoot = tempDir();
-    writeSkill(skillRoot, "step", "Bound by the project workflow.");
     const personaDir = join(projectRoot, ".flywheel", "agents");
     writePersonaFile(personaDir, "own-reviewer", "reviewer-design");
     const registry = createProjectDefinitionRegistry({ bundles: [], ...testDirectories(projectRoot), skillRoots: projectRoots(skillRoot) });
@@ -187,11 +160,17 @@ describe("createProjectDefinitionRegistry", () => {
     expect(personaRole(registry.captureRevision().personas.get("layered-reviewer"))).toBe("reviewer-design");
   });
 
-  test("a late candidate failure retains the exact published project revision", () => {
+  test("captures one immutable project revision and retains it on late candidate failure", () => {
     const projectRoot = tempDir();
     const skillRoot = tempDir();
     const registry = createProjectDefinitionRegistry({ bundles: [], ...testDirectories(projectRoot), skillRoots: projectRoots(skillRoot) });
     const published = registry.captureRevision();
+    expect(registry.captureRevision()).toBe(published);
+    expect(published.skills).toBe(registry.skills());
+    expect(published.personas).toBe(published.personaRevision.personas);
+    expect(Object.isFrozen(published)).toBe(true);
+    expect("clear" in published.personas).toBe(false);
+
     writeSkill(skillRoot, "late-arrival", "Installed after publication.");
     writePersona(projectRoot, "missing-persona-skill");
 
@@ -218,16 +197,21 @@ describe("createProjectDefinitionRegistry", () => {
     expect(registry.skills().skills.has("present")).toBe(true);
   });
 
-  test("a skill named in a retained workflow file does not prevent skill removal", () => {
+  test("retained workflow files stay unchanged and outside the catalog when a named skill is removed", () => {
     const projectRoot = tempDir();
     const skillRoot = tempDir();
     writeSkill(skillRoot, "project-only", "Bound by the project workflow.");
     writeWorkflow(projectRoot, "needs-skill-flow", "needs-skill", "project-only");
+    const kept = join(projectRoot, ".flywheel", "workflows", "needs-skill-flow.yaml");
+    const before = readFileSync(kept);
     const registry = createProjectDefinitionRegistry({ bundles: [], ...testDirectories(projectRoot), skillRoots: projectRoots(skillRoot) });
+    expect(registry.skills().skills.has("project-only")).toBe(true);
 
     rmSync(join(skillRoot, "project-only"), { recursive: true, force: true });
     registry.reload();
 
     expect(registry.skills().skills.has("project-only")).toBe(false);
+    expect(registry.resolutions().some(({ selected }) => selected?.source.path === kept)).toBe(false);
+    expect(readFileSync(kept)).toEqual(before);
   });
 });

@@ -44,11 +44,14 @@ describe("the private copy Worker of a pool", () => {
     return { pool, workers, take, exchanged };
   }
 
-  it("starts one Worker for ten takes", async () => {
+  it("reuses one Worker for ten takes, closes it on disposal and refuses another take", async () => {
     const { pool, workers, take } = countedPool();
     for (let i = 0; i < 10; i++) expect(fs.readFileSync(path.join((await take()).copyRoot, "a.ts"), "utf8")).toBe("source\n");
-    expect(workers.length).toBe(1);
+    expect(workers).toHaveLength(1);
     await pool.close();
+    expect(workers.map(spawned => spawned.closed)).toEqual([true]);
+    await expect(take()).rejects.toThrow("the private copy Worker is closed");
+    expect(workers).toHaveLength(1);
   });
 
   it("fails the job of a Worker that ends before it answered, and starts a new Worker for the next job", async () => {
@@ -120,14 +123,5 @@ describe("the private copy Worker of a pool", () => {
     await pool.close();
 
     expect(fs.existsSync(home)).toBe(false);
-  });
-
-  it("ends its Worker when the pool is disposed, and refuses a later take", async () => {
-    const { pool, workers, take } = countedPool();
-    await take();
-    await pool.close();
-    expect(workers.map(spawned => spawned.closed)).toEqual([true]);
-    await expect(take()).rejects.toThrow("the private copy Worker is closed");
-    expect(workers.length).toBe(1);
   });
 });

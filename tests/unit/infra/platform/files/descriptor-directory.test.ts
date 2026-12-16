@@ -46,20 +46,19 @@ function withBase<T>(use: (directory: ContainedDirectory) => T): T {
 const DESCRIPTOR_RELATIVE = process.platform !== "win32";
 
 describe("removing one empty child", () => {
-  it("removes an emptied directory and reports an absent one as gone", () => {
-    mkdirSync(join(base, "emptied"));
+  it("keeps an occupied child, removes it once empty and reports it gone on retry", () => {
+    const note = join(base, "child", "note.md");
+    mkdirSync(join(base, "child"));
+    writeFileSync(note, "kept");
 
-    expect(withBase((directory) => directory.removeEmptyChild("emptied"))).toBe(true);
-    expect(withBase((directory) => directory.removeEmptyChild("emptied"))).toBe(true);
-    expect(readdirSync(base)).toEqual([]);
-  });
-
-  it("keeps a directory that still holds an entry, and reports that it is still there", () => {
-    mkdirSync(join(base, "occupied"));
-    writeFileSync(join(base, "occupied", "note.md"), "kept");
-
-    expect(withBase((directory) => directory.removeEmptyChild("occupied"))).toBe(false);
-    expect(readFileSync(join(base, "occupied", "note.md"), "utf8")).toBe("kept");
+    withBase((directory) => {
+      expect(directory.removeEmptyChild("child")).toBe(false);
+      expect(readFileSync(note, "utf8")).toBe("kept");
+      rmSync(note);
+      expect(directory.removeEmptyChild("child")).toBe(true);
+      expect(readdirSync(base)).toEqual([]);
+      expect(directory.removeEmptyChild("child")).toBe(true);
+    });
   });
 
   it("refuses a name that is a symlink to a directory, and removes nothing through it", () => {
@@ -108,10 +107,14 @@ describe.skipIf(!DESCRIPTOR_RELATIVE)("descriptor failure diagnostics", () => {
 });
 
 describe("the base a walk starts at", () => {
-  it("follows a link at its own final component when the caller does not own that component", () => {
+  it("follows a link at the final base component only when the caller does not own it", () => {
     mkdirSync(join(outside, "store"));
     const link = join(base, "linked-root");
     symlinkSync(outside, link);
+
+    expect(() => openContainedDirectory(link, ["store"], { noFollowBase: true })).toThrow();
+    expect(() => openExistingContainedDirectory(link, ["store"], { noFollowBase: true })).toThrow(ContainedPathError);
+    expect(readdirSync(join(outside, "store"))).toEqual([]);
 
     const directory = openContainedDirectory(link, ["store"]);
     try {
@@ -122,40 +125,37 @@ describe("the base a walk starts at", () => {
 
     expect(readFileSync(join(outside, "store", "note.md"), "utf8")).toBe("installed");
   });
-
-  it("refuses a link at its own final component when the caller owns it", () => {
-    mkdirSync(join(outside, "store"));
-    const link = join(base, "linked-root");
-    symlinkSync(outside, link);
-
-    expect(() => openContainedDirectory(link, ["store"], { noFollowBase: true })).toThrow();
-    expect(() => openExistingContainedDirectory(link, ["store"], { noFollowBase: true })).toThrow(ContainedPathError);
-    expect(readdirSync(join(outside, "store"))).toEqual([]);
-  });
 });
 
 describe("publishing the link a launch resolves", () => {
-  it("publishes a relative link, and replaces it without following the old target", () => {
+  it("opens a missing link as absent and reads the new target after relative link replacement", () => {
     mkdirSync(join(base, "first"));
     mkdirSync(join(base, "second"));
-    const resolved = (): string | undefined => withBase((directory) => {
-      const linked = directory.openLinkedChild("current");
-      try {
-        return linked?.canonicalPath();
-      } finally {
-        linked?.close();
-      }
-    });
+    writeFileSync(join(base, "second", "build.json"), "{}");
 
     // What both platforms agree on is where the link resolves to: a symlink
     // on POSIX, and on Windows the pointer file the launcher reads.
-    withBase((directory) => { directory.publishLink(".pending", "current", "first"); });
-    if (DESCRIPTOR_RELATIVE) expect(readlinkSync(join(base, "current"))).toBe("first");
-    expect(resolved()).toBe(realpathSync(join(base, "first")));
+    withBase((directory) => {
+      expect(directory.openLinkedChild("current")).toBeUndefined();
+      directory.publishLink(".pending", "current", "first");
+      if (DESCRIPTOR_RELATIVE) expect(readlinkSync(join(base, "current"))).toBe("first");
+      const first = directory.openLinkedChild("current");
+      try {
+        expect(first?.canonicalPath()).toBe(realpathSync(join(base, "first")));
+      } finally {
+        first?.close();
+      }
 
-    withBase((directory) => { directory.publishLink(".pending", "current", "second"); });
-    if (DESCRIPTOR_RELATIVE) expect(readlinkSync(join(base, "current"))).toBe("second");
-    expect(resolved()).toBe(realpathSync(join(base, "second")));
+      directory.publishLink(".pending", "current", "second");
+      if (DESCRIPTOR_RELATIVE) expect(readlinkSync(join(base, "current"))).toBe("second");
+      const second = directory.openLinkedChild("current");
+      try {
+        expect(second?.canonicalPath()).toBe(realpathSync(join(base, "second")));
+        expect(second?.readFile("build.json", 64)?.toString("utf-8")).toBe("{}");
+      } finally {
+        second?.close();
+      }
+    });
     expect(readdirSync(join(base, "first"))).toEqual([]);
     expect(readdirSync(base).includes(".pending")).toBe(false);
   });
@@ -163,23 +163,6 @@ describe("publishing the link a launch resolves", () => {
   it("refuses an absolute link target", () => {
     expect(() => withBase((directory) => { directory.publishLink(".pending", "current", outside); })).toThrow();
     expect(readdirSync(base)).toEqual([]);
-  });
-
-  it("opens what its own link resolves to, and reports an absent link", () => {
-    mkdirSync(join(base, "build"));
-    writeFileSync(join(base, "build", "build.json"), "{}");
-    withBase((directory) => { directory.publishLink(".pending", "current", "build"); });
-
-    const found = withBase((directory) => {
-      const linked = directory.openLinkedChild("current");
-      try {
-        return linked?.readFile("build.json", 64)?.toString("utf-8");
-      } finally {
-        linked?.close();
-      }
-    });
-    expect(found).toBe("{}");
-    expect(withBase((directory) => directory.openLinkedChild("absent"))).toBeUndefined();
   });
 
   it("publishes an executable file at the mode the caller names, and counts the names that reach it", () => {

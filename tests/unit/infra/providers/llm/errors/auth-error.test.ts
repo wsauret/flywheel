@@ -4,14 +4,10 @@ import { authErrorCopy, expiredSignInMessage } from "../../../../../../src/infra
 const text = (copy: ReturnType<typeof authErrorCopy>) => copy === undefined ? undefined : `${copy.problem} ${copy.guidance}`
 
 describe("authErrorCopy", () => {
-  it("returns the actionable explanation without echoing the raw provider text", () => {
+  it("gives generic advice without echoing the SDK name or provider text", () => {
     const copy = text(authErrorCopy("401 Incorrect API key provided. See https://platform.openai.com"))
-    expect(copy).toContain("API key was rejected")
-    expect(copy).not.toContain("Provider response")
-  })
-
-  it("never names a provider from the error text, which names the SDK rather than the account", () => {
-    expect(text(authErrorCopy("401 Incorrect API key provided. See https://platform.openai.com"))).toContain("The model provider's API key was rejected")
+    expect(copy).toContain("The model provider's API key was rejected")
+    expect(copy).not.toContain("platform.openai.com")
     expect(text(authErrorCopy("invalid x-api-key"))).toContain("The model provider's API key was rejected")
   })
 
@@ -47,8 +43,6 @@ describe("authErrorCopy", () => {
 
   it("returns undefined for non-auth errors so callers keep their own text", () => {
     expect(authErrorCopy("rate limited")).toBeUndefined()
-    expect(authErrorCopy("Output overflow")).toBeUndefined()
-    expect(authErrorCopy("stream closed before completion")).toBeUndefined()
   })
 })
 

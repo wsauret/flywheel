@@ -267,23 +267,17 @@ describe("provider chain preflight", () => {
     ]);
   });
 
-  test("a plan from another connection is refused rather than served on this account", async () => {
+  test("an admitted plan serves only the parent's captured connection", async () => {
     const auth = { providers: authProviders({ apiKeys: { anthropic_api: SECRET } }),};
-    const plan = PROVIDERS.selection.plan("claude-sonnet-4-6", connect(auth), exactEligibility({ anthropic_api: { transport: "anthropic-messages" } }));
-
-    await expect(createAdmittedClient(plan, testModelsClient(), connect(auth), chainOptions()))
-      .rejects.toThrow("different provider connection");
-  });
-
-  test("an admitted plan serves the parent's captured account", async () => {
-    const connection = connect({ providers: authProviders({ apiKeys: { anthropic_api: SECRET } }),});
+    const connection = connect(auth);
     const eligibility = exactEligibility({ anthropic_api: { transport: "anthropic-messages" } });
-    const client = await createAdmittedClient(
-      PROVIDERS.selection.plan("claude-sonnet-4-6", connection, eligibility),
-      testModelsClient(),
-      connection,
-      chainOptions(eligibility),
-    );
+    const plan = PROVIDERS.selection.plan("claude-sonnet-4-6", connection, eligibility);
+    const options = chainOptions(eligibility);
+
+    await expect(createAdmittedClient(plan, testModelsClient(), connect(auth), options))
+      .rejects.toThrow("different provider connection");
+
+    const client = await createAdmittedClient(plan, testModelsClient(), connection, options);
     expect(client.model).toBe("claude-sonnet-4.6");
     expect((await client.plannedAttempt()).accessProvider).toBe("anthropic_api");
   });

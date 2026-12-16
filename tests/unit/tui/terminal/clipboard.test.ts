@@ -30,32 +30,23 @@ function scriptTarget(command: readonly string[]): string {
 }
 
 describe("copying text", () => {
-  test("gives the text to the platform tool on its standard input, under a lease", async () => {
+  test("pipes text to pbcopy under a lease and waits for its container to settle", async () => {
     onHost("darwin", ["pbcopy"])
-    const runner = fakeOwnedCommandRunner(() => Promise.resolve(NOTHING))
-
-    await createClipboard(runner.run).copy("copied text")
-
-    expect(runner.calls).toHaveLength(1)
-    expect(runner.calls[0]?.command).toEqual(["pbcopy"])
-    expect(runner.calls[0]?.options?.stdin).toBe("copied text")
-    expect(runner.calls[0]?.options?.timeoutMs).toBeGreaterThan(0)
-  })
-
-  test("settles only after the tool's container settles", async () => {
-    onHost("darwin", ["pbcopy"])
-    let release: (result: OwnedCommandResult) => void = () => {}
-    const pending = new Promise<OwnedCommandResult>((settle) => { release = settle })
-    const runner = fakeOwnedCommandRunner(() => pending)
+    const pending = Promise.withResolvers<OwnedCommandResult>()
+    const runner = fakeOwnedCommandRunner(() => pending.promise)
     let copied = false
 
     const copy = createClipboard(runner.run).copy("copied text").then(() => { copied = true })
     await Promise.resolve()
     expect(copied).toBe(false)
 
-    release(NOTHING)
+    pending.resolve(NOTHING)
     await copy
     expect(copied).toBe(true)
+    expect(runner.calls).toHaveLength(1)
+    expect(runner.calls[0]?.command).toEqual(["pbcopy"])
+    expect(runner.calls[0]?.options?.stdin).toBe("copied text")
+    expect(runner.calls[0]?.options?.timeoutMs).toBeGreaterThan(0)
   })
 
   test("reports success even when the tool fails, and keeps using one resolved tool", async () => {

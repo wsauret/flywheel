@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { selectNeedsYou } from "../../../../../src/protocol/client/session/needs-you.js"
-import { groupSessionList, type ListedTurns } from "../../../../../src/protocol/client/session/session-list-groups.js"
+import { groupSessionList } from "../../../../../src/protocol/client/session/session-list-groups.js"
 import type { StoppedChat, UnreadChatsView } from "../../../../../src/protocol/session/unread-protocol-types.js"
 
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 27, 12, minute)).toISOString()
@@ -8,14 +8,14 @@ const stop = (sessionId: string, stoppedAt: number): StoppedChat => ({ sessionId
 
 interface Row { readonly id: string; readonly lastUpdated: string; readonly createdAt?: string; readonly working?: boolean }
 
-function grouped(rows: readonly Row[], unread: UnreadChatsView | undefined, waiting: readonly string[] = [], turns: ListedTurns = unread?.turns) {
+function grouped(rows: readonly Row[], unread: UnreadChatsView | undefined, waiting: readonly string[] = []) {
   const needsYou = selectNeedsYou({ waiting: { sessions: waiting.map((sessionId, index) => ({ sessionId, openedAt: index })) }, unread, listed: rows })
-  return groupSessionList({ rows, needsYou, working: (row) => row.working === true, turns })
+  return groupSessionList({ rows, needsYou, working: (row) => row.working === true, turns: unread?.turns })
     .map((entry) => [entry.row.id, entry.group, entry.lastActiveAt])
 }
 
 describe("groupSessionList", () => {
-  test("files Needs you, then Working, then Recent, each in its order, with the time each row shows", () => {
+  test("files Needs you, Working, then Recent by turn time rather than metadata changes", () => {
     const rows: Row[] = [
       { id: "recent-old", lastUpdated: at(59) },
       { id: "asks", lastUpdated: at(1), working: true },
@@ -35,11 +35,6 @@ describe("groupSessionList", () => {
     ])
   })
 
-  test("orders by the latest turn, not by the last change that opening or closing a chat writes", () => {
-    const rows: Row[] = [{ id: "opened", lastUpdated: at(50) }, { id: "worked", lastUpdated: at(10) }]
-    expect(grouped(rows, { stopped: [], unread: [], turns: { opened: 100, worked: 200 } }).map(([id]) => id)).toEqual(["worked", "opened"])
-  })
-
   test("a chat with no latest turn takes its creation time, else its last change", () => {
     const rows: Row[] = [
       { id: "created", lastUpdated: at(50), createdAt: at(5) },
@@ -56,7 +51,7 @@ describe("groupSessionList", () => {
 
   test("with no times, every chat is filed by its own times", () => {
     const rows: Row[] = [{ id: "asks", lastUpdated: at(1) }, { id: "busy", lastUpdated: at(2), working: true }, { id: "rest", lastUpdated: at(3) }]
-    expect(grouped(rows, undefined, ["asks"], undefined)).toEqual([["asks", "Needs you", Date.parse(at(1))], ["busy", "Working", Date.parse(at(2))], ["rest", "Recent", Date.parse(at(3))]])
+    expect(grouped(rows, undefined, ["asks"])).toEqual([["asks", "Needs you", Date.parse(at(1))], ["busy", "Working", Date.parse(at(2))], ["rest", "Recent", Date.parse(at(3))]])
   })
 
   test("a chat moves from Working to Needs you when its turn stops unread, and to Recent when it is read", () => {

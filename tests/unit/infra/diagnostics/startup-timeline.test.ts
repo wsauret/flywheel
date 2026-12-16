@@ -47,20 +47,13 @@ describe("startup timeline", () => {
     })
   })
 
-  it("records why startup failed", () => {
-    const { trace, records } = timeline(["services"])
-    trace.begin("services")("failed")
-    trace.finish("failed", new Error("Runtime resources have no shutdown owner: example"))
-    expect(records.at(-1)).toMatchObject({ outcome: "failed", error: "Runtime resources have no shutdown owner: example" })
-  })
-
   it("records overlapping stage offsets and wall time without adding overlapping durations", () => {
     const { trace, records, advance } = timeline()
     expect(records).toEqual([{ type: "startup.started", owner: "client", context: { build: "test", projectId: "p1" }, elapsedMs: 0 }])
     const connect = trace.begin("connect")
     advance(5)
     const hydrate = trace.begin("hydrate")
-    advance(10)
+    advance(10.234)
     connect("ready", { connections: 2 })
     advance(5)
     trace.foregroundReady()
@@ -68,21 +61,11 @@ describe("startup timeline", () => {
     advance(10)
     hydrate("ready")
     trace.finish()
-    expect(records[1]).toMatchObject({ type: "startup.finished", outcome: "ready", elapsedMs: 30, foregroundReadyMs: 20, stages: {
-      connect: { status: "ready", count: 1, durationMs: 15, maxMs: 15, startOffsetMs: 0, endOffsetMs: 15, counts: { connections: 2 } },
-      hydrate: { status: "ready", durationMs: 25, startOffsetMs: 5, endOffsetMs: 30 },
+    expect(records[1]).toMatchObject({ type: "startup.finished", outcome: "ready", elapsedMs: 30.2, foregroundReadyMs: 20.2, stages: {
+      connect: { status: "ready", count: 1, durationMs: 15.2, maxMs: 15.2, startOffsetMs: 0, endOffsetMs: 15.2, counts: { connections: 2 } },
+      hydrate: { status: "ready", durationMs: 25.2, startOffsetMs: 5, endOffsetMs: 30.2 },
     } })
     expect(records).toHaveLength(2)
-  })
-
-  it("rounds offsets and durations to a tenth of a millisecond", () => {
-    const { trace, records, advance } = timeline(["connect"])
-    const connect = trace.begin("connect")
-    advance(1.23456789)
-    connect("ready")
-    trace.foregroundReady()
-    trace.finish()
-    expect(records[1]).toMatchObject({ elapsedMs: 1.2, foregroundReadyMs: 1.2, stages: { connect: { durationMs: 1.2, maxMs: 1.2, endOffsetMs: 1.2 } } })
   })
 
   it("aggregates repeated measurements and numeric counts without emitting per-stage records", () => {
@@ -108,8 +91,8 @@ describe("startup timeline", () => {
     connect("failed")
     const hydrate = trace.begin("hydrate")
     advance(3)
-    trace.finish("failed")
-    expect(records[1]).toMatchObject({ type: "startup.finished", outcome: "failed", elapsedMs: 5, stages: {
+    trace.finish("failed", new Error("missing shutdown owner"))
+    expect(records[1]).toMatchObject({ type: "startup.finished", outcome: "failed", error: "missing shutdown owner", elapsedMs: 5, stages: {
       connect: { status: "failed", count: 1, durationMs: 2 },
       hydrate: { status: "incomplete", count: 0, startOffsetMs: 2 },
       index: { status: "pending", count: 0 },
@@ -136,7 +119,7 @@ describe("startup timeline", () => {
 
   it("rejects names outside the fixed stage inventory", () => {
     const { trace, records } = timeline(["connect"])
-    expect(() => trace.begin("arbitrary-session-id")).toThrow()
+    expect(() => trace.begin("arbitrary-session-id")).toThrow("Unknown startup stage: arbitrary-session-id")
     trace.finish()
     expect(records[1]?.type === "startup.finished" && Object.keys(records[1].stages)).toEqual(["connect"])
   })

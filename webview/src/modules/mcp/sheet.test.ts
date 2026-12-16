@@ -102,12 +102,9 @@ test("enabled uses exact project override and disabled definition requests and r
 })
 
 test("scoped native controls render without interactive row wrappers or private configuration", () => {
-  for (const missing of [undefined, null]) {
-    const loading = renderMcpSheet(missing)
-    assert.match(loading, /aria-busy="true">Reading/)
-    assert.doesNotMatch(loading, /No MCP servers configured/)
-  }
-  assert.match(renderMcpSheet([]), /No MCP servers configured/)
+  const loading = renderMcpSheet(null)
+  assert.match(loading, /aria-busy="true">Reading/)
+  assert.doesNotMatch(loading, /No MCP servers configured/)
   const html = renderMcpSheet([
     row,
     { ...row, name: "inherited", status: "ready", enabledScope: "global" },
@@ -123,7 +120,6 @@ test("scoped native controls render without interactive row wrappers or private 
   assert.match(html, /Connection failed/)
   assert.equal((html.match(/>Remove<\/button>/g) ?? []).length, 4)
   assert.doesNotMatch(html, /role="button"|sheet-row-button|https?:|Authorization|\/repo/)
-  assert.match(renderMcpSheet([]), /No MCP servers configured/)
   const busy = renderMcpSheet([row, { ...row, name: "other", status: "ready" }], row.name)
   assert.equal((busy.match(/aria-busy="true"/g) ?? []).length, 1)
   assert.match(busy, /Working/)
@@ -145,7 +141,6 @@ test("a Claude server states its client and reason, signs in with Claude, and sw
   const slack: McpStatusRow = { ...row, name: "slack", client: { kind: "claude", source: "built-in", service: "Slack", reason: "Slack only accepts approved apps" } }
   const linear: McpStatusRow = { ...row, name: "linear", status: "ready", client: { kind: "flywheel" } }
   const html = renderMcpSheet([slack, linear])
-  assert.match(html, /Connects through Claude/)
   assert.match(html, /Slack only accepts approved apps, so Flywheel connects through Claude\. Slack(&#39;|')s sign-in page will name Claude, not Flywheel\./)
   assert.equal((html.match(/Connects through Claude/g) ?? []).length, 1)
   const mounted = mountMcpSheet([slack, linear])
@@ -160,6 +155,7 @@ test("a Claude server states its client and reason, signs in with Claude, and sw
 
 test("the claude.ai connectors switch states its label, description and state above the list, and a press asks for the opposite state", async () => {
   const off = renderMcpSheet([])
+  assert.match(off, /No MCP servers configured/)
   assert.match(off, /Use claude\.ai connectors/)
   assert.match(off, /Adds the connectors of your Claude logins as MCP servers\. Connector data goes to whichever model uses their tools\./)
   assert.match(off, /role="switch" aria-checked="false"/)

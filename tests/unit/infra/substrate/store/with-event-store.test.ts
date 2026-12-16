@@ -1,32 +1,20 @@
-import { afterEach, describe, expect, test } from "bun:test"
-import * as fs from "node:fs"
-import * as os from "node:os"
-import * as path from "node:path"
+import { describe, expect, spyOn, test } from "bun:test"
 import { Database } from "bun:sqlite"
 
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store"
 import type { LocalSqliteEventStore } from "../../../../../src/infra/substrate/store/event-store-types"
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths"
 import { withEventStore } from "../../../../../src/infra/substrate/store/with-event-store"
+import { temporaryDirectories } from "../../../../helpers/directories"
 
-const tmpDirs: string[] = []
-
-afterEach(() => {
-  for (const dir of tmpDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
-})
-
-function makeTmpDir(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-with-event-store-"))
-  tmpDirs.push(dir)
-  return dir
-}
+const makeTmpDir = temporaryDirectories()
 
 function appendFact(store: LocalSqliteEventStore, type: string): void {
   store.append({
     aggregateId: "session:with-store",
     type,
     version: 1,
-    timestamp: Date.now(),
+    timestamp: 1,
     actor: "flywheel",
     sessionId: "with-store",
     payload: {},
@@ -35,13 +23,9 @@ function appendFact(store: LocalSqliteEventStore, type: string): void {
 
 describe("withEventStore", () => {
   test("closes the store after a successful synchronous callback", () => {
-    const baseDir = makeTmpDir()
-    const originalClose = Database.prototype.close
-    let closeCount = 0
-    Database.prototype.close = function close(this: Database): void {
-      closeCount++
-      originalClose.call(this)
-    }
+    const baseDir = makeTmpDir("flywheel-with-event-store-")
+    let closeCount: number
+    const close = spyOn(Database.prototype, "close")
 
     let result = ""
     try {
@@ -50,7 +34,8 @@ describe("withEventStore", () => {
         return "ok"
       })
     } finally {
-      Database.prototype.close = originalClose
+      closeCount = close.mock.calls.length
+      close.mockRestore()
     }
 
     expect(result).toBe("ok")
@@ -65,14 +50,10 @@ describe("withEventStore", () => {
   })
 
   test("rethrows callback errors and still closes the store", () => {
-    const baseDir = makeTmpDir()
+    const baseDir = makeTmpDir("flywheel-with-event-store-")
     const original = new Error("boom")
-    const originalClose = Database.prototype.close
-    let closeCount = 0
-    Database.prototype.close = function close(this: Database): void {
-      closeCount++
-      originalClose.call(this)
-    }
+    let closeCount: number
+    const close = spyOn(Database.prototype, "close")
 
     let caught: unknown
     try {
@@ -83,7 +64,8 @@ describe("withEventStore", () => {
     } catch (err) {
       caught = err
     } finally {
-      Database.prototype.close = originalClose
+      closeCount = close.mock.calls.length
+      close.mockRestore()
     }
 
     expect(caught).toBe(original)

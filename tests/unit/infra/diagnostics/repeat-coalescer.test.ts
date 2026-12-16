@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, jest } from "bun:test"
 import { coalesceRepeats, type Repeats } from "../../../../src/infra/diagnostics/repeat-coalescer.js"
 
 interface Report {
@@ -18,75 +18,46 @@ function recording(windowMs: number) {
 }
 
 describe("repeat coalescer", () => {
-  it("records the first occurrence in full and counts the repeats of its window once", async () => {
-    const { reports, coalescer } = recording(10)
-
-    coalescer.observe("socket closed", 1)
-    coalescer.observe("socket closed", 2)
-    coalescer.observe("socket closed", 3)
-    expect(reports).toEqual([{ kind: "first", key: "socket closed", detail: 1 }])
-
-    await Bun.sleep(25)
-    expect(reports).toEqual([
-      { kind: "first", key: "socket closed", detail: 1 },
-      { kind: "repeated", key: "socket closed", detail: { count: 2, events: [2, 3] } },
-    ])
-    coalescer.end()
-  })
-
-  it("closes a window with no repeats silently, so the next occurrence records in full again", async () => {
-    const { reports, coalescer } = recording(5)
-
-    coalescer.observe("stall", 1)
-    await Bun.sleep(25)
-    coalescer.observe("stall", 2)
-
-    expect(reports).toEqual([
-      { kind: "first", key: "stall", detail: 1 },
-      { kind: "first", key: "stall", detail: 2 },
-    ])
-    coalescer.end()
-  })
-
-  it("keeps each condition apart", () => {
-    const { reports, coalescer } = recording(60_000)
-
-    coalescer.observe("a", 1)
-    coalescer.observe("b", 2)
-    coalescer.observe("a", 3)
-
-    expect(reports.map((report) => [report.kind, report.key])).toEqual([["first", "a"], ["first", "b"]])
-    coalescer.end()
-  })
-
-  it("reports the repeats at once when the condition ends, and records the next occurrence in full", () => {
-    const { reports, coalescer } = recording(60_000)
-
-    coalescer.observe("socket closed", 1)
-    coalescer.observe("socket closed", 2)
-    coalescer.end()
-    coalescer.observe("socket closed", 3)
-
-    expect(reports).toEqual([
-      { kind: "first", key: "socket closed", detail: 1 },
-      { kind: "repeated", key: "socket closed", detail: { count: 1, events: [2] } },
-      { kind: "first", key: "socket closed", detail: 3 },
-    ])
-    coalescer.end()
+  it("counts repeats once per window and starts fresh after a silent window", () => {
+    jest.useFakeTimers()
+    try {
+      const { reports, coalescer } = recording(10)
+      coalescer.observe("stall", 1)
+      coalescer.observe("stall", 2)
+      coalescer.observe("stall", 3)
+      jest.advanceTimersByTime(9)
+      expect(reports).toEqual([{ kind: "first", key: "stall", detail: 1 }])
+      jest.advanceTimersByTime(1)
+      expect(reports[1]).toEqual({ kind: "repeated", key: "stall", detail: { count: 2, events: [2, 3] } })
+      jest.advanceTimersByTime(10)
+      coalescer.observe("stall", 4)
+      coalescer.end()
+      expect(reports.slice(2)).toEqual([{ kind: "first", key: "stall", detail: 4 }])
+    } finally {
+      jest.useRealTimers()
+    }
   })
 
   it("ends one condition without touching another", () => {
     const { reports, coalescer } = recording(60_000)
 
     coalescer.observe("a", 1)
-    coalescer.observe("a", 2)
     coalescer.observe("b", 3)
+    coalescer.observe("a", 2)
     coalescer.observe("b", 4)
     coalescer.end("a")
 
-    expect(reports.map((report) => [report.kind, report.key])).toEqual([["first", "a"], ["first", "b"], ["repeated", "a"]])
+    expect(reports).toEqual([
+      { kind: "first", key: "a", detail: 1 },
+      { kind: "first", key: "b", detail: 3 },
+      { kind: "repeated", key: "a", detail: { count: 1, events: [2] } },
+    ])
+    coalescer.observe("a", 5)
     coalescer.end()
-    expect(reports.map((report) => [report.kind, report.key]).at(-1)).toEqual(["repeated", "b"])
+    expect(reports.slice(3)).toEqual([
+      { kind: "first", key: "a", detail: 5 },
+      { kind: "repeated", key: "b", detail: { count: 1, events: [4] } },
+    ])
   })
 
   it("counts every repeat but keeps a bounded sample of them", () => {

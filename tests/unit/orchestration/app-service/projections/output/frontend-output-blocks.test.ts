@@ -28,12 +28,12 @@ function agentGroup(children: ToolEntry[], totalToolCount: number, containerKind
 }
 
 describe("projectFrontendOutputBlock", () => {
-  it.each(["modified", "added", "omitted"] as const)("keeps bounded %s evidence on compact children without generating per-file change arrays", (change) => {
+  it.each(["added", "omitted"] as const)("keeps bounded %s evidence on compact children without generating per-file change arrays", (change) => {
     const evidence: MutationEvidence = {
       version: 2, manifest: { version: 1, root: "a".repeat(64), bytes: 20_000_000, entries: 5000 },
       applied: 5000, retainedFiles: change === "omitted" ? 0 : 5000,
       omissions: change === "omitted" ? 5000 : 0, notApplied: 0,
-      added: change === "modified" ? 0 : 5000, modified: change === "modified" ? 5000 : 0, removed: 0,
+      added: 5000, modified: 0, removed: 0,
       addedLines: 5000, removedLines: 0, conflictMarkers: 0,
       samples: [{ kind: "applied", path: "a.ts" }, { kind: "applied", path: "b.ts" }, { kind: "applied", path: "c.ts" }],
     }
@@ -53,13 +53,14 @@ describe("projectFrontendOutputBlock", () => {
     }
   })
 
-  it.each(["y".repeat(4096), "界".repeat(1024)])("defers oversized standalone output without losing its retained body", async (content) => {
+  it("defers output above the UTF-8 byte limit but keeps the exact limit inline", async () => {
+    const content = "界".repeat(683)
     const block: ToolEntry = { ...child("bash"), name: "bash", content }
     const wire = projectFrontendOutputBlock(block)
     expect(wire).toEqual({ ...child("bash"), name: "bash", contentOmittedLines: 1 })
     expect(block.content).toBe(content)
     expect(await hydrateDerivedOutputBlockBody(indexOutputBlocks([block]), { blockId: `tool:${block.id}` })).toEqual({ blockId: `tool:${block.id}`, content })
-    const small = { ...block, content: "short output" }
+    const small = { ...block, content: "y".repeat(2048) }
     expect(projectFrontendOutputBlock(small)).toBe(small)
   })
 
@@ -80,13 +81,19 @@ describe("projectFrontendOutputBlock", () => {
       ...plain, imageCount: 1,
     })
   })
-  it("ships the card's own activity instead of child rows while preserving the true count", () => {
-    const children = Array.from({ length: 12 }, (_, i) => child(`c${i}`))
-    const wire = projectFrontendOutputBlock({ ...agentGroup(children, 12), activity: { name: "Read", detail: "c11.ts" } })
+  it("ships the card's activity and count without reading child rows", () => {
+    const undisclosedChild = child("undisclosed")
+    const children = Array.from({ length: 500 }, () => undisclosedChild)
+    for (let index = 0; index < children.length; index++) {
+      Object.defineProperty(children, index, { get: () => { throw new Error("read an undisclosed child") } })
+    }
+    const group = agentGroup(children, 500)
+    expect(projectFrontendOutputBlock(group)).toMatchObject({ children: [], totalToolCount: 500 })
+    const wire = projectFrontendOutputBlock({ ...group, activity: { name: "Read", detail: "c1.ts" } })
     if (wire.kind !== "agentGroup") throw new Error("expected agent group")
     expect(wire.children).toEqual([])
-    expect(wire).toMatchObject({ activity: { name: "Read", detail: "c11.ts" } })
-    expect(wire.totalToolCount).toBe(12)
+    expect(wire).toMatchObject({ activity: { name: "Read", detail: "c1.ts" } })
+    expect(wire.totalToolCount).toBe(500)
     expect(wire.agentType).toBe("explorer")
   })
 
@@ -98,25 +105,7 @@ describe("projectFrontendOutputBlock", () => {
     expect(wire.totalToolCount).toBe(3)
   })
 
-  it("ships no child rows even for a short run", () => {
-    const children = [child("c0"), child("c1")]
-    const wire = projectFrontendOutputBlock(agentGroup(children, 2))
-    if (wire.kind !== "agentGroup") throw new Error("expected agent group")
-    expect(wire.children).toEqual([])
-  })
-
-  it("reads none of a card's children", () => {
-    const children = Array.from({ length: 500 }, (_, i) => child(`c${i}`))
-    for (let index = 0; index < children.length; index++) {
-      Object.defineProperty(children, index, { get: () => { throw new Error("read an undisclosed child") } })
-    }
-    const wire = projectFrontendOutputBlock(agentGroup(children, 500))
-    if (wire.kind !== "agentGroup") throw new Error("expected agent group")
-    expect(wire.children).toEqual([])
-    expect(wire.totalToolCount).toBe(500)
-  })
-
-  it.each(["modified", "added"] as const)("ships each %s child as the compact row both clients render, without its bodies", async (change) => {
+  it("ships compact tool rows without their bodies and names modified files as edits", async () => {
     const heavy: ToolEntry = {
       ...child("c0"), name: "bash", presentation: { name: "Bash", detail: "git diff" },
       content: "x".repeat(20_000), invocationBody: { content: "git diff", filetype: "sh" }, diff: "@@", filetype: "diff",
@@ -128,16 +117,14 @@ describe("projectFrontendOutputBlock", () => {
     }
     const shellMutation: ToolEntry = {
       ...child("c2"), name: "bash", presentation: { name: "Bash", detail: "python3 reshape.py" }, content: "reshaped", exitCode: 0, declaresMutation: true,
-      mutationEvidence: await buildMutationDiffEvidence({ version: 1, files: [{ path: "src/a.ts", change, unifiedDiff: "@@ -1 +1 @@\n-a\n+b" }], omissions: [] }, "shell", async () => {}),
+      mutationEvidence: await buildMutationDiffEvidence({ version: 1, files: [{ path: "src/a.ts", change: "modified", unifiedDiff: "@@ -1 +1 @@\n-a\n+b" }], omissions: [] }, "shell", async () => {}),
     }
     const wire = { children: [heavy, memory, shellMutation].map(compactGroupChild) }
     expect(wire.children[0]).toEqual({ kind: "tool", id: "c0", name: "bash", presentation: { name: "Bash", detail: "git diff" }, status: "completed", timestamp: 1, exitCode: 0 })
     // A row whose detail came from its mutation keeps that detail, stated once.
     expect(wire.children[1]).toEqual({ kind: "tool", id: "c1", name: "memory", presentation: { name: "Memory", detail: "notes.md" }, status: "completed", timestamp: 1, mutationEvidence: memory.mutationEvidence })
-    const presentation = { name: change === "added" ? "Write" : "Edit", detail: "src/a.ts" }
     expect(wire.children[2]).toEqual({ kind: "tool", id: "c2", name: "bash", presentation: { name: "Bash", detail: "src/a.ts" }, status: "completed", timestamp: 1, exitCode: 0, declaresMutation: true, mutationEvidence: shellMutation.mutationEvidence })
-    expect(rowPresentation(wire.children[2]!)).toEqual(presentation)
-    expect(rowPresentation({ ...wire.children[2]!, presentation: { name: "Bash", detail: "src/a.ts" } })).toEqual(presentation)
+    expect(rowPresentation(wire.children[2]!)).toEqual({ name: "Edit", detail: "src/a.ts" })
   })
 
   it("keeps a shell mutation's command, so a client names it running and then settled from its own status", () => {

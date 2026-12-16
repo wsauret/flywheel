@@ -79,22 +79,13 @@ await Bun.sleep(10);
     await transport.start()
     await waitFor(() => events.at(-1) === "close")
 
-    expect(JSON.stringify(messages)).toContain("café")
+    expect(messages).toEqual([
+      { jsonrpc: "2.0", method: "one", params: { text: "café" } },
+      { jsonrpc: "2.0", method: "two" },
+    ])
     expect(errors.some((error) => error.message.includes("JSON"))).toBe(true)
     expect(stderr).toEqual(["secret-record"])
-    expect(events.at(-1)).toBe("close")
-  }, 20_000)
-
-  test("drains accepted sends before ending stdin", async () => {
-    const scratch = fixture("mcp-transport-drain")
-    const output = scratch.file("stdin-records")
-    const transport = await startedStdinRecorder(scratch, output)
-
-    const first = transport.send({ jsonrpc: "2.0", method: "one" })
-    const second = transport.send({ jsonrpc: "2.0", method: "two" })
-    await Promise.all([first, second, transport.close()])
-
-    expect(recordedMethods(output)).toEqual(["one", "two"])
+    expect(events).toEqual(["message", "message", "close"])
   }, 20_000)
 
   test("terminates an oversized unterminated frame", async () => {
@@ -197,7 +188,7 @@ await Bun.sleep(10);
     expect(serverPid === null || !processAlive(serverPid)).toBe(true)
   }, 20_000)
 
-  test("rejects sends after close and still settles accepted sends", async () => {
+  test("drains accepted sends in order and rejects new sends while closing", async () => {
     const scratch = fixture("mcp-transport-accepted")
     const output = scratch.file("accepted-records")
     const transport = await startedStdinRecorder(scratch, output)

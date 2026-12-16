@@ -1,6 +1,4 @@
 import { describe, expect, it } from "bun:test"
-import { createBackgroundWorkRegistry } from "../../../../src/orchestration/session/control/background-work/background-work.js"
-import type { BackgroundWorkResult } from "../../../../src/orchestration/session/control/background-work/background-work-types.js"
 import { createChatSession } from "../../../../src/orchestration/chat/session.js"
 import { ChatTurnMailbox } from "../../../../src/orchestration/chat/turn-mailbox.js"
 import { ChatSessionState } from "../../../../src/orchestration/chat/types.js"
@@ -9,31 +7,13 @@ import type { Agent, AgentFactory, AgentOptions, AgentRunResult } from "../../..
 import type { ResolvedRoles } from "../../../../src/orchestration/config/roles.js"
 import { createTestChatSessionDeps } from "./_chat-session-agent-runtime-fixtures"
 
-// The mailbox makes Flywheel's chat input semantics explicit: every external
-// arrival (user message, background-work completion) is deferred to the NEXT
-// turn. The current-turn channel is intentionally not exposed — no caller
-// today injects into the in-flight turn, and adding the channel before there
-// is a producer would be speculative.
-
 describe("ChatTurnMailbox.enqueueNextTurn", () => {
-  it("buffers next-turn items until drained", () => {
-    const mailbox = new ChatTurnMailbox()
-    mailbox.enqueueNextTurn("hello")
-    mailbox.enqueueNextTurn("world")
-
-    const drained = mailbox.drainPending()
-    expect(drained).toEqual({ kind: "message", text: "hello\n\nworld", origin: "human" })
-    expect(mailbox.drainPending()).toBeNull()
-    mailbox.enqueueNextTurn({ text: "hello", dispatchIds: ["entry-1"] })
-    mailbox.enqueueNextTurn({ text: "world", dispatchIds: ["entry-2"] })
-    expect(mailbox.drainPending()).toMatchObject({ text: "hello", dispatchIds: ["entry-1"] })
-    expect(mailbox.drainPending()).toMatchObject({ text: "world", dispatchIds: ["entry-2"] })
-  })
-
-  it("preserves image attachments when batching next-turn items", () => {
+  it("batches text and attachments without merging messages that have dispatch IDs", () => {
     const mailbox = new ChatTurnMailbox()
     mailbox.enqueueNextTurn({ text: "look [Image #1]", attachments: [{ marker: "[Image #1]", mediaType: "image/png", data: "abc" }] })
     mailbox.enqueueNextTurn("then respond")
+    mailbox.enqueueNextTurn({ text: "hello", dispatchIds: ["entry-1"] })
+    mailbox.enqueueNextTurn({ text: "world", dispatchIds: ["entry-2"] })
 
     expect(mailbox.drainPending()).toEqual({
       kind: "message",
@@ -41,6 +21,9 @@ describe("ChatTurnMailbox.enqueueNextTurn", () => {
       origin: "human",
       attachments: [{ marker: "[Image #1]", mediaType: "image/png", data: "abc" }],
     })
+    expect(mailbox.drainPending()).toMatchObject({ text: "hello", dispatchIds: ["entry-1"] })
+    expect(mailbox.drainPending()).toMatchObject({ text: "world", dispatchIds: ["entry-2"] })
+    expect(mailbox.drainPending()).toBeNull()
   })
 
   it("recalls the latest queued user message without removing earlier input", () => {
@@ -71,22 +54,18 @@ describe("ChatTurnMailbox.enqueueNextTurn", () => {
     mailbox.enqueueNextTurn({ text: "kept", dispatchIds: ["d"] })
     const parked = mailbox.withdrawHuman()
     const observed = mailbox.observeUserInput()
+    expect(mailbox.parked).toBe(false)
     const wake = mailbox.prepareWaitForInput().commit()
+    expect(mailbox.parked).toBe(true)
     parked?.restore()
     expect(observed()).toBe(false)
-    await expect(wake).resolves.toMatchObject({ text: "kept" })
+    await expect(wake).resolves.toEqual({ kind: "message", text: "kept", origin: "human", dispatchIds: ["d"] })
+    expect(mailbox.parked).toBe(false)
     mailbox.enqueueNextTurn("new")
     expect(observed()).toBe(true)
   })
-  it("prepared input resolves on enqueue after commit", async () => {
-    const mailbox = new ChatTurnMailbox()
-    const promise = mailbox.prepareWaitForInput().commit()
-    mailbox.enqueueNextTurn("delayed")
-    const result = await promise
-    expect(result).toEqual({ kind: "message", text: "delayed", origin: "human" })
-  })
 
-  it("abort while parked does not consume input enqueued after cancellation", async () => {
+  it("abort cancels the parked wait but the next wait delivers queued input even with the aborted signal", async () => {
     const mailbox = new ChatTurnMailbox()
     const controller = new AbortController()
     const promise = mailbox.prepareWaitForInput(controller.signal).commit()
@@ -94,18 +73,8 @@ describe("ChatTurnMailbox.enqueueNextTurn", () => {
     mailbox.enqueueNextTurn("arrived after abort")
 
     await expect(promise).resolves.toBeNull()
-    expect(mailbox.drainPending()).toEqual({ kind: "message", text: "arrived after abort", origin: "human" })
-  })
-
-  it("abort does not discard pending next-turn input — drained after the wait resolves", async () => {
-    const mailbox = new ChatTurnMailbox()
-    mailbox.enqueueNextTurn("user said this")
-    const controller = new AbortController()
-    controller.abort()
     const wait = await mailbox.prepareWaitForInput(controller.signal).commit()
-    // The pre-aborted wait still returns the queued item because drainPending
-    // runs synchronously before the abort branch is checked.
-    expect(wait).toEqual({ kind: "message", text: "user said this", origin: "human" })
+    expect(wait).toEqual({ kind: "message", text: "arrived after abort", origin: "human" })
   })
 
   it("compact requests wake prepared input without becoming user text", async () => {
@@ -114,63 +83,19 @@ describe("ChatTurnMailbox.enqueueNextTurn", () => {
     mailbox.enqueueCompact()
     await expect(promise).resolves.toEqual({ kind: "compact" })
   })
-
-  it("parked reflects whether an input reservation is pending", async () => {
-    // The chat lifecycle reads `parked` to decide whether a model-assignment
-    // change can recycle the runner without losing in-flight work.
-    const mailbox = new ChatTurnMailbox()
-    expect(mailbox.parked).toBe(false)
-    const promise = mailbox.prepareWaitForInput().commit()
-    expect(mailbox.parked).toBe(true)
-    mailbox.enqueueNextTurn("wake up")
-    await promise
-    expect(mailbox.parked).toBe(false)
-  })
 })
 
-describe("chat subagent registry wired to the next-turn mailbox", () => {
-  // Produced notifications use the silent channel, never human delivery.
-  it("registry notifications deliver as the next turn's input", async () => {
-    const mailbox = new ChatTurnMailbox()
-    const registry = createBackgroundWorkRegistry({
-      kind: "chat",
-      enqueueNotification: (text) => { mailbox.enqueueSilentSystem(text) },
-    })
-    const done = Promise.withResolvers<BackgroundWorkResult>()
-    registry.track({
-      done: done.promise,
-      meta: { id: "t1", type: "background_command", description: "Read config" },
-    })
-    // The test parks on the next turn's input the way a chat turn does.
-    const nextTurn = mailbox.prepareWaitForInput().commit()
-    done.resolve({ status: "completed", content: "config found" })
-
-    const drained = await nextTurn
-    expect(drained).not.toBeNull()
-    if (drained?.kind !== "message") throw new Error("expected message input")
-    expect(drained.origin).toBe("silent-system")
-    expect(drained.text).toContain("<background_command_notification>")
-    expect(drained.text).toContain("config found")
-  })
-})
-
-describe("ChatSessionState providerConversationId (single authority)", () => {
-  it("reflects only the explicitly captured id, not OutputSession session ids", () => {
-    const state = new ChatSessionState(undefined, () => {})
-    expect(state.providerConversationId).toBeNull()
-    expect(state.captureProviderConversationId("captured-1")).toBe(true)
-    expect(state.providerConversationId).toBe("captured-1")
-    expect(state.captureProviderConversationId("captured-1")).toBe(false)
-  })
-
-  it("clearProviderConversationId resets to null without touching other state", () => {
+describe("ChatSessionState providerConversationId", () => {
+  it("reports only changes to the initial provider ID and accepts a new ID after clearing", () => {
     const state = new ChatSessionState("initial", () => {})
     expect(state.providerConversationId).toBe("initial")
+    expect(state.captureProviderConversationId("initial")).toBe(false)
     state.clearProviderConversationId()
     expect(state.providerConversationId).toBeNull()
     // Capture works again after clear (prompt-too-long flow).
     expect(state.captureProviderConversationId("new-id")).toBe(true)
     expect(state.providerConversationId).toBe("new-id")
+    expect(state.captureProviderConversationId("new-id")).toBe(false)
   })
 })
 
@@ -202,7 +127,7 @@ describe("chat runner reflect contract", () => {
   })
 })
 
-describe("chat title from a command's turn", () => {
+describe("chat title from the first message", () => {
   it("titles a chat that a slash command starts from the command, once", async () => {
     const createAgent: AgentFactory = (): Agent => ({
       done: Promise.resolve<AgentRunResult>({ servedRequests: 0, durationMs: 0, terminal: { kind: "completed" } }),
@@ -223,13 +148,7 @@ describe("chat title from a command's turn", () => {
     await session.dispose()
   })
 
-  // Every headless entry point (`--headless --jsonl`, `--headless --acp`, and `--headless --acp --unattended`) composes
-  // a non-interactive runtime, whose deps carry `headless`; only the unattended one also holds an unattended boundary.
-  it.each([
-    ["a headless chat", { headless: true as const }, false],
-    ["an unattended headless chat", { headless: true as const, capabilityAccess: { ...capabilityAccessHolding([]), unattended: true as const } }, false],
-    ["an interactive chat", {}, true],
-  ])("names %s with the quick title, and starts a title model only when it is interactive", async (name, mode, modelTitle) => {
+  it("keeps the quick title without starting a title model for headless chat", async () => {
     const purposes: string[] = []
     const createAgent: AgentFactory = (options: AgentOptions): Agent => {
       purposes.push(options.purpose.kind)
@@ -243,22 +162,22 @@ describe("chat title from a command's turn", () => {
     const session = await createChatSession(
       { onError: () => {}, onEnded: () => {} },
       createTestChatSessionDeps({
-        sessionId: `chat-title-${name.replaceAll(" ", "-")}`,
+        sessionId: "chat-title-headless",
         createAgent,
         resolveRoles: async (): Promise<ResolvedRoles> => new Map([
           ["chat", { roleId: "chat", model: "chat-model", effort: "medium" }],
           ["title-generation", { roleId: "title-generation", model: "title-model", effort: "low" }],
         ]),
-        ...mode,
+        headless: true,
         onSessionName: (title) => { titles.push(title) },
       }),
     )
 
     expect(session.deliverCommitted("fix the failing build in the parser")).toBe(true)
-    await new Promise<void>((resolve) => setTimeout(resolve, 10))
+    await new Promise<void>((resolve) => { setImmediate(resolve) })
 
     expect(titles).toEqual([{ label: "fix the failing build in the parser", shortLabel: "Fix The" }])
-    expect(purposes.includes("session-title")).toBe(modelTitle)
+    expect(purposes).not.toContain("session-title")
     await session.dispose()
   })
 })

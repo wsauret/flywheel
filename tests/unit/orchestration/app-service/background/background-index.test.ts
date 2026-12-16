@@ -16,7 +16,7 @@ import { backgroundIndexFixtures, byId } from "./_background-index-fixtures"
 const { chatWithWork, closedProject, follow } = backgroundIndexFixtures()
 
 describe("the background index of a chat", () => {
-  test("lists a workflow as one row with its progress and no row for its agents or their commands", async () => {
+  test("lists one row per workflow, batching launch reads and excluding agents and their commands", async () => {
     const fixture = closedProject()
     fixture.sessions.set("chat", { kind: "chat", createdAtMs: 0, label: "Chat", children: [] })
     const memberId = await fixture.workflow(true)
@@ -25,13 +25,18 @@ describe("the background index of a chat", () => {
     expect(bootstrap.executable ? true : bootstrap.reasons).toBe(true)
     await fixture.command(memberId, { toolUseId: "member-command", processId: "process", description: "agent server", startedAtMs: 300, state: "running" })
     fixture.live.set(memberId, [{ id: "process", toolUseId: "member-command", description: "agent server", startedAtMs: 300 }])
-    const rows = await fixture.index.rows("chat")
-    expect(rows).toEqual([expect.objectContaining({
+    await publishTestWorkflow(fixture.manager, { id: "second", description: "Review", launchedFrom: { parentSessionId: "chat", conversationId: "conversation", toolUseId: "toolu_second" } })
+    const counter = countStateRequests(asAsyncEventReadSurface(fixture.store))
+    const rows = await fixture.indexOn(counter.reader).rows("chat")
+    expect(rows.map((row) => row.id).sort()).toEqual(["second", "workflow"])
+    expect(rows.find((row) => row.id === "workflow")).toMatchObject({
       id: "workflow", kind: "workflow", status: "running", target: { kind: "workflow", workflowId: "workflow" },
       progress: { done: 0, total: 1, failed: 0, running: 1, active: ["Fixture step"] },
       stop: { sessionId: "chat", toolUseId: "toolu_workflow" },
-    })])
+    })
     expect(await fixture.manager.read("workflow")).toBeNull()
+    expect(fixture.sessionReads).toEqual(["chat"])
+    expect(counter.take().filter((request) => request.query?.toolUseIds !== undefined).map((request) => [...request.query?.toolUseIds ?? []].sort())).toEqual([["toolu_second", "toolu_workflow"]])
   })
   test("lists the chat's commands and every child in start order, each child under the child that started it, landing on the card of its top-level row", async () => {
     const fixture = await chatWithWork()
@@ -65,7 +70,7 @@ describe("the background index of a chat", () => {
     ])
   })
 
-  test("marks the row of a command recorded as a watch, titles a command by its summary, and reads a record written before watches and summaries existed as an ordinary command titled by its text", async () => {
+  test("after restart, restores outcomes, watch labels and legacy commands, and marks ownerless commands ended", async () => {
     const fixture = await chatWithWork()
     await fixture.command("chat", { toolUseId: "toolu_watch", processId: "bash-3", description: "tail -f app.log", summary: "Watch the app log for errors", startedAtMs: 500, state: "settled", status: "completed", exitCode: 0, settledAtMs: 900, watch: true })
     // The previous shape: the store holds the record as JSON with no `watch` key.
@@ -76,13 +81,6 @@ describe("the background index of a chat", () => {
     expect(rows.find((row) => row.id === "toolu_watch")).toMatchObject({ kind: "command", title: "Watch the app log for errors", status: "completed", watch: true })
     expect(rows.find((row) => row.id === "toolu_old")).toMatchObject({ kind: "command", title: "bun run build", status: "completed" })
     expect(rows.filter((row) => "watch" in row).map((row) => row.id)).toEqual(["toolu_watch"])
-  })
-
-  test("after a restart lists the finished work with its outcome, and reads a command recorded as running with no owner as ended", async () => {
-    const fixture = await chatWithWork()
-
-    const rows = await fixture.restarted().rows("chat")
-
     expect(rows.find((row) => row.id === "toolu_test")).toMatchObject({ status: "failed", exitCode: 2, durationMs: 300 })
     expect(rows.find((row) => row.id === "finished")).toMatchObject({ status: "completed", durationMs: 10 })
     expect(rows.find((row) => row.id === "toolu_server")).toMatchObject({ status: "ended" })
@@ -156,22 +154,6 @@ describe("the background index of a chat", () => {
     expect(await activeTopLevel()).toEqual(statusIds())
     expect(statusIds()).toEqual(["toolu_worker"])
     expect((await fixture.index.rows("chat")).find((row) => row.id === "toolu_server")).toMatchObject({ status: "stopped", exitCode: 143 })
-  })
-
-  test("reads in full only the children that can be subagents, and the root's launching calls of every workflow in one read", async () => {
-    const fixture = closedProject()
-    fixture.sessions.set("chat", { kind: "chat", createdAtMs: 0, label: "Chat", children: [] })
-    const memberId = await fixture.workflow(true)
-    if (!memberId) throw new Error("expected a published member")
-    await publishTestWorkflow(fixture.manager, { id: "second", description: "Review", launchedFrom: { parentSessionId: "chat", conversationId: "conversation", toolUseId: "toolu_second" } })
-    const counter = countStateRequests(asAsyncEventReadSurface(fixture.store))
-
-    const rows = await fixture.indexOn(counter.reader).rows("chat")
-
-    expect(rows.map((row) => row.id).sort()).toEqual(["second", "workflow"])
-    // The workflow's agent is a child of another kind: its creation fact rules it out.
-    expect(fixture.sessionReads).toEqual(["chat"])
-    expect(counter.take().filter((request) => request.query?.toolUseIds !== undefined).map((request) => [...request.query?.toolUseIds ?? []].sort())).toEqual([["toolu_second", "toolu_workflow"]])
   })
 
   test("reads the kinds of more children than one state page holds in slices the state Worker serves", async () => {
