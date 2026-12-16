@@ -85,25 +85,24 @@ describe("provider view model", () => {
       accounts: [{ instanceId: "uuid-person", accountCorrelationId: claudeAccount, identity: "person@example.com", displayLabel: "person@example.com", plan: "Claude Max", expired: true, source: "oauth" as const, attention: { kind: "login-rejected" as const, message: refused } }],
     }] }
 
-    const claude = buildProviderViewState(auth).providers.find((provider) => provider.id === "claude_agent_sdk")
+    const providers = buildProviderViewState(auth).providers
+    const claude = providers.find((provider) => provider.id === "claude_agent_sdk")
     assert.equal(claude?.problem, providerProblem)
     assert.equal(claude?.status, "Needs attention")
     assert.deepEqual(claude?.accounts.map(({ label, status, problem, repair, renamable }) => ({ label, status, problem, repair, renamable })), [
       { label: "person@example.com · Claude Max", status: "Needs attention", problem: refused, repair: "Log in again", renamable: false },
     ])
     // A login that Flywheel stores takes a label; an external login names each account by its email and takes none.
-    assert.equal(buildProviderViewState(auth).providers.find((provider) => provider.id === "supergrok")?.accounts[0]?.renamable, true)
-    // Disconnect of a login that a program owns logs the account out of that program, for every app that shares the
-    // login; Disconnect of a credential that Flywheel stores removes it from the profile.
+    const supergrok = providers.find((provider) => provider.id === "supergrok")
+    assert.equal(supergrok?.accounts[0]?.renamable, true)
     assert.equal(claude?.accounts[0]?.disconnectDetail, "This logs person@example.com out of this Flywheel profile. Claude and other apps keep their own logins. Log in again to reconnect.")
     assert.equal(claude?.disconnectDetail, "This logs every account out of this Flywheel profile. Claude and other apps keep their own logins. Log in again to reconnect.")
-    const supergrok = buildProviderViewState(auth).providers.find((provider) => provider.id === "supergrok")
     assert.equal(supergrok?.disconnectDetail, "Its stored credential is removed from this profile. Sign in again to reconnect.")
     assert.equal(supergrok?.accounts[0]?.disconnectDetail, "Its stored credential is removed from this profile. Sign in again to reconnect.")
     // An account whose credential only expired offers Reconnect, and a healthy account offers no repair.
     const expired = { ...auth, providers: auth.providers.map((provider) => provider.providerId === "chatgpt" ? { ...provider, accounts: provider.accounts.map((account) => ({ ...account, expired: true })) } : provider) }
     assert.equal(buildProviderViewState(expired).providers.find((provider) => provider.id === "chatgpt")?.accounts[0]?.repair, "Reconnect")
-    assert.equal(buildProviderViewState(auth).providers.find((provider) => provider.id === "supergrok")?.accounts[0]?.repair, undefined)
+    assert.equal(supergrok?.accounts[0]?.repair, undefined)
   })
 
   test("says what the terminal says about a login: a catalog that the provider refused, or a provider that cannot serve, needs attention", () => {

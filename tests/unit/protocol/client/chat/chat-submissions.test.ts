@@ -210,7 +210,7 @@ describe("shared chat submissions", () => {
     expect(dispatched).toBe(true)
     expect(submissions.pending("s")).toHaveLength(0)
   })
-  it("publishes before dispatch and retains queued feedback until canonical output arrives", async () => {
+  it("publishes before dispatch and keeps a recalled message withdrawn after acceptance", async () => {
     let settle!: (result: { ok: true }) => void
     const submissions = submissionsOf({
       dispatch: async (_sessionId, input) => {
@@ -285,13 +285,6 @@ describe("shared chat submissions", () => {
     expect(submissions.pending("created").map((moved) => moved.delivery)).toEqual([{ kind: "failed", error: "Disconnected" }])
   })
 
-  it("says that a message the runtime refused was not delivered, in the runtime's words", async () => {
-    const submissions = submissionsOf({ dispatch: async () => ({ ok: false, error: "This session is read-only" }) })
-    await submissions.send("s", { text: "refused" })
-    const delivery = submissions.pending("s")[0]!.delivery
-    expect(undeliveredNotice(delivery)).toBe("Not delivered: This session is read-only")
-    expect(undeliveredNotice({ kind: "sending" })).toBeUndefined()
-  })
   it("withdraws an expected refusal whose draft stays in its composer", async () => {
     const submissions = submissionsOf({ dispatch: async () => ({ ok: false, kind: "handing_off", error: "This agent has started its handoff and cannot read another message. Your draft was kept." }) })
     const sending = submissions.send("child", { text: "late guidance" })
@@ -484,16 +477,7 @@ describe("messages lost with the connection", () => {
     expect(resends).toBe(1)
   })
 
-  it("answers Up or Edit on a waiting message with why it waits, and keeps the message", async () => {
-    const submissions = submissionsOf({ dispatch: lostWithItsLane })
-    await submissions.send("s", { text: "waiting words" })
-    const [entry] = submissions.pending("s")
-    expect(submissions.recallLocal("s")).toEqual({ kind: "waiting", notice: WAITING_RECALL })
-    expect(submissions.recallLocal("s", entry!.id)).toEqual({ kind: "waiting", notice: WAITING_RECALL })
-    expect(submissions.pending("s")).toEqual([entry!])
-  })
-
-  it("answers Up or Edit on a message still being sent the same way: it may already be recorded, so it stays", async () => {
+  it("keeps an in-flight message until the runtime accepts it and takes over recall", async () => {
     // A silent connection takes many seconds to end, and until then the
     // send is in flight, not yet known lost. Up must not fall through to
     // the runtime's queued recall or to history.
@@ -502,6 +486,7 @@ describe("messages lost with the connection", () => {
     const sending = submissions.send("s", { text: "in flight" })
     const [entry] = submissions.pending("s")
     expect(entry?.delivery).toEqual({ kind: "sending" })
+    expect(undeliveredNotice(entry!.delivery)).toBeUndefined()
     expect(submissions.recallLocal("s")).toEqual({ kind: "waiting", notice: WAITING_RECALL })
     expect(submissions.recallLocal("s", entry!.id)).toEqual({ kind: "waiting", notice: WAITING_RECALL })
     expect(submissions.pending("s")).toEqual([entry!])
@@ -515,9 +500,13 @@ describe("messages lost with the connection", () => {
     const answers: (() => Promise<ChatSubmissionResult>)[] = [async () => ({ ok: false, error: "This session is read-only" }), lostWithItsLane]
     const submissions = submissionsOf({ dispatch: () => answers.shift()!() })
     await submissions.send("s", { text: "refused" })
+    expect(undeliveredNotice(submissions.pending("s")[0]!.delivery)).toBe("Not delivered: This session is read-only")
     await submissions.send("s", { text: "waits" })
+    const waiting = submissions.pending("s")[1]!
     expect(submissions.recallLocal("s")).toEqual({ kind: "input", input: { text: "refused" } })
     expect(submissions.recallLocal("s")).toEqual({ kind: "waiting", notice: WAITING_RECALL })
+    expect(submissions.recallLocal("s", waiting.id)).toEqual({ kind: "waiting", notice: WAITING_RECALL })
+    expect(submissions.pending("s")).toEqual([waiting])
   })
 
   it("hands the messages on their way to a successor, which shows them queued and sends them on its first lane", async () => {

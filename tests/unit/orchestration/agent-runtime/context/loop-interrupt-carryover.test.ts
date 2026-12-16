@@ -102,19 +102,19 @@ function startLoop(
 }
 
 describe("an Escape between a Resume and the turn it opens", () => {
-  for (const [kind, source] of SOURCES) {
-    test(`${kind}: the first model request settles without an earlier interruption owner`, async () => {
-      const { lifecycle, requests, loop, settled } = startLoop(source(), undefined, undefined, undefined, undefined, false);
-      try {
-        await settled(() => requests[0]?.completed === true, "the first request did not complete");
-        expect(requests).toHaveLength(1);
-        expect(loop.error).toBeUndefined();
-      } finally {
-        lifecycle.abort({ kind: "aborted" });
-        await lifecycle.done;
-      }
-    });
+  test("the first model request settles without an earlier interruption owner", async () => {
+    const { lifecycle, requests, loop, settled } = startLoop(new ChatTurnMailbox(), undefined, undefined, undefined, undefined, false);
+    try {
+      await settled(() => requests[0]?.completed === true, "the first request did not complete");
+      expect(requests).toHaveLength(1);
+      expect(loop.error).toBeUndefined();
+    } finally {
+      lifecycle.abort({ kind: "aborted" });
+      await lifecycle.done;
+    }
+  });
 
+  for (const [kind, source] of SOURCES) {
     test(`${kind}: an Escape after the Resume cuts the resumed turn, records its end, and a second Resume continues`, async () => {
       const inputSource = source();
       let escapeOnResume = false;

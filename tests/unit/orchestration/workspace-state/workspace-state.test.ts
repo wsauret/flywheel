@@ -9,6 +9,7 @@
 import { afterEach, describe, expect, it } from "bun:test"
 import { CONTAINMENT_REFUSAL } from "../../../helpers/containment-refusal.js"
 import { POSIX_FILE_MODES } from "../../../helpers/posix-modes.js"
+import { WORKSPACE_DATABASE_MEMBERS } from "../../../helpers/workspace-retirement.js"
 import { Database } from "bun:sqlite"
 import * as fs from "node:fs"
 import * as os from "node:os"
@@ -50,37 +51,16 @@ afterEach(() => {
 })
 
 describe("prepareWorkspaceState", () => {
-  it("preserves valid current workspace state", async () => {
-    const directories = makeWorkspace()
-    const baseDir = directories.projectRoot
-    const first = prepareWorkspaceState(directories)
-    const store = createSqliteEventStore(first.dbFile)
-    try {
-      await createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store }).createChat({ name: "Chat" })
-    } finally {
-      store.close()
-      first.generation.release()
-    }
-
-    const second = prepareWorkspaceState(directories)
-
-    const reopened = createSqliteEventStore(second.dbFile)
-    try {
-      expect(readEpoch(second.dbFile)).toBe(WORKSPACE_STATE_EPOCH)
-      expect((await createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store: reopened }).listMetadata()).sessions).toHaveLength(1)
-    } finally {
-      reopened.close()
-      second.generation.release()
-    }
-  })
-
-  it("retires a declared legacy generation and leaves no copy of it behind", async () => {
+  it("retires a legacy generation with its derived databases, sidecars and artifacts", async () => {
     const directories = makeWorkspace()
     const baseDir = directories.projectRoot
     const dbFile = resolveEventStoreDbFile(baseDir)
     fs.mkdirSync(path.dirname(dbFile), { recursive: true })
     await seedChatSession(baseDir, dbFile)
     stampEpoch(dbFile, 1)
+    for (const name of WORKSPACE_DATABASE_MEMBERS.slice(3)) {
+      fs.writeFileSync(path.join(flywheelDir(baseDir), name), `old ${name}`)
+    }
     writeUnder(path.join(flywheelDir(baseDir), "agent-outputs", "chat"), "read_1.txt", "crumb")
 
     const result = prepareWorkspaceState(directories)
@@ -120,23 +100,26 @@ describe("prepareWorkspaceState", () => {
     expect(stateEntries(baseDir)).toEqual(["flywheel.sqlite", "sessions"])
   })
 
-  it("preserves current workspace state when one session has invalid replay data", async () => {
+  it("preserves both chats and the current epoch when one chat has invalid replay data", async () => {
     const directories = makeWorkspace()
     const baseDir = directories.projectRoot
     const prepared = prepareWorkspaceState(directories)
     const store = createSqliteEventStore(prepared.dbFile)
-    let sessionId = ""
+    let healthyId: string
+    let sessionId: string
     try {
-      sessionId = await createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store }).createChat({ name: "Chat" })
+      const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store })
+      healthyId = await manager.createChat({ name: "Healthy" })
+      sessionId = await manager.createChat({ name: "Invalid snapshot" })
       store.append({
         aggregateId: `session:${sessionId}`,
         type: "output.snapshot.recorded",
         version: 3,
-        timestamp: Date.now(),
+        timestamp: 1,
         actor: "flywheel",
         sessionId,
         payload: {
-          blocks: [{ kind: "text", content: "stale block without id", timestamp: Date.now() }],
+          blocks: [{ kind: "text", content: "stale block without id", timestamp: 1 }],
         },
       })
     } finally {
@@ -146,10 +129,12 @@ describe("prepareWorkspaceState", () => {
 
     const result = prepareWorkspaceState(directories)
 
-    expect(fs.existsSync(path.join(flywheelDir(baseDir), "sessions", sessionId))).toBe(true)
     const reopened = createSqliteEventStore(result.dbFile)
     try {
-      expect((await createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store: reopened }).listMetadata()).sessions).toHaveLength(1)
+      expect(readEpoch(result.dbFile)).toBe(WORKSPACE_STATE_EPOCH)
+      expect(fs.existsSync(path.join(flywheelDir(baseDir), "sessions", sessionId))).toBe(true)
+      const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store: reopened })
+      expect((await manager.listMetadata()).sessions.map(({ id }) => id).sort()).toEqual([healthyId, sessionId].sort())
     } finally {
       reopened.close()
       result.generation.release()
@@ -236,7 +221,7 @@ describe("prepareWorkspaceState", () => {
     fs.mkdirSync(retiring, { recursive: true })
     fs.writeFileSync(path.join(retiring, "retirement.json"), "")
 
-    expect(() => prepareWorkspaceState(directories)).toThrow()
+    expect(() => prepareWorkspaceState(directories)).toThrow(SyntaxError)
     expect(fs.existsSync(resolveEventStoreDbFile(baseDir))).toBe(false)
   })
 
@@ -282,52 +267,31 @@ describe("prepareWorkspaceState", () => {
     expect(fs.existsSync(resolveEventStoreDbFile(baseDir))).toBe(false)
   })
 
-  it("adopts context identity for workflow control staged before skills and personas", () => {
-    const directories = makeWorkspace()
-    const dbFile = seededWorkspace(directories, (file) => { seedLegacyWorkflowControl(file, "legacy-session") })
-
-    const result = prepareWorkspaceState(directories)
-
-    try {
-      expect(controlSkills(dbFile)).toEqual([])
-      expect(controlPersonas(dbFile)).toEqual([])
-      expect(adoptionCount(dbFile)).toBe(0)
-    } finally {
-      result.generation.release()
-    }
-  })
-
-  it("isolates a malformed migration candidate without discarding workspace state", () => {
+  it("repairs readable control only and reruns upgrades only for new facts or changed passes", async () => {
     const directories = makeWorkspace()
     const dbFile = seededWorkspace(directories, (file) => {
-      seedLegacyWorkflowControl(file, "legacy-session")
       seedIdentitylessWorkflowControl(file, "malformed-session")
+      seedLegacyWorkflowControl(file, "legacy-session")
     })
     const malformedBefore = workflowControlPayload(dbFile, "malformed-session")
 
-    const result = prepareWorkspaceState(directories)
-    try {
-      expect(controlSkills(dbFile)).toEqual([])
-      expect(workflowControlPayload(dbFile, "malformed-session")).toBe(malformedBefore)
-      expect(adoptionCount(dbFile)).toBe(0)
-    } finally {
-      result.generation.release()
-    }
-  })
-
-  it("runs the stored-fact upgrades again only when a fact or an upgrade is new since they last ran", async () => {
-    const directories = makeWorkspace()
-    const dbFile = seededWorkspace(directories, (file) => { seedLegacyWorkflowControl(file, "legacy-session") })
     const open = () => {
-      const upgrades: string[] = []
-      const prepared = prepareWorkspaceState(directories, (reached) => { upgrades.push(startupPhase(reached).label) })
+      const upgrades: StartupReached[] = []
+      const prepared = prepareWorkspaceState(directories, (reached) => { upgrades.push(reached) })
       prepared.generation.release()
-      return upgrades
+      return upgrades.map(startupPhase)
     }
 
     const first = open()
     expect(first.length).toBeGreaterThan(1)
-    expect(controlSkills(dbFile)).toEqual([])
+    expectLegacyContextRepair(dbFile)
+    expect(workflowControlPayload(dbFile, "malformed-session")).toBe(malformedBefore)
+    expect(first[0]!.label).toBe(`Upgrading stored facts, pass 1 of ${first.length}: agent input contracts`)
+    const progress = startupPhase({ step: "stored-facts" }).progress
+    for (const [index, phase] of first.entries()) {
+      expect(phase.label).toStartWith(`Upgrading stored facts, pass ${index + 1} of ${first.length}: `)
+      expect(phase.progress).toEqual(progress)
+    }
 
     // Nothing appended since: no pass runs, and the store gains no row.
     const head = headPosition(dbFile)
@@ -364,21 +328,6 @@ describe("prepareWorkspaceState", () => {
     expect(open()).toEqual(first)
   })
 
-  it("counts each stored-fact pass inside the upgrade step and holds the startup bar at that step", () => {
-    const directories = makeWorkspace()
-    seededWorkspace(directories, (file) => { seedLegacyWorkflowControl(file, "legacy-session") })
-    const reached: StartupReached[] = []
-    prepareWorkspaceState(directories, (step) => { reached.push(step) }).generation.release()
-
-    expect(reached.length).toBeGreaterThan(1)
-    const phases = reached.map(startupPhase)
-    expect(phases[0]!.label).toBe(`Upgrading stored facts, pass 1 of ${phases.length}: agent input contracts`)
-    for (const [index, phase] of phases.entries()) {
-      expect(phase.label.startsWith(`Upgrading stored facts, pass ${index + 1} of ${phases.length}: `)).toBe(true)
-      expect(phase.progress).toEqual(startupPhase({ step: "stored-facts" }).progress)
-    }
-  })
-
   it("builds the session-type index of a store from an older release once, in its own startup step, and never the request-id index", () => {
     const directories = makeWorkspace()
     const dbFile = seededWorkspace(directories, (file) => {
@@ -413,14 +362,13 @@ describe("prepareWorkspaceState", () => {
     }
   })
 
-  it("records one adoption when two starts race the same workspace", async () => {
+  it("repairs legacy control without appending adoption facts when two starts race", async () => {
     const directories = makeWorkspace()
     const dbFile = seededWorkspace(directories, (file) => { seedLegacyWorkflowControl(file, "legacy-session") })
 
     await raceWithSecondStart(directories)
 
-    expect(controlSkills(dbFile)).toEqual([])
-    expect(adoptionCount(dbFile)).toBe(0)
+    expectLegacyContextRepair(dbFile)
   })
 })
 
@@ -464,9 +412,8 @@ async function seedChatSession(baseDir: string, dbFile: string): Promise<void> {
  *  composed skills and reachable personas. */
 function seedLegacyWorkflowControl(dbFile: string, sessionId: string): void {
   const projectRoot = retainedProject()
-  const definitions = retainedDefinitions(projectRoot)
-  const workflow = retiredFixtureWorkflow(definitions.captureRevision(), "debug", projectRoot)
-  const revision = definitions.captureRevision()
+  const revision = retainedDefinitions(projectRoot).captureRevision()
+  const workflow = retiredFixtureWorkflow(revision, "debug", projectRoot)
   const view = retiredBuiltInDefinition("debug")
   if (!view) throw new Error("Test fixture needs the step-grammar view of the debug workflow")
   // The control that the last build before phases compiled, under the
@@ -500,8 +447,7 @@ type StartOutcome = "admitted" | "refused"
  *  two seconds (`acquireLockSyncIn`). A peer whose migrations hold the gate
  *  longer, as on a loaded machine, refuses the waiting start with a
  *  `LockRefusal` that clears itself, and that refusal changes nothing in the
- *  store. Both outcomes keep the contract that this race proves: the legacy
- *  control is adopted once. */
+ *  store. Either way the admitted start must repair the control in place. */
 async function raceWithSecondStart(directories: ProjectDirectories): Promise<void> {
   const worker = new Worker(new URL("fixtures/prepare-workspace-state-worker.ts", import.meta.url), {
     workerData: { directories },
@@ -550,45 +496,26 @@ function seedIdentitylessWorkflowControl(dbFile: string, sessionId: string): voi
   }
 }
 
-function workflowControlPayload(dbFile: string, sessionId: string): string | undefined {
+function workflowControlPayload(dbFile: string, sessionId: string): string {
   const db = new Database(dbFile, { readonly: true })
   try {
-    return db.query<{ payload: string }, [string]>(
+    const row = db.query<{ payload: string }, [string]>(
       "select payload from event where aggregate_id = ? and type = 'workflow.control.initialized'",
-    ).get(workflowAggregateId(sessionId))?.payload
+    ).get(workflowAggregateId(sessionId))
+    if (!row) throw new Error(`Missing workflow control for ${sessionId}`)
+    return row.payload
   } finally {
     db.close()
   }
 }
 
-function controlSkills(dbFile: string) {
-  return controlIdentityField(dbFile, "skills")
-}
-
-function controlPersonas(dbFile: string) {
-  return controlIdentityField(dbFile, "personas")
-}
-
-function controlIdentityField(dbFile: string, field: string) {
+function expectLegacyContextRepair(dbFile: string): void {
+  expect(JSON.parse(workflowControlPayload(dbFile, "legacy-session"))).toMatchObject({
+    control: { definitionIdentity: { skills: [], personas: [] } },
+  })
   const db = new Database(dbFile, { readonly: true })
   try {
-    const row = db.query<{ value: string | null }, []>(`
-      select json_extract(payload, '$.control.definitionIdentity.${field}') as value
-      from event where type = 'workflow.control.initialized'
-    `).get()
-    return row?.value === null || row?.value === undefined ? undefined : JSON.parse(row.value)
-  } finally {
-    db.close()
-  }
-}
-
-function adoptionCount(dbFile: string): number {
-  const db = new Database(dbFile, { readonly: true })
-  try {
-    const row = db.query<{ count: number }, []>(
-      "select count(*) as count from event where type = 'workflow.definition_identity.migrated'",
-    ).get()
-    return row?.count ?? 0
+    expect(db.query("select 1 from event where type = 'workflow.definition_identity.migrated'").get()).toBeNull()
   } finally {
     db.close()
   }

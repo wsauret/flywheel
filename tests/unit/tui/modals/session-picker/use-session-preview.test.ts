@@ -89,25 +89,38 @@ function blockContent(block: FrontendOutputBlock): string {
 }
 
 describe("useSessionPreview", () => {
-  it("debounces rapid selection changes and fetches only the last selection", async () => {
+  it("fetches only the last rapid selection and clears its preview on the next change", async () => {
     await createRoot(async (dispose) => {
-      const [selected, setSelected] = createSignal<string | undefined>("a")
-      const fake = createFakeAppService()
-      const preview = useSessionPreview(selected, () => 6, fake.client, 0)
+      try {
+        const [selected, setSelected] = createSignal<string | undefined>("a")
+        const fake = createFakeAppService()
+        const preview = useSessionPreview(selected, () => 6, fake.client, 0)
 
-      await flushMicrotasks()
-      expect(preview().status).toBe("loading")
-      setSelected("b")
-      await flushMicrotasks()
-      await waitForPreviewDebounce()
+        await flushMicrotasks()
+        expect(preview().status).toBe("loading")
+        setSelected("b")
+        await flushMicrotasks()
+        await waitForPreviewDebounce()
 
-      expect(fake.calls).toHaveLength(1)
-      const call = fake.calls.at(0)
-      if (!call) throw new Error("missing outputRange call")
-      expect(call.sessionId).toBe("b")
-      expect(call.request).toMatchObject({ anchor: { kind: "tail" }, maxBlocks: 6 })
-      expect(fake.lanes.listeners).toBe(1)
-      dispose()
+        expect(fake.calls).toHaveLength(1)
+        const call = fake.calls.at(0)
+        if (!call) throw new Error("missing outputRange call")
+        expect(call.sessionId).toBe("b")
+        expect(call.request).toMatchObject({ anchor: { kind: "tail" }, maxBlocks: 6 })
+        expect(fake.lanes.listeners).toBe(1)
+        fake.settle(0, rangeOk([textBlock("b", "old")]))
+        await flushMicrotasks()
+        expect(preview().status).toBe("ready")
+        expect(preview().blocks.map(blockContent)).toEqual(["old"])
+
+        setSelected("c")
+        await flushMicrotasks()
+        expect(preview().status).toBe("loading")
+        expect(preview().sessionId).toBe("c")
+        expect(preview().blocks).toEqual([])
+      } finally {
+        dispose()
+      }
     })
   })
 
@@ -134,29 +147,6 @@ describe("useSessionPreview", () => {
       expect(preview().status).toBe("ready")
       expect(preview().sessionId).toBe("b")
       expect(preview().blocks.map(blockContent)).toEqual(["new"])
-      dispose()
-    })
-  })
-
-  it("clears the previous subject while the next selection is loading", async () => {
-    await createRoot(async (dispose) => {
-      const [selected, setSelected] = createSignal<string | undefined>("a")
-      const fake = createFakeAppService()
-      const preview = useSessionPreview(selected, () => 4, fake.client, 0)
-
-      await flushMicrotasks()
-      await waitForPreviewDebounce()
-      fake.settle(0, rangeOk([textBlock("a", "old")]))
-      await flushMicrotasks()
-      expect(preview().status).toBe("ready")
-      expect(preview().blocks.map(blockContent)).toEqual(["old"])
-
-      setSelected("b")
-      await flushMicrotasks()
-
-      expect(preview().status).toBe("loading")
-      expect(preview().sessionId).toBe("b")
-      expect(preview().blocks).toEqual([])
       dispose()
     })
   })

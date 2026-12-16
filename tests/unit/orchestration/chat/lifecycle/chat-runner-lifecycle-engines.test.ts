@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 
 import { createChatSession } from "../../../../../src/orchestration/chat/session"
 import type { AgentRunResult, Agent, AgentOptions } from "../../../../../src/orchestration/agent-runtime/types"
@@ -85,8 +85,11 @@ function makeChat() {
 }
 
 describe("a chat runner's engines", () => {
+  let h: ReturnType<typeof makeChat>
+  beforeEach(() => { h = makeChat() })
+  afterEach(async () => { await h.chat.dispose() })
+
   it("start when a client shows the session, on the provider runtime that the chat's sends take, and again at a turn end, a role change, and a reattach", async () => {
-    const h = makeChat()
     await h.settled()
     expect(h.planned()).toEqual([])
 
@@ -126,7 +129,6 @@ describe("a chat runner's engines", () => {
   })
 
   it("answer the capabilities of the chat's next send without starting a turn or a pre-start", async () => {
-    const h = makeChat()
 
     expect(await h.chat.capabilities()).toBe(h.plannedCheck)
     expect(h.capabilityPlans.map((options) => `${options.purpose.kind} ${options.model}`)).toEqual(["interactive-chat claude-opus"])
@@ -141,7 +143,6 @@ describe("a chat runner's engines", () => {
   })
 
   it("plan again when the environment that serves them is refreshed, before the earlier claims go, and not while hidden", async () => {
-    const h = makeChat()
     h.chat.setShown(true)
     await h.settled()
     expect(h.planned()).toEqual(["chat claude-opus", "host claude-opus"])
@@ -167,7 +168,6 @@ describe("a chat runner's engines", () => {
   })
 
   it("a chat model switch away during a turn applies at the turn's end, also a turn that fails, on the chat's provider runtime", async () => {
-    const h = makeChat()
     h.chat.setShown(true)
     await h.settled()
     h.failSends()

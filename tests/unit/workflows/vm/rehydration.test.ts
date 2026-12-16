@@ -192,11 +192,12 @@ describe("SQLite workflow VM replay", () => {
     expect(vm.events().some(({ type }) => type === "attempt.started")).toBe(false)
   })
 
-  it("interruption after attempt-start commit replays running with the same continuation and conversation identity", async () => {
+  it("replays a committed start with the same continuation and no second start", async () => {
     const vm = driver()
     await vm.initialize()
     const attemptId = vm.committed.attempts[0]?.id
     const committed = await vm.startAttempt("after", "conversation-committed")
+    const rowsBefore = vm.events()
 
     const fresh = vm.freshState()
     expect(fresh.lifecycle).toBe("executing")
@@ -205,7 +206,10 @@ describe("SQLite workflow VM replay", () => {
       conversationId: "conversation-committed",
       state: { _tag: "running" },
     })
-    expect(vm.events().filter(({ type }) => type === "attempt.started")).toHaveLength(1)
+    expect(fresh.context.committed.attempts[0]).toEqual(vm.committed.attempts[0])
+    expect(vm.freshState().context.committed.attempts[0]).toEqual(vm.committed.attempts[0])
+    expect(vm.events()).toEqual(rowsBefore)
+    expect(rowsBefore.filter(({ type }) => type === "attempt.started")).toHaveLength(1)
     expect(committed.command).toMatchObject({
       kind: "run_attempts",
       attempts: [{ attemptId, conversationId: "conversation-committed" }],
@@ -229,46 +233,7 @@ describe("SQLite workflow VM replay", () => {
     expect(vm.handoffs()).toEqual([])
   })
 
-  it("interruption after completion commit replays completed outcome and pending deterministic next work", async () => {
-    const vm = driver()
-    await vm.initialize()
-    await vm.startAttempt("after", "conversation-committed")
-    const committed = await vm.completeAttempt("after", { summary: "durable" })
-
-    const fresh = vm.freshState()
-    expect(fresh.context.committed.attempts[0]).toMatchObject({
-      state: { _tag: "completed" },
-      handoff: { summary: "durable" },
-    })
-    expect(fresh.context.committed.attempts[1]).toMatchObject({
-      definitionId: "review",
-      conversationId: null,
-      state: { _tag: "pending" },
-    })
-    expect(committed.command).toMatchObject({
-      kind: "prepare_attempt",
-      attempt: { definitionId: "review", conversationId: null },
-    })
-  })
-
-  it("post-start resume reuses committed continuation identity and does not mint or rerun the attempt", async () => {
-    const vm = driver()
-    await vm.initialize()
-    await vm.startAttempt("after", "conversation-stable")
-    const rowsBefore = vm.events()
-    const started = vm.committed.attempts[0]
-
-    const firstResume = vm.freshState()
-    const secondResume = vm.freshState()
-
-    expect(firstResume.context.committed.attempts[0]).toEqual(started)
-    expect(secondResume.context.committed.attempts[0]).toEqual(started)
-    expect(secondResume.context.committed.attempts[0]?.conversationId).toBe("conversation-stable")
-    expect(vm.events()).toEqual(rowsBefore)
-    expect(vm.events().filter(({ type }) => type === "attempt.started")).toHaveLength(1)
-  })
-
-  it("full resume reconstructs control, graph, queue, context, and handoff views from facts alone", async () => {
+  it("replays the committed outcome and its pending successor with their queue and handoff views", async () => {
     const vm = driver()
     await vm.initialize()
     await vm.startAttempt("after")
@@ -276,8 +241,13 @@ describe("SQLite workflow VM replay", () => {
 
     const fresh = vm.freshState()
     const views = vm.freshViews()
-    const events = vm.events()
-    expect(fresh.context.committed).toEqual(replayWorkflowControl(events))
+    expect(fresh.context.committed).toEqual(vm.committed)
+    expect(fresh.context.committed.attempts[0]).toMatchObject({
+      state: { _tag: "completed" }, handoff: { summary: "facts only" },
+    })
+    expect(fresh.context.committed.attempts[1]).toMatchObject({
+      definitionId: "review", conversationId: null, state: { _tag: "pending" },
+    })
     expect(fresh.context.pending).toBeNull()
     expect(views.control).toEqual(fresh.context.committed)
     expect(views.queue?.attempts[0]?.id).toBe(fresh.context.committed.attempts[0]?.id)

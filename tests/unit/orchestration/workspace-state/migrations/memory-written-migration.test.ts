@@ -39,6 +39,11 @@ describe("migrateMemoryWrittenFacts", () => {
       factTypes: ["memory.written"],
       repaired: 2,
     }])
+
+    const afterFirst = eventRows(dbFile)
+
+    expect(migrateMemoryWrittenFacts(dbFile)).toEqual({ repaired: 0 })
+    expect(eventRows(dbFile)).toEqual(afterFirst)
   })
 
   it("keeps a version-2 prepared identity and states the adopted case for the rest", () => {
@@ -60,27 +65,6 @@ describe("migrateMemoryWrittenFacts", () => {
       identity: { kind: "adopted_v1" },
       changes: { kind: "unrecorded" },
     })
-  })
-
-  it("states that a version-3 write recorded no changes and keeps everything else", () => {
-    const dbFile = makeDbFile()
-    seedWrite(dbFile, "v3", 3, legacyV3Payload())
-
-    expect(migrateMemoryWrittenFacts(dbFile)).toEqual({ repaired: 1 })
-
-    const [after] = memoryRows(dbFile)
-    expect(after?.version).toBe(4)
-    expect(JSON.parse(after?.payload ?? "{}")).toEqual({ ...legacyV3Payload(), changes: { kind: "unrecorded" } })
-  })
-
-  it("is idempotent", () => {
-    const dbFile = makeDbFile()
-    seedWrite(dbFile, "legacy", 1, legacyV1Payload("memory"))
-    migrateMemoryWrittenFacts(dbFile)
-    const afterFirst = eventRows(dbFile)
-
-    expect(migrateMemoryWrittenFacts(dbFile)).toEqual({ repaired: 0 })
-    expect(eventRows(dbFile)).toEqual(afterFirst)
   })
 
   it("rolls back all rows and the migration fact when one legacy payload is malformed", () => {
@@ -121,7 +105,10 @@ describe("migrateMemoryWrittenFacts", () => {
 
     prepareWorkspaceState(directories).generation.release()
 
-    expect(memoryRows(dbFile).map(({ version }) => version)).toEqual([4, 4])
+    const after = memoryRows(dbFile)
+    expect(after.map(({ version }) => version)).toEqual([4, 4])
+    expect(JSON.parse(after[1]?.payload ?? "{}")).toEqual({ ...legacyV3Payload(), changes: { kind: "unrecorded" } })
+    expect(migrationFacts(dbFile)).toContainEqual({ migrationId: "memory-written-v4", factTypes: ["memory.written"], repaired: 1 })
   })
 
   it("makes the migrated fact readable by the strict session fact parser", () => {

@@ -45,7 +45,9 @@ describe("coverage@2", () => {
   ]
 
   it("splits required and supporting coverage with exact counts and complements in key order", () => {
-    const output = fold(survey, [{ id: "z" }, { id: "x" }])
+    const exclusions = [{ id: "z" }, { id: "x" }]
+    const output = fold(survey, exclusions)
+    expect(fold(survey.toReversed(), exclusions)).toEqual(output)
     expect(output).toMatchObject({
       status: "partial",
       required: { numerator: 1, denominator: 4, surveyed: ["e"], unsurveyed: ["a", "c", "f"] },
@@ -144,12 +146,6 @@ describe("coverage@2", () => {
     expect(settled?.payload.output).not.toHaveProperty("unverified")
   })
 
-  it("folds the same output for the same input in any settlement order, every time", () => {
-    const first = fold(survey, ["x"])
-    expect(fold(survey, ["x"])).toEqual(first)
-    expect(fold(survey.toReversed(), ["x"])).toEqual(first)
-  })
-
   it("admits exclusions that name no target once each, and refuses a repeat or a target", () => {
     const admit = (exclusions: readonly unknown[]) => coverage.admit(PARAMS, { exclusions }, ["a", "b"], "id")
     expect(admit([{ id: "x" }, "y"])).toBeUndefined()
@@ -238,7 +234,10 @@ describe("dedupe@1", () => {
   ]
 
   it("keeps the first item per key in branch-key and list order, and drops each duplicate with the branch it repeats", () => {
-    const { output, selection } = foldFirst(reviews)
+    const { output, selection, contract } = foldFirst(reviews)
+    expect(contract["kept"]).toMatchObject({ type: "list", max: 12, unique: "id", of: { type: "object", fields: { ...FINDING, branch: { type: "string" } } } })
+    expect(contract["dropped"]).toMatchObject({ type: "list", max: 12 })
+    expect(contract["failed"]).toMatchObject({ type: "list", max: 4 })
     expect(output).toEqual({
       kept: [
         { ...finding("F1", "low"), branch: "a.ts" },
@@ -264,13 +263,6 @@ describe("dedupe@1", () => {
     const { output } = foldFirst([reviewSlot(1, "a.ts", { findings: [{ severity: "low" }, finding("F1", "low")] })])
     expect(output).toMatchObject({ kept: [{ id: "F1", branch: "a.ts" }], dropped: [{ key: null, branch: "a.ts", reason: 'has no "id"' }] })
   })
-
-  it("declares a kept list of the item fields and the branch, unique on the key, at the worst case of width times the list max", () => {
-    const { contract } = foldFirst([])
-    expect(contract["kept"]).toMatchObject({ type: "list", max: 12, unique: "id", of: { type: "object", fields: { ...FINDING, branch: { type: "string" } } } })
-    expect(contract["dropped"]).toMatchObject({ type: "list", max: 12 })
-    expect(contract["failed"]).toMatchObject({ type: "list", max: 4 })
-  })
 })
 
 describe("dedupe@2", () => {
@@ -290,7 +282,6 @@ describe("dedupe@2", () => {
     expect(latest.selection).toEqual(first.selection)
     // Only the words of the kept list differ: they name the earlier rounds.
     expect({ ...latest.contract["kept"], description: "" }).toEqual({ ...first.contract["kept"], description: "" })
-    expect(foldRound([reviewSlot(1, "a.ts", { findings: [{ severity: "low" }] })]).output).toEqual(foldWithVersion("dedupe", DEDUPE, [reviewSlot(1, "a.ts", { findings: [{ severity: "low" }] })], reviewContracts(), { version: 1 }).output)
   })
 
   it("drops a repeat of an item that round 1 kept or dropped, and a round 2 key in round 3, each with the round that first saw it", () => {
@@ -334,7 +325,8 @@ describe("top@1", () => {
   ]
 
   it("ranks an enum by its declaration order, breaks ties on the item key and then the branch key, and keeps each item key once", () => {
-    const { output, selection } = foldWith("top", { items: "findings", by: "severity", count: 2, order: "desc" }, reviews)
+    const { output, selection, contract } = foldWith("top", { items: "findings", by: "severity", count: 2, order: "desc" }, reviews)
+    expect(contract["kept"]).toMatchObject({ max: 2, unique: "id" })
     expect(output).toEqual({
       kept: [{ ...finding("F1", "high", 3), branch: "a.ts" }, { ...finding("F3", "high", 5), branch: "b.ts" }],
       dropped: [
@@ -374,8 +366,7 @@ describe("top@1", () => {
     })
   })
 
-  it("declares a kept list of at most count items, unique on the item key", () => {
-    expect(foldWith("top", { items: "findings", by: "severity", count: 5, order: "desc" }, []).contract["kept"]).toMatchObject({ max: 5, unique: "id" })
+  it("caps the kept list at the maximum available items when count is larger", () => {
     expect(foldWith("top", { items: "findings", by: "severity", count: 50, order: "desc" }, []).contract["kept"]).toMatchObject({ max: 12 })
   })
 

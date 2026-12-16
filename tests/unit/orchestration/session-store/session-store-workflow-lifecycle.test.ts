@@ -84,18 +84,12 @@ function options() {
   }
 }
 
-it("rejects a second start while an aggregate host is live", async () => {
-  const input = options()
-  await hosts.start(input)
-  expect(hosts.isRunning(input.sessionId)).toBe(true)
-  await expect(hosts.start(input)).rejects.toThrow("already has a live or draining host")
-  await hosts.abort(input.sessionId, "person")
-})
-
-it("claims one host for concurrent start and resume", async () => {
+it("claims one host for concurrent start and resume and rejects another start while live", async () => {
   const input = options()
   const result = await Promise.allSettled([hosts.start(input), hosts.start({ ...input, startMode: "operator_resume" })])
   expect(result.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"])
+  expect(hosts.isRunning(input.sessionId)).toBe(true)
+  await expect(hosts.start(input)).rejects.toThrow("already has a live or draining host")
   expect(factory).toHaveBeenCalledTimes(1)
 })
 

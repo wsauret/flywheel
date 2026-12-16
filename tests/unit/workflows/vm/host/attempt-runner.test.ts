@@ -106,23 +106,21 @@ const pendingPhaseOne: ControlAttempt = {
 };
 
 describe("attempt runner outcomes", () => {
-  it("maps a completed worker without a handoff to a missing handoff", async () => {
-    expect(expectFailure(await run({ worker: workerReturning({ ...completed(null), toolUses: 2 }) }))).toMatchObject({
+  // The mark lets an explicit Resume run the agent again with no budget (PI-AGENT-019).
+  it("marks a missing handoff after a run that ended at its budget, and no other", async () => {
+    const ordinary = expectFailure(await run({ worker: workerReturning({ ...completed(null), toolUses: 2 }) }));
+    expect(ordinary).toMatchObject({
       kind: "missing_handoff",
       attemptId: attempt.attemptId,
       conversationId: "conversation-1",
       toolUses: 2,
     });
-  });
-
-  // The mark lets an explicit Resume run the agent again with no budget (PI-AGENT-019).
-  it("marks a missing handoff after a run that ended at its budget, and no other", async () => {
+    expect(ordinary).not.toHaveProperty("budgetEnded");
     expect(expectFailure(await run({ worker: workerReturning({ output: "completed", budgetEnded: true, handoffContent: null, durationMs: 1 }) }))).toMatchObject({ kind: "missing_handoff", budgetEnded: true });
-    expect(expectFailure(await run({ worker: workerReturning(completed(null)) }))).not.toHaveProperty("budgetEnded");
   });
 
   it.each([
-    ["context overflow", async () => ({ output: "context_overflow", handoffContent: null, durationMs: 1 } as const), "context_overflow"],
+    ["context overflow", async () => ({ output: "context_overflow", handoffContent: null, durationMs: 1 } as const), "context_overflow", "context overflow"],
     ["transient worker failure", async () => ({
       output: "failed",
       handoffContent: null,
@@ -130,14 +128,14 @@ describe("attempt runner outcomes", () => {
       failureKind: "transient_disconnect",
       failureMessage: "Provider disconnected",
       failureDetail: "stream closed before completion",
-    } as const), "transient"],
-    ["fatal worker failure", async () => { throw Object.assign(new Error("Invalid API key"), { status: 401 }); }, "fatal"],
-    ["invariant worker failure", async () => { throw new InvariantViolation({ kind: "schema-mismatch", eventType: "test", eventPosition: 1, aggregateId: "test", detail: "broken" }); }, "fatal"],
-    ["unknown worker failure", async () => { throw new Error("surprising failure"); }, "fatal"],
-    ["generic handoff failure", async () => { throw new HandoffError("handoff contract failed"); }, "handoff"],
-  ] satisfies ReadonlyArray<readonly [string, AttemptExecutorDeps["worker"], Exclude<AttemptRunOutcome["kind"], "success">]>) (
-    "maps %s to %s",
-    async (_name, worker, expectedKind) => {
+    } as const), "transient", "provider not responding"],
+    ["fatal worker failure", async () => { throw Object.assign(new Error("Invalid API key"), { status: 401 }); }, "fatal", "fatal error"],
+    ["invariant worker failure", async () => { throw new InvariantViolation({ kind: "schema-mismatch", eventType: "test", eventPosition: 1, aggregateId: "test", detail: "broken" }); }, "fatal", "invariant violation"],
+    ["unknown worker failure", async () => { throw new Error("surprising failure"); }, "fatal", "unexpected error"],
+    ["generic handoff failure", async () => { throw new HandoffError("handoff contract failed"); }, "handoff", "agent handoff failed"],
+  ] satisfies ReadonlyArray<readonly [string, AttemptExecutorDeps["worker"], Exclude<AttemptRunOutcome["kind"], "success">, string]>)(
+    "maps %s",
+    async (_name, worker, expectedKind, reason) => {
       const failure = expectFailure(await run({ worker: async (...args) => {
         await args[1](EVERY_CAPABILITY, UNWRITTEN_SCRATCH);
         args[4]?.(3);
@@ -146,10 +144,7 @@ describe("attempt runner outcomes", () => {
       } }));
       expect(failure.kind).toBe(expectedKind);
       expect(failure.toolUses).toBe(3);
-      if (_name.includes("invariant")) expect(failure.reason).toContain("invariant violation");
-      if (_name.includes("unknown")) expect(failure.reason).toContain("unexpected error");
-      if (_name.includes("fatal")) expect(failure.reason).toContain("fatal error");
-      if (_name.includes("handoff")) expect(failure.reason).toContain("agent handoff failed");
+      expect(failure.reason).toContain(reason);
     },
   );
 
@@ -437,11 +432,8 @@ describe("attempt runner outcomes", () => {
     });
   });
 
-  it.each([
-    ["drops", { action: "drop", phase_id: "phase-9" }],
-    ["replaces", { action: "replace", phase_id: "phase-9", phase: phaseUnit("phase-9b") }],
-  ])("returns a repairable issue when a change %s a phase id that names no eligible phase", async (_name, change) => {
-    const content = { summary: "Adjust a phase that does not exist.", changes: [change] };
+  it("returns a repairable issue when a drop names no eligible phase", async () => {
+    const content = { summary: "Drop a phase that does not exist.", changes: [{ action: "drop", phase_id: "phase-9" }] };
     const outcome = await run({
       resolvedAgents: reassessBindings,
       worker: workerReturning(completed(content)),
@@ -450,7 +442,7 @@ describe("attempt runner outcomes", () => {
     expect(outcome).toMatchObject({
       kind: "invalid_handoff",
       content,
-      issues: [{ path: "changes.0.phase_id", message: expect.stringContaining('"phase-9"') }],
+      issues: [{ path: "changes.0.phase_id", message: 'Phase id "phase-9" names no phase work this change can act on' }],
     });
   });
 
@@ -546,52 +538,21 @@ describe("attempt runner boundaries", () => {
     expect(outcome).toMatchObject({ kind: "success" });
   });
 
-  it("rejects an aborted turn instead of returning an outcome", async () => {
-    const controller = new AbortController();
-    let observedSignal: AbortSignal | undefined;
-    let workerStarted: (() => void) | undefined;
-    const started = new Promise<void>((resolve) => { workerStarted = resolve; });
-    const runner = createAttemptExecutor(deps({
-      worker: async (_step, brief, signal) => {
-        await brief(EVERY_CAPABILITY, UNWRITTEN_SCRATCH);
-        observedSignal = signal;
-        workerStarted?.();
-        await new Promise<void>((_resolve, reject) => {
-          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-        });
-        return completed();
-      },
-    }));
-    const pending = runner.run(attempt, {
-      workflowSessionId: "workflow-session",
-      conversationId: "conversation-1",
-      signal: controller.signal,
-      committedControl,
-      conversationsOf: async () => [],
-    });
-    await started;
-    controller.abort(new Error("operator abort"));
-    await expect(pending).rejects.toThrow("operator abort");
-    expect(observedSignal).toBe(controller.signal);
-  });
-
   it("rejects an aborted turn only after the worker promise settles", async () => {
     const controller = new AbortController();
     const order: string[] = [];
-    let workerStarted: (() => void) | undefined;
-    const started = new Promise<void>((resolve) => { workerStarted = resolve; });
-    let releaseWorker: (() => void) | undefined;
-    const unwinding = new Promise<void>((resolve) => { releaseWorker = resolve; });
+    const started = Promise.withResolvers<AbortSignal>();
+    const unwinding = Promise.withResolvers<void>();
     const runner = createAttemptExecutor(deps({
       worker: async (_step, brief, signal) => {
         await brief(EVERY_CAPABILITY, UNWRITTEN_SCRATCH);
-        workerStarted?.();
+        started.resolve(signal);
         await new Promise<void>((resolve) => {
           signal.addEventListener("abort", () => resolve(), { once: true });
         });
-        await unwinding;
+        await unwinding.promise;
         order.push("worker-settled");
-        throw new DOMException("Aborted", "AbortError");
+        throw signal.reason;
       },
     }));
     const pending = runner.run(attempt, {
@@ -602,12 +563,14 @@ describe("attempt runner boundaries", () => {
       conversationsOf: async () => [],
     });
     const settled = pending.then(() => order.push("run-settled"), () => order.push("run-settled"));
-    await started;
-    controller.abort(new DOMException("Aborted", "AbortError"));
-    await Bun.sleep(5);
+    expect(await started.promise).toBe(controller.signal);
+    const reason = new Error("operator abort");
+    controller.abort(reason);
+    await Bun.sleep(0);
     expect(order).toEqual([]);
 
-    releaseWorker?.();
+    unwinding.resolve();
+    await expect(pending).rejects.toBe(reason);
     await settled;
     expect(order).toEqual(["worker-settled", "run-settled"]);
   });

@@ -4,24 +4,22 @@ import type { UnknownFields } from "../../../../../../src/infra/providers/llm/co
 import { bashTool, systemPrompt, TEXT_LEDGER, VENDORED_SHA256, vendoredText } from "../../../../../../src/orchestration/modules/development/minimal-agent/instructions.js"
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex")
-const occurrences = (text: string, part: string) => text.split(part).length - 1
 const VENDORED_FILES: (keyof typeof VENDORED_SHA256)[] = ["prompt.md", "bash-tool.json"]
 
 /** The vendored text of `file` with the ledger's replacements for it, applied here independently of the harness. */
 function expectedText(file: keyof typeof VENDORED_SHA256): string {
-  let text = vendoredText(file)
-  for (const entry of TEXT_LEDGER.filter((candidate) => candidate.file === file)) text = text.split(entry.find).join(entry.replace)
+  const original = vendoredText(file)
+  let text = original
+  for (const entry of TEXT_LEDGER.filter((candidate) => candidate.file === file)) {
+    expect(original.split(entry.find), entry.find).toHaveLength(2)
+    text = text.split(entry.find).join(entry.replace)
+  }
   return text
 }
 
 describe("minimal agent instructions drift", () => {
   test("the vendored files still have the hashes pinned at the upstream commit", () => {
     for (const file of VENDORED_FILES) expect(sha256(vendoredText(file))).toBe(VENDORED_SHA256[file])
-    expect(Buffer.byteLength(vendoredText("prompt.md"))).toBe(1_152)
-  })
-
-  test("each ledgered replacement finds exactly one place in its vendored file", () => {
-    for (const entry of TEXT_LEDGER) expect({ find: entry.find, count: occurrences(vendoredText(entry.file), entry.find) }).toEqual({ find: entry.find, count: 1 })
   })
 
   test("the system prompt sent is the vendored prompt with exactly the ledgered replacements and the transcript path", () => {

@@ -62,15 +62,23 @@ function toolStore(applied: StoredFact[]): SessionToolExecutionStore {
 describe("session runtime fact subscription", () => {
   const temporaryDirectory = temporaryDirectories()
 
-  it("records bus-delivered tool input and result facts in event order", async () => {
+  it("waits for ordered tool input and result delivery without republishing budget facts", async () => {
     const bus = new EventBus()
+    const budgetApplied: StoredFact[] = []
+    const toolApplied: StoredFact[] = []
     const facts: SessionRuntimeFact[] = []
-    const subscription = subscribeSessionRuntimeFacts(bus, {
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const wiring = wireSessionSubscribers(bus, {
+      budgetStore: budgetStore(budgetApplied),
       sessionEventWriter: fakeWriter(async (fact) => {
-        facts.push(fact)
-        return stored(fact, facts.length)
+        const position = facts.push(fact)
+        started.resolve()
+        await release.promise
+        return stored(fact, position)
       }),
-    })
+      toolExecutionStore: toolStore(toolApplied),
+    }, "s1")
     const emit = createEmit(bus)
 
     emit("tool.input.completed", {
@@ -99,109 +107,26 @@ describe("session runtime fact subscription", () => {
       },
     })
 
-    await bus.drain()
-
-    expect(facts.map((fact) => fact.type)).toEqual(["tool.input.completed", "tool.result.recorded"])
-    expect(subscription.getPersistenceFailure()).toBeNull()
-    subscription.unsubscribe()
-    await bus.dispose()
-  })
-
-  it("projects tool facts while budget publication belongs to the writer", async () => {
-    const bus = new EventBus()
-    const budgetApplied: StoredFact[] = []
-    const toolApplied: StoredFact[] = []
-    let position = 0
-    const wiring = wireSessionSubscribers(bus, {
-      budgetStore: budgetStore(budgetApplied),
-      sessionEventWriter: fakeWriter(async (fact) => stored(fact, ++position)),
-      toolExecutionStore: toolStore(toolApplied),
-    }, "s1")
-
-    createEmit(bus)("agent.error.observed", {
-      sessionId: "s1",
-      data: { message: "boom" },
-    })
-    await bus.drain()
-
-    expect(budgetApplied).toEqual([])
-    expect(toolApplied.map((event) => event.type)).toEqual(["agent.error.observed"])
-    for (const unsub of wiring.unsubscribes) unsub()
-    await bus.dispose()
-  })
-
-
-  it("awaits durable subscriber delivery before reporting command facts available", async () => {
-    const bus = new EventBus()
-    const budgetApplied: StoredFact[] = []
-    const toolApplied: StoredFact[] = []
-    const started = Promise.withResolvers<void>()
-    const release = Promise.withResolvers<void>()
-    const wiring = wireSessionSubscribers(bus, {
-      budgetStore: budgetStore(budgetApplied),
-      sessionEventWriter: fakeWriter(async (fact) => {
-        started.resolve()
-        await release.promise
-        return stored(fact, 1)
-      }),
-      toolExecutionStore: toolStore(toolApplied),
-    }, "s1")
-
-    createEmit(bus)("agent.error.observed", { sessionId: "s1", data: { message: "boom" } })
     const barrier = wiring.awaitDurableFacts()
     await started.promise
     expect(toolApplied).toEqual([])
     release.resolve()
     await barrier
-    expect(toolApplied.map((event) => event.type)).toEqual(["agent.error.observed"])
+    expect(facts.map((fact) => fact.type)).toEqual(["tool.input.completed", "tool.result.recorded"])
+    expect(toolApplied.map(({ type }) => type)).toEqual(["tool.input.completed", "tool.result.recorded"])
+    expect(budgetApplied).toEqual([])
 
     for (const unsub of wiring.unsubscribes) unsub()
     await bus.dispose()
   })
 
-  it.each([new Error("disk unavailable"), new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 })])("surfaces durable subscriber persistence failure through the evidence barrier: %s", async (failure) => {
+  it("raises a transient toast for a dropped write and resolves it on recovery", async () => {
     const bus = new EventBus()
-    const wiring = wireSessionSubscribers(bus, {
-      budgetStore: budgetStore([]),
-      sessionEventWriter: fakeWriter(async () => { throw failure }),
-      toolExecutionStore: toolStore([]),
-    }, "s1")
-
-    createEmit(bus)("agent.error.observed", { sessionId: "s1", data: { message: "lost" } })
-    if (failure instanceof PersistenceWriteRefused) await expect(wiring.awaitDurableFacts()).rejects.toBe(failure)
-    else await expect(wiring.awaitDurableFacts()).rejects.toThrow("disk unavailable")
-
-    for (const unsub of wiring.unsubscribes) unsub()
-    await bus.dispose()
-  })
-  it("raises persistence failure as a transient emergency toast", async () => {
-    const bus = new EventBus()
-    const presentations: string[] = []
-    bus.subscribeToType("agent.notice.changed", (event) => {
-      if (event.data.operation.type === "upsert") presentations.push(presentationChannel(event.data.operation.notice.presentation))
-    }, { deliveryClass: "ui", label: "runtime-fact-drop-test" })
-    const writer = fakeWriter(async () => { throw new Error("disk unavailable") })
-    const subscription = subscribeSessionRuntimeFacts(bus, { sessionEventWriter: writer })
-
-    createEmit(bus)("agent.error.observed", {
-      sessionId: "s1",
-      data: { message: "lost" },
-    })
-    await bus.drain()
-
-    expect(presentations).toEqual(["toast"])
-    expect(subscription.getPersistenceFailure()?.message).toBe("disk unavailable")
-    subscription.unsubscribe()
-    await bus.dispose()
-  })
-
-  it("resolves the dropped-write notice once persistence recovers", async () => {
-    const bus = new EventBus()
-    const operations: Array<{ type: string; id?: string; message?: string }> = []
+    const operations: Array<{ type: string; id?: string; message?: string; channel?: string }> = []
     bus.subscribeToType("agent.notice.changed", (event) => {
       const operation = event.data.operation
       operations.push(operation.type === "upsert"
-        ? { type: operation.type, id: operation.notice.id, message: operation.notice.message }
+        ? { type: operation.type, id: operation.notice.id, message: operation.notice.message, channel: presentationChannel(operation.notice.presentation) }
         : operation.type === "resolve"
           ? { type: operation.type, id: operation.id }
           : { type: operation.type })
@@ -240,9 +165,9 @@ describe("session runtime fact subscription", () => {
     await bus.drain()
 
     expect(operations).toEqual([
-      { type: "upsert", id: "runtime-fact-persistence-drop", message: "1 runtime fact was dropped after persistence retries: database is locked" },
+      { type: "upsert", channel: "toast", id: "runtime-fact-persistence-drop", message: "1 runtime fact was dropped after persistence retries: database is locked" },
       { type: "resolve", id: "runtime-fact-persistence-drop" },
-      { type: "upsert", id: "runtime-fact-persistence-drop", message: "1 runtime fact was dropped after persistence retries: database is locked" },
+      { type: "upsert", channel: "toast", id: "runtime-fact-persistence-drop", message: "1 runtime fact was dropped after persistence retries: database is locked" },
     ])
     // The accessor still reports the first drop for headless evidence checks.
     expect(subscription.getPersistenceFailure()?.message).toBe("database is locked")
@@ -250,25 +175,33 @@ describe("session runtime fact subscription", () => {
     await bus.dispose()
   })
 
-  it("fails the barrier that waits on a dropped fact even when a later fact commits first, and no barrier after it", async () => {
+  it("reports a failed write to the waiting barrier once despite a later successful write", async () => {
     const bus = new EventBus()
+    const failure = new Error("database is locked")
     let position = 0
     const writer = fakeWriter(async (fact) => {
-      if (JSON.stringify(fact.payload).includes("producer output")) throw new Error("database is locked")
+      if (JSON.stringify(fact.payload).includes("producer output")) throw failure
       position += 1
       return stored(fact, position)
     })
-    const subscription = subscribeSessionRuntimeFacts(bus, { sessionEventWriter: writer })
+    const wiring = wireSessionSubscribers(bus, {
+      budgetStore: budgetStore([]),
+      sessionEventWriter: writer,
+      toolExecutionStore: toolStore([]),
+    }, "s1")
     const emit = createEmit(bus)
+    try {
+      emit("agent.error.observed", { sessionId: "s1", data: { message: "producer output" } })
+      const producerBarrier = wiring.awaitDurableFacts()
+      emit("agent.error.observed", { sessionId: "s1", data: { message: "concurrent display" } })
 
-    emit("agent.error.observed", { sessionId: "s1", data: { message: "producer output" } })
-    const producerBarrier = subscription.awaitDurableFacts()
-    emit("agent.error.observed", { sessionId: "s1", data: { message: "concurrent display" } })
-
-    await expect(producerBarrier).rejects.toThrow("database is locked")
-    await expect(subscription.awaitDurableFacts()).resolves.toBeUndefined()
-    subscription.unsubscribe()
-    await bus.dispose()
+      await expect(producerBarrier).rejects.toMatchObject({ message: failure.message, cause: failure })
+      expect(position).toBe(1)
+      await expect(wiring.awaitDurableFacts()).resolves.toBeUndefined()
+    } finally {
+      for (const unsub of wiring.unsubscribes) unsub()
+      await bus.dispose()
+    }
   })
 
   it("reports a lane-backed refusal once, as itself, and admits the barrier after recovery", async () => {

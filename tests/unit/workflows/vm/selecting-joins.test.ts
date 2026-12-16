@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { agentReads, isRepeat, WorkflowDefinitionSchema, type WorkflowPhase } from "../../../../src/workflows/schema/workflow-schema.js";
+import { agentReads, WorkflowDefinitionSchema } from "../../../../src/workflows/schema/workflow-schema.js";
 import { testSkillRevision } from "../../../helpers/skill-fixtures.js";
 import type { AccumulatedContext } from "../../../../src/workflows/context-bundle/context.js";
 import type { WorkflowVmHostDeps } from "../../../../src/workflows/vm/host/host-types.js";
@@ -11,7 +11,7 @@ import { CURRENT_PROPOSAL_ENCODING } from "../../../../src/workflows/control-fac
 import { validateWorkflowBootstrap } from "../../../../src/workflows/vm/recovery/bootstrap-validation.js";
 import { failedAgents } from "../../../../src/workflows/vm/recovery/workflow-completion.js";
 import { workflowTree } from "../../../../src/workflows/vm/view/view-tree.js";
-import { attemptOf, FINDINGS_CHECKS, FINDINGS_FILES, FINDINGS_REPORT, FINDINGS_REVIEWS, findingsAnswer, findingsWorkflow, mapSkills, VOTES_CHECKS, VOTES_REPORT, votesAnswer, votesWorkflow } from "./_map-fixtures.js";
+import { attemptOf, FINDINGS_CHECKS, FINDINGS_FILES, FINDINGS_REVIEWS, findingsAnswer, findingsWorkflow, mapSkills, VOTES_CHECKS, VOTES_REPORT, votesAnswer, votesWorkflow } from "./_map-fixtures.js";
 import { mapHost, SqliteVmDriver } from "./_sqlite-vm-driver.js";
 import { listJoin } from "./_tree-fixtures.js";
 import { buildAttemptContextBundle } from "../../../../src/workflows/context-bundle/attempt-artifacts.js";
@@ -27,15 +27,25 @@ afterEach(() => {
 const finding = (id: string, area: string) => ({ id, title: `Finding ${id}`, area });
 
 describe("selecting joins through the production host", () => {
-  it("reviews each file, dedupes the findings, verifies each kept finding, and gives each area a quorum verdict", async () => {
+  it("dedupes and verifies findings, then updates the quorum and report when a resumed review adds a finding", async () => {
     const vm = new SqliteVmDriver({ workflow: findingsWorkflow, skills: mapSkills, input: { files: FINDINGS_FILES } });
     drivers.push(vm);
     await vm.initialize();
+    let resuming = false;
     const verified: unknown[] = [];
-    const seen = new Map<string, AccumulatedContext>();
+    const reports: AccumulatedContext["priorHandoff"][] = [];
     const answer: WorkflowVmHostDeps["attemptRunner"]["run"] = async (input, active) => {
-      seen.set(input.attemptId, await vm.workflowStores().contextStore.getContext({ attemptId: input.attemptId, scope: input.scope }));
+      if (input.definitionId === "report") {
+        const context = await vm.workflowStores().contextStore.getContext({ attemptId: input.attemptId, scope: input.scope });
+        reports.push(context.priorHandoff);
+      }
       if (input.definitionId === "checks") verified.push(input.item);
+      if (resuming && input.attemptId.includes(":item:3:")) {
+        const handoff = input.definitionId === "reviews"
+          ? { summary: "The review.", findings: [finding("F3", "core")] }
+          : { summary: "The verdict.", verdict: "valid" };
+        return { kind: "success", attemptId: input.attemptId, conversationId: active.conversationId, handoff, reassessment: null };
+      }
       const outcome = findingsAnswer(input.attemptId);
       if ("fail" in outcome) {
         return { kind: "invalid_handoff", attemptId: input.attemptId, conversationId: active.conversationId, reason: outcome.fail, content: {}, issues: [{ path: "summary", message: outcome.fail }] };
@@ -47,9 +57,10 @@ describe("selecting joins through the production host", () => {
     // can run again.
     expect((await mapHost(vm, "launch", answer).run()).kind).toBe("failed");
 
-    // The dedupe join keeps the first finding per id in file order, names the
+    // The dedupe join keeps the first finding per id in key order, names the
     // file whose finding repeated it, and lists the failed review.
-    const settled = vm.events().filter(({ type }) => type === "group.settled");
+    const events = vm.events();
+    const settled = events.filter(({ type }) => type === "group.settled");
     expect(settled.map(({ payload }) => payload.reducer)).toEqual([{ id: "dedupe", version: 2 }, { id: "quorum", version: 1 }]);
     // A join outside a loop hashes its slots alone, as every settlement
     // that a build before loops over maps stored.
@@ -67,16 +78,16 @@ describe("selecting joins through the production host", () => {
       rejected: [{ group: "ui", valid: 0, refuted: 1, abstain: 0, reason: "0 valid, fewer than 1; 1 refuted, more than 0" }],
       failed: [],
     });
-    const report = seen.get(attemptOf(FINDINGS_REPORT))?.priorHandoff;
+    const report = reports[0];
     expect(report?.entryId).toBe(`${FINDINGS_CHECKS}:join`);
     expect<unknown>(report?.handoff).toEqual(settled[1]?.payload.output);
 
     // The tree carries what each join kept and dropped, and strict replay
     // derives the same control and the same tree again.
-    const events = vm.events();
-    expect(replayWorkflowControl(events)).toEqual(vm.freshViews().control);
-    const tree = vm.queue()?.tree;
-    expect(tree).toEqual(workflowTree(replayWorkflowControl(events), (id) => vm.queue()!.attempts.find(({ definitionId }) => definitionId === id)!.name));
+    const { control, queue } = vm.freshViews();
+    expect(replayWorkflowControl(events)).toEqual(control);
+    const tree = queue?.tree;
+    expect(tree).toEqual(workflowTree(control, (id) => queue!.attempts.find(({ definitionId }) => definitionId === id)!.name));
     expect(listJoin(tree, FINDINGS_REVIEWS)).toEqual({
       reducer: "dedupe@2", state: "settled", slots: 3, completed: 2, failed: 1, pending: 0, missing: 0, selection: { verb: "kept", kept: 2, dropped: 1 },
     });
@@ -85,6 +96,20 @@ describe("selecting joins through the production host", () => {
     });
     // Every list records its expansion at version 3, with or without votes.
     expect(events.filter(({ type }) => type === "group.expanded").map(({ version }) => version)).toEqual([3, 3]);
+
+    resuming = true;
+    verified.length = 0;
+    expect((await mapHost(vm, "operator_resume", answer).run()).kind).toBe("completed");
+    expect(verified).toEqual([{ ...finding("F1", "core"), branch: "a.ts" }, { ...finding("F2", "ui"), branch: "a.ts" }, { ...finding("F3", "core"), branch: "c.ts" }]);
+    const resumedEvents = vm.events();
+    const verdicts = resumedEvents.filter(({ type, payload }) => type === "group.settled" && payload.groupNodeId === FINDINGS_CHECKS).at(-1)?.payload.output;
+    expect(verdicts).toMatchObject({ passed: [{ group: "core", valid: 2 }] });
+    expect(reports).toHaveLength(2);
+    const revised = reports[1];
+    expect(revised?.entryId).toBe(`${FINDINGS_CHECKS}:join`);
+    expect<unknown>(revised?.handoff).toEqual(verdicts);
+    expect(replayWorkflowControl(resumedEvents)).toEqual(vm.freshViews().control);
+    expect(validateWorkflowBootstrap(resumedEvents).executable).toBe(true);
   });
 
   it("casts three votes on each kept finding and gives each finding one quorum verdict that names it, with a failed lane abstaining", async () => {
@@ -94,7 +119,7 @@ describe("selecting joins through the production host", () => {
     const lanes: { readonly item: unknown; readonly vote: unknown }[] = [];
     const seen = new Map<string, AccumulatedContext>();
     const answer: WorkflowVmHostDeps["attemptRunner"]["run"] = async (input, active) => {
-      seen.set(input.attemptId, await vm.workflowStores().contextStore.getContext({ attemptId: input.attemptId, scope: input.scope }));
+      if (input.definitionId === "report") seen.set(input.attemptId, await vm.workflowStores().contextStore.getContext({ attemptId: input.attemptId, scope: input.scope }));
       if (input.definitionId === "checks") lanes.push({ item: input.item, vote: input.vote });
       else expect(input.vote).toBeUndefined();
       const outcome = votesAnswer(input.attemptId);
@@ -134,9 +159,10 @@ describe("selecting joins through the production host", () => {
 
     // Each lane shows its item's label and its vote, strict replay derives
     // the same control and tree, and the join counts every lane.
-    expect(replayWorkflowControl(events)).toEqual(vm.freshViews().control);
-    const tree = vm.queue()?.tree;
-    expect(tree).toEqual(workflowTree(replayWorkflowControl(events), (id) => vm.queue()!.attempts.find(({ definitionId }) => definitionId === id)!.name));
+    const { control, queue } = vm.freshViews();
+    expect(replayWorkflowControl(events)).toEqual(control);
+    const tree = queue?.tree;
+    expect(tree).toEqual(workflowTree(control, (id) => queue!.attempts.find(({ definitionId }) => definitionId === id)!.name));
     const votes = tree?.nodes.flatMap((node) => node.kind === "agent" && node.parentId === `${VOTES_CHECKS}:phase:1` && node.item !== undefined ? [node.item] : []);
     expect(votes?.map(({ key, label }) => [key, label])).toEqual([
       ["F1#1", "Finding F1 #1"], ["F1#2", "Finding F1 #2"], ["F1#3", "Finding F1 #3"],
@@ -278,9 +304,7 @@ describe("the Resume of a run whose item agent failed", () => {
     ],
   });
 
-  /** Launch the run, in which the review of item `b` fails once, then
-   *  resume it. */
-  const launchAndResume = async () => {
+  it("resumes the failed item and reruns only readers of its refolded join, superseding the earlier list", async () => {
     const vm = new SqliteVmDriver({ workflow, skills: testSkillRevision([]), input: { items: [{ id: "a" }, { id: "b" }, { id: "c" }] } });
     drivers.push(vm);
     await vm.initialize();
@@ -288,28 +312,29 @@ describe("the Resume of a run whose item agent failed", () => {
     const seen = new Map<string, AccumulatedContext>();
     const answer: WorkflowVmHostDeps["attemptRunner"]["run"] = async (input, active) => {
       const { item } = input;
-      runs.push(`${input.definitionId}${typeof item === "object" && item !== null && "id" in item ? `:${String(item.id)}` : ""}`);
-      const phase = workflow.phases.find((entry): entry is WorkflowPhase => !isRepeat(entry) && entry.phase === input.definitionId);
-      seen.set(input.attemptId, await vm.workflowStores().contextStore.getContext({ attemptId: input.attemptId, scope: input.scope, nodeId: input.logicalNodeId, reads: agentReads(workflow, phase?.reads) }));
-      if (runs.filter((run) => run === "review:b").length === 1 && runs.at(-1) === "review:b") {
+      const label = `${input.definitionId}${typeof item === "object" && item !== null && "id" in item ? `:${String(item.id)}` : ""}`;
+      runs.push(label);
+      const run = runs.filter((entry) => entry === label).length;
+      if (input.definitionId === "direct") {
+        seen.set(input.attemptId, await vm.workflowStores().contextStore.getContext({ attemptId: input.attemptId, scope: input.scope, nodeId: input.logicalNodeId }));
+      }
+      if (label === "review:b" && run === 1) {
         return { kind: "fatal", attemptId: input.attemptId, reason: "provider rejected the request", conversationId: active.conversationId };
       }
-      return { kind: "success", attemptId: input.attemptId, conversationId: active.conversationId, handoff: { summary: `${runs.at(-1)} run ${runs.filter((run) => run === runs.at(-1)).length}` }, reassessment: null };
+      return { kind: "success", attemptId: input.attemptId, conversationId: active.conversationId, handoff: { summary: `${label} run ${run}` }, reassessment: null };
     };
     const launched = await mapHost(vm, "launch", answer).run();
-    const failed = { kind: launched.kind, status: vm.freshViews().control.status, resumable: resumesFailedAgents(vm.events(), vm.freshViews().control), failedAgents: failedAgents(vm.events(), vm.queue()!.attempts) };
+    const launch = vm.freshViews();
     const launchRuns = runs.length;
-    const resumed = await mapHost(vm, "operator_resume", answer).run();
-    return { vm, runs, launchRuns, seen, failed, resumed };
-  };
-
-  it("ends failed and resumable, then reruns the item, refolds its join, and reruns each later phase that reads the join", async () => {
-    const { vm, runs, launchRuns, seen, failed, resumed } = await launchAndResume();
     // Every later phase still ran before the run ended failed.
-    expect(runs.slice(0, launchRuns).toSorted()).toEqual(["direct", "keep", "recheck:a", "recheck:b", "recheck:c", "review:a", "review:b", "review:c", "transitive"]);
-    expect(failed).toEqual({ kind: "failed", status: "failed", resumable: true, failedAgents: [{ name: "Review, item b", reason: "provider rejected the request" }] });
+    expect(runs.toSorted()).toEqual(["direct", "keep", "recheck:a", "recheck:b", "recheck:c", "review:a", "review:b", "review:c", "transitive"]);
+    expect(launched.kind).toBe("failed");
+    expect(launch.control.status).toBe("failed");
+    expect(resumesFailedAgents(vm.events(), launch.control)).toBe(true);
+    expect(failedAgents(vm.events(), launch.queue!.attempts)).toEqual([{ name: "Review, item b", reason: "provider rejected the request" }]);
 
-    expect(resumed.kind).toBe("completed");
+    expect((await mapHost(vm, "operator_resume", answer).run()).kind).toBe("completed");
+    const { control, queue } = vm.freshViews();
     // The Resume reruns the item, the reader of the join's prior handoff,
     // the reader that declares that reader, and the list whose items read
     // that reader as their prior handoff; `keep` reads none of them.
@@ -318,15 +343,15 @@ describe("the Resume of a run whose item agent failed", () => {
     const settled = events.filter(({ type, payload }) => type === "group.settled" && payload.groupNodeId === "resumed:node:1");
     expect(settled.map(({ payload }) => payload.summary)).toEqual([{ total: 3, completed: 2, failed: 1 }, { total: 3, completed: 3, failed: 0 }]);
     // The rerun reader reads and renders only the newest join output.
-    const direct = [...seen].filter(([id]) => id.startsWith("resumed:node:2:"));
+    const direct = [...seen];
     expect(direct.map(([, context]) => context.priorHandoff?.handoff)).toMatchObject([{ completed: 2, failed: 1 }, { completed: 3, failed: 0 }]);
     const [rerunId, rerunContext] = direct[1]!;
-    const bundle = (await buildAttemptContextBundle(vm.queue()!.attempts.find(({ id }) => id === rerunId)!, rerunContext, { signal: new AbortController().signal, workflowSessionId: "workflow-session" }))(INLINE_SECTIONS);
+    const bundle = (await buildAttemptContextBundle(queue!.attempts.find(({ id }) => id === rerunId)!, rerunContext, { signal: new AbortController().signal, workflowSessionId: "workflow-session" }))(INLINE_SECTIONS);
     expect(bundle).toContain("review:b run 2");
     expect(bundle).not.toContain('"disposition": "failed"');
     // The tree shows each item and each rerun phase once, by its latest
     // attempt, as it shows a retry.
-    const agents = vm.queue()!.tree.nodes.flatMap((node) => node.kind === "agent" ? [`${node.item?.key ?? node.label} ${node.disposition} ${node.attempts} ${node.currentAttemptId}`] : []);
+    const agents = queue!.tree.nodes.flatMap((node) => node.kind === "agent" ? [`${node.item?.key ?? node.label} ${node.disposition} ${node.attempts} ${node.currentAttemptId}`] : []);
     expect(agents).toEqual([
       "a completed 1 resumed:node:1:item:1:phase:1:attempt:1",
       "b completed 2 resumed:node:1:item:2:phase:1:attempt:2",
@@ -341,14 +366,10 @@ describe("the Resume of a run whose item agent failed", () => {
     // Strict replay accepts the second settlement of the list, and the
     // stored rows keep each rerun after its earlier attempt, so the whole
     // history still classifies as a run that can execute.
-    expect(replayWorkflowControl(events)).toEqual(vm.freshViews().control);
-    expect(vm.queue()!.attempts.map(({ id }) => id)).toEqual(vm.freshViews().control.attempts.map(({ id }) => id));
+    expect(replayWorkflowControl(events)).toEqual(control);
+    expect(queue!.attempts.map(({ id }) => id)).toEqual(control.attempts.map(({ id }) => id));
     expect(validateWorkflowBootstrap(events).executable).toBe(true);
-  });
 
-  it("runs another list that reads changed work again as a new run beside its superseded items, and replay derives the same control", async () => {
-    const { vm } = await launchAndResume();
-    const control = vm.freshViews().control;
     const recheck = control.graph.nodes.filter(({ kind, ownership }) => kind === "item" && ownership._tag === "list" && ownership.parentNodeId === "resumed:node:5");
     expect(recheck.map(({ id, state }) => [id, state._tag])).toEqual([
       ["resumed:node:5:item:1", "superseded"], ["resumed:node:5:item:2", "superseded"], ["resumed:node:5:item:3", "superseded"],
@@ -358,44 +379,6 @@ describe("the Resume of a run whose item agent failed", () => {
     // the list's join.
     expect(control.attempts.filter(({ definitionId }) => definitionId === "recheck").map(({ state }) => state._tag)).toEqual(["completed", "completed", "completed", "completed", "completed", "completed"]);
     expect(control.graph.joins.find(({ nodeId }) => nodeId === "resumed:node:5")?.requiredNodeIds).toEqual(["resumed:node:5:run:2:item:1", "resumed:node:5:run:2:item:2", "resumed:node:5:run:2:item:3"]);
-    expect(replayWorkflowControl(vm.events())).toEqual(control);
-  });
-
-  it("checks a finding that a resumed finder adds, and the report reads it", async () => {
-    // The review of c.ts fails at launch; its rerun finds F3, which the
-    // dedupe join keeps, so the checks over the kept findings run again as a
-    // new run that checks F3, and the report reads the new verdicts.
-    const vm = new SqliteVmDriver({ workflow: findingsWorkflow, skills: mapSkills, input: { files: FINDINGS_FILES } });
-    drivers.push(vm);
-    await vm.initialize();
-    let resuming = false;
-    const checked: unknown[] = [];
-    const seen = new Map<string, AccumulatedContext>();
-    const answer: WorkflowVmHostDeps["attemptRunner"]["run"] = async (input, active) => {
-      seen.set(input.attemptId, await vm.workflowStores().contextStore.getContext({ attemptId: input.attemptId, scope: input.scope }));
-      const succeed = (handoff: { readonly [key: string]: unknown }) => ({ kind: "success", attemptId: input.attemptId, conversationId: active.conversationId, handoff, reassessment: null }) as const;
-      if (input.definitionId === "checks") {
-        if (resuming) checked.push(input.item);
-        const id = typeof input.item === "object" && input.item !== null && "id" in input.item ? input.item.id : undefined;
-        return succeed({ summary: "The verdict.", verdict: id === "F2" ? "refuted" : "valid" });
-      }
-      if (resuming && input.definitionId === "reviews" && input.attemptId.includes(":item:3:")) return succeed({ summary: "The review.", findings: [finding("F3", "core")] });
-      const outcome = findingsAnswer(input.attemptId);
-      if ("fail" in outcome) return { kind: "invalid_handoff", attemptId: input.attemptId, conversationId: active.conversationId, reason: outcome.fail, content: {}, issues: [{ path: "summary", message: outcome.fail }] };
-      return succeed(outcome.handoff);
-    };
-    expect((await mapHost(vm, "launch", answer).run()).kind).toBe("failed");
-    resuming = true;
-    expect((await mapHost(vm, "operator_resume", answer).run()).kind).toBe("completed");
-
-    expect(checked).toEqual([{ ...finding("F1", "core"), branch: "a.ts" }, { ...finding("F2", "ui"), branch: "a.ts" }, { ...finding("F3", "core"), branch: "c.ts" }]);
-    const verdicts = vm.events().filter(({ type, payload }) => type === "group.settled" && payload.groupNodeId === FINDINGS_CHECKS).at(-1)?.payload.output;
-    expect(verdicts).toMatchObject({ passed: [{ group: "core", valid: 2 }] });
-    const report = [...seen].filter(([id]) => id.startsWith(`${FINDINGS_REPORT}:`)).at(-1)?.[1].priorHandoff;
-    expect(report?.entryId).toBe(`${FINDINGS_CHECKS}:join`);
-    expect<unknown>(report?.handoff).toEqual(verdicts);
-    expect(replayWorkflowControl(vm.events())).toEqual(vm.freshViews().control);
-    expect(validateWorkflowBootstrap(vm.events()).executable).toBe(true);
   });
 });
 

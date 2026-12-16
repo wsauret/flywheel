@@ -137,7 +137,7 @@ describe("immutable prepared provider requests", () => {
 
     expect(descriptor.endpoint).toBe("anthropic-messages");
     expect(descriptor.outputCap).toBe(1);
-    expect(descriptor.params.max_tokens === descriptor.outputCap).toBe(true);
+    expect(descriptor.params.max_tokens).toBe(1);
     expect(Object.isFrozen(descriptor)).toBe(true);
     expect(Object.isFrozen(descriptor.params)).toBe(true);
 

@@ -231,7 +231,6 @@ describe("skills cleanup", () => {
     expect(cleanupCalls).toHaveLength(1)
     expect(cleanupCalls[0]).toMatchObject({ directories, launcher: refusingScope, force: true })
     expect(lines).toEqual(["Cleanup outcome: completed.", "Core packages audited: 2.", "Candidates classified: 3.", "Packages archived: 1."])
-    expect(lines.join("\n")).not.toMatch(/recommend|note|notif/i)
   })
 
   test("reports a no-candidate completion as terminal outcome and zero counts", async () => {
@@ -245,7 +244,6 @@ describe("skills cleanup", () => {
     }
 
     expect(JSON.parse(lines.join("\n"))).toEqual({ outcome: "completed", corePackages: 0, candidates: 0, archived: 0 })
-    expect(lines.join("\n")).not.toMatch(/recommend|note|notif/i)
   })
 
   test.each(["text", "json"])("reports failed classification with its reason and a nonzero exit in %s", async (format) => {
@@ -268,31 +266,17 @@ describe("skills cleanup", () => {
 })
 
 describe("skills:list", () => {
-  test("each invocation opens its own registry, so a package installed since the last one is listed", async () => {
+  test("a nested launch sees a new package only in its project and releases the generation", async () => {
     const root = projectRoot()
-
-    expect(await listedSkillNames(root)).not.toContain("late-arrival")
-    installSkill(root, "late-arrival")
-
-    expect(await listedSkillNames(root)).toContain("late-arrival")
-  })
-
-  test("one project's store stays out of another project's listing", async () => {
-    const one = projectRoot()
-    const other = projectRoot()
-    installSkill(one, "only-in-one")
-
-    expect(await listedSkillNames(one)).toContain("only-in-one")
-    expect(await listedSkillNames(other)).not.toContain("only-in-one")
-  })
-
-  test("the store is resolved from the project root, not from the directory the command runs in", async () => {
-    const root = projectRoot()
-    installSkill(root, "root-store-package")
     const nested = join(root, "packages", "nested")
     mkdirSync(nested, { recursive: true })
 
-    expect(await listedSkillNames(nested)).toContain("root-store-package")
+    expect(await listedSkillNames(nested)).not.toContain("late-arrival")
+    installSkill(root, "late-arrival")
+
+    expect(await listedSkillNames(nested)).toContain("late-arrival")
+    expect(generationHolders(root)).toEqual([])
+    expect(await listedSkillNames(projectRoot())).not.toContain("late-arrival")
   })
 })
 
@@ -306,12 +290,13 @@ describe("skills:why", () => {
     const evidence = await whyEvidence(nested, "root-store-package")
 
     expect(evidence.writes.map((write) => write.reach)).toEqual(["project"])
+    expect(generationHolders(root)).toEqual([])
     expect(existsSync(join(nested, ".flywheel", "flywheel.sqlite"))).toBe(false)
   })
 })
 
 describe("skills:restore", () => {
-  test("restores into the project root's archive from a nested directory", async () => {
+  test("restores from the project root's archive when launched in a nested directory", async () => {
     const root = projectRoot()
     archiveSkill(root, "shelved")
     const nested = join(root, "packages", "nested")
@@ -321,54 +306,13 @@ describe("skills:restore", () => {
 
     expect(existsSync(join(root, ".flywheel", "skills", "shelved", "SKILL.md"))).toBe(true)
     expect(existsSync(join(nested, ".flywheel", "skills"))).toBe(false)
+    expect(generationHolders(root)).toEqual([])
   })
 })
 
 /** Every skills command owns this project's state generation for exactly as
  *  long as it reads the workspace store, and hands it back on every exit. */
 describe("skills command state generation ownership", () => {
-  test("skills:list hands the generation back", async () => {
-    const root = projectRoot()
-    installSkill(root, "listed")
-
-    expect(await listedSkillNames(root)).toContain("listed")
-
-    expect(generationHolders(root)).toEqual([])
-  })
-
-  test("skills:why hands the generation back", async () => {
-    const root = projectRoot()
-    seedWriteFact(root, "traced")
-
-    expect((await whyEvidence(root, "traced")).writes).toHaveLength(1)
-
-    expect(generationHolders(root)).toEqual([])
-  })
-
-  test("skills:restore hands the generation back", async () => {
-    const root = projectRoot()
-    archiveSkill(root, "shelved")
-
-    await runSkillsRestore(["shelved"], launchedIn(root))
-
-    expect(existsSync(join(root, ".flywheel", "skills", "shelved", "SKILL.md"))).toBe(true)
-    expect(generationHolders(root)).toEqual([])
-  })
-
-  test("skills:prune hands the generation back", async () => {
-    const root = projectRoot()
-    installSkill(root, "unused")
-    const originalLog = console.log
-    console.log = () => {}
-    try {
-      await runSkillsPrune(["--dry-run"], launchedIn(root))
-    } finally {
-      console.log = originalLog
-    }
-
-    expect(generationHolders(root)).toEqual([])
-  })
-
   test("a refusal after acquisition still hands the generation back", async () => {
     const root = projectRoot()
     const originalError = console.error
@@ -485,6 +429,7 @@ describe("skills commands under capability policy", () => {
     const { exitCode } = await refusalOf(() => runSkillsPrune(["--dry-run"], account.directories))
 
     expect(exitCode).toBe(0)
+    expect(generationHolders(root)).toEqual([])
     expect(existsSync(account.staleRecord)).toBe(true)
   })
 

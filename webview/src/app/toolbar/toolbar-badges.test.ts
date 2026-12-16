@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url"
 import assert from "node:assert/strict"
-import { describe, test } from "node:test"
+import { test } from "node:test"
 import { importBuiltModule } from "../../test-support/import-built-module.js"
 import { loadSolidFixture } from "../../test-support/solid-transform.js"
 
@@ -23,19 +23,13 @@ const { renderToolbarBadges, syntheticBadges }: typeof import("./toolbar-badges-
 
 const EMPTY = { papercuts: null, definitionStaleness: null, experiment_view: null, mcp: null, "persistent-mode": null, project_notifications: null, remote: null, "side-question": null, "side-question-request": null, reclaim_storage: null, workflow_detail: null, workflow_view: null, workflow_live: null }
 
-describe("toolbar badges", () => {
-  test("a synthetic module's badge renders after the kernel controls with its count, noun, tone, and action, with no host edit", () => {
-    const { html, reports } = renderToolbarBadges([syntheticBadges("development").working], EMPTY)
-    assert.match(html, /toolbar-badge-warning/)
-    assert.match(html, /title="3 benches"/)
-    assert.match(html, /<span class="toolbar-badge-count">3<\/span>/)
-    assert.match(html, /benches/)
-    assert.deepEqual(reports, [])
-  })
-
-  test("a selector that throws contributes no badge and is reported once naming the module", () => {
-    const { html, reports } = renderToolbarBadges([syntheticBadges("development").broken, syntheticBadges("development").working], EMPTY)
-    assert.match(html, /3 benches/)
-    assert.deepEqual(reports, ["development: badge exploded"])
-  })
+test("a failed badge selector reports its module once without hiding the next badge", () => {
+  const { broken, working } = syntheticBadges("development")
+  const { html, reports } = renderToolbarBadges([broken, working], EMPTY)
+  assert.deepEqual(reports, ["development: badge exploded"])
+  assert.match(html, /toolbar-badge-warning/)
+  assert.match(html, /aria-label="3 benches"/)
+  assert.match(html, /title="3 benches"/)
+  assert.match(html, /<span class="toolbar-badge-label">benches<\/span>/)
+  assert.equal(html.match(/<span class="toolbar-badge-count">3<\/span>/g)?.length, 1)
 })

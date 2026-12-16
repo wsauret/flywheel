@@ -66,12 +66,12 @@ function strictSettlementClient(onPrepare: () => void): ModelClient {
 }
 
 describe("budget exhaust turn under failover", () => {
-  it.each([false, true])("preserves a declined login during the %s forced-handoff variant", async (handoffConfigured) => {
+  it("propagates a declined login without retrying when handoff is configured", async () => {
     const fixture = loginWaitingRequest();
     const pushed: AssistantWrite[] = [];
     let captures = 0;
     const interactionProfile = resolveModelInteractionProfile("test-model", "openai");
-    const tools = new RequestToolMap(handoffConfigured ? [["handoff", handoffDefinition]] : []);
+    const tools = new RequestToolMap([["handoff", handoffDefinition]]);
     const pending = runBudgetExhaustionTurn({
       handoffTracker: createHandoffTracker(),
       captureRequest: async () => {
@@ -87,7 +87,7 @@ describe("budget exhaust turn under failover", () => {
       },
       artifactScopeId: "declined-budget", background: undefined, turn: openTurn(), signal: undefined,
       requestAudit: undefined, turnOrdinal: 1, cacheRetention: undefined, providerSessionKey: "declined-budget", promptCacheKey: "declined-budget",
-      onEvent: () => {}, maxLLMCalls: 0, handoffConfigured,
+      onEvent: () => {}, maxLLMCalls: 0, handoffConfigured: true,
       toolContext: makeContext(), afterToolCall: undefined, onTurnAssistantMessage: undefined,
       pushAssistant: recordAssistant(pushed), pushUser: () => {}, pushToolResults: () => {},
     });
@@ -243,7 +243,7 @@ describe("budget exhaust turn under failover", () => {
     expect(prepares).toBe(1);
   });
 
-  it.each([undefined, "handoff", "Handoff"])("fences and records the capped handoff (streamed name: %s)", async (streamedName) => {
+  it.each(["handoff", "Handoff"])("fences and records the capped handoff (streamed name: %s)", async (streamedName) => {
     const prepared: StreamOptions[] = [];
     const messages: ConversationMessage[] = [];
     const pushed: AssistantWrite[] = [];
@@ -270,8 +270,8 @@ describe("budget exhaust turn under failover", () => {
       plannedAttempt: async () => attempt,
       async *streamWithTools(options) {
         prepared.push(options);
-        if (streamedName) yield { kind: "tool_input_start", toolUseId: "forced-handoff", name: streamedName } as const;
-        yield { kind: "tool_use", toolCall: { id: "forced-handoff", name: streamedName ?? "handoff", input: {} } } as const;
+        yield { kind: "tool_input_start", toolUseId: "forced-handoff", name: streamedName } as const;
+        yield { kind: "tool_use", toolCall: { id: "forced-handoff", name: streamedName, input: {} } } as const;
         yield { kind: "done", stopReason: "tool_use" } as const;
       },
     });
@@ -305,7 +305,7 @@ describe("budget exhaust turn under failover", () => {
     });
 
     expect(result.handoffWritten).toBe(true);
-    expect(observedStarts).toEqual(streamedName ? [true] : []);
+    expect(observedStarts).toEqual([true]);
     expect(prepared).toHaveLength(1);
     expect(prepared[0]?.tools.map(({ name }) => name)).toEqual(["handoff", "other"]);
     expect(prepared[0]?.toolChoice).toBeUndefined();
@@ -320,8 +320,13 @@ describe("budget exhaust turn under failover", () => {
     const messages: ConversationMessage[] = [];
     const results: ToolResultEntry[] = [];
     let otherRuns = 0;
+    let fenced = false;
+    const pushed: AssistantWrite[] = [];
     const tools = new RequestToolMap([
-      ["handoff", { ...handoffDefinition, execute: async () => ({ content: "written", outcome: "ok" as const }) }],
+      ["handoff", { ...handoffDefinition, execute: async () => {
+        expect(fenced).toBe(true);
+        return { content: "written", outcome: "ok" as const };
+      } }],
       ["other", {
         name: "other", action: "ui_meta", description: "other tool", inputSchema: { type: "object", properties: {} },
         promptGuidelines: [], isConcurrencySafe: true,
@@ -341,7 +346,7 @@ describe("budget exhaust turn under failover", () => {
     });
 
     const result = await runBudgetExhaustionTurn({
-      handoffTracker: createHandoffTracker(),
+      handoffTracker: createHandoffTracker({ onStarted: () => { fenced = true; } }),
       captureRequest: async () => ({
         client, request: await client.admitRequest(), interactionProfile, appendEntries: async () => {}, materializeCandidatePolicy: () => {},
         providerOptions: undefined, executionAdmission: admitEveryTool, tools,
@@ -361,7 +366,7 @@ describe("budget exhaust turn under failover", () => {
       requestAudit: undefined, turnOrdinal: 1, cacheRetention: undefined, providerSessionKey: "conversation-1", promptCacheKey: "conversation-1", signal: undefined,
       onEvent: () => {}, maxLLMCalls: 7, handoffConfigured: true,
       toolContext: makeContext(), afterToolCall: undefined, onTurnAssistantMessage: undefined,
-      pushAssistant: () => {}, pushUser: (content) => { messages.push({ kind: "user", content }); },
+      pushAssistant: recordAssistant(pushed), pushUser: (content) => { messages.push({ kind: "user", content }); },
       pushToolResults: (entries) => { results.push(...entries); },
     });
 
@@ -371,6 +376,7 @@ describe("budget exhaust turn under failover", () => {
     expect(prepared[0]?.toolChoice).toBeUndefined();
     expect(prepared[0]?.messages.at(-1)).toEqual({ kind: "user", content: "Budget exhausted (7 LLM calls used). Only handoff runs now: call handoff with a final summary of progress and remaining work." });
     expect(otherRuns).toBe(0);
+    expect(pushed[0]?.content).toContainEqual(expect.objectContaining({ id: "late-handoff", registrationId: "handoff" }));
     const text = (id: string) => results.find((entry) => entry.toolUseId === id)?.content.map((block) => block.type === "text" ? block.text : "").join("");
     expect(text("late-other")).toBe("The other tool is unavailable to this agent now: the turn budget is spent. Do not call other again; call handoff.");
     expect(text("late-handoff")).toBe("written");

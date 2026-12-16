@@ -7,21 +7,16 @@ function doc(url: string): RetrievalDocument {
 }
 
 describe("retrieval store", () => {
-  it("resolves search refs, view refs, and raw URLs to one cached document", () => {
+  it("updates the cached document for every existing ref when a URL reopens", () => {
     const session = createRetrievalStore().session("s");
     const searchRef = session.mintResultRef("https://a/");
     const viewRef = session.saveDocument(doc("https://a/"));
-    expect(session.document(searchRef)).toBe(session.document(viewRef));
-    expect(session.document("https://a/")).toBe(session.document(searchRef));
-  });
-
-  it("keeps one canonical document per URL when reopened", () => {
-    const session = createRetrievalStore().session("s");
-    session.saveDocument(doc("https://a/"));
     const updated: RetrievalDocument = { url: "https://a/", lines: ["new content"], links: [] };
     const secondRef = session.saveDocument(updated);
-    expect(session.document(secondRef)?.lines).toEqual(["new content"]);
-    expect(session.document("https://a/")?.lines).toEqual(["new content"]);
+    expect(session.document(searchRef)).toBe(updated);
+    expect(session.document(viewRef)).toBe(updated);
+    expect(session.document(secondRef)).toBe(updated);
+    expect(session.document("https://a/")).toBe(updated);
   });
 
   it("access refreshes document recency, protecting it from eviction", () => {
@@ -47,10 +42,14 @@ describe("retrieval store", () => {
   it("evicts the least recently used session past the store bound", () => {
     const store = createRetrievalStore();
     const ref = store.session("first").mintResultRef("https://a/");
-    for (let index = 0; index < 64; index += 1) {
+    const older = store.session("second").mintResultRef("https://b/");
+    for (let index = 0; index < 62; index += 1) {
       store.session(`filler-${index}`);
     }
-    expect(store.session("first").resolveUrl(ref)).toBeUndefined();
+    expect(store.session("first").resolveUrl(ref)).toBe("https://a/");
+    store.session("one-more");
+    expect(store.session("first").resolveUrl(ref)).toBe("https://a/");
+    expect(store.session("second").resolveUrl(older)).toBeUndefined();
   });
 
 });

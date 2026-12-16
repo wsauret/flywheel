@@ -139,9 +139,10 @@ describe("chat A/B absolute judge", () => {
     const { judge, prompts } = fakeJudge(["I think it is fine.", reply(3)]);
     await scoring.score(judge);
     expect(prompts[0]).toContain("The workflow wrote no final handoff.");
-    const calls = [...(await openCampaignScoring(dir, JUDGE, tasksDir)).calls].sort((left, right) => left.call - right.call);
+    const reopened = await openCampaignScoring(dir, JUDGE, tasksDir);
+    const calls = reopened.calls.toSorted((left, right) => left.call - right.call);
     expect(calls.map((call) => [call.call, call.reply?.score ?? null, call.error?.startsWith("unparsable reply") ?? false, call.usd])).toEqual([[0, null, true, 0.04], [1, 3, false, 0.04]]);
-    expect((await openCampaignScoring(dir, JUDGE, tasksDir)).pending).toBe(1);
+    expect(reopened.pending).toBe(1);
   });
 
   it("says when a run's handoff was not captured, and flags a run whose two calls disagree by 3 points", async () => {
@@ -157,9 +158,9 @@ describe("chat A/B absolute judge", () => {
   it("refuses a chat campaign, a judge of a seat's family, and a score directory another judge effort wrote", async () => {
     const { cell: _cell, ...chat } = config("claude-opus-5");
     const chatCampaign = tempDir("chat-ab-score-chat-");
-    await (await openCampaignStore(chatCampaign)).createConfig(chat);
-    await expect(openCampaignScoring(chatCampaign, JUDGE)).rejects.toThrow("score.ts scores workflow campaigns");
     const chatStore = await openCampaignStore(chatCampaign);
+    await chatStore.createConfig(chat);
+    await expect(openCampaignScoring(chatCampaign, JUDGE)).rejects.toThrow("score.ts scores workflow campaigns");
     await chatStore.runs.append(run("task-a", "cells/task-a"));
     const passive = await readHistoricalScoring(chatCampaign, JUDGE);
     expect(renderScoreReport(passive, JUDGE).markdown).toContain("| task-a | 0 | n/a | n/a | n/a |");
@@ -185,33 +186,29 @@ describe("chat A/B absolute judge", () => {
     await expect(openCampaignScoring(dir, { ...JUDGE, effort: "medium" }, tasksDir)).rejects.toThrow("was scored with another judge, effort, prompt, or redaction");
   });
 
-  const scored = async (model: string, scores: readonly (readonly [string, number])[], overrides: Partial<CampaignConfig> = {}) => {
-    const { dir, tasksDir } = await campaign(model, scores.map(([task]) => ({ run: run(task, `cells/${task}/r0`), diff: DIFF, result: { finalHandoff: null } })), overrides);
+  const scored = async (model: string, scores: readonly (readonly [string, number])[]) => {
+    const { dir, tasksDir } = await campaign(model, scores.map(([task]) => ({ run: run(task, `cells/${task}/r0`), diff: DIFF, result: { finalHandoff: null } })));
     const scoring = await openCampaignScoring(dir, JUDGE, tasksDir);
     const byTask = new Map(scores);
     await scoring.score({ complete: async (prompt) => ({ text: reply(byTask.get(/Fix (task-\w)\./.exec(prompt)![1]!)!), accounting: judgeAccounting(0.04) }) });
     return await openCampaignScoring(dir, JUDGE, tasksDir);
   };
 
-  it("puts the models of comparable campaigns on one scale with paired task differences", async () => {
-    const opus = await scored("claude-opus-5", [["task-a", 8], ["task-b", 8]]);
-    const sonnet = await scored("claude-sonnet-5.5", [["task-a", 6], ["task-b", 6]]);
+  it("compares only tasks with matching content across campaigns on the same source", async () => {
+    const opus = await scored("claude-opus-5", [["task-a", 8], ["task-b", 9]]);
+    const sonnet = await scored("claude-sonnet-5.5", [["task-a", 6], ["task-b", 7]]);
     const table = renderModelTable([opus, sonnet]);
-    expect(table.markdown).toContain("| claude-opus-5 medium | 2 | 8.00 | 1.00 | 10.0 | 11.0 | $4.00 | $8.00 | $0.16 |");
+    expect(table.markdown).toContain("| claude-opus-5 medium | 2 | 8.50 | 1.00 | 10.0 | 11.0 | $4.00 | $8.00 | $0.16 |");
     expect(table.markdown).toContain("| task-a | 8.0 | 6.0 |");
     expect(table.markdown).toContain("- claude-opus-5 medium minus claude-sonnet-5.5 medium: 2.00 [2.00, 2.00] over 2 tasks.");
-    const otherSource = await scored("claude-haiku-5", [["task-a", 4]], { agent: { revision: "def", sourceIdentity: "src-2", accountSkillsIdentity: "skills-1", composedModules: [], composedTools: [] } });
+    const otherSource = { ...sonnet, config: { ...sonnet.config, agent: { ...sonnet.config.agent, sourceIdentity: "src-2" } } };
     expect(() => renderModelTable([opus, otherSource])).toThrow("different Flywheel source");
-  });
 
-  it("leaves out of the model table a task whose content changed between the campaigns", async () => {
-    const opus = await scored("claude-opus-5", [["task-a", 8], ["task-b", 8]]);
-    const edited = config("claude-sonnet-5.5").tasks.map((task) => task.id === "task-b" ? { ...task, contentIdentity: "task-2-edited" } : task);
-    const sonnet = await scored("claude-sonnet-5.5", [["task-a", 6], ["task-b", 10]], { tasks: edited });
-    const table = renderModelTable([opus, sonnet]);
-    expect(table.markdown).toContain("Not compared, because the task changed between the campaigns: task-b.");
-    expect(table.markdown).toContain("| claude-sonnet-5.5 medium | 1 | 6.00 |");
-    expect(table.markdown).not.toContain("| task-b |");
-    expect(table.markdown).toContain("- claude-opus-5 medium minus claude-sonnet-5.5 medium: fewer than two shared tasks have scores.");
+    const tasks = sonnet.config.tasks.map((task) => task.id === "task-b" ? { ...task, contentIdentity: "task-2-edited" } : task);
+    const edited = renderModelTable([opus, { ...sonnet, config: { ...sonnet.config, tasks } }]);
+    expect(edited.markdown).toContain("Not compared, because the task changed between the campaigns: task-b.");
+    expect(edited.markdown).toContain("| claude-sonnet-5.5 medium | 1 | 6.00 |");
+    expect(edited.markdown).not.toContain("| task-b |");
+    expect(edited.markdown).toContain("- claude-opus-5 medium minus claude-sonnet-5.5 medium: fewer than two shared tasks have scores.");
   });
 });

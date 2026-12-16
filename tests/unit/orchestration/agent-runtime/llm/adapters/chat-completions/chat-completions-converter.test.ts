@@ -26,7 +26,7 @@ const LEGACY_CHAT_TURN = { api: "openai-responses", provider: "openai", model: "
 const CHAT_TURN = { accessProvider: "openrouter", api: "chat-completions", provider: "chat-completions", model: "test-model" } as const;
 
 describe("tool-result runs", () => {
-  test("keeps parallel tool results contiguous and appends their images once, each after its id label", () => {
+  test("keeps parallel tool results contiguous with placeholders and pools labeled images once", () => {
     const history: ConversationMessage[] = [
       { kind: "user", content: "go" },
       {
@@ -34,19 +34,25 @@ describe("tool-result runs", () => {
         content: [
           { type: "tool_use", id: "c1", name: "shot", input: {} },
           { type: "tool_use", id: "c2", name: "shot", input: {} },
+          { type: "tool_use", id: "c3", name: "noop", input: {} },
         ],
       },
-      { kind: "toolResult", toolUseId: "c1", content: [{ type: "text", text: "one" }, PNG] },
+      { kind: "toolResult", toolUseId: "c1", content: [PNG] },
       { kind: "toolResult", toolUseId: "c2", content: [{ type: "text", text: "two" }, { type: "image", mediaType: "image/jpeg", data: "BBBB" }] },
+      { kind: "toolResult", toolUseId: "c3", content: [{ type: "text", text: "" }] },
       { kind: "user", content: "thanks" },
     ];
 
     const out = toChatCompletionsMessages(history, true, chatCompletionsTarget("openrouter", "test-model"));
     const roles = out.map((m) => m.role);
 
-    // Both tool messages adjacent, then one image-carrying user message.
-    expect(roles).toEqual(["user", "assistant", "tool", "tool", "user", "user"]);
-    const imageMessage = out[4];
+    expect(roles).toEqual(["user", "assistant", "tool", "tool", "tool", "user", "user"]);
+    expect(out.slice(2, 5)).toMatchObject([
+      { tool_call_id: "c1", content: "(see attached image)" },
+      { tool_call_id: "c2", content: "two" },
+      { tool_call_id: "c3", content: "(no tool output)" },
+    ]);
+    const imageMessage = out[5];
     if (imageMessage?.role !== "user" || typeof imageMessage.content === "string") throw new Error("expected an image user message");
     expect(imageMessage.content).toEqual([
       { type: "text", text: "Attached image(s) from tool result:" },
@@ -55,32 +61,6 @@ describe("tool-result runs", () => {
       { type: "text", text: "[image id img-09c08a63fc2b]" },
       { type: "image_url", image_url: { url: "data:image/jpeg;base64,BBBB" } },
     ]);
-  });
-
-  test("an image-only tool result sends a placeholder rather than empty content", () => {
-    const history: ConversationMessage[] = [
-      { kind: "user", content: "go" },
-      { kind: "assistant", content: [{ type: "tool_use", id: "c1", name: "shot", input: {} }] },
-      { kind: "toolResult", toolUseId: "c1", content: [PNG] },
-    ];
-
-    const out = toChatCompletionsMessages(history, true, chatCompletionsTarget("openrouter", "test-model"));
-    const toolMessage = out.find((m) => m.role === "tool");
-
-    expect(toolMessage?.content).toBe("(see attached image)");
-  });
-
-  test("an empty tool result sends the no-output placeholder", () => {
-    const history: ConversationMessage[] = [
-      { kind: "user", content: "go" },
-      { kind: "assistant", content: [{ type: "tool_use", id: "c1", name: "noop", input: {} }] },
-      { kind: "toolResult", toolUseId: "c1", content: [{ type: "text", text: "" }] },
-    ];
-
-    const out = toChatCompletionsMessages(history, true, chatCompletionsTarget("openrouter", "test-model"));
-    const toolMessage = out.find((m) => m.role === "tool");
-
-    expect(toolMessage?.content).toBe("(no tool output)");
   });
 });
 
@@ -147,21 +127,17 @@ describe("assistant messages", () => {
     expect(incomplete).toHaveLength(2);
   });
 
-  test("an assistant message with neither content nor tool calls is skipped", () => {
+  test("replays only this API's thinking across a provider switch", () => {
     const history: ConversationMessage[] = [
       { kind: "user", content: "go" },
-      { kind: "assistant", content: [] },
-      { kind: "user", content: "still there?" },
-    ];
-
-    const out = toChatCompletionsMessages(history, true, chatCompletionsTarget("openrouter", "test-model"));
-
-    expect(out.map((m) => m.role)).toEqual(["user", "user"]);
-  });
-
-  test("thinking captured on this API replays on its reasoning field", () => {
-    const history: ConversationMessage[] = [
-      { kind: "user", content: "go" },
+      {
+        kind: "assistant",
+        content: [
+          { type: "thinking", thinking: "cross-provider thought", signature: "EqoBCkYIB..." },
+          { type: "text", text: "prior answer" },
+        ],
+      },
+      { kind: "user", content: "continue" },
       {
         kind: "assistant",
         ...CHAT_TURN,
@@ -173,28 +149,9 @@ describe("assistant messages", () => {
     ];
 
     const out = toChatCompletionsMessages(history, true, chatCompletionsTarget("openrouter", "test-model"));
-    const assistantMessage = out.find((m) => m.role === "assistant");
-
-    expect(assistantMessage).toMatchObject({ content: "answer", reasoning_content: "step one" });
-  });
-
-  test("foreign thinking (an Anthropic signature) is withheld", () => {
-    const history: ConversationMessage[] = [
-      { kind: "user", content: "go" },
-      {
-        kind: "assistant",
-        content: [
-          { type: "thinking", thinking: "cross-provider thought", signature: "EqoBCkYIB..." },
-          { type: "text", text: "answer" },
-        ],
-      },
-    ];
-
-    const out = toChatCompletionsMessages(history, true, chatCompletionsTarget("openrouter", "test-model"));
-    const assistantMessage = out.find((m) => m.role === "assistant");
-
-    expect(assistantMessage?.content).toBe("answer");
-    expect(Object.hasOwn(assistantMessage ?? {}, "reasoning_content")).toBe(false);
+    const assistants = out.filter((m) => m.role === "assistant");
+    expect(assistants).toMatchObject([{ content: "prior answer" }, { content: "answer", reasoning_content: "step one" }]);
+    expect(assistants[0]).not.toHaveProperty("reasoning_content");
   });
 
   test("an interleaved-reasoning model receives its reasoning field on every assistant message", () => {
@@ -223,17 +180,18 @@ describe("assistant messages", () => {
     expect(Object.hasOwn(assistants(undefined)[0] ?? {}, "reasoning_content")).toBe(false);
   });
 
-  test("a thinking-only assistant turn still sends its reasoning field", () => {
+  test("skips an empty assistant turn but keeps a thinking-only turn", () => {
     const history: ConversationMessage[] = [
       { kind: "user", content: "go" },
+      { kind: "assistant", content: [] },
+      { kind: "user", content: "still there?" },
       { kind: "assistant", ...LEGACY_CHAT_TURN, accessProvider: "openrouter", content: [{ type: "thinking", thinking: "interrupted thought", signature: "reasoning" }] },
       { kind: "user", content: "continue" },
     ];
 
     const out = toChatCompletionsMessages(history, true, chatCompletionsTarget("openrouter", "test-model"));
-    const assistantMessage = out.find((m) => m.role === "assistant");
-
-    expect(assistantMessage).toMatchObject({ reasoning: "interrupted thought" });
+    expect(out.map((message) => message.role)).toEqual(["user", "user", "assistant", "user"]);
+    expect(out[2]).toMatchObject({ reasoning: "interrupted thought" });
   });
 });
 
@@ -351,11 +309,13 @@ describe("chat-completions stream normalization", () => {
 
   test("emits the latest cumulative usage before a terminal stream failure", async () => {
     const result = await collect(clientWithStream([{
+      choices: [], usage: { prompt_tokens: 120, completion_tokens: 5 },
+    }, {
       choices: [],
       usage: { prompt_tokens: 120, completion_tokens: 15, prompt_tokens_details: { cached_tokens: 20 }, completion_tokens_details: { reasoning_tokens: 5 } },
     }], new Error("socket closed")));
 
-    expect(result.error).toBeDefined();
+    expect(result.error?.message).toContain("socket closed");
     expect(result.events.filter((event) => event.kind === "usage")).toEqual([expect.objectContaining({
       inputTokens: 100, outputTokens: 15, cacheReadTokens: 20, reasoningTokens: 5,
     })]);
@@ -371,20 +331,10 @@ describe("chat-completions stream normalization", () => {
       usage: { ...usage, completion_tokens_details: { reasoning_tokens: 25 } },
     }]));
 
-    expect(result.events.filter((event) => event.kind === "usage")).toEqual([expect.objectContaining({ outputTokens, reasoningTokens: 25 })]);
-  });
-
-  test("emits no fabricated usage on failure and emits final usage once on success, with unreported cache reads as null", async () => {
-    const failed = await collect(clientWithStream([], new Error("socket closed")));
-    expect(failed.events.filter((event) => event.kind === "usage")).toHaveLength(0);
-
-    const succeeded = await collect(clientWithStream([{
-      choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-      usage: { prompt_tokens: 1, completion_tokens: 2 },
-    }]));
-    expect(succeeded.error).toBeUndefined();
-    // The server omitted prompt_tokens_details, so cache reads are unknown and stay inside the input count.
-    expect(succeeded.events.filter((event) => event.kind === "usage")).toEqual([expect.objectContaining({ final: true, inputTokens: 1, cacheReadTokens: null })]);
+    expect(result.error).toBeUndefined();
+    expect(result.events.filter((event) => event.kind === "usage")).toEqual([expect.objectContaining({
+      final: true, inputTokens: 100, cacheReadTokens: null, outputTokens, reasoningTokens: 25,
+    })]);
   });
 
   test.each([
@@ -403,11 +353,11 @@ describe("chat-completions stream normalization", () => {
       ],
     },
     {
-      label: "arguments before a late name",
+      label: "arguments before a late id and name",
       deltas: [
-        { index: 0, id: "call_1", function: { arguments: "{\"path\":" } },
+        { index: 0, function: { arguments: "{\"path\":" } },
         { index: 0, function: { arguments: "\"a.ts\"" } },
-        { index: 0, function: { name: "apply_patch", arguments: "}" } },
+        { index: 0, id: "call_1", function: { name: "apply_patch", arguments: "}" } },
       ],
     },
     {

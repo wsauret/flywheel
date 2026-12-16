@@ -8,6 +8,7 @@ describe("PersonaDefinitionSchema", () => {
     expect(safeParse(PersonaDefinitionSchema, {
       name: "implementer",
       description: "does work",
+      tools: ["read"],
     }).success).toBe(false);
 
     expect(safeParse(PersonaDefinitionSchema, {

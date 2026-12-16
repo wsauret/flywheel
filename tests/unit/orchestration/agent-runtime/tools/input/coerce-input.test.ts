@@ -15,8 +15,9 @@ describe("coerceToolCallInput", () => {
     const valid = { n: 1 };
     expect(coerceToolCallInput(valid, schema, () => {}, {})).toEqual({ input: valid, problems: [], originalProblems: [] });
 
-    const failed = coerceToolCallInput({ n: "abc", extra: true }, schema, () => {}, {});
-    expect(failed.problems.length).toBeGreaterThan(0);
+    const failed = coerceToolCallInput({ n: "42", extra: true }, schema, () => {}, {});
+    expect(failed.input).toEqual({ n: 42, extra: true });
+    expect(failed.problems).toEqual(["An unexpected parameter `extra` was provided"]);
     expect(failed.originalProblems).toEqual([
       "An unexpected parameter `extra` was provided",
       "The parameter `n` type is expected as `number` but provided as `string`",
@@ -42,30 +43,13 @@ describe("coerceToolInput", () => {
     expect(out).toBe(input);
   });
 
-  test("returns the same reference when nothing needs coercing", () => {
-    const schema = { type: "object", properties: { name: { type: "string" } } };
-    const input = { name: "ada" };
-    const out = coerceToolInput(input, schema);
-    expect(out).toBe(input);
-  });
-
-  test("does not coerce keys absent from the input", () => {
-    const schema = {
-      type: "object",
-      properties: { count: { type: "number" }, name: { type: "string" } },
-    };
-    const out = coerceToolInput({ name: "ada" }, schema);
-    expect(out).toEqual({ name: "ada" });
-    expect("count" in out).toBe(false);
-  });
-
-  test("passes through unknown extra keys untouched", () => {
-    const schema = { type: "object", properties: { name: { type: "string" } } };
-    const input = { name: "ada", extra: 42 };
-    const out = coerceToolInput(input, schema);
-    expect(out.extra).toBe(42);
-    const inputWithPrototypeKey = JSON.parse('{"name": 42, "__proto__": {"injected": true}}');
+  test("keeps unknown keys, including prototype names, when repairing another field", () => {
+    const schema = { type: "object", properties: { name: { type: "string" }, count: { type: "number" } } };
+    const inputWithPrototypeKey = JSON.parse('{"name": 42, "extra": true, "__proto__": {"injected": true}}');
     const repaired = coerceToolInput(inputWithPrototypeKey, schema);
+    expect(repaired.name).toBe("42");
+    expect(repaired.extra).toBe(true);
+    expect(Object.hasOwn(repaired, "count")).toBe(false);
     expect(Object.hasOwn(repaired, "__proto__")).toBe(true);
     expect(Object.getPrototypeOf(repaired)).toBe(Object.prototype);
   });
@@ -112,16 +96,11 @@ describe("coerceToolInput", () => {
       return { output: coerceToolInput(input, schema, (repair) => repairs.push(repair)), repairs };
     };
 
-    test("drops null for an optional field whose type excludes null, and records it", () => {
-      expect(repairsOf({ path: "a.ts", old_string: "x", new_string: "y", replace_all: null, nested: { limit: null } })).toEqual({
-        output: { path: "a.ts", old_string: "x", new_string: "y", nested: {} },
+    test("drops only optional non-nullable nulls, including nested fields", () => {
+      expect(repairsOf({ path: "a.ts", old_string: null, new_string: "y", note: null, replace_all: null, nested: { limit: null } })).toEqual({
+        output: { path: "a.ts", old_string: null, new_string: "y", note: null, nested: {} },
         repairs: [{ kind: "dropped_null", path: "replace_all" }, { kind: "dropped_null", path: "nested.limit" }],
       });
-    });
-
-    test("keeps null for a required field or a nullable one, for validation to judge", () => {
-      const input = { path: "a.ts", old_string: null, new_string: "y", note: null };
-      expect(repairsOf(input)).toEqual({ output: input, repairs: [] });
     });
 
     test("maps a synonym with the identical meaning onto the declared key", () => {
@@ -182,16 +161,20 @@ describe("coerceToolInput", () => {
           count: { type: "integer" },
           all: { type: "boolean" },
           tags: { type: "array", items: { type: "string" } },
+          nums: { type: "array", items: { type: "number" } },
           options: { type: "object", properties: { depth: { type: "integer" } } },
         },
       };
-      expect(repairsOf({ limit: " +2.5 ", count: "3", all: "TRUE", tags: "[\"a\"]", options: "{\"depth\": \"2\"}" }, schema)).toEqual({
-        output: { limit: 2.5, count: 3, all: true, tags: ["a"], options: { depth: 2 } },
+      expect(repairsOf({ limit: " +2.5 ", count: "3", all: "TRUE", tags: '["a"]', nums: '["1","2"]', options: "{\"depth\": \"2\"}" }, schema)).toEqual({
+        output: { limit: 2.5, count: 3, all: true, tags: ["a"], nums: [1, 2], options: { depth: 2 } },
         repairs: [
           { kind: "parsed_value", path: "limit", type: "number" },
           { kind: "parsed_value", path: "count", type: "integer" },
           { kind: "parsed_value", path: "all", type: "boolean" },
           { kind: "parsed_value", path: "tags", type: "array" },
+          { kind: "parsed_value", path: "nums", type: "array" },
+          { kind: "parsed_value", path: "nums.0", type: "number" },
+          { kind: "parsed_value", path: "nums.1", type: "number" },
           { kind: "parsed_value", path: "options", type: "object" },
           { kind: "parsed_value", path: "options.depth", type: "integer" },
         ],
@@ -264,106 +247,32 @@ describe("coerceToolInput", () => {
         repairs: [{ kind: "decoded_escapes", path: "nested.text" }],
       });
     });
-
-    test("keeps any other unknown key, which could change the call's meaning", () => {
-      const input = { path: "a.ts", old_string: "x", new_string: "y", literal: true, count: true };
-      expect(repairsOf(input)).toEqual({ output: input, repairs: [] });
-    });
   });
 
-  describe("number", () => {
-    const schema = { type: "object", properties: { n: { type: "number" } } };
-
-    test("coerces numeric string to number", () => {
-      expect(coerceToolInput({ n: "42" }, schema)).toEqual({ n: 42 });
-    });
-
-    test("trims whitespace before parsing", () => {
-      expect(coerceToolInput({ n: "  42 " }, schema)).toEqual({ n: 42 });
-    });
-
-    test("leaves non-numeric string unchanged", () => {
-      expect(coerceToolInput({ n: "abc" }, schema)).toEqual({ n: "abc" });
-    });
-
-    test("leaves empty string unchanged", () => {
-      expect(coerceToolInput({ n: "" }, schema)).toEqual({ n: "" });
-    });
-
-    test("does not coerce a number that arrived as a non-string", () => {
-      const input = { n: 42 };
-      const out = coerceToolInput(input, schema);
-      expect(out).toBe(input);
-    });
-
-    test("preserves NaN/Infinity strings as-is", () => {
-      expect(coerceToolInput({ n: "NaN" }, schema)).toEqual({ n: "NaN" });
-      expect(coerceToolInput({ n: "Infinity" }, schema)).toEqual({ n: "Infinity" });
-    });
+  test("leaves empty, overflowing, and fractional integer inputs for validation", () => {
+    const schema = { type: "object", properties: {
+      empty: { type: "number" }, invalid: { type: "number" }, overflow: { type: "number" }, count: { type: "integer" },
+    } };
+    const input = { empty: "", invalid: "Infinity", overflow: "1e999", count: 3.9 };
+    expect(coerceToolInput(input, schema)).toBe(input);
   });
 
-  describe("integer", () => {
-    const schema = { type: "object", properties: { n: { type: "integer" } } };
-
-    test("coerces integer string to integer", () => {
-      expect(coerceToolInput({ n: "42" }, schema)).toEqual({ n: 42 });
-    });
-
-    test("leaves fractional string unchanged (integer rejects floats)", () => {
-      expect(coerceToolInput({ n: "3.9" }, schema)).toEqual({ n: "3.9" });
-    });
-
-    test("leaves fractional number unchanged", () => {
-      const input = { n: 3.9 };
-      const out = coerceToolInput(input, schema);
-      expect(out).toBe(input);
-    });
-
-  });
-
-  describe("boolean", () => {
+  test("recognizes padded false but not numeric boolean aliases", () => {
     const schema = { type: "object", properties: { flag: { type: "boolean" } } };
-
-    test("coerces 'true' to true", () => {
-      expect(coerceToolInput({ flag: "true" }, schema)).toEqual({ flag: true });
-    });
-
-    test("is case-insensitive", () => {
-      expect(coerceToolInput({ flag: "TRUE" }, schema)).toEqual({ flag: true });
-      expect(coerceToolInput({ flag: "False" }, schema)).toEqual({ flag: false });
-    });
-
-    test("trims whitespace", () => {
-      expect(coerceToolInput({ flag: "  true  " }, schema)).toEqual({ flag: true });
-    });
-
-    test("does not coerce '1' / '0' / 'yes' / 'no' — too ambiguous", () => {
-      expect(coerceToolInput({ flag: "1" }, schema)).toEqual({ flag: "1" });
-      expect(coerceToolInput({ flag: "yes" }, schema)).toEqual({ flag: "yes" });
-    });
-
+    expect(coerceToolInput({ flag: " False " }, schema)).toEqual({ flag: false });
+    expect(coerceToolInput({ flag: "1" }, schema)).toEqual({ flag: "1" });
   });
 
   describe("string", () => {
     const schema = { type: "object", properties: { name: { type: "string" } } };
 
-    test("reads numbers, booleans, and a one-item list as a string", () => {
-      expect(coerceToolInput({ name: 42 }, schema)).toEqual({ name: "42" });
+    test("reads booleans and a one-item list as a string", () => {
       expect(coerceToolInput({ name: false }, schema)).toEqual({ name: "false" });
       expect(coerceToolInput({ name: ["ada"] }, schema)).toEqual({ name: "ada" });
     });
-
   });
 
   describe("array", () => {
-    test("wraps a bare scalar into a single-element array when the items kind matches", () => {
-      const schema = {
-        type: "object",
-        properties: { tags: { type: "array", items: { type: "string" } } },
-      };
-      expect(coerceToolInput({ tags: "alpha" }, schema)).toEqual({ tags: ["alpha"] });
-    });
-
     test("reports each wrap through the observer with the field path", () => {
       const schema = {
         type: "object",
@@ -430,22 +339,6 @@ describe("coerceToolInput", () => {
       expect(out).toBe(input);
     });
 
-    test("coerces primitive items inside an array", () => {
-      const schema = {
-        type: "object",
-        properties: { nums: { type: "array", items: { type: "number" } } },
-      };
-      expect(coerceToolInput({ nums: ["1", "2", "3"] }, schema)).toEqual({ nums: [1, 2, 3] });
-    });
-
-    test("parses JSON-array string and coerces items", () => {
-      const schema = {
-        type: "object",
-        properties: { nums: { type: "array", items: { type: "number" } } },
-      };
-      expect(coerceToolInput({ nums: "[\"1\", \"2\", \"3\"]" }, schema)).toEqual({ nums: [1, 2, 3] });
-    });
-
     test("recurses into object items", () => {
       const schema = {
         type: "object",
@@ -473,37 +366,6 @@ describe("coerceToolInput", () => {
   });
 
   describe("object", () => {
-    test("recurses into nested object properties", () => {
-      const schema = {
-        type: "object",
-        properties: {
-          config: {
-            type: "object",
-            properties: {
-              retries: { type: "number" },
-              verbose: { type: "boolean" },
-            },
-          },
-        },
-      };
-      const out = coerceToolInput({ config: { retries: "3", verbose: "true" } }, schema);
-      expect(out).toEqual({ config: { retries: 3, verbose: true } });
-    });
-
-    test("parses JSON-object string and recurses", () => {
-      const schema = {
-        type: "object",
-        properties: {
-          config: {
-            type: "object",
-            properties: { retries: { type: "number" } },
-          },
-        },
-      };
-      const out = coerceToolInput({ config: "{\"retries\": \"3\"}" }, schema);
-      expect(out).toEqual({ config: { retries: 3 } });
-    });
-
     test("leaves invalid JSON-object string unchanged", () => {
       const schema = {
         type: "object",
@@ -560,32 +422,6 @@ describe("coerceToolInput", () => {
       const text = { result: { kind: "text", value: '{"count":"2"}' } };
       expect(coerceToolInput(text, schema)).toBe(text);
     });
-    
-
-    
-
-    test("repairs a stringified JSON array of objects", () => {
-      const schema = {
-        type: "object",
-        properties: {
-          entries: {
-            type: "array",
-            items: {
-              type: "object",
-              properties: {
-                content: { type: "string" },
-                status: { type: "string" },
-              },
-            },
-          },
-        },
-      };
-      const out = coerceToolInput(
-        { entries: "[{\"content\": \"a\", \"status\": \"pending\"}]" },
-        schema,
-      );
-      expect(out).toEqual({ entries: [{ content: "a", status: "pending" }] });
-    });
   });
 
   describe("single-wrapper unwrap", () => {
@@ -605,7 +441,7 @@ describe("coerceToolInput", () => {
     });
 
     test("does not unwrap when the wrapper name is a declared property", () => {
-      const inputSchema = { type: "object", properties: { content: { type: "object" } } };
+      const inputSchema = { type: "object", properties: { content: { type: "object" }, count: { type: "number" } }, required: ["count"] };
       const input = { content: { summary: "x" } };
       expect(coerceToolInput(input, inputSchema)).toBe(input);
     });
@@ -616,7 +452,7 @@ describe("coerceToolInput", () => {
     });
 
     test("does not unwrap an unknown single key", () => {
-      const input = { summary: "x" };
+      const input = { unknown: { summary: "x" } };
       expect(coerceToolInput(input, schema)).toBe(input);
     });
   });

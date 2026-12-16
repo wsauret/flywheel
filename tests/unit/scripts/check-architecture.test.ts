@@ -75,10 +75,6 @@ function twoModuleLoop(typeOnly: boolean): Model {
 }
 
 describe("module-cycle", () => {
-  it("names sibling modules that use each other through values", () => {
-    expect(keys(twoModuleLoop(false), "module-cycle")).toEqual(["p::cycle::a,p::cycle::b"]);
-  });
-
   it("ignores a circle that only type-only references close", () => {
     expect(keys(twoModuleLoop(true), "module-cycle")).toEqual([]);
   });
@@ -139,30 +135,23 @@ describe("tangle", () => {
   });
 });
 
-// A counter whose own method works on both fields, and an outside function
-// that uses `total`.
-function counter(copies: boolean): Model {
-  const b = new ModelBuilder();
-  const home = b.module("field/counter");
-  const users = b.module("field/users");
-  const owner = b.item(home, "Counter", "type");
-  const total = b.item(home, "Counter::total", "field", owner);
-  const stepField = b.item(home, "Counter::step", "field", owner);
-  const bump = b.item(home, "Counter::bump", "function", owner, true);
-  b.use(home, bump, total);
-  b.use(home, bump, stepField);
-  const reset = b.item(users, "reset", "function");
-  b.use(users, reset, total, { copies });
-  return b.model();
-}
-
 describe("field-leak", () => {
-  it("names a field that outside code writes", () => {
-    expect(keys(counter(false), "field-leak")).toEqual(["p::field::counter::Counter::total"]);
-  });
-
-  it("ignores a field that outside code only reads", () => {
-    expect(keys(counter(true), "field-leak")).toEqual([]);
+  it("reports the field written outside the counter but not the one only read", () => {
+    const b = new ModelBuilder();
+    const home = b.module("field/counter");
+    const users = b.module("field/users");
+    const owner = b.item(home, "Counter", "type");
+    const total = b.item(home, "Counter::total", "field", owner);
+    const step = b.item(home, "Counter::step", "field", owner);
+    const limit = b.item(home, "Counter::limit", "field", owner);
+    const bump = b.item(home, "Counter::bump", "function", owner, true);
+    b.use(home, bump, total);
+    b.use(home, bump, step);
+    b.use(home, bump, limit);
+    const reset = b.item(users, "reset", "function");
+    b.use(users, reset, total);
+    b.use(users, reset, limit, { copies: true });
+    expect(keys(b.model(), "field-leak")).toEqual(["p::field::counter::Counter::total"]);
   });
 });
 
@@ -209,7 +198,9 @@ describe("wide-directory and long-file", () => {
 
 describe("renderFinding", () => {
   it("prints the message, the location, the notes, and the circle", () => {
-    const [finding] = check(twoModuleLoop(false));
+    const cycles = check(twoModuleLoop(false)).filter((finding) => finding.lint === "module-cycle");
+    expect(cycles.map((finding) => finding.key)).toEqual(["p::cycle::a,p::cycle::b"]);
+    const [finding] = cycles;
     expect(renderFinding(finding!).split("\n")).toEqual([
       "error[module-cycle]: 2 modules in `p::cycle` use each other in a circle",
       "  --> src/cycle/a.ts:1:1",
@@ -232,30 +223,16 @@ describe("reconcile", () => {
   const finding = (lint: Finding["lint"], key: string): Finding => ({ lint, key, message: "", location: null, notes: [], picture: { kind: "bar", label: "", length: 0, most: 0 } });
   const entry = (lint: Finding["lint"], key: string): KnownFinding => ({ lint, key, reason: "reviewed" });
 
-  it("passes a finding that an entry names", () => {
-    expect(reconcile([finding("field-leak", "p::A::x")], [entry("field-leak", "p::A::x")])).toEqual({ unknown: [], stale: [] });
-  });
-
-  it("reports a finding that no entry names", () => {
-    const fresh = finding("module-cycle", "p::a,p::b");
-    expect(reconcile([fresh], [entry("field-leak", "p::a")])).toEqual({ unknown: [fresh], stale: [entry("field-leak", "p::a")] });
-  });
-
-  it("reports an entry that no finding matches", () => {
-    expect(reconcile([], [entry("shallow-module", "p::util")])).toEqual({ unknown: [], stale: [entry("shallow-module", "p::util")] });
-  });
-
-  it("reports a circle that grew, split, or replaced a listed one, and the listed one as stale", () => {
-    const listed = entry("module-cycle", "p::a,p::b");
-    for (const now of [["p::a,p::b,p::c"], ["p::b,p::c"], ["p::a,p::x", "p::b,p::y"]]) {
-      const found = now.map((key) => finding("module-cycle", key));
-      expect(reconcile(found, [listed])).toEqual({ unknown: found, stale: [listed] });
-    }
-  });
-
-  it("matches other findings by the whole key", () => {
+  it("matches only the same rule and whole key, reporting new findings and stale entries together", () => {
+    const known = entry("field-leak", "p::A::xy");
+    const stale = entry("module-cycle", "p::a,p::b");
+    const grown = finding("module-cycle", "p::a,p::b,p::c");
+    const differentRule = finding("tangle", stale.key);
     const leak = finding("field-leak", "p::A::x");
-    expect(reconcile([leak], [entry("field-leak", "p::A::x,p::A::y")]).unknown).toEqual([leak]);
+    expect(reconcile([finding(known.lint, known.key), grown, differentRule, leak], [known, stale])).toEqual({
+      unknown: [grown, differentRule, leak],
+      stale: [stale],
+    });
   });
 });
 

@@ -152,7 +152,7 @@ test("the list reveals its selected row on first show, not on updates or later s
   } finally { mounted.dispose() }
 })
 
-test("a search shows title matches at once and chats found by their messages below them, without moving or replacing a row", async () => {
+test("search matches title prefixes immediately and adds message results for longer words without replacing rows", async () => {
   const answers: Array<PromiseWithResolvers<{ chats: { sessionId: string; entryId: string; snippet: string; excerpt?: { source: "checkpoint"; text: string } }[] }>> = []
   const signals: AbortSignal[] = []
   const mounted = (await loadBudgetRenderFixture()).mountSessionListSearch((_query, signal) => {
@@ -165,6 +165,16 @@ test("a search shows title matches at once and chats found by their messages bel
   try {
     // The list brings the message index current as it opens.
     assert.equal(mounted.prepared(), 1)
+    mounted.setFilter("pipe kaf")
+    assert.deepEqual(mounted.rowOrder(), ["kafka"], "each word can match a different title prefix")
+    mounted.setFilter("afka")
+    assert.deepEqual(mounted.rowOrder(), [], "a word inside a title word is not a match")
+    mounted.setFilter("ot")
+    assert.deepEqual(mounted.rowOrder(), ["other"])
+    await pause()
+    assert.equal(answers.length, 0, "a two-letter word does not search the messages")
+    assert.doesNotMatch(mounted.text(), /Searching messages/)
+
     mounted.setFilter("kafk")
     assert.deepEqual(mounted.rowOrder(), ["kafka"])
     const titleRow = mounted.row("kafka")
@@ -213,26 +223,6 @@ test("a search shows title matches at once and chats found by their messages bel
 
     mounted.setFilter("")
     assert.deepEqual(mounted.rowOrder(), ["kafka", "other", "third"])
-  } finally { mounted.dispose() }
-})
-
-test("a title matches when each typed word starts one of its words, and a word too short to search the messages asks nothing", async () => {
-  const queries: string[] = []
-  const mounted = (await loadBudgetRenderFixture()).mountSessionListSearch((query) => {
-    queries.push(query)
-    return Promise.resolve({ chats: [] })
-  })
-  const pause = () => new Promise<void>((resolve) => { setTimeout(resolve, 1) })
-  try {
-    mounted.setFilter("pipe kaf")
-    assert.deepEqual(mounted.rowOrder(), ["kafka"])
-    mounted.setFilter("afka")
-    assert.deepEqual(mounted.rowOrder(), [], "a word inside a title word is not a match")
-    mounted.setFilter("ot")
-    assert.deepEqual(mounted.rowOrder(), ["other"])
-    await pause()
-    assert.ok(!queries.includes("ot"), "a two-letter word does not search the messages")
-    assert.doesNotMatch(mounted.text(), /Searching messages/)
   } finally { mounted.dispose() }
 })
 

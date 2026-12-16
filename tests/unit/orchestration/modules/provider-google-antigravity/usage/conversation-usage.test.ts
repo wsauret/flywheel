@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite"
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { join } from "node:path"
 import { Log } from "../../../../../../src/infra/diagnostics/log.js"
-import { createUsageLedger, readConversationRows, type ConversationRead } from "../../../../../../src/orchestration/modules/provider-google-antigravity/usage/conversation-usage.js"
+import { createUsageLedger, readConversationRows } from "../../../../../../src/orchestration/modules/provider-google-antigravity/usage/conversation-usage.js"
 import { temporaryDirectories } from "../../../../../helpers/directories.js"
 
 const temporary = temporaryDirectories()
@@ -54,7 +54,7 @@ function row(idx: number, counts: Counts, body = false): Uint8Array {
 }
 
 /** A conversation database as agy keeps it: WAL mode, held open by its writer. */
-function conversation(rows: readonly Uint8Array[] = []) {
+function conversation() {
   const path = join(temporary("antigravity-conversation-"), "c.db")
   const writer = new Database(path)
   writer.run("PRAGMA journal_mode = WAL")
@@ -63,45 +63,8 @@ function conversation(rows: readonly Uint8Array[] = []) {
   const add = (...added: readonly Uint8Array[]) => {
     for (const data of added) writer.query("INSERT INTO gen_metadata (idx, size, data) VALUES (?, 0, ?)").run(next++, data)
   }
-  add(...rows)
   return { path, add, close: () => { writer.close() } }
 }
-
-describe("agy conversation usage", () => {
-  test("reads the usage of each row after a position from a database that its writer holds open", () => {
-    const db = conversation([row(0, { input: 4772, output: 1 }), row(1, { input: 2120, output: 30, cacheRead: 2732 })])
-    db.add(row(2, { input: 2132, output: 54, cacheRead: 2823, thoughts: 20 }, true))
-    try {
-      expect(readConversationRows(db.path, 0)).toEqual({
-        kind: "rows",
-        lastIdx: 2,
-        rows: [
-          { inputTokens: 2120, cacheReadTokens: 2732, outputTokens: 30, reasoningTokens: 0 },
-          { inputTokens: 2132, cacheReadTokens: 2823, outputTokens: 54, reasoningTokens: 20 },
-        ],
-      })
-      expect(readConversationRows(db.path, 2)).toEqual({ kind: "rows", lastIdx: 2, rows: [] })
-      // The writer still owns the database: it can write the next row.
-      db.add(row(3, { input: 1, output: 1 }))
-      expect(readConversationRows(db.path, 2)).toMatchObject({ lastIdx: 3 })
-    } finally {
-      db.close()
-    }
-  })
-
-  test("a missing database and a row that does not decode are unreadable, and a read past an undecodable row moves past it", () => {
-    expect(readConversationRows(join(temporary("antigravity-conversation-"), "none.db"), -1)).toEqual({ kind: "unreadable", reason: "no-database", lastIdx: -1 })
-    const db = conversation([row(0, { input: 10, output: 1 }), Uint8Array.from([0x0a, 0x05, 0x01])])
-    try {
-      expect(readConversationRows(db.path, -1)).toEqual({ kind: "unreadable", reason: "undecodable-row", lastIdx: 1 })
-      // A row without its input count is not a model request's usage.
-      db.add(message([1, message([4, message([3, 5])])]))
-      expect(readConversationRows(db.path, 1)).toEqual({ kind: "unreadable", reason: "undecodable-row", lastIdx: 2 })
-    } finally {
-      db.close()
-    }
-  })
-})
 
 describe("usage ledger of one engine session", () => {
   const ids = { processId: "p1", sessionId: "s1" }
@@ -113,7 +76,7 @@ describe("usage ledger of one engine session", () => {
     return { ledger, reads }
   }
 
-  test("each settled request sums its own rows, and a prompt whose rows match its aggregate records nothing", () => {
+  test("settlements advance across prompts but only the prompt with a mismatched aggregate warns", () => {
     const db = conversation()
     try {
       const { ledger, reads } = ledgerOf(db.path)
@@ -121,24 +84,17 @@ describe("usage ledger of one engine session", () => {
       db.add(row(0, { input: 2120, output: 30, cacheRead: 2732 }))
       expect(ledger.settle(4882)).toEqual({ inputTokens: 2120, cacheReadTokens: 2732, outputTokens: 30, reasoningTokens: 0 })
       // Two model requests of one Flywheel request, such as one around a call that agy runs itself.
-      db.add(row(1, { input: 2132, output: 54, cacheRead: 2823, thoughts: 4 }), row(2, { input: 100, output: 6, cacheRead: 5000 }))
+      db.add(row(1, { input: 2132, output: 54, cacheRead: 2823, thoughts: 4 }), row(2, { input: 100, output: 6, cacheRead: 5000 }, true))
       expect(ledger.settle(5106)).toEqual({ inputTokens: 2232, cacheReadTokens: 7823, outputTokens: 60, reasoningTokens: 4 })
       ledger.endPrompt({ inputTokens: 4352, outputTokens: 90, cachedReadTokens: 10555, cachedWriteTokens: 0, thoughtTokens: 4, totalTokens: 14997 })
       expect(reads).toEqual([-1, 0])
+      expect(readConversationRows(db.path, 2)).toEqual({ kind: "rows", lastIdx: 2, rows: [] })
       expect(warn).not.toHaveBeenCalled()
-      ledger.close()
-    } finally {
-      db.close()
-    }
-  })
 
-  test("a prompt whose rows differ from its aggregate records one warning with numbers only", () => {
-    const db = conversation()
-    try {
-      const { ledger } = ledgerOf(db.path)
       ledger.startPrompt()
-      db.add(row(0, { input: 4772, output: 1 }))
+      db.add(row(3, { input: 4772, output: 1 }))
       expect(ledger.settle(4773)).toEqual({ inputTokens: 4772, cacheReadTokens: 0, outputTokens: 1, reasoningTokens: 0 })
+      expect(reads).toEqual([-1, 0, 2])
       ledger.endPrompt({ inputTokens: 4000, outputTokens: 1, cachedReadTokens: 772, cachedWriteTokens: 0, thoughtTokens: 0, totalTokens: 4773 })
       expect(warn.mock.calls).toEqual([[expect.any(String), { ...ids, reason: "aggregate-differs", rowInput: 4772, rowCacheRead: 0, rowOutput: 1, input: 4000, cacheRead: 772, cacheWrite: 0, output: 1 }]])
       ledger.close()
@@ -147,24 +103,40 @@ describe("usage ledger of one engine session", () => {
     }
   })
 
-  const fallbacks: ReadonlyArray<readonly [string, (afterIdx: number) => ConversationRead, number, string]> = [
-    ["the database is missing", (afterIdx) => ({ kind: "unreadable", reason: "no-database", lastIdx: afterIdx }), 1000, "no-database"],
-    ["a row does not decode", () => ({ kind: "unreadable", reason: "undecodable-row", lastIdx: 0 }), 1000, "undecodable-row"],
-    ["agy reported a model request but recorded no row", (afterIdx) => ({ kind: "rows", lastIdx: afterIdx, rows: [] }), 1000, "no-row"],
-    ["the newest row's total differs from agy's occupancy report", () => ({ kind: "rows", lastIdx: 0, rows: [{ inputTokens: 900, cacheReadTokens: 0, outputTokens: 10, reasoningTokens: 0 }] }), 1000, "occupancy-differs"],
-  ]
-  test.each(fallbacks)("a request settles without row usage when %s, and repeats of that record once and then count", (_name, read, used, reason) => {
-    const ledger = createUsageLedger({ ...ids, read })
-    ledger.startPrompt()
-    expect(ledger.settle(used)).toBeUndefined()
-    expect(ledger.settle(used)).toBeUndefined()
-    expect(warn.mock.calls).toEqual([[expect.any(String), expect.objectContaining({ ...ids, reason })]])
-    // A prompt with a request whose rows were not read has no sum to compare with its aggregate.
-    if (reason === "no-database" || reason === "undecodable-row") {
+  test("a missing database leaves the cursor in place", () => {
+    expect(readConversationRows(join(temporary("antigravity-conversation-"), "none.db"), 4)).toEqual({ kind: "unreadable", reason: "no-database", lastIdx: 4 })
+  })
+
+  test("an unreadable row excludes its prompt from aggregate comparison and repeated warnings are counted once", () => {
+    const db = conversation()
+    try {
+      const { ledger, reads } = ledgerOf(db.path)
+      ledger.startPrompt()
+      const truncated = Uint8Array.from([0x0a, 0x05, 0x01])
+      db.add(row(0, { input: 10, output: 1 }), truncated)
+      expect(ledger.settle(1000)).toBeUndefined()
+      // A row without an input count is not a model request's usage.
+      db.add(message([1, message([4, message([3, 5])])]))
+      expect(ledger.settle(1000)).toBeUndefined()
+      expect(reads).toEqual([-1, 1])
+      expect(readConversationRows(db.path, 1)).toEqual({ kind: "unreadable", reason: "undecodable-row", lastIdx: 2 })
       ledger.endPrompt({ inputTokens: 1, outputTokens: 1, cachedReadTokens: 0, cachedWriteTokens: 0, thoughtTokens: 0, totalTokens: 2 })
-      expect(warn).toHaveBeenCalledTimes(1)
+      expect(warn.mock.calls).toEqual([[expect.any(String), { ...ids, reason: "undecodable-row" }]])
+      ledger.close()
+      expect(warn.mock.calls[1]).toEqual([expect.any(String), { ...ids, reason: "undecodable-row", count: 1, windowMs: expect.any(Number) }])
+    } finally {
+      db.close()
     }
+  })
+
+  test.each([
+    ["no row", [], { reason: "no-row", used: 1000 }],
+    ["a different occupancy", [{ inputTokens: 900, cacheReadTokens: 0, outputTokens: 10, reasoningTokens: 0 }], { reason: "occupancy-differs", used: 1000, rows: 1, rowTotal: 910 }],
+  ] as const)("a request settles without usage when agy recorded %s", (_name, rows, warning) => {
+    const ledger = createUsageLedger({ ...ids, read: () => ({ kind: "rows", lastIdx: rows.length - 1, rows }) })
+    ledger.startPrompt()
+    expect(ledger.settle(1000)).toBeUndefined()
     ledger.close()
-    expect(warn.mock.calls[1]).toEqual([expect.any(String), { ...ids, reason, count: 1, windowMs: expect.any(Number) }])
+    expect(warn.mock.calls).toEqual([[expect.any(String), { ...ids, ...warning }]])
   })
 })

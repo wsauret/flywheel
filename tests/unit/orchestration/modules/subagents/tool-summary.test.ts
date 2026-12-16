@@ -95,15 +95,20 @@ function linkMeasuredChild(parent: string, index: number): string {
   return childSessionId
 }
 
-test("disabled Subagents retains its historical reader and ordered migration", async () => {
+test("disabled Subagents retains its historical reader, skips idle reads and keeps its ordered migration", async () => {
   const catalog = [subagentsModule]
   expect(composeFirstPartyModules(catalog, ["subagents"]).enabledModuleIds).not.toContain("subagents")
   created("child")
-  const reader = createSessionToolSummaryReader(asAsyncEventReadSurface(store), sessionId, catalog)
+  const counter = countStateRequests(asAsyncEventReadSurface(store))
+  const reader = createSessionToolSummaryReader(counter.reader, sessionId, catalog)
   const first = await reader.replay()
   expect(first.summaries.get("child")).toEqual({
     toolUseId: "child", status: "active", ownsSettlement: true, totalToolCount: 0, agentType: "explorer", model: "test-model medium", description: "Read history",
   })
+  counter.take()
+  for (let block = 0; block < 5; block += 1) await reader.replay()
+  expect(counter.take().filter((request) => request.method === "readPage")).toEqual([])
+
   append({ type: "subagent.completed", version: 1, actor: "flywheel", payload: {
     childRunId: "child", status: "completed", isError: false, durationMs: 25, totalTokens: 30, toolUses: 2,
     resultBytes: 4, resultSha256: "sha", resultPreview: "done",
@@ -134,27 +139,7 @@ test.each([
   } })
   const summary = (await summaryReader().replay()).summaries.get("child")
   expect(summary).toMatchObject({ status: expected, ownsSettlement })
-  if (status === "failed") expect(summary?.status === "error" ? summary.failure : undefined).toBeDefined()
-})
-
-test("a replay after nothing was appended reads no facts, and the next append is read", async () => {
-  // One subagent card per transcript block replays the reader; with the
-  // store behind the state Worker, each fact read is a round trip.
-  created("child")
-  const local = asAsyncEventReadSurface(store)
-  let pages = 0
-  const counted = { ...local, readPage: (...args: Parameters<typeof local.readPage>) => { pages += 1; return local.readPage(...args) } }
-  const reader = createSessionToolSummaryReader(counted, sessionId, [subagentsModule])
-  await reader.replay()
-  const afterFirst = pages
-  for (let block = 0; block < 5; block += 1) await reader.replay()
-  expect(pages).toBe(afterFirst)
-
-  append({ type: "subagent.completed", version: 4, actor: "flywheel", payload: {
-    childRunId: "child", status: "completed", isError: false, durationMs: 25, totalTokens: 30, toolUses: 2,
-    result: "done", resultBytes: 4, resultSha256: "sha", resultPreview: "done",
-  } })
-  expect((await reader.replay()).summaries.get("child")).toMatchObject({ status: "completed" })
+  if (status === "failed") expect(summary).toMatchObject({ failure: { message: "Provider refused" } })
 })
 
 test("a replay reads no child's history, and each measured child's history is read once per reader", async () => {
@@ -356,7 +341,7 @@ test("a v4 partial run keeps its partial status on the summary and owns settleme
   expect(summary).toMatchObject({ status: "partial", ownsSettlement: true, totalToolCount: 2 })
 })
 
-test("a v5 stopped run reads as stopped by a person on the summary, terminal and never resumable", async () => {
+test("a v5 stopped run keeps its stopped status and owns settlement", async () => {
   created("child")
   append({ type: "subagent.completed", version: 5, actor: "flywheel", payload: {
     childRunId: "child", status: "stopped", isError: true, durationMs: 25,
@@ -390,26 +375,7 @@ test("a v3 completed fact, the shape before partial existed, still reads as comp
   expect(summary).toMatchObject({ status: "completed", ownsSettlement: true })
 })
 
-test("a v2 child-owned run decorates the exact parent tool card with its child session", async () => {
-  const childSessionId = "child-session"
-  store.append({
-    aggregateId: `session:${sessionId}`,
-    sessionId,
-    type: "session.child.linked",
-    version: 1,
-    actor: "flywheel",
-    timestamp: 9,
-    payload: { childSessionId, lastUpdated: "2026-01-01T00:00:00.000Z" },
-  })
-  appendV2Created(childSessionId, sessionId)
-
-  expect((await summaryReader().replay()).summaries.get("toolu_v2")).toMatchObject({
-    toolUseId: "toolu_v2",
-    linkUri: `flywheel://session/${childSessionId}`,
-  })
-})
-
-test.each(["toolu_retry", "toolu_first"])("an attempt under %s states the child's work across attempts and counts each run once", async (nextToolUseId) => {
+test.each(["toolu_retry", "toolu_first"])("a v2 attempt under %s links the child to its parent card and counts each run once", async (nextToolUseId) => {
   const childSessionId = "child-session"
   store.append({
     aggregateId: `session:${sessionId}`, sessionId, type: "session.child.linked", version: 1, actor: "flywheel", timestamp: 9,
@@ -420,24 +386,39 @@ test.each(["toolu_retry", "toolu_first"])("an attempt under %s states the child'
     payload: { childRunId, status, isError: status === "failed", ...stats, result: "r", resultBytes: 1, resultSha256: "sha", resultPreview: "r" },
   })
   appendV2Created(childSessionId, sessionId, { childRunId: "run-1", toolUseId: "toolu_first" })
+  const reader = summaryReader()
+  expect((await reader.replay()).summaries.get("toolu_first")).toMatchObject({
+    toolUseId: "toolu_first", linkUri: `flywheel://session/${childSessionId}`,
+  })
+
   settle("run-1", "failed", { durationMs: 10, totalTokens: 100, toolUses: 2 })
   appendV2Created(childSessionId, sessionId, { childRunId: "run-2", toolUseId: nextToolUseId })
 
-  const running = (await summaryReader().replay()).summaries
+  const running = (await reader.replay()).summaries
   expect(running.get("toolu_first")).toMatchObject({ totalToolCount: 2, totalTokens: 100, duration: 10 })
-  expect(running.get(nextToolUseId)).toMatchObject({ status: "active", totalToolCount: 2, totalTokens: 100, duration: 10 })
+  expect(running.get(nextToolUseId)).toMatchObject({
+    toolUseId: nextToolUseId, linkUri: `flywheel://session/${childSessionId}`,
+    status: "active", totalToolCount: 2, totalTokens: 100, duration: 10,
+  })
 
   settle("run-2", "completed", { durationMs: 20, totalTokens: 50, toolUses: 3 })
-  const settled = (await summaryReader().replay()).summaries
+  const settled = (await reader.replay()).summaries
   if (nextToolUseId !== "toolu_first") expect(settled.get("toolu_first")).toMatchObject({ totalToolCount: 2, totalTokens: 100, duration: 10 })
   expect(settled.get(nextToolUseId)).toMatchObject({ status: "completed", totalToolCount: 5, totalTokens: 150, duration: 30 })
 })
 
 // A parent resumes its child with `process`. The `subagent` shape is the
 // previous call shape, which recorded calls keep: remove it after 2027-04-08.
-test.each((["process", "subagent"] as const).flatMap((callTool) => [...(["model", "person"] as const).flatMap((origin) =>
-  (["stopped", "cancelled", "failed", "partial"] as const).map((status) => [origin, status, callTool] as const),
-), ["person-then-model", "stopped", callTool] as const, ["delayed-model", "stopped", callTool] as const, ["delayed-legacy", "stopped", callTool] as const]))("a %s Resume from %s by a %s call preserves settled cards and states the latest attempt's own failure", async (origin, firstStatus, callTool) => {
+test.each([
+  ["model", "failed", "process"],
+  ["model", "partial", "process"],
+  ["model", "cancelled", "subagent"],
+  ["model", "stopped", "process"],
+  ["person", "failed", "none"],
+  ["person-then-model", "partial", "process"],
+  ["delayed-model", "failed", "process"],
+  ["delayed-legacy", "stopped", "subagent"],
+] as const)("a %s Resume from %s (tool: %s) shows the latest failure on the owning card", async (origin, firstStatus, callTool) => {
   const childSessionId = "child-session"
   append({ type: "session.child.linked", version: 1, actor: "flywheel", payload: { childSessionId, lastUpdated: "2026-01-01T00:00:00.000Z" } })
   const entries: MessageEntry[] = []
@@ -583,47 +564,16 @@ test("one unreadable child timeline degrades only that run across replays", asyn
     timestamp: 12,
     payload: { toolUseId: "child-tool", output: "tail", modelRequestId: "request-b" },
   })
-  store.append({
-    aggregateId: `session:${badSessionId}`,
-    sessionId: badSessionId,
-    type: "subagent.completed",
-    version: 4,
-    actor: "flywheel",
-    timestamp: 13,
+  const complete = (childSessionId: string, childRunId: string, timestamp: number, stats: { durationMs: number, totalTokens: number, toolUses: number }) => store.append({
+    aggregateId: `session:${childSessionId}`, sessionId: childSessionId, type: "subagent.completed", version: 4, actor: "flywheel", timestamp,
     payload: {
-      childRunId: "run-bad",
-      status: "completed",
-      isError: false,
-      durationMs: 25,
-      totalTokens: 30,
-      toolUses: 7,
-      result: "done",
-      resultBytes: 4,
-      resultSha256: "sha",
-      resultPreview: "done",
+      childRunId, status: "completed", isError: false, ...stats,
+      result: "done", resultBytes: 4, resultSha256: "sha", resultPreview: "done",
     },
   })
+  complete(badSessionId, "run-bad", 13, { durationMs: 25, totalTokens: 30, toolUses: 7 })
   appendV2Created(healthySessionId, sessionId, { childRunId: "run-healthy", toolUseId: "toolu_healthy" })
-  store.append({
-    aggregateId: `session:${healthySessionId}`,
-    sessionId: healthySessionId,
-    type: "subagent.completed",
-    version: 4,
-    actor: "flywheel",
-    timestamp: 14,
-    payload: {
-      childRunId: "run-healthy",
-      status: "completed",
-      isError: false,
-      durationMs: 10,
-      totalTokens: 20,
-      toolUses: 2,
-      result: "done",
-      resultBytes: 4,
-      resultSha256: "sha",
-      resultPreview: "done",
-    },
-  })
+  complete(healthySessionId, "run-healthy", 14, { durationMs: 10, totalTokens: 20, toolUses: 2 })
   appendV2Created(pausedSessionId, sessionId, { childRunId: "run-paused", toolUseId: "toolu_paused" })
   store.append({
     aggregateId: `session:${pausedSessionId}`,

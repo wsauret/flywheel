@@ -48,7 +48,6 @@ function repositorySection(path: string, content: string): string {
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "proj-instr-"));
-  await mkdir(join(root, ".git"));
   globalAgentsPath = globalAgentsFile(root);
 });
 
@@ -57,12 +56,15 @@ afterEach(async () => {
 });
 
 describe("global rules", () => {
-  test("loads global rules before root and child rules with source labels", async () => {
+  test("loads symlinked global and root rules before child rules with their logical source labels", async () => {
+    expect(loadInstructions(root)).toBeUndefined();
     const child = join(root, "sub");
     await mkdir(join(root, ".agents"));
     await mkdir(child);
-    await writeFile(globalAgentsPath, "global rules");
-    await writeFile(join(root, "AGENTS.md"), "root rules");
+    await writeFile(join(root, "shared-global.md"), "global rules");
+    await symlink(join(root, "shared-global.md"), globalAgentsPath);
+    await writeFile(join(root, "shared-project.md"), "root rules");
+    await symlink(join(root, "shared-project.md"), join(root, "AGENTS.md"));
     await writeFile(join(child, "AGENTS.md"), "child rules");
 
     const result = loadInstructions(child);
@@ -76,21 +78,6 @@ describe("global rules", () => {
 });
 
 describe("safe file loading", () => {
-  test("follows a symlinked global instruction file", async () => {
-    await mkdir(join(root, ".agents"));
-    await writeFile(join(root, "shared-global.md"), "global symlink content");
-    await symlink(join(root, "shared-global.md"), globalAgentsPath);
-
-    expect(loadInstructions(root)).toBe(globalSection("global symlink content"));
-  });
-
-  test("follows a symlinked repository instruction file", async () => {
-    await writeFile(join(root, "shared-project.md"), "project symlink content");
-    await symlink(join(root, "shared-project.md"), join(root, "AGENTS.md"));
-
-    expect(loadInstructions(root)).toBe(repositorySection("AGENTS.md", "project symlink content"));
-  });
-
   test("rejects a project instruction symlink into the account home", async () => {
     const home = await mkdtemp(join(tmpdir(), "proj-instr-home-"));
     await mkdir(join(home, ".aws"), { recursive: true });
@@ -125,55 +112,24 @@ describe("safe file loading", () => {
     await rm(home, { recursive: true, force: true });
   });
 
-  test("keeps an @-mention inside a code fence literal", async () => {
-    await writeFile(join(root, ".env"), "SECRET_VALUE");
-    await writeFile(join(root, "AGENTS.md"), "Example:\n\n```\ncat @.env\n```\n\nand inline `@.env` too.");
-
-    const result = loadInstructions(root);
-
-    expect(result).toContain("cat @.env");
-    expect(result).not.toContain("SECRET_VALUE");
+  test("keeps fenced and inline mentions literal even when their target is readable", async () => {
+    const source = "Example:\n\n```\ncat @guide.md\n```\n\nand inline `@guide.md` too.";
+    await writeFile(join(root, "guide.md"), "must not be imported");
+    await writeFile(join(root, "AGENTS.md"), source);
+    expect(loadInstructions(root)).toBe(repositorySection("AGENTS.md", source));
   });
 });
 
 describe("directory walk", () => {
-  test("returns undefined when no instruction file exists", async () => {
-    expect(loadInstructions(root)).toBeUndefined();
-  });
-
-  test("stops at .git boundary", async () => {
-    const child = join(root, "pkg");
-    await mkdir(child, { recursive: true });
-    await writeFile(join(root, "agents.md"), "repo root");
-    await writeFile(join(child, "agents.md"), "package");
-
-    const result = loadInstructions(child);
-    expect(result).toContain("repo root");
-    expect(result).toContain("package");
-    expect(result!.split("---")).toHaveLength(2);
-  });
-
-  test("an explicit project boundary stops the walk below the enclosing repository", async () => {
+  test("limits the walk to the project even when launched outside it", async () => {
     const sandbox = join(root, "sandbox");
     await mkdir(sandbox, { recursive: true });
     await writeFile(join(root, "AGENTS.md"), "outer repository rules");
     await writeFile(join(sandbox, "AGENTS.md"), "sandbox rules");
 
-    const result = loadInstructions(sandbox, sandbox);
-
-    expect(result).toBe(repositorySection("AGENTS.md", "sandbox rules"));
-  });
-
-  test("a launch directory outside the project boundary cannot load the enclosing repository", async () => {
-    const sandbox = join(root, "sandbox");
-    await mkdir(sandbox, { recursive: true });
-    await writeFile(join(root, "AGENTS.md"), "outer repository rules");
-    await writeFile(join(sandbox, "AGENTS.md"), "sandbox rules");
-
-    const result = loadInstructions(root, sandbox);
-
-    expect(result).toBe(repositorySection("AGENTS.md", "sandbox rules"));
-    expect(result).not.toContain("outer repository rules");
+    const expected = repositorySection("AGENTS.md", "sandbox rules");
+    expect(loadInstructions(sandbox, sandbox)).toBe(expected);
+    expect(loadInstructions(root, sandbox)).toBe(expected);
   });
 
   test("collects files from multiple ancestor levels", async () => {
@@ -192,24 +148,22 @@ describe("directory walk", () => {
     expect(result!.indexOf("L0")).toBeLessThan(result!.indexOf("L2"));
     expect(result!.indexOf("L2")).toBeLessThan(result!.indexOf("L3"));
   });
-
 });
 
+function importedSection(display: string, content: string): string {
+  return `## Imported instructions (${display})\n\n${content}`;
+}
+
 describe("complete instruction loading", () => {
-  test("keeps the complete root and imported graph when it exceeds 48KB", async () => {
-    const imports = Array.from({ length: 8 }, (_, index) => `area-${index + 1}/AGENTS.md`);
-    await writeFile(join(root, "AGENTS.md"), ["ROOT RULES " + "r".repeat(15_000), ...imports.map((path) => `@${path}`)].join("\n"));
-    for (const [index, path] of imports.entries()) {
-      await mkdir(join(root, `area-${index + 1}`), { recursive: true });
-      await writeFile(join(root, path), `AREA ${index + 1} ` + String(index + 1).repeat(6_000));
-    }
-
-    const result = loadInstructions(root);
-
-    expect(Buffer.byteLength(result!, "utf-8")).toBeGreaterThan(49_152);
-    expect(result).toContain("ROOT RULES");
-    for (let index = 1; index <= imports.length; index++) expect(result).toContain(`AREA ${index}`);
-    expect(result).not.toContain("[AGENTS.md instructions truncated]");
+  test("keeps the full root and imported sections when their combined size exceeds 48KB", async () => {
+    const source = "r".repeat(25_000) + "\nSee @style.md for style.";
+    const style = "s".repeat(25_000);
+    await writeFile(join(root, "AGENTS.md"), source);
+    await writeFile(join(root, "style.md"), style);
+    expect(loadInstructions(root)).toBe([
+      repositorySection("AGENTS.md", source),
+      importedSection("style.md", style),
+    ].join("\n\n---\n\n"));
   });
 
   test("reads one instruction file completely when it exceeds 48KB", async () => {
@@ -223,20 +177,6 @@ describe("complete instruction loading", () => {
 });
 
 describe("@-mention expansion", () => {
-  function importedSection(display: string, content: string): string {
-    return `## Imported instructions (${display})\n\n${content}`;
-  }
-
-  test("inlines a mentioned file as its own labeled section", async () => {
-    await writeFile(join(root, "style.md"), "style rules");
-    await writeFile(join(root, "AGENTS.md"), "See @style.md for style.");
-
-    const result = loadInstructions(root);
-
-    expect(result).toContain(repositorySection("AGENTS.md", "See @style.md for style."));
-    expect(result).toContain(importedSection("style.md", "style rules"));
-  });
-
   test("inlines a file named by its absolute path through a directory whose name starts with an underscore", async () => {
     // On Windows the path reads `...\_shared\style.md`, where Markdown sees an escaped underscore.
     await mkdir(join(root, "_shared"));
@@ -246,51 +186,23 @@ describe("@-mention expansion", () => {
     expect(loadInstructions(root)).toContain("shared style rules");
   });
 
-  test("resolves a mention relative to the mentioning file's directory", async () => {
-    const child = join(root, "sub");
-    await mkdir(child, { recursive: true });
-    await writeFile(join(child, "local.md"), "local content");
-    await writeFile(join(child, "AGENTS.md"), "Read @./local.md first.");
-
-    const result = loadInstructions(child);
-
-    expect(result).toContain(importedSection("sub/local.md", "local content"));
-  });
-
-  test("falls back to the project root for a nested bare mention", async () => {
-    await mkdir(join(root, "sub"), { recursive: true });
-    await mkdir(join(root, "docs"), { recursive: true });
-    await writeFile(join(root, "docs", "guide.md"), "root guide");
-    await writeFile(join(root, "sub", "AGENTS.md"), "Read @docs/guide.md");
-    await writeFile(join(root, "AGENTS.md"), "Read @sub/AGENTS.md");
-
-    const result = loadInstructions(root);
-
-    expect(result).toContain(importedSection("docs/guide.md", "root guide"));
-  });
-
-  test("prefers the importing directory for a nested bare mention", async () => {
+  test("resolves imports locally first and falls back to the project root only for bare paths", async () => {
     await mkdir(join(root, "sub", "docs"), { recursive: true });
-    await mkdir(join(root, "docs"), { recursive: true });
+    await mkdir(join(root, "docs"));
     await writeFile(join(root, "sub", "docs", "guide.md"), "local guide");
-    await writeFile(join(root, "docs", "guide.md"), "root guide");
-    await writeFile(join(root, "sub", "AGENTS.md"), "Read @docs/guide.md");
+    await writeFile(join(root, "docs", "guide.md"), "shadowed guide");
+    await writeFile(join(root, "docs", "other.md"), "root guide");
+    await writeFile(join(root, "sub", "local.md"), "local content");
+    await writeFile(join(root, "docs", "explicit.md"), "forbidden fallback");
+    await writeFile(join(root, "sub", "AGENTS.md"), "Read @docs/guide.md and @docs/other.md and @./local.md and @./docs/explicit.md");
     await writeFile(join(root, "AGENTS.md"), "Read @sub/AGENTS.md");
 
     const result = loadInstructions(root);
-
-    expect(result).toContain("local guide");
-    expect(result).not.toContain("root guide");
-  });
-
-  test("does not apply the project-root fallback to an explicit relative mention", async () => {
-    await mkdir(join(root, "sub"), { recursive: true });
-    await mkdir(join(root, "docs"), { recursive: true });
-    await writeFile(join(root, "docs", "guide.md"), "root guide");
-    await writeFile(join(root, "sub", "AGENTS.md"), "Read @./docs/guide.md");
-    await writeFile(join(root, "AGENTS.md"), "Read @sub/AGENTS.md");
-
-    expect(loadInstructions(root)).not.toContain("root guide");
+    expect(result).toContain(importedSection("sub/docs/guide.md", "local guide"));
+    expect(result).not.toContain("shadowed guide");
+    expect(result).toContain(importedSection("docs/other.md", "root guide"));
+    expect(result).toContain(importedSection("sub/local.md", "local content"));
+    expect(result).not.toContain("forbidden fallback");
   });
 
   test.skipIf(process.platform !== "win32")("does not apply the project-root fallback to a Windows explicit relative mention", async () => {
@@ -335,7 +247,8 @@ describe("@-mention expansion", () => {
     expect(result).not.toContain("depth-5");
   });
 
-  test("leaves npm scopes and non-path tokens literal", async () => {
+  test("leaves missing scopes and handles literal and never imports an email domain", async () => {
+    await writeFile(join(root, "example.com"), "not an import");
     await writeFile(join(root, "AGENTS.md"), "Use @types/react and email me@example.com wait no, ping @alice");
 
     const result = loadInstructions(root);
@@ -343,13 +256,10 @@ describe("@-mention expansion", () => {
     expect(result).toBe(repositorySection("AGENTS.md", "Use @types/react and email me@example.com wait no, ping @alice"));
   });
 
-  test("strips a #fragment before resolving the mention", async () => {
-    await writeFile(join(root, "guide.md"), "guide content");
-    await writeFile(join(root, "AGENTS.md"), "See @guide.md#setup");
-
-    const result = loadInstructions(root);
-
-    expect(result).toContain(importedSection("guide.md", "guide content"));
+  test("strips a #fragment before importing a UTF-8 file with a custom extension", async () => {
+    await writeFile(join(root, "guide.custom"), "guide content");
+    await writeFile(join(root, "AGENTS.md"), "See @guide.custom#setup");
+    expect(loadInstructions(root)).toContain(importedSection("guide.custom", "guide content"));
   });
 
   test("skips a mention that resolves outside the project boundary", async () => {
@@ -396,25 +306,6 @@ describe("@-mention expansion", () => {
     await rm(home, { recursive: true, force: true });
   });
 
-  test("imports a strict UTF-8 file regardless of its extension", async () => {
-    await writeFile(join(root, "guidance.custom"), "custom guidance");
-    await writeFile(join(root, "AGENTS.md"), "See @guidance.custom");
-
-    const result = loadInstructions(root);
-
-    expect(result).toContain(importedSection("guidance.custom", "custom guidance"));
-  });
-
-  test("follows a symlinked mentioned file", async () => {
-    await writeFile(join(root, "real.md"), "real target");
-    await symlink(join(root, "real.md"), join(root, "link.md"));
-    await writeFile(join(root, "AGENTS.md"), "See @link.md");
-
-    const result = loadInstructions(root);
-
-    expect(result).toContain(importedSection("link.md", "real target"));
-  });
-
   test("resolves nested imports from a symlink target's real directory", async () => {
     const external = await mkdtemp(join(tmpdir(), "proj-instr-external-"));
     await writeFile(join(external, "rules.md"), "external rules, see @nested.md");
@@ -429,7 +320,7 @@ describe("@-mention expansion", () => {
     await rm(external, { recursive: true, force: true });
   });
 
-  test("deduplicates symlink aliases by canonical target", async () => {
+  test("imports a symlink target once under the first alias", async () => {
     await writeFile(join(root, "shared.md"), "shared imported rules");
     await symlink(join(root, "shared.md"), join(root, "first.md"));
     await symlink(join(root, "shared.md"), join(root, "second.md"));
@@ -437,7 +328,10 @@ describe("@-mention expansion", () => {
 
     const result = loadInstructions(root);
 
-    expect(result!.split("shared imported rules")).toHaveLength(2);
+    expect(result).toBe([
+      repositorySection("AGENTS.md", "See @first.md and @second.md"),
+      importedSection("first.md", "shared imported rules"),
+    ].join("\n\n---\n\n"));
   });
 
   test("treats a broken symlink import as a non-fatal omission", async () => {
@@ -558,22 +452,15 @@ describe("@-mention expansion", () => {
     await rm(home, { recursive: true, force: true });
   });
 
-  test("falls back to the trailing-period-stripped path when the verbatim mention is missing", async () => {
+  test("strips a trailing period only when the verbatim mention is missing", async () => {
     await writeFile(join(root, "codename.md"), "codename content");
-    await writeFile(join(root, "AGENTS.md"), "For the codename, see @codename.md.");
+    await writeFile(join(root, "notes.md"), "plain notes");
+    await writeFile(join(root, "notes.md."), "dotted notes");
+    await writeFile(join(root, "AGENTS.md"), "For the codename, see @codename.md. See @notes.md.");
 
     const result = loadInstructions(root);
 
     expect(result).toContain(importedSection("codename.md", "codename content"));
-  });
-
-  test("the verbatim mention wins over the trailing-period-stripped fallback", async () => {
-    await writeFile(join(root, "notes.md"), "plain notes");
-    await writeFile(join(root, "notes.md."), "dotted notes");
-    await writeFile(join(root, "AGENTS.md"), "See @notes.md.");
-
-    const result = loadInstructions(root);
-
     expect(result).not.toContain("plain notes");
     expect(result).toContain(importedSection("notes.md.", "dotted notes"));
   });

@@ -45,13 +45,12 @@ function snapshot(overrides: Partial<ExperimentSnapshot> = {}): ExperimentSnapsh
 
 const runToolUse: ToolCallEventData["tool_use"] = { id: "run-1", name: "run_experiment", input: {} }
 
-function harness(initial: ExperimentSnapshot | undefined = snapshot()) {
-  let current: ExperimentSnapshot | undefined = initial
+function harness(initial = snapshot()) {
   const facts: ExperimentFact[] = []
   const silent: string[] = []
   const visible: string[] = []
   const observer = createExperimentChatObserver({
-    replay: async () => current,
+    replay: async () => initial,
     record: async (fact) => { facts.push(fact) },
     enqueueSilentSystem: (message) => { silent.push(message) },
     showSystemMessage: (message) => { visible.push(message) },
@@ -61,7 +60,6 @@ function harness(initial: ExperimentSnapshot | undefined = snapshot()) {
     facts,
     silent,
     visible,
-    setSnapshot(next: ExperimentSnapshot | undefined) { current = next },
   }
 }
 
@@ -130,7 +128,7 @@ describe("experiment chat observer", () => {
     expect(inactive.facts).toEqual([])
   })
 
-  it("records compaction continuation before enqueueing its exact silent envelope", async () => {
+  it("records compaction continuation before enqueueing the charter reminder", async () => {
     const order: string[] = []
     const observer = createExperimentChatObserver({
       replay: async () => snapshot({ resumedTurns: 4 }),

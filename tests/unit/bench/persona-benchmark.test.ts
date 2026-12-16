@@ -20,7 +20,6 @@ import { parseVariant } from "../../../src/orchestration/modules/development/ben
 import { loadAllCampaignRecords } from "../../../src/orchestration/modules/development/benchmark/records/benchmark-records.js";
 import type { BenchmarkRuntime } from "../../../src/orchestration/modules/development/benchmark/persona/persona-run.js";
 import { createForegroundBashHoldController } from "../../../src/orchestration/session/control/background-work/foreground-bash-hold.js";
-import { runPersonaTask } from "../../../src/orchestration/modules/development/benchmark/persona/persona-run.js";
 import { fixedDefinitions } from "../../helpers/project-definitions.js";
 import { testRuntimeConfigCapture } from "../../helpers/request-tool-surface.js";
 import { roleCapture } from "../../helpers/role-capture.js";
@@ -51,43 +50,7 @@ async function syntheticProject(): Promise<string> {
 }
 
 describe("persona benchmark service", () => {
-  it("passes the benchmark foreground Bash hold into candidate AgentOptions", async () => {
-    const hold = createForegroundBashHoldController(() => {});
-    let received: AgentOptions | undefined;
-    const runtime = {
-      ...fakeRuntime((options) => {
-        received = options;
-        return { terminal: { kind: "completed" } };
-      }),
-      foregroundBashHold: hold,
-    };
-    const root = await syntheticProject();
-    const persona = {
-      kind: "persona",
-      name: "explorer",
-      description: "Read-only investigation.",
-      model: "inherit",
-      effort: "medium",
-      tools: [],
-      requiredSkills: [],
-      maxTurns: 1,
-      systemPrompt: "Investigate.",
-      role: "explorer",
-    } as const;
-
-    await runPersonaTask(runtime, {
-      persona,
-      seat: { model: "model-a", effort: "medium" },
-      prompt: "Inspect.",
-      label: "hold",
-      workspace: root,
-    });
-
-    expect(received?.runtimeSurfaces?.foregroundBashHold).toBe(hold);
-    hold.dispose();
-  });
-
-  it("runs every cell, judges the pairs, and reports one terminal completion", async () => {
+  it("runs every cell, records each pair judgment as overhead and reports one terminal completion", async () => {
     const root = await syntheticProject();
     const events: BenchmarkEvent[] = [];
     const plan = await planPersonaBenchmark({ variants: VARIANTS, repeats: 1, operation: "run" }, createBenchmarkCatalog(root));
@@ -99,6 +62,7 @@ describe("persona benchmark service", () => {
     expect(events.filter((event) => event.kind === "cell.failed")).toHaveLength(0);
     expect(events.at(0)).toEqual({ kind: "benchmark.started", resultsDir: plan.resultsDir, pendingCells: cells });
     expect(events.at(-1)?.kind).toBe("benchmark.completed");
+    expect(events.filter((event) => event.kind === "benchmark.completed")).toHaveLength(1);
     expect(outcome.counts).toEqual({
       failedJudgeCalls: 0,
       unsuccessfulAttempts: 0,
@@ -113,6 +77,15 @@ describe("persona benchmark service", () => {
     const store = await createRunStore({ resultsRoot: createBenchmarkCatalog(root).resultsRoot, directory: plan.resultsDir });
     expect(await store.loadRuns()).toHaveLength(cells);
     expect(await store.loadAttempts()).toEqual([]);
+    const judgeAttempts = await store.loadJudgeAttempts();
+    expect(judgeAttempts).toHaveLength(plan.tasks.length);
+    expect(new Set(judgeAttempts.map((attempt) => attempt.attemptId)).size).toBe(judgeAttempts.length);
+    expect(judgeAttempts.every((attempt) => attempt.terminal === "completed" && attempt.score.kind === "pair-score")).toBe(true);
+    expect(judgeAttempts.every((attempt) => attempt.persona === "explorer" && attempt.mode === "research")).toBe(true);
+    const { estimatedUsd, billedUsd } = outcome.counts.judgeAccounting;
+    expect(estimatedUsd.kind === "observed" ? estimatedUsd.value : undefined).toBeCloseTo(0.01 * plan.tasks.length, 10);
+    expect(billedUsd.kind === "observed" ? billedUsd.value : undefined).toBeCloseTo(0.01 * plan.tasks.length, 10);
+    expect(outcome.report).toContain("Judge overhead");
   });
 
   it("runs at most the requested number of cells at once", async () => {
@@ -179,38 +152,16 @@ describe("persona benchmark service", () => {
     expect(await store.loadAttempts()).toEqual([]);
   });
 
-  it("records one judge attempt per call and reports the judge overhead separately", async () => {
+  it("resumes failed cells under a new source and reports each source and failed attempt", async () => {
     const root = await syntheticProject();
+    const catalog = createBenchmarkCatalog(root);
     const events: BenchmarkEvent[] = [];
-    const plan = await planPersonaBenchmark({ variants: VARIANTS, repeats: 1, operation: "run" }, createBenchmarkCatalog(root));
-    const outcome = await runPersonaBenchmark(plan, deps(fakeRuntime(() => ({ terminal: { kind: "completed" } })), root, events));
-
-    if (outcome.status !== "completed") throw new Error(`expected completion, got ${outcome.status}`);
-    const store = await createRunStore({ resultsRoot: createBenchmarkCatalog(root).resultsRoot, directory: plan.resultsDir });
-    const judgeAttempts = await store.loadJudgeAttempts();
-    expect(judgeAttempts).toHaveLength(plan.tasks.length);
-    expect(new Set(judgeAttempts.map((attempt) => attempt.attemptId)).size).toBe(judgeAttempts.length);
-    expect(judgeAttempts.every((attempt) => attempt.terminal === "completed" && attempt.score.kind === "pair-score")).toBe(true);
-    expect(judgeAttempts.every((attempt) => attempt.persona === "explorer" && attempt.mode === "research")).toBe(true);
-    // Judge spend is benchmark overhead: it is reported, and it never joins the
-    // candidate totals the report compares.
-    const { estimatedUsd, billedUsd, tokens } = outcome.counts.judgeAccounting;
-    expect(estimatedUsd.kind === "observed" ? estimatedUsd.value : undefined).toBeCloseTo(0.01 * plan.tasks.length, 10);
-    expect(billedUsd.kind === "observed" ? billedUsd.value : undefined).toBeCloseTo(0.01 * plan.tasks.length, 10);
-    expect(tokens).toEqual({ kind: "observed", value: 500 * plan.tasks.length });
-    expect(outcome.counts.judgeAccountingUnavailable).toBe(0);
-    expect(outcome.report).toContain("Judge overhead");
-  });
-
-  it("records an unsuccessful attempt for a cell that produced no run record", async () => {
-    const root = await syntheticProject();
-    const events: BenchmarkEvent[] = [];
-    const plan = await planPersonaBenchmark({ variants: VARIANTS, repeats: 1, operation: "run" }, createBenchmarkCatalog(root));
+    const plan = await planPersonaBenchmark({ variants: VARIANTS, repeats: 1, operation: "run" }, catalog);
     const runtime = fakeRuntime((options) => ({ terminal: options.model === "model-b" ? { kind: "api_error", message: "provider failed", recovery: { kind: "none" } } : { kind: "completed" } }));
 
-    await expect(runPersonaBenchmark(plan, deps(runtime, root, events))).rejects.toThrow(`${plan.tasks.length} benchmark cells failed`);
+    await expect(runPersonaBenchmark(plan, { ...deps(runtime, root, events), sourceIdentity: "a".repeat(64) })).rejects.toThrow(`${plan.tasks.length} benchmark cells failed`);
 
-    const store = await createRunStore({ resultsRoot: createBenchmarkCatalog(root).resultsRoot, directory: plan.resultsDir });
+    const store = await createRunStore({ resultsRoot: catalog.resultsRoot, directory: plan.resultsDir });
     const attempts = await store.loadAttempts();
     expect(attempts).toHaveLength(plan.tasks.length);
     expect(attempts.every((attempt) => attempt.variant === "model-b@high" && attempt.persona === "explorer" && attempt.mode === "research")).toBe(true);
@@ -225,25 +176,26 @@ describe("persona benchmark service", () => {
     expect(attempts.every((attempt) => attempt.accounting.providers.kind === "unavailable")).toBe(true);
     expect(await store.loadRuns()).toHaveLength(plan.tasks.length);
     expect(events.filter((event) => event.kind === "cell.failed")).toHaveLength(plan.tasks.length);
-  });
 
-  it("carries the recorded attempts into a resumed run's report", async () => {
-    const root = await syntheticProject();
-    const catalog = createBenchmarkCatalog(root);
-    const first = await planPersonaBenchmark({ variants: VARIANTS, repeats: 1, operation: "run" }, catalog);
-    const failOnB = fakeRuntime((options) => ({ terminal: options.model === "model-b" ? { kind: "api_error", message: "provider failed", recovery: { kind: "none" } } : { kind: "completed" } }));
-    await expect(runPersonaBenchmark(first, deps(failOnB, root, []))).rejects.toThrow(/failed/);
-
-    const events: BenchmarkEvent[] = [];
-    const resumed = await planPersonaBenchmark({ operation: "resume", resultsDir: first.resultsDir, variants: [] }, catalog);
-    const runtime = { ...fakeRuntime(() => ({ terminal: { kind: "completed" } })), profileId: "changed-profile", authorityIncarnation: "changed-incarnation" };
-    const outcome = await runPersonaBenchmark(resumed, deps(runtime, root, events));
+    const resumedEvents: BenchmarkEvent[] = [];
+    const resumed = await planPersonaBenchmark({ operation: "resume", resultsDir: plan.resultsDir, variants: [] }, catalog);
+    const nextRuntime = { ...fakeRuntime(() => ({ terminal: { kind: "completed" } })), profileId: "changed-profile", authorityIncarnation: "changed-incarnation" };
+    const outcome = await runPersonaBenchmark(resumed, { ...deps(nextRuntime, root, resumedEvents), sourceIdentity: "b".repeat(64) });
 
     if (outcome.status !== "completed") throw new Error(`expected completion, got ${outcome.status}`);
-    expect(resumed.stamp).toBe(first.stamp);
-    expect(events.at(0)).toEqual({ kind: "benchmark.started", resultsDir: first.resultsDir, pendingCells: resumed.tasks.length });
+    expect(resumed.stamp).toBe(plan.stamp);
+    expect(resumedEvents.at(0)).toEqual({ kind: "benchmark.started", resultsDir: plan.resultsDir, pendingCells: resumed.tasks.length });
     expect(outcome.counts.unsuccessfulAttempts).toBe(resumed.tasks.length);
     expect(outcome.report).toContain(`Unsuccessful cell attempts: ${resumed.tasks.length}`);
+    const runs = await store.loadRuns();
+    expect(runs.filter((run) => run.variant === VARIANTS[0]!.id).every((run) => run.sourceIdentity === "a".repeat(64))).toBe(true);
+    expect(runs.filter((run) => run.variant === VARIANTS[1]!.id).every((run) => run.sourceIdentity === "b".repeat(64))).toBe(true);
+    expect(await store.loadAttempts()).toEqual(attempts);
+    expect(attempts.every((attempt) => attempt.sourceIdentity === "a".repeat(64))).toBe(true);
+    expect(outcome.report).toContain(`- ${"a".repeat(64)}: ${plan.tasks.length} cells`);
+    expect(outcome.report).toContain(`- ${"b".repeat(64)}: ${plan.tasks.length} cells`);
+    const records = (await loadAllCampaignRecords(catalog.recordsRoot)).find(({ file }) => file === catalog.recordsFile(plan.persona, plan.stamp));
+    expect(records?.cells.map((cell) => cell.sourceIdentity).sort()).toEqual(runs.map((run) => run.sourceIdentity).sort());
   });
 
   it("settles the run it cancelled and records a canceled attempt for every stopped cell", async () => {
@@ -379,29 +331,6 @@ describe("persona benchmark service", () => {
       .rejects.toThrow(/Results persona explorer conflicts/);
   });
 
-  it("resumes a campaign under another Flywheel source and reports each source that ran cells", async () => {
-    const root = await syntheticProject();
-    const catalog = createBenchmarkCatalog(root);
-    const plan = await planPersonaBenchmark({ variants: VARIANTS, repeats: 1, operation: "run" }, catalog);
-    const failOnB = fakeRuntime((options) => ({ terminal: options.model === "model-b" ? { kind: "api_error", message: "provider failed", recovery: { kind: "none" } } : { kind: "completed" } }));
-    await expect(runPersonaBenchmark(plan, { ...deps(failOnB, root, []), sourceIdentity: "a".repeat(64) })).rejects.toThrow(/failed/);
-
-    const resume = await planPersonaBenchmark({ operation: "resume", resultsDir: plan.resultsDir, variants: [] }, catalog);
-    const outcome = await runPersonaBenchmark(resume, { ...deps(fakeRuntime(() => ({ terminal: { kind: "completed" } })), root, []), sourceIdentity: "b".repeat(64) });
-
-    if (outcome.status !== "completed") throw new Error(`expected completion, got ${outcome.status}`);
-    const store = await createRunStore({ resultsRoot: catalog.resultsRoot, directory: plan.resultsDir });
-    const runs = await store.loadRuns();
-    expect(runs.filter((run) => run.variant === VARIANTS[0]!.id).every((run) => run.sourceIdentity === "a".repeat(64))).toBe(true);
-    expect(runs.filter((run) => run.variant === VARIANTS[1]!.id).every((run) => run.sourceIdentity === "b".repeat(64))).toBe(true);
-    expect((await store.loadAttempts()).every((attempt) => attempt.sourceIdentity === "a".repeat(64))).toBe(true);
-    expect(outcome.report).toContain(`- ${"a".repeat(64)}: ${plan.tasks.length} cells`);
-    expect(outcome.report).toContain(`- ${"b".repeat(64)}: ${plan.tasks.length} cells`);
-    // The failed run published nothing; the completed resume publishes every cell with the source that ran it.
-    const records = (await loadAllCampaignRecords(catalog.recordsRoot)).find(({ file }) => file === catalog.recordsFile(plan.persona, plan.stamp));
-    expect(records?.cells.map((cell) => cell.sourceIdentity).sort()).toEqual(runs.map((run) => run.sourceIdentity).sort());
-  });
-
   it("rejects changed task content before candidate or judge work", async () => {
     const root = await syntheticProject();
     await Bun.write(join(root, "src", "workflows", "agents", "personas", "reviewer-code-quality.md"), REVIEWER_DEFINITION);
@@ -481,7 +410,9 @@ describe("persona benchmark service", () => {
     expect(plan.tasks.map(({ id }) => id)).toEqual([task.id]);
     let received: AgentOptions | undefined;
     const commands: string[][] = [];
+    const hold = createForegroundBashHoldController(() => {});
     const runtime = {
+      foregroundBashHold: hold,
       ...fakeRuntime((options) => {
         received = options;
         return { terminal: { kind: "completed" } };
@@ -491,11 +422,16 @@ describe("persona benchmark service", () => {
         return succeedingCommands(command, options);
       }) satisfies OwnedCommandRunner,
     };
-    const outcome = await runPersonaBenchmark(plan, {
-      ...deps(runtime, root, []),
-      createJudge: async () => { throw new Error("a solo research cell must not judge"); },
-    });
-    expect(outcome.status).toBe("completed");
+    try {
+      const outcome = await runPersonaBenchmark(plan, {
+        ...deps(runtime, root, []),
+        createJudge: async () => { throw new Error("a solo research cell must not judge"); },
+      });
+      expect(outcome.status).toBe("completed");
+      expect(received?.runtimeSurfaces?.foregroundBashHold).toBe(hold);
+    } finally {
+      hold.dispose();
+    }
     // The trial reads a pinned snapshot as its whole project, never the live checkout, and the snapshot is gone afterwards.
     const workspace = received?.projectRoot;
     if (!workspace) throw new Error("expected the research cell to run a candidate");

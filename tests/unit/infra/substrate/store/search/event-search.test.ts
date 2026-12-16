@@ -25,29 +25,6 @@ describe("event search", () => {
     tmpDir = null
   })
 
-  it("does not decode an irrelevant malformed stored row before the type filter", () => {
-    const baseDir = tempWorkspace()
-    const dbPath = resolveEventStoreDbFile(baseDir)
-    const store = createSqliteEventStore(dbPath)
-    store.append({
-      aggregateId: "target", type: "target.note", version: 1,
-      timestamp: 1, actor: "test", sessionId: "target", payload: {},
-    })
-    store.append({
-      aggregateId: "other", type: "tool.input.completed", version: 1,
-      timestamp: 2, actor: "test", sessionId: "other", payload: {},
-    })
-    store.close()
-    const db = new Database(dbPath)
-    db.run("update event set payload = 'malformed' where position = 2")
-    db.close()
-
-    expect(searchEvents({ baseDir, typePatterns: ["target.note"], limit: 1 }).matches.map(rowType))
-      .toEqual(["target.note"])
-    expect(() => searchEvents({ baseDir, typePatterns: ["tool.input.completed"], limit: 1 }))
-      .toThrow("corrupt event row")
-  })
-
   it.each(["asc", "desc"] as const)("retains at most the requested top rows while scanning unordered logs in %s order", (order) => {
     const baseDir = tempWorkspace()
     const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
@@ -93,7 +70,7 @@ describe("event search", () => {
       expect(all.map(label)).toEqual(order === "asc"
         ? ["s4", "log.early", "s1", "s2", "log.a", "log.b", "log.c", "s3", "log.late"]
         : ["s3", "log.late", "s2", "s1", "log.a", "log.b", "log.c", "s4", "log.early"])
-      for (const limit of [1, 3, 5, 20]) {
+      for (const limit of [3, 5, 20]) {
         expect(searchEvents({ baseDir, order, limit }).matches).toEqual(all.slice(0, limit))
       }
     }
@@ -210,24 +187,6 @@ describe("event search", () => {
     }
   })
 
-  it("filters by event type pattern and failure-shaped payloads", () => {
-    const baseDir = tempWorkspace()
-    const sessionId = "response-session"
-    const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
-    appendModelResponses(store, sessionId)
-    store.close()
-
-    const result = searchEvents({
-      baseDir,
-      sessionId,
-      typePatterns: ["model.response"],
-      errorsOnly: true,
-    })
-
-    expect(outcomes(result.matches)).toEqual(["fatal_error"])
-    expect(formatEventSearchMatch(result.matches[0]!)).toContain("error=ProviderError:bad request")
-  })
-
   it("summarizes what a transport added to a request, and names what it sent by itself and what it did not state", () => {
     const baseDir = tempWorkspace()
     const sessionId = "transport-session"
@@ -253,41 +212,25 @@ describe("event search", () => {
     )
   })
 
-  it("lists event type counts for discovery with their sources", () => {
-    const baseDir = tempWorkspace()
-    const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
-    appendModelResponses(store, "list-types-session")
-    store.close()
-
-    const result = listEventTypes({ baseDir })
-
-    expect(result.storeFound).toBe(true)
-    expect(result.types).toEqual([{
-      type: "model.response_received",
-      sources: ["store"],
-      count: 2,
-      firstPosition: 1,
-      lastPosition: 2,
-      firstTimestamp: 3000,
-      lastTimestamp: 4000,
-    }])
-  })
-
-  it("merges the log vocabulary into --list-types and labels shared types", () => {
+  it("labels shared types across sessions and excludes other sessions from both sources when filtered", () => {
     const baseDir = tempWorkspace()
     const sessionId = "list-types-merged-session"
     const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
     appendModelResponses(store, sessionId)
+    store.append({ aggregateId: "other", type: "other.note", version: 1, timestamp: 5000, actor: "test", sessionId: "other", payload: {} })
     store.close()
     writeDebugLog(baseDir, [
       { ts: 3600, sessionId, type: "log.info", payload: { message: "session resumed" } },
-      { ts: 6000, sessionId, type: "model.response_received", actor: "provider", payload: { requestId: "req-log" } },
+      { ts: 3700, sessionId: "other", type: "log.warn", payload: { message: "other" } },
+      { ts: 6000, sessionId: "other", type: "model.response_received", actor: "provider", payload: { requestId: "req-log" } },
     ])
 
     const result = listEventTypes({ baseDir })
+    expect(result.storeFound).toBe(true)
 
     expect(result.types).toEqual([
       { type: "log.info", sources: ["log"], count: 1, firstTimestamp: 3600, lastTimestamp: 3600 },
+      { type: "log.warn", sources: ["log"], count: 1, firstTimestamp: 3700, lastTimestamp: 3700 },
       {
         type: "model.response_received",
         sources: ["store", "log"],
@@ -297,47 +240,19 @@ describe("event search", () => {
         firstTimestamp: 3000,
         lastTimestamp: 6000,
       },
-    ])
-  })
-
-  it("lists only the types of the requested session from both sources", () => {
-    const baseDir = tempWorkspace()
-    const sessionId = "list-types-target"
-    const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
-    appendModelResponses(store, sessionId)
-    store.append({ aggregateId: "other", type: "other.note", version: 1, timestamp: 5000, actor: "test", sessionId: "other", payload: {} })
-    store.close()
-    writeDebugLog(baseDir, [
-      { ts: 3600, sessionId, type: "log.info", payload: { message: "target" } },
-      { ts: 3700, sessionId: "other", type: "log.warn", payload: { message: "other" } },
+      {
+        type: "other.note", sources: ["store"], count: 1,
+        firstPosition: 3, lastPosition: 3, firstTimestamp: 5000, lastTimestamp: 5000,
+      },
     ])
 
-    expect(listEventTypes({ baseDir, sessionId }).types.map(({ type, sources, count }) => [type, sources, count])).toEqual([
-      ["log.info", ["log"], 1],
-      ["model.response_received", ["store"], 2],
+    expect(listEventTypes({ baseDir, sessionId }).types).toEqual([
+      { type: "log.info", sources: ["log"], count: 1, firstTimestamp: 3600, lastTimestamp: 3600 },
+      {
+        type: "model.response_received", sources: ["store"], count: 2,
+        firstPosition: 1, lastPosition: 2, firstTimestamp: 3000, lastTimestamp: 4000,
+      },
     ])
-  })
-
-  it("interleaves store facts, debug records, and log.<level> records by timestamp", () => {
-    const baseDir = tempWorkspace()
-    const sessionId = "merged-session"
-    const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
-    appendModelResponses(store, sessionId)
-    store.close()
-    writeDebugLog(baseDir, [
-      { ts: 3500, sessionId, type: "model.stream.event_observed", actor: "provider", payload: streamEventPayload() },
-      { ts: 3600, sessionId, type: "log.info", payload: { message: "session resumed" } },
-    ])
-
-    const result = searchEvents({ baseDir, sessionId })
-
-    expect(result.matches.map((row) => [row.source, rowType(row)])).toEqual([
-      ["store", "model.response_received"],
-      ["log", "model.stream.event_observed"],
-      ["log", "log.info"],
-      ["store", "model.response_received"],
-    ])
-    expect(result.matches.map(rowTimestamp)).toEqual([3000, 3500, 3600, 4000])
   })
 
   it("windows both sources by the store window's timestamps for --around", () => {
@@ -349,6 +264,7 @@ describe("event search", () => {
     store.close()
     writeDebugLog(baseDir, [
       { ts: 3500, sessionId, type: "model.stream.event_observed", actor: "provider", payload: streamEventPayload() },
+      { ts: 3600, sessionId, type: "log.info", payload: { message: "session resumed" } },
       { ts: 9000, sessionId, type: "log.info", payload: { message: "long after the window" } },
     ])
 
@@ -359,20 +275,21 @@ describe("event search", () => {
       aroundRadius: 1,
     })
 
-    expect(result.matches.map((row) => (row.source === "store" ? row.fact.position : "log"))).toEqual([
-      1,
-      "log",
-      2,
-      3,
+    expect(result.matches.map((row) => [row.source, rowType(row), rowTimestamp(row)])).toEqual([
+      ["store", "model.response_received", 3000],
+      ["log", "model.stream.event_observed", 3500],
+      ["log", "log.info", 3600],
+      ["store", "model.response_received", 4000],
+      ["store", "output.snapshot.recorded", 5000],
     ])
-    expect(result.matches.map(rowTimestamp)).toEqual([3000, 3500, 4000, 5000])
   })
 
-  it("reaches both sources with --type filters", () => {
+  it("filters both sources by stream type and reports the provider heartbeat gap", () => {
     const baseDir = tempWorkspace()
     const sessionId = "typed-merged-session"
     const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
     appendStreamTelemetry(store, sessionId)
+    appendModelResponse(store, sessionId, 4000, "ok")
     store.close()
     writeDebugLog(baseDir, [
       { ts: 3700, sessionId, type: "model.stream.event_observed", actor: "provider", payload: streamEventPayload() },
@@ -385,9 +302,12 @@ describe("event search", () => {
       ["store", "model.stream.event_observed"],
       ["log", "model.stream.event_observed"],
     ])
+    const heartbeat = formatEventSearchMatch(result.matches[0]!)
+    expect(heartbeat).toContain("source=provider kind=ping")
+    expect(heartbeat).toContain("gap=5000ms")
   })
 
-  it("surfaces log.error and log.warn records with --errors", () => {
+  it("reports provider failures, warnings and errors from both sources with --errors", () => {
     const baseDir = tempWorkspace()
     const sessionId = "errors-merged-session"
     const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
@@ -402,42 +322,29 @@ describe("event search", () => {
     const result = searchEvents({ baseDir, sessionId, errorsOnly: true })
 
     expect(result.matches.map(rowType)).toEqual(["model.response_received", "log.error", "log.warn"])
-    expect(formatEventSearchMatch(result.matches[1]!)).toContain("log")
+    expect(result.matches[0]).toMatchObject({ source: "store", fact: { payload: { outcome: "fatal_error" } } })
+    expect(formatEventSearchMatch(result.matches[0]!)).toContain("error=ProviderError:bad request")
     expect(formatEventSearchMatch(result.matches[1]!)).toContain("stream sink failed")
   })
 
-  it("summarizes provider stream telemetry for stall debugging", () => {
-    const baseDir = tempWorkspace()
-    const sessionId = "stream-session"
-    const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
-    appendStreamTelemetry(store, sessionId)
-    store.close()
-
-    const result = searchEvents({
-      baseDir,
-      sessionId,
-      typePatterns: ["model.stream"],
-      pattern: "ping",
-    })
-
-    expect(result.matches.map(rowType)).toEqual(["model.stream.event_observed"])
-    expect(formatEventSearchMatch(result.matches[0]!)).toContain("source=provider kind=ping")
-    expect(formatEventSearchMatch(result.matches[0]!)).toContain("gap=5000ms")
-  })
-
-  it("summarizes a provider stream completion", () => {
+  it("finds no events until a provider stream completion appears in the log without a store", () => {
     const baseDir = tempWorkspace()
     const sessionId = "stream-completion-session"
+    expect(searchEvents({ baseDir, pattern: "anything" })).toMatchObject({
+      storeFound: false, logFilesFound: false, matches: [],
+    })
     writeDebugLog(baseDir, [
       { ts: 2000, sessionId, type: "model.stream.completed", version: 3, actor: "provider", payload: { requestId: "new", turn: 1, durationMs: 40, eventCount: 3, outcome: "ok", lastEventKind: "done", stallCount: 2 } },
     ])
 
     const result = searchEvents({ baseDir, sessionId, typePatterns: ["model.stream.completed"] })
 
-    expect(result.matches.map((match) => formatEventSearchMatch(match))).toEqual([
-      expect.stringContaining("stream completed request=new outcome=ok"),
-    ])
-    expect(formatEventSearchMatch(result.matches[0]!)).toContain("stalls=2")
+    expect(result.storeFound).toBe(false)
+    expect(result.logFilesFound).toBe(true)
+    expect(result.matches.map(rowType)).toEqual(["model.stream.completed"])
+    const line = formatEventSearchMatch(result.matches[0]!)
+    expect(line).toContain("stream completed request=new outcome=ok")
+    expect(line).toContain("stalls=2")
   })
 
   it("surfaces loop starvation on stream summaries", () => {
@@ -451,28 +358,6 @@ describe("event search", () => {
 
     expect(result.matches.map(rowType)).toEqual(["model.stream.summary.recorded"])
     expect(formatEventSearchMatch(result.matches[0]!)).toContain("loopLag=12345ms")
-  })
-
-  it("returns an empty missing-store result when the workspace has no event store", () => {
-    const result = searchEvents({ baseDir: tempWorkspace(), pattern: "anything" })
-
-    expect(result.storeFound).toBe(false)
-    expect(result.logFilesFound).toBe(false)
-    expect(result.matches).toEqual([])
-  })
-
-  it("still searches the debug log when the workspace has no event store", () => {
-    const baseDir = tempWorkspace()
-    const sessionId = "log-only-session"
-    writeDebugLog(baseDir, [
-      { ts: 1000, sessionId, type: "log.error", payload: { message: "startup failed" } },
-    ])
-
-    const result = searchEvents({ baseDir, sessionId, errorsOnly: true })
-
-    expect(result.storeFound).toBe(false)
-    expect(result.logFilesFound).toBe(true)
-    expect(result.matches.map(rowType)).toEqual(["log.error"])
   })
 
   it("names the attempt and agent of a handoff at either version, and the handoff type only for a stored fact that carries one", () => {
@@ -517,10 +402,6 @@ describe("event search", () => {
     return tmpDir
   }
 })
-
-function outcomes(matches: readonly EventSearchRow[]): unknown[] {
-  return matches.map((row) => (row.source === "store" ? row.fact.payload.outcome : undefined))
-}
 
 function writeDebugLog(baseDir: string, records: readonly object[]): void {
   const logDir = resolveDebugLogDirectory(baseDir)

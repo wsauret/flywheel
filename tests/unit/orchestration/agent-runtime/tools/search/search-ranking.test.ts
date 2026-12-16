@@ -7,7 +7,6 @@ import {
   rankMatches,
   tierForMatch,
 } from "../../../../../../src/orchestration/agent-runtime/tools/search/search-ranking.js";
-import type { RankedMatch } from "../../../../../../src/orchestration/agent-runtime/tools/search/search-ranking.js";
 
 function match(path: string, line: string): GrepMatch {
   return { path, lineNumber: 1, line };
@@ -78,39 +77,22 @@ describe("rankMatches", () => {
 
   it("orders definition, usage, import and keeps the import visible", () => {
     const input = fixture();
-    const out = rankMatches(input, { rankingEnabled: true, preferTests: false });
-
-    expect(out.map((r) => r.tier)).toEqual([0, 1, 2]);
-    expect(out[0]?.match.line).toContain("export function target");
-    expect(out[1]?.match.line).toBe("target()");
-    // (b) the import is present, not dropped (divergence from fff suppression).
-    expect(out.some((r) => r.match.line.includes("import"))).toBe(true);
-    expect(out.length).toBe(3);
-  });
-
-  it("does not mutate the input array and wraps the original objects", () => {
-    const input = fixture();
     const snapshot = input.map((m) => ({ ...m }));
     const out = rankMatches(input, { rankingEnabled: true, preferTests: false });
-
-    // (c) input unchanged (no in-place sort, no field writes).
     expect(input).toEqual(snapshot);
-    // (d) each output .match is referentially identical to an input object.
-    for (const r of out) {
-      expect(input).toContain(r.match);
-    }
+    expect(out.map((r) => r.tier)).toEqual([0, 1, 2]);
+    expect(out[0]?.match).toBe(input[2]);
+    expect(out[1]?.match).toBe(input[1]);
+    expect(out[2]?.match).toBe(input[0]);
   });
 
   it("identity mode keeps input order but reports real isDefinition", () => {
     const input = fixture();
     const out = rankMatches(input, { rankingEnabled: false, preferTests: false });
 
-    // (e) order preserved, all tier 1.
-    expect(out.map((r) => r.match.line)).toEqual(input.map((m) => m.line));
-    expect(out.every((r) => r.tier === 1)).toBe(true);
-    // isDefinition still reflects actual classification, NOT hard-coded false.
-    const def = out.find((r) => r.match.line.includes("export function target"));
-    expect(def?.isDefinition).toBe(true);
+    expect(out.map((r) => r.match)).toEqual(input);
+    expect(out.map((r) => r.tier)).toEqual([1, 1, 1]);
+    expect(out.map((r) => r.isDefinition)).toEqual([false, false, true]);
   });
 
   it("inverts path weight when preferTests is true", () => {
@@ -121,14 +103,7 @@ describe("rankMatches", () => {
     const normal = rankMatches(input, { rankingEnabled: true, preferTests: false });
     const inverted = rankMatches(input, { rankingEnabled: true, preferTests: true });
 
-    // (f) inversion flips cross-class ordering for same-tier matches.
     expect(normal[0]?.match.path).toBe("src/x.ts");
     expect(inverted[0]?.match.path).toBe("tests/x.test.ts");
   });
-
 });
-
-// Compile-time guard that RankedMatch fields are readonly is enforced by tsc;
-// this runtime reference keeps the type imported and used.
-const _typeGuard: (r: RankedMatch) => boolean = (r) => r.isDefinition;
-void _typeGuard;

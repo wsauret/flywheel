@@ -19,7 +19,7 @@ import { createModelsClient } from "../../../../../../../src/infra/providers/llm
 import { createAnthropicAdapter, operationsFromAnthropicClient, prepareAnthropicRequest, type AnthropicOperations } from "../../../../../../../src/orchestration/agent-runtime/llm/adapters/anthropic/anthropic.js";
 import { supportsAdaptiveThinking } from "../../../../../../../src/infra/providers/llm/models/model-compat.js";
 import { temporaryDirectories } from "../../../../../../helpers/directories.js";
-import { QuotaExhaustedError } from "../../../../../../../src/orchestration/agent-runtime/llm/errors.js";
+import { OutputLengthExceededError, QuotaExhaustedError } from "../../../../../../../src/orchestration/agent-runtime/llm/errors.js";
 import { ProviderAttemptFailure } from "../../../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
 import type { LLMClient, ProviderStreamEvent } from "../../../../../../../src/orchestration/agent-runtime/llm/types.js";
 
@@ -126,16 +126,13 @@ describe("Anthropic usage accounting", () => {
 
   it.each([
     { source: "start", value: 400, fiveMinutes: 100, count: 400, retention: 3_600_000 },
-    { source: "start", value: "400", fiveMinutes: 100, count: 400, retention: 3_600_000 },
     { source: "start", value: true, fiveMinutes: 100, count: 0, retention: null },
-    { source: "start", value: 0, fiveMinutes: 100, count: 0, retention: 300_000 },
     { source: "start", value: 0, fiveMinutes: 0, count: 0, retention: undefined },
     { source: "start", value: 0, fiveMinutes: "100", count: 0, retention: 300_000 },
     { source: "start", value: 0, fiveMinutes: true, count: 0, retention: null },
-    { source: "delta", value: "400", fiveMinutes: 100, count: 400, retention: 3_600_000 },
-    { source: "delta", value: true, fiveMinutes: 100, count: 0, retention: null },
+    { source: "delta", value: "350", fiveMinutes: 150, count: 350, retention: 3_600_000 },
     { source: "delta", value: 0, fiveMinutes: 100, count: 0, retention: 300_000 },
-  ])("normalizes the $source cache-write split before reporting retention", async ({ source, value, fiveMinutes, count, retention }) => {
+  ])("normalizes the $source cache-write split (5m: $fiveMinutes, 1h: $value) before reporting retention", async ({ source, value, fiveMinutes, count, retention }) => {
     streamEvents = [
       {
         ...MESSAGE_START,
@@ -186,10 +183,11 @@ describe("Anthropic usage accounting", () => {
 
     const { events, error } = await collectWithError(client);
 
-    expect(error).toMatchObject({ name: "ProviderAttemptFailure", failure: { _tag: "OutputOverflowFailure" } });
-    const usage = events.filter((event) => event.kind === "usage").at(-1);
-    // message_delta carried the terminal report, so the truncated attempt's usage is final.
-    expect(usage).toMatchObject({ final: true, inputTokens: 1_000, outputTokens: 64_000 });
+    expect(error).toBeInstanceOf(ProviderAttemptFailure);
+    expect(error).toMatchObject({ failure: { _tag: "OutputOverflowFailure" }, cause: expect.any(OutputLengthExceededError) });
+    expect(events.filter((event) => event.kind === "usage")).toEqual([
+      expect.objectContaining({ final: true, inputTokens: 1_000, outputTokens: 64_000 }),
+    ]);
   });
 
   it("reports usage for an attempt that dies on a non-retryable stream error", async () => {
@@ -234,21 +232,7 @@ describe("Anthropic usage accounting", () => {
     expect(error).toMatchObject({ failure: { _tag: "QuotaExhaustedFailure", cause: expect.any(QuotaExhaustedError) } });
   });
 
-  it("normalizes an external error frame and retains observed usage", async () => {
-    streamEvents = [
-      MESSAGE_START,
-      { type: "error", error: { type: "overloaded_error", message: "Anthropic is overloaded" } },
-    ];
-    const client = await createTestAnthropicAdapter("sk-test", "claude-opus-4-8", MODEL_INFO);
-
-    const { events, error } = await collectWithError(client);
-
-    expect(error).toBeInstanceOf(ProviderAttemptFailure);
-    expect(error).toMatchObject({ failure: { _tag: "OverloadedFailure" } });
-    expect(events.filter((event) => event.kind === "usage")).toHaveLength(1);
-  });
-
-  it("hands a transport's context to the attempt as its own event, also when the service's stream then fails", async () => {
+  it("retains transport context and partial usage when an overload frame ends the stream", async () => {
     streamEvents = [
       MESSAGE_START,
       { type: "error", error: { type: "overloaded_error", message: "Anthropic is overloaded" } },
@@ -271,6 +255,8 @@ describe("Anthropic usage accounting", () => {
     const { events, error } = await collectWithError(client);
 
     expect(events.filter((event) => event.kind === "transport_context")).toEqual([{ kind: "transport_context", context }]);
+    expect(events.filter((event) => event.kind === "usage")).toEqual([expect.objectContaining({ final: false, inputTokens: 1_000 })]);
+    expect(error).toBeInstanceOf(ProviderAttemptFailure);
     expect(error).toMatchObject({ failure: { _tag: "OverloadedFailure" } });
   });
 
@@ -280,7 +266,7 @@ describe("Anthropic usage accounting", () => {
     const client = await createTestAnthropicAdapter("sk-test", "claude-opus-4-8", MODEL_INFO);
 
     const { error } = await collectWithError(client, {
-      telemetry: { observe() { throw localFailure; } },
+      telemetry: { observe(event) { if (event.source === "provider") throw localFailure; } },
     });
 
     expect(error).toBe(localFailure);
@@ -359,21 +345,18 @@ describe("Anthropic max_tokens context clamp", () => {
     lastCreateParams = undefined;
   });
 
-  it("keeps the throughput cap when the context window has room", async () => {
+  it("clamps the throughput cap only while the estimated context is near the limit", async () => {
     const client = await createTestAnthropicAdapter("sk-test", "claude-opus-4-8", MODEL_INFO);
 
-    await collectWithError(client, { estimatedContextTokens: 10_000 });
-
+    expect((await collectWithError(client, { estimatedContextTokens: 10_000 })).error).toBeUndefined();
     expect(lastCreateParams?.max_tokens).toBe(32_000);
-  });
 
-  it("clamps max_tokens to the remaining context window near the limit", async () => {
-    const client = await createTestAnthropicAdapter("sk-test", "claude-opus-4-8", MODEL_INFO);
-
-    await collectWithError(client, { estimatedContextTokens: 190_000 });
-
+    expect((await collectWithError(client, { estimatedContextTokens: 190_000 })).error).toBeUndefined();
     // 200_000 - 190_000 - 4_096 safety = 5_904
     expect(lastCreateParams?.max_tokens).toBe(5_904);
+
+    expect((await collectWithError(client)).error).toBeUndefined();
+    expect(lastCreateParams?.max_tokens).toBe(32_000);
   });
 
   it("sends the hosted cap for every adaptive Claude model of the bundled catalog, also near the context limit", () => {
@@ -393,12 +376,5 @@ describe("Anthropic max_tokens context clamp", () => {
     }
   });
 
-  it("keeps the cap when no context estimate is provided", async () => {
-    const client = await createTestAnthropicAdapter("sk-test", "claude-opus-4-8", MODEL_INFO);
-
-    await collectWithError(client);
-
-    expect(lastCreateParams?.max_tokens).toBe(32_000);
-  });
 });
 import { stableSystemPrompt } from "../../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";

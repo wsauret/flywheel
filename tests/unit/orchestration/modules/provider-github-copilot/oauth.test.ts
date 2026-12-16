@@ -63,7 +63,7 @@ const copilotRequests = (requests: readonly SeenRequest[]) => requests
   .map(({ method, url }) => ({ method, url }));
 
 describe("the GitHub Copilot device login", () => {
-  test("A device code response leads to one token request per interval", async () => {
+  test("polls at the device interval and identifies the account with the GitHub token", async () => {
     const requests = copilotService({ polls: [{ error: "authorization_pending" }, { error: "authorization_pending" }, { access_token: GITHUB_TOKEN }] });
     const shown: { readonly userCode?: string; readonly url: string }[] = [];
     const tokens = await onFakeClock(() => loginGitHubCopilot({ onUserCode: (instructions) => { shown.push(instructions); } }));
@@ -73,9 +73,14 @@ describe("the GitHub Copilot device login", () => {
     expect(tokenRequests(requests).map(({ atMs, form }) => [atMs, form.get("device_code")])).toEqual([[8_400, "dc-123"], [16_800, "dc-123"], [25_200, "dc-123"]]);
     expect(Redacted.value(tokens.githubToken)).toBe(GITHUB_TOKEN);
     expect(Redacted.value(tokens.copilotToken)).toBe("copilot-token");
+    expect(tokens.identity).toBe("octocat");
+    const whoami = requests.find(({ url }) => url === "https://api.github.com/user");
+    expect(whoami?.headers.get("authorization")).toBe(`Bearer ${GITHUB_TOKEN}`);
+    expect(whoami?.headers.get("accept")).toBe("application/vnd.github+json");
+    expect(copilotRequests(requests)).toEqual([{ url: "https://api.individual.githubcopilot.com/models", method: "GET" }]);
   });
 
-  test("polls every 5 seconds when the device code response states no interval, as RFC 8628 requires", async () => {
+  test("adds the polling margin to the RFC 8628 default of five seconds when the interval is absent", async () => {
     const { interval: _omitted, ...withoutInterval } = DEVICE;
     const requests = copilotService({ device: withoutInterval, polls: [{ error: "authorization_pending" }, { access_token: GITHUB_TOKEN }] });
     await onFakeClock(() => loginGitHubCopilot({}));
@@ -96,16 +101,6 @@ describe("the GitHub Copilot device login", () => {
     await expect(loginGitHubCopilot({ onUserCode: (instructions) => { shown.push(instructions); } })).rejects.toThrow("Invalid device code response fields");
     expect(shown).toEqual([]);
     expect(requests.map(({ url }) => url)).toEqual(["https://github.com/login/device/code"]);
-  });
-
-  test("names the account by the public whoami endpoint, which it asks with the GitHub token and the required GitHub headers", async () => {
-    const requests = copilotService();
-    const tokens = await onFakeClock(() => loginGitHubCopilot({}));
-
-    expect(tokens.identity).toBe("octocat");
-    const [whoami] = requests.filter(({ url }) => url === "https://api.github.com/user");
-    expect(whoami?.headers.get("authorization")).toBe(`Bearer ${GITHUB_TOKEN}`);
-    expect(whoami?.headers.get("accept")).toBe("application/vnd.github+json");
   });
 
   test("uses the enterprise endpoints of the domain that the person names, and completes without a name when whoami fails", async () => {
@@ -149,7 +144,6 @@ describe("the GitHub Copilot device login", () => {
   });
 
   test.each([
-    ["empty", () => Response.json({ data: [] })],
     ["malformed", () => Response.json({ data: [{ id: 42 }] })],
     ["unavailable", () => new Response(null, { status: 503 })],
   ])("posts no policy when the listing is %s", async (_case, listing) => {

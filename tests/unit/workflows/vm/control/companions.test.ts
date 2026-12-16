@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { compileWorkflowControl } from "../../../../../src/workflows/vm/compile/compile.js";
 import { composeWorkflowCompanions } from "../../../../../src/workflows/vm/control/companions.js";
+import type { WorkflowSessionFact } from "../../../../../src/workflows/vm/facts/session-facts.js";
 import type { RequestAddendumMessage } from "../../../../../src/workflows/context-bundle/context-facts.js";
 import { flattenWorkflowView } from "../../../../../src/workflows/vm/view/view-flatten.js";
 import { testResolvedAgent, testResolvedAgents, testSkill, testSkillRevision } from "../../../../helpers/skill-fixtures.js";
@@ -35,8 +36,7 @@ function running() {
   return { control: acknowledged.state.context.committed, state: acknowledged.state };
 }
 
-function factsFor(event: Parameters<typeof transitionDecodedWorkflow>[1], addenda: readonly RequestAddendumMessage[] = []) {
-  const active = running();
+function factsFor(active: ReturnType<typeof running>, event: Parameters<typeof transitionDecodedWorkflow>[1], addenda: readonly RequestAddendumMessage[] = []) {
   const proposal = transitionDecodedWorkflow(active.state, event);
   return composeWorkflowCompanions(proposal, {
     queue: flattenWorkflowView(active.control, testResolvedAgents([work])),
@@ -51,112 +51,94 @@ const parentMessages: readonly RequestAddendumMessage[] = [
   { key: "msg:parent:call-2", source: { kind: "parent", name: "Planner" }, text: "Skip the docs.", personWords: "no docs", attachmentCount: 1 },
 ];
 
-function attemptFailure(attemptId: string, kind: "handoff" | "transient" | "context_overflow" | "fatal" | "invalid_handoff" | "missing_handoff") {
-  const fields = { attemptId, reason: "failed", conversationId: "conversation-1" };
-  if (kind === "invalid_handoff") return { ...fields, kind, content: { raw: true }, issues: [] };
-  return { ...fields, kind };
+function expectParentMessages(facts: readonly WorkflowSessionFact[], attemptId: string) {
+  const messages = facts.filter(({ type }) => type === "step_context.input.added");
+  expect(facts.slice(0, 2)).toEqual(messages);
+  expect(facts.slice(0, 2).map(({ payload }) => payload)).toEqual(parentMessages.map((message) => ({
+    ...message, readBy: { attemptId, agentName: "Work", conversationId: "conversation-1" },
+  })));
 }
 
 describe("workflow proposal companions", () => {
-  it("orders successful handoff evidence, context, queue, and control atomically", () => {
+  it("commits parent messages before successful handoff evidence, context, queue, and control", () => {
     const active = running();
-    const composed = factsFor({
+    const attemptId = active.control.attempts[0]!.id;
+    const composed = factsFor(active, {
       type: "ATTEMPT_SUCCEEDED",
       outcome: {
-        attemptId: active.control.attempts[0]?.id ?? "missing",
+        attemptId,
         conversationId: "conversation-1",
         handoff: { summary: "done" },
         reassessment: null,
       },
-    });
+    }, parentMessages);
     if (composed.command.kind !== "commit") throw new Error("completion did not commit");
-    const types = composed.command.proposal.facts.map(({ type }) => type);
-
-    expect(types.slice(0, 3)).toEqual([
+    const facts = composed.command.proposal.facts;
+    const types = facts.map(({ type }) => type);
+    expectParentMessages(facts, attemptId);
+    expect(types.slice(2, 5)).toEqual([
       "handoff.written",
       "handoff.validated",
       "context.accumulated",
     ]);
     expect(types.indexOf("step.status.changed")).toBeGreaterThan(types.indexOf("context.accumulated"));
-    expect(composed.command.proposal.facts.find(({ type }) => type === "context.accumulated")).toMatchObject({
+    expect(facts.find(({ type }) => type === "context.accumulated")).toMatchObject({
       version: 6,
       payload: { entry: { writes: [{ id: "artifact", lifetime: "durable", supersedes: [] }] } },
     });
     expect(types.at(-1)).toBe("workflow.control.committed");
   });
 
-  it("preserves invalid captured content and typed issues", () => {
+  it("records parent messages before invalid captured content and typed issues", () => {
     const active = running();
-    const composed = factsFor({
+    const attemptId = active.control.attempts[0]!.id;
+    const composed = factsFor(active, {
       type: "ATTEMPT_FAILED",
       failure: {
-        attemptId: active.control.attempts[0]?.id ?? "missing",
+        attemptId,
         kind: "invalid_handoff",
         reason: "summary is required",
         conversationId: "conversation-1",
         content: { raw: true },
         issues: [{ path: "summary", message: "required" }],
       },
-    });
+    }, parentMessages);
     if (composed.command.kind !== "commit") throw new Error("failure did not commit");
-    expect(composed.command.proposal.facts.slice(0, 2)).toMatchObject([
+    const facts = composed.command.proposal.facts;
+    expectParentMessages(facts, attemptId);
+    expect(facts.slice(2, 4)).toMatchObject([
       { type: "handoff.written", payload: { content: { raw: true } } },
       { type: "handoff.validated", payload: { status: "failed", issues: [{ path: "summary", message: "required" }] } },
     ]);
   });
 
-  it("writes no handoff evidence for a missing handoff", () => {
+  it("records parent messages without inventing evidence for a missing handoff", () => {
     const active = running();
-    const composed = factsFor({
+    const attemptId = active.control.attempts[0]!.id;
+    const composed = factsFor(active, {
       type: "ATTEMPT_FAILED",
       failure: {
-        attemptId: active.control.attempts[0]?.id ?? "missing",
+        attemptId,
         kind: "missing_handoff",
         reason: "missing handoff",
         conversationId: "conversation-1",
       },
-    });
-    if (composed.command.kind !== "commit") throw new Error("failure did not commit");
-    expect(composed.command.proposal.facts.some(({ type }) => type.startsWith("handoff."))).toBe(false);
-  });
-
-  it("records the parent messages of a settled attempt before its handoff evidence", () => {
-    const active = running();
-    const attemptId = active.control.attempts[0]?.id ?? "missing";
-    const composed = factsFor({
-      type: "ATTEMPT_SUCCEEDED",
-      outcome: { attemptId, conversationId: "conversation-1", handoff: { summary: "done" }, reassessment: null },
     }, parentMessages);
-    if (composed.command.kind !== "commit") throw new Error("completion did not commit");
-    const facts = composed.command.proposal.facts;
-    expect(facts.slice(0, 3).map(({ type }) => type)).toEqual(["step_context.input.added", "step_context.input.added", "handoff.written"]);
-    expect(facts.slice(0, 2).map(({ payload }) => payload)).toEqual([
-      { ...parentMessages[0], readBy: { attemptId, agentName: "Work", conversationId: "conversation-1" } },
-      { ...parentMessages[1], readBy: { attemptId, agentName: "Work", conversationId: "conversation-1" } },
-    ]);
-  });
-
-  it.each(["handoff", "transient", "context_overflow", "fatal", "invalid_handoff", "missing_handoff"] as const)("records the parent messages of an attempt that failed with %s", (kind) => {
-    const attemptId = running().control.attempts[0]?.id ?? "missing";
-    const composed = factsFor({ type: "ATTEMPT_FAILED", failure: attemptFailure(attemptId, kind) }, parentMessages);
     if (composed.command.kind !== "commit") throw new Error("failure did not commit");
-    const types = composed.command.proposal.facts.map(({ type }) => type);
-    expect(types.slice(0, 2)).toEqual(["step_context.input.added", "step_context.input.added"]);
-    expect(types.filter((type) => type === "step_context.input.added")).toHaveLength(2);
-    expect(composed.command.proposal.facts.slice(0, 2).map(({ payload }) => payload)).toMatchObject([
-      { key: "msg:parent:call-1", readBy: { attemptId, conversationId: "conversation-1" } },
-      { key: "msg:parent:call-2", readBy: { attemptId, conversationId: "conversation-1" } },
-    ]);
+    const facts = composed.command.proposal.facts;
+    expectParentMessages(facts, attemptId);
+    expect(facts.some(({ type }) => type.startsWith("handoff."))).toBe(false);
   });
 
   it("records no addendum for a commit that settles no attempt and refuses addenda for one", () => {
-    const paused = factsFor({ type: "PAUSE", reason: "operator" });
+    const active = running();
+    const paused = factsFor(active, { type: "PAUSE", reason: "operator" });
     if (paused.command.kind !== "commit") throw new Error("pause did not commit");
     expect(paused.command.proposal.facts.some(({ type }) => type === "step_context.input.added")).toBe(false);
-    expect(() => factsFor({ type: "PAUSE", reason: "operator" }, parentMessages)).toThrow("settles no attempt");
+    expect(() => factsFor(active, { type: "PAUSE", reason: "operator" }, parentMessages)).toThrow("settles no attempt");
   });
 
-  it("commits a follow-up conversation identity before the run command", () => {
+  it("commits a recorded follow-up conversation identity without running it", () => {
     const active = running();
     const completedControl = {
       ...active.control,

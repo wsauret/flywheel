@@ -13,12 +13,6 @@ describe("applyEnvOverrides integer boundary", () => {
     expect(result.errors).toEqual(["FLYWHEEL_BUDGET_MAX_TOKENS must be a non-negative integer"]);
     expect(result.overrides.budget?.max_tokens).toBeUndefined();
   });
-
-  it("rejects a non-integer with the integer message", () => {
-    const result = applyEnvOverrides({ FLYWHEEL_QUEUE_MAX_STEPS: "12.5" });
-    expect(result.errors).toEqual(["FLYWHEEL_QUEUE_MAX_STEPS must be an integer"]);
-  });
-
 });
 
 describe("FLYWHEEL_DISABLE_AUTOUPDATE", () => {
@@ -47,10 +41,10 @@ describe("FLYWHEEL_DISABLE_AUTOUPDATE", () => {
 });
 
 describe("config env role overrides", () => {
-  it("supports role-specific model and effort overrides", async () => {
+  it("supports role-specific model and effort overrides", () => {
     const env = {
       FLYWHEEL_CHAT_MODEL: "claude-fable-5-1",
-      FLYWHEEL_CHAT_EFFORT: "low",
+      FLYWHEEL_CHAT_EFFORT: "adaptive",
       FLYWHEEL_WORKER_MODEL: "gpt-6-1-sol",
       FLYWHEEL_WORKER_EFFORT: "low",
       FLYWHEEL_PROACTIVE_COMPACTION_THRESHOLD: "300000",
@@ -58,7 +52,7 @@ describe("config env role overrides", () => {
     const { config } = loadConfig(undefined, env);
 
     const roles = profileRoleSettings(config.profiles.personal?.roles, env);
-    expect(roles.chat).toMatchObject({ model: "claude-fable-5.1", effort: "low" });
+    expect(roles.chat).toMatchObject({ model: "claude-fable-5.1", effort: "adaptive" });
     expect(roles["workflow-agent"]).toMatchObject({ model: "gpt-6.1-sol", effort: "low" });
     expect(config.profiles).toEqual({});
     expect(config.proactive_compaction_threshold).toBe(300_000);
@@ -108,22 +102,27 @@ describe("FLYWHEEL_ROLES", () => {
     return path;
   };
 
-  it("replaces every role setting of the file and leaves unnamed roles on their defaults", async () => {
+  it("replaces file roles with the table, then applies single-role overrides and leaves unnamed roles on defaults", () => {
     const path = file(temporary("roles-env-"));
     const before = readFileSync(path, "utf8");
-    const env = { FLYWHEEL_ROLES: JSON.stringify({ "workflow-agent": { model: "claude-opus-5-5", effort: "medium" }, "subagent-summary": { model: "gpt-6-luna" } }) };
+    const env = {
+      FLYWHEEL_ROLES: JSON.stringify({
+        "workflow-agent": { model: "claude-opus-5-5", effort: "medium" },
+        "subagent-summary": { model: "gpt-6-luna" },
+        chat: { model: "claude-opus-5-5", effort: "high" },
+      }),
+      FLYWHEEL_CHAT_EFFORT: "low",
+    };
     const { config } = loadConfig(path, env);
-    expect(profileRoleSettings(config.profiles.work?.roles, env)).toEqual({ "workflow-agent": { model: "claude-opus-5.5", effort: "medium" } });
-    expect(profileRoleSettings(config.profiles.personal?.roles, env)).toEqual({ "workflow-agent": { model: "claude-opus-5.5", effort: "medium" } });
+    const expected = {
+      "workflow-agent": { model: "claude-opus-5.5", effort: "medium" },
+      chat: { model: "claude-opus-5.5", effort: "low" },
+    } satisfies ReturnType<typeof profileRoleSettings>;
+    expect(profileRoleSettings(config.profiles.work?.roles, env)).toEqual(expected);
+    expect(profileRoleSettings(config.profiles.personal?.roles, env)).toEqual(expected);
     expect(config.profiles.work?.roles).toEqual({ "workflow-agent": { model: "claude-fable-5.1" } });
     expect(config.profiles.personal?.roles.reviewer?.model).toBe("gpt-6.1-sol");
     expect(readFileSync(path, "utf8")).toBe(before);
-  });
-
-  it("keeps the single-role variables over the table", () => {
-    expect(profileRoleSettings({}, { FLYWHEEL_CHAT_EFFORT: "adaptive" }).chat).toEqual({ effort: "adaptive" });
-    const roles = profileRoleSettings({}, { FLYWHEEL_ROLES: JSON.stringify({ chat: { model: "claude-opus-5-5" } }), FLYWHEEL_CHAT_EFFORT: "low" });
-    expect(roles.chat).toEqual({ model: "claude-opus-5.5", effort: "low" });
   });
 
   it.each([

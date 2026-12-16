@@ -85,7 +85,7 @@ describe("Control UI asset lifecycle", () => {
     })
 
     assets.prepare()
-    while (assets.prepare().kind === "preparing") await Bun.sleep(1)
+    await assets.settle()
     expect(assets.prepare()).toEqual({ kind: "failed", error: "error: cannot resolve solid-js" })
   })
 
@@ -105,7 +105,7 @@ describe("Control UI asset lifecycle", () => {
     })
 
     assets.prepare()
-    while (assets.prepare().kind === "preparing") await Bun.sleep(1)
+    await assets.settle()
     expect(assets.prepare()).toEqual({ kind: "resolved", root: join(root, "webview"), identity })
     expect(launched).toBe(false)
   })
@@ -119,7 +119,7 @@ describe("Control UI asset lifecycle", () => {
     })
 
     assets.prepare()
-    while (assets.prepare().kind === "preparing") await Bun.sleep(1)
+    await assets.settle()
     expect(assets.prepare()).toEqual({ kind: "failed", error: `the web client is not at ${join(root, "webview")}` })
 
     // A browser open that still finds no client says why.
@@ -135,9 +135,9 @@ describe("Control UI asset lifecycle", () => {
   })
 
   test("a client.json that is not one fails and names the file", async () => {
+    const root = temporaryDirectory("flywheel-installed-assets-")
+    await mkdir(join(root, "webview"))
     for (const text of ["{ not json", '{"identity":"short"}', '["d"]']) {
-      const root = temporaryDirectory("flywheel-installed-assets-")
-      await mkdir(join(root, "webview"))
       await writeFile(join(root, "webview", "client.json"), text)
       const assets = createControlUiAssets({
         execPath: join(root, "flywheel"),
@@ -145,7 +145,7 @@ describe("Control UI asset lifecycle", () => {
         run: async () => { throw new Error("must not launch") },
       })
 
-      await expect(assets.settle()).resolves.toEqual({ kind: "failed", error: `the web client identity at ${join(root, "webview", "client.json")} is malformed` })
+      expect(await assets.settle(), text).toEqual({ kind: "failed", error: `the web client identity at ${join(root, "webview", "client.json")} is malformed` })
     }
   })
 })

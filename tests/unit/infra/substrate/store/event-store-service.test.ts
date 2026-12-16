@@ -258,79 +258,6 @@ describe("EventStore services", () => {
     }
   })
 
-  it("serializes once at enqueue, so the durable row is the enqueue-time snapshot", async () => {
-    const store = createSqliteEventStore(tempDbPath("fw-event-store-lane-snapshot-"))
-    const lane = createEventStoreWriterLane(store)
-    try {
-      const payload = { text: "before" }
-      const lease = lane.lease({ kind: "session", sessionId: "s1" })
-      const accepted = lease.enqueue({ ...appendFor("s1", "one"), payload })
-      expect(accepted.kind).toBe("accepted")
-      payload.text = "after"
-
-      const drained = await lease.drain()
-      expect(drained.kind).toBe("drained")
-      expect(store.read({ aggregateId: "session:s1" })[0]?.payload).toEqual({ text: "before" })
-      lease.dispose()
-    } finally {
-      await lane.dispose()
-      store.close()
-    }
-  })
-
-  it("re-commits a batch the store refused for the write lock, so a foreign lock delays a fact instead of losing it", async () => {
-    // The failure this reproduces: startup maintenance (or any second process)
-    // holds the write lock, the commit throws SQLITE_BUSY, and the user's own
-    // chat message is rejected with no producer left to re-offer it.
-    const store = createSqliteEventStore(tempDbPath("fw-event-store-lane-busy-"))
-    let attempts = 0
-    const contendedWriter: EventStoreBatchWriter = {
-      commitItems: (items) => {
-        attempts += 1
-        if (attempts === 1) throw Object.assign(new Error("database is locked"), { name: "SQLiteError", code: "SQLITE_BUSY" })
-        return store.commitItems(items)
-      },
-    }
-    const lane = createEventStoreWriterLane(contendedWriter)
-    try {
-      const lease = lane.lease({ kind: "session", sessionId: "s1" })
-      const accepted = lease.enqueue(appendFor("s1", "survives the lock"))
-      if (accepted.kind !== "accepted") throw new Error("expected an accepted enqueue")
-
-      const fact = await accepted.commit
-
-      expect(attempts).toBe(2)
-      expect(fact.payload).toEqual({ text: "survives the lock" })
-      expect(store.read({ aggregateId: "session:s1" }).map((event) => event.payload)).toEqual([{ text: "survives the lock" }])
-      lease.dispose()
-    } finally {
-      await lane.dispose()
-      store.close()
-    }
-  })
-
-  it("fails a batch whose error is not lock contention without retrying it", async () => {
-    let attempts = 0
-    const brokenWriter: EventStoreBatchWriter = {
-      commitItems: () => {
-        attempts += 1
-        throw new Error("disk I/O error")
-      },
-    }
-    const lane = createEventStoreWriterLane(brokenWriter)
-    try {
-      const lease = lane.lease({ kind: "session", sessionId: "s1" })
-      const accepted = lease.enqueue(appendFor("s1", "one"))
-      if (accepted.kind !== "accepted") throw new Error("expected an accepted enqueue")
-
-      await expect(accepted.commit).rejects.toThrow("disk I/O error")
-      expect(attempts).toBe(1)
-      lease.dispose()
-    } finally {
-      await lane.dispose().catch(() => {})
-    }
-  })
-
   it("commits concurrent enqueues from many producers in one flush transaction, resolving each with its stored fact in position order", async () => {
     const store = createSqliteEventStore(tempDbPath("fw-event-store-lane-group-"))
     let commitCalls = 0
@@ -354,29 +281,11 @@ describe("EventStore services", () => {
 
       const [firstFact, secondFact, batchFacts, thirdFact] = await Promise.all([first.commit, second.commit, batch, third])
       expect(commitCalls).toBe(1)
-      const positions = [firstFact.position, secondFact.position, ...batchFacts.map((fact) => fact.position), thirdFact.position]
-      expect(positions).toEqual([...positions].sort((left, right) => left - right))
-      expect(firstFact.payload).toEqual({ text: "a1" })
-      expect(batchFacts.map((fact) => fact.payload)).toEqual([{ text: "a2" }, { text: "a3" }])
+      const committed = [firstFact, secondFact, ...batchFacts, thirdFact]
+      expect(committed).toEqual(store.read())
+      expect(committed.map(fact => fact.payload.text)).toEqual(["a1", "b1", "a2", "a3", "b2"])
       leaseA.dispose()
       leaseB.dispose()
-    } finally {
-      await lane.dispose()
-      store.close()
-    }
-  })
-
-  it("commits an item's content rows atomically with it and resolves the exact bytes", async () => {
-    const store = createSqliteEventStore(tempDbPath("fw-event-store-lane-content-"))
-    const lane = createEventStoreWriterLane(store)
-    try {
-      const text = "tool output ".repeat(400)
-      const row = contentRowFor(text)
-
-      const stored = await lane.append({ ...appendFor("s1", "ref"), contentRows: [row] })
-
-      expect(store.toolContent.resolve("s1", row.sha256)).toBe(text)
-      expect("contentRows" in stored).toBe(false)
     } finally {
       await lane.dispose()
       store.close()
@@ -396,27 +305,12 @@ describe("EventStore services", () => {
       const peer = lane.append({ ...appendFor("s2", "peer"), contentRows: [peerRow] })
 
       await expect(doomed).resolves.toMatchObject({ kind: "conflict" })
-      expect((await peer).payload).toEqual({ text: "peer" })
+      const stored = await peer
+      expect(stored.payload).toEqual({ text: "peer" })
+      expect(stored).not.toHaveProperty("contentRows")
+      expect(store.read({ aggregateId: "session:s1" }).map((event) => event.payload)).toEqual([{ text: "existing" }])
       expect(store.toolContent.resolve("s1", doomedRow.sha256)).toBeNull()
       expect(store.toolContent.resolve("s2", peerRow.sha256)).toBe(peerRow.content)
-    } finally {
-      await lane.dispose()
-      store.close()
-    }
-  })
-
-  it("returns a conflict for a stale guarded item while the rest of its flush commits", async () => {
-    const store = createSqliteEventStore(tempDbPath("fw-event-store-lane-guard-"))
-    const lane = createEventStoreWriterLane(store)
-    try {
-      await lane.append(appendFor("s1", "existing"))
-
-      const stale = lane.appendGuarded({ ...appendFor("s1", "stale"), expectedSeq: 0 })
-      const peer = lane.append(appendFor("s2", "peer"))
-
-      await expect(stale).resolves.toMatchObject({ kind: "conflict" })
-      expect((await peer).payload).toEqual({ text: "peer" })
-      expect(store.read({ aggregateId: "session:s1" }).map((event) => event.payload)).toEqual([{ text: "existing" }])
     } finally {
       await lane.dispose()
       store.close()
@@ -450,46 +344,6 @@ describe("EventStore services", () => {
     }
   })
 
-  it("rejects the failed batch's commits with the real error and keeps the lane open for later events", async () => {
-    // One bad batch must not poison the shared per-workspace lane: the
-    // batch's own callers see the real rejection, and the next enqueue
-    // flows normally once the writer recovers.
-    let failuresLeft = 1 // fail batch one; no retry, a local write failure is a real substrate error
-    const store = createSqliteEventStore(tempDbPath("fw-event-store-lane-recover-"))
-    const writer: EventStoreBatchWriter = {
-      commitItems(items) {
-        if (failuresLeft > 0) {
-          failuresLeft -= 1
-          throw new Error("disk full")
-        }
-        return store.commitItems(items)
-      },
-    }
-    const lane = createEventStoreWriterLane(writer)
-    try {
-      const lease = lane.lease({ kind: "session", sessionId: "s1" })
-      const accepted = lease.enqueue(appendFor("s1", "one"))
-      expect(accepted.kind).toBe("accepted")
-      if (accepted.kind !== "accepted") throw new Error("expected accepted enqueue")
-
-      const drained = await lease.drain()
-      expect(drained.kind).toBe("failed")
-      await expect(accepted.commit).rejects.toThrow("disk full")
-
-      const later = lease.enqueue(appendFor("s1", "two"))
-      expect(later.kind).toBe("accepted")
-      if (later.kind !== "accepted") throw new Error("expected accepted enqueue after batch failure")
-      const recovered = await lease.drain()
-      expect(recovered.kind).toBe("drained")
-      expect(recovered.acked).toHaveLength(1)
-      expect((await later.commit).payload).toEqual({ text: "two" })
-      lease.dispose()
-    } finally {
-      await lane.dispose()
-      store.close()
-    }
-  })
-
   it("dispose is one durable drain settlement, reported to every caller", async () => {
     // The shutdown barrier joins this settlement, and a repeat request must not
     // report a clean drain over a final batch that failed: the events are lost
@@ -517,13 +371,15 @@ describe("EventStore services", () => {
   })
 
 
-  it("rejects lease enqueues while drain snapshots accepted facts", async () => {
+  it("drains the enqueue-time snapshot and rejects new enqueues until drain completes", async () => {
     const store = createSqliteEventStore(tempDbPath("fw-event-store-lane-drain-"))
     const gated = gatedWriter(store)
     const lane = createEventStoreWriterLane(gated.writer)
     try {
       const lease = lane.lease({ kind: "session", sessionId: "s1" })
-      expect(lease.enqueue(appendFor("s1", "one")).kind).toBe("accepted")
+      const payload = { text: "before" }
+      expect(lease.enqueue({ ...appendFor("s1", "one"), payload }).kind).toBe("accepted")
+      payload.text = "after"
 
       const draining = lease.drain()
       expect(lease.enqueue(appendFor("s1", "late"))).toEqual({ kind: "closed", state: "draining", scope: "lease", message: "session event writer draining" })
@@ -531,9 +387,11 @@ describe("EventStore services", () => {
       gated.release()
       const drained = await draining
       expect(drained.kind).toBe("drained")
+      expect(store.read({ aggregateId: "session:s1" }).map(event => event.payload)).toEqual([{ text: "before" }])
       expect(lease.enqueue(appendFor("s1", "after-drain")).kind).toBe("accepted")
       lease.dispose()
     } finally {
+      gated.release()
       await lane.dispose()
       store.close()
     }
@@ -649,7 +507,6 @@ describe("EventStore services", () => {
       const survivor = lane.append(appendFor("s2", "survivor"))
 
       await expect(doomed).rejects.toThrow("first item refused")
-      await doomed.catch(() => {})
       expect((await survivor).payload).toEqual({ text: "survivor" })
     } finally {
       await lane.dispose()

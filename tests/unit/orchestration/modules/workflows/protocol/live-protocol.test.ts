@@ -166,13 +166,13 @@ describe("workflow live protocol projection", () => {
     }
   })
 
-  it("keeps every agent that settled while one read of the started agents waited, with no live operations", async () => {
+  it("publishes settlements after a rename and while a read of started agents waits", async () => {
     const dir = temporary("flywheel-workflow-live-")
     const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
     const reader = asAsyncEventReadSurface(store)
     const { manager, workflow } = await publishWorkerAttempt({
       projectRoot: dir, reader, writer: asAsyncEventWriter(store), workflowId: "wf",
-      attemptId: "a", conversationId: "conv-a", siblings: [{ attemptId: "b", conversationId: "conv-b" }, { attemptId: "c", conversationId: "conv-c" }],
+      attemptId: "a", conversationId: "conv-a", siblings: [{ attemptId: "b", conversationId: "conv-b" }, { attemptId: "c", conversationId: "conv-c" }, { attemptId: "d", conversationId: "conv-d" }],
     })
     /** Holds every read of the workflow's facts while it is set. */
     let gate: PromiseWithResolvers<void> | undefined
@@ -197,44 +197,25 @@ describe("workflow live protocol projection", () => {
     })
     try {
       const client = clientView(published, await projection.snapshot("wf"))
-      gate = Promise.withResolvers()
-      for (const attemptId of ["a", "b", "c"]) {
-        await commitWorkflowEvent({ manager, projectionReader: reader }, "wf", workflow, { type: "ATTEMPT_SUCCEEDED", outcome: { attemptId, conversationId: `conv-${attemptId}`, handoff: { summary: "done" }, reassessment: null } })
-      }
-      gate.resolve()
-      await projection.settled()
-      expect(client()?.agents.map(({ attemptId, operations }) => [attemptId, operations])).toEqual([["a", undefined], ["b", undefined], ["c", undefined]])
-      expect(client()).toEqual(await projection.snapshot("wf"))
-    } finally {
-      projection.dispose()
-      owner.dispose()
-      store.close()
-    }
-  })
-
-  it("applies a settlement that follows a commit that started and settled no agent", async () => {
-    const dir = temporary("flywheel-workflow-live-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
-    const reader = asAsyncEventReadSurface(store)
-    const { manager, workflow } = await publishWorkerAttempt({
-      projectRoot: dir, reader, writer: asAsyncEventWriter(store), workflowId: "wf",
-      attemptId: "a", conversationId: "conv-a", siblings: [{ attemptId: "b", conversationId: "conv-b" }],
-    })
-    const published: RuntimeUiPatchInput[] = []
-    const projection = liveProjection({
-      reader, onStored: store.onStored, sessionStore: { get: () => undefined, onChange: () => () => {} },
-      publish: (patch) => { published.push(patch); return undefined },
-    })
-    try {
-      const client = clientView(published, await projection.snapshot("wf"))
+      // A rename advances the workflow without starting or settling any agent.
       expect(await createWorkflowRunWriter(reader, manager.commitWorkflow).update("wf", (state) => ({ ...state, name: "renamed" }), "user")).toBe(true)
       await projection.settled()
       await commitWorkflowEvent({ manager, projectionReader: reader }, "wf", workflow, { type: "ATTEMPT_SUCCEEDED", outcome: { attemptId: "a", conversationId: "conv-a", handoff: { summary: "done" }, reassessment: null } })
       await projection.settled()
-      expect(client()?.agents.map(({ attemptId, operations }) => [attemptId, operations])).toEqual([["a", undefined], ["b", 0]])
+      expect(client()?.agents.map(({ attemptId, operations }) => [attemptId, operations])).toEqual([["a", undefined], ["b", 7], ["c", 7], ["d", 7]])
+      expect(client()).toEqual(await projection.snapshot("wf"))
+
+      gate = Promise.withResolvers()
+      for (const attemptId of ["b", "c", "d"]) {
+        await commitWorkflowEvent({ manager, projectionReader: reader }, "wf", workflow, { type: "ATTEMPT_SUCCEEDED", outcome: { attemptId, conversationId: `conv-${attemptId}`, handoff: { summary: "done" }, reassessment: null } })
+      }
+      gate.resolve()
+      await projection.settled()
+      expect(client()?.agents.map(({ attemptId, operations }) => [attemptId, operations])).toEqual([["a", undefined], ["b", undefined], ["c", undefined], ["d", undefined]])
       expect(client()).toEqual(await projection.snapshot("wf"))
     } finally {
       projection.dispose()
+      owner.dispose()
       store.close()
     }
   })

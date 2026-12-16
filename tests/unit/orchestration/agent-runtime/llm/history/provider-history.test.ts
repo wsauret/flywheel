@@ -162,12 +162,8 @@ describe("Claude framing", () => {
       expect(stamped.origins[0]?.slice(0, 4)).toEqual(["person", "runtime-reminder", "claude-framing", "runtime-reminder"]);
       expect(stamped.origins.at(-1)).toEqual(["person"]);
     }
-    expect(conversions["OpenAI Responses"](await captureForkMessages(labeled))).toBe(conversions["OpenAI Responses"](await captureForkMessages(unlabeled)));
-  });
-
-  test("a fork of that history converted for OpenAI Responses holds no conversation-tier entry either", async () => {
-    const body = conversions["OpenAI Responses"](await captureForkMessages(history));
-    expect(body).not.toContain(JSON.stringify(conversationTierEntry(tier)).slice(1, -1));
+    const body = conversions["OpenAI Responses"](await captureForkMessages(labeled));
+    expect(body).toBe(conversions["OpenAI Responses"](await captureForkMessages(unlabeled)));
     for (const value of claudeOnly) expect(body).not.toContain(value);
     expect(body).toContain(text(notice));
     expect(body).not.toContain(wire(text(toolNotice)));

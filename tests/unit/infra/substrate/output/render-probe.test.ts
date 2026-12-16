@@ -36,23 +36,15 @@ describe("render-probe diagnostics", () => {
     expect(probeDrain()).toEqual({ counters: {}, gauges: {} })
   })
 
-  it("counts named probes and drain clears them when enabled", () => {
+  it("drains accumulated counters and the latest gauge sample together", () => {
     setRenderProbeEnabled(true)
     probeDrain()
     probe("output-intake")
     probe("output-intake")
     probe("output.gap")
-    expect(probeDrain()).toEqual({ counters: { "output-intake": 2, "output.gap": 1 }, gauges: {} })
-    // Drain cleared the counters: a second drain is empty.
-    expect(probeDrain()).toEqual({ counters: {}, gauges: {} })
-  })
-
-  it("keeps the latest gauge sample and omits unsampled gauges after drain", () => {
-    setRenderProbeEnabled(true)
-    probeDrain()
     probeGauge("output-queue-depth", 2)
     probeGauge("output-queue-depth", 7)
-    expect(probeDrain()).toEqual({ counters: {}, gauges: { "output-queue-depth": 7 } })
+    expect(probeDrain()).toEqual({ counters: { "output-intake": 2, "output.gap": 1 }, gauges: { "output-queue-depth": 7 } })
     expect(probeDrain()).toEqual({ counters: {}, gauges: {} })
   })
 
@@ -133,7 +125,7 @@ describe("render-probe diagnostics", () => {
     }
   })
 
-  it("the live delta intake counts intake, queue depth, pending bytes, flush reason, and applies", async () => {
+  it("the live delta intake counts intake, queue depth, flush reason, and applies", async () => {
     const record = spyOn(DebugLog, "record").mockImplementation(() => {})
     setRenderProbeEnabled(true)
     probeDrain()

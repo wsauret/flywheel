@@ -7,8 +7,9 @@ describe("learning review classification", () => {
 
   it("sends preferences and stable user facts to global memory", () => {
     for (const prompt of prompts) {
-      expect(prompt).toContain("Preference");
-      expect(prompt).toContain("global memory");
+      expect(prompt).toContain("-> global memory when it applies everywhere");
+      expect(prompt).toContain("how work is done in this project -> project memory");
+      expect(prompt).toMatch(/Stable user fact .* -> global memory\./);
       expect(prompt).toContain("A preference is never a skill.");
     }
   });
@@ -19,8 +20,7 @@ describe("learning review classification", () => {
       expect(prompt).toContain("AGENTS.md");
       expect(prompt).toContain("Session notes");
       expect(prompt).toContain("do not edit repository files");
-      expect(prompt).toContain("project memory");
-      expect(prompt).not.toContain("this repository's commands, paths, architecture, conventions, or a verified environment fact) -> project memory");
+      expect(prompt).toContain("existing repository authority, not memory");
     }
   });
 
@@ -29,11 +29,6 @@ describe("learning review classification", () => {
       expect(prompt).toContain("Repeatable procedure");
       expect(prompt).toContain("a project skill");
       expect(prompt).toContain("Generated learning defaults to project");
-    }
-  });
-
-  it("tells the background review that a global skill write is refused", () => {
-    for (const prompt of prompts) {
       expect(prompt).toContain("cannot create, rewrite, patch, archive, restore, or change support files in a global package");
     }
   });
@@ -43,11 +38,6 @@ describe("learning review classification", () => {
       expect(prompt).toContain("'Nothing to save.' is a correct and complete outcome.");
       expect(prompt).not.toContain("missed learning opportunity");
       expect(prompt).not.toContain("Be ACTIVE");
-    }
-  });
-
-  it("saves nothing for a smooth session or an unresolved failure", () => {
-    for (const prompt of prompts) {
       expect(prompt).toContain("transient failures that resolved");
       expect(prompt).toContain("unresolved failures where no working method was found");
     }

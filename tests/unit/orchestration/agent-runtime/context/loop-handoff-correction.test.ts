@@ -1,12 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
 
 import { runAgentLoop } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop.js";
 import { HandoffCorrectionExhausted } from "../../../../../src/orchestration/agent-runtime/handoff-correction-exhausted.js";
 import { createHandoffTool } from "../../../../../src/orchestration/agent-runtime/tools/sessions/handoff.js";
 import { makeCaptureClient } from "./_loop-fixtures.js";
-import { temporaryDirectories } from "../../../../helpers/directories.js";
 import { RequestToolMap } from "../../../../helpers/request-tool-surface.js";
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import type { RuntimeTool } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
@@ -24,12 +21,6 @@ import { normalizeProviderAttemptFailure } from "../../../../../src/orchestratio
 const REQUIRED_SUMMARY_SCHEMA = {
   input: { type: "object", properties: { summary: { type: "string", description: "Summary of work done" } }, required: ["summary"] },
 } as const;
-
-const handoffDirectory = temporaryDirectories();
-
-function tempHandoffPath(): string {
-  return join(handoffDirectory("flywheel-handoff-"), "handoff.json");
-}
 
 const requestRefusal = () => normalizeProviderAttemptFailure(new ProviderRequestValidationError("Anthropic", "the request ends with an assistant message"));
 
@@ -112,7 +103,7 @@ describe("agent-loop bounded handoff correction", () => {
     expect(requests).toBe(2);
   });
 
-  test("an invalid admitted handoff allows only a correction, not ordinary tools in this or the next response", async () => {
+  test("a correction blocks an ordinary tool before accepting the revised handoff", async () => {
     let ran = 0;
     let closed = 0;
     const extra: RuntimeTool = { name: "later", action: "ui_meta", description: "later", isConcurrencySafe: true, inputSchema: { type: "object", properties: {} },
@@ -137,7 +128,7 @@ describe("agent-loop bounded handoff correction", () => {
   });
 
   test("three consecutive failed handoff attempts abort the loop with HandoffCorrectionExhausted", async () => {
-    const handoffPath = tempHandoffPath();
+    const handoffs: unknown[] = [];
     const { client, capturedMessages } = makeCaptureClient([
       failingHandoffTurn("tc_1"),
       failingHandoffTurn("tc_2"),
@@ -152,7 +143,7 @@ describe("agent-loop bounded handoff correction", () => {
       projectRoot: "/scratch", userDataRoot: "/scratch/account", providerSessionKey: "correction", promptCacheKey: "correction", artifactScopeId: "correction", retrievalSessionId: "correction",
       persistence: { history: { append: () => {} } },
       seed: { kind: "fresh" },
-      handoff: { onContent: (content) => { writeFileSync(handoffPath, JSON.stringify(content, null, 2)); } },
+      handoff: { onContent: (content) => { handoffs.push(content); } },
       onEvent: () => {},
       tools: new RequestToolMap([["handoff", createHandoffTool({ schema: REQUIRED_SUMMARY_SCHEMA })]]),
     });
@@ -160,5 +151,6 @@ describe("agent-loop bounded handoff correction", () => {
     await expect(run).rejects.toThrow(HandoffCorrectionExhausted);
     // The model got exactly two correction turns after the first failure.
     expect(capturedMessages).toHaveLength(3);
+    expect(handoffs).toEqual([]);
   });
 });

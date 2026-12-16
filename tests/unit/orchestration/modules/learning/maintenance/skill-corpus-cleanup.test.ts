@@ -9,9 +9,9 @@ import { publishSkillRevision } from "../../../../../../src/workflows/skills/ski
 const TMP = fileTemporaryDirectory("flywheel-skill-corpus-cleanup-owner-test-");
 const revision = publishSkillRevision(1, new Map());
 
-function state(kind: "claimed" | "already-complete" = "claimed"): SkillCorpusCleanupState {
+function state(): SkillCorpusCleanupState {
   return {
-    claim: async () => kind === "claimed" ? { kind: "claimed", token: "token", expiresAt: Date.now() + 60_000, changedPackageIds: [], removedPackageIds: [] } : { kind: "already-complete" },
+    claim: async () => ({ kind: "claimed", token: "token", expiresAt: Date.now() + 60_000, changedPackageIds: [], removedPackageIds: [] }),
     renew: async () => true,
     owns: async () => true,
     defer: async () => true,
@@ -37,15 +37,11 @@ describe("runSkillCorpusCleanup admission", () => {
     expect(await runSkillCorpusCleanup(input(state()))).toEqual({ kind: "completed", corePackages: 0, candidates: 0, archived: [] });
   });
 
-  it("returns equal completion before provider work", async () => {
-    expect(await runSkillCorpusCleanup(input(state("already-complete")))).toEqual({ kind: "already-complete" });
-  });
-
-  it("passes force through the claim authority", async () => {
-    const cleanupState = state("already-complete");
+  it("passes force through to the claim authority and respects its refusal before provider work", async () => {
+    const cleanupState = state();
     let forced = false;
-    cleanupState.claim = async (_identity, _manifest, force) => { forced = force === true; return { kind: "already-complete" }; };
-    await runSkillCorpusCleanup({ ...input(cleanupState), force: true });
+    cleanupState.claim = async (_identity, _manifest, force) => { forced = force === true; return { kind: "leased", expiresAt: Date.now() + 60_000 }; };
+    expect(await runSkillCorpusCleanup({ ...input(cleanupState), force: true })).toEqual({ kind: "leased" });
     expect(forced).toBe(true);
   });
 });

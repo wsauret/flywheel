@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 
 import { redactMessage } from "../../../../../src/orchestration/session/conversation/redact-message.js"
-import type { ContentBlock, ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js"
+import type { ContentBlock } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js"
 import type { LlmToolOutputPart } from "../../../../../src/infra/providers/llm/tool-output-part-schema.js"
 
 describe("redactMessage", () => {
@@ -12,39 +12,33 @@ describe("redactMessage", () => {
       { type: "image", mediaType: "image/png", data: "base64data" },
     ]
     const out = redactMessage({ kind: "toolResult", toolUseId: "t1", content }, false)
-    if (out.kind !== "toolResult") throw new Error("expected toolResult")
-    const [text, image] = out.content
-    if (text?.type !== "text") throw new Error("expected text part")
-    expect(text.text).not.toContain(recognizedSecret)
-    expect(text.text).toContain("[redacted secret]")
-    expect(image).toEqual({ type: "image", mediaType: "image/png", data: "base64data" })
+    expect(out).toEqual({
+      kind: "toolResult", toolUseId: "t1",
+      content: [
+        { type: "text", text: "OPENAI_API_KEY=[redacted secret]" },
+        { type: "image", mediaType: "image/png", data: "base64data" },
+      ],
+    })
+    expect(redactMessage(out, false)).toEqual(out)
   })
 
-  it("masks an assistant text block and passes a tool_use block through", () => {
-    const content: ContentBlock[] = [
-      { type: "text", text: `GITHUB_TOKEN=${recognizedSecret}` },
-      { type: "tool_use", id: "u1", name: "bash", input: { cmd: "ls" } },
-    ]
-    const out = redactMessage({ kind: "assistant", content }, false)
-    if (out.kind !== "assistant" || typeof out.content === "string") throw new Error("expected assistant blocks")
-    const [text, toolUse] = out.content
-    if (text?.type !== "text") throw new Error("expected text block")
-    expect(text.text).toBe("GITHUB_TOKEN=[redacted secret]")
-    expect(toolUse).toEqual({ type: "tool_use", id: "u1", name: "bash", input: { cmd: "ls" } })
-  })
-
-  it("passes a thinking block through unchanged (signature must match original content for replay)", () => {
-    const content: ContentBlock[] = [
-      { type: "thinking", thinking: "the secret is DB_PASSWORD=hunter2", signature: "sig-abc" },
-    ]
-    const out = redactMessage({ kind: "assistant", content }, false)
-    if (out.kind !== "assistant" || typeof out.content === "string") throw new Error("expected assistant blocks")
-    const [thinking] = out.content
-    if (thinking?.type !== "thinking") throw new Error("expected thinking block")
-    // Thinking is model reasoning, not a tool-output egress path. Rewriting its
-    // text would invalidate the signature Anthropic checks against the content.
-    expect(thinking.thinking).toBe("the secret is DB_PASSWORD=hunter2")
-    expect(thinking.signature).toBe("sig-abc")
+  it("masks assistant text without changing signed thinking or safe tool arguments", () => {
+    const out = redactMessage({
+      kind: "assistant", stopReason: "tool_use",
+      content: [
+        { type: "thinking", thinking: `DB_PASSWORD=${recognizedSecret}`, signature: "sig-abc" },
+        { type: "text", text: `step 3 completed in 404ms, GITHUB_TOKEN=${recognizedSecret}` },
+        { type: "tool_use", id: "u1", name: "bash", input: { cmd: "ls" } },
+      ],
+    }, false)
+    expect(out).toEqual({
+      kind: "assistant", stopReason: "tool_use",
+      content: [
+        { type: "thinking", thinking: `DB_PASSWORD=${recognizedSecret}`, signature: "sig-abc" },
+        { type: "text", text: "step 3 completed in 404ms, GITHUB_TOKEN=[redacted secret]" },
+        { type: "tool_use", id: "u1", name: "bash", input: { cmd: "ls" } },
+      ],
+    })
   })
 
   it("redacts secret string leaves inside a tool_use input, preserving structure", () => {
@@ -78,13 +72,6 @@ describe("redactMessage", () => {
     expect(flags[1]).toBe("API_KEY=[redacted secret]")
   })
 
-  it("masks a produced (non-human) user plain-string secret", () => {
-    // humanTyped=false: a system-injected user-role message (notification/nudge).
-    const out = redactMessage({ kind: "user", content: `API_KEY=${recognizedSecret}` }, false)
-    if (out.kind !== "user" || typeof out.content !== "string") throw new Error("expected user string")
-    expect(out.content).toBe("API_KEY=[redacted secret]")
-  })
-
   it("masks a produced (non-human) user text block and passes a user image block through", () => {
     const content: ContentBlock[] = [
       { type: "text", text: `SECRET_TOKEN=${recognizedSecret}` },
@@ -98,29 +85,11 @@ describe("redactMessage", () => {
     expect(image).toEqual({ type: "image", mediaType: "image/jpeg", data: "imgdata" })
   })
 
-  it("passes a genuinely human-typed user secret through UNREDACTED (provenance policy)", () => {
-    // Policy: a user who deliberately pastes a secret must have it reach the
-    // model and the durable tree verbatim. humanTyped=true bypasses masking.
-    const stringMessage = redactMessage({ kind: "user", content: "here is my key sk-live_abc123DEF456, use it" }, true)
-    if (stringMessage.kind !== "user" || typeof stringMessage.content !== "string") throw new Error("expected user string")
-    expect(stringMessage.content).toBe("here is my key sk-live_abc123DEF456, use it")
-
-    const blockContent: ContentBlock[] = [{ type: "text", text: "OPENAI_API_KEY=sk-live_xyz789" }]
-    const blockMessage = redactMessage({ kind: "user", content: blockContent }, true)
-    if (blockMessage.kind !== "user" || typeof blockMessage.content === "string") throw new Error("expected user blocks")
-    const [text] = blockMessage.content
-    if (text?.type !== "text") throw new Error("expected text block")
-    expect(text.text).toBe("OPENAI_API_KEY=sk-live_xyz789")
-  })
-
-  it("stamps origin 'system' on produced user messages and leaves human turns unstamped", () => {
-    const produced = redactMessage({ kind: "user", content: "<subagent_notifications>...</subagent_notifications>" }, false)
-    if (produced.kind !== "user") throw new Error("expected user")
-    expect(produced.origin).toBe("system")
-
-    const human = redactMessage({ kind: "user", content: "hello" }, true)
-    if (human.kind !== "user") throw new Error("expected user")
-    expect(human.origin).toBeUndefined()
+  it("preserves human secrets without stamping a system origin", () => {
+    const content = `AUTH_TOKEN=${recognizedSecret}`
+    expect(redactMessage({ kind: "user", content }, true)).toEqual({ kind: "user", content })
+    expect(redactMessage({ kind: "user", content: [{ type: "text", text: content }] }, true))
+      .toEqual({ kind: "user", content: [{ type: "text", text: content }] })
   })
 
   it("keeps the runtime-notice label and the request framing of a produced user message while it masks its text", () => {
@@ -130,42 +99,14 @@ describe("redactMessage", () => {
       .toEqual({ kind: "user", content: "AUTH_TOKEN=[redacted secret]", origin: "system", framing: "claude" })
   })
 
-  it("masks system and compactionSummary string content", () => {
-    const system = redactMessage({ kind: "system", content: `AUTH_TOKEN=${recognizedSecret}` }, false)
-    if (system.kind !== "system") throw new Error("expected system")
-    expect(system.content).toBe("AUTH_TOKEN=[redacted secret]")
-
-    const summary = redactMessage({ kind: "compactionSummary", content: `PASSWORD=${recognizedSecret}` }, false)
-    if (summary.kind !== "compactionSummary") throw new Error("expected compactionSummary")
-    expect(summary.content).toBe("PASSWORD=[redacted secret]")
+  it("masks compaction summaries", () => {
+    expect(redactMessage({ kind: "compactionSummary", content: `PASSWORD=${recognizedSecret}` }, false))
+      .toEqual({ kind: "compactionSummary", content: "PASSWORD=[redacted secret]" })
   })
 
   it("keeps a content-substitution decision and masks a secret in its note", () => {
     const contentRepair = { kind: "withhold", toolUseId: "t1", partIndex: 0, partKind: "text" } as const
     const decision = redactMessage({ kind: "system", content: `Refused: AUTH_TOKEN=${recognizedSecret}`, contentRepair }, false)
     expect(decision).toEqual({ kind: "system", content: "Refused: AUTH_TOKEN=[redacted secret]", contentRepair })
-  })
-
-  it("is idempotent over an already-redacted message (resume re-pushes redacted history)", () => {
-    const message: ConversationMessage = {
-      kind: "toolResult",
-      toolUseId: "t1",
-      content: [{ type: "text", text: `DB_PASSWORD=${recognizedSecret}\nPATH=/usr/bin` }],
-    }
-    const once = redactMessage(message, false)
-    const twice = redactMessage(once, false)
-    expect(twice).toEqual(once)
-  })
-
-  it("round-trips a non-secret message deep-equal (no spurious mutation)", () => {
-    const message: ConversationMessage = {
-      kind: "assistant",
-      content: [
-        { type: "text", text: "step 3 completed in 404ms" },
-        { type: "tool_use", id: "u1", name: "bash", input: { cmd: "echo ok" } },
-      ],
-      stopReason: "end_turn",
-    }
-    expect(redactMessage(message, false)).toEqual(message)
   })
 })

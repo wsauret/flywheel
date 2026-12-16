@@ -46,15 +46,12 @@ function pointedDir(userDataRoot: string): string | undefined {
 }
 
 function activationContract(): void {
-  test("names no build before the first activation", () => {
+  test("starts without a build and publishes only the latest activation", () => {
     const userDataRoot = account();
 
     expect(pointedDir(userDataRoot)).toBeUndefined();
     expect(activeBuildDir(userDataRoot)).toBeUndefined();
-  });
 
-  test("names the build the latest activation published, and leaves no private name beside it", () => {
-    const userDataRoot = account();
     activate(userDataRoot, FIRST);
     activate(userDataRoot, SECOND);
 

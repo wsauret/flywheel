@@ -8,12 +8,20 @@ import { buildMutationDiffEntries } from "../../../../src/infra/substrate/file-m
 import { buildMutationEvidence } from "../../../../src/infra/substrate/file-mutations/mutation-evidence.js"
 import { sessionContentFixture } from "../../../helpers/session-content.js"
 
-test("derives compact activity from the member's ordinary transcript without publishing a second transcript", () => {
+test("advances the compact revision and shows the newest call without publishing a second transcript", () => {
   const output = createOutputSession({ executionCwd: "/scratch", updateEntry: () => {} })
+  const revision = () => agentLive("member", "attempt", 0, output.getBlocks(), "generating", { duration: 0 }).revision
   try {
+    const initial = revision()
+    output.dispatchRuntimeEvent(createRuntimeEvent("model.assistant_message.recorded", {
+      type: "model.assistant_message.recorded", entry_id: "assistant-entry", message: { content: [{ type: "text", text: "Reading the parser." }] },
+    }))
+    const said = revision()
+    expect(said).toBeGreaterThan(initial)
     output.dispatchRuntimeEvent(createRuntimeEvent("tool.input.completed", {
       type: "tool.input.completed", tool_use: { id: "bash", name: "bash", input: { command: "git diff --name-only" } },
     }))
+    expect(revision()).toBeGreaterThan(said)
     expect(agentLive("member", "attempt", 1, output.getBlocks(), "executing_tools", { duration: 0 })).toMatchObject({ activity: { name: "Bash", detail: "git diff --name-only" } })
     output.dispatchRuntimeEvent(createRuntimeEvent("tool.input.completed", {
       type: "tool.input.completed", tool_use: { id: "read", name: "read", input: { path: "parser.ts" } },
@@ -49,23 +57,6 @@ test("keeps the previous call while the next call's input streams, then moves to
   expect(activity()).toEqual({ name: "Read", detail: "parser.ts" })
   projector.apply({ type: "push-question", toolUseId: "ask", questions: [{ question: "Proceed?", choices: [{ kind: "option", label: "Yes" }], multiSelect: false }], timestamp: 8 })
   expect(activity()).toEqual({ name: "Ask User", detail: "" })
-})
-
-test("moves compact conversation revision when the ordinary transcript gains a committed block", () => {
-  const output = createOutputSession({ executionCwd: "/scratch", updateEntry: () => {} })
-  const revision = () => agentLive("member", "attempt", 0, output.getBlocks(), "generating", { duration: 0 }).revision
-  try {
-    const initial = revision()
-    output.dispatchRuntimeEvent(createRuntimeEvent("model.assistant_message.recorded", {
-      type: "model.assistant_message.recorded", entry_id: "assistant-entry", message: { content: [{ type: "text", text: "Reading the parser." }] },
-    }))
-    const said = revision()
-    expect(said).toBeGreaterThan(initial)
-    output.dispatchRuntimeEvent(createRuntimeEvent("tool.input.completed", {
-      type: "tool.input.completed", tool_use: { id: "call", name: "read", input: { path: "parser.ts" } },
-    }))
-    expect(revision()).toBeGreaterThan(said)
-  } finally { output.dispose() }
 })
 
 test("names the files a mutating command changed once its changes land, and what it names before then", async () => {

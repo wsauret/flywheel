@@ -95,11 +95,6 @@ describe("model judge accounting", () => {
     expect(settlement.accounting.providers).toEqual({ kind: "observed", value: ["anthropic_api"] });
   });
 
-  it("does not account uncommitted provider observations", async () => {
-    const completion = await model(judgeAgent([])).complete("prompt", new AbortController().signal);
-    expect(completion.accounting).toEqual(unavailableJudgeAccounting("the benchmark reported no committed usage"));
-  });
-
   it("keeps the accounting of a call that outran its bound", async () => {
     const accounting = { ...unavailableJudgeAccounting("no reading"), estimatedUsd: { kind: "observed", value: 0.03 } as const };
     const slow: JudgeModel = {
@@ -160,7 +155,8 @@ describe("model judge pin", () => {
       return judgeAgent([])(options);
     };
     await createAgentJudge({ createAgent: recording, model: "judge-model", effort: "high", userDataRoot: "/user-data", accountHome: "/home" }).complete("prompt", new AbortController().signal);
-    await model(recording).complete("prompt", new AbortController().signal);
+    const unpinned = await model(recording).complete("prompt", new AbortController().signal);
+    expect(unpinned.accounting).toEqual(unavailableJudgeAccounting("the benchmark reported no committed usage"));
     expect(efforts).toEqual(["high", undefined]);
   });
 });
@@ -227,19 +223,6 @@ describe("judged loop attempt settlement", () => {
     expect(attempts[0]?.terminal).toBe("cancelled");
     expect(attempts[0]?.accounting.estimatedUsd).toEqual({ kind: "observed", value: 0.007 });
   });
-
-  it("reports one attempt for every review it scored", async () => {
-    const attempts: JudgeAttemptReport[] = [];
-
-    const scores = await scoreReviews(REVIEWS, REVIEW_MANIFESTS, answering(REVIEW_SCORE), {
-      onAttempt: async (report) => { attempts.push(report); },
-    });
-
-    expect(scores).toHaveLength(1);
-    expect(attempts).toHaveLength(1);
-    expect(attempts[0]?.score).toEqual({ kind: "review-score", variant: "a", task: "t", repeat: 0 });
-    expect(attempts[0]?.terminal).toBe("completed");
-  });
 });
 
 const REVIEW_MANIFESTS = new Map<string, ReviewManifest>([["t", { title: "fixture", review_prompt_hint: "review the fixture", defects: [{ id: "d1", title: "t", category: "correctness", files: ["fixture.ts"], catch_criteria: "c" }] }]]);
@@ -275,6 +258,7 @@ describe("judge call held by provider capacity", () => {
     expect(held.runs()).toBe(2);
     expect(scores).toHaveLength(1);
     expect(attempts.map((report) => report.terminal)).toEqual(["completed"]);
+    expect(attempts[0]?.score).toEqual({ kind: "review-score", variant: "a", task: "t", repeat: 0 });
   });
 
   it("ends as cancelled when the caller cancels during the wait", async () => {

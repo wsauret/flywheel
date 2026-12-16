@@ -1,6 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { POSIX_FILE_MODES } from "../../../../../helpers/posix-modes.js";
 import { Redacted } from "effect";
+import { createHash } from "node:crypto";
+import { extractAccountId, extractDisplayIdentityFromJwt } from "../../../../../../src/infra/providers/auth/openai/openai-jwt.js";
+import { generatePKCE, generateState } from "../../../../../../src/infra/providers/auth/openai/openai-pkce.js";
+import { credentialToStoredTokens, storedTokensToCredential } from "../../../../../../src/infra/providers/auth/openai/openai-auth-types.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileTemporaryDirectory } from "../../../../../helpers/directories.js";
@@ -28,13 +32,6 @@ function ensureCleanDir(dir: string): void {
 // ---------------------------------------------------------------------------
 
 describe("extractAccountId", () => {
-  let extractAccountId: typeof import("../../../../../../src/infra/providers/auth/openai/openai-jwt.js").extractAccountId;
-
-  beforeEach(async () => {
-    const mod = await import("../../../../../../src/infra/providers/auth/openai/openai-jwt.js");
-    extractAccountId = mod.extractAccountId;
-  });
-
   /** A token response as the token endpoint returns it, with `idToken` as its ID token when given. */
   const tokens = (idToken?: string): Parameters<typeof extractAccountId>[0] => ({
     access_token: "access", expires_in: 3600, token_type: "Bearer", ...(idToken === undefined ? {} : { id_token: idToken }),
@@ -93,8 +90,7 @@ describe("extractAccountId", () => {
 });
 
 describe("extractDisplayIdentity", () => {
-  it("prefers email and falls back to account id from OpenAI-compatible claims", async () => {
-    const { extractDisplayIdentityFromJwt } = await import("../../../../../../src/infra/providers/auth/openai/openai-jwt.js");
+  it("prefers email and falls back to account id from OpenAI-compatible claims", () => {
     expect(extractDisplayIdentityFromJwt(createTestJwt({ email: "person@example.com", chatgpt_account_id: "acct-1" }))).toBe("person@example.com");
     expect(extractDisplayIdentityFromJwt(createTestJwt({ chatgpt_account_id: "acct-1" }))).toBe("acct-1");
   });
@@ -105,29 +101,11 @@ describe("extractDisplayIdentity", () => {
 // ---------------------------------------------------------------------------
 
 describe("PKCE", () => {
-  let generatePKCE: typeof import("../../../../../../src/infra/providers/auth/openai/openai-pkce.js").generatePKCE;
-  let generateState: typeof import("../../../../../../src/infra/providers/auth/openai/openai-pkce.js").generateState;
-
-  beforeEach(async () => {
-    const mod = await import("../../../../../../src/infra/providers/auth/openai/openai-pkce.js");
-    generatePKCE = mod.generatePKCE;
-    generateState = mod.generateState;
-  });
-
-  it("verifier has length 43", async () => {
-    const { verifier } = await generatePKCE();
-    expect(verifier.length).toBe(43);
-  });
-
-  it("challenge is valid base64url (no +, /, or =)", async () => {
-    const { challenge } = await generatePKCE();
-    expect(challenge).not.toMatch(/[+/=]/);
-    expect(challenge.length).toBeGreaterThan(0);
-  });
-
-  it("different calls yield different verifier/challenge pairs", async () => {
+  it("creates a fresh verifier and its base64url S256 challenge", async () => {
     const a = await generatePKCE();
     const b = await generatePKCE();
+    expect(a.verifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(a.challenge).toBe(createHash("sha256").update(a.verifier).digest("base64url"));
     expect(a.verifier).not.toBe(b.verifier);
     expect(a.challenge).not.toBe(b.challenge);
   });
@@ -144,33 +122,23 @@ describe("PKCE", () => {
 // ---------------------------------------------------------------------------
 
 describe("StoredTokens credential conversion", () => {
-  let types: typeof import("../../../../../../src/infra/providers/auth/openai/openai-auth-types.js");
-
-  beforeEach(async () => {
-    types = await import("../../../../../../src/infra/providers/auth/openai/openai-auth-types.js");
-  });
-
   it("wraps tokens on read and round-trips through the plain credential DTO", () => {
     const cred = { type: "oauth", access: "access-abc", refresh: "refresh-def", expires: 123456, accountId: "acct-123" } as const;
-    const tokens = types.credentialToStoredTokens(cred);
+    const tokens = credentialToStoredTokens(cred);
     expect(Redacted.value(tokens.accessToken)).toBe("access-abc");
     expect(tokens.refreshToken && Redacted.value(tokens.refreshToken)).toBe("refresh-def");
     expect(tokens.expiresAtMs).toBe(123456);
     expect(tokens.accountId).toBe("acct-123");
-    expect(types.storedTokensToCredential(tokens)).toEqual(cred);
+    expect(storedTokensToCredential(tokens)).toEqual(cred);
+    expect(String(tokens.accessToken)).not.toContain(cred.access);
+    expect(JSON.stringify(tokens)).not.toContain(cred.refresh);
   });
 
   it("represents a missing refresh token as absent, never an empty string", () => {
-    const tokens = types.credentialToStoredTokens({ type: "oauth", access: "access-abc", expires: 1 });
+    const tokens = credentialToStoredTokens({ type: "oauth", access: "access-abc", expires: 1 });
     expect(tokens.refreshToken).toBeUndefined();
-    const cred = types.storedTokensToCredential(tokens);
+    const cred = storedTokensToCredential(tokens);
     expect("refresh" in cred).toBe(false);
-  });
-
-  it("does not leak token values through string conversion", () => {
-    const tokens = types.credentialToStoredTokens({ type: "oauth", access: "access-abc", refresh: "refresh-def", expires: 1 });
-    expect(String(tokens.accessToken)).not.toContain("access-abc");
-    expect(JSON.stringify(tokens)).not.toContain("refresh-def");
   });
 });
 

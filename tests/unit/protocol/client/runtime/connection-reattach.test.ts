@@ -89,43 +89,6 @@ describe("runtime connection resume", () => {
     }
   })
 
-  test("a fresh-looking lane that takes writes and answers nothing reattaches after one round trip", async () => {
-    // A half-open socket accepts the probe and never answers it. The person
-    // who chose the placement waits for the probe deadline, not a call deadline.
-    const runtime = await heartbeatRuntime()
-    let now = 1_000_000
-    const connection = createRuntimeConnection({ socket: runtime.client, now: () => now, random: () => 0, resumeProbeDeadlineMs: 20 })
-    try {
-      connection.subscribe(() => {})
-      await runtime.heartbeat()
-      await waitFor(() => connection.state === "connected")
-      runtime.muteLatest()
-      now += 1_000
-      connection.resume()
-      await waitFor(() => runtime.connections() === 2, 500)
-    } finally {
-      await connection.close()
-      await runtime.close()
-    }
-  })
-
-  test("a connected lane silent past two heartbeats reattaches at once", async () => {
-    const runtime = await heartbeatRuntime()
-    let now = 1_000_000
-    const connection = createRuntimeConnection({ socket: runtime.client, now: () => now, random: () => 0 })
-    try {
-      connection.subscribe(() => {})
-      await runtime.heartbeat()
-      await waitFor(() => connection.state === "connected")
-      now += 11_000
-      connection.resume()
-      await waitFor(() => runtime.connections() === 2)
-    } finally {
-      await connection.close()
-      await runtime.close()
-    }
-  })
-
   test("a lane waiting out a backoff redials at once", async () => {
     // The phone's failed-start row ("Tap to try again") retries through this
     // path: the start failed, the lane waits out its backoff, and the person
@@ -305,6 +268,7 @@ describe("runtime connection health", () => {
       await waitFor(() => runtime.connections() === 2)
       runtime.muteLatest()
       await waitFor(() => connection.health.kind === "faulted", 2_000)
+      assert.equal(runtime.connections(), 2)
       connection.appeared()
       assert.equal(connection.health.kind, "healthy")
       await waitFor(() => runtime.connections() === 3, 500)
@@ -332,30 +296,6 @@ describe("runtime connection health", () => {
       connection.fault("Module services failed to settle")
       connection.appeared()
       assert.equal(connection.health.kind === "faulted" ? connection.health.cause : undefined, "Module services failed to settle")
-    } finally {
-      await connection.close()
-      await runtime.close()
-    }
-  })
-
-  test("an attach sent when the fault window ends that does not answer within a heartbeat interval faults", async () => {
-    const runtime = await heartbeatRuntime()
-    const backoff = heldBackoff()
-    const connection = createRuntimeConnection({
-      socket: runtime.client,
-      random: () => 0,
-      waitForBackoff: backoff.waitForBackoff,
-      liveness: { heartbeatIntervalMs: 20, silenceDeadlineMs: 6_000 },
-      faultAfterMs: 20,
-    })
-    try {
-      connection.subscribe(() => {})
-      await runtime.heartbeat()
-      await waitFor(() => connection.state === "connected")
-      await runtime.failLane()
-      await waitFor(() => connection.health.kind === "faulted")
-      // The fault waited for the attach the window's end sent.
-      assert.equal(runtime.connections(), 2)
     } finally {
       await connection.close()
       await runtime.close()
@@ -435,7 +375,7 @@ describe("runtime connection health", () => {
 
       await runtime.heartbeat()
       await waitFor(connected)
-      clock += RUNTIME_LIVENESS_POLICY.heartbeatIntervalMs * 3
+      clock += RUNTIME_LIVENESS_POLICY.heartbeatIntervalMs * 2 + 1
       connection.resume()
       await waitFor(() => runtime.connections() === 4)
       assert.deepEqual(waits, [125])

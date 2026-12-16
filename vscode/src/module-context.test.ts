@@ -27,20 +27,26 @@ describe("the palette commands a module owns", () => {
     }
   })
 
-  test("read every module as off except the enabled ones once the client names them", () => {
-    const context = new Map(moduleContext(["learning"]))
+  test("hide module commands when the client reports no enabled modules", () => {
+    const context = new Map(moduleContext([]))
     assert.equal(context.get("flywheel.modulesKnown"), true)
-    assert.equal(context.get("flywheel.module.learning"), true)
     assert.equal(context.get("flywheel.module.workflows"), false)
-    assert.equal(new Map(moduleContext(undefined)).get("flywheel.modulesKnown"), false)
   })
 
-  test("are set again only when the enabled modules change", () => {
-    const writes: string[] = []
-    const publish = createModuleContextPublisher((key, value) => { if (key === "flywheel.module.workflows") writes.push(String(value)) })
+  test("publish the enabled modules only when the set changes", () => {
+    const context = new Map<string, boolean>()
+    let writes = 0
+    const publish = createModuleContextPublisher((key, value) => { context.set(key, value); writes++ })
+    publish(undefined)
+    assert.equal(context.get("flywheel.modulesKnown"), false)
     publish(["workflows", "learning"])
+    assert.equal(context.get("flywheel.modulesKnown"), true)
+    assert.equal(context.get("flywheel.module.workflows"), true)
+    const before = writes
     publish(["learning", "workflows"])
+    assert.equal(writes, before)
     publish(["learning"])
-    assert.deepEqual(writes, ["true", "false"])
+    assert.equal(context.get("flywheel.module.learning"), true)
+    assert.equal(context.get("flywheel.module.workflows"), false)
   })
 })

@@ -48,22 +48,27 @@ function snapshots(files: Map<string, string>, prepared: PreparedPatch) {
 /** The corpus applied hunks one at a time on disk, so a scenario that fails midway keeps its
  *  earlier effects. Flywheel plans the whole patch first and publishes nothing on failure; replaying
  *  the operations one at a time reproduces the corpus's partial state for those scenarios. */
-function applyOperationByOperation(files: Map<string, string>, patch: string): Error | undefined {
+function applyScenario(files: Map<string, string>, patch: string): void {
   let prepared: PreparedPatch;
+  let whole: Map<string, string>;
   try {
     prepared = preparePatch(patch);
-  } catch (error) {
-    return error instanceof Error ? error : new Error(String(error));
-  }
-  for (const operation of prepared.operations) {
-    const single = { operations: [operation], paths: prepared.paths };
-    try {
-      fold(files, planPreparedPatch(single, snapshots(files, single)));
-    } catch (error) {
-      return error instanceof Error ? error : new Error(String(error));
+    if (prepared.operations.length <= 1) {
+      fold(files, planPreparedPatch(prepared, snapshots(files, prepared)));
+      return;
     }
+    whole = new Map(files);
+    for (const operation of prepared.operations) {
+      const single = { operations: [operation], paths: prepared.paths };
+      fold(files, planPreparedPatch(single, snapshots(files, single)));
+    }
+  } catch (error) {
+    expect(error).toBeInstanceOf(FileEditPlanError);
+    return;
   }
-  return undefined;
+
+  fold(whole, planPreparedPatch(prepared, snapshots(whole, prepared)));
+  expect(whole).toEqual(files);
 }
 
 describe("apply-patch corpus scenarios", () => {
@@ -79,19 +84,9 @@ describe("apply-patch corpus scenarios", () => {
       const patch = readFileSync(join(root, "patch.txt"), "utf8");
       const expected = snapshotTree(join(root, "expected"));
 
-      const sequential = snapshotTree(join(root, "input"));
-      const failure = applyOperationByOperation(sequential, patch);
-      expect(sequential).toEqual(expected);
-      if (failure) {
-        expect(failure).toBeInstanceOf(FileEditPlanError);
-        return;
-      }
-
-      // A scenario that completed also plans as one all-or-nothing patch.
-      const whole = snapshotTree(join(root, "input"));
-      const prepared = preparePatch(patch);
-      fold(whole, planPreparedPatch(prepared, snapshots(whole, prepared)));
-      expect(whole).toEqual(expected);
+      const files = snapshotTree(join(root, "input"));
+      applyScenario(files, patch);
+      expect(files).toEqual(expected);
     });
   }
 });

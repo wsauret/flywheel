@@ -112,6 +112,7 @@ test("OpenCode Go isolates account discovery and falls back from a 503 to models
 
 test("cached-first waits for first-party discovery before admitting a models.dev fallback", async () => {
   let firstPartyFetches = 0;
+  let metadataRefreshes = 0;
   const client = createModelListingClient({
     classifySlot,
     authDir: AUTH_DIR,
@@ -121,7 +122,7 @@ test("cached-first waits for first-party discovery before admitting a models.dev
       return { discovery: { kind: "failed", reason: "http" }, credential };
     })]),
     modelsClient: {
-      refresh: async () => {},
+      refresh: async () => { metadataRefreshes++; },
       getTokenizerIdentity: () => undefined,
       getProviderCatalog: () => [{
         providerId: "openai",
@@ -134,22 +135,19 @@ test("cached-first waits for first-party discovery before admitting a models.dev
       }],
     },
   });
-  const configuredAuth: AuthContext = {
-    ...AUTH_NONE,
-    providers: authProviders({ base: AUTH_NONE.providers, apiKeys: { delayed: "key" } }),
-    credentialLineages: { delayed: "lineage" },
-  };
-
-  const candidate = (await client.getModelCatalogs(configuredAuth, { mode: "cached-first" })).candidates.get(accessProviderAccountKey({ kind: "singleton", providerId: "delayed" }));
+  const candidate = (await client.getModelCatalogs(FIRST_PARTY_AUTH, { mode: "cached-first" })).candidates.get(FIRST_PARTY_KEY);
 
   expect(candidate?.models).toBeNull();
   expect(candidate?.visibleModels?.keys().toArray()).toEqual(["fallback-model"]);
   expect(candidate?.outcome).toEqual({ kind: "unavailable", reason: "discovery-pending" });
   expect(firstPartyFetches).toBe(0);
-  const settled = (await client.getModelCatalogs(configuredAuth, { mode: "refresh" })).candidates.get(accessProviderAccountKey({ kind: "singleton", providerId: "delayed" }));
-  expect(firstPartyFetches).toBe(1);
-  expect(settled?.models?.keys().toArray()).toEqual(["fallback-model"]);
-  expect(settled?.outcome).toMatchObject({ kind: "catalog", provenance: "models-dev-bundled", liveOutcome: "discovery-failed" });
+  for (const mode of ["refresh", "fresh"] as const) {
+    const settled = (await client.getModelCatalogs(FIRST_PARTY_AUTH, { mode })).candidates.get(FIRST_PARTY_KEY);
+    expect(settled?.models?.keys().toArray()).toEqual(["fallback-model"]);
+    expect(settled?.outcome).toMatchObject({ kind: "catalog", provenance: "models-dev-bundled", liveOutcome: "discovery-failed" });
+  }
+  expect(firstPartyFetches).toBe(2);
+  expect(metadataRefreshes).toBe(0);
 });
 
 /** A provider that states its own lineup: models.dev only describes the models it lists. */
@@ -227,48 +225,6 @@ test("a first-party-only listing, fresh or saved, keeps only its own rows and ta
   const cached = (await saved.getModelCatalogs(FIRST_PARTY_AUTH, { mode: "cached-first" })).candidates.get(FIRST_PARTY_KEY);
   expect(cached?.outcome).toMatchObject({ kind: "catalog", provenance: "first-party-cached" });
   expect(cached?.visibleModels?.keys().toArray()).toEqual(["listed-model"]);
-});
-
-test("discovery reads the held models.dev catalog and never starts a metadata refresh when first-party discovery fails", async () => {
-  let refreshes = 0;
-  const client = createModelListingClient({
-    classifySlot,
-    authDir: AUTH_DIR,
-    oauthPersistence: "access-only",
-    providers: createAccessProviderSelection([delayedProvider(async ({ credential }) => ({
-      discovery: { kind: "failed", reason: "http" },
-      credential,
-    }))]),
-    modelsClient: {
-      refresh: () => {
-        refreshes += 1;
-        return new Promise<void>(() => {});
-      },
-      getTokenizerIdentity: () => undefined,
-      getProviderCatalog: () => [{
-        providerId: "openai",
-        providerName: "OpenAI",
-        wireModelId: "fallback-model",
-        metadata: modelInfo("openai", "fallback-model", "openai", 0, 0, "2026-01-01"),
-        provenance: "bundled" as const,
-        canonical: { providerId: "openai", modelId: "fallback-model" },
-        transport: { npm: "@ai-sdk/openai" },
-      }],
-    },
-  });
-  const configuredAuth: AuthContext = {
-    ...AUTH_NONE,
-    providers: authProviders({ base: AUTH_NONE.providers, apiKeys: { delayed: "key" } }),
-    credentialLineages: { delayed: "lineage" },
-  };
-
-  for (const mode of ["refresh", "fresh"] as const) {
-    const candidate = (await client.getModelCatalogs(configuredAuth, { mode }))
-      .candidates.get(accessProviderAccountKey({ kind: "singleton", providerId: "delayed" }));
-    expect(candidate?.models?.keys().toArray()).toEqual(["fallback-model"]);
-    expect(candidate?.outcome).toMatchObject({ kind: "catalog", provenance: "models-dev-bundled" });
-  }
-  expect(refreshes).toBe(0);
 });
 
 test("cached first-party rows are regrouped through current baseline relationships before eligibility", async () => {
@@ -394,53 +350,6 @@ test("two cached accounts share one current baseline and reconcile independently
     expect(baselineMaterializations).toBe(1);
     expect(catalogs.candidates.get(accessProviderAccountKey(accounts[0]))?.models?.keys().toArray()).toEqual(["canonical-a"]);
     expect(catalogs.candidates.get(accessProviderAccountKey(accounts[1]))?.models?.keys().toArray()).toEqual(["canonical-b"]);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("refresh failure retains stable saved rows without models.dev relationships", async () => {
-  const root = mkdtempSync(join(tmpdir(), "flywheel-refresh-catalog-reconcile-"));
-  const access = await new AuthProfileStore(root).create("default");
-  const authDir = access.authDirectory;
-  const account = { kind: "singleton", providerId: "delayed" } as const;
-  seedDelayedCredential(authDir);
-  await writeProviderModelCatalog(catalogProfile(access, [delayedProvider(unusedFetch)], classifySlot), { account, lineage: LINEAGE }, [
-    { modelId: "removed", offerings: [{ wireModelId: "removed/stable", metadata: null, dataUse: "standard" }] },
-  ], TEST_CATALOG_LIMITS);
-  access.close();
-  try {
-    const auth: AuthContext = {
-      ...AUTH_NONE,
-      providers: authProviders({ base: AUTH_NONE.providers, apiKeys: { delayed: "key" } }),
-      credentialLineages: { delayed: LINEAGE },
-    };
-    const client = createModelListingClient({
-      classifySlot,
-      authDir,
-      providers: createAccessProviderSelection([delayedProvider(async ({ credential }) => ({
-        discovery: { kind: "failed", reason: "http" },
-        credential,
-      }))]),
-      modelsClient: {
-        refresh: async () => {},
-        getTokenizerIdentity: () => undefined,
-        getProviderCatalog: () => [{
-          providerId: "openai",
-          providerName: "OpenAI",
-          wireModelId: "gpt-6.1-sol",
-          metadata: modelInfo("openai", "gpt-6.1-sol", "gpt", 1, 2, "2026-01-01"),
-          provenance: "live" as const,
-          canonical: { providerId: "openai", modelId: "gpt-6.1-sol" },
-          transport: { npm: "@ai-sdk/openai" },
-        }],
-      },
-    });
-
-    const first = await client.getModelCatalogs(auth, { mode: "refresh" });
-    const second = await client.getModelCatalogs(auth, { mode: "cached-first" });
-    expect(first.providers.get("delayed")).toEqual(new Set(["removed"]));
-    expect(second.providers.get("delayed")).toEqual(new Set(["removed"]));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

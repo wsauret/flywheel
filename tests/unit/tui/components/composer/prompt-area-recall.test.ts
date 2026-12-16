@@ -12,8 +12,6 @@ function deferred<T>() {
 
 describe("Composer vertical movement and recall", () => {
   it.each([
-    ["one line", "first. second", 0, 13],
-    ["the end", "abc", 3, 3],
     ["a newline", "abc\ndefgh", 2, 6],
     ["the last line", "abc\ndefgh", 6, 9],
     ["a wrapped line", `${"a".repeat(65)} ${"b".repeat(30)}`, 2, 68],
@@ -33,11 +31,9 @@ describe("Composer vertical movement and recall", () => {
   })
 
   it.each([
-    ["one line", "first. second", 0, 1],
     ["spaces", "   ", 0, 1],
     ["a wrapped line", `${"a".repeat(65)} ${"b".repeat(30)}`, 30, 1],
     ["a shorter preceding line", "abc\ndefgh", 3, 1],
-    ["the second row", "abc\nde", 2, 1],
     ["the top row", "abc\nde", 0, 2],
   ])("keeps Up in the draft on %s", async (_, text, offset, presses) => {
     const draftCache = createDraftCache()

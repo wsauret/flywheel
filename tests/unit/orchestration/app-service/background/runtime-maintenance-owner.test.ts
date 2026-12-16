@@ -93,11 +93,14 @@ async function nextWorker(count: number): Promise<FakeWorker> {
 }
 
 describe("the account's startup maintenance queue", () => {
-  test("runs one project's job at a time, each in its own Worker with its own state channel", async () => {
+  test("runs projects one at a time in separate Workers and immediately drops a withdrawn queued job", async () => {
     const maintenance = queue()
     const alpha = job("/work/alpha")
+    const cancelled = job("/work/cancelled")
+    const queued = maintenance.project(cancelled.spec)
     const beta = job("/work/beta")
     maintenance.project(alpha.spec).admit()
+    queued.admit()
     maintenance.project(beta.spec).admit()
 
     const first = await nextWorker(1)
@@ -105,30 +108,17 @@ describe("the account's startup maintenance queue", () => {
     expect(alpha.served.opened).toBe(1)
     await Bun.sleep(5)
     expect(FakeWorker.instances).toHaveLength(1)
+    await queued.withdraw()
 
     first.exit()
     const second = await nextWorker(2)
     expect(second.init?.directories.projectRoot).toBe("/work/beta")
     second.exit()
     await maintenance.dispose()
+    expect(FakeWorker.instances).toHaveLength(2)
+    expect(cancelled.served.opened).toBe(0)
     expect(alpha.served).toEqual({ opened: 1, stopped: 1 })
     expect(beta.served).toEqual({ opened: 1, stopped: 1 })
-  })
-
-  test("a queued job withdrawn settles at once, never waiting for another project's job, and never starts", async () => {
-    const maintenance = queue()
-    const alpha = maintenance.project(job("/work/alpha").spec)
-    const beta = job("/work/beta")
-    const betaJob = maintenance.project(beta.spec)
-    alpha.admit()
-    betaJob.admit()
-    const running = await nextWorker(1)
-
-    await betaJob.withdraw()
-    running.exit()
-    await maintenance.dispose()
-    expect(FakeWorker.instances).toHaveLength(1)
-    expect(beta.served.opened).toBe(0)
   })
 
   test("a running job withdrawn has its generation cut and settles once its Worker has ended", async () => {

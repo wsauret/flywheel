@@ -23,6 +23,7 @@ function treeGraph() {
 }
 
 describe("completion order", () => {
+  const graph = treeGraph();
   // The ids name each node by its position: node 1 holds the named agents,
   // node 2 is the repeat with the two phases of its first round, and node 3
   // is the last phase.
@@ -32,6 +33,6 @@ describe("completion order", () => {
     ["the later phase of one round, after the earlier one", "tree:node:2:round:1:node:2", ["tree:node:1", "tree:node:1:node:1", "tree:node:1:node:2", "tree:node:2:round:1:node:1"]],
     ["the last phase, after the repeat and every phase it holds", "tree:node:3", ["tree:node:1", "tree:node:1:node:1", "tree:node:1:node:2", "tree:node:2", "tree:node:2:round:1:node:1", "tree:node:2:round:1:node:2"]],
   ])("names the nodes that complete before %s", (_name, targetId, before) => {
-    expect([...completedBefore(treeGraph(), targetId)].sort()).toEqual(before);
+    expect([...completedBefore(graph, targetId)].sort()).toEqual(before);
   });
 });

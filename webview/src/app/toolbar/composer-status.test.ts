@@ -23,23 +23,18 @@ if (javascript === undefined) throw new Error("SSR build produced no JavaScript 
 const { renderComposerStatus }: typeof import("./composer-status-fixture.js") = await importBuiltModule(javascript)
 
 describe("composer status", () => {
-  test("the web header omits every Persistent mode", () => {
-    for (const mode of ["auto", "on", "off", null] as const) {
-      const html = renderComposerStatus(["persistent-mode"], { kind: "healthy" }, { "persistent-mode": mode })
-      assert.doesNotMatch(html, /data-module-status="persistent-mode"|Persistent:/)
-    }
+  test("web headers omit active Persistent and remote module readings", () => {
+    const html = renderComposerStatus(["persistent-mode", "remote"], { kind: "healthy" }, {
+      "persistent-mode": "on",
+      remote: { ...EMPTY_REMOTE_VIEW, attachedClients: 1, devices: [{ id: "phone", label: "Phone", pairedAt: 1, notifies: false, attached: true }] },
+    })
+    assert.doesNotMatch(html, /data-module-status="(?:persistent-mode|remote)"|Persistent:|1 remote/)
   })
   test("several failed background reads show one plain notice and successful reads show none", () => {
     const html = renderComposerStatus([], { kind: "healthy" }, undefined, 3)
     assert.equal(html.match(/Some views could not load\. Flywheel keeps trying\./g)?.length, 1)
     assert.equal(html.match(/role="status"/g)?.length, 1)
     assert.doesNotMatch(renderComposerStatus([], { kind: "healthy" }), /Some views could not load/)
-  })
-  test("web headers omit an enabled remote module's composer reading", () => {
-    const html = renderComposerStatus(["remote"], undefined, {
-      remote: { ...EMPTY_REMOTE_VIEW, attachedClients: 1, devices: [{ id: "phone", label: "Phone", pairedAt: 1, notifies: false, attached: true }] },
-    })
-    assert.doesNotMatch(html, /data-module-status="remote"|1 remote/)
   })
   test("a process Flywheel is restarting shows one warning with its cause and no reset", () => {
     const html = renderComposerStatus([], { kind: "restarting", since: 1, cause: "stopped by signal SIGKILL" })

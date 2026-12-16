@@ -8,8 +8,7 @@ import { test } from "node:test"
 import type { HostMessage } from "../../../src/protocol/client/host/editor-host.js"
 import { SocketBridge } from "./socket-bridge.js"
 
-/** One account service that answers every attach with `answer` and records what it received. */
-async function serve(t: { after: (fn: () => void) => void }, answer: Buffer): Promise<{ socketPath: string; received: Buffer[] }> {
+async function attach(t: { after: (fn: () => void) => void }, answer: Buffer) {
   const directory = mkdtempSync(join(tmpdir(), "flywheel-socket-bridge-"))
   const socketPath = join(directory, "runtime.sock")
   const received: Buffer[] = []
@@ -24,47 +23,36 @@ async function serve(t: { after: (fn: () => void) => void }, answer: Buffer): Pr
     server.close()
     rmSync(directory, { recursive: true, force: true })
   })
-  return { socketPath, received }
-}
-
-async function until(condition: () => boolean): Promise<void> {
-  await new Promise<void>((resolve) => {
-    const timer = setInterval(() => {
-      if (!condition()) return
-      clearInterval(timer)
-      // oxlint-disable-next-line promise/no-multiple-resolved -- boundary: the interval is cleared before the one resolve, so it fires once
-      resolve()
-    }, 1)
+  const messages: HostMessage[] = []
+  const closed = Promise.withResolvers<void>()
+  const bridge = new SocketBridge({ socketPath, projectRoot: "/other/project", credential: "secret" }, (message) => {
+    messages.push(message)
+    if (message.type === "socket.closed") closed.resolve()
   })
+  t.after(() => bridge.dispose())
+  bridge.handle({ type: "socket.open", id: 4 })
+  await closed.promise
+  return { received, messages }
 }
 
 test("account bridge attaches before opening and forwards coalesced readiness bytes", async (t) => {
-  const { socketPath, received } = await serve(t, Buffer.concat([
+  const { messages, received } = await attach(t, Buffer.concat([
     Buffer.from('{"flywheel":"account.attach.ready"}\n'),
     Buffer.from([9, 8, 7]),
   ]))
 
-  const messages: HostMessage[] = []
-  const bridge = new SocketBridge({ socketPath, projectRoot: "/other/project", credential: "secret" }, (message) => messages.push(message))
-  bridge.handle({ type: "socket.open", id: 4 })
-  await until(() => messages.length >= 3)
-
-  assert.deepEqual(messages.map(({ type }) => type), ["socket.opened", "socket.data", "socket.closed"])
   // The preface selects the project and nothing more: the client's identity
   // travels inside the protocol, where the runtime checks it at every attach.
   assert.equal(received[0]!.toString(), '{"flywheel":"account.attach","intent":"runtime","projectRoot":"/other/project","credential":"secret"}\n')
-  assert.deepEqual(messages[1], { type: "socket.data", id: 4, bytes: new Uint8Array([9, 8, 7]) })
-  bridge.dispose()
+  assert.deepEqual(messages, [
+    { type: "socket.opened", id: 4 },
+    { type: "socket.data", id: 4, bytes: new Uint8Array([9, 8, 7]) },
+    { type: "socket.closed", id: 4 },
+  ])
 })
 
 test("account bridge closes a channel the account service refuses, with the refusal's words", async (t) => {
-  const { socketPath } = await serve(t, Buffer.from('{"flywheel":"account.attach.failed","error":"project root is not a directory"}\n'))
+  const { messages } = await attach(t, Buffer.from('{"flywheel":"account.attach.failed","error":"project root is not a directory"}\n'))
 
-  const messages: HostMessage[] = []
-  const bridge = new SocketBridge({ socketPath, projectRoot: "/other/project", credential: "secret" }, (message) => messages.push(message))
-  bridge.handle({ type: "socket.open", id: 5 })
-  await until(() => messages.length >= 1)
-
-  assert.deepEqual(messages, [{ type: "socket.closed", id: 5, error: "project root is not a directory" }])
-  bridge.dispose()
+  assert.deepEqual(messages, [{ type: "socket.closed", id: 4, error: "project root is not a directory" }])
 })

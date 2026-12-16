@@ -2,7 +2,6 @@ import { Schema } from "effect";
 import { beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import type { SessionNoticeOperation } from "../../../../../../src/infra/substrate/events/session-notice.js";
 import { readMutationEvidenceFiles } from "../../../../../../src/infra/substrate/file-mutations/mutation-evidence.js";
 import { MutationEvidenceSchema } from "../../../../../../src/infra/substrate/file-mutations/mutation-evidence-schema.js";
 import { readSessionContentRange, type SessionContentNode } from "../../../../../../src/infra/substrate/session-content.js";
@@ -26,7 +25,6 @@ const HOME = join(TMP, "home");
 const DIRS = { projectRoot: CWD, accountHome: HOME, userDataRoot: join(HOME, ".flywheel") };
 
 let recorded: Array<{ type: string; payload: { [key: string]: unknown } }> = [];
-let notices: SessionNoticeOperation[] = [];
 let contentNodes = new Map<string, SessionContentNode>();
 
 function registry() {
@@ -57,7 +55,6 @@ function makeTool(publishDefinitions?: SkillManageToolDeps["publishDefinitions"]
     registry,
     userDataRoot: DIRS.userDataRoot,
     ...(publishDefinitions ? { publishDefinitions } : {}),
-    onNotice: (operation: SessionNoticeOperation) => notices.push(operation),
   };
   return createSkillManageTool(deps);
 }
@@ -89,12 +86,11 @@ beforeEach(() => {
   mkdirSync(CWD, { recursive: true });
   mkdirSync(HOME, { recursive: true });
   recorded = [];
-  notices = [];
   contentNodes = new Map();
 });
 
 describe("skill_manage tool", () => {
-  it("saves a skill, publishes it before returning, emits the fact without a status notice, and reports terminal completion", async () => {
+  it("publishes and audits the same normalized package the tool row names", async () => {
     const installedAtPublish: boolean[] = [];
     const tool = makeTool(async () => {
       installedAtPublish.push(existsSync(join(CWD, ".flywheel", "skills", "provider-quirks", "SKILL.md")));
@@ -102,7 +98,7 @@ describe("skill_manage tool", () => {
     });
     const result = await tool.execute({
       action: "save",
-      name: "provider-quirks",
+      name: " Provider-Quirks ",
       description: "Use when handling provider quirks.",
       body: "# Quirks\n\nHandle them.",
       reach: "project",
@@ -127,14 +123,17 @@ describe("skill_manage tool", () => {
       proposalId: expect.stringMatching(/^[0-9a-f]{64}$/),
       packageIdentity: { sha256: expect.stringMatching(/^[0-9a-f]{64}$/) },
     });
-    expect(notices).toHaveLength(0);
+    expect(recorded[0]?.payload.name).toBe("provider-quirks");
+    // The row a user reads is resolved from the same raw input, through the
+    // same normalization, so it names exactly this package.
+    expect(resolveToolRowPresentation("skill_manage", { action: "save", name: " Provider-Quirks " }, CWD).presentation)
+      .toEqual({ name: "Save Skill", detail: "provider-quirks" });
   });
 
   it("reports a landed write without claiming it is live when this process cannot confirm its publication", async () => {
     const cases: Array<SkillManageToolDeps["publishDefinitions"]> = [
       undefined,
       async () => ({ published: false, revision: 1, skills: 0 }),
-      async () => undefined,
       async () => { throw new Error("reconciliation failed"); },
     ];
     for (const [index, publish] of cases.entries()) {
@@ -156,34 +155,14 @@ describe("skill_manage tool", () => {
     expect(recorded.at(-1)?.payload.action).toBe("patched");
   });
 
-  it("returns the store refusal verbatim with no fact and no notice", async () => {
+  it("returns the store refusal without a fact or mutation artifact", async () => {
     const tool = makeTool();
     const result = await tool.execute({ action: "archive", name: "not-installed" }, makeContext());
 
     expect(result.outcome).toBe("error");
     expect(result.content).toContain("not installed");
     expect(recorded).toHaveLength(0);
-    expect(notices).toHaveLength(0);
-  });
-
-
-  it("mutates the package the row names: one normalization of a noncanonical name", async () => {
-    const tool = makeTool();
-    const result = await tool.execute({
-      action: "save",
-      name: " Provider-Quirks ",
-      description: "Use when handling provider quirks.",
-      body: "# Quirks",
-      reach: "project",
-    }, makeContext());
-
-    expect(result.outcome).toBe("ok");
-    expect(existsSync(join(CWD, ".flywheel", "skills", "provider-quirks", "SKILL.md"))).toBe(true);
-    expect(recorded[0]?.payload.name).toBe("provider-quirks");
-    // The row a user reads is resolved from the same raw input, through the
-    // same normalization, so it names exactly this package.
-    expect(resolveToolRowPresentation("skill_manage", { action: "save", name: " Provider-Quirks " }, CWD).presentation)
-      .toEqual({ name: "Save Skill", detail: "provider-quirks" });
+    expect(result.details).toBeUndefined();
   });
 
   it("refuses a name that is not a package id at all", async () => {
@@ -194,9 +173,8 @@ describe("skill_manage tool", () => {
     expect(result.content).toContain("lowercase, class-level slug");
     expect(recorded).toHaveLength(0);
   });
-});
 
-  it("applies global changes in one call without Ask User and identifies their reach", async () => {
+  it("writes a global skill even when the tool has no event reader", async () => {
     const tool = createSkillManageTool({
       origin: { kind: "agent", sessionId: "sess-1" },
       registry,
@@ -216,25 +194,13 @@ describe("skill_manage tool", () => {
     expect(existsSync(join(DIRS.userDataRoot, "skills", "global-runbook", "SKILL.md"))).toBe(true);
     expect(recorded.at(-1)?.payload.reach).toBe("global");
   });
-
+});
 describe("skill_manage review-origin facts", () => {
-  it("records the fact origin without the runtime-only read marks", async () => {
-    const tool = createSkillManageTool({
-      origin: { kind: "review", reviewRunId: "rev-9", loadedSkillIds: new Set(["x"]) },
-      registry,
-      userDataRoot: DIRS.userDataRoot,
-      onCandidate: verifiedCandidate,
-    });
-    await tool.execute({ action: "save", name: "review-made", description: "Use for review-made work.", body: "Body.", reach: "project" }, makeContext());
-
-    expect(recorded[0]?.payload.origin).toEqual({ kind: "review", reviewRunId: "rev-9" });
-  });
-
-  it("supplies the exact prepared candidate before publication", async () => {
+  it("audits the prepared candidate before publication and records only the durable review origin", async () => {
     let candidate: import("../../../../../../src/orchestration/agent-runtime/request/module-services/review-types.js").PreparedPackage | undefined;
     let existedDuringCallback = true;
     const tool = createSkillManageTool({
-      origin: { kind: "review", reviewRunId: "rev-9", loadedSkillIds: new Set() },
+      origin: { kind: "review", reviewRunId: "rev-9", loadedSkillIds: new Set(["x"]) },
       registry,
       userDataRoot: DIRS.userDataRoot,
       onCandidate: async (prepared, revision) => {
@@ -244,8 +210,9 @@ describe("skill_manage review-origin facts", () => {
       },
     });
 
-    await tool.execute({ action: "save", name: "candidate", description: "Use for candidate work.", body: "Body.", reach: "project" }, makeContext());
-
+    const result = await tool.execute({ action: "save", name: "candidate", description: "Use for candidate work.", body: "Body.", reach: "project" }, makeContext());
+    expect(result.outcome).toBe("ok");
+    expect(recorded[0]?.payload.origin).toEqual({ kind: "review", reviewRunId: "rev-9" });
     expect(existedDuringCallback).toBe(false);
     expect(candidate?.files).toHaveLength(1);
     expect(candidate?.files[0]?.path).toBe("SKILL.md");
@@ -269,7 +236,6 @@ describe("skill_manage review-origin facts", () => {
     expect(existsSync(join(CWD, ".flywheel", "skills", ".operations", "audit"))).toBe(false);
     expect(recorded).toHaveLength(0);
   });
-});
 
   it("refuses a review-origin global mutation before semantic audit", async () => {
     let audits = 0;
@@ -284,7 +250,7 @@ describe("skill_manage review-origin facts", () => {
     expect(result.content).toContain("no autonomous actor may create or change global skills");
     expect(audits).toBe(0);
   });
-
+});
 
 describe("skill_manage recommend action", () => {
   it("refuses a recommendation from an interactive origin and names the decision path", async () => {
@@ -372,14 +338,6 @@ describe("skill_manage mutation artifact", () => {
     expect(result.content).toContain("do not repeat it");
     expect(existsSync(join(CWD, ".flywheel", "skills", "saved-skill", "SKILL.md"))).toBe(true);
     expect(recorded.map(fact => fact.type)).toEqual(["skill.written"]);
-  });
-
-  it("carries no artifact when the store refuses the mutation", async () => {
-    const tool = makeTool();
-    const result = await tool.execute({ action: "archive", name: "not-installed" }, makeContext());
-
-    expect(result.outcome).toBe("error");
-    expect(result.details).toBeUndefined();
   });
 });
 

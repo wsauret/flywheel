@@ -3,7 +3,7 @@ import { Effect, Exit, Fiber, Scope, Stream } from "effect"
 import { Socket } from "effect/socket"
 
 import { SealedChannelError, sealedSocket, type SealedIdentity, type SealedPeer, type SealedSocket } from "../../../../../src/protocol/modules/remote/sealed-socket.js"
-import { fromBase64Url, keyDigest, ownedBytes, RELAY_HEARTBEAT_INTERVAL_MS, toBase64Url } from "../../../../../src/protocol/modules/remote/relay-protocol.js"
+import { fromBase64Url, keyDigest, ownedBytes, RELAY_HEARTBEAT_INTERVAL_MS } from "../../../../../src/protocol/modules/remote/relay-protocol.js"
 
 /** The sealed socket is the one thing between a phone's transcript and a relay
  *  operator. These tests pin the cryptography to published vectors and then
@@ -145,21 +145,28 @@ describe("sealed channel cryptography against published vectors", () => {
 
   test("a key digest is the base64url SHA-256 of the key", async () => {
     expect(await keyDigest(new Uint8Array(0))).toBe("47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU")
-    expect(toBase64Url(fromBase64Url("AQID_-8"))).toBe("AQID_-8")
+    expect(await keyDigest(Uint8Array.from({ length: 32 }, (_, index) => index))).toBe("Yw3NKWbEM2aRElRIu7JbT_QSpJxzLbLIq8G4WBvXEN0")
   })
 })
 
 describe("sealed channel between paired identities", () => {
-  test("carries bytes both ways and settles the peer identity", async () => {
+  test("delivers private bytes both ways and exposes only hello and sealed frames to the relay", async () => {
     const runtime = await freshIdentity("runtime")
     const device = await freshIdentity("device")
-    const pair = await connectPair({ runtime, device, runtimePeer: { kind: "paired", publicKey: device.publicKey }, devicePeer: { kind: "paired", publicKey: runtime.publicKey } })
+    const captured: Uint8Array[] = []
+    const pair = await connectPair({
+      runtime, device,
+      runtimePeer: { kind: "paired", publicKey: device.publicKey }, devicePeer: { kind: "paired", publicKey: runtime.publicKey },
+      toDevice: (frame, _index, emit) => { captured.push(frame); emit(frame) },
+    })
     try {
-      await Effect.runPromise(pair.runtime.write(new TextEncoder().encode("from runtime")))
+      await Effect.runPromise(pair.runtime.write(new TextEncoder().encode("private transcript from runtime")))
       await Effect.runPromise(pair.device.write(new TextEncoder().encode("from device")))
       await waitFor(() => pair.runtime.received.length === 1 && pair.device.received.length === 1)
-      expect(new TextDecoder().decode(pair.device.received[0])).toBe("from runtime")
+      expect(new TextDecoder().decode(pair.device.received[0])).toBe("private transcript from runtime")
       expect(new TextDecoder().decode(pair.runtime.received[0])).toBe("from device")
+      expect(captured.map((frame) => frame[0])).toEqual([0x01, 0x02])
+      expect(new TextDecoder().decode(joined(captured))).not.toContain("transcript")
       const settled = await establishedOutcome(pair.runtime.sealed)
       expect(Exit.isSuccess(settled) && toHex(settled.value.publicKey)).toBe(toHex(device.publicKey))
     } finally {
@@ -280,29 +287,6 @@ describe("sealed channel between paired identities", () => {
     }
   })
 
-  test("the relay sees only the hello and sealed frames, never the plaintext", async () => {
-    const runtime = await freshIdentity("runtime")
-    const device = await freshIdentity("device")
-    const captured: Uint8Array[] = []
-    const pair = await connectPair({
-      runtime, device,
-      runtimePeer: { kind: "paired", publicKey: device.publicKey }, devicePeer: { kind: "paired", publicKey: runtime.publicKey },
-      toDevice: (frame, _index, emit) => { captured.push(frame); emit(frame) },
-    })
-    try {
-      const secret = "the user's private transcript text"
-      await Effect.runPromise(pair.runtime.write(new TextEncoder().encode(secret)))
-      await waitFor(() => pair.device.received.length === 1)
-      expect(captured.length).toBe(2)
-      expect(captured[0]![0]).toBe(0x01)
-      expect(captured[1]![0]).toBe(0x02)
-      const wire = captured.map((frame) => new TextDecoder("utf-8", { fatal: false }).decode(frame)).join("")
-      expect(wire).not.toContain("transcript")
-    } finally {
-      await pair.close()
-    }
-  })
-
   test("refuses an identity that is not the one it was opened for", async () => {
     const runtime = await freshIdentity("runtime")
     const device = await freshIdentity("device")
@@ -369,7 +353,7 @@ describe("sealed channel under a hostile relay", () => {
     }
   })
 
-  test("reordered frames end the channel", async () => {
+  test("a missing frame ends the channel even if the relay sends it out of order", async () => {
     let held: Uint8Array | undefined
     const pair = await pairedWith((frame, index, emit) => {
       if (index === 1) { held = frame; return }
@@ -380,17 +364,7 @@ describe("sealed channel under a hostile relay", () => {
       await sendThree(pair.runtime)
       const exit = await Effect.runPromise(pair.device.ended)
       expect(JSON.stringify(exit)).toContain("out_of_order")
-    } finally {
-      await pair.close()
-    }
-  })
-
-  test("a dropped frame ends the channel", async () => {
-    const pair = await pairedWith((frame, index, emit) => { if (index !== 1) emit(frame) })
-    try {
-      await sendThree(pair.runtime)
-      const exit = await Effect.runPromise(pair.device.ended)
-      expect(JSON.stringify(exit)).toContain("out_of_order")
+      expect(pair.device.received).toEqual([])
     } finally {
       await pair.close()
     }

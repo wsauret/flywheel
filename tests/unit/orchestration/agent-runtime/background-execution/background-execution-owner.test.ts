@@ -46,62 +46,42 @@ function trackedOwner(kind: "chat" | "workflow" = "chat") {
 }
 
 describe("BackgroundExecutionOwner", () => {
-  it("fires the signal, kills tracked work, and resolves only once the work settles", async () => {
-    const { owner } = trackedOwner()
-    const observed: string[] = []
+  it("aborts before killing work once and keeps both close calls pending until settlement", async () => {
+    const { owner, notifications } = trackedOwner()
+    const killed = Promise.withResolvers<void>()
+    const observed: boolean[] = []
     const task = Promise.withResolvers<BackgroundWorkResult>()
     owner.tasks.track({
       done: task.promise,
       meta: { id: "task-1", type: "subagent", description: "dispatched work" },
-      kill: { run: () => { observed.push(`kill:${owner.signal.aborted}`) } },
-    })
-
-    let closed = false
-    const closing = owner.close().then(() => { closed = true })
-    await Bun.sleep(1)
-
-    // The blanket signal fires before the per-task kill, so work still being
-    // constructed when close lands sees an aborted signal.
-    expect(observed).toEqual(["kill:true"])
-    expect(closed).toBe(false)
-
-    task.resolve({ status: "failed", content: "terminated" })
-    await closing
-    expect(closed).toBe(true)
-  })
-
-  it("is idempotent: repeated close awaits the same settlement and kills once", async () => {
-    const { owner } = trackedOwner()
-    const kills: string[] = []
-    const task = Promise.withResolvers<BackgroundWorkResult>()
-    owner.tasks.track({
-      done: task.promise,
-      meta: { id: "task-1", type: "background_command", description: "tail -f", toolUseId: "toolu_1" },
-      kill: { run: () => { kills.push("task-1") } },
+      kill: { run: () => { observed.push(owner.signal.aborted); killed.resolve() } },
     })
 
     const first = owner.close()
     const second = owner.close()
-    // The kill lands once close reaches the registry, after it has drained the
-    // dispatches it admitted; the work settles in response.
-    await Bun.sleep(1)
-    task.resolve({ status: "completed", content: "done" })
-    await Promise.all([first, second])
+    expect(second).toBe(first)
+    let closed = false
+    const closing = first.then(() => { closed = true })
+    await killed.promise
+    expect(observed).toEqual([true])
+    expect(closed).toBe(false)
 
-    expect(kills).toEqual(["task-1"])
+    task.resolve({ status: "failed", content: "terminated" })
+    await closing
     await owner.close()
-    expect(kills).toEqual(["task-1"])
+    expect(observed).toEqual([true])
+    expect(notifications).toEqual([])
   })
 
-  it("drains registered settles after the registry, in registration order", async () => {
-    const { owner } = trackedOwner()
+  it("drains settles in order after the registry even when one rejects", async () => {
+    const { owner, notifications } = trackedOwner()
     const order: string[] = []
     const task = Promise.withResolvers<BackgroundWorkResult>()
     owner.tasks.track({
       done: task.promise.then((result) => { order.push("registry"); return result }),
       meta: { id: "task-1", type: "subagent", description: "dispatched work" },
     })
-    owner.addSettle(async () => { order.push("first settle") })
+    owner.addSettle(async () => { order.push("first settle"); throw new Error("review fork failed") })
     owner.addSettle(async () => { order.push("second settle") })
 
     const closing = owner.close()
@@ -109,39 +89,8 @@ describe("BackgroundExecutionOwner", () => {
     await closing
 
     expect(order).toEqual(["registry", "first settle", "second settle"])
-  })
-
-  it("drains the remaining settles when one of them rejects", async () => {
-    const { owner } = trackedOwner()
-    const order: string[] = []
-    owner.addSettle(async () => { throw new Error("review fork failed") })
-    owner.addSettle(async () => { order.push("still drained") })
-
-    await owner.close()
-
-    expect(order).toEqual(["still drained"])
-  })
-
-  it("rejects registration after close, because a closed owner drains nothing more", async () => {
-    const { owner } = trackedOwner()
-    await owner.close()
-
-    expect(() => owner.addSettle(async () => {})).toThrow("background execution owner is closed")
-  })
-
-  it("suppresses notifications for work the close terminated", async () => {
-    const { owner, notifications } = trackedOwner()
-    const task = Promise.withResolvers<BackgroundWorkResult>()
-    owner.tasks.track({
-      done: task.promise,
-      meta: { id: "task-1", type: "subagent", description: "dispatched work" },
-    })
-
-    const closing = owner.close()
-    task.resolve({ status: "completed", content: "done" })
-    await closing
-
     expect(notifications).toEqual([])
+    expect(() => owner.addSettle(async () => {})).toThrow("background execution owner is closed")
   })
 
   it("awaits a dispatch still queued behind the admission gate and stops admitting once closed", async () => {

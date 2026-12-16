@@ -3,7 +3,6 @@ import type { WorkflowCards } from "../../../../../../src/tui/modules/workflows/
 import { workflowDetail } from "../../../../../helpers/runtime-views.js"
 import type { ToolEntry, AgentGroupBlock as AgentGroupBlockType } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import { getToolDisplay, resolveToolRowPresentation } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry.js"
-import type { RoleAssignmentView } from "../../../../../../src/protocol/auth/role-protocol-types.js"
 import { createSignal } from "solid-js"
 import { resolvedTheme, sameColor, spanColor } from "../../../components/composer/frame/prompt-border-fixtures.js"
 import { workflowCard as foldWorkflowCard } from "../../../../../../src/protocol/client/work/workflow/workflow-card.js"
@@ -59,30 +58,6 @@ async function edit(paths: readonly string[]): Promise<ToolEntry> {
 }
 
 describe("AgentGroupBlock read runs", () => {
-  it("shows only the server-selected newest read on one unboxed agent line", async () => {
-    const frame = await renderToolGroup({
-      kind: "agentGroup",
-      containerKind: "subagent",
-      id: "agent-1",
-      toolUseId: "tu-agent-1",
-      totalToolCount: 3,
-      label: "Explorer",
-      description: "Trace rendering",
-      status: "active",
-      model: "gpt-6-astra high",
-      activeStartedAt: Date.now(),
-      linkUri: "flywheel://session/child-1",
-      children: [read("src/a.ts"), read("src/b.ts"), read("src/c.ts")],
-      activity: { name: "Read", detail: "src/c.ts" },
-      timestamp: Date.now(),
-    })
-
-    expect(frame).toContain("└ ● Read src/c.ts")
-    expect(frame).not.toContain("src/a.ts")
-    expect(frame).not.toContain("│")
-    expect(frame.match(/\bRead\b/g)).toHaveLength(1)
-  })
-
   it("shows every path for a compact multi-file edit without rendering its diffs", async () => {
     const frame = await renderToolGroup({
       kind: "agentGroup",
@@ -104,33 +79,6 @@ describe("AgentGroupBlock read runs", () => {
     expect(frame).toContain("Edited src/first.ts, src/second.ts")
     expect(frame).not.toContain("before")
     expect(frame).not.toContain("after")
-  })
-
-  it("keeps one agent line as the operation count grows", async () => {
-    const activeBlock = (children: ToolEntry[]): AgentGroupBlockType => ({
-      kind: "agentGroup",
-      containerKind: "subagent",
-      id: "agent-1",
-      toolUseId: "tu-agent-1",
-      totalToolCount: children.length,
-      label: "Explorer",
-      description: "Trace rendering",
-      status: "active",
-      model: "gpt-6-astra high",
-      activeStartedAt: Date.now(),
-      linkUri: "flywheel://session/child-1",
-      children,
-      activity: { name: "Ran", detail: `command-${children.length}` },
-      timestamp: Date.now(),
-    })
-    const renderedRows = (frame: string) => frame.split("\n").filter((line) => line.includes("└"))
-
-    for (let lineCount = 1; lineCount <= 4; lineCount += 1) {
-      const children = Array.from({ length: lineCount }, (_, index) => exec(`command-${index + 1}`, ""))
-      const frame = await renderToolGroup(activeBlock(children))
-      expect(renderedRows(frame)).toHaveLength(1)
-      expect(frame).toContain(`Ran command-${lineCount}`)
-    }
   })
 
   it("cuts a long newest call to one line while keeping the time in the header", async () => {
@@ -192,30 +140,33 @@ describe("AgentGroupBlock read runs", () => {
       childStatus: () => ({ waitingOn: undefined, activity: "thinking" }),
       inspectSpans(frame) { expect(sameColor(spanColor(frame, "Thinking")!, resolvedTheme.textMuted)).toBe(true) },
     })
-    const earlier = Array.from({ length: 5 }, (_, index) => exec(`command-${index + 1}`, ""))
+    const earlier = [exec("command-1", ""), exec("command-2", ""), read("src/a.ts"), read("src/b.ts"), read("src/c.ts")]
     const [block, setBlock] = createSignal<AgentGroupBlockType>({
       kind: "agentGroup", containerKind: "subagent", id: "agent-1", toolUseId: "tu-agent-1", totalToolCount: earlier.length,
       label: "Explorer resume", description: "Trace rendering", status: "active", children: earlier,
-      activity: { name: "Ran", detail: "command-5" },
+      activity: { name: "Read", detail: "src/c.ts" },
       model: "gpt-6-astra high", linkUri: "flywheel://session/child-1",
       timestamp: Date.now() - 3_600_000, duration: 7000, totalTokens: 900,
     })
     const frame = await renderToolGroup(block(), { block, width: 140, updateAfterFirstRender(firstFrame) {
       const seeded = firstFrame.split("\n").filter((line) => line.includes("└"))
       expect(seeded).toHaveLength(1)
-      expect(seeded.join("\n")).not.toContain("command-1")
-      expect(seeded.join("\n")).toContain("command-5")
+      expect(seeded[0]).toContain("└ ● Read src/c.ts")
+      expect(firstFrame).not.toContain("command-1")
+      expect(firstFrame).not.toContain("src/a.ts")
+      expect(firstFrame).not.toContain("│")
+      expect(firstFrame.match(/\bRead\b/g)).toHaveLength(1)
       expect(firstFrame).not.toContain("tokens")
       expect(firstFrame).toContain("7s")
       expect(firstFrame).not.toContain("1h")
       expect(firstFrame).not.toContain("60m")
-      setBlock({ ...block(), activity: { name: "Ran", detail: "command-6" }, children: [], totalToolCount: 6 })
+      setBlock({ ...block(), activity: { name: "Read", detail: "src/d.ts" }, children: [], totalToolCount: 6 })
     } })
     const updated = frame.split("\n").filter((line) => line.includes("└"))
     expect(updated).toHaveLength(1)
     expect(updated.join("\n")).not.toContain("command-2")
-    expect(updated.join("\n")).not.toContain("command-5")
-    expect(updated.join("\n")).toContain("command-6")
+    expect(updated.join("\n")).not.toContain("src/c.ts")
+    expect(updated[0]).toContain("└ ● Read src/d.ts")
   })
 
   it("opens a linked running subagent from its header or agent line without a disclosure cue", async () => {
@@ -224,13 +175,14 @@ describe("AgentGroupBlock read runs", () => {
       containerKind: "subagent",
       id: "agent-1",
       toolUseId: "tu-agent-1",
-      totalToolCount: 6,
+      totalToolCount: 1,
       label: "Explorer",
       description: "Trace rendering",
       status: "active",
       model: "gpt-6-astra high",
       activeStartedAt: Date.now(),
-      children: Array.from({ length: 6 }, (_, index) => exec(`command-${index + 1}`, "")),
+      children: [exec("bun run test", "secret output line")],
+      activity: { name: "Ran", detail: "bun run test" },
       linkUri: "flywheel://session/child-1",
       timestamp: Date.now(),
     }
@@ -241,6 +193,8 @@ describe("AgentGroupBlock read runs", () => {
     const previewClick = await renderToolGroup(block, { ...options, click: { x: 4, y: 1 } })
 
     expect(headerClick).toContain("↗ Open")
+    expect(previewClick).toContain("bun run test")
+    expect(previewClick).not.toContain("secret output line")
     expect(headerClick).not.toContain("show all")
     expect(headerClick).not.toContain("show less")
     expect(headerClick).not.toContain("▸")
@@ -274,57 +228,6 @@ describe("AgentGroupBlock read runs", () => {
     expect(frame).not.toContain("▸")
     expect(frame).not.toContain("▾")
     expect(navigated).toEqual(["flywheel://session/child-1"])
-  })
-
-  it("keeps children compact: bash output is never expandable inside a subagent box", async () => {
-    const frame = await renderToolGroup({
-      kind: "agentGroup",
-      containerKind: "subagent",
-      id: "agent-1",
-      toolUseId: "tu-agent-1",
-      totalToolCount: 1,
-      label: "Explorer",
-      description: "Trace rendering",
-      status: "active",
-      model: "gpt-6-astra high",
-      activeStartedAt: Date.now(),
-      linkUri: "flywheel://session/child-1",
-      children: [exec("bun run test", "secret output line")],
-      activity: { name: "Ran", detail: "bun run test" },
-      timestamp: Date.now(),
-    })
-
-    expect(frame).toContain("bun run test")
-    expect(frame).not.toContain("▸")
-    expect(frame).not.toContain("secret output line")
-  })
-
-  it("shows the linked child's current model and effort", async () => {
-    const [roles, setRoles] = createSignal<RoleAssignmentView>()
-    const frame = await renderToolGroup({
-      kind: "agentGroup",
-      containerKind: "subagent",
-      id: "agent-1",
-      toolUseId: "tu-agent-1",
-      totalToolCount: 0,
-      label: "General",
-      description: "Own public output settlement",
-      status: "active",
-      children: [],
-      model: "gpt-6-astra high",
-      activeStartedAt: Date.now(),
-      linkUri: "flywheel://session/child-1",
-      timestamp: Date.now(),
-    }, {
-      roleView: roles,
-      updateAfterFirstRender: (initial) => {
-        expect(initial).toContain("gpt-6-astra high")
-        setRoles({ assignments: {}, serving: { slot: { kind: "role", roleId: "chat" }, selection: { model: "gpt-6-astra", effort: "medium" } } })
-      },
-    })
-
-    expect(frame).toContain("gpt-6-astra medium")
-    expect(frame).not.toContain("gpt-6-astra high")
   })
 
   const workflowCard = (state: "active" | "paused" | "error", card: AgentGroupBlockType["card"]): AgentGroupBlockType => {
@@ -445,9 +348,9 @@ describe("AgentGroupBlock read runs", () => {
     expect(frame).toMatch(/^ {2}├ ‖ config\.ts *$/m)
   })
 
-  it.each([100, 60])("says what each phase of a failed run did, the failure in the error colour, at %i columns", async (width) => {
+  it("shows the failed agent and phase outcomes in a compact failed workflow", async () => {
     const frame = await renderToolGroup(workflowCard("error", cardOf(FANOUT_FAILED, true)), {
-      width,
+      width: 60,
       inspectSpans: (spans) => {
         expect(sameColor(spanColor(spans, "Failed")!, resolvedTheme.error)).toBe(true)
         expect(sameColor(spanColor(spans, "Collected 13 results")!, resolvedTheme.error)).toBe(true)

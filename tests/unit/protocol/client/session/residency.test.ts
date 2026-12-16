@@ -160,26 +160,18 @@ describe("residency dormancy", () => {
     expect(heard.hidden).toEqual(["lane 1", "output.delta", "runtime.invalidate", "lane 2", "output.delta"])
   })
 
-  test("a reader woken while no lane is open reads when the next lane opens", () => {
-    const source = lanesSource()
-    const residency = createResidency<Bundle>({ capacity: 8, lanes: source.client, dormancy: true, onEvict: () => {} })
-    const heard = heardBy(residency, "s")
-    source.breakLane()
-    residency.retain("s")
-    expect(heard.s).toEqual(["lane 1", "runtime.invalidate"])
-    source.lanes.open()
-    expect(heard.s).toEqual(["lane 1", "runtime.invalidate", "lane 2"])
-  })
-
-  test("while no lane is open, a session first made resident is awake and a session its last surface lets go sleeps", () => {
+  test("between lanes, new and reawakened readers wait for the next lane while a released reader sleeps", () => {
     const source = lanesSource()
     const residency = createResidency<Bundle>({ capacity: 8, lanes: source.client, dormancy: true, onEvict: () => {} })
     const shown = residency.retain("left")
-    const heard = heardBy(residency, "left")
+    const heard = heardBy(residency, "left", "woken")
     source.breakLane()
     Object.assign(heard, heardBy(residency, "new"))
     shown.release()
+    residency.retain("woken")
+    expect(heard.woken).toEqual(["lane 1", "runtime.invalidate"])
     source.lanes.open()
+    expect(heard.woken).toEqual(["lane 1", "runtime.invalidate", "lane 2"])
     expect(heard.new).toEqual(["lane 2"])
     expect(heard.left).toEqual(["lane 1", "runtime.invalidate"])
   })
@@ -242,8 +234,10 @@ describe("residency dormancy", () => {
 })
 
 describe("resident readers", () => {
-  test("after a lane break only the shown transcript reads; a hidden one keeps its window and merges the tail when shown", async () => {
-    const fake = fakeConnection({ windows: [{ blocks: [textBlock("a")], startBlockIndex: 0, totalBlocks: 1 }] })
+  test("a hidden transcript follows live output until a lane break, then keeps its window and merges the tail only when shown", async () => {
+    const initial = { blocks: [textBlock("a")], startBlockIndex: 0, totalBlocks: 1 }
+    const latest = { blocks: [textBlock("a"), textBlock("b"), textBlock("c")], startBlockIndex: 0, totalBlocks: 3, snapshotPosition: 102 }
+    const fake = fakeConnection({ windows: [initial, initial, initial, latest] })
     const residency = createResidency<TranscriptStore>({ capacity: 8, lanes: fake.connection, dormancy: true, onEvict: (store) => { store.dispose() } })
     const transcript = (sessionId: string) => (lanes: ResidentLanes) => createTranscriptStore({ connection: { query: fake.connection.query, watchOutput: fake.connection.watchOutput, ...lanes }, sessionId })
     const hidden = residency.use(SESSION, transcript(SESSION))
@@ -251,12 +245,14 @@ describe("resident readers", () => {
     residency.retain("visible")
     await settle()
     expect(fake.windowCalls).toBe(2)
+    fake.publish({ type: "patch", patch: deltaPatch(101, 100, 1, textBlock("b")) })
+    expect(hidden.view.blocks).toEqual([textBlock("a"), textBlock("b")])
     const kept = hidden.view.blocks
     const changes: string[] = []
     hidden.onChange((change) => { changes.push(change.kind === "window" ? `window ${change.reason}` : change.kind) })
 
     fake.reconnect()
-    fake.publish({ type: "patch", patch: deltaPatch(101, 100, 1, textBlock("b")) })
+    fake.publish({ type: "patch", patch: deltaPatch(102, 101, 2, textBlock("c")) })
     await settle()
     expect(fake.windowCalls).toBe(3)
     expect(hidden.view.blocks).toBe(kept)
@@ -268,19 +264,7 @@ describe("resident readers", () => {
     // The break voids the live coverage the kept window proved; the window
     // itself changes only when the shown session merges the tail.
     expect(changes).toEqual(["status", "window merge"])
-    expect(hidden.view.blocks).toEqual([textBlock("a")])
-    residency.dispose()
-  })
-
-  test("a hidden transcript that is still awake follows its live output", async () => {
-    const fake = fakeConnection({ windows: [{ blocks: [textBlock("a")], startBlockIndex: 0, totalBlocks: 1 }] })
-    const residency = createResidency<TranscriptStore>({ capacity: 8, lanes: fake.connection, dormancy: true, onEvict: (store) => { store.dispose() } })
-    const hidden = residency.use(SESSION, (lanes) => createTranscriptStore({ connection: { query: fake.connection.query, watchOutput: fake.connection.watchOutput, ...lanes }, sessionId: SESSION }))
-    residency.use("visible", (lanes) => createTranscriptStore({ connection: { query: fake.connection.query, watchOutput: fake.connection.watchOutput, ...lanes }, sessionId: "visible" }))
-    residency.retain("visible")
-    await settle()
-    fake.publish({ type: "patch", patch: deltaPatch(101, 100, 1, textBlock("b")) })
-    expect(hidden.view.blocks).toEqual([textBlock("a"), textBlock("b")])
+    expect(hidden.view.blocks).toEqual([textBlock("a"), textBlock("b"), textBlock("c")])
     residency.dispose()
   })
 

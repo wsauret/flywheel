@@ -102,6 +102,8 @@ async function parentWithChildren(subagents = 1, parentId = "parent"): Promise<{
 }
 
 describe("workflow card summaries", () => {
+  const childControl = { aggregateId: "workflow:workflow-child", sessionId: "workflow-child", actor: "flywheel" } as const
+
   test("independent children read concurrently while summaries keep child order", async () => {
     const { parent } = await parentWithChildren()
     await manager.publishWorkflow({
@@ -125,6 +127,7 @@ describe("workflow card summaries", () => {
       readPage: (query, ...rest) => ordered(query.aggregateId, () => base.readPage(query, ...rest)),
     }
     const snapshot = await createWorkflowToolSummaryReader(reader, parent).replay()
+    expect(readOrder).toContain("workflow:second-workflow")
     expect(readOrder.indexOf("workflow:second-workflow")).toBeLessThan(readOrder.indexOf("workflow:workflow-child"))
     expect([...snapshot.summaries.keys()]).toEqual(["workflow-tool", "second-tool"])
     expect([...snapshot.changedToolUseIds]).toEqual(["workflow-tool", "second-tool"])
@@ -132,7 +135,7 @@ describe("workflow card summaries", () => {
     expect(snapshot.summaries.get("second-tool")?.status).toBe("completed")
   })
 
-  test("an unmoved store reads nothing, and a subagent's own facts never read its metadata again", async () => {
+  test("a paused card skips unchanged and subagent reads but refreshes on workflow control changes", async () => {
     const { parent, subagent } = await parentWithChildren()
     const { reader, reads } = countingReader()
     const summaries = createWorkflowToolSummaryReader(reader, parent)
@@ -153,6 +156,19 @@ describe("workflow card summaries", () => {
     expect(reads.filter((read) => read.includes(subagent))).toEqual([])
     expect(moved.changedToolUseIds.size).toBe(0)
     expect(moved.summaries.get("workflow-tool")?.linkUri).toBe("flywheel://workflow/workflow-child")
+
+    const settle = (status: "running" | "completed" | "failed") => store.append({ ...childControl, type: "queue.state.changed", version: 1, timestamp: 1, payload: { status, cursor: 0 } })
+    settle("running")
+    expect((await summaries.replay()).summaries.get("workflow-tool")).toMatchObject({ status: "active" })
+    store.append({ ...childControl, type: "workflow.run.cut.updated", version: 1, timestamp: 1, payload: { cut: { by: "runtime", timestamp: 1 } } })
+    expect((await summaries.replay()).summaries.get("workflow-tool")).toMatchObject({ status: "paused", pausedBy: "runtime" })
+
+    settle("completed")
+    const completed = await summaries.replay()
+    expect([...completed.changedToolUseIds]).toEqual(["workflow-tool"])
+    expect(completed.summaries.get("workflow-tool")).toMatchObject({ status: "completed" })
+    settle("failed")
+    expect((await summaries.replay()).summaries.get("workflow-tool")).toMatchObject({ status: "error", failure: expect.objectContaining({ message: expect.any(String) }) })
   })
 
   test("a first replay resolves every child in one read, not one read for each child", async () => {
@@ -271,26 +287,6 @@ describe("workflow card summaries", () => {
     expect((await later).summaries.get("workflow-tool")?.status).toBe("completed")
   })
 
-  test("a workflow card states the workflow's own state, and a change to its control alone refreshes the card", async () => {
-    const { parent } = await parentWithChildren()
-    const summaries = createWorkflowToolSummaryReader(asAsyncEventReadSurface(store), parent)
-    expect((await summaries.replay()).summaries.get("workflow-tool")).toMatchObject({ status: "paused", pausedBy: "runtime" })
-
-    const settle = (status: "running" | "completed" | "failed") => store.append({ aggregateId: "workflow:workflow-child", sessionId: "workflow-child", type: "queue.state.changed", version: 1, timestamp: 1, actor: "flywheel", payload: { status, cursor: 0 } })
-    // Running control that a runner holds runs; with no runner, an unexpected exit interrupted it.
-    settle("running")
-    expect((await summaries.replay()).summaries.get("workflow-tool")).toMatchObject({ status: "active" })
-    store.append({ aggregateId: "workflow:workflow-child", sessionId: "workflow-child", type: "workflow.run.cut.updated", version: 1, timestamp: 1, actor: "flywheel", payload: { cut: { by: "runtime", timestamp: 1 } } })
-    expect((await summaries.replay()).summaries.get("workflow-tool")).toMatchObject({ status: "paused", pausedBy: "runtime" })
-
-    settle("completed")
-    const completed = await summaries.replay()
-    expect([...completed.changedToolUseIds]).toEqual(["workflow-tool"])
-    expect(completed.summaries.get("workflow-tool")).toMatchObject({ status: "completed" })
-    settle("failed")
-    expect((await summaries.replay()).summaries.get("workflow-tool")).toMatchObject({ status: "error", failure: expect.objectContaining({ message: expect.any(String) }) })
-  })
-
   /** The launched workflow as a planned replacement leaves it: its agent
    *  started, the cut recorded in the agent's conversation, and the abort
    *  returned the attempt to pending under paused control. */
@@ -311,8 +307,6 @@ describe("workflow card summaries", () => {
     await tree.appendMessage({ kind: "user", content: interruptedTurnMessage(cut.pausedBy, false), origin: "system" }, turnEndEntryId(cut, "cut"))
     return tree
   }
-  const childControl = { aggregateId: "workflow:workflow-child", sessionId: "workflow-child", actor: "flywheel" } as const
-
   test("a workflow that a planned replacement paused reads running while its successor owes it the continuation, and interrupted once a refused resume retires the row", async () => {
     const { parent } = await parentWithChildren()
     const reader = asAsyncEventReadSurface(store)
@@ -447,6 +441,46 @@ describe("workflow card summaries", () => {
     expect((await card())?.coverage).toEqual([{ text: "coverage required 1 of 2, 1 unsurveyed", tone: "failed" }])
   })
 
+  test("cards show the run title or fallback name without leaking launch diagnostics or paths", async () => {
+    const { parent } = await parentWithChildren()
+    const flat = await parentWithChildren(1, "registered")
+    const filePath = join(root, ".flywheel", "sessions", parent, "scratch", "workflows", "mapped.workflow.yaml")
+    const launch = (childId: string, provenance: { readonly layer: "session" | "bundled"; readonly filePath: string }, verification: "partially_proved" | null, warnings: readonly string[]) => {
+      const recorded = { aggregateId: `workflow:${childId}`, sessionId: childId, timestamp: 1, actor: "flywheel" } as const
+      store.append({ ...recorded, type: "definition.loaded", version: 7, payload: { kind: "workflow", id: "mapped", definition: canonicalWorkflowRecord(mapWorkflow), provenance: { ...provenance, id: "mapped" } } })
+      store.append({ ...recorded, type: "workflow.compiled", version: 10, payload: {
+        workflowDefinitionId: "mapped", workflowName: "Fanout Ui", userRequestArtifactId: "user-request", userRequestSha256: "a".repeat(64),
+        stepIds: ["plan"], skillIds: [], steps: [], worstCaseAttempts: 8, verification, warnings,
+      } })
+    }
+    const warning = "mapped.workflow.yaml flow[1] map: the list holds at most 100 items"
+    launch("workflow-child", { layer: "session", filePath }, "partially_proved", [warning])
+    launch("registered-workflow-child", { layer: "bundled", filePath: "/bundle/workflows/mapped.yaml" }, null, [])
+
+    const call = (parentId: string, input: { readonly [key: string]: unknown }) => {
+      const [fact] = mapRuntimeEventToSessionRuntimeFacts(createRuntimeEvent("tool.input.completed", {
+        model_request_id: "request-1",
+        tool_use: { id: "workflow-tool", name: "workflow", provider_call_id: "call-1", provider_tool_name: "workflow", executable_tool_name: "workflow", input, execution: { mode: "foreground", trace_kind: "tool" } },
+      }))
+      if (fact === undefined) throw new Error("the call mapped to no fact")
+      store.append({ aggregateId: `session:${parentId}`, sessionId: parentId, timestamp: 1, actor: "agent", type: fact.type, version: fact.version, payload: fact.payload })
+    }
+    call(parent, { source: { kind: "path", path: filePath }, summary: "Debug bash edit mutation flows", description: "Review" })
+    call(flat.parent, { source: { kind: "registered", definitionId: "mapped" }, description: "Review" })
+    // The launching agent reads each warning in its tool result and fixes the
+    // file; the person cannot act on one, so the card shows none.
+    const card = (await createWorkflowToolSummaryReader(asAsyncEventReadSurface(store), parent).replay()).summaries.get("workflow-tool")
+    expect(card?.label).toBe("Debug bash edit mutation flows")
+    expect(JSON.stringify(card)).not.toMatch(/warnings|at most 100 items|scratch\/workflows|mapped\.workflow\.yaml|proved|worst.?case/i)
+    const registered = (await createWorkflowToolSummaryReader(asAsyncEventReadSurface(store), flat.parent).replay()).summaries.get("workflow-tool")
+    expect(registered?.label).toBe("Fanout Ui")
+    expect(JSON.stringify(registered)).not.toMatch(/warnings|bundle\/workflows|mapped\.yaml|worst.?case/i)
+    // The full-size card and the agent view read the run's name from the
+    // same records, so every surface names the run alike.
+    expect((await readWorkflowRunRecords(asAsyncEventReadSurface(store), "workflow-child"))?.name).toBe("Debug bash edit mutation flows")
+    expect((await readWorkflowRunRecords(asAsyncEventReadSurface(store), "registered-workflow-child"))?.name).toBe("Fanout Ui")
+  })
+
   test("a workflow card's fold names when each attempt started, and an unmoved fold changes nothing", async () => {
     const { parent } = await parentWithChildren()
     const summaries = createWorkflowToolSummaryReader(asAsyncEventReadSurface(store), parent)
@@ -461,59 +495,6 @@ describe("workflow card summaries", () => {
     ] } } })
     expect((await measuredCard(summaries))?.card?.phases).toMatchObject([{ key: "work:phase", state: "running", agents: [{ startedAt: 42_000 }] }])
     expect((await summaries.replay()).changedToolUseIds.size).toBe(0)
-  })
-
-  test("a workflow card carries nothing that its launch recorded: no warning, file path, verifier result, or worst case", async () => {
-    const { parent } = await parentWithChildren()
-    const flat = await parentWithChildren(1, "registered")
-    const filePath = join(root, ".flywheel", "sessions", parent, "scratch", "workflows", "mapped.workflow.yaml")
-    const launch = (childId: string, provenance: { readonly layer: "session" | "bundled"; readonly filePath: string }, verification: "partially_proved" | null, warnings: readonly string[]) => {
-      const recorded = { aggregateId: `workflow:${childId}`, sessionId: childId, timestamp: 1, actor: "flywheel" } as const
-      store.append({ ...recorded, type: "definition.loaded", version: 7, payload: { kind: "workflow", id: "mapped", definition: canonicalWorkflowRecord(mapWorkflow), provenance: { ...provenance, id: "mapped" } } })
-      store.append({ ...recorded, type: "workflow.compiled", version: 10, payload: {
-        workflowDefinitionId: "mapped", workflowName: "Mapped", userRequestArtifactId: "user-request", userRequestSha256: "a".repeat(64),
-        stepIds: ["plan"], skillIds: [], steps: [], worstCaseAttempts: 8, verification, warnings,
-      } })
-    }
-    const warning = "mapped.workflow.yaml flow[1] map: the list holds at most 100 items"
-    launch("workflow-child", { layer: "session", filePath }, "partially_proved", [warning])
-    launch("registered-workflow-child", { layer: "bundled", filePath: "/bundle/workflows/mapped.yaml" }, null, [])
-
-    // The launching agent reads each warning in its tool result and fixes the
-    // file; the person cannot act on one, so the card shows none.
-    const card = (await createWorkflowToolSummaryReader(asAsyncEventReadSurface(store), parent).replay()).summaries.get("workflow-tool")
-    expect(card).toBeDefined()
-    expect(JSON.stringify(card)).not.toMatch(/warnings|at most 100 items|scratch\/workflows|proved|worst case/)
-    const registered = (await createWorkflowToolSummaryReader(asAsyncEventReadSurface(store), flat.parent).replay()).summaries.get("workflow-tool")
-    expect(JSON.stringify(registered)).not.toMatch(/warnings|bundle\/workflows/)
-  })
-
-  test("a workflow card and the run's own view name the run by the title its launch gave it, and by the workflow's name when the launch gave none", async () => {
-    const titled = await parentWithChildren(1, "titled")
-    const untitled = await parentWithChildren(1, "untitled")
-    const compile = (childId: string) => store.append({ aggregateId: `workflow:${childId}`, sessionId: childId, timestamp: 1, actor: "flywheel", type: "workflow.compiled", version: 10, payload: {
-      workflowDefinitionId: "mapped", workflowName: "Fanout Ui", userRequestArtifactId: "user-request", userRequestSha256: "a".repeat(64),
-      stepIds: ["plan"], skillIds: [], steps: [], worstCaseAttempts: 8, verification: null, warnings: [],
-    } })
-    const call = (parentId: string, input: { readonly [key: string]: unknown }) => {
-      const [fact] = mapRuntimeEventToSessionRuntimeFacts(createRuntimeEvent("tool.input.completed", {
-        model_request_id: "request-1",
-        tool_use: { id: "workflow-tool", name: "workflow", provider_call_id: "call-1", provider_tool_name: "workflow", executable_tool_name: "workflow", input, execution: { mode: "foreground", trace_kind: "tool" } },
-      }))
-      if (fact === undefined) throw new Error("the call mapped to no fact")
-      store.append({ aggregateId: `session:${parentId}`, sessionId: parentId, timestamp: 1, actor: "agent", type: fact.type, version: fact.version, payload: fact.payload })
-    }
-    compile("titled-workflow-child")
-    compile("untitled-workflow-child")
-    call(titled.parent, { source: { kind: "path", path: "fanout-ui.phase.workflow.yaml" }, summary: "Debug bash edit mutation flows", description: "Review" })
-    call(untitled.parent, { source: { kind: "path", path: "fanout-ui.phase.workflow.yaml" }, description: "Review" })
-    const label = async (parent: string) => (await createWorkflowToolSummaryReader(asAsyncEventReadSurface(store), parent).replay()).summaries.get("workflow-tool")?.label
-    expect(await label(titled.parent)).toBe("Debug bash edit mutation flows")
-    expect(await label(untitled.parent)).toBe("Fanout Ui")
-    // The full-size card and the agent view read the run's name from the
-    // same records, so every surface names the run alike.
-    expect((await readWorkflowRunRecords(asAsyncEventReadSurface(store), "titled-workflow-child"))?.name).toBe("Debug bash edit mutation flows")
-    expect((await readWorkflowRunRecords(asAsyncEventReadSurface(store), "untitled-workflow-child"))?.name).toBe("Fanout Ui")
   })
 
   test("an interrupt recorded only in the current step's conversation refreshes the card and names who interrupted it", async () => {

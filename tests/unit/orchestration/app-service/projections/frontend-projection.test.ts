@@ -38,28 +38,21 @@ function countingSummaries(projected: string[]): RuntimeSummaryProjection {
 }
 
 describe("frontend projection", () => {
-  test("live chat entry with no runner projects chat identity and input metadata", async () => {
+  test("only the live chat counts and lists, while the workflow detail keeps its identity without runner objects", async () => {
+    const workflow = workflowEntry()
     const projection = createFrontendProjection({ projectRoot: tmpdir(),
-      sessionStore: fakeSessionStore(new Map([["chat-1", chatEntry()]])),
-      manager: managerWithSessions([durableRow("chat-1")]),
+      sessionStore: fakeSessionStore(new Map<string, SessionEntry>([["chat-1", chatEntry()], ["workflow-1", workflow], ["child-1", subagentEntry()]]), 42),
+      manager: managerWithSessions([
+        durableRow("chat-1"),
+        durableRow("workflow-1", { kind: "workflow-agent", command: "workflow-agent", workflowMembership: { kind: "attempt", workflowId: "flow", attemptId: "attempt" } }),
+      ]),
     })
 
-    expect((await projection.snapshot()).rows[0]).toMatchObject({
-      id: "chat-1",
-      kind: "chat",
-      inputMode: { kind: "chat" },
-    })
-  })
-
-  test("live workflow agent detail projects identity without entering the catalog or leaking runner objects", async () => {
-    const projection = createFrontendProjection({ projectRoot: tmpdir(),
-      sessionStore: fakeSessionStore(new Map([["workflow-1", workflowEntry()]])),
-      manager: managerWithSessions([durableRow("workflow-1", { kind: "workflow-agent", command: "workflow-agent", workflowMembership: { kind: "attempt", workflowId: "flow", attemptId: "attempt" } })]),
-    })
-
-    expect((await projection.snapshot()).rows).toEqual([])
+    const snapshot = await projection.snapshot()
+    expect(snapshot.activeRuntimeCount).toBe(1)
+    expect(snapshot.rows).toEqual([expect.objectContaining({ id: "chat-1", kind: "chat", inputMode: { kind: "chat" } })])
     expect(await projection.liveCatalogRow("workflow-1")).toBeNull()
-    const row = projectSessionView(toSessionView("workflow-1", workflowEntry(), "active"), "/workspace").row
+    const row = projectSessionView(toSessionView("workflow-1", workflow, "active"), "/workspace").row
 
     expect(row).toMatchObject({
       id: "workflow-1",
@@ -120,16 +113,6 @@ describe("frontend projection", () => {
     unsubscribe()
   })
 
-  test("activeRuntimeCount counts only live chats", async () => {
-    const projection = createFrontendProjection({ projectRoot: tmpdir(),
-      sessionStore: fakeSessionStore(new Map<string, SessionEntry>([["chat-1", chatEntry()], ["workflow-1", workflowEntry()], ["child-1", subagentEntry()]]), 42),
-      manager: managerWithSessions([durableRow("chat-1")]),
-    })
-
-    expect((await projection.snapshot()).rows).toHaveLength(1)
-    expect((await projection.snapshot()).activeRuntimeCount).toBe(1)
-  })
-
   test("foreground SessionView projection carries presentation with loading totals", () => {
     const entry = chatEntry({
       runner: chatRunner("chat-1"),
@@ -161,7 +144,9 @@ describe("frontend projection", () => {
     expect(projectSessionCatalogRow({ ...durableRow("cold-1"), totalCost: 1.25, totalBilledCost: 0.5, priceUnavailable: true })).toMatchObject({ totalsLoading: true })
   })
 
-  test("live presentation remains authoritative while totals load", async () => {
+  test("live presentation stays authoritative and incomplete durable totals stay hidden", async () => {
+    const diffStats = { added: 5, modified: 6, removed: 7 }
+    expect(projectSessionCatalogRow({ ...durableRow("durable-1"), diffStats })).toMatchObject({ totalsLoading: true })
     const projection = createFrontendProjection({ projectRoot: tmpdir(),
       sessionStore: fakeSessionStore(new Map([["chat-1", chatEntry({ tokens: 222, cost: 3.14, contextPercent: 44, accumulatedActiveMs: 5678 })]])),
       manager: managerWithSessions([durableRow("chat-1", {
@@ -170,33 +155,18 @@ describe("frontend projection", () => {
         totalTokens: 0,
         contextPercent: 0,
         durationMs: 0,
+        diffStats,
       })]),
     })
 
-    expect((await projection.snapshot()).rows[0]).toMatchObject({
+    const [row] = (await projection.snapshot()).rows
+    expect(row).toMatchObject({
       id: "chat-1",
       title: "Projected chat",
       activity: "absent",
       totalsLoading: true,
     })
-  })
-
-  test("partial durable aggregates become loading rows", async () => {
-    const diffStats = { added: 5, modified: 6, removed: 7 }
-
-    expect(projectSessionCatalogRow({ ...durableRow("durable-1"), diffStats })).toMatchObject({ totalsLoading: true })
-
-    const projection = createFrontendProjection({ projectRoot: tmpdir(),
-      sessionStore: fakeSessionStore(new Map([["chat-1", chatEntry()]])),
-      manager: fakeManager({
-        listMetadata: async () => ({
-          sessions: [{ ...durableRow("chat-1"), diffStats }],
-          errors: [],
-        }),
-      }),
-    })
-
-    expect((await projection.snapshot()).rows[0]?.diffStats).toBeUndefined()
+    expect(row?.diffStats).toBeUndefined()
   })
 
   test("a late catalog subscription publishes summaries that completed after the startup snapshot", async () => {
@@ -249,17 +219,19 @@ describe("frontend projection", () => {
     summaries.dispose()
   })
 
-  test("durable and live catalog rows keep the recorded directory after it is removed", async () => {
+  test("live and durable rows retain creation time and the recorded directory even after removal", async () => {
+    const createdAt = "2025-12-31T00:00:00.000Z"
     // A row's paths mean what they meant when recorded (PI-INTERACTION-147):
     // removing the directory never re-reads them against the project root.
     const recorded = mkdtempSync(join(tmpdir(), "flywheel-catalog-cwd-"))
     rmSync(recorded, { recursive: true, force: true })
     const entries = new Map<string, SessionEntry>([["chat-1", chatEntry()]])
     const store = fakeSessionStore(entries)
-    const manager = managerWithSessions([durableRow("chat-1", { executionCwd: recorded }), durableRow("durable-1", { executionCwd: recorded })])
+    const manager = managerWithSessions([durableRow("chat-1", { executionCwd: recorded, createdAt }), durableRow("durable-1", { executionCwd: recorded, createdAt })])
     const projection = createFrontendProjection({ projectRoot: tmpdir(), sessionStore: store, manager, maxSnapshotHz: 1000 })
 
-    expect((await projection.snapshot()).rows.map((row) => row.executionCwd)).toEqual([recorded, recorded])
+    const rows = (await projection.snapshot()).rows
+    expect(rows.map((row) => [row.executionCwd, row.createdAt])).toEqual([[recorded, createdAt], [recorded, createdAt]])
 
     const batches: SessionChange[][] = []
     const unsubscribe = projection.subscribe((changes) => { batches.push([...changes]) })
@@ -270,24 +242,6 @@ describe("frontend projection", () => {
     await awaitProjectionFlush()
     expect(batches.at(-1)?.[0]).toMatchObject({ kind: "updated", row: { id: "chat-1", executionCwd: recorded } })
     unsubscribe()
-  })
-
-  test("durable and live catalog rows carry createdAt from metadata", async () => {
-    const createdAt = "2025-12-31T00:00:00.000Z"
-
-    expect(projectSessionCatalogRow({ ...durableRow("durable-1"), createdAt }).createdAt).toBe(createdAt)
-
-    const projection = createFrontendProjection({ projectRoot: tmpdir(),
-      sessionStore: fakeSessionStore(new Map([["chat-1", chatEntry()]])),
-      manager: fakeManager({
-        listMetadata: async () => ({
-          sessions: [{ ...durableRow("chat-1"), createdAt }],
-          errors: [],
-        }),
-      }),
-    })
-
-    expect((await projection.snapshot()).rows[0]?.createdAt).toBe(createdAt)
   })
 
   test("live snapshots do not request scoped aggregate folds", async () => {
@@ -307,7 +261,8 @@ describe("frontend projection", () => {
       }),
     })
 
-    expect((await projection.snapshot()).rows).toEqual([expect.objectContaining({ id: "chat-1", totalsLoading: true })])
+    const { rows } = await projection.snapshot()
+    expect(rows).toEqual([expect.objectContaining({ id: "chat-1", totalsLoading: true })])
     expect((await projection.snapshot()).rows[0]?.diffStats).toBeUndefined()
     expect(scopedReads).toEqual([])
   })
@@ -361,28 +316,7 @@ describe("frontend projection", () => {
     unsubscribe()
   })
 
-  test("telemetry-only facts emit no per-session change; a visible field emits one updated change carrying that one catalog row", async () => {
-    const entries = new Map<string, SessionEntry>([["chat-1", chatEntry()]])
-    const store = fakeSessionStore(entries)
-    const projection = createFrontendProjection({ projectRoot: tmpdir(), sessionStore: store, manager: managerWithSessions([durableRow("chat-1")]) })
-    const batches: SessionChange[][] = []
-    const unsubscribe = projection.subscribe((changes) => { batches.push([...changes]) })
-
-    entries.set("chat-1", { ...chatEntry(), streamingToolText: { "tool-1": { content: "partial" } } })
-    store.emitChange("chat-1")
-    await awaitProjectionFlush()
-    expect(batches).toHaveLength(0)
-
-    entries.set("chat-1", { ...chatEntry(), shortDescription: "Updated" })
-    store.emitChange("chat-1")
-    await awaitProjectionFlush()
-    expect(batches).toHaveLength(1)
-    expect(batches[0]).toHaveLength(1)
-    expect(batches[0]?.[0]).toMatchObject({ kind: "updated", row: { id: "chat-1" } })
-    unsubscribe()
-  })
-
-  test("an unchanged notify re-serializes nothing; only the moved session's row is re-projected", async () => {
+  test("unchanged and tool-only updates skip projection; only a changed short title republishes its row", async () => {
     const entries = new Map<string, SessionEntry>([["stable", chatEntry()], ["chat-1", chatEntry()]])
     const store = fakeSessionStore(entries)
     const projected: string[] = []
@@ -395,16 +329,19 @@ describe("frontend projection", () => {
     projected.length = 0
     store.emitChange()
     await awaitProjectionFlush()
+    store.updateEntry("chat-1", { streamingToolText: { "tool-1": { content: "partial" } } })
+    store.emitChange("chat-1")
+    await awaitProjectionFlush()
     expect(batches).toHaveLength(0)
     expect(projected).toEqual([])
 
     // Move only chat-1: the stable session's inputs are unchanged, so its row is
     // neither re-projected nor re-serialized, and only chat-1 is emitted.
-    entries.set("chat-1", { ...chatEntry(), shortDescription: "Changed" })
+    store.updateEntry("chat-1", { shortDescription: "Changed" })
     store.emitChange("chat-1")
     await awaitProjectionFlush()
     expect(batches).toHaveLength(1)
-    expect(batches[0]).toEqual([{ kind: "updated", row: expect.objectContaining({ id: "chat-1" }) }])
+    expect(batches[0]).toEqual([{ kind: "updated", row: expect.objectContaining({ id: "chat-1", shortTitle: "Changed" }) }])
     expect(projected).toEqual(["chat-1"])
     unsubscribe()
   })
@@ -469,7 +406,7 @@ describe("frontend projection", () => {
     expect(batches).toHaveLength(1)
     await Bun.sleep(2)
     expect(batches).toHaveLength(1)
-    expect(batches.flat().every((c) => c.kind === "updated")).toBe(true)
+    expect(batches[0]).toEqual([{ kind: "updated", row: expect.objectContaining({ id: "chat-1", shortTitle: "Changed 5" }) }])
     unsubscribe()
   })
 

@@ -43,20 +43,13 @@ describe("the Antigravity CLI pin's freshness", () => {
     expect(source.requests).toEqual([`GET ${MANIFEST}`]);
   });
 
-  test("a newer version first superseded the pin 22 days ago fails, naming both versions and the date", async () => {
-    const verdict = await check(google("1.5.15"), { observedText: observed("1.5.14", daysAgo(22), [{ version: "1.5.15", seenOn: daysAgo(22), lastModified: null }]) });
+  test("a later release does not reset the 22-day-old supersession date or clear the failure", async () => {
+    const verdict = await check(google("1.5.16", httpDate(2)), { observedText: observed("1.5.14", daysAgo(22), [{ version: "1.5.15", seenOn: daysAgo(22), lastModified: null }]) });
     expect(verdict).toEqual({ status: "fail", lines: [
-      "Antigravity CLI 1.5.14 (build 1.5.14-1) pinned; Google serves 1.5.15",
+      "Antigravity CLI 1.5.14 (build 1.5.14-1) pinned; Google serves 1.5.16",
       `a newer version superseded 1.5.14 on ${daysAgo(22)}, 22 days ago, and readiness fails after 21`,
       'stale: bump the Antigravity CLI (bun run engine:antigravity:pin <version>) and qualify it, or record a dated reason in scripts/antigravity-engine-hold.json as {"version": "<pinned version>", "recordedOn": "YYYY-MM-DD", "reason": "<why>"}',
     ] });
-  });
-
-  test("a later newer version does not move the supersession date later", async () => {
-    const record = observed("1.5.14", daysAgo(22), [{ version: "1.5.15", seenOn: daysAgo(22), lastModified: null }]);
-    const verdict = await check(google("1.5.16", httpDate(2)), { observedText: record });
-    expect(verdict.status).toBe("fail");
-    expect(verdict.lines[1]).toBe(`a newer version superseded 1.5.14 on ${daysAgo(22)}, 22 days ago, and readiness fails after 21`);
   });
 
   test("the newer artifact's Last-Modified alone dates the supersession", async () => {
@@ -87,7 +80,7 @@ describe("the Antigravity CLI pin's freshness", () => {
   });
 
   test("a served version that does not order against the pin leaves the question open", async () => {
-    for (const served of ["", "unknown", "latest", "2.0"]) {
+    for (const served of ["", "latest", "2.0"]) {
       expect(await check(google(served))).toEqual({ status: "blocked", lines: [`${MANIFEST} serves ${JSON.stringify(served)}, which is not a release version`] });
     }
   });
@@ -155,7 +148,7 @@ describe("the observer", () => {
     expect((await observe(google("1.5.15", httpDate(1)), dated.text, NOW + 4 * DAY_MS)).text).toBe(dated.text);
   });
 
-  test("refuses a served version that does not order against the pin, and writes nothing", async () => {
+  test("rejects an unorderable served version instead of returning an observation", async () => {
     await expect(observe(google("unknown"), undefined)).rejects.toThrow(`${MANIFEST} serves "unknown", which is not a release version`);
   });
 

@@ -35,15 +35,11 @@ describe("seek sequence", () => {
     expect(seekSequence(["heading with details", "not blank", "tail with details"], ["heading", "", "tail"], 0, false)).toBeUndefined();
   });
 
-  it("takes the first match at the first tier that hits instead of refusing a repeated block", () => {
-    const lines = ["a", "b", "c", "X", "a", "b", "c"];
-    expect(seekSequence(lines, ["a", "b", "c"], 0, false)).toMatchObject({ index: 0, kind: "exact" });
-    expect(seekSequence(lines, ["a", "b", "c"], 1, false)).toMatchObject({ index: 4, kind: "exact" });
-    // An exact match later in the file beats a looser match earlier.
+  it("prefers an exact match to a looser one earlier in the file", () => {
     expect(seekSequence(["  a", "a"], ["a"], 0, false)).toMatchObject({ index: 1, kind: "exact" });
   });
 
-  it("runs every tier at end of file", () => {
+  it("restricts end-of-file matches to the tail", () => {
     const lines = ["first", "second", "  tail  "];
     expect(seekSequence(lines, ["tail"], 0, true)).toMatchObject({ index: 2, kind: "trim" });
     expect(seekSequence(lines, ["first"], 0, true)).toBeUndefined();
@@ -54,16 +50,12 @@ describe("seek sequence", () => {
     expect(seekSequence(["﻿one", "two"], ["one"], 0, false)).toBeUndefined();
   });
 
-  it("reports a uniform indentation shift and none for a mixed one", () => {
-    expect(seekSequence(["    if ready:", "        run()"], ["if ready:", "    run()"], 0, false)).toEqual({ index: 0, kind: "trim", indentDelta: { kind: "add", prefix: "    " } });
+  it("ignores blank lines when removing indentation and rejects incompatible prefixes", () => {
     expect(seekSequence(["  one", "", "  two"], ["\t  one", "", "\t  two"], 0, false)).toEqual({ index: 0, kind: "trim", indentDelta: { kind: "remove", prefix: "\t" } });
-    expect(seekSequence(["\tone", " two"], ["one", "two"], 0, false)).toEqual({ index: 0, kind: "trim", indentDelta: { kind: "none" } });
     expect(indentDelta("\t", "    ")).toBeUndefined();
   });
 
   it("re-indents non-blank replacement lines by the observed shift", () => {
     expect(applyIndentDelta(["uno", "", "dos"], { kind: "add", prefix: "\t" })).toEqual(["\tuno", "", "\tdos"]);
-    expect(applyIndentDelta(["\t  uno", "\t  dos"], { kind: "remove", prefix: "\t" })).toEqual(["  uno", "  dos"]);
-    expect(applyIndentDelta(["uno"], { kind: "none" })).toEqual(["uno"]);
   });
 });

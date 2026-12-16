@@ -34,24 +34,17 @@ function persistedContextFacts(): WorkflowContextFact[] {
 }
 
 describe("context accumulator persistence", () => {
-  test("reads the persisted input through the async authority without changing its facts", async () => {
-    const events: StoredFact[] = storedWorkflowFacts([initializedWorkflowRoot, buildContextInputSeededFact("wf", "verbatim request")]);
-    const sourceBytes = JSON.stringify(events);
-    const projectionReader = asAsyncEventReadSurface(inMemoryEventReader(events));
-    const state = await createWorkflowContextProjection(projectionReader, "session").replay();
-    expect(JSON.stringify(contextFromProjection(state))).toContain("verbatim request");
-    expect(JSON.stringify(events)).toBe(sourceBytes);
-  });
-
   test("retains the ordinary launch seed before initialized control", async () => {
     const initialized = {
       ...initializedWorkflowRoot,
       payload: { control: { ...initializedWorkflowRoot.payload.control, aggregateSeq: 2 } },
     };
     const events = storedWorkflowFacts([buildContextInputSeededFact("wf", "original"), initialized]);
+    const sourceBytes = JSON.stringify(events);
     const projection = createWorkflowContextProjection(asAsyncEventReadSurface(inMemoryEventReader(events)), "session");
     expect(contextFromProjection(await projection.replay()).request?.original).toBe("original");
     expect((await storedContext(events))?.artifacts["user-request"]?.value).toBe("original");
+    expect(JSON.stringify(events)).toBe(sourceBytes);
   });
 
   test.each(["cold", "replay", "apply"] as const)("recovered context drops superseded artifacts before parsing poison on %s", async (mode) => {

@@ -180,30 +180,28 @@ describe("workflow commit host", () => {
     const initial = initializeWorkflow(compileWorkflowControl(workflow, bindings, { skills }))
     const proposed = transitionDecodedWorkflow(initial.state, { type: "START" })
     if (proposed.command.kind !== "commit") throw new Error("start must propose a commit")
-    let projectionReleased = false
+    const projecting = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
     const appliedBatches: (readonly StoredFact[])[] = []
-    let release: (() => void) | undefined
-    const gate = new Promise<void>((resolve) => { release = resolve })
     const continuation = host(writer()).commitOrReplay({
       snapshot: proposed.state,
       event: { type: "START" },
       proposal: proposed.command.proposal,
       applyStoredFacts: async (events) => {
         appliedBatches.push(events)
-        await gate
-        projectionReleased = true
+        projecting.resolve()
+        await release.promise
       },
     })
 
-    await Promise.resolve()
     let settled = false
     void continuation.then(() => { settled = true })
+    await projecting.promise
     await Promise.resolve()
     expect(settled).toBe(false)
-    release?.()
+    release.resolve()
     const continued = await continuation
     expect(continued.publication).toBe("committed")
-    expect(projectionReleased).toBe(true)
     expect(appliedBatches).toHaveLength(1)
     expect(appliedBatches[0]).toHaveLength(proposed.command.proposal.facts.length)
     expect(continued.state.lifecycle).toBe("ready")
@@ -212,8 +210,8 @@ describe("workflow commit host", () => {
 
   it("resolves a conflict only by rereading facts and discarding the stale snapshot", async () => {
     const initialized = initializedRoot()
-    const committed = initialized.payload.control
-    const paused = transitionDecodedWorkflow(initializeWorkflow(committed).state, {
+    const initial = initializeWorkflow(initialized.payload.control)
+    const paused = transitionDecodedWorkflow(initial.state, {
       type: "PAUSE", reason: "concurrent operator",
     })
     if (paused.command.kind !== "commit" || !paused.state.context.pending) throw new Error("Pause must propose a commit")
@@ -221,7 +219,7 @@ describe("workflow commit host", () => {
       storedFact(initialized, 0),
       ...paused.command.proposal.facts.map((fact, index) => storedFact(fact, index + 1)),
     ]
-    const proposed = transitionDecodedWorkflow(initializeWorkflow(committed).state, { type: "START" })
+    const proposed = transitionDecodedWorkflow(initial.state, { type: "START" })
     if (proposed.command.kind !== "commit") throw new Error("start must propose a commit")
 
     const projected: string[] = []

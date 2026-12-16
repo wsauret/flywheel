@@ -146,28 +146,6 @@ describe("createModuleSlots", () => {
     }
   })
 
-  it("opens a synthetic surface by id for the foreground session, closes it when the foreground moves, and reads the module's own domains", async () => {
-    const h = harness([syntheticModule(undefined)])
-    try {
-      expect([...h.slots.surfaces.keys()]).toEqual(["synthetic-board", "broken-board"])
-      h.slots.surfaces.get("synthetic-board")?.()
-      expect(h.modal.stack).toHaveLength(1)
-      h.setForegroundId("chat-2")
-      expect(h.modal.stack).toHaveLength(0)
-
-      h.setForegroundId(undefined)
-      h.slots.surfaces.get("synthetic-board")?.()
-      expect(h.modal.stack).toHaveLength(0)
-
-      // Rows read through the same reader a surface receives: an empty registry view is an absent row.
-      expect(h.slots.introRows()).toEqual([])
-      await Bun.sleep(0)
-      expect(h.slots.statusRows().map((row) => row.id)).toEqual(["definition-overrides", "papercuts", "project-notifications"])
-    } finally {
-      h.dispose()
-    }
-  })
-
   it("contains a surface that throws while rendering: one toast names the module and the modal leaves the stack", async () => {
     const h = harness([syntheticModule(undefined)])
     h.slots.surfaces.get("broken-board")?.()
@@ -188,9 +166,10 @@ describe("createModuleSlots", () => {
     }
   })
 
-  it("hands a surface the session it opened for and a reader over that session's domains", async () => {
+  it("reads the foreground session domains and closes the surface when the foreground moves", async () => {
     let seen: { sessionId: string; view: unknown } | undefined
-    const h = harness([{ id: "development", surfaces: [{ ...SURFACE, load: async () => (props) => { seen = { sessionId: props.sessionId, view: props.read(experimentViewDomain) }; return <text>ok</text> } }] }])
+    const h = harness([{ id: "development", surfaces: [{ ...SURFACE, load: async () => (props) => { seen = { sessionId: props.sessionId, view: props.read(experimentViewDomain) }; return <text>ok</text> } }, THROWING_SURFACE] }])
+    expect([...h.slots.surfaces.keys()]).toEqual(["synthetic-board", "broken-board"])
     h.slots.surfaces.get("synthetic-board")?.()
     const entry = h.modal.stack[0]
     if (entry === undefined) throw new Error("the surface did not open")
@@ -202,6 +181,18 @@ describe("createModuleSlots", () => {
       await rendered.renderOnce()
       expect(seen).toEqual({ sessionId: "chat-1", view: undefined })
       expect(rendered.captureCharFrame()).toContain("ok")
+      expect(h.modal.stack).toHaveLength(1)
+      h.setForegroundId("chat-2")
+      expect(h.modal.stack).toHaveLength(0)
+
+      h.setForegroundId(undefined)
+      h.slots.surfaces.get("synthetic-board")?.()
+      expect(h.modal.stack).toHaveLength(0)
+
+      // Rows read through the same reader a surface receives: an empty registry view is an absent row.
+      expect(h.slots.introRows()).toEqual([])
+      await Bun.sleep(0)
+      expect(h.slots.statusRows().map((row) => row.id)).toEqual(["definition-overrides", "papercuts", "project-notifications"])
     } finally {
       rendered.renderer.destroy()
       h.dispose()

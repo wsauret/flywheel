@@ -1,8 +1,6 @@
 import { afterEach, describe, it, expect, mock } from "bun:test"
-import { fullAuthority } from "../../../helpers/launch-authority.js"
 import { fixtureDefinitions, FIXTURE_WORKFLOW_ID, workflowIn } from "../../../helpers/project-definitions"
 import { createWorkflowController } from "../../../../src/orchestration/workflow-host/lifecycle/controller"
-import type { WorkflowHosts } from "../../../../src/orchestration/workflow-host/host-collection"
 import { createMockWorkflowHosts } from "./_workflow-host-fixtures"
 import { workflowRunOwner, workflowRunReader } from "../../../../src/orchestration/module-contract/module-catalog.js"
 import { workflowParentBinding } from "../../../helpers/workflow-parent"
@@ -12,7 +10,6 @@ import {
   cleanupProjectRoots,
   createDeps,
   createMockManager,
-  createMockSessionStore,
   makeWorkflowDeps,
   modelLaunch,
   fixtureSource,
@@ -33,7 +30,7 @@ afterEach(() => {
   cleanupProjectRoots()
 })
 
- describe("WorkflowController", () => {
+describe("WorkflowController", () => {
   describe("removed workflows", () => {
     it("preserves historical sessions but refuses resume without their definition", async () => {
       const workflowHosts = createMockWorkflowHosts()
@@ -57,37 +54,7 @@ afterEach(() => {
   })
 
   describe("a person's message", () => {
-    it("delivers a person's input to a running workflow under its durable cell, with the identity the sending client shows it under", async () => {
-      const workflowHosts = createMockWorkflowHosts()
-      workflowHosts.isRunning = id => id === "wf-active"
-      const manager = createMockManager()
-      const deps = createDeps({ workflowHosts, manager })
-      await seedWorkflowRequest(deps, "wf-active", "Active workflow")
-      const received: ChatInput[] = []
-      const unregister = registerLiveWorkflowControl(deps.projectionReader, {
-        kind: "workflow", handBackMember: async (continueMember) => continueMember(), memberHost: async () => undefined, notify: async () => false,
-        workflowId: "wf-active",
-        state: async () => "running",
-        deliver: async (input, decide) => { received.push(input); return { ...decide("running"), confirmedSubmissionIds: input.submissionIds } },
-      })
-      try {
-        const result = await createWorkflowController(deps).sendWorkflow("wf-active", { text: "continue", submissionIds: ["local-1"] })
-        expect(result).toEqual({ kind: "delivered", sessionId: "wf-active", confirmedSubmissionIds: ["local-1"] })
-      } finally {
-        unregister()
-      }
-
-      // The message is durable before the step reads it, with the address of
-      // the whole workflow: a crash between acceptance and drain leaves the
-      // cell, which the next commit records for every later step.
-      const held = await readHeldAddressedMessages(deps.projectionReader, "wf-active")
-      expect(held.map(({ input: { text, submissionIds }, addressedTo }) => ({ text, submissionIds, addressedTo }))).toEqual([{ text: "continue", submissionIds: ["local-1"], addressedTo: [{ _tag: "workflow" }] }])
-      expect(await readWorkflowQueuedUserInputs(deps.projectionReader, "wf-active")).toEqual([])
-      expect(received).toEqual([{ text: "continue", submissionIds: ["local-1"], dispatchIds: [held[0]!.input.key] }])
-      expect(workflowHosts._startCalls).toEqual([])
-    })
-
-    it("answers a copy of a message the workflow holds or recorded as a receipt, and holds nothing again", async () => {
+    it("delivers a submission once and confirms retries before and after its durable cell retires", async () => {
       const workflowHosts = createMockWorkflowHosts()
       workflowHosts.isRunning = id => id === "wf-active"
       const deps = createDeps({ workflowHosts, manager: createMockManager() })
@@ -103,12 +70,16 @@ afterEach(() => {
       const message = { text: "continue", submissionIds: ["local-1"] }
       const receipt = { kind: "delivered", sessionId: "wf-active", confirmedSubmissionIds: ["local-1"] } as const
       try {
-        await controller.sendWorkflow("wf-active", message)
+        expect(await controller.sendWorkflow("wf-active", message)).toEqual(receipt)
+        const held = await readHeldAddressedMessages(deps.projectionReader, "wf-active")
+        expect(held).toMatchObject([{ input: { key: "person:local-1", ...message }, addressedTo: [{ _tag: "workflow" }] }])
+        expect(await readWorkflowQueuedUserInputs(deps.projectionReader, "wf-active")).toEqual([])
+        expect(received).toEqual([{ ...message, dispatchIds: ["person:local-1"] }])
+
         // The client lost the answer and sends the same submission again
         // while its cell waits for the next commit.
         expect(await controller.sendWorkflow("wf-active", message)).toEqual(receipt)
-        const held = await readHeldAddressedMessages(deps.projectionReader, "wf-active")
-        expect(held.map(({ input }) => input.key)).toEqual(["person:local-1"])
+        expect(await readHeldAddressedMessages(deps.projectionReader, "wf-active")).toEqual(held)
 
         // A commit records the message as an addendum and retires its cell.
         await deps.eventWriter.append({
@@ -122,6 +93,7 @@ afterEach(() => {
         unregister()
       }
       expect(received).toHaveLength(1)
+      expect(workflowHosts._startCalls).toEqual([])
     })
 
     it("asks for Restart and publishes no recovery when a message meets damaged saved progress", async () => {
@@ -136,7 +108,6 @@ afterEach(() => {
       const deps = createDeps({
         workflowHosts,
         manager,
-        prepareWorkflowDeps: async () => makeWorkflowDeps(),
       })
       await seedDamagedWorkflowRequest(deps, "wf-inactive", "Inactive workflow")
       const controller = createWorkflowController(deps)
@@ -235,17 +206,11 @@ afterEach(() => {
       expect(result).toEqual({ kind: "failed", message })
     })
 
-    it("reports a missing session with the resume not-found message", async () => {
-      const sessionStore = createMockSessionStore()
-      const controller = createWorkflowController(createDeps({ sessionStore }))
-
-      const result = await controller.sendWorkflow("wf-missing", "continue")
-
-      expect(result).toEqual({
-        kind: "resume_failed",
-        sessionId: "wf-missing",
-        message: "Workflow session wf-missing was not found",
-      })
+    it("reports the same missing workflow on Resume and on a message", async () => {
+      const controller = createWorkflowController(createDeps())
+      const message = "Workflow session wf-missing was not found"
+      expect(await controller.resumeWorkflow("wf-missing")).toEqual({ kind: "not_found", message })
+      expect(await controller.sendWorkflow("wf-missing", "continue")).toEqual({ kind: "resume_failed", sessionId: "wf-missing", message })
     })
 
     it("reuses a live host and reports a refusal without a second delivery attempt or a kept cell", async () => {
@@ -276,114 +241,24 @@ afterEach(() => {
   })
 
   describe("lifecycle callbacks", () => {
-    it("resolves model completion when reconciliation confirms already-durable child evidence", async () => {
+    it("settles a runner failure when reconciliation confirms an already-durable result", async () => {
       const workflowHosts = createMockWorkflowHosts()
-      let coreCompleted: Parameters<WorkflowHosts["start"]>[0]["onCoreCompleted"]
-      workflowHosts.start = mock(async (opts) => {
-        coreCompleted = opts.onCoreCompleted
-        return opts.sessionId
-      })
-      const manager = createMockManager()
-      await manager.createChat({ id: "parent-chat", conversationId: "parent-conversation", name: "Parent" })
-      let workflowId = ""
-      const reconcile = mock(async () => ({
-        reconciledCount: 0,
-        workflowAggregateReads: 0,
-        durableTerminalChildSessionIds: [workflowId],
-      }))
+      const durableTerminalChildSessionIds: string[] = []
       const deps = createDeps({
         workflowHosts,
-        manager,
-        prepareWorkflowDeps: async () => makeWorkflowDeps(),
-        reconcileChildSessionCompletions: reconcile,
+        reconcileChildSessionCompletions: async () => ({ reconciledCount: 0, workflowAggregateReads: 0, durableTerminalChildSessionIds }),
       })
-      const controller = createWorkflowController(deps)
-      const launched = await controller.startWorkflow({
-        source: fixtureSource(deps),
-        description: "Create a file",
-        origin: {
-          kind: "model",
-          chatSessionId: "parent-chat",
-          conversationId: "parent-conversation",
-          toolUseId: "workflow-tool",
-          confirmation: { kind: "absent" }, authority: fullAuthority(),
-        },
-      })
+      const launched = await createWorkflowController(deps).startWorkflow({ source: fixtureSource(deps), description: "Create a file", origin: await modelLaunch(deps) })
       if ("error" in launched) throw new Error(launched.error)
-      if (!coreCompleted) throw new Error("Core completion callback missing")
-      workflowId = launched.workflowId
-      await seedWorkflowQueue(deps, launched.workflowId)
-      let resolved = false
-      void launched.done.then(() => { resolved = true })
-
-      await coreCompleted(launched.workflowId, {
-        completed: true,
-        attemptsCompleted: 1,
-        attemptsTotal: 1,
-        tokens: 10,
-        cost: 0,
-      })
-      await Promise.resolve()
-
-      expect(reconcile).toHaveBeenCalledTimes(1)
-      expect(resolved).toBe(true)
-    })
-
-    it("resolves model failure when reconciliation confirms already-durable child evidence", async () => {
-      const workflowHosts = createMockWorkflowHosts()
-      let runnerError: Parameters<WorkflowHosts["start"]>[0]["onRunnerError"]
-      workflowHosts.start = mock(async (opts) => {
-        runnerError = opts.onRunnerError
-        return opts.sessionId
-      })
-      const manager = createMockManager()
-      await manager.createChat({ id: "parent-chat", conversationId: "parent-conversation", name: "Parent" })
-      let workflowId = ""
-      const deps = createDeps({
-        workflowHosts,
-        manager,
-        prepareWorkflowDeps: async () => makeWorkflowDeps(),
-        reconcileChildSessionCompletions: async () => ({
-          reconciledCount: 0,
-          workflowAggregateReads: 0,
-          durableTerminalChildSessionIds: [workflowId],
-        }),
-      })
-      const controller = createWorkflowController(deps)
-      const launched = await controller.startWorkflow({
-        source: fixtureSource(deps),
-        description: "Create a file",
-        origin: {
-          kind: "model",
-          chatSessionId: "parent-chat",
-          conversationId: "parent-conversation",
-          toolUseId: "workflow-tool",
-          confirmation: { kind: "absent" }, authority: fullAuthority(),
-        },
-      })
-      if ("error" in launched) throw new Error(launched.error)
-      workflowId = launched.workflowId
+      durableTerminalChildSessionIds.push(launched.workflowId)
+      const runnerError = workflowHosts._startCalls[0]?.onRunnerError
       if (!runnerError) throw new Error("Runner error callback missing")
-      let resolved = false
-      void launched.done.then(() => { resolved = true })
-
       await runnerError(launched.workflowId, new Error("runner failed"))
-      await Promise.resolve()
-
-      expect(resolved).toBe(true)
+      await expect(launched.done).resolves.toMatchObject({ status: "failed", content: expect.stringContaining("runner failed") })
     })
 
-    it("keeps model completion pending when a runner error leaves workflow control nonterminal", async () => {
+    it("keeps an unconfirmed failure pending until reconciliation confirms durable completion", async () => {
       const workflowHosts = createMockWorkflowHosts()
-      let coreCompleted: Parameters<WorkflowHosts["start"]>[0]["onCoreCompleted"]
-      let runnerError: Parameters<WorkflowHosts["start"]>[0]["onRunnerError"]
-      workflowHosts.start = mock(async (opts) => {
-        coreCompleted = opts.onCoreCompleted
-        runnerError = opts.onRunnerError
-        return opts.sessionId
-      })
-      const manager = createMockManager()
-      await manager.createChat({ id: "parent-chat", conversationId: "parent-conversation", name: "Parent" })
       let terminal = false
       let workflowId = ""
       const reconcile = mock(async () => ({
@@ -391,25 +266,10 @@ afterEach(() => {
         workflowAggregateReads: 0,
         durableTerminalChildSessionIds: terminal ? [workflowId] : [],
       }))
-      const deps = createDeps({
-        workflowHosts,
-        manager,
-        prepareWorkflowDeps: async () => makeWorkflowDeps(),
-        reconcileChildSessionCompletions: reconcile,
-      })
-      const controller = createWorkflowController(deps)
-      const launched = await controller.startWorkflow({
-        source: fixtureSource(deps),
-        description: "Create a file",
-        origin: {
-          kind: "model",
-          chatSessionId: "parent-chat",
-          conversationId: "parent-conversation",
-          toolUseId: "workflow-tool",
-          confirmation: { kind: "absent" }, authority: fullAuthority(),
-        },
-      })
+      const deps = createDeps({ workflowHosts, reconcileChildSessionCompletions: reconcile })
+      const launched = await createWorkflowController(deps).startWorkflow({ source: fixtureSource(deps), description: "Create a file", origin: await modelLaunch(deps) })
       if ("error" in launched) throw new Error(launched.error)
+      const { onRunnerError: runnerError, onCoreCompleted: coreCompleted } = workflowHosts._startCalls[0]!
       if (!runnerError || !coreCompleted) throw new Error("Workflow callbacks missing")
       workflowId = launched.workflowId
       await seedWorkflowQueue(deps, launched.workflowId)
@@ -417,7 +277,7 @@ afterEach(() => {
       void launched.done.then(() => { resolved = true })
 
       await runnerError(launched.workflowId, new Error("Out of credits"))
-      await Promise.resolve()
+      expect(reconcile).toHaveBeenCalledTimes(1)
       expect(resolved).toBe(false)
 
       terminal = true
@@ -428,19 +288,13 @@ afterEach(() => {
         tokens: 10,
         cost: 0,
       })
-      await Promise.resolve()
-      expect(resolved).toBe(true)
+      await expect(launched.done).resolves.toMatchObject({ status: "completed" })
       expect(reconcile).toHaveBeenCalledTimes(2)
     })
 
     for (const terminal of ["completed", "failed"] as const) {
       it(`reconciles a ${terminal} operator-resumed model child through its durable parent`, async () => {
         const workflowHosts = createMockWorkflowHosts()
-        let coreCompleted: Parameters<WorkflowHosts["start"]>[0]["onCoreCompleted"]
-        workflowHosts.start = mock(async (opts) => {
-          coreCompleted = opts.onCoreCompleted
-          return opts.sessionId
-        })
         const manager = createMockManager()
         await manager.createChat({ id: "parent-chat", conversationId: "parent-conversation", name: "Parent" })
         const reconcile = mock(async () => ({
@@ -452,6 +306,7 @@ afterEach(() => {
         await seedWorkflowRequest(deps, "resumed-child", "Original request")
         expect(await createWorkflowController(deps).resumeWorkflow("resumed-child")).toEqual({ kind: "resumed", sessionId: "resumed-child" })
 
+        const coreCompleted = workflowHosts._startCalls[0]?.onCoreCompleted
         if (!coreCompleted) throw new Error("Core completion callback missing")
         await coreCompleted("resumed-child", {
           completed: terminal === "completed",
@@ -481,15 +336,9 @@ afterEach(() => {
         order.push("notify:failed")
         throw persistenceError
       })
-      let runnerError: Parameters<WorkflowHosts["start"]>[0]["onRunnerError"]
-      workflowHosts.start = mock(async (opts) => {
-        runnerError = opts.onRunnerError
-        return opts.sessionId
-      })
       const deps = createDeps({
         workflowHosts,
         manager,
-        prepareWorkflowDeps: async () => makeWorkflowDeps(),
         onRunnerError,
         reconcileChildSessionCompletions: async () => ({
           reconciledCount: 1,
@@ -500,6 +349,7 @@ afterEach(() => {
       const controller = createWorkflowController(deps)
       const launched = await controller.startWorkflow({ source: fixtureSource(deps), description: "Create a file", origin: await modelLaunch({ manager }) })
       if ("error" in launched) throw new Error(launched.error)
+      const runnerError = workflowHosts._startCalls[0]?.onRunnerError
       if (!runnerError) throw new Error("Runner error callback missing")
       void launched.done.then(() => { order.push("done") })
       durableTerminalChildSessionIds.push(launched.workflowId)

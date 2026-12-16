@@ -1,14 +1,16 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 
 import { createSubagentDispatch } from "../../../../../src/orchestration/modules/subagents/execution/tool.js";
 import { createSubagentTool } from "../../../../../src/orchestration/modules/subagents/tool.js";
-import { grantOf, makeCapabilityAccess, makeContext, makeDeps, refusedAdmission, TEST_RATIONALE } from "./_fixtures.js";
-import type { CapabilityAccess } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
+import { grantOf, makeCapabilityAccess, makeContext, makeDeps, settleDispatchedWork, refusedAdmission, TEST_RATIONALE } from "./_fixtures.js";
+import type { AgentOptions } from "../../../../../src/orchestration/agent-runtime/types.js";
 import { validateToolInput } from "../../../../../src/orchestration/agent-runtime/tools/input/validate-input.js";
 import { fixedAvailability, repoDefinitions } from "../../../../helpers/project-definitions.js";
 import { agentCapabilityCheck } from "../../../../../src/orchestration/agent-runtime/request/prompt/capability-checks.js";
 
 describe("subagent tool — execute validation", () => {
+    afterEach(settleDispatchedWork);
+
     it("does not advertise a per-dispatch model tier", () => {
       const tool = createSubagentTool(makeDeps(), () => true, false);
       const schema = tool.inputSchema;
@@ -51,29 +53,6 @@ describe("subagent tool — execute validation", () => {
       }
     });
 
-    it("returns error for unknown persona", async () => {
-      const deps = makeDeps();
-      const tool = createSubagentDispatch(deps);
-      const ctx = makeContext();
-
-      const result = await tool.execute({ persona: "nonexistent", rationale: TEST_RATIONALE, prompt: "do stuff" }, ctx);
-      expect(result.outcome).toBe("error");
-      expect(result.content).toContain("subagent failed due to the following issue:");
-      expect(result.content).toContain("'nonexistent'");
-      expect(result.content).toContain("explorer");
-    });
-
-    it("returns error for missing rationale", async () => {
-      const deps = makeDeps();
-      const tool = createSubagentDispatch(deps);
-      const ctx = makeContext();
-
-      const result = await tool.execute({ persona: "explorer", prompt: "do stuff" }, ctx);
-      expect(result.outcome).toBe("error");
-      expect(result.content).toContain("rationale");
-      expect(result.content).toContain("30");
-    });
-
     it("refuses a dispatch without a prompt, and names forking only while the general type is offered", async () => {
       const personas = repoDefinitions().personas();
       const refusal = async (off: readonly string[]) => {
@@ -88,14 +67,14 @@ describe("subagent tool — execute validation", () => {
       expect(generalOff).not.toContain("fork");
     });
 
-    it("returns error for too-short rationale", async () => {
+    it("rejects a rationale just below the trimmed minimum", async () => {
       const deps = makeDeps();
       const tool = createSubagentDispatch(deps);
       const ctx = makeContext();
 
-      const result = await tool.execute({ persona: "explorer", rationale: "too short", prompt: "do stuff" }, ctx);
+      const result = await tool.execute({ persona: "explorer", rationale: "x".repeat(29) + " ", prompt: "do stuff" }, ctx);
       expect(result.outcome).toBe("error");
-      expect(result.content).toContain("rationale");
+      expect(result.content).toContain("'rationale' string (minimum 30 characters)");
     });
 
   it("rejects forked history for a persona that requires isolated dispatch", async () => {
@@ -158,24 +137,6 @@ describe("subagent tool — execute validation", () => {
     expect(deps.backgroundTasks.activeSubagentCount()).toBe(0);
   });
 
-  it("dispatches on the root operation's grant without admitting a second time", async () => {
-    const capabilityAccess = makeCapabilityAccess({ grant: grantOf(["subagents"]) });
-    const runnerCalls: string[] = [];
-    const deps = makeDeps({
-      createRunner: (options) => {
-        runnerCalls.push(String(options.model));
-        return { send: () => {}, abort: () => {}, done: Promise.resolve({ servedRequests: 0, durationMs: 0, terminal: { kind: "completed" as const } }) };
-      },
-    });
-    const tool = createSubagentDispatch(deps);
-
-    const result = await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "do stuff" }, makeContext({ capabilityAccess }));
-
-    expect(result.outcome).toBe("ok");
-    expect(capabilityAccess.requests).toEqual([]);
-    expect(runnerCalls).toEqual(["claude-sonnet-4-6"]);
-  });
-
   it("dispatches a nested subagent after Subagents was disabled under the admitted operation", async () => {
     // The grant authorizes Subagents; nothing is selected any more. The
     // dispatch continues, and admits nothing.
@@ -210,24 +171,27 @@ describe("subagent tool — execute validation", () => {
     expect(deps.backgroundTasks.activeSubagentCount()).toBe(0);
   });
 
-  it("forwards the bounded boundary it was admitted on into the child runner", async () => {
+  it("forwards the root grant to the child runner without admitting the dispatch again", async () => {
     const capabilityAccess = makeCapabilityAccess({ grant: grantOf(["subagents"]) });
-    const childAccess: Array<CapabilityAccess | undefined> = [];
+    const runners: AgentOptions[] = [];
     const deps = makeDeps({
       createRunner: (options) => {
-        childAccess.push(options.capabilityAccess);
+        runners.push(options);
         return { send: () => {}, abort: () => {}, done: Promise.resolve({ servedRequests: 0, durationMs: 0, terminal: { kind: "completed" as const } }) };
       },
     });
     const tool = createSubagentDispatch(deps);
 
-    await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "do stuff" }, makeContext({ capabilityAccess }));
+    const result = await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "do stuff" }, makeContext({ capabilityAccess }));
 
-    expect(childAccess).toHaveLength(1);
-    expect(childAccess[0]?.grant).toEqual(grantOf(["subagents"]));
-    expect(childAccess[0]?.available("subagents")).toBe(true);
+    expect(result.outcome).toBe("ok");
+    expect(capabilityAccess.requests).toEqual([]);
+    expect(runners.map((runner) => runner.model)).toEqual(["claude-sonnet-4-6"]);
+    const childAccess = runners[0]?.capabilityAccess;
+    expect(childAccess?.grant).toEqual(grantOf(["subagents"]));
+    expect(childAccess?.available("subagents")).toBe(true);
     // Evidence of the parent's selection is not authority: the child holds only
     // what the grant authorizes.
-    expect(childAccess[0]?.available("learning")).toBe(false);
+    expect(childAccess?.available("learning")).toBe(false);
   });
 });

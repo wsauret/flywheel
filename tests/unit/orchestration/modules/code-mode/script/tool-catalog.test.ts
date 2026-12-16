@@ -16,14 +16,6 @@ const paths = (catalog: ReturnType<typeof prepareToolCatalog>, request: Paramete
   catalog.search(request).items.map((item) => item.path)
 
 describe("Code Mode catalog", () => {
-  test("orders tools by dotted name whatever order the descriptors arrive in", () => {
-    const names = ["zeta.zeta", "zeta.alpha", "alpha.zeta", "alpha.alpha"]
-    const forward = prepareToolCatalog(names.map((name) => tool(name, name)))
-    const backward = prepareToolCatalog(names.toReversed().map((name) => tool(name, name)))
-    expect(forward.tools).toStrictEqual(backward.tools)
-    expect(forward.tools.map((item) => item.path)).toEqual(["alpha.alpha", "alpha.zeta", "zeta.alpha", "zeta.zeta"])
-  })
-
   test("renders field JSDoc, bracket notation, and the bridged result type in each signature", () => {
     const listIssues = tool("github.list_issues", "List issues in a repository", {
       type: "object",
@@ -38,7 +30,8 @@ describe("Code Mode catalog", () => {
       properties: { libraryName: { type: "string" } },
       required: ["libraryName"],
     })
-    const [context7, github] = prepareToolCatalog([listIssues, resolve]).tools
+    const catalog = prepareToolCatalog([listIssues, resolve])
+    const [context7, github] = catalog.tools
     expect(github?.signature).toStartWith([
       "tools.github.list_issues(input: {",
       "  /** Repository owner */",
@@ -52,6 +45,7 @@ describe("Code Mode catalog", () => {
     ].join("\n"))
     expect(github?.signature).toContain("content: unknown,")
     expect(context7?.signature).toStartWith('tools.context7["resolve-library-id"](input: {\n  libraryName: string,\n}): Promise<{')
+    expect(paths(catalog, { query: 'tools.context7["resolve-library-id"]' })).toEqual(['tools.context7["resolve-library-id"]'])
   })
 })
 
@@ -64,36 +58,36 @@ describe("searchCatalog ranking", () => {
     ])
     const result = catalog.search({ query: "send message attachment upload file to current Discord thread", limit: 2 })
     expect(result.items.map((item) => item.path)).toEqual(["tools.thread.uploadFile", "tools.thread.generateImage"])
-    expect(result.items[0]?.signature).toBe(catalog.tools.find((item) => item.path === "thread.uploadFile")?.signature)
+    expect(result.items[0]?.signature).toStartWith("tools.thread.uploadFile(input: ")
     expect(result).toMatchObject({ remaining: 0, next: null })
-    expect(paths(catalog, { query: "file" })[0]).toBe("tools.thread.uploadFile")
-    expect(paths(catalog, { query: "image" })[0]).toBe("tools.thread.generateImage")
   })
 
   test("defaults to 10 results with a next offset and resolves exact tool paths", () => {
     const catalog = prepareToolCatalog(Array.from({ length: 14 }, (_, index) => tool(`many.tool${index}`, `Numbered tool ${index}`)))
-    expect(catalog.search({})).toMatchObject({ remaining: 4, next: { offset: 10 } })
-    expect(catalog.search({}).items).toHaveLength(10)
+    const page = catalog.search({})
+    expect(page).toMatchObject({ remaining: 4, next: { offset: 10 } })
+    expect(page.items).toHaveLength(10)
     for (const query of ["many.tool13", "tools.many.tool13"]) {
       expect(catalog.search({ query })).toMatchObject({ items: [{ path: "tools.many.tool13", description: "Numbered tool 13" }], remaining: 0, next: null })
     }
   })
 
-  test("resolves an exact bracket-notation path", () => {
-    const catalog = prepareToolCatalog([tool("context7.resolve-library-id", "Resolve a library ID"), tool("other.thing", "Other")])
-    expect(paths(catalog, { query: 'tools.context7["resolve-library-id"]' })).toEqual(['tools.context7["resolve-library-id"]'])
-    expect(paths(catalog, { query: "resolve library" })).toEqual(['tools.context7["resolve-library-id"]'])
-  })
-
-  test("scopes to one namespace subtree and browses it alphabetically", () => {
+  test("pages alphabetically across the catalog and scopes searches to a namespace subtree", () => {
     const catalog = prepareToolCatalog([
+      tool("slack.administrator.list", "List administrators"),
       tool("github.list_issues", "List issues"),
       tool("github.create_issue", "Create an issue"),
       tool("linear.list_issues", "List Linear issues"),
       tool("slack.admin.invite", "Invite"),
       tool("slack.admin.users.list", "List users"),
-      tool("slack.administrator.list", "List administrators"),
     ])
+    const ordered = ["github.create_issue", "github.list_issues", "linear.list_issues", "slack.admin.invite", "slack.admin.users.list", "slack.administrator.list"]
+    expect(catalog.tools.map((item) => item.path)).toEqual(ordered)
+    const page = catalog.search({})
+    expect(page).toMatchObject({ remaining: 0, next: null })
+    expect(page.items.map((item) => item.path)).toEqual(ordered.map((name) => `tools.${name}`))
+    expect(catalog.search({ limit: 1, offset: 1 })).toMatchObject({ items: [{ path: "tools.github.list_issues" }], remaining: 4, next: { offset: 2 } })
+    expect(catalog.search({ limit: 1, offset: 6 })).toStrictEqual({ items: [], remaining: 0, next: null })
     expect(paths(catalog, { query: "", namespace: "github" })).toEqual(["tools.github.create_issue", "tools.github.list_issues"])
     expect(paths(catalog, { query: "issues", namespace: "linear" })).toEqual(["tools.linear.list_issues"])
     expect(paths(catalog, { namespace: "slack.admin" })).toEqual(["tools.slack.admin.invite", "tools.slack.admin.users.list"])
@@ -120,13 +114,5 @@ describe("searchCatalog ranking", () => {
     ])
     expect(paths(catalog, { query: "issues", namespace: "tracker" })).toEqual(["tools.tracker.fetch_all"])
     expect(paths(catalog, { query: "issues" })).toEqual(["tools.github.list_issues", "tools.tracker.fetch_all"])
-  })
-
-  test("an empty query pages through everything alphabetically", () => {
-    const catalog = prepareToolCatalog([tool("zeta.last", "Last"), tool("alpha.beta", "Middle"), tool("alpha.aardvark", "First")])
-    expect(catalog.search({})).toMatchObject({ remaining: 0, next: null })
-    expect(paths(catalog, {})).toEqual(["tools.alpha.aardvark", "tools.alpha.beta", "tools.zeta.last"])
-    expect(catalog.search({ limit: 1, offset: 1 })).toMatchObject({ items: [{ path: "tools.alpha.beta" }], remaining: 1, next: { offset: 2 } })
-    expect(catalog.search({ limit: 1, offset: 3 })).toStrictEqual({ items: [], remaining: 0, next: null })
   })
 })

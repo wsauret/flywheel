@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { temporaryDirectories } from "../../../../../helpers/directories.js";
 import type { CliMessage, PlacedReminder } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/cli-view.js";
 import { canonicalShell } from "../../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
@@ -124,7 +124,7 @@ describe("the rotation transcript", () => {
     }
   });
 
-  test("writes the transcript privately where the CLI looks and keeps signed thinking byte for byte", () => {
+  test("writes signed thinking byte for byte in a private transcript and removes the empty project directory on close", () => {
     const config = temporaryDirectory("flywheel-sdk-transcript-");
     const cwd = join(config, "work");
     mkdirSync(cwd);
@@ -138,6 +138,8 @@ describe("the rotation transcript", () => {
     const parsed: unknown = text.split("\n").filter(Boolean).map((line) => JSON.parse(line));
     expect(parsed).toEqual(JSON.parse(JSON.stringify(rows)));
     if (process.platform !== "win32") expect(statSync(written.path).mode & 0o777).toBe(0o600);
+    removeTranscript(written);
+    expect(existsSync(dirname(written.path))).toBe(false);
   });
 
   test("removes the project directory that it created for a transcript, and only while the directory holds nothing else", () => {
@@ -149,10 +151,6 @@ describe("the rotation transcript", () => {
       mkdirSync(path);
       return path;
     };
-
-    const alone = cwd("alone");
-    removeTranscript(writeTranscript(config, alone, SESSION, rows));
-    expect(existsSync(project(alone))).toBe(false);
 
     // The CLI and the person's own sessions share `projects/`: a directory with anything else in it stays.
     const shared = cwd("shared");

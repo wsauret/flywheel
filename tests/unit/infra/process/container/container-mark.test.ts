@@ -285,18 +285,14 @@ describe("whether a settled command left a process running", () => {
     expect(mayHaveSurvivingDescendant(SETTLED_LAUNCH, churning)).toBe(true)
   })
 
-  test("proves nothing on Linux outside a process namespace, because procfs cannot tell an orphan a subreaper adopted from an unrelated child", () => {
+  test("proves a Linux launch left no survivors only when its own process namespace ended", () => {
     // 10 is a subreaper, and 300 an orphan it adopted with no mark.
     const adopted = settledHost([fakePid(300), { ppid: fakePid(10), pgid: fakePid(300), start: "300", environment: [] }])
+    const probe = procfsProbe(adopted, [])
 
-    expect(mayHaveSurvivingDescendant(SETTLED_LAUNCH, procfsProbe(adopted, []))).toBe(true)
+    expect(mayHaveSurvivingDescendant(SETTLED_LAUNCH, probe)).toBe(true)
+    expect(mayHaveSurvivingDescendant({ ...SETTLED_LAUNCH, pidNamespace: true }, probe)).toBe(false)
     expect(mayHaveSurvivingDescendant(SETTLED_LAUNCH, procfsProbe(settledHost(), []))).toBe(true)
-  })
-
-  test("proves on Linux that nothing survives a launch that ran in its own process namespace, whose end the settled group already proved", () => {
-    const adopted = settledHost([fakePid(300), { ppid: fakePid(10), pgid: fakePid(300), start: "300", environment: [] }])
-
-    expect(mayHaveSurvivingDescendant({ ...SETTLED_LAUNCH, pidNamespace: true }, procfsProbe(adopted, []))).toBe(false)
   })
 
   test("proves on Windows that nothing survives without asking the kernel, because the settled job held every descendant", () => {

@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { runMcp } from "../../../../../../src/orchestration/modules/mcp/cli/mcp.js"
-import { accountAuthDir } from "../../../../../../src/infra/platform/files/paths.js"
 import { canonicalTestDirectory, temporaryDirectories, testDirectories } from "../../../../../helpers/directories.js"
 import { Redacted, Schema } from "effect"
 import { McpConfigSchema } from "../../../../../../src/orchestration/modules/mcp/config.js"
@@ -15,6 +14,7 @@ let errorLines: string[] = []
 
 beforeEach(() => {
   errorLines = []
+  process.exitCode = 0
   console.error = (...args: unknown[]) => errorLines.push(args.map(String).join(" "))
 })
 
@@ -39,16 +39,18 @@ describe("MCP import", () => {
     const directories = testDirectories(dir, temporaryDirectory("flywheel-mcp-execution-"))
     const original = '# keep\n[mcp.servers.work]\ncommand = "global"\nenabled = false\n'
     await writeConfig(config, original)
-    await runMcp(["add", "work", "--local", "--", "project"], directories, { configPath: config })
+    await runMcp(["add", "work", "--local", "--env", "MODE=test", "--", "project", "-y", "serve"], directories, { configPath: config })
     const added = await readFile(config, "utf8")
-    expect(parsedMcp(added)).toMatchObject({ servers: { work: { command: "global" } }, projects: { [directories.projectRoot]: { servers: { work: { command: "project" } } } } })
+    expect(parsedMcp(added)).toMatchObject({ servers: { work: { command: "global" } }, projects: { [directories.projectRoot]: { servers: { work: { command: "project", args: ["-y", "serve"], env: { MODE: "test" } } } } } })
     const questions: string[] = []
     await runMcp(["remove", "work", "--local"], directories, { configPath: config, prompt: async (question) => { questions.push(question); return "" } })
     expect(await readFile(config, "utf8")).toBe(added)
     await runMcp(["remove", "work", "--local"], directories, { configPath: config, prompt: async (question) => { questions.push(question); return "yes" } })
     expect(questions.join("\n")).toContain("inherited global")
     expect(questions.join("\n")).toContain("credentials")
-    expect(parsedMcp(await readFile(config, "utf8"))).toMatchObject({ servers: { work: { command: "global" } } })
+    const restored = parsedMcp(await readFile(config, "utf8"))
+    expect(restored.servers.work).toMatchObject({ command: "global", enabled: false })
+    expect(restored.projects[directories.projectRoot]?.servers.work).toBeUndefined()
   })
 
   test("removal compares the reviewed state after confirmation and global impact is disclosed", async () => {
@@ -75,12 +77,12 @@ describe("MCP import", () => {
     await runMcp(["import", source, "--local"], directories, { configPath: config })
     expect(parsedMcp(await readFile(config, "utf8")).projects[directories.projectRoot]?.servers).toEqual({ work: { enabled: false }, extra: { command: "extra", args: [], env: {}, enabled: true } })
     expect(process.exitCode).not.toBe(1)
-    await writeConfig(config, original)
     let overrideCopy = ""
     await runMcp(["remove", "work", "--local"], directories, { configPath: config, prompt: async (question) => { overrideCopy = question; return "yes" } })
     expect(overrideCopy).toContain("restores the inherited global enabled state")
-    expect(parsedMcp(await readFile(config, "utf8")).servers.work?.url).toBe("https://mcp.example")
-    expect(parsedMcp(await readFile(config, "utf8")).projects[directories.projectRoot]?.servers.work).toBeUndefined()
+    const inherited = parsedMcp(await readFile(config, "utf8"))
+    expect(inherited.servers.work?.url).toBe("https://mcp.example")
+    expect(inherited.projects[directories.projectRoot]?.servers.work).toBeUndefined()
     const full = original.replace("{ enabled = false }", '{ url = "https://local.example", enabled = false }')
     await writeConfig(config, full)
     let deleted = false
@@ -90,39 +92,9 @@ describe("MCP import", () => {
     expect(parsedMcp(await readFile(config, "utf8"))).toMatchObject({ projects: { [directories.projectRoot]: { servers: { work: { url: "https://local.example" } } } } })
     expect(deleted).toBe(false)
     expect(process.exitCode).toBe(0)
-    await writeFile(source, JSON.stringify({ mcpServers: { extra: { command: "extra" } } }))
-    await runMcp(["import", source, "--local"], directories, { configPath: config })
-    expect(parsedMcp(await readFile(config, "utf8"))).toMatchObject({ projects: { [directories.projectRoot]: { servers: { extra: { command: "extra" } } } } })
-  })
-  test("uses the account-global credential directory for manager operations", async () => {
-    const dir = temporaryDirectory("flywheel-mcp-account-auth-")
-    const config = join(dir, "flywheel.toml")
-    const directories = testDirectories(dir)
-    let credentials: string | undefined
-    await writeConfig(config, "")
-    await runMcp(["status"], directories, {
-      configPath: config,
-      createManager: (options) => {
-        credentials = options.authDir
-        return {
-          servers: () => [],
-          entries: () => [],
-          tools: () => [],
-          status: () => [],
-          subscribe: () => () => {},
-          acquire: async () => { throw new Error("unused") },
-          call: async () => { throw new Error("unused") },
-          authorize: async () => { throw new Error("unused") },
-          credentialUpdated: async () => {},
-          replaceServers: async () => {},
-          dispose: async () => {},
-        }
-      },
-    })
-    expect(credentials).toBe(accountAuthDir(directories.userDataRoot))
   })
 
-  test("imports stdio and template-backed HTTP servers while preserving unrelated TOML bytes", async () => {
+  test("imports stdio and HTTP servers while keeping literal secrets out of TOML", async () => {
     const dir = temporaryDirectory("flywheel-mcp-import-")
     const config = join(dir, "flywheel.toml")
     await writeConfig(config, "# keep\nshow_thinking = true\n")
@@ -131,9 +103,15 @@ describe("MCP import", () => {
       local: { command: "bun", args: ["server.ts"], env: { MODE: "test" } },
       work: { type: "http", url: "https://mcp.example.test", headers: { Authorization: `\${MCP_TOKEN}` } },
       slack: { type: "http", url: "https://mcp.slack.com/mcp", oauth: { clientId: "123.456", callbackPort: 3118 } },
+      secretive: { url: "https://mcp.example", headers: { Cookie: "raw-credential", "X-Trace": "plain" } },
     } }))
-
-    await runMcp(["import", source], testDirectories(dir), { configPath: config })
+    const stored = new Map<string, McpCredential>()
+    const credentialStore: McpCredentialStore = {
+      get: (server, url) => stored.get(`${server}:${url}`),
+      save: async (server, url, credential) => { stored.set(`${server}:${url}`, credential) },
+      delete: async (server, url) => { stored.delete(`${server}:${url}`) },
+    }
+    await runMcp(["import", source], testDirectories(dir), { configPath: config, credentialStore })
 
     const text = await readFile(config, "utf8")
     expect(text).toStartWith("# keep\nshow_thinking = true\n")
@@ -141,8 +119,12 @@ describe("MCP import", () => {
       local: { command: "bun", args: ["server.ts"], env: { MODE: "test" } },
       work: { url: "https://mcp.example.test", headers: { Authorization: `\${MCP_TOKEN}` } },
       slack: { url: "https://mcp.slack.com/mcp", oauth: { client_id: "123.456", callback_port: 3118 } },
+      secretive: { headers: { "X-Trace": "plain" } },
     } })
-    expect(process.exitCode).not.toBe(1)
+    expect(text).not.toContain("raw-credential")
+    const credential = stored.get("secretive:https://mcp.example")
+    expect(credential?.headers === undefined ? undefined : Redacted.value(credential.headers.Cookie ?? Redacted.make(""))).toBe("raw-credential")
+    expect(process.exitCode).toBe(0)
   })
 
   test("preserves destination bytes for every rejected source or merged config", async () => {
@@ -150,7 +132,7 @@ describe("MCP import", () => {
     const config = join(dir, "flywheel.toml")
     const validOriginal = "[mcp.servers.work]\nurl = \"https://old.example\"\n"
     const cases = [
-      { name: "malformed-json", source: "{not json", destination: validOriginal },
+      { name: "malformed-json", source: '{"Cookie":"raw-credential",', destination: validOriginal },
       { name: "malformed-source", source: JSON.stringify({ mcpServers: [] }), destination: validOriginal },
       { name: "invalid-merged-schema", source: JSON.stringify({ mcpServers: { other: { url: "https://new.example" } } }), destination: 'show_thinking = "yes"\n' },
       { name: "empty-name", source: JSON.stringify({ mcpServers: { "": { url: "https://new.example" } } }), destination: validOriginal },
@@ -190,7 +172,7 @@ describe("MCP import", () => {
     console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "))
     try {
       await runMcp(["import", source], directories, { configPath: config })
-      expect(process.exitCode).not.toBe(1)
+      expect(process.exitCode).toBe(0)
       expect(parsedMcp(await readFile(config, "utf8"))).toMatchObject({
         servers: { top: { command: "top" }, taken: { command: "kept" } },
         projects: { [directories.projectRoot]: { servers: { here: { command: "here" } } }, [otherProject]: { servers: { there: { url: "https://there.example/mcp" } } } },
@@ -233,7 +215,7 @@ describe("MCP import", () => {
     expect((await read()).servers.work?.client).toBe("claude")
     await runMcp(["client", "work", "flywheel"], directories, { configPath: config })
     expect((await read()).servers.work?.client).toBeUndefined()
-    expect(process.exitCode).not.toBe(1)
+    expect(process.exitCode).toBe(0)
 
     for (const [args, reason] of [
       [["client", "local", "claude"], "MCP server 'local' is a stdio server. Only an HTTP server has a client."],
@@ -245,37 +227,6 @@ describe("MCP import", () => {
       expect(errorLines.at(-1)).toBe(`MCP command failed: ${reason}`)
       expect(process.exitCode).toBe(1)
     }
-  })
-
-  test("add writes a remote server and suggests login", async () => {
-    const dir = temporaryDirectory("flywheel-mcp-add-")
-    const config = join(dir, "flywheel.toml")
-    await writeConfig(config, "# keep\n")
-    const logs: string[] = []
-    const originalLog = console.log
-    console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "))
-    try {
-      await runMcp(["add", "linear", "--url", "https://mcp.linear.app/mcp"], testDirectories(dir), { configPath: config })
-    } finally {
-      console.log = originalLog
-    }
-
-    const text = await readFile(config, "utf8")
-    expect(text).toStartWith("# keep\n")
-    expect(parsedMcp(text)).toMatchObject({ servers: { linear: { url: "https://mcp.linear.app/mcp" } } })
-    expect(logs.join("\n")).toContain("flywheel mcp login linear")
-    expect(process.exitCode).not.toBe(1)
-  })
-
-  test("add writes a stdio server with args and env", async () => {
-    const dir = temporaryDirectory("flywheel-mcp-add-stdio-")
-    const config = join(dir, "flywheel.toml")
-    await writeConfig(config, "")
-    await runMcp(["add", "local", "--env", "MODE=test", "--", "npx", "-y", "mcp-remote", "https://mcp.example"], testDirectories(dir), { configPath: config })
-
-    const text = await readFile(config, "utf8")
-    expect(parsedMcp(text)).toMatchObject({ servers: { local: { command: "npx", args: ["-y", "mcp-remote", "https://mcp.example"], env: { MODE: "test" } } } })
-    expect(process.exitCode).not.toBe(1)
   })
 
   test("add keeps template headers in config, diverts literal secrets to the store, rejects mixed values and duplicates", async () => {
@@ -291,7 +242,7 @@ describe("MCP import", () => {
     await runMcp(["add", "work", "--url", "https://mcp.example", "--header", `Authorization: Bearer \${WORK_TOKEN}`], testDirectories(dir), { configPath: config, credentialStore })
     expect(parsedMcp(await readFile(config, "utf8"))).toMatchObject({ servers: { work: { headers: { Authorization: `Bearer \${WORK_TOKEN}` } } } })
     expect(stored.size).toBe(0)
-    expect(process.exitCode).not.toBe(1)
+    expect(process.exitCode).toBe(0)
 
     await runMcp(["add", "context7", "--url", "https://mcp.context7.com/mcp", "--header", "CONTEXT7_API_KEY: literal-key"], testDirectories(dir), { configPath: config, credentialStore })
     const text = await readFile(config, "utf8")
@@ -299,44 +250,18 @@ describe("MCP import", () => {
     expect(text).not.toContain("literal-key")
     const credential = stored.get("context7:https://mcp.context7.com/mcp")
     expect(credential?.headers === undefined ? undefined : Redacted.value(credential.headers.CONTEXT7_API_KEY ?? Redacted.make(""))).toBe("literal-key")
-    expect(process.exitCode).not.toBe(1)
+    expect(process.exitCode).toBe(0)
 
-    const before = await readFile(config, "utf8")
     await runMcp(["add", "mixed", "--url", "https://mcp.example", "--header", `Authorization: Bearer leak\${TOKEN}`], testDirectories(dir), { configPath: config, credentialStore })
-    expect(await readFile(config, "utf8")).toBe(before)
+    expect(await readFile(config, "utf8")).toBe(text)
     expect(process.exitCode).toBe(1)
     expect(errorLines.join("\n")).not.toContain("leak$")
 
     process.exitCode = 0
     await runMcp(["add", "work", "--url", "https://other.example"], testDirectories(dir), { configPath: config, credentialStore })
-    expect(await readFile(config, "utf8")).toBe(before)
+    expect(await readFile(config, "utf8")).toBe(text)
     expect(process.exitCode).toBe(1)
     expect(errorLines.at(-1)).toBe("MCP command failed: MCP server 'work' already exists in global configuration. To replace it, remove it first: flywheel mcp remove work")
-  })
-
-  test("import diverts literal sensitive headers to the credential store", async () => {
-    const dir = temporaryDirectory("flywheel-mcp-import-divert-")
-    const config = join(dir, "flywheel.toml")
-    const stored = new Map<string, McpCredential>()
-    const credentialStore: McpCredentialStore = {
-      get: (server, url) => stored.get(`${server}:${url}`),
-      save: async (server, url, credential) => { stored.set(`${server}:${url}`, credential) },
-      delete: async (server, url) => { stored.delete(`${server}:${url}`) },
-    }
-    await writeConfig(config, "")
-    const source = join(dir, ".mcp.json")
-    await writeFile(source, JSON.stringify({ mcpServers: {
-      secretive: { url: "https://mcp.example", headers: { Cookie: "raw-credential", "X-Trace": "plain" } },
-    } }))
-
-    await runMcp(["import", source], testDirectories(dir), { configPath: config, credentialStore })
-
-    const text = await readFile(config, "utf8")
-    expect(parsedMcp(text)).toMatchObject({ servers: { secretive: { headers: { "X-Trace": "plain" } } } })
-    expect(text).not.toContain("raw-credential")
-    const credential = stored.get("secretive:https://mcp.example")
-    expect(credential?.headers === undefined ? undefined : Redacted.value(credential.headers.Cookie ?? Redacted.make(""))).toBe("raw-credential")
-    expect(process.exitCode).not.toBe(1)
   })
 
   // The lock's liveness/staleness semantics are unit-tested in auth-lock.test.ts;

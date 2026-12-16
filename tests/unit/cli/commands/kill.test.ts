@@ -145,20 +145,7 @@ test("`kill all` stops the Flywheel processes of every account home, proven or n
   expect(printed.at(-1)).toBe("Would stop 9 Flywheel processes.")
 })
 
-test("the scoped reset signals no process of another account home", async () => {
-  const signalled: number[] = []
-  const deps = {
-    ...fakeDependencies([]),
-    containerFor: ({ pid }: { readonly pid: number }) => {
-      let populated = true
-      return { signal: () => { populated = false; signalled.push(pid) }, populated: () => populated }
-    },
-  }
-  expect(await runKill([], own, deps)).toBe(0)
-  expect(signalled).toEqual([10, 20, 21])
-})
-
-test("labels the live process list as pending and confirms only after cleanup", async () => {
+test("the scoped reset signals only this home's processes and confirms only after cleanup", async () => {
   const events: string[] = []
   const deps = {
     ...fakeDependencies(events),
@@ -174,11 +161,11 @@ test("labels the live process list as pending and confirms only after cleanup", 
     },
   }
 
-  expect(await runKill(["all"], own, { ...deps, listProcesses: async () => rows.slice(0, 3) })).toBe(0)
+  expect(await runKill([], own, deps)).toBe(0)
 
-  expect(events[0]).toBe("Stopping 3 Flywheel processes:")
-  expect(events.slice(1, 4).map((line) => Number(line.trim().split(/\s+/)[0]))).toEqual([10, 20, 21])
-  expect(events.slice(4, -1)).toEqual(["finished cleanup for 10", "finished cleanup for 20", "finished cleanup for 21"])
+  expect(events[0]).toBe("Stopping 3 Flywheel processes of the account home /Users/me:")
+  expect(listing(events)).toEqual({ stopped: [10, 20, 21], left: [50, 60, 61] })
+  expect(events.slice(-4, -1)).toEqual(["finished cleanup for 10", "finished cleanup for 20", "finished cleanup for 21"])
   expect(events.at(-1)).toBe("Stopped 3 Flywheel processes.")
 })
 
@@ -290,13 +277,22 @@ test("a start lock whose holder the process table proves is not a Flywheel proce
 
 // A person clears a stuck start lock with `flywheel kill` once the start that
 // refused it has exited, so no Flywheel process runs at all.
-test("a start lock reclaimed while no Flywheel process runs is named and recorded", async () => {
-  const { userDataRoot, lockPath } = laneHeldBy(process.pid)
+test("with no Flywheel process running, a dry run leaves the lock that a reset reclaims, names and records", async () => {
+  const { userDataRoot, record, lockPath } = laneHeldBy(process.pid)
   const printed: string[] = []
+  const directories = { userDataRoot, accountHome: OWN_HOME }
+  const deps = fakeDependencies(printed)
+  expect(await runKill(["dev", "--dry-run"], directories, { ...deps, listProcesses: reads([], [stranger(process.pid)]) })).toBe(0)
+  expect(readFileSync(lockPath, "utf8")).toContain('"old"')
+  expect(existsSync(record)).toBe(true)
+  expect(printed).toEqual(["No Flywheel processes of the account home /Users/me are running in the dev lane."])
+
+  printed.length = 0
   await expectSettled(async () => {
-    expect(await runKill(["dev"], { userDataRoot, accountHome: OWN_HOME }, { ...fakeDependencies(printed), listProcesses: reads([], [stranger(process.pid)]) })).toBe(0)
+    expect(await runKill(["dev"], directories, { ...deps, listProcesses: reads([], [stranger(process.pid)]) })).toBe(0)
   }, { reclaimedStartLocks: [{ lane: "dev", pid: process.pid }] })
   expect(existsSync(lockPath)).toBe(false)
+  expect(existsSync(record)).toBe(false)
   expect(printed).toEqual(["No Flywheel processes of the account home /Users/me are running in the dev lane.", RECLAIMED_OWN])
 })
 
@@ -368,15 +364,6 @@ test("a start lock that names no holder is kept while an account service of this
     expect(printed.at(-1)).toBe(`The dev lane's rendezvous was not cleared, because its start lock ${lockPath} is taken: the lock record is empty.`)
     rmSync(temporaryRoot!, { recursive: true, force: true })
   }
-})
-
-test("a dry run clears nothing, a start lock included", async () => {
-  const { userDataRoot, record, lockPath } = laneHeldBy(process.pid)
-  const printed: string[] = []
-  expect(await runKill(["dev", "--dry-run"], { userDataRoot, accountHome: OWN_HOME }, { ...fakeDependencies(printed), listProcesses: reads([], [stranger(process.pid)]) })).toBe(0)
-  expect(readFileSync(lockPath, "utf8")).toContain('"old"')
-  expect(existsSync(record)).toBe(true)
-  expect(printed).toEqual(["No Flywheel processes of the account home /Users/me are running in the dev lane."])
 })
 
 // A lane whose directory the file system refuses to write keeps its

@@ -120,35 +120,21 @@ describe("useSessionModal catalog lifecycle", () => {
     })
   })
 
-  it("does not read the full catalog until its own modal opens", () => {
+  it("reads the catalog only while Sessions is open, never for minute ticks", () => {
     createRoot((dispose) => {
       try {
+        const [now, setNow] = createSignal(Date.parse("2026-05-22T00:10:00.000Z"))
         const [catalog, setCatalog] = createSignal([session({ id: "first" })])
         const readCatalog = mock(catalog)
-        const { hook, modals } = createModal({ get sessions() { return readCatalog() } })
+        const { hook, modals } = createModal({ get sessions() { return readCatalog() }, now })
         createRenderEffect(() => hook.sessionModalResult())
         expect(readCatalog).not.toHaveBeenCalled()
         modals.replace("another-modal")
-        setCatalog([session({ id: "latest" })])
+        setCatalog([session({ id: "latest", title: "Latest task" })])
         expect(readCatalog).not.toHaveBeenCalled()
         hook.openSessionsModal()
         expect(rowLabels(hook)).toEqual(["Recent", "latest"])
         expect(readCatalog).toHaveBeenCalledTimes(1)
-      } finally {
-        dispose()
-      }
-    })
-  })
-
-  it("stops catalog work on close and replacement, including minute ticks", () => {
-    createRoot((dispose) => {
-      try {
-        const [now, setNow] = createSignal(Date.parse("2026-05-22T00:10:00.000Z"))
-        const [catalog, setCatalog] = createSignal([session({ id: "alpha", title: "Alpha task" })])
-        const readCatalog = mock(catalog)
-        const { hook, modals } = createModal({ get sessions() { return readCatalog() }, now })
-        createRenderEffect(() => hook.sessionModalResult())
-        hook.openSessionsModal()
         hook.handleSessionFilter("task")
         // The list orders by turns, not by the clock, so a minute tick reads nothing.
         const beforeTick = readCatalog.mock.calls.length

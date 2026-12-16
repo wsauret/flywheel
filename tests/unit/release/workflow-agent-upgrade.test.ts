@@ -34,7 +34,6 @@ test("frozen pre-D bytes contain real generations, tools, content, children, and
   expect(readUpgradeState(dbFile)).toMatchObject({ convertedWorkflows: 0, convertedGenerations: 0, followUps: 0, providerRequests: 0 })
   prepareWorkspaceState(testDirectories(root)).generation.release()
   const first = readUpgradeState(dbFile)
-  expect(secondOpenFailures(first, first, "candidate")).toEqual([])
   const changed = { ...first, fingerprint: "different retained facts" }
   expect(secondOpenFailures(first, changed, "candidate")).toEqual(["second open changed durable facts, accounting, retained input, or notices"])
   expect(secondOpenFailures(first, changed, "baseline")).toEqual([])
@@ -46,7 +45,9 @@ test("frozen pre-D bytes contain real generations, tools, content, children, and
     assertMutationEvidence(output.payload.mutationEvidence, sha256 => store.readSessionContentNode!(output.sessionId, sha256))
   } finally { store.close() }
   prepareWorkspaceState(testDirectories(root)).generation.release()
-  expect(readUpgradeState(dbFile)).toEqual(first)
+  const reopened = readUpgradeState(dbFile)
+  expect(reopened).toEqual(first)
+  expect(secondOpenFailures(first, reopened, "candidate")).toEqual([])
 })
 
 test("an admitted old deletion excludes its workflow without rewriting its authorized plan", () => {
@@ -64,8 +65,9 @@ test("an admitted old deletion excludes its workflow without rewriting its autho
     session_id: "upgrade-0", kind: "session.subagent_recursive_deletion", key: "upgrade-0", payload: JSON.stringify(plan),
   }])
   prepareWorkspaceState(testDirectories(root)).generation.release()
-  expect(readUpgradeState(dbFile)).toMatchObject({ convertedWorkflows: 1, convertedGenerations: 4, followUps: 1 })
-  expect(readUpgradeState(dbFile).admittedDeletions).toEqual(admittedDeletions)
+  const upgraded = readUpgradeState(dbFile)
+  expect(upgraded).toMatchObject({ convertedWorkflows: 1, convertedGenerations: 4, followUps: 1 })
+  expect(upgraded.admittedDeletions).toEqual(admittedDeletions)
 })
 
 test("conversion heap uses its state owner and includes synchronous peaks, not executor RSS", () => {

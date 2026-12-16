@@ -12,6 +12,7 @@ import { runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
 describe("session catalog startup diagnostics", () => {
   it("measures connection wait until the first lane opens, through one subscription", async () => {
     const log = spyOn(DebugLog, "record").mockImplementation(() => {})
+    const trace = spyOn(startupTraceModule, "startupTrace").mockImplementation(() => {})
     try {
       await createRoot(async (dispose) => {
         const fake = fakeAppService([readyCatalogRow("one", "One")])
@@ -34,11 +35,13 @@ describe("session catalog startup diagnostics", () => {
         await awaitSnapshot()
         expect(subscriptions).toBe(1)
         expect(fake.snapshotCalls()).toBe(1)
+        expect(trace.mock.calls).toEqual([["session list ready"]])
         expect(log.mock.calls[1]?.[0].payload).toMatchObject({ outcome: "ready", stages: { connectionWait: { status: "ready", count: 1 }, snapshotRequest: { count: 1 } } })
         dispose()
         expect(log).toHaveBeenCalledTimes(2)
       })
     } finally {
+      trace.mockRestore()
       log.mockRestore()
     }
   })
@@ -93,21 +96,23 @@ describe("session catalog startup diagnostics", () => {
     }
   })
 
-  it("marks immediate and empty initial catalogs ready exactly once", async () => {
+  it("marks an empty initial catalog ready before any update and only once", async () => {
     const trace = spyOn(startupTraceModule, "startupTrace").mockImplementation(() => {})
     try {
-      for (const rows of [[], [readyCatalogRow("one", "One")]]) {
-        await createRoot(async (dispose) => {
-          const fake = fakeAppService(rows)
+      await createRoot(async (dispose) => {
+        try {
+          const fake = fakeAppService([])
           createSessionCatalog({ appService: fake.service, projectRoot: "/workspace" })
           await awaitSnapshot()
+          expect(trace.mock.calls).toEqual([["session list ready"]])
           fake.update(readyCatalogRow("one", "One"))
           fake.reconnect()
           await awaitSnapshot()
+        } finally {
           dispose()
-        })
-      }
-      expect(trace.mock.calls).toEqual([["session list ready"], ["session list ready"]])
+        }
+      })
+      expect(trace).toHaveBeenCalledTimes(1)
     } finally {
       trace.mockRestore()
     }

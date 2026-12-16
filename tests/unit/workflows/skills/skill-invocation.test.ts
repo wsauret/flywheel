@@ -29,7 +29,7 @@ describe("assembleSkillInvocation", () => {
     expect(prompt).toBe(`${renderSkillContext(dependency)}\n\n${renderSkillContext(consumer)}`);
   });
 
-  it("expands {{ref:reviewer-protocol}} with elegance-governed code-review synthesis", () => {
+  it("expands the reviewer protocol, including parallel dispatch and stall recovery", () => {
     const prompt = invoke(installed("code-review"));
 
     expect(prompt).toContain("Reviewer Protocol");
@@ -37,11 +37,6 @@ describe("assembleSkillInvocation", () => {
     expect(prompt).toContain("## Remedy arbitration");
     expect(prompt).toContain("Do not union reviewer fixes or count votes");
     expect(prompt).not.toContain("{{ref:");
-  });
-
-  it("dispatches reviewers in parallel until an observed stream stall", () => {
-    const prompt = invoke(installed("code-review"));
-
     expect(prompt).toContain("Default: dispatch every chosen reviewer in parallel");
     expect(prompt).toContain("If the runtime continuation says the previous response stalled");
     expect(prompt).toContain("one remaining reviewer per parent turn");
@@ -59,12 +54,6 @@ describe("assembleSkillInvocation", () => {
     }
   });
 
-  it("omits the persona roster for a package that declares no agents", () => {
-    const prompt = invoke(installed("implementation"));
-
-    expect(prompt).not.toContain("## Available Agents");
-  });
-
   it("renders a package's direct-output contract as its direct result", () => {
     const custom = invoke(testSkill("custom", {
       body: "Do the fixture work.",
@@ -73,15 +62,16 @@ describe("assembleSkillInvocation", () => {
 
     expect(custom).toContain("## Direct Result");
     expect(custom).toContain("Write the plan to docs/plans/<slug>.md and report the path.");
-    expect(invoke(installed("implementation"))).not.toContain("## Direct Result");
   });
 
-  it("appends ARGUMENTS only when args are provided", () => {
+  it("renders a plain skill without a roster or direct result and appends supplied arguments", () => {
     const skill = installed("implementation");
     const withArgs = invoke(skill, "focus on src/auth");
     const withoutArgs = invoke(skill);
 
     expect(withArgs).toBe(`${withoutArgs}\n\nARGUMENTS: focus on src/auth`);
     expect(withoutArgs).not.toContain("ARGUMENTS:");
+    expect(withoutArgs).not.toContain("## Available Agents");
+    expect(withoutArgs).not.toContain("## Direct Result");
   });
 });

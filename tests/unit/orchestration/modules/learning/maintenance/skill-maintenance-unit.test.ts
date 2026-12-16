@@ -26,8 +26,8 @@ const GOOD = {
   keep: ["references/tls.md"],
 };
 
-function decode(output: unknown, unit = MERGE, packages = [RECEIVER, ABSORBED]) {
-  return decodeSkillUnitResult(unit, packages, output);
+function decode(output: unknown) {
+  return decodeSkillUnitResult(MERGE, [RECEIVER, ABSORBED], output);
 }
 
 describe("packSkillUnitRequest", () => {
@@ -46,10 +46,6 @@ describe("packSkillUnitRequest", () => {
 });
 
 describe("decodeSkillUnitResult", () => {
-  it("accepts a result that keeps every heading and reference", () => {
-    expect(decode(GOOD)).toMatchObject({ kind: "planned", into: "gateway-debugging", absorb: ["gateway-timeout"] });
-  });
-
   it("refuses when a heading the input carried is nowhere in the result", () => {
     const result = decode({ ...GOOD, body: "## Method\n\nGeneral.\n\n## Verify\n\nCheck.\n\nRead `references/tls.md`." });
 
@@ -75,14 +71,6 @@ describe("decodeSkillUnitResult", () => {
     });
 
     expect(result).toMatchObject({ kind: "planned" });
-  });
-
-  it("carries a kept reference over without repeating its bytes", () => {
-    const result = decode(GOOD);
-    if (result.kind !== "planned") throw new Error("expected planned");
-
-    // The result named the path only; the content comes from the input package.
-    expect(result.references).toEqual([{ path: "references/tls.md", content: "TLS detail." }]);
   });
 
   it("refuses a kept path no package this unit touches carries", () => {
@@ -137,25 +125,16 @@ describe("decodeSkillUnitResult", () => {
   });
 
   it("refuses a support path outside the declared directories", () => {
-    for (const path of ["../escape.md", "/etc/passwd", "SKILL.md", "notes/x.md"]) {
+    for (const path of ["references/../escape.md", "/etc/passwd", "SKILL.md", "notes/x.md"]) {
       expect(decode({ ...GOOD, write: [{ path, content: "x" }] })).toMatchObject({ kind: "refused" });
     }
   });
 
   it("refuses output that is not one result object", () => {
-    for (const output of ["not json", "{}", "[]", '{"body":""}', '{"description":"d","body":"b","write":"no"}']) {
-      expect(decode(output)).toMatchObject({ kind: "refused" });
-    }
-  });
-
-  it("reads a repair as a unit that absorbs nothing", () => {
-    const body = RECEIVER.body + "\n\nRead `references/tls.md`.";
-    expect(decodeSkillUnitResult(REPAIR, [RECEIVER], {
-      description: "Use when a gateway fails to serve.",
-      body,
-      bodyChars: body.length,
-      keep: ["references/tls.md"],
-    })).toMatchObject({ kind: "planned", into: "gateway-debugging", absorb: [] });
+    expect(decode("not json")).toEqual({ kind: "refused", error: "The unit result was not JSON." });
+    expect(decode("[]")).toEqual({ kind: "refused", error: "The unit result was not one object." });
+    expect(decode({ ...GOOD, body: "" })).toMatchObject({ kind: "refused", error: expect.stringContaining("non-empty") });
+    expect(decode({ ...GOOD, write: "no" })).toMatchObject({ kind: "refused", error: expect.stringContaining("malformed") });
   });
 
   it("writes only the references the receiver does not already hold byte for byte", () => {
@@ -178,9 +157,9 @@ describe("decodeSkillUnitResult", () => {
     expect(skillUnitMutations(result).map((mutation) => mutation.kind)).toEqual(["save", "support_file", "support_file", "archive"]);
   });
 
-  it("a repair that keeps the only reference it holds writes nothing but the body", () => {
+  it("a repair preserves dependencies and saves without rewriting a kept reference", () => {
     const body = RECEIVER.body + "\n\nRead `references/tls.md`.";
-    const result = decodeSkillUnitResult(REPAIR, [RECEIVER], {
+    const result = decodeSkillUnitResult(REPAIR, [{ ...RECEIVER, dependencies: ["systematic-debugging"] }], {
       description: "Use when a gateway fails to serve.",
       body,
       bodyChars: body.length,
@@ -188,8 +167,8 @@ describe("decodeSkillUnitResult", () => {
     });
     if (result.kind !== "planned") throw new Error("expected planned");
 
-    expect(result.writes).toEqual([]);
-    expect(skillUnitMutations(result).map((mutation) => mutation.kind)).toEqual(["save"]);
+    expect(result).toMatchObject({ into: "gateway-debugging", absorb: [], writes: [], dependencies: ["systematic-debugging"] });
+    expect(skillUnitMutations(result)).toMatchObject([{ kind: "save", name: "gateway-debugging", dependencies: ["systematic-debugging"] }]);
   });
 
   it("a kept path the result rewrites is a write", () => {
@@ -199,36 +178,9 @@ describe("decodeSkillUnitResult", () => {
     expect(result.writes).toEqual([{ path: "references/tls.md", content: "New TLS detail." }]);
   });
 
-  it("keeps a repaired skill's dependencies on the save", () => {
-    const repair = pkg("gateway-debugging", "## Method\n\nGeneral.", [], ["systematic-debugging"]);
-    const result = decodeSkillUnitResult(
-      { kind: "repair", skill: "gateway-debugging", reason: "Accreted." },
-      [repair],
-      { description: "Use when a gateway fails.", body: "## Method\n\nGeneral.", bodyChars: 21 },
-    );
-    if (result.kind !== "planned") throw new Error("expected planned");
-
-    expect(result.dependencies).toEqual(["systematic-debugging"]);
-    expect(skillUnitMutations(result)[0]).toMatchObject({ kind: "save", dependencies: ["systematic-debugging"] });
-  });
-
-  it("appends an absorbed skill's dependencies after the receiver's, deduplicated", () => {
-    const receiver = pkg("gateway-debugging", "## Method\n\nGeneral.", [], ["a-skill"]);
-    const absorbed = pkg("gateway-timeout", "## Timeouts\n\nTimeout method.", [], ["b-skill", "a-skill"]);
-    const body = "## Method\n\nGeneral.\n\n## Timeouts\n\nTimeout method.";
-    const result = decodeSkillUnitResult(MERGE, [receiver, absorbed], {
-      description: "Use when a gateway fails.",
-      body,
-      bodyChars: body.length,
-    });
-    if (result.kind !== "planned") throw new Error("expected planned");
-
-    expect(result.dependencies).toEqual(["a-skill", "b-skill"]);
-  });
-
-  it("removes dependencies on the receiver and every skill the merge archives", () => {
+  it("appends unique dependencies in order, excluding the receiver and archived skills", () => {
     const receiver = pkg("gateway-debugging", "## Method\n\nGeneral.", [], ["gateway-debugging", "gateway-timeout", "shared"]);
-    const absorbed = pkg("gateway-timeout", "## Timeouts\n\nTimeout method.", [], ["gateway-debugging", "gateway-retry", "shared"]);
+    const absorbed = pkg("gateway-timeout", "## Timeouts\n\nTimeout method.", [], ["gateway-debugging", "gateway-retry", "added", "shared"]);
     const alsoAbsorbed = pkg("gateway-retry", "## Retries\n\nRetry method.", [], ["gateway-timeout"]);
     const body = "## Method\n\nGeneral.\n\n## Timeouts\n\nTimeout method.\n\n## Retries\n\nRetry method.";
     const result = decodeSkillUnitResult(
@@ -238,7 +190,7 @@ describe("decodeSkillUnitResult", () => {
     );
     if (result.kind !== "planned") throw new Error("expected planned");
 
-    expect(result.dependencies).toEqual(["shared"]);
+    expect(result.dependencies).toEqual(["shared", "added"]);
   });
 
   it("a merge into a new id takes the absorbed skills' dependencies", () => {
@@ -254,18 +206,15 @@ describe("decodeSkillUnitResult", () => {
     expect(result.dependencies).toEqual(["b-skill"]);
   });
 
-  it("a unit over packages without dependencies saves none", () => {
-    const result = decode(GOOD);
-    if (result.kind !== "planned") throw new Error("expected planned");
-
-    expect(result.dependencies).toEqual([]);
-    expect(skillUnitMutations(result)[0]).not.toHaveProperty("dependencies");
-  });
-
   it("orders the store work so an archive can see the skill that absorbed it", () => {
     const planned = decode(GOOD);
     if (planned.kind !== "planned") throw new Error("expected planned");
+    expect(planned).toMatchObject({
+      into: "gateway-debugging", absorb: ["gateway-timeout"], dependencies: [],
+      references: [{ path: "references/tls.md", content: "TLS detail." }],
+    });
     const mutations = skillUnitMutations(planned);
+    expect(mutations[0]).not.toHaveProperty("dependencies");
 
     // GOOD keeps references/tls.md, which the receiver already holds byte for
     // byte, so it is carried without a write.

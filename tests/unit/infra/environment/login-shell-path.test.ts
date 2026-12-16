@@ -181,7 +181,7 @@ describe("login shell PATH probe", () => {
     }
   })
 
-  test("a request after a failure probes again with the first probe's runner and adopts the PATH; once known, it runs nothing", async () => {
+  test("a retry reuses the runner, caches the PATH and notifies current and late watchers", async () => {
     let answer = commandResult({ exitCode: 1 })
     const launches: (readonly string[])[] = []
     const run: OwnedCommandRunner = async (command) => { launches.push(command); return answer }
@@ -194,14 +194,21 @@ describe("login shell PATH probe", () => {
 
     answer = commandResult({ stdoutText: `\0PATH=${PROBED_PATH}\0` })
     const heard: string[] = []
-    const found = new Promise<void>((resolve) => path.watch((value) => { heard.push(value); resolve() }))
+    const found = Promise.withResolvers<void>()
+    const stop = path.watch((value) => { heard.push(value); found.resolve() })
     path.request()
-    await found
+    await found.promise
     path.request()
     await path.probe(run)
 
     expect(heard).toEqual([PROBED_PATH])
     expect(launches).toHaveLength(3)
+    path.watch((value) => heard.push(`late:${value}`))
+    expect(heard).toEqual([PROBED_PATH, `late:${PROBED_PATH}`])
+    stop()
+    path.adopt("/second/bin")
+    expect(heard).toEqual([PROBED_PATH, `late:${PROBED_PATH}`, "late:/second/bin"])
+    expect(path.current()).toBe("/second/bin")
   })
 
   test("Windows keeps its own PATH and runs no login shell", async () => {
@@ -215,18 +222,5 @@ describe("login shell PATH probe", () => {
     expect(path.current()).toBeUndefined()
     expect(await path.doNotTrack()).toBe(false)
     expect(records.warnings).toHaveLength(0)
-  })
-
-  test("a watcher hears the PATH at once when it is known and later when it arrives", async () => {
-    const path = holder()
-    const heard: string[] = []
-    const stop = path.watch((value) => heard.push(value))
-    path.adopt(PROBED_PATH)
-    path.watch((value) => heard.push(`late:${value}`))
-    stop()
-    path.adopt("/second/bin")
-
-    expect(heard).toEqual([PROBED_PATH, `late:${PROBED_PATH}`, "late:/second/bin"])
-    expect(path.current()).toBe("/second/bin")
   })
 })

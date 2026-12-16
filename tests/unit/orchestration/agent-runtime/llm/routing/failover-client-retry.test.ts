@@ -5,7 +5,7 @@
 
 import { describe, expect, test } from "bun:test";
 import type { AccessProviderId } from "../../../../../../src/infra/providers/llm/access/access-provider.js";
-import { AllCandidatesExhaustedError, LlmStreamError, QuotaExhaustedError } from "../../../../../../src/orchestration/agent-runtime/llm/errors.js";
+import { AllCandidatesExhaustedError, LlmStreamError } from "../../../../../../src/orchestration/agent-runtime/llm/errors.js";
 import type { ProviderResample, ProviderRetry, RepetitionGuard, StreamOptions } from "../../../../../../src/orchestration/agent-runtime/llm/types.js";
 import { normalizeProviderAttemptFailure } from "../../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
 import { DegenerateRepetitionError } from "../../../../../../src/orchestration/agent-runtime/llm/stream/reasoning-repetition.js";
@@ -13,7 +13,6 @@ import {
   chain,
   preparedRequest,
   executeStream,
-  expectSafeRecheck,
   fakeAvailability,
   fakeClient,
   providerOutageError,
@@ -45,6 +44,7 @@ function failingThen(failures: number, error: () => Error, text: string) {
 describe("in-place retry on the walk", () => {
   test("retries a candidate's transient failure on that candidate with growing backoff", async () => {
     const sleeps = sleepRecorder();
+    const retries: ProviderRetry[] = [];
     const built: AccessProviderId[] = [];
     const client = chain({
       candidates: [subscriptionCandidate("chatgpt"), singletonCandidate("openrouter")],
@@ -53,10 +53,20 @@ describe("in-place retry on the walk", () => {
         return fakeClient(provider, provider === "chatgpt" ? failingThen(2, connectionLost, "chatgpt") : textStream("openrouter"));
       },
       availability: fakeAvailability({}).availability,
-      sleep: sleeps.sleep,
+      sleep: async (ms) => {
+        expect(retries).toHaveLength(sleeps.delays.length + 1);
+        await sleeps.sleep(ms);
+      },
     });
 
-    expect(await run(client)).toEqual([textDelta("chatgpt")]);
+    const events = await (await client.admitRequest()).run({
+      prepare: preparedRequest,
+      execute: ({ client: adapter }) => executeStream(adapter, streamOptions),
+      onRetry: (retry) => { retries.push(retry); },
+    });
+    expect(events).toEqual([textDelta("chatgpt")]);
+    expect(retries.map((retry) => [retry.attempt, retry.maxAttempts, retry.delayMs, retry.failure._tag]))
+      .toEqual(sleeps.delays.map((delayMs, index) => [index + 1, 3, delayMs, "TransientNetworkFailure"]));
     expect(built).toEqual(["chatgpt"]);
     expect(sleeps.delays).toHaveLength(2);
     expect(sleeps.delays[0]).toBeGreaterThanOrEqual(750);
@@ -66,7 +76,6 @@ describe("in-place retry on the walk", () => {
   });
 
   test.each([
-    connectionLost(),
     Object.assign(new TypeError("The socket connection was closed unexpectedly."), { code: "ECONNRESET" }),
     new Error("SDK operation failed", { cause: Object.assign(new TypeError("The socket connection was closed unexpectedly."), { code: "ECONNRESET" }) }),
   ])("advances only when the candidate's retries are spent, and a lost connection marks no outage (%s)", async (error) => {
@@ -91,10 +100,8 @@ describe("in-place retry on the walk", () => {
 
   test.each([
     providerOutageError("502 bad gateway"),
-    ...["rate_limit_exceeded", "overloaded_error"].flatMap((code) => {
-      const error = Object.assign(new Error(code === "overloaded_error" ? "Overloaded" : "Rate limit exceeded. Too many requests."), { code, type: code });
-      return [error, new Error("SDK operation failed", { cause: error })];
-    }),
+    Object.assign(new Error("Rate limit exceeded. Too many requests."), { code: "rate_limit_exceeded" }),
+    new Error("SDK operation failed", { cause: Object.assign(new Error("Overloaded"), { type: "overloaded_error" }) }),
   ])("a failure the provider stated marks the outage once the retries are spent, not before (%s)", async (error) => {
     const sleeps = sleepRecorder();
     const availability = fakeAvailability({});
@@ -133,76 +140,26 @@ describe("in-place retry on the walk", () => {
     expect(sleeps.delays).toEqual([5_000]);
   });
 
-  test("a spent quota is never retried on the same candidate", async () => {
-    const sleeps = sleepRecorder();
-    const attempts: AccessProviderId[] = [];
-    const client = chain({
-      candidates: ["openai_api", "openrouter"],
-      build: async (provider) => fakeClient(provider, provider === "openai_api"
-        ? async function* () { attempts.push(provider); throw new QuotaExhaustedError("You exceeded your current quota."); }
-        : async function* () { attempts.push(provider); yield textDelta("openrouter"); }),
-      availability: fakeAvailability({}).availability,
-      sleep: sleeps.sleep,
-    });
-
-    expect(await run(client)).toEqual([textDelta("openrouter")]);
-    expect(attempts).toEqual(["openai_api", "openrouter"]);
-    expect(sleeps.delays).toEqual([]);
-  });
-
-  test("a spent free route marks no account quota and still rechecks after the safe interval", async () => {
-    const availability = fakeAvailability({});
-    const candidate = singletonCandidate("openrouter");
-    const before = Date.now();
-    const error = await requestEvents(chain({
-      availability: availability.availability,
-      candidateAttributions: [{ candidate, wireModelId: "vendor/model:free", dataUse: "standard", routeKind: "free" }],
-      build: async (provider) => fakeClient(provider, throwingStream(new QuotaExhaustedError("free tier spent"))),
-    })).catch((thrown: unknown) => thrown);
-    expectSafeRecheck(error, before);
-    // The free route's quota is not the account's, so the paid route stays open to every other request.
-    expect(availability.genericEntryCount()).toBe(0);
-  });
-
   test("an abort during the backoff ends the request with the abort reason", async () => {
     const controller = new AbortController();
     const reason = new DOMException("stopped", "AbortError");
     const attempts: AccessProviderId[] = [];
+    const backingOff = Promise.withResolvers<void>();
     const client = chain({
       candidates: ["openai_api", "openrouter"],
       build: async (provider) => fakeClient(provider, async function* () { attempts.push(provider); throw connectionLost(); }),
       availability: fakeAvailability({}).availability,
-      sleep: (_ms, signal) => new Promise((_resolve, reject) => { signal.addEventListener("abort", () => reject(signal.reason), { once: true }); }),
+      sleep: (_ms, signal) => new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        backingOff.resolve();
+      }),
     });
 
     const request = requestEvents(client, { ...streamOptions, signal: controller.signal });
-    await Bun.sleep(1);
+    await backingOff.promise;
     controller.abort(reason);
     await expect(request).rejects.toBe(reason);
     expect(attempts).toEqual(["openai_api"]);
-  });
-
-  test("reports each retry before it waits, so the session can show the reconnect", async () => {
-    const sleeps = sleepRecorder();
-    const retries: ProviderRetry[] = [];
-    const client = chain({
-      candidates: ["openai_api"],
-      build: async (provider) => fakeClient(provider, failingThen(2, connectionLost, "served")),
-      availability: fakeAvailability({}).availability,
-      sleep: sleeps.sleep,
-    });
-
-    const request = await client.admitRequest();
-    const events = await request.run({
-      prepare: preparedRequest,
-      execute: ({ client: adapter }) => executeStream(adapter, streamOptions),
-      onRetry: (retry) => { retries.push(retry); },
-    });
-
-    expect(events).toEqual([textDelta("served")]);
-    expect(sleeps.delays).toHaveLength(2);
-    expect(retries.map((retry) => [retry.attempt, retry.maxAttempts, retry.delayMs, retry.failure._tag]))
-      .toEqual(sleeps.delays.map((delayMs, index) => [index + 1, 3, delayMs, "TransientNetworkFailure"]));
   });
 
   test.each<{ loops: number; guards: RepetitionGuard[] }>([

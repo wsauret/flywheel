@@ -30,17 +30,10 @@ async function listedFamilyModels(client: ReturnType<typeof createModelListingCl
 // Listing client — mocked fetch responses per provider
 // ---------------------------------------------------------------------------
 
-it("canonical candidate keys keep delimiter-containing model-listing entries distinct", () => {
+it("candidate keys distinguish delimiters in provider and instance ids", () => {
   const left: AccessProviderCandidate = { kind: "subscription", providerId: "provider:a", instanceId: "account", spendMode: "included" };
   const right: AccessProviderCandidate = { kind: "subscription", providerId: "provider", instanceId: "a:account", spendMode: "included" };
-  const candidates = new Map([
-    [accessProviderCandidateKey(left), new Set(["model-left"])],
-    [accessProviderCandidateKey(right), new Set(["model-right"])],
-  ]);
-
-  expect(candidates).toHaveLength(2);
-  expect(candidates.get(accessProviderCandidateKey(left))).toEqual(new Set(["model-left"]));
-  expect(candidates.get(accessProviderCandidateKey(right))).toEqual(new Set(["model-right"]));
+  expect(accessProviderCandidateKey(left)).not.toBe(accessProviderCandidateKey(right));
 });
 
 
@@ -144,7 +137,7 @@ describe("ModelListingClient", () => {
   });
 
   describe("in-memory behavior", () => {
-    it("fetches a provider listing once and memoizes it for the client lifetime", async () => {
+    it("serves a cached-first listing without a second fetch", async () => {
       const root = mkdtempSync(join(tmpdir(), "flywheel-listing-memory-"));
       const access = await new AuthProfileStore(root).create("default");
       const lineage = "ed487c86-b65f-4d5b-9b71-1680f41a5a5b";
@@ -176,7 +169,7 @@ describe("ModelListingClient", () => {
     });
 
 
-    it("retries the fetch on the next call after a network failure", async () => {
+    it("retries a failed HTTP listing on the next fresh request", async () => {
       let healthy = false;
       let requests = 0;
       mockFetch({
@@ -230,10 +223,8 @@ describe("ModelListingClient", () => {
         credentialLineages: { ...AUTH_ALL.credentialLineages, anthropic_api: "00000000-0000-4000-8000-00000000000b" },
       }, "anthropic");
 
-      expect(accountA!.has("claude-account-a")).toBe(true);
-      expect(accountA!.has("claude-account-b")).toBe(false);
-      expect(accountB!.has("claude-account-b")).toBe(true);
-      expect(accountB!.has("claude-account-a")).toBe(false);
+      expect(accountA).toEqual(new Set(["claude-account-a"]));
+      expect(accountB).toEqual(new Set(["claude-account-b"]));
     });
 
     it("does not persist a delayed singleton catalog after credential removal", async () => {
@@ -371,12 +362,14 @@ describe("ModelListingClient", () => {
   });
 
   describe("getModelCatalogs", () => {
-    it("omits families where listing returned null", async () => {
-      mockFetch({});
+    it("does not request catalogs without credentials", async () => {
+      let requests = 0;
+      globalThis.fetch = fakeFetch(async () => { requests += 1; return new Response(null, { status: 500 }); });
 
       const client = createModelListingClient({ authDir: AUTH_DIR, classifySlot, providers: testProviderSelection() });
       const map = await client.getModelCatalogs(AUTH_NONE, { mode: "fresh" });
 
+      expect(requests).toBe(0);
       expect(map.candidates.size).toBe(0);
     });
   });

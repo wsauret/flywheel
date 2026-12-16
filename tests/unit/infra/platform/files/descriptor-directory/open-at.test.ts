@@ -28,9 +28,6 @@ function codeOf(open: () => number) {
 
 beforeEach(() => {
   mkdirSync(REAL, { recursive: true });
-  mkdirSync(DECOY, { recursive: true });
-  writeFileSync(join(REAL, "note.md"), "the bound file");
-  writeFileSync(join(DECOY, "note.md"), "the decoy file");
 });
 
 afterEach(() => {
@@ -45,15 +42,15 @@ const DESCRIPTOR_RELATIVE = process.platform !== "win32";
 
 describe.skipIf(!DESCRIPTOR_RELATIVE)("openAt", () => {
   it("resolves the entry of the open directory, not of the path it was opened by", () => {
+    mkdirSync(DECOY);
+    writeFileSync(join(REAL, "note.md"), "the bound file");
+    writeFileSync(join(DECOY, "note.md"), "the decoy file");
     const bound = openSync(REAL, constants.O_RDONLY | constants.O_DIRECTORY);
 
-    // The directory is renamed and another real directory takes its path: a
-    // path-based open would now read the decoy, which is the check-then-use gap
-    // a containment walk cannot have.
-    renameSync(REAL, join(TMP, "moved"));
-    renameSync(DECOY, REAL);
-
     try {
+      // A path-based open would now read the decoy.
+      renameSync(REAL, join(TMP, "moved"));
+      renameSync(DECOY, REAL);
       expect(textOf(openAt(bound, "note.md", constants.O_RDONLY))).toBe("the bound file");
       expect(readFileSync(join(REAL, "note.md"), "utf-8")).toBe("the decoy file");
     } finally {
@@ -62,7 +59,8 @@ describe.skipIf(!DESCRIPTOR_RELATIVE)("openAt", () => {
   });
 
   it("refuses a symlinked entry and reports the libc code", () => {
-    symlinkSync(join(DECOY, "note.md"), join(REAL, "link.md"));
+    writeFileSync(join(TMP, "note.md"), "outside");
+    symlinkSync(join(TMP, "note.md"), join(REAL, "link.md"));
     const bound = openSync(REAL, constants.O_RDONLY | constants.O_DIRECTORY);
 
     try {

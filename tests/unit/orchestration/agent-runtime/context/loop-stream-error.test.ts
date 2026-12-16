@@ -97,10 +97,6 @@ describe("agent loop stream_error recovery", () => {
     expect(JSON.stringify(next.at(-1))).toContain("stopped by the provider's content filter");
   });
 
-  // The tool_use event already started the call, so the partial keeps its
-  // tool_use block and the call settles: one canonical result, no continuation
-  // user message.
-
   describe("content refusal substitution", () => {
     const PROVIDER_MESSAGE = "400 invalid_request_error: Could not process image";
     const REASON = "Could not process image";
@@ -155,22 +151,25 @@ describe("agent loop stream_error recovery", () => {
     const toolUseIds = (messages: readonly ConversationMessage[]) => messages.flatMap((message) =>
       message.kind === "assistant" && typeof message.content !== "string" ? message.content.flatMap((block) => block.type === "tool_use" ? [block.id] : []) : []);
 
-    test("withholds each refused image in turn, and the model and the live transcript receive each decision's note", async () => {
+    test("resumes an earlier withhold and reports each new image refusal to the model and live transcript", async () => {
       const ids = Array.from({ length: 7 }, (_, index) => `call-${index}`);
       const { run, requests, appended, shown } = await runRefusingLoop([
         { kind: "user", content: "look at the screenshots" },
-        { kind: "assistant", content: ids.map(readCall) },
+        { kind: "assistant", content: [readCall("earlier"), ...ids.map(readCall)] },
+        { kind: "toolResult", toolUseId: "earlier", content: [image] },
         ...ids.map((id): ConversationMessage => ({ kind: "toolResult", toolUseId: id, content: [{ type: "text", text: "(1920x1080)" }, image] })),
+        { kind: "system", content: "[earlier withhold]", contentRepair: { kind: "withhold", toolUseId: "earlier", partIndex: 0, partKind: "image" } },
         { kind: "user", content: "Describe what the screenshots showed." },
       ], firstImage);
 
-      await expect(run).resolves.toBeDefined();
+      await expect(run).resolves.toEqual({ kind: "completed" });
 
       expect(requests).toHaveLength(8);
       const withholds = decisions(appended);
       expect(withholds.map((decision) => decision.kind === "system" && decision.contentRepair)).toEqual(ids.map((id) => ({ kind: "withhold", toolUseId: id, partIndex: 1, partKind: "image" })));
       expect(shown).toEqual(withholds.map((decision) => decision.content));
       const last = requests[7]!;
+      expect(last.find((message) => message.kind === "toolResult" && message.toolUseId === "earlier")?.content).toEqual([{ type: "text", text: "[earlier withhold]" }]);
       expect(last.some((message) => message.kind === "toolResult" && message.content.some((part) => part.type === "image"))).toBe(false);
       for (const [index, id] of ids.entries()) {
         const result = last.find((message) => message.kind === "toolResult" && message.toolUseId === id);
@@ -187,7 +186,7 @@ describe("agent loop stream_error recovery", () => {
         { kind: "system", content: "[withheld]", contentRepair: { kind: "withhold", toolUseId: "call-a", partIndex: 1, partKind: "image" } },
       ], (messages) => toolUseIds(messages).length > 0 ? { part: { toolUseId: "call-a", partIndex: 1, kind: "image" } } : undefined);
 
-      await expect(run).resolves.toBeDefined();
+      await expect(run).resolves.toEqual({ kind: "completed" });
 
       expect(requests).toHaveLength(2);
       const [removal] = decisions(appended);
@@ -253,24 +252,6 @@ describe("agent loop stream_error recovery", () => {
 
       expect(requests).toHaveLength(1);
       expect(decisions(appended)).toEqual([]);
-    });
-
-    test("a resumed history that still holds a refused image beside an earlier decision withholds it and continues", async () => {
-      const { run, requests, appended } = await runRefusingLoop([
-        { kind: "user", content: "look" },
-        { kind: "assistant", content: [readCall("call-a"), readCall("call-b")] },
-        { kind: "toolResult", toolUseId: "call-a", content: [image] },
-        { kind: "toolResult", toolUseId: "call-b", content: [image] },
-        { kind: "system", content: "[earlier withhold]", contentRepair: { kind: "withhold", toolUseId: "call-a", partIndex: 0, partKind: "image" } },
-      ], firstImage);
-
-      await expect(run).resolves.toBeDefined();
-
-      expect(requests).toHaveLength(2);
-      const [withhold] = decisions(appended);
-      expect(withhold?.kind === "system" && withhold.contentRepair).toEqual({ kind: "withhold", toolUseId: "call-b", partIndex: 0, partKind: "image" });
-      const results = requests[1]!.filter((message) => message.kind === "toolResult").map((message) => message.kind === "toolResult" && message.content);
-      expect(results).toEqual([[{ type: "text", text: "[earlier withhold]" }], [{ type: "text", text: withhold!.content }]]);
     });
   });
 });

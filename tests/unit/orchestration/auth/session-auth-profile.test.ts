@@ -367,26 +367,7 @@ describe("session auth profile authority", () => {
     }
   })
 
-  test("preserves user title arbitration and async scoped catalog reads", async () => {
-    const root = makeTmpDir()
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
-    stores.push(store)
-    const metadata = createSessionMetadataStore({ reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
-    await metadata.create(minimalSession({ lastUpdated: T1 }), "session")
-    await Promise.all([
-      metadata.updateLabel("session", { label: "Mine", shortLabel: "Mine" }, "user"),
-      metadata.updateLabel("session", { label: "Generated", shortLabel: "Generated" }, "generated"),
-    ])
-    expect((await metadata.readOrThrow("session")).label).toBe("Mine")
-    expect((await metadata.listForIds(["session", "session", "missing"])).entries.map(({ id }) => id)).toEqual(["session"])
-    await metadata.create(minimalSession({ lastUpdated: "2026-03-20T10:00:01.000Z" }), "older")
-    await metadata.create(minimalSession({ lastUpdated: "2026-03-20T10:00:02.000Z" }), "newer")
-    expect((await metadata.listForIds(["older", "newer", "older"])).entries.map(({ id }) => id)).toEqual(["newer", "older"])
-    expect(await metadata.read("missing")).toBeNull()
-    await expect(metadata.readOrThrow("missing")).rejects.toThrow("Session not found: missing")
-  })
-
-  test("keeps the workspace projection out of targeted reads and writes", async () => {
+  test("arbitrates user titles and reads the scoped catalog without replaying the workspace", async () => {
     const root = makeTmpDir()
     const store = createSqliteEventStore(resolveEventStoreDbFile(root))
     stores.push(store)
@@ -396,10 +377,20 @@ describe("session auth profile authority", () => {
     const replay = spyOn(workspace, "replay").mockRejectedValue(new Error("workspace projection used"))
     try {
       expect(await metadata.read("session")).toMatchObject({ lifecycleState: "active" })
-      expect(await metadata.updateLabel("session", { label: "Mine", shortLabel: "Mine" }, "user")).toBe(true)
-      expect((await metadata.listForIds(["session"])).entries.map((entry) => entry.id)).toEqual(["session"])
+      const [renamed] = await Promise.all([
+        metadata.updateLabel("session", { label: "Mine", shortLabel: "Mine" }, "user"),
+        metadata.updateLabel("session", { label: "Generated", shortLabel: "Generated" }, "generated"),
+      ])
+      expect(renamed).toBe(true)
+      expect((await metadata.readOrThrow("session")).label).toBe("Mine")
+      expect((await metadata.listForIds(["session", "session", "missing"])).entries.map(({ id }) => id)).toEqual(["session"])
     } finally {
       replay.mockRestore()
     }
+    await metadata.create(minimalSession({ lastUpdated: "2026-03-20T10:00:01.000Z" }), "older")
+    await metadata.create(minimalSession({ lastUpdated: "2026-03-20T10:00:02.000Z" }), "newer")
+    expect((await metadata.listForIds(["older", "newer", "older"])).entries.map(({ id }) => id)).toEqual(["newer", "older"])
+    expect(await metadata.read("missing")).toBeNull()
+    await expect(metadata.readOrThrow("missing")).rejects.toThrow("Session not found: missing")
   })
 })

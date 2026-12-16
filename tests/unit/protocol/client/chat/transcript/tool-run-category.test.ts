@@ -83,7 +83,7 @@ describe("mergeableRead", () => {
     expect(mergeableRead({ action: "file_read", presentation: { name: "Read", detail: "a.ts" }, status: "completed" })).toBe(true)
     expect(mergeableRead({ action: "file_read", presentation: { name: "Read", detail: "" }, status: "streaming" })).toBe(true)
     expect(mergeableRead({ action: "file_read", presentation: { name: "Load Skill", detail: "" }, status: "completed" })).toBe(false)
-    expect(mergeableRead({ action: "search", presentation: { name: "Search", detail: "x" }, status: "completed" })).toBe(false)
+    expect(mergeableRead({ action: "search", presentation: { name: "Search", detail: "" }, status: "streaming" })).toBe(false)
     expect(mergeableRead({ presentation: { name: "Read", detail: "a.ts" }, status: "completed" })).toBe(false)
   })
 })

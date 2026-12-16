@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { dirname, join } from "node:path";
-import { existsSync, linkSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 
 import { planSkillMutation, storeRootDirs } from "../../../src/orchestration/modules/learning/skills/skill-mutation-plan.js";
@@ -41,12 +41,9 @@ function currentPlan(name: string): SkillMutationPlan {
   return planned.plan;
 }
 
-function globalRoot(): string {
-  return storeRootDirs(CONFIG).user;
-}
+const roots = storeRootDirs(CONFIG);
 
 function proposalRecord(plan: SkillMutationPlan): ProposalRecord {
-  const roots = storeRootDirs(CONFIG);
   return {
     version: 1,
     proposalId: plan.proposalId,
@@ -57,19 +54,14 @@ function proposalRecord(plan: SkillMutationPlan): ProposalRecord {
   };
 }
 
-/** The active area of one store: the directory that holds its manifests. */
-function operationArea(root: string): string {
-  return dirname(manifestPath(root, recordId(0)));
-}
-
 /** One more valid proposal than the area bound admits, and the id the ascending
  *  walk reaches last, which is the excess one. */
 function writeExcessProposals(): string {
   const ids: string[] = [];
+  mkdirSync(dirname(proposalPath(roots.user, recordId(0))), { recursive: true });
   for (let index = 0; index <= 512; index += 1) {
     const plan = currentPlan(`occupied-${index}`);
-    const path = proposalPath(globalRoot(), plan.proposalId);
-    mkdirSync(dirname(path), { recursive: true });
+    const path = proposalPath(roots.user, plan.proposalId);
     writeFileSync(path, JSON.stringify(proposalRecord(plan)));
     ids.push(plan.proposalId);
   }
@@ -85,37 +77,32 @@ function writeLinkedFiles(paths: readonly string[]): void {
   for (const path of paths.slice(1)) linkSync(first, path);
 }
 
-beforeEach(() => {
-  rmSync(TMP, { recursive: true, force: true });
-  mkdirSync(operationArea(GLOBAL_ROOT), { recursive: true });
-});
-
 afterEach(() => {
   rmSync(TMP, { recursive: true, force: true });
 });
 
 describe("skill operation manifest scale boundaries", () => {
   test("unrelated entries cannot trip the record bound or hide a record", () => {
-    writeLinkedFiles(Array.from({ length: 513 }, (_, index) => join(operationArea(GLOBAL_ROOT), `junk-${index}.json`)));
-    writeFileSync(manifestPath(GLOBAL_ROOT, recordId(7)), "{}");
+    const manifest = manifestPath(GLOBAL_ROOT, recordId(7));
+    const area = dirname(manifest);
+    mkdirSync(area, { recursive: true });
+    writeLinkedFiles(Array.from({ length: 513 }, (_, index) => join(area, `junk-${index}.json`)));
+    writeFileSync(manifest, "{}");
 
     expect(activeOperationIds(GLOBAL_ROOT)).toEqual([recordId(7)]);
   });
 
-  test("quarantines excess proposals instead of failing the recovery walk", () => {
+  test("recovers despite blocked quarantine and moves the excess proposal on retry", () => {
     const excess = writeExcessProposals();
-
-    expect(readProposalRecordsQuarantiningUnusable(globalRoot())).toHaveLength(512);
-    expect(existsSync(proposalPath(globalRoot(), excess))).toBe(false);
-  });
-
-  test("continues recovery when an excess proposal cannot be quarantined", () => {
-    const excess = writeExcessProposals();
-    const quarantine = dirname(quarantineDir(globalRoot(), "record.json"));
-    mkdirSync(dirname(quarantine), { recursive: true });
+    const quarantine = dirname(quarantineDir(roots.user, "record.json"));
     writeFileSync(quarantine, "blocked");
 
-    expect(readProposalRecordsQuarantiningUnusable(globalRoot())).toHaveLength(512);
-    expect(existsSync(proposalPath(globalRoot(), excess))).toBe(true);
+    expect(readProposalRecordsQuarantiningUnusable(roots.user)).toHaveLength(512);
+    expect(existsSync(proposalPath(roots.user, excess))).toBe(true);
+
+    unlinkSync(quarantine);
+    expect(readProposalRecordsQuarantiningUnusable(roots.user)).toHaveLength(512);
+    expect(existsSync(proposalPath(roots.user, excess))).toBe(false);
+    expect(readdirSync(quarantine)).toEqual([expect.stringContaining(excess)]);
   });
 });

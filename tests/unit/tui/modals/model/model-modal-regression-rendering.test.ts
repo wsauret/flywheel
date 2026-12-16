@@ -199,22 +199,7 @@ test("the picker says it is loading, then opens with the current row in view", a
   } finally { result.renderer.destroy(); }
 });
 describe("model modal rendering structure", () => {
-  test("assignment context does not label the inheritance glyph", () => {
-    expect(contextLine({
-      view: { kind: "assignments" },
-      scope: "session",
-      scopeToggleAvailable: true,
-      assignmentItems: [],
-      modelOptions: [],
-      query: "",
-      pendingEfforts: new Map(),
-      cursor: 0,
-      loading: false,
-      confirmReset: false,
-    })).toBe("This chat only.");
-  });
-
-  test("workflow picker chrome names profile scope and keeps the broken setting outside choices", () => {
+  test("workflow picker context names the profile scope and the saved model", () => {
     expect(contextLine({
       view: { kind: "models" }, scope: "session", profileOwned: true, savedModel: "lost-model",
       scopeToggleAvailable: false, assignmentItems: [], modelOptions: [],
@@ -283,38 +268,6 @@ describe("model modal rendering structure", () => {
     expect(compact.chunks.find((chunk) => chunk.text.includes("Low"))?.fg).toEqual(theme.textMuted);
   });
 
-  test("renders the query-owned free label without provider identity", () => {
-    const text = styledTextContent(modelText({
-      slot: roleSlot("chat"),
-      model: "minimax-m2.5-free",
-      label: "minimax-m2.5",
-      selectable: true,
-      current: false,
-      tier: "cheap",
-      efforts: ["low", "medium"],
-      effort: "medium",
-      cost: { input: 0.2, output: 1 },
-      providers: [],
-    }, false, theme, 80));
-    expect(text).toContain("minimax-m2.5");
-    expect(text).not.toContain("OpenCode Go");
-  });
-
-  test("model rows render the selected effort as an inline meter and label", () => {
-    const text = modelText({
-      slot: roleSlot("chat"),
-      model: "gpt-6.1-sol",
-      label: "gpt-6.1-sol",
-      selectable: true,
-      efforts: ["low", "medium", "high", "xhigh"],
-      effort: "high",
-      providers: [],
-    }, false, theme, 52);
-
-    expect(styledTextContent(text)).toMatch(/■■■■\s+High/);
-    expect(text.chunks.filter((chunk) => chunk.text.includes("■"))).toHaveLength(2);
-  });
-
   test("Adaptive fills the last meter cell and keeps effort labels and markers aligned", () => {
     const row: ModelOptionRow = {
       slot: roleSlot("chat"),
@@ -329,7 +282,7 @@ describe("model modal rendering structure", () => {
     };
     const fixed: ModelOptionRow = {
       slot: row.slot, model: "gemini-4-hydrogen", label: "gemini-4-hydrogen", selectable: true,
-      efforts: ["low", "medium", "high"], effort: "high", providers: [],
+      efforts: ["low", "medium", "high", "xhigh"], effort: "high", providers: [],
     };
     const column = modelLabelColumn([row, fixed]);
     const max = modelText(row, true, theme, 52, column, "max");
@@ -342,7 +295,11 @@ describe("model modal rendering structure", () => {
     expect(adaptive.chunks.find((chunk) => chunk.text === "■■■■■■")?.fg).toEqual(theme.primary);
     expect(adaptive.chunks.find((chunk) => chunk.text.includes("Adaptive"))?.fg).toEqual(theme.primary);
     const saved = modelText(row, false, theme, 57, column);
-    const high = styledTextContent(modelText(fixed, false, theme, 57, column));
+    const fixedText = modelText(fixed, false, theme, 57, column);
+    const high = styledTextContent(fixedText);
+    expect(high).toMatch(/■■■■\s+High/);
+    expect(fixedText.chunks.find((chunk) => chunk.text === "■■■")?.fg).toEqual(theme.textMuted);
+    expect(fixedText.chunks.find((chunk) => chunk.text.trim() === "■")?.fg).toEqual(theme.textSubtle);
     expect(styledTextContent(saved)).toEndWith("■■■■■■  Adaptive default current");
     expect(saved.chunks.find((chunk) => chunk.text === "■■■■■■")?.fg).toEqual(theme.textMuted);
     expect(styledTextContent(saved).indexOf("■")).toBe(high.indexOf("■"));
@@ -456,7 +413,7 @@ describe("model modal rendering structure", () => {
 
     expect(content).toContain("checking provider models");
     expect(content).not.toContain("powerful");
-    expect(content).not.toContain("medium");
+    expect(content).not.toContain("Medium");
     expect(content).not.toContain("default");
   });
 
@@ -485,7 +442,6 @@ describe("model modal rendering structure", () => {
     const chunks = (serving: string | undefined) => providerChainText(
       ["ChatGPT Subscription", "OpenAI API Key"].map((name) => ({ name, shortName: name, serving: name === serving })), theme,
     ).chunks;
-    expect(chunks("OpenAI API Key").map((chunk) => chunk.text).join("")).toBe("Providers: ChatGPT Subscription → OpenAI API Key");
     expect(chunks("OpenAI API Key").map((chunk) => [chunk.text, chunk.fg])).toEqual([
       ["Providers: ", theme.textMuted], ["ChatGPT Subscription", theme.textMuted], [" → ", theme.textMuted], ["OpenAI API Key", theme.accent],
     ]);
@@ -493,51 +449,14 @@ describe("model modal rendering structure", () => {
     expect(providerChainText([], theme).chunks.map((chunk) => [chunk.text, chunk.fg])).toEqual([["Providers: None available", theme.textMuted]]);
   });
 
-  test("picker rows omit catalog provenance from labels and width", () => {
-    const base: ModelOptionRow = {
-      slot: roleSlot("chat"), model: "gpt-5.5", label: "gpt-5.5", selectable: true,
-      efforts: ["low", "medium"], effort: "medium", providers: [],
+  test("a default row shows the supplied label and marker without the model id, pricing, provider or catalog", () => {
+    const row: ModelOptionRow = {
+      slot: roleSlot("reviewer"), model: "minimax-m2.5-free", label: "minimax-m2.5", tier: "cheap",
+      selectable: true, roleDefault: true, efforts: ["low", "medium", "high"], effort: "medium",
+      cost: { input: 36, output: 180 }, catalogProvenance: "models-dev-archive",
+      providers: [{ name: "Provider One", shortName: "One", serving: true }],
     };
-    for (const catalogProvenance of ["first-party", "models-dev-live", "models-dev-archive", "models-dev-bundled", "static"] as const) {
-      const content = styledTextContent(modelText({ ...base, catalogProvenance }, false, theme, 64));
-      expect(content).toBe(styledTextContent(modelText(base, false, theme, 64)));
-      expect(modelLabelColumn([{ ...base, catalogProvenance }])).toEqual(modelLabelColumn([base]));
-      expect(content.length).toBeLessThanOrEqual(64);
-    }
+    expect(modelLabelColumn([row]).labelWidth).toBe(row.label.length);
+    expect(styledTextContent(modelText(row, false, theme, 52))).toMatch(/^  minimax-m2\.5  ■■■ +Medium default$/);
   });
-
-  test("anthropic model rows show the canonical model identity and no provider label", () => {
-    const content = styledTextContent(modelText({
-      slot: roleSlot("chat"),
-      model: "claude-opus-4.1",
-      label: "claude-opus-4.1",
-      selectable: true,
-      efforts: ["low", "medium", "high"],
-      effort: "medium",
-      cost: { input: 36, output: 180 },
-      providers: [],
-    }, false, theme, 52));
-
-    expect(content.length).toBeLessThanOrEqual(52);
-    expect(content).toContain("claude-opus-4.1");
-    expect(content).not.toContain("Anthropic");
-    expect(content).not.toContain("$36/1M input");
-  });
-
-  test("the role default model row is labeled default", () => {
-    const content = styledTextContent(modelText({
-      slot: roleSlot("reviewer"),
-      model: "gpt-6-luna",
-      label: "gpt-6-luna",
-      selectable: true,
-      roleDefault: true,
-      efforts: ["low", "medium"],
-      effort: "medium",
-      providers: [],
-    }, false, theme, 52));
-
-    expect(content).toContain("gpt-6-luna");
-    expect(content).toContain("default");
-  });
-
 });

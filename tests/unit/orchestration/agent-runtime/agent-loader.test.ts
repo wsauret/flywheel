@@ -12,10 +12,11 @@ const SKILL_REVISION = repoDefinitions().skills();
 const PERSONA_DIR = fileURLToPath(new URL("../../../../src/workflows/agents/personas", import.meta.url));
 
 describe("loadStandalonePersonaRegistry", () => {
-  it("skips persona files that disappear between directory listing and read", async () => {
+  it("loads nested installed personas and skips dangling links", () => {
     const dir = mkdtempSync(join(tmpdir(), "flywheel-agent-loader-"));
     try {
-      writeFileSync(join(dir, "valid.md"), [
+      mkdirSync(join(dir, "reviewers"));
+      writeFileSync(join(dir, "reviewers", "valid.md"), [
         "---",
         "name: valid-agent",
         "description: Valid agent",
@@ -27,16 +28,16 @@ describe("loadStandalonePersonaRegistry", () => {
       ].join("\n"));
       symlinkSync(join(dir, "missing-target.md"), join(dir, "dangling.md"));
 
-      const registry = await loadStandalonePersonaRegistry(dir, SKILL_REVISION);
+      const registry = loadStandalonePersonaRegistry(dir, SKILL_REVISION);
 
-      expect(registry.get("valid-agent")).toMatchObject({ kind: "persona", role: "reviewer" });
+      expect(registry.get("valid-agent")).toMatchObject({ kind: "persona", role: "reviewer", systemPrompt: "Use evidence." });
       expect(registry.has("dangling")).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it("warns loudly when a persona file is unreadable but keeps the valid ones", async () => {
+  it("warns about malformed frontmatter but loads a valid CRLF persona", () => {
     const dir = mkdtempSync(join(tmpdir(), "flywheel-agent-loader-"));
     const warn = spyOn(Log.create({ service: "agent-registry" }), "warn");
     try {
@@ -50,11 +51,11 @@ describe("loadStandalonePersonaRegistry", () => {
         "  - read",
         "---",
         "Use evidence.",
-      ].join("\n"));
+      ].join("\r\n"));
 
-      const registry = await loadStandalonePersonaRegistry(dir, SKILL_REVISION);
+      const registry = loadStandalonePersonaRegistry(dir, SKILL_REVISION);
 
-      expect(registry.has("valid-agent")).toBe(true);
+      expect(registry.get("valid-agent")).toMatchObject({ kind: "persona", systemPrompt: "Use evidence." });
       const warned = warn.mock.calls.some(([msg, extra]) =>
         msg === "skipping unreadable persona file"
         && typeof extra?.filePath === "string"
@@ -62,51 +63,6 @@ describe("loadStandalonePersonaRegistry", () => {
       expect(warned).toBe(true);
     } finally {
       warn.mockRestore();
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("loads persona files with CRLF line endings through the shared frontmatter parser", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "flywheel-agent-loader-"));
-    try {
-      writeFileSync(join(dir, "crlf.md"), [
-        "---",
-        "name: crlf-agent",
-        "description: CRLF agent",
-        "role: reviewer",
-        "tools:",
-        "  - read",
-        "---",
-        "Use evidence.",
-      ].join("\r\n"));
-
-      const registry = await loadStandalonePersonaRegistry(dir, SKILL_REVISION);
-
-      expect(registry.get("crlf-agent")).toMatchObject({ kind: "persona", systemPrompt: "Use evidence." });
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("loads persona files from nested installed agent directories", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "flywheel-agent-loader-"));
-    try {
-      mkdirSync(join(dir, "reviewers"));
-      writeFileSync(join(dir, "reviewers", "nested.md"), [
-        "---",
-        "name: nested-agent",
-        "description: Nested agent",
-        "role: reviewer",
-        "tools:",
-        "  - read",
-        "---",
-        "Use nested evidence.",
-      ].join("\n"));
-
-      const registry = await loadStandalonePersonaRegistry(dir, SKILL_REVISION);
-
-      expect(registry.get("nested-agent")).toMatchObject({ kind: "persona", systemPrompt: "Use nested evidence." });
-    } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });

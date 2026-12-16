@@ -7,18 +7,17 @@ import { testCapabilityModules } from "../../helpers/provider-authority.js";
 const RESULTS_DIR = resolve("/scratch/results/explorer-run");
 
 describe("persona benchmark CLI", () => {
-  it("names the results directory for resume and rescore, and refuses both at once", () => {
-    expect(parsePersonaArgs(["--resume", RESULTS_DIR])).toMatchObject({ operation: "resume", resultsDir: RESULTS_DIR });
+  it("parses campaign options and keeps resume and rescore mutually exclusive", () => {
+    expect(parsePersonaArgs(["--resume", RESULTS_DIR, "--concurrency", "1"])).toMatchObject({ operation: "resume", resultsDir: RESULTS_DIR, concurrency: 1 });
     expect(parsePersonaArgs(["--rescore", RESULTS_DIR])).toMatchObject({ operation: "rescore", resultsDir: RESULTS_DIR });
     expect(() => parsePersonaArgs(["--resume", "/scratch/a", "--rescore", "/scratch/b"])).toThrow("cannot be used together");
     expect(parsePersonaArgs(["--auth-profile", "Personal", "--tasks", "native-a,native-b", "--persona-dir", "/scratch/personas", "--results-root", "/scratch/results"]))
       .toMatchObject({ profile: "Personal", taskIds: ["native-a", "native-b"], personaDir: resolve("/scratch/personas"), resultsRoot: resolve("/scratch/results") });
     expect(() => parsePersonaArgs(["--profile", "Personal"])).toThrow("--auth-profile");
     expect(() => parsePersonaArgs(["--task", "native-a"])).toThrow("--tasks");
-    expect(parsePersonaArgs(["--resume", RESULTS_DIR, "--concurrency", "1"])).toMatchObject({ operation: "resume", concurrency: 1 });
     for (const value of ["0", "1.5", "two"]) expect(() => parsePersonaArgs(["--concurrency", value])).toThrow(`--concurrency must be a positive integer, got ${value}`);
   });
-  it("parses --rejudge and --calibrate with a judge, and refuses them without --judge or beside a campaign option, --calibrate also beside --dry-run", () => {
+  it("checks judge and campaign options for rejudge, calibration and regrade", () => {
     expect(parsePersonaArgs(["--rejudge", "reviewer-mechanism", "--judge", "claude-opus-5.5:xhigh", "--dry-run"]))
       .toMatchObject({ rejudge: "reviewer-mechanism", judge: { model: "claude-opus-5.5", effort: "xhigh" }, dryRun: true });
     expect(() => parsePersonaArgs(["--rejudge", "reviewer-mechanism"])).toThrow("--rejudge requires --judge model:effort");
@@ -29,7 +28,7 @@ describe("persona benchmark CLI", () => {
     expect(parsePersonaArgs(["--regrade"])).toMatchObject({ regrade: true });
     expect(() => parsePersonaArgs(["--regrade", "--persona", "implementer"])).toThrow("--regrade takes no other option");
   });
-  it("constructs and disposes its runtime before a dry-run provider preflight", async () => {
+  it("disposes the dry-run runtime when provider preflight fails", async () => {
     let created = 0;
     let disposed = 0;
     await expect(personaMain(
@@ -47,7 +46,7 @@ describe("persona benchmark CLI", () => {
     expect(created).toBe(1);
     expect(disposed).toBe(1);
   });
-  it("refuses unknown tasks for each persona before runtime creation", async () => {
+  it("refuses unknown tasks for implementation and research before runtime creation", async () => {
     let created = 0;
     const runtime = async () => { created++; throw new Error("must not create runtime"); };
     await expect(personaMain(["--persona", "implementer", "--tasks", "not-a-registered-task", "--dry-run"], runtime)).rejects.toThrow("Unknown task ID");

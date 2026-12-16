@@ -18,17 +18,6 @@ describe("processor claims", () => {
     setSystemTime();
   });
 
-  it("claims a container until its owned exit", async () => {
-    const claims = await freshProcessorClaims();
-    const { exit, owned } = running("owned:a");
-    claims.claim(owned, { order: 5, exempt: false });
-    expect(claims.claims()).toEqual([{ token: "owned:a", pid: owned.pid, order: 5, exempt: false }]);
-    exit.resolve(EXIT);
-    await exit.promise;
-    await Bun.sleep(0);
-    expect(claims.claims()).toEqual([]);
-  });
-
   it("ends a claim when the next build takes the command, and keeps it when the handover is not acknowledged", async () => {
     const claims = await freshProcessorClaims();
     let answer: HandoverAnswer = { kind: "unacknowledged" };
@@ -68,17 +57,22 @@ describe("processor claims", () => {
     expect(claims.heldTime("owned:unknown").heldMs()).toBe(0);
   });
 
-  it("keeps a container's place and hold when a host takes it from the keeper, with the host's exemption", async () => {
+  it("keeps a container's place and hold under the host's exemption until owned exit", async () => {
     setSystemTime(2_000);
     const claims = await freshProcessorClaims();
-    const { owned } = running("owned:kept");
+    const { owned, exit } = running("owned:kept");
     claims.claim(owned, { order: 7, exempt: false, sessionId: "s-1", toolUseId: "toolu_kept" });
+    expect(claims.claims()).toEqual([{ token: "owned:kept", pid: owned.pid, order: 7, exempt: false }]);
     claims.applyHolds([{ token: "owned:kept", ahead: 2 }]);
     setSystemTime(2_050);
     claims.claim(owned, { order: 99, exempt: true, sessionId: "s-1", toolUseId: "toolu_kept" });
     expect(claims.claims()).toEqual([{ token: "owned:kept", pid: owned.pid, order: 7, exempt: true }]);
     expect(claims.heldTime("owned:kept").heldMs()).toBe(50);
     expect(claims.heldToolCallIds("s-1")).toEqual(["toolu_kept"]);
+    exit.resolve(EXIT);
+    await exit.promise;
+    expect(claims.claims()).toEqual([]);
+    expect(claims.heldToolCallIds("s-1")).toEqual([]);
   });
 });
 

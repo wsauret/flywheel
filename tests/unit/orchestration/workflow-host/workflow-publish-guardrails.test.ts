@@ -1,5 +1,4 @@
 import { describe, expect, it } from "bun:test"
-import { FIXTURE_WORKFLOW_ID, workflowIn } from "../../../helpers/project-definitions.js"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { prepareWorkflowLaunch } from "../../../../src/orchestration/workflow-host/lifecycle/publish.js"
@@ -18,19 +17,12 @@ const LINEAR_WORKFLOW = loadedWorkflow({
 /** Never created: persona resolution under it sees no `.flywheel/agents`. */
 const PROJECT_CWD = join(tmpdir(), "flywheel-launch-guardrails-none")
 
-async function launchGuardrails(
-  workflow: string | WorkflowDefinition,
-  deps: ReturnType<typeof makeWorkflowDeps> = makeWorkflowDeps(),
-): Promise<{ maxAttempts: number; maxMutationsPerAttempt: number; maxInserts: number }> {
-  return (await prepareLaunch(workflow, deps)).guardrails
-}
-
-async function prepareLaunch(workflow: string | WorkflowDefinition, deps: ReturnType<typeof makeWorkflowDeps>) {
+async function prepareLaunch(workflow: WorkflowDefinition, deps = makeWorkflowDeps()) {
   const prepared = await prepareWorkflowLaunch({
     authProfileId: "default",
-    workflow: typeof workflow === "string" ? workflowIn(deps.definitions.captureRevision(), workflow) : workflow,
+    workflow,
     description: "guardrail resolution",
-    deps,
+    deps: { ...deps, captureRuntimeConfig: () => ({ ...deps.captureRuntimeConfig(), workflow: { max_attempts: 4 } }) },
     projectRoot: PROJECT_CWD,
     definitionRevision: deps.definitions.captureRevision(),
   })
@@ -43,56 +35,25 @@ async function prepareLaunch(workflow: string | WorkflowDefinition, deps: Return
 
 describe("workflow launch guardrails", () => {
 
-  it("compiles declared guardrails into the committed control", async () => {
-    const deps = makeWorkflowDeps()
-    const base = LINEAR_WORKFLOW
-    const declared = {
-      ...base,
-      id: "declared-guardrails",
-      name: "Declared guardrails",
-      guardrails: { max_attempts: 200, max_inserts: 120 },
-    }
-    expect(await launchGuardrails(declared, deps)).toMatchObject({
-      maxAttempts: 200,
-      maxMutationsPerAttempt: 3,
-      maxInserts: 120,
-    })
-  })
-
-  it("falls back to config and launch defaults when the definition declares none", async () => {
-    expect(await launchGuardrails(FIXTURE_WORKFLOW_ID)).toMatchObject({
-      maxAttempts: 50,
-      maxMutationsPerAttempt: 3,
-      maxInserts: 20,
-    })
-  })
-
-  it("records a worst case that the queue length of a registered launch caps", async () => {
-    const deps = makeWorkflowDeps()
+  it("uses configured and default guardrails unless the workflow overrides them, and caps retry attempts", async () => {
     const base = LINEAR_WORKFLOW
     // Three phases, and four more tries of the last: seven attempts at most.
     const last = base.phases.at(-1)
     if (last === undefined || "repeat" in last) throw new Error("linear workflow does not end with a phase")
     const retried = { ...base, id: "retried", name: "Retried", phases: nonEmpty([...base.phases.slice(0, -1), { ...last, retry: { max: 5, stuck: false } }]) }
-    const capped = { ...retried, id: "capped", name: "Capped", guardrails: { max_attempts: 4 } }
-    expect(await prepareLaunch(retried, deps)).toMatchObject({ guardrails: { maxAttempts: 50 }, worstCaseAttempts: 7 })
-    expect(await prepareLaunch(capped, deps)).toMatchObject({ guardrails: { maxAttempts: 4 }, worstCaseAttempts: 4 })
+    const declared = { ...retried, guardrails: { max_attempts: 200, max_inserts: 120 } }
+    const deps = makeWorkflowDeps()
+    expect(await prepareLaunch(retried, deps)).toMatchObject({
+      guardrails: { maxAttempts: 4, maxMutationsPerAttempt: 3, maxInserts: 20 }, worstCaseAttempts: 4,
+    })
+    expect(await prepareLaunch(declared, deps)).toMatchObject({
+      guardrails: { maxAttempts: 200, maxMutationsPerAttempt: 3, maxInserts: 120 }, worstCaseAttempts: 7,
+    })
   })
 
-  it("refuses a workflow past its declared attempt limit before writing any fact", async () => {
-    const deps = makeWorkflowDeps()
-    const base = LINEAR_WORKFLOW
-    const wide = { ...base, id: "wide", name: "Wide", guardrails: { max_attempts: 1 } } as const
-    const refusal = async (workflow: WorkflowDefinition): Promise<WorkflowStructureRejectedError> => {
-      try {
-        await launchGuardrails(workflow, deps)
-      } catch (error) {
-        if (error instanceof WorkflowStructureRejectedError) return error
-        throw error
-      }
-      throw new Error(`launch of ${workflow.id} was not refused`)
-    }
-
-    expect((await refusal(wide)).findings.map(({ name }) => name)).toEqual(["attempt_limit_overrun"])
+  it("rejects a workflow whose required phases exceed its declared attempt limit", async () => {
+    const launch = prepareLaunch({ ...LINEAR_WORKFLOW, guardrails: { max_attempts: 1 } })
+    await expect(launch).rejects.toBeInstanceOf(WorkflowStructureRejectedError)
+    await expect(launch).rejects.toMatchObject({ findings: [{ name: "attempt_limit_overrun" }] })
   })
 })

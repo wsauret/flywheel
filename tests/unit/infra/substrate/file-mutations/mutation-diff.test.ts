@@ -14,11 +14,15 @@ function decoded(diff: MutationDiff): MutationDiff {
 }
 
 describe("the diff of one mutation", () => {
-  it("names an addition, a modification, and a removal with their exact patches", () => {
+  it("round-trips only changed targets, distinguishing empty files from absent ones", () => {
     const diff = buildMutationDiff([
+      { path: "same.md", before: { kind: "text", text: "one\n" }, after: { kind: "text", text: "one\n" } },
+      { path: "absent.md", before: { kind: "absent" }, after: { kind: "absent" } },
       { path: "added.md", before: { kind: "absent" }, after: { kind: "text", text: "one\n" } },
       { path: "changed.md", before: { kind: "text", text: "one\n" }, after: { kind: "text", text: "two\n" } },
       { path: "gone.md", before: { kind: "text", text: "one\n" }, after: { kind: "absent" } },
+      { path: "created.md", before: { kind: "absent" }, after: { kind: "text", text: "" } },
+      { path: "emptied.md", before: { kind: "text", text: "one\n" }, after: { kind: "text", text: "" } },
     ]);
 
     expect(diff.version).toBe(1);
@@ -27,6 +31,8 @@ describe("the diff of one mutation", () => {
       ["added.md", "added"],
       ["changed.md", "modified"],
       ["gone.md", "removed"],
+      ["created.md", "added"],
+      ["emptied.md", "modified"],
     ]);
     const changed = diff.files[1];
     if (!changed) throw new Error("expected the modified file");
@@ -36,41 +42,26 @@ describe("the diff of one mutation", () => {
     expect(decoded(diff)).toEqual(diff);
   });
 
-  it("carries nothing for a target whose bytes did not change", () => {
-    const diff = buildMutationDiff([
-      { path: "same.md", before: { kind: "text", text: "one\n" }, after: { kind: "text", text: "one\n" } },
-      { path: "absent.md", before: { kind: "absent" }, after: { kind: "absent" } },
-    ]);
-
-    expect(diff.files).toEqual([]);
-    expect(diff.omissions).toEqual([]);
-  });
-
-  it("distinguishes an absent endpoint from an empty one", () => {
-    const created = buildMutationDiff([{ path: "f.md", before: { kind: "absent" }, after: { kind: "text", text: "" } }]);
-    const emptied = buildMutationDiff([{ path: "f.md", before: { kind: "text", text: "one\n" }, after: { kind: "text", text: "" } }]);
-
-    expect(created.files.map((file) => file.change)).toEqual(["added"]);
-    expect(emptied.files.map((file) => file.change)).toEqual(["modified"]);
-  });
-
   it("omits a target whose text carries a secret, and keeps no bytes of it", () => {
     const secret = ["sk", "proj", "aB3".repeat(12)].join("-");
+    const opaque = "aB3dE5fG7hJ9kLmN2pQrS4tUvW6xYz8+";
     const diff = buildMutationDiff([
       { path: "poisoned.md", before: { kind: "absent" }, after: { kind: "text", text: `token: ${secret}\n` } },
-      { path: "clean.md", before: { kind: "absent" }, after: { kind: "text", text: "clean\n" } },
+      { path: "clean.md", before: { kind: "absent" }, after: { kind: "text", text: `identifier ${opaque}\n` } },
     ]);
 
     expect(diff.omissions).toEqual([{ path: "poisoned.md", reason: "sensitive" }]);
     expect(diff.files.map((file) => file.path)).toEqual(["clean.md"]);
+    expect(diff.files[0]?.unifiedDiff).toContain(opaque);
     expect(JSON.stringify(diff)).not.toContain(secret);
   });
 
-  it("retains a harmless patch when unchanged content outside it resembles a credential", () => {
+  it("ignores credential-like paths and unchanged content outside the hunk", () => {
     const fixture = `Bearer ${["xai", "listing", "token"].join("-")}`;
+    const credentialLikePath = `Bearer ${["xai", "listing", "path"].join("-")}`;
     const unchanged = `${"context\n".repeat(4)}fixture: ${fixture}\n`;
     const diff = buildMutationDiff([{
-      path: "model-listing-client.test.ts",
+      path: credentialLikePath,
       before: { kind: "text", text: `before\n${unchanged}` },
       after: { kind: "text", text: `after\n${unchanged}` },
     }]);
@@ -79,30 +70,7 @@ describe("the diff of one mutation", () => {
     expect(diff.files[0]?.unifiedDiff).toContain("-before");
     expect(diff.files[0]?.unifiedDiff).toContain("+after");
     expect(diff.files[0]?.unifiedDiff).not.toContain(fixture);
-  });
-
-  it("does not classify unified-diff path metadata as content", () => {
-    const credentialLikePath = `Bearer ${["xai", "listing", "token"].join("-")}`;
-    const diff = buildMutationDiff([{
-      path: credentialLikePath,
-      before: { kind: "text", text: "before\n" },
-      after: { kind: "text", text: "after\n" },
-    }]);
-
-    expect(diff.omissions).toEqual([]);
-    expect(diff.files[0]?.unifiedDiff).toContain("-before");
-    expect(diff.files[0]?.unifiedDiff).toContain("+after");
-  });
-
-  it("retains opaque identifiers with no recognized credential shape", () => {
-    const opaque = "aB3dE5fG7hJ9kLmN2pQrS4tUvW6xYz8+";
-    const diff = buildMutationDiff([
-      { path: "opaque.md", before: { kind: "absent" }, after: { kind: "text", text: `identifier ${opaque}\n` } },
-    ]);
-
-    expect(diff.omissions).toEqual([]);
-    expect(diff.files.map((file) => file.path)).toEqual(["opaque.md"]);
-    expect(diff.files[0]?.unifiedDiff).toContain(opaque);
+    expect(diff.files[0]?.unifiedDiff).toContain(credentialLikePath);
   });
 
   it("keeps patches for files and collections above the old source bounds", () => {

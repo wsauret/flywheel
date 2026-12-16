@@ -8,25 +8,48 @@ describe("useSessionModal search by what was said", () => {
   const pause = () => new Promise((resolve) => setTimeout(resolve, 1))
   const type = (modals: ReturnType<typeof createModal>["modals"], text: string) => { for (const name of text) modals.input({ name, raw: name }) }
 
-  it("shows title matches at once and, after the pause, chats found by their messages below them", async () => {
+  it("shows titles first, then offers actions and opens the selected message match", async () => {
     await createRoot(async (dispose) => {
-      const chatSearch = mock(async () => ({ chats: [found("beta"), found("alpha"), found("gamma")] }))
-      const { hook, modals } = createModal({ sessions, chatSearch })
-      hook.openSessionsModal()
-      // Opening catches up the message index with a blank search, which finds nothing.
-      expect(chatSearch).toHaveBeenCalledTimes(1)
-      expect(chatSearch).toHaveBeenCalledWith({ type: "chatSearch", request: { query: "", exclude: [] } })
+      try {
+        mockClipboardCopy.mockClear()
+        const chatSearch = mock(async ({ request }: { request: { query: string } }) => ({
+          chats: request.query === "kafka" ? [found("beta"), found("alpha"), found("gamma")] : [],
+        }))
+        const { hook, modals, activateSession, landOnEntry } = createModal({ sessions, chatSearch })
+        hook.openSessionsModal()
+        // Opening catches up the message index with a blank search, which finds nothing.
+        expect(chatSearch).toHaveBeenCalledTimes(1)
+        expect(chatSearch).toHaveBeenCalledWith({ type: "chatSearch", request: { query: "", exclude: [] } })
 
-      type(modals, "kafka")
-      expect(rowLabels(hook)).toEqual(["alpha"])
-      expect(chatSearch).toHaveBeenCalledTimes(1)
-      await pause()
+        type(modals, "kafka")
+        expect(rowLabels(hook)).toEqual(["alpha"])
+        expect(chatSearch).toHaveBeenCalledTimes(1)
+        await pause()
 
-      expect(chatSearch).toHaveBeenCalledTimes(2)
-      expect(chatSearch).toHaveBeenLastCalledWith({ type: "chatSearch", request: { query: "kafka", exclude: ["alpha"] } })
-      expect(rowLabels(hook)).toEqual(["alpha", "In messages", "found:beta", "found:gamma"])
-      expect(hook.modalCursor()).toBe(0)
-      dispose()
+        expect(chatSearch).toHaveBeenCalledTimes(2)
+        expect(chatSearch).toHaveBeenLastCalledWith({ type: "chatSearch", request: { query: "kafka", exclude: ["alpha"] } })
+        expect(rowLabels(hook)).toEqual(["alpha", "In messages", "found:beta", "found:gamma"])
+        expect(hook.modalCursor()).toBe(0)
+
+        modals.input({ name: "down" })
+        expect(hook.sessionModalResult().rows[hook.modalCursor()]?.kind).toBe("found")
+        expect(hook.sessionModalActions().map((action) => action.label)).toEqual(["delete", "rename", "copy session ID", "mark unread"])
+
+        pressCtrl(modals, "y")
+        expect(mockClipboardCopy).toHaveBeenCalledWith("beta")
+
+        modals.input({ name: "backspace" })
+        expect(hook.filterQuery()).toBe("kafk")
+        modals.input({ name: "down" })
+        modals.input({ name: "return" })
+        await pause()
+
+        expect(activateSession).toHaveBeenCalledWith(sessions[1])
+        expect(landOnEntry).toHaveBeenCalledWith("entry-beta")
+        expect(chatSearch).toHaveBeenCalledTimes(2)
+      } finally {
+        dispose()
+      }
     })
   })
 
@@ -120,46 +143,6 @@ describe("useSessionModal search by what was said", () => {
       expect(rowLabels(hook)).toEqual(["In messages", "found:beta"])
       hook.handleSessionFilter("zz")
       expect(rowLabels(hook)).toEqual([])
-      dispose()
-    })
-  })
-
-  it("opens a found chat on its best match, and leaves Backspace to the query", async () => {
-    await createRoot(async (dispose) => {
-      const { hook, modals, activateSession, landOnEntry } = createModal({ sessions, chatSearch: async () => ({ chats: [found("beta")] }) })
-      hook.openSessionsModal()
-      type(modals, "kafka")
-      await pause()
-      modals.input({ name: "down" })
-      expect(hook.sessionModalResult().rows[hook.modalCursor()]?.kind).toBe("found")
-
-      modals.input({ name: "backspace" })
-      expect(hook.filterQuery()).toBe("kafk")
-      modals.input({ name: "k", raw: "k" })
-      await pause()
-      modals.input({ name: "down" })
-      modals.input({ name: "return" })
-      await pause()
-
-      expect(activateSession).toHaveBeenCalledWith(sessions[1])
-      expect(landOnEntry).toHaveBeenCalledWith("entry-beta")
-      dispose()
-    })
-  })
-
-  it("offers a found chat the actions of its session", async () => {
-    await createRoot(async (dispose) => {
-      mockClipboardCopy.mockClear()
-      const { hook, modals } = createModal({ sessions, chatSearch: async () => ({ chats: [found("beta")] }) })
-      hook.openSessionsModal()
-      type(modals, "kafka")
-      await pause()
-      modals.input({ name: "down" })
-      expect(hook.sessionModalResult().rows[hook.modalCursor()]?.kind).toBe("found")
-      expect(hook.sessionModalActions().map((action) => action.label)).toEqual(["delete", "rename", "copy session ID", "mark unread"])
-
-      pressCtrl(modals, "y")
-      expect(mockClipboardCopy).toHaveBeenCalledWith("beta")
       dispose()
     })
   })

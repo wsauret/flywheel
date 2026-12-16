@@ -296,7 +296,7 @@ describe("defaults-and-session write scope", () => {
     expect((await manager.read("chat-new"))?.roleAssignments?.overrides.chat).toMatchObject({ model: "gpt-5-mini", effort: "low" })
   })
 
-  test("save removes a provider pin from the defaults TOML", async () => {
+  test("saving defaults drops the provider pin and immediately updates assignments and picker effort", async () => {
     const manager = managerDouble()
     const { service, configPath } = await compoundService(manager)
     writeFileSync(configPath, '[roles.chat]\nmodel = "gpt-5.5"\neffort = "medium"\nprovider = "openai_api"\n')
@@ -309,20 +309,8 @@ describe("defaults-and-session write scope", () => {
     })
 
     const saved = readFileSync(configPath, "utf-8")
-    expect(saved).not.toContain("provider")
     expect(Bun.TOML.parse(saved)).toEqual({
       profiles: { default: { roles: { chat: { model: "gpt-5-mini", effort: "low" } } } },
-    })
-  })
-
-  test("a defaults save is visible to an immediate assignment reload", async () => {
-    const { service } = await compoundService(managerDouble())
-
-    await service.saveEffort({
-      scope: { kind: "defaults" },
-      slot: roleSlot("chat"),
-      model: "gpt-5-mini",
-      effort: "low", expected: SEEDED_CHAT,
     })
 
     const rows = await service.loadAssignments({ scope: { kind: "defaults" }, slots: [roleSlot("chat")] })
@@ -416,20 +404,22 @@ describe("defaults-and-session write scope", () => {
     expect((await manager.read("chat-new"))?.roleAssignments).toEqual({ defaults: {}, overrides: {} })
   })
 
-  test.each(["defaults", "session", "defaults-and-session"] as const)("%s brief saves never write the profile", async (kind) => {
+  test.each([
+    ["defaults", "brief.fly.spec-create"],
+    ["session", "brief.fly.spec-create.persona.explorer"],
+    ["defaults-and-session", "brief.fly.spec-create.at.worker"],
+  ] as const)("%s save for %s never writes the profile", async (kind, roleId) => {
     const manager = managerDouble()
     manager.seed("chat-new", {})
     const { service, configPath } = await compoundService(manager)
     const before = readFileSync(configPath, "utf8")
-    for (const roleId of ["brief.fly.spec-create", "brief.fly.spec-create.persona.explorer", "brief.fly.spec-create.at.worker"]) {
-      const scope = kind === "defaults" ? { kind } : { kind, sessionId: "chat-new" }
-      const saved = service.saveEffort({ scope, slot: roleSlot(roleId), model: "gpt-5-mini", effort: "low", expected: ABSENT })
-      if (kind === "session") {
-        await saved
-        expect((await manager.read("chat-new"))?.roleAssignments?.overrides[roleId]).toEqual({ model: "gpt-5-mini", effort: "low" })
-      } else {
-        await expect(saved).rejects.toThrow("Per-brief defaults are retired")
-      }
+    const scope = kind === "defaults" ? { kind } : { kind, sessionId: "chat-new" }
+    const saved = service.saveEffort({ scope, slot: roleSlot(roleId), model: "gpt-5-mini", effort: "low", expected: ABSENT })
+    if (kind === "session") {
+      await saved
+      expect((await manager.read("chat-new"))?.roleAssignments?.overrides[roleId]).toEqual({ model: "gpt-5-mini", effort: "low" })
+    } else {
+      await expect(saved).rejects.toThrow("Per-brief defaults are retired")
     }
     expect(readFileSync(configPath, "utf8")).toBe(before)
   })

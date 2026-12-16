@@ -18,14 +18,9 @@ const tmpRoot = path.join(os.tmpdir(), `flywheel-subagent-prompt-migration-${pro
 afterEach(() => fs.rmSync(tmpRoot, { recursive: true, force: true }))
 
 describe("migrateSubagentPromptTaskInstructions", () => {
-  it("adopts every earlier prompt shape into version 3 and leaves current rows alone", () => {
+  it("upgrades legacy prompts once and records a new pass only when another legacy prompt arrives", () => {
     const dbFile = makeDbFile()
-    seedPrompt(dbFile, "legacy", 1, {
-      childRunId: "child-1",
-      prompt: "review this",
-      systemPrompt: "persona and delegated task",
-      toolNames: ["read", "search"],
-    })
+    seedPrompt(dbFile, "legacy", 1, legacyPayload())
     // Written between 2026-08-06 and 2026-08-16, before the field was renamed
     // without a version bump.
     seedPrompt(dbFile, "renamed", 2, {
@@ -79,6 +74,15 @@ describe("migrateSubagentPromptTaskInstructions", () => {
       factTypes: ["subagent.prompted"],
       repaired: 3,
     }])
+
+    expect(migrateSubagentPromptTaskInstructions(dbFile)).toEqual({ repaired: 0 })
+    expect(eventRows(dbFile)).toEqual(after)
+
+    seedPrompt(dbFile, "late", 1, legacyPayload())
+    expect(migrateSubagentPromptTaskInstructions(dbFile)).toEqual({ repaired: 1 })
+    expect(eventRows(dbFile).filter(({ type, version }) => type === "subagent.prompted" && version !== 3)).toEqual([])
+    expect(migrationFacts(dbFile).map(({ migrationId }) => migrationId))
+      .toEqual([MIGRATION_ID, MIGRATION_ID])
   })
 
   it("refuses a version-2 row that carries both names or neither", () => {
@@ -92,16 +96,6 @@ describe("migrateSubagentPromptTaskInstructions", () => {
       expect(() => migrateSubagentPromptTaskInstructions(dbFile)).toThrow()
       expect(eventRows(dbFile)).toEqual(before)
     }
-  })
-
-  it("is idempotent", () => {
-    const dbFile = makeDbFile()
-    seedPrompt(dbFile, "legacy", 1, legacyPayload())
-    migrateSubagentPromptTaskInstructions(dbFile)
-    const afterFirst = eventRows(dbFile)
-
-    expect(migrateSubagentPromptTaskInstructions(dbFile)).toEqual({ repaired: 0 })
-    expect(eventRows(dbFile)).toEqual(afterFirst)
   })
 
   it("rolls back all rows and the migration fact when one legacy payload is malformed", () => {
@@ -123,18 +117,6 @@ describe("migrateSubagentPromptTaskInstructions", () => {
     expect(() => migrateSubagentPromptTaskInstructions(dbFile)).toThrow()
     expect(eventRows(dbFile)).toEqual(before)
     expect(migrationFacts(dbFile)).toEqual([])
-  })
-
-  it("repairs a late legacy row and records a second pass", () => {
-    const dbFile = makeDbFile()
-    seedPrompt(dbFile, "legacy", 1, legacyPayload())
-    migrateSubagentPromptTaskInstructions(dbFile)
-    seedPrompt(dbFile, "late", 1, legacyPayload())
-
-    expect(migrateSubagentPromptTaskInstructions(dbFile)).toEqual({ repaired: 1 })
-    expect(eventRows(dbFile).filter(({ type, version }) => type === "subagent.prompted" && version !== 3)).toEqual([])
-    expect(migrationFacts(dbFile).map(({ migrationId }) => migrationId))
-      .toEqual([MIGRATION_ID, MIGRATION_ID])
   })
 
   it("retires the side-table migration ledger earlier binaries recorded into", () => {

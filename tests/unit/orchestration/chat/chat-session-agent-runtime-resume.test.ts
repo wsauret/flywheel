@@ -530,7 +530,7 @@ describe("chat session with agent runtime — interrupt + resume", () => {
       await tree.appendMessage({ kind: "assistant", content: [{ type: "text", text: "The letter is Q." }] })
     })
 
-    await chat.compact()
+    expect(await chat.compact()).toBe(true)
     await parked(1)
     expect(parks).toEqual([false])
     expect(calls).toHaveLength(1)
@@ -573,66 +573,20 @@ describe("chat session with agent runtime — interrupt + resume", () => {
     expect(yields).toEqual([{ lastText: "The letter is Q.", waitRequested: false }])
   })
 
-  it("rebuilds model-visible context from the session tree on resume", async () => {
-    // The tree writer (production-shaped mock) holds the durable session
-    // history. On the first send after restart, `buildContext()` is the
-    // source the runner sees — no flat conversation file is consulted.
-    const treeWriter = makeMemoryTreeWriter()
-    // Pre-populate the tree with prior user/assistant history as if a
-    // previous process had committed it.
-    await treeWriter.commitUserTurn("prior user turn")
-    // Simulate the in-turn save-point that wrote a prior assistant reply.
-    treeWriter.beginTurn()
-    // Skip enqueueMessage here — buildContext only needs the messages our
-    // mock records, and we are emulating a tree where the prior turn
-    // already flushed.
-    const seenPriorMessages: ConversationMessage[][] = []
-    const createClient = async () => asModelClient({
-      accessProvider: "anthropic_api",
-      modelFamily: "anthropic",
-      model: "test",
-      contextLimit: 100_000,
-      outputLimit: 8_000,
-      supportsReasoning: false,
-      priceFor() { return { status: "unavailable" as const, reason: "missing-rate-card" as const } },
-      async *streamWithTools(options: StreamOptions) {
-        seenPriorMessages.push([...options.messages])
-        yield { kind: "text_delta", text: "resumed reply", blockKey: "b0" } as const
-        yield { kind: "done", stopReason: "end_turn" } as const
-      },
+  it("sends the stored conversation and the new message in order on the first request after reopening", async () => {
+    const { chat, calls, parked } = await storedChat(async (tree) => {
+      await tree.appendMessage({ kind: "user", content: "prior user turn", origin: "human" })
+      await tree.appendMessage({ kind: "assistant", content: "prior answer" })
     })
 
-    const callbacks: ChatCallbacks = {
-      onError: () => {},
-      onEnded: () => {},
-    }
-
-    let runner: LiveAgent | null = null
-    session = await createChatSession(callbacks, createTestChatSessionDeps({
-      sessionId: "chat-resume-test",
-      createAgent: (options) => {
-        runner = newTestRunner(options, createClient)
-        return runner
-      },
-      treeWriter,
-    }))
-
-    void session.send("follow up after resume")
-
-    const deadline = Date.now() + 500
-    while (seenPriorMessages.length === 0 && Date.now() < deadline) {
-      await Bun.sleep(2)
-    }
-
-    expect(runner).not.toBeNull()
-    expect(seenPriorMessages).toHaveLength(1)
-
-    // The model sees the prior user turn from the tree AND the new follow-up
-    // committed in this process. No file-based history was consulted.
-    const messages = seenPriorMessages[0]!
-    const contents = messages.map((m) => ("content" in m && typeof m.content === "string" ? m.content : ""))
-    expect(contents).toContain("prior user turn")
-    expect(contents).toContain("follow up after resume")
+    expect(await chat.send("follow up after resume")).toBe("accepted")
+    await parked(1)
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.filter(m => m.kind === "assistant" || (m.kind === "user" && m.origin === "human"))).toEqual([
+      expect.objectContaining({ kind: "user", content: "prior user turn" }),
+      expect.objectContaining({ kind: "assistant", content: "prior answer" }),
+      expect.objectContaining({ kind: "user", content: "follow up after resume" }),
+    ])
   })
 
   it("commits an idle background notification before respawning the runner", async () => {

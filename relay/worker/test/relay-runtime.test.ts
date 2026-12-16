@@ -10,11 +10,10 @@ import { createRelayClient, type RelayClient } from "../../../src/protocol/modul
 import {
   decodeRelayControlFrame,
   decodeRelayDeviceFrame,
-  deviceAttachSigningBytes,
   RELAY_PING,
 } from "../../../src/protocol/modules/remote/relay-protocol.js"
 import { startLocalRelay } from "./local-relay.js"
-import { attachRuntime, openChannel, relayIdentity, statedHeartbeat, textFrames } from "./relay-sockets.js"
+import { attachRuntime, deviceSocket, openChannel, relayIdentity, statedHeartbeat } from "./relay-sockets.js"
 
 test("the relay answers client close frames, including one without a status code", async () => {
   const relay = await startLocalRelay()
@@ -73,14 +72,8 @@ test.each(["dormant", "machine"] as const)("a phone hears a project's refusal on
     const placementId = "p".repeat(43)
     const control = await attachRuntime(relay.url, runtime, device, placementId, { state: "dormant" })
     const machine = sender === "machine" ? await attachRuntime(relay.url, runtime, device, runtime.id) : undefined
-    const phone = new WebSocket(`${relay.url}/device/${runtime.id}`)
-    const frames = textFrames(phone)
-    const closed = new Promise<string>((resolve) => { phone.addEventListener("close", () => resolve("closed"), { once: true }) })
+    const { ws: phone, frames, closed } = await deviceSocket(relay.url, runtime, device, { type: "attach", placementId })
     try {
-      const challenge = decodeRelayDeviceFrame(JSON.parse(await frames.next()))
-      if (challenge.type !== "challenge") throw new Error(`expected a challenge, got ${challenge.type}`)
-      const signature = await device.sign(deviceAttachSigningBytes({ nonce: challenge.nonce, runtimeId: runtime.id, deviceId: device.id }))
-      phone.send(JSON.stringify({ type: "attach", runtimeId: runtime.id, deviceId: device.id, publicKey: device.publicKey, placementId, signature }))
       const open = decodeRelayControlFrame(JSON.parse(await control.frames.next()))
       if (open.type !== "open") throw new Error(`expected an open, got ${open.type}`)
       control.ws.send(JSON.stringify({ type: "decline", channelId: open.channelId, reason: "starting" }))
@@ -93,7 +86,7 @@ test.each(["dormant", "machine"] as const)("a phone hears a project's refusal on
       const terminal = machine ?? control
       terminal.ws.send(JSON.stringify({ type: "decline", channelId: open.channelId, reason: "start_failed" }))
       const outcome = await Promise.race([frames.next(), closed])
-      expect(outcome).not.toBe("closed")
+      if (typeof outcome !== "string") throw new Error(`phone closed before refusal: ${outcome.code} ${outcome.reason}`)
       expect(decodeRelayDeviceFrame(JSON.parse(outcome))).toEqual({ type: "rejected", reason: "runtime_unavailable" })
     } finally {
       phone.close(1000)
@@ -145,12 +138,7 @@ test("a machine that reports a channel ended before its accept arrived has the w
     const device = await relayIdentity()
     const placementId = "p".repeat(43)
     const control = await attachRuntime(relay.url, runtime, device, placementId)
-    const deviceWs = new WebSocket(`${relay.url}/device/${runtime.id}`)
-    const deviceFrames = textFrames(deviceWs)
-    const challenge = decodeRelayDeviceFrame(JSON.parse(await deviceFrames.next()))
-    if (challenge.type !== "challenge") throw new Error(`expected a challenge, got ${challenge.type}`)
-    const signature = await device.sign(deviceAttachSigningBytes({ nonce: challenge.nonce, runtimeId: runtime.id, deviceId: device.id }))
-    deviceWs.send(JSON.stringify({ type: "attach", runtimeId: runtime.id, deviceId: device.id, publicKey: device.publicKey, placementId, signature }))
+    const { ws: deviceWs, frames: deviceFrames } = await deviceSocket(relay.url, runtime, device, { type: "attach", placementId })
     const first = decodeRelayControlFrame(JSON.parse(await control.frames.next()))
     if (first.type !== "open") throw new Error(`expected an open, got ${first.type}`)
 
@@ -260,12 +248,7 @@ test("a device parked on a control socket that went silent is opened by the cont
     const device = await relayIdentity()
     const placementId = "p".repeat(43)
     const stale = await attachRuntime(relay.url, runtime, device, placementId)
-    const deviceWs = new WebSocket(`${relay.url}/device/${runtime.id}`)
-    const deviceFrames = textFrames(deviceWs)
-    const challenge = decodeRelayDeviceFrame(JSON.parse(await deviceFrames.next()))
-    if (challenge.type !== "challenge") throw new Error(`expected a challenge, got ${challenge.type}`)
-    const signature = await device.sign(deviceAttachSigningBytes({ nonce: challenge.nonce, runtimeId: runtime.id, deviceId: device.id }))
-    deviceWs.send(JSON.stringify({ type: "attach", runtimeId: runtime.id, deviceId: device.id, publicKey: device.publicKey, placementId, signature }))
+    const { ws: deviceWs, frames: deviceFrames } = await deviceSocket(relay.url, runtime, device, { type: "attach", placementId })
     const lost = decodeRelayControlFrame(JSON.parse(await stale.frames.next()))
     expect(lost.type).toBe("open")
     const fresh = await attachRuntime(relay.url, runtime, device, placementId)

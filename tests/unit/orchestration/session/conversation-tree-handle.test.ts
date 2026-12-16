@@ -224,30 +224,22 @@ describe("tryOpenConversationTree", () => {
     }])
     expect(prepared).not.toHaveLength(0)
   });
-
-  it("returns a ConversationTree for an existing SQLite tree", async () => {
-    const mgr = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store });
-    const id = await mgr.createChat({ name: "My Chat" });
-    const conversationId = await conversationIdOf(mgr, id);
-    const tree = await openExistingTree({ conversationId, sessionId: id, store });
-    expect(await tree.getLeafId()).toBeNull();
-    await tree.dispose();
-  });
-
-  it("returns null for a conversation that has no chat tree fact", async () => {
-    expect(await tryOpenConversationTree({ conversationId: "missing", sessionId: "missing", store: asAsyncEventReadSurface(store) })).toBeNull();
-  });
 });
 
 describe("tryOpenConversationTree re-key sentinel", () => {
   // Guards the conversation:<conversationId> re-key: passing the sessionId where
   // a conversationId is expected must NOT silently open the dead `conversation:<sessionId>`
   // key and return an empty tree. There is no fallback to the old session: key.
-  it("returns null when handed a sessionId where a conversationId is expected", async () => {
+  it("opens only by conversation id and leaves the borrowed store usable on disposal", async () => {
     const mgr = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store });
     const id = await mgr.createChat({ name: "My Chat" });
     const tree = await tryOpenConversationTree({ conversationId: id, sessionId: id, store: asAsyncEventReadSurface(store) });
     expect(tree).toBeNull();
+    const conversationId = await conversationIdOf(mgr, id);
+    const opened = await openExistingTree({ conversationId, sessionId: id, store });
+    expect(await opened.getLeafId()).toBeNull();
+    await opened.dispose();
+    expect(store.countByAggregate(`conversation:${conversationId}`)).toBeGreaterThan(0);
   });
 });
 
@@ -286,19 +278,6 @@ describe("a second writer on the same conversation", () => {
     armRace();
     expect((await tree.appendMessages([{ kind: "user", content: "next", origin: "human" }], ["u2"])).kind).toBe("committed");
     expect((await tree.getBranch()).map((entry) => entry.id)).toEqual(["u1", "a1", turnEndEntryId({ reason: "settled" }, "operation-1"), "u2"]);
-  });
-});
-
-describe("borrowed tree handle lifecycle", () => {
-  it("disposing a tree handle leaves the owner store usable", async () => {
-    const mgr = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store });
-    const id = await mgr.createChat({ name: "My Chat" });
-    const conversationId = await conversationIdOf(mgr, id);
-    const tree = await openExistingTree({ conversationId, sessionId: id, store });
-
-    await tree.dispose();
-
-    expect(store.countByAggregate(`conversation:${conversationId}`)).toBeGreaterThan(0);
   });
 });
 
@@ -510,19 +489,23 @@ describe("dangling tool_use sweep at adoption", () => {
     return { id, conversationId };
   }
 
-  it("persists interrupted tombstones for unanswered trailing tool_use once the owner is dead", async () => {
+  it("leaves live tools alone and persists interrupted tombstones only once after the owner dies", async () => {
     const { id, conversationId } = await sessionWithDanglingToolUse();
+    const options = { conversationId, sessionId: id, store: asAsyncEventReadSurface(store), writer: immediateWriter(store), projectRoot: baseDir };
+    const live = await readReconciledBranch(options);
+    expect(live?.map((entry) => entry.kind === "message" ? entry.message.kind : entry.kind)).toEqual(["user", "assistant", "toolResult"]);
     removeOwnerPid(id, baseDir);
-    const branch = await readReconciledBranch({ conversationId, sessionId: id, store: asAsyncEventReadSurface(store), writer: immediateWriter(store), projectRoot: baseDir });
+    const branch = await readReconciledBranch(options);
     const last = branch?.at(-1);
     expect(last?.kind).toBe("message");
     if (last?.kind !== "message" || last.message.kind !== "toolResult") throw new Error("expected trailing toolResult tombstone");
     expect(last.message.toolUseId).toBe("t2");
     expect(last.message.interrupted).toBe(true);
 
-    // Idempotent: a second reconcile finds no gap and appends nothing.
-    const again = await readReconciledBranch({ conversationId, sessionId: id, store: asAsyncEventReadSurface(store), writer: immediateWriter(store), projectRoot: baseDir });
-    expect(again?.length).toBe(branch?.length);
+    const afterFirst = store.countByAggregate(`conversation:${conversationId}`);
+    const again = await readReconciledBranch(options);
+    expect(again).toEqual(branch);
+    expect(store.countByAggregate(`conversation:${conversationId}`)).toBe(afterFirst);
   });
 
   it("disposes one recovery transcript handle on success and failure", async () => {
@@ -567,13 +550,6 @@ describe("dangling tool_use sweep at adoption", () => {
     }
   });
 
-  it("does not touch the branch while a live process owns the session", async () => {
-    const { id, conversationId } = await sessionWithDanglingToolUse();
-    const branch = await readReconciledBranch({ conversationId, sessionId: id, store: asAsyncEventReadSurface(store), writer: immediateWriter(store), projectRoot: baseDir });
-    const kinds = branch?.map((entry) => (entry.kind === "message" ? entry.message.kind : entry.kind));
-    expect(kinds).toEqual(["user", "assistant", "toolResult"]);
-  });
-
   it("appends nothing when every trailing tool_use is answered", async () => {
     const mgr = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store });
     const id = await mgr.createChat({ name: "Complete Chat" });
@@ -592,19 +568,6 @@ describe("dangling tool_use sweep at adoption", () => {
 });
 
 describe("readReconciledBranch ownership gate", () => {
-
-  /** A turn that died after asking for a tool and before recording its result:
-   *  the durable branch ends on an unanswered tool_use. */
-  async function sessionWithDanglingToolUse(): Promise<{ id: string; conversationId: string }> {
-    const mgr = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store });
-    const id = await mgr.createChat({ name: "My Chat" });
-    const conversationId = await conversationIdOf(mgr, id);
-    const tree = await openExistingTree({ conversationId, sessionId: id, store, writer: immediateWriter(store) });
-    await tree.appendMessage({ kind: "user", content: "hello" });
-    await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "t1", name: "search", input: {} }] });
-    await tree.dispose();
-    return { id, conversationId };
-  }
 
   it("repairs abandoned siblings without settling a protected question", async () => {
     const mgr = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store });
@@ -659,15 +622,5 @@ describe("readReconciledBranch ownership gate", () => {
     expect(transcript?.[0]?.kind).toBe("message");
     const branch = await (await openExistingTree({ conversationId, sessionId: id, store })).getBranch();
     expect(branch).toHaveLength(2);
-  });
-
-  it("is idempotent across readers: a second reconcile appends nothing", async () => {
-    const { id, conversationId } = await sessionWithDanglingToolUse();
-    removeOwnerPid(id, baseDir);
-    await readReconciledBranch({ conversationId, sessionId: id, store: asAsyncEventReadSurface(store), writer: immediateWriter(store), projectRoot: baseDir });
-    const afterFirst = store.read({ aggregateId: `conversation:${conversationId}` }).length;
-    const branch = await readReconciledBranch({ conversationId, sessionId: id, store: asAsyncEventReadSurface(store), writer: immediateWriter(store), projectRoot: baseDir });
-    expect(store.read({ aggregateId: `conversation:${conversationId}` }).length).toBe(afterFirst);
-    expect(branch?.length).toBe(3);
   });
 });

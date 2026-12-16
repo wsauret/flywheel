@@ -307,33 +307,10 @@ describe("account relay service", () => {
     }
   })
 
-  test("stays offline without a paired device", async () => {
-    const root = mkdtempSync(join(tmpdir(), "flywheel-account-relay-"))
-    try {
-      mkdirSync(join(root, "auth"), { recursive: true })
-      const registry = createAccountProjectRegistry({ userDataRoot: root })
-      await registry.record({ projectRoot: root, label: "project" })
-      let connections = 0
-      const service = createAccountRelayService({
-        userDataRoot: root,
-        lane: "installed",
-        version: "test",
-        registry,
-        projects: { open: async () => ({ dispose: async () => {} }), close: async () => {}, closeFor: async () => { throw new Error("unexpected closeFor") }, state: () => undefined, project: () => undefined, slots: () => new Map(), watch: () => () => {}, openAdmission: () => false, closeAdmission: () => {}, dispose: async () => {} },
-        projectClone: NO_CLONE,
-        keepAwake: NO_KEEP_AWAKE,
-        connectWebSocket: () => { connections += 1; throw new Error("unexpected connection") },
-      })
-      await new Promise((resolve) => setTimeout(resolve, 10))
-      expect(connections).toBe(0)
-      await service.dispose()
-      await registry.dispose()
-    } finally { rmSync(root, { recursive: true, force: true }) }
-  })
-
-  test("comes online once a placement of this process pairs a device, with no file watch", async () => {
-    const root = mkdtempSync(join(tmpdir(), "flywheel-account-relay-"))
+  test("a recorded project stays offline until this process pairs a device, with no file watch", async () => {
+    const root = temporary("flywheel-account-relay-")
     const registry = createAccountProjectRegistry({ userDataRoot: root })
+    await registry.record({ projectRoot: root, label: "project" })
     const dials: string[] = []
     const service = createAccountRelayService({
       userDataRoot: root,
@@ -359,7 +336,6 @@ describe("account relay service", () => {
       watch.mockRestore()
       await service.dispose()
       await registry.dispose()
-      rmSync(root, { recursive: true, force: true })
     }
   })
 

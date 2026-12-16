@@ -2,24 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { createForegroundOutputPager } from "../../../../../../src/tui/hooks/state/sessions/create-foreground-output-pager.js"
 import type { LoadDirection, LoadPageResult } from "../../../../../../src/tui/transcript/transcript-store/output-transcript-cache-types.js"
 
-interface DeferredPage {
-  readonly promise: Promise<LoadPageResult>
-  readonly resolve: (result?: LoadPageResult) => void
-  readonly reject: (error: Error) => void
-}
-
-function deferredPage(): DeferredPage {
-  let resolvePage: ((result: LoadPageResult) => void) | undefined
-  let rejectPage: ((error: Error) => void) | undefined
-  const promise = new Promise<LoadPageResult>((resolve, reject) => {
-    resolvePage = resolve
-    rejectPage = reject
-  })
-  const resolve = resolvePage
-  const reject = rejectPage
-  if (!resolve || !reject) throw new Error("deferred promise callbacks were not initialized")
-  return { promise, resolve: (result = "loaded") => resolve(result), reject }
-}
+type DeferredPage = PromiseWithResolvers<LoadPageResult>
 
 async function flushMicrotasks(): Promise<void> {
   await Promise.resolve()
@@ -33,17 +16,17 @@ function pageAt(pages: readonly DeferredPage[], index: number): DeferredPage {
 }
 
 describe("createForegroundOutputPager", () => {
-  it("uses fresh edge observations instead of replaying requests from old frames", async () => {
-    const foregroundId: string | undefined = "s1"
+  it("serializes both directions per session without blocking another foreground session", async () => {
+    let foregroundId = "s1"
+    const failures: unknown[] = []
     const pages: DeferredPage[] = []
     const calls: Array<{ readonly sessionId: string; readonly direction: LoadDirection }> = []
-    const failures: unknown[] = []
     const pager = createForegroundOutputPager({
       foregroundId: () => foregroundId,
       transcriptCache: {
         loadPage: (sessionId, direction) => {
           calls.push({ sessionId, direction })
-          const page = deferredPage()
+          const page = Promise.withResolvers<LoadPageResult>()
           pages.push(page)
           return page.promise
         },
@@ -52,47 +35,6 @@ describe("createForegroundOutputPager", () => {
     })
 
     pager.pageForegroundOutput("older")
-    pager.pageForegroundOutput("older")
-    pager.pageForegroundOutput("older")
-
-    expect(calls).toEqual([{ sessionId: "s1", direction: "older" }])
-
-    pageAt(pages, 0).resolve()
-    await pageAt(pages, 0).promise
-    await flushMicrotasks()
-
-    expect(calls).toEqual([{ sessionId: "s1", direction: "older" }])
-
-    pager.pageForegroundOutput("newer")
-    expect(calls).toEqual([
-      { sessionId: "s1", direction: "older" },
-      { sessionId: "s1", direction: "newer" },
-    ])
-    pageAt(pages, 1).resolve()
-    await pageAt(pages, 1).promise
-    await flushMicrotasks()
-
-    expect(calls.length).toBe(2)
-    expect(failures).toEqual([])
-  })
-
-  it("serializes both directions per session without blocking another foreground session", async () => {
-    let foregroundId: string | undefined = "s1"
-    const pages: DeferredPage[] = []
-    const calls: Array<{ readonly sessionId: string; readonly direction: LoadDirection }> = []
-    const pager = createForegroundOutputPager({
-      foregroundId: () => foregroundId,
-      transcriptCache: {
-        loadPage: (sessionId, direction) => {
-          calls.push({ sessionId, direction })
-          const page = deferredPage()
-          pages.push(page)
-          return page.promise
-        },
-      },
-      onFailure: () => {},
-    })
-
     pager.pageForegroundOutput("older")
     pager.pageForegroundOutput("newer")
     expect(calls).toEqual([{ sessionId: "s1", direction: "older" }])
@@ -103,14 +45,20 @@ describe("createForegroundOutputPager", () => {
       { sessionId: "s2", direction: "newer" },
     ])
 
-    pageAt(pages, 0).resolve()
+    foregroundId = "s1"
+    pageAt(pages, 0).resolve("loaded")
     await pageAt(pages, 0).promise
     await flushMicrotasks()
 
-    expect(calls.length).toBe(2)
-    pageAt(pages, 1).resolve()
-    await pageAt(pages, 1).promise
+    expect(calls).toHaveLength(2)
+    pager.pageForegroundOutput("newer")
+    expect(calls[2]).toEqual({ sessionId: "s1", direction: "newer" })
+    pageAt(pages, 2).resolve("loaded")
+    pageAt(pages, 1).resolve("loaded")
+    await Promise.all(pages.map(page => page.promise))
     await flushMicrotasks()
+    expect(calls).toHaveLength(3)
+    expect(failures).toEqual([])
   })
 
   it("releases the session after a skipped or failed page without replaying old observations", async () => {
@@ -121,7 +69,7 @@ describe("createForegroundOutputPager", () => {
       transcriptCache: {
         loadPage: (sessionId, direction) => {
           calls.push({ sessionId, direction })
-          const page = deferredPage()
+          const page = Promise.withResolvers<LoadPageResult>()
           pages.push(page)
           return page.promise
         },
@@ -130,7 +78,6 @@ describe("createForegroundOutputPager", () => {
     })
     const failures: unknown[] = []
 
-    pager.pageForegroundOutput("older")
     pager.pageForegroundOutput("older")
     pager.pageForegroundOutput("older")
 
@@ -150,7 +97,7 @@ describe("createForegroundOutputPager", () => {
     expect(failures).toEqual([error])
 
     pager.pageForegroundOutput("older")
-    pageAt(pages, 2).resolve()
+    pageAt(pages, 2).resolve("loaded")
     await pageAt(pages, 2).promise
     await flushMicrotasks()
     expect(calls.length).toBe(3)

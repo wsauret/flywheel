@@ -81,6 +81,39 @@ phases:
 YAML
 }
 
+# Hold the worker until the parent is interrupted, so a fast completion
+# cannot satisfy the resume check before the key or follow-up is sent.
+check_interrupted_workflow() {
+  local label="$1" action="$2" i
+  send_text "Use the workflow tool to launch e2e-work.workflow.yaml by path with description \"Create $UAT_DIR/ready, then wait until $UAT_DIR/release exists before writing exactly hello world with no trailing newline to $UAT_DIR/result\". Wait for that workflow. After success reply with only the words workflow and finished separated by a space."
+  for ((i=0; i<120; i++)); do
+    if [ -f "$UAT_DIR/ready" ]; then break; fi
+    sleep 1
+  done
+  if [ ! -f "$UAT_DIR/ready" ] || [ -e "$UAT_DIR/result" ]; then
+    echo "FAIL  $label: worker did not reach the hold" >> "$SUMMARY"
+    return 1
+  fi
+  send_keys Escape
+  wait_and_capture 5 "$label-paused.log"
+  assert_contains "$label-paused.log" "ctrl+r resume" "$label-resumable"
+  case "$action" in
+    resume) send_keys C-r ;;
+    follow-up) send_text "Keep going with the same workflow and original reply instructions." ;;
+    *) return 1 ;;
+  esac
+  touch "$UAT_DIR/release"
+  for ((i=0; i<180; i++)); do
+    capture "$label-result.log"
+    if grep -Fq "workflow finished" "$LOG_DIR/$label-result.log"; then break; fi
+  done
+  assert_contains "$label-result.log" "workflow finished" "$label-reply"
+  if ! printf %s "hello world" | cmp -s - "$UAT_DIR/result"; then
+    echo "FAIL  $label: missing or incorrect workflow output" >> "$SUMMARY"
+    return 1
+  fi
+}
+
 finish_e2e() {
   echo "---" >> "$SUMMARY"
   echo "PASS: $PASS_COUNT" >> "$SUMMARY"

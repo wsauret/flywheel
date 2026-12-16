@@ -17,7 +17,6 @@ const AGGREGATE = `conversation:${CONVERSATION_ID}`
 let tmpDir: string
 let dbPath: string
 let store: LocalSqliteEventStore
-let db: Database
 let index: ConversationSearchIndex
 let sessions: TranscriptSearchSession[]
 interface EntryPayload {
@@ -98,14 +97,12 @@ beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-recall-cap-"))
   dbPath = path.join(tmpDir, "flywheel.sqlite")
   store = createSqliteEventStore(dbPath)
-  db = new Database(dbPath, { readonly: true })
   index = acquireConversationSearchIndex(path.join(tmpDir, "search.sqlite"), asAsyncEventReadSurface(store), [])
   sessions = [session("s-own", CONVERSATION_ID, "Own chat")]
 })
 
 afterEach(async () => {
   await index.dispose()
-  db.close()
   store.close()
   fs.rmSync(tmpDir, { recursive: true, force: true })
 })
@@ -186,18 +183,6 @@ describe("createConversationRecall", () => {
     expect(hit).not.toHaveProperty("text")
   })
 
-  test("displayOnly entry is skipped and does not consume an index", async () => {
-    createTree()
-    appendEntries([userEntry("a", null, "kafka one")])
-    appendEntries([userEntry("b", "a", "diagnostic kafka", true)])
-    appendEntries([userEntry("c", "b", "kafka three")])
-    const recall = recallFor()
-    const result = await recall({ scope: "lineage" })
-    // displayOnly "b" is filtered, so the contiguous indices are a=0, c=1.
-    expect(result.hits.map((h) => h.index)).toEqual([0, 1])
-    expect(result.hits.every((h) => h.summary !== "diagnostic kafka")).toBe(true)
-  })
-
   test("compaction entry surfaces as role compaction", async () => {
     createTree()
     appendEntries([userEntry("a", null, "set up the kafka consumer")])
@@ -215,7 +200,6 @@ describe("createConversationRecall", () => {
   test("chat_tree orphan-fts conversation-recall reaches the exact mapping diagnostic", async () => {
     createTree()
     appendEntries([userEntry("root", null, "valid root")])
-    db.close()
     await index.through(store.currentPosition())
     const writable = new Database(path.join(tmpDir, "search.sqlite"))
     writable.query(`insert into ${CONVERSATION_FTS_TABLE} (content, conversation_id, entry_id, entry_kind, role, source_position) values (?, ?, ?, ?, ?, 0)`).run(
@@ -226,7 +210,6 @@ describe("createConversationRecall", () => {
       "user",
     )
     writable.close()
-    db = new Database(dbPath, { readonly: true })
 
     await expect(recallFor()({ scope: "all", query: "orphan" })).rejects.toThrow("selected FTS hit did not map exactly once")
   })
@@ -235,7 +218,6 @@ describe("createConversationRecall", () => {
     const payloadBytes = tolerantReprojectionFixtures.chat_tree.failures["invalid JSON"].payloadBytes
     createTree()
     appendEntries([userEntry("root", null, "valid root")])
-    db.close()
     const writable = new Database(dbPath)
     writable.query("update event set payload = ? where aggregate_id = ? and type = 'chat.tree.created'").run(payloadBytes, AGGREGATE)
     await index.through(store.currentPosition())
@@ -249,7 +231,6 @@ describe("createConversationRecall", () => {
     )
     derived.close()
     writable.close()
-    db = new Database(dbPath, { readonly: true })
 
     await expect(recallFor()({ scope: "all", query: "orphan" })).rejects.toThrow()
     try {
@@ -259,16 +240,7 @@ describe("createConversationRecall", () => {
     }
   })
 
-  test("a degraded record uses its validated source identity and dedicated rendering", async () => {
-    createTree()
-    appendEntries([userEntry("orphan", "missing", "degraded searchable identity")])
-    const recall = recallFor()
-
-    expect((await recall({ scope: "all", query: "degraded" })).hits[0]).toMatchObject({ role: "degraded", summary: "Part of this transcript could not be displayed." })
-    expect((await recall({ scope: "all" })).hits[0]).toMatchObject({ role: "degraded", summary: "Part of this transcript could not be displayed." })
-  })
-
-  test("lineage excludes an off-branch degraded source while all includes it", async () => {
+  test("only all-scope recall shows the degraded off-branch source in search and recent results", async () => {
     createTree()
     appendEntries([userEntry("root", null, "shared root")])
     appendEntries([userEntry("main", "root", "main branch")])
@@ -277,23 +249,10 @@ describe("createConversationRecall", () => {
     appendEntries([{ kind: "leaf", id: "selected", parentId: "fork", timestamp: ts(), targetId: "main" }])
     const recall = recallFor()
 
+    const degraded = { role: "degraded", summary: "Part of this transcript could not be displayed." }
     expect((await recall({ scope: "lineage" })).hits.some((hit) => hit.role === "degraded")).toBe(false)
-    expect((await recall({ scope: "all" })).hits.some((hit) => hit.role === "degraded")).toBe(true)
-  })
-
-  test("scope all returns a sibling-branch hit that lineage excludes", async () => {
-    createTree()
-    appendEntries([userEntry("root", null, "shared root turn")])
-    // Active branch tip.
-    appendEntries([userEntry("main", "root", "main branch work")])
-    // Off-lineage sibling chained off the shared root.
-    appendEntries([userEntry("fork", "root", "fork branch holds the magicword")])
-    appendEntries([{ kind: "leaf", id: "selected", parentId: "fork", timestamp: ts(), targetId: "main" }])
-    const recall = recallFor()
-    expect((await recall({ scope: "lineage", query: "magicword" })).hits.length).toBe(0)
-    const all = await recall({ scope: "all", query: "magicword" })
-    expect(all.hits.length).toBe(1)
-    expect(all.hits[0]?.summary).toContain("magicword")
+    expect((await recall({ scope: "all" })).hits).toContainEqual(expect.objectContaining(degraded))
+    expect((await recall({ scope: "all", query: "degraded" })).hits).toMatchObject([degraded])
   })
 
   test("expand accepts numeric coordinates and durable IDs with bounded reads", async () => {
@@ -312,22 +271,24 @@ describe("createConversationRecall", () => {
     expect(bad.invalidExpand).toEqual([99])
   })
 
-  test("exact IDs cannot cross the selected scope or owning conversation", async () => {
+  test("search and expansion honor the selected branch and conversation", async () => {
     createTree()
     appendEntries([userEntry("root", null, "shared")])
     appendEntries([userEntry("main", "root", "main body")])
     appendEntries([userEntry("fork", "root", "fork body")])
     appendEntries([{ kind: "leaf", id: "selected", parentId: "fork", timestamp: ts(), targetId: "main" }])
+    appendTo("conv-other", [userEntry("foreign", null, "fork in another chat")])
     const recall = recallFor()
 
+    expect((await recall({ scope: "lineage", query: "fork" })).hits).toEqual([])
+    expect((await recall({ scope: "all", query: "fork" })).hits).toMatchObject([{ entryId: "fork", summary: "fork body" }])
     expect((await recall({ scope: "lineage", expand: ["fork"] })).invalidExpand).toEqual(["fork"])
     expect((await recall({ scope: "all", expand: ["fork"] })).hits[0]).toMatchObject({
       entryId: "fork",
       text: "fork body",
       totalLength: 9,
     })
-    expect((await recall({ scope: "all", expand: ["entry-from-another-conversation"] })).invalidExpand)
-      .toEqual(["entry-from-another-conversation"])
+    expect((await recall({ scope: "all", expand: ["foreign"] })).invalidExpand).toEqual(["foreign"])
   })
 
   test("totalMatches reflects the true match count and is stable across pages", async () => {
@@ -394,19 +355,15 @@ describe("createConversationRecall", () => {
     expect(ordered[5]).toContain("marker right-two")
   })
 
-  test("no query and no expand returns the recent tail", async () => {
+  test("recent recall returns the last 25 visible entries with contiguous indices", async () => {
     createTree()
-    let parent: string | null = null
-    for (let i = 0; i < 30; i++) {
-      const id = `m${i}`
-      appendEntries([userEntry(id, parent, `turn number ${i}`)])
-      parent = id
-    }
-    const recall = recallFor()
-    const result = await recall({ scope: "lineage" })
-    // DEFAULT_RECENT = 25.
-    expect(result.hits.length).toBe(25)
-    expect(result.hits.at(-1)?.summary).toContain("turn number 29")
+    const entries = Array.from({ length: 27 }, (_, i) => userEntry(`m${i}`, i ? `m${i - 1}` : null, `turn number ${i}`, i === 12))
+    appendEntries(entries)
+    const result = await recallFor()({ scope: "lineage" })
+    expect(result.hits).toHaveLength(25)
+    expect(result.hits[0]).toMatchObject({ index: 1, entryId: "m1" })
+    expect(result.hits[11]).toMatchObject({ index: 12, entryId: "m13" })
+    expect(result.hits.at(-1)).toMatchObject({ index: 25, entryId: "m26", summary: "turn number 26" })
   })
 
   test("recent and expansion reads do not acquire FTS catch-up", async () => {
@@ -453,7 +410,7 @@ describe("recall across the project's root chats", () => {
     appendTo("conv-deleted", [userEntry("d1", null, "kafka consumer rollout in a deleted chat")], day("2026-12-03"))
   }
 
-  test("project search finds every word in the user and model rows of root chats only, and never a reset", async () => {
+  test("project search defaults to all words in root chat turns and widens only as requested", async () => {
     seedProject()
     const result = await recallFor()({ scope: "project", query: "kafka consumer rollout" })
     expect(result.hits.map((hit) => hit.entryId).toSorted()).toEqual(["o1", "o2"])
@@ -463,14 +420,8 @@ describe("recall across the project's root chats", () => {
     expect(o2).toMatchObject({ sessionId: "s-other", sessionTitle: "Kafka rollout", index: 1, role: "assistant" })
     expect(o2?.snippet).toContain("[kafka]")
     expect(Number.isNaN(Date.parse(o2?.timestamp ?? ""))).toBe(false)
-    // Every word must match: "kafka only" alone holds "kafka" but not "rollout".
-    expect((await recallFor()({ scope: "project", query: "kafka rollout" })).hits.map((hit) => hit.entryId)).not.toContain("o4")
-  })
-
-  test("project search widens with match any and with roles, and still never shows a reset", async () => {
-    seedProject()
-    const any = await recallFor()({ scope: "project", query: "kafka rollout", match: "any" })
-    expect(any.hits.map((hit) => hit.entryId)).toContain("o4")
+    const any = await recallFor()({ scope: "project", query: "kafka consumer rollout", match: "any" })
+    expect(any.hits.map((hit) => hit.entryId).toSorted()).toEqual(["o1", "o2", "o4", "o5"])
     const tools = await recallFor()({ scope: "project", query: "kafka", roles: ["tool"] })
     expect(tools.hits.map((hit) => hit.entryId)).toEqual(["o3"])
     const summaries = await recallFor()({ scope: "project", query: "secret", roles: ["user", "summary"] })

@@ -214,23 +214,6 @@ test("a person's private message during member initialization releases only that
   } finally { await f.dispose() }
 })
 
-test("an agent view's attempt names its agent's address, and an attempt that a retry replaced names none", async () => {
-  const f = await fixture()
-  try {
-    const labels: string[] = []
-    for (const attemptId of f.attempts) {
-      const resolved = await resolveWorkflowDeliveryAddress(f.store, "session", { attemptId })
-      if (!resolved.ok) throw new Error(resolved.refusal)
-      const definitionId = resolved.address.label.replace(/^agent /, "")
-      expect(resolved.address).toEqual(await f.address(definitionId))
-      labels.push(resolved.address.label)
-    }
-    expect(labels.toSorted()).toEqual(["agent a", "agent b"])
-    const replaced = attemptIdOf(attemptNodeIdOf(f.attempts[0]!)!, 99)
-    expect(await resolveWorkflowDeliveryAddress(f.store, "session", { attemptId: replaced })).toEqual({ ok: false, refusal: EARLIER_AGENT_SESSION_REFUSAL })
-  } finally { await f.dispose() }
-})
-
 test("targeted Interrupt and Resume leave a streaming sibling untouched and require per-agent parent authority", async () => {
   const f = await fixture()
   try {
@@ -481,13 +464,22 @@ test.each(["before", "assembling", "running"] as const)("a whole person Interrup
   } finally { await f.dispose() }
 })
 
-test("a sibling's completion leaves only the parked agent interrupted and Resume finishes the workflow", async () => {
+test("only current attempts address agents, and Resume of the parked agent finishes the workflow after its sibling completes", async () => {
   const f = await fixture()
   try {
-    const a = await f.address("a")
     const queue = await f.runner.readQueue()
     const first = queue.attempts.find(({ definitionId }) => definitionId === "a")!.id
     const second = queue.attempts.find(({ definitionId }) => definitionId === "b")!.id
+    const replaced = attemptIdOf(attemptNodeIdOf(first)!, 99)
+    expect(await resolveWorkflowDeliveryAddress(f.store, "session", { attemptId: replaced })).toEqual({ ok: false, refusal: EARLIER_AGENT_SESSION_REFUSAL })
+    const current = await resolveWorkflowDeliveryAddress(f.store, "session", { attemptId: first })
+    if (!current.ok) throw new Error(current.refusal)
+    const a = current.address
+    expect(a).toEqual(await f.address("a"))
+    expect(a.label).toBe("agent a")
+    const sibling = await resolveWorkflowDeliveryAddress(f.store, "session", { attemptId: second })
+    expect(sibling).toEqual({ ok: true, address: await f.address("b") })
+    expect(sibling).toMatchObject({ address: { label: "agent b" } })
     await f.runner.interrupt("person", a)
     await f.parks.get(first)!.promise
     f.finishes.get(second)!.resolve()

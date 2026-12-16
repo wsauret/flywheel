@@ -21,13 +21,24 @@ async function verbose(body: () => Promise<void>): Promise<void> {
 /** The message that a session's owner sends in place of the person's next one when it anticipates the send. */
 const PLACEHOLDER: MessageParam = { role: "user", content: [{ type: "text", text: "(next message)" }] };
 
+/** A session's demand that counts each ask to plan again. */
+const watch = () => {
+  let stale = 0;
+  const demand: ProviderDemand = { scope: Scope.makeUnsafe("sequential"), stale: () => { stale += 1; } };
+  return { demand, stale: () => stale };
+};
+
 describe("the bridge's anticipated engines", () => {
   const reserved = () => payloads("provider.claude_sdk.engine.reserved");
   const ended = () => payloads("provider.claude_sdk.engine.reservation_ended");
 
-  test("an anticipated first request starts its engine before it comes, and then takes that engine without a second start", () => withBridge(async (harness) => {
-    expect(await harness.ops.anticipate?.(request([U1]), { origins: originsOf(request([U1])), sharedHost: false })).toBeDefined();
+  test("the first request takes its reserved engine after an hour and keeps it when the original claim ends", () => withBridge(async (harness) => {
+    const claim = await harness.ops.anticipate?.(request([U1]), { origins: originsOf(request([U1])), sharedHost: false });
+    expect(claim).toBeDefined();
     expect(reserved()).toHaveLength(1);
+    await harness.advance(60 * 60_000);
+    await settle();
+    expect(harness.queries[0]?.exited).toBe(false);
     const engine = harness.queries[0];
     expect(harness.queries).toHaveLength(1);
     expect(engine?.pushed).toEqual([]);
@@ -35,8 +46,11 @@ describe("the bridge's anticipated engines", () => {
 
     const first = await send(harness.ops, request([U1]));
     await until(() => harness.log.at(-1) === "push");
-    engine?.emit(init, ...answers("Done."));
+    engine?.emit(init, ...answers("Done."), turnDone);
     expect(await first.error).toBeUndefined();
+    await claim?.release();
+    await settle();
+    expect(engine?.exited).toBe(false);
     expect(harness.queries).toHaveLength(1);
     expect(reserved()).toEqual([expect.objectContaining({ sessionId: engine?.launch.session.id, historyMessages: 0 })]);
     expect(payloads("provider.claude_sdk.query.started")).toEqual([expect.objectContaining({ sessionId: engine?.launch.session.id, engine: "reserved", reservedMs: expect.any(Number) })]);
@@ -102,33 +116,6 @@ describe("the bridge's anticipated engines", () => {
     expect(await first.error).toBeUndefined();
   }));
 
-  test("a release of a claim whose reservation a request took does nothing to the engine", () => withBridge(async (harness) => {
-    const claim = await harness.ops.anticipate?.(request([U1]), { origins: originsOf(request([U1])), sharedHost: false });
-    const first = await send(harness.ops, request([U1]));
-    await until(() => harness.queries[0]?.pushed.length === 1);
-    harness.queries[0]?.emit(init, ...answers("Done."), turnDone);
-    expect(await first.error).toBeUndefined();
-    await claim?.release();
-    await settle();
-    expect(harness.queries[0]?.exited).toBe(false);
-    expect(ended()).toEqual([]);
-  }));
-
-  test("a reserved engine waits for its request for as long as the bridge lives", () => withBridge(async (harness) => {
-    harness.ops.anticipate?.(request([U1]), { origins: originsOf(request([U1])), sharedHost: false });
-    await until(() => reserved().length === 1);
-    await harness.advance(60 * 60_000);
-    await settle();
-    expect(harness.queries[0]?.exited).toBe(false);
-    expect(ended()).toEqual([]);
-
-    const first = await send(harness.ops, request([U1]));
-    await until(() => harness.queries[0]?.pushed.length === 1);
-    harness.queries[0]?.emit(init, ...answers("Done."));
-    expect(await first.error).toBeUndefined();
-    expect(harness.queries).toHaveLength(1);
-  }));
-
   test("closing the bridge stops a reserved engine before the close ends", async () => {
     let engines: readonly { readonly exited: boolean }[] = [];
     await withBridge(async (harness) => {
@@ -170,24 +157,30 @@ describe("the bridge's anticipated engines", () => {
   }));
 
   test("an anticipation that the reservation matches renews it with a claim of its own, so the release of the older claim keeps the engine; one that differs replaces it", () => withBridge(async (harness) => {
-    const older = await harness.ops.anticipate?.(request([U1]), { origins: originsOf(request([U1])), sharedHost: false });
-    const renewed = await harness.ops.anticipate?.(request([U1]), { origins: originsOf(request([U1])), sharedHost: false });
+    const anticipated = request([U1, A2, PLACEHOLDER]);
+    const replacement = request([U1, A2, PLACEHOLDER], { output_config: { effort: "high" } });
+    const older = await harness.ops.anticipate?.(anticipated, { origins: originsOf(anticipated), sharedHost: false });
+    const renewed = await harness.ops.anticipate?.(anticipated, { origins: originsOf(anticipated), sharedHost: false });
     expect(renewed).toBeDefined();
     expect(renewed).not.toBe(older);
     await older?.release();
     await settle();
     expect({ engines: harness.queries.length, exited: harness.queries[0]?.exited, ended: ended() }).toEqual({ engines: 1, exited: false, ended: [] });
 
-    expect(await harness.ops.anticipate?.(request([U1], { output_config: { effort: "high" } }), { origins: originsOf(request([U1], { output_config: { effort: "high" } })), sharedHost: false })).toBeDefined();
+    const original = [...harness.files.keys()];
+    expect(original).toHaveLength(1);
+    expect(await harness.ops.anticipate?.(replacement, { origins: originsOf(replacement), sharedHost: false })).toBeDefined();
     expect(reserved()).toHaveLength(2);
     await until(() => harness.queries[0]?.exited === true);
     expect(ended()).toEqual([expect.objectContaining({ rule: "replaced", field: "effort" })]);
+    expect(harness.files.size).toBe(1);
+    expect([...harness.files.keys()]).not.toEqual(original);
     // The claim on the replaced reservation holds nothing now.
     await renewed?.release();
     await settle();
     expect(harness.queries[1]?.exited).toBe(false);
 
-    const first = await send(harness.ops, request([U1], { output_config: { effort: "high" } }));
+    const first = await send(harness.ops, request([U1, A2, U2], { output_config: { effort: "high" } }));
     await until(() => harness.queries[1]?.pushed.length === 1);
     harness.queries[1]?.emit(init, ...answers("Done."));
     expect(await first.error).toBeUndefined();
@@ -211,53 +204,61 @@ describe("the bridge's anticipated engines", () => {
     expect(payloads("provider.claude_sdk.engine.reservation_skipped")).toEqual([expect.objectContaining({ reason: "start-failed", error: "Error" })]);
   }, { launchesBeforeFailure: 0 })));
 
-  test("a request anticipated while a query is live reserves nothing and claims the live engine, which a busy request holds and the release of the last claim stops once it rests idle", () => withBridge(async (harness) => {
-    const first = await send(harness.ops, request([U1]));
-    harness.queries[0]?.emit(init, ...answers("Done."), turnDone);
-    expect(await first.error).toBeUndefined();
+  test("a request anticipated while a query is live reserves nothing and claims the live engine, which a busy request holds and the release of the last claim stops without replanning once it rests idle", () => {
+    const owner = watch();
+    return withBridge(async (harness) => {
+      const first = await send(harness.ops, request([U1]));
+      harness.queries[0]?.emit(init, ...answers("Done."), turnDone);
+      expect(await first.error).toBeUndefined();
 
-    const anticipated = () => harness.ops.anticipate?.(request([U1, A2, PLACEHOLDER]), { origins: originsOf(request([U1, A2, PLACEHOLDER])), sharedHost: false });
-    const older = await anticipated();
-    const renewed = await anticipated();
-    expect(older).toBeDefined();
-    expect(renewed).not.toBe(older);
-    expect(harness.queries).toHaveLength(1);
-    expect(reserved()).toEqual([]);
+      const anticipated = () => harness.ops.anticipate?.(request([U1, A2, PLACEHOLDER]), { origins: originsOf(request([U1, A2, PLACEHOLDER])), sharedHost: false });
+      const older = await anticipated();
+      const renewed = await anticipated();
+      expect(older).toBeDefined();
+      expect(renewed).not.toBe(older);
+      expect(harness.queries).toHaveLength(1);
+      expect(reserved()).toEqual([]);
 
-    const next = await send(harness.ops, request([U1, A2, U2]));
-    await until(() => harness.queries[0]?.pushed.length === 2);
-    await older?.release();
-    await renewed?.release();
-    await settle();
-    expect(harness.queries[0]?.exited).toBe(false);
-    harness.queries[0]?.emit(...answers("Next."), turnDone);
-    expect(await next.error).toBeUndefined();
-    await settle();
-    expect(harness.queries[0]?.exited).toBe(false);
+      const next = await send(harness.ops, request([U1, A2, U2]));
+      await until(() => harness.queries[0]?.pushed.length === 2);
+      await older?.release();
+      await renewed?.release();
+      await settle();
+      expect(harness.queries[0]?.exited).toBe(false);
+      harness.queries[0]?.emit(...answers("Next."), turnDone);
+      expect(await next.error).toBeUndefined();
+      await settle();
+      expect(harness.queries[0]?.exited).toBe(false);
 
-    const last = await anticipated();
-    await last?.release();
-    await until(() => harness.queries[0]?.exited === true);
-    expect(payloads("provider.claude_sdk.query.stopped")).toEqual([expect.objectContaining({ reason: "release", rule: "released", phase: "idle" })]);
-  }));
+      const last = await anticipated();
+      await last?.release();
+      await until(() => harness.queries[0]?.exited === true);
+      expect(payloads("provider.claude_sdk.query.stopped")).toEqual([expect.objectContaining({ reason: "release", rule: "released", phase: "idle" })]);
+      expect(owner.stale()).toBe(0);
+    }, { demand: owner.demand });
+  });
 
-  test("a reserved engine that ends ends its reservation and removes its transcript, and the next anticipation starts a new engine", () => withBridge(async (harness) => {
-    expect(await harness.ops.anticipate?.(request([U1, A2, PLACEHOLDER]), { origins: originsOf(request([U1, A2, PLACEHOLDER])), sharedHost: false })).toBeDefined();
-    expect(harness.files.size).toBe(1);
-    harness.queries[0]?.end();
-    await until(() => ended().length === 1);
-    expect(ended()).toEqual([expect.objectContaining({ rule: "engine-ended" })]);
-    expect(harness.files.size).toBe(0);
+  test("an unused engine exit removes the reserved transcript without replanning, and the next anticipation starts a new engine", () => {
+    const owner = watch();
+    return withBridge(async (harness) => {
+      expect(await harness.ops.anticipate?.(request([U1, A2, PLACEHOLDER]), { origins: originsOf(request([U1, A2, PLACEHOLDER])), sharedHost: false })).toBeDefined();
+      expect(harness.files.size).toBe(1);
+      harness.queries[0]?.end();
+      await until(() => ended().length === 1);
+      expect(ended()).toEqual([expect.objectContaining({ rule: "engine-ended" })]);
+      expect(harness.files.size).toBe(0);
+      expect(owner.stale()).toBe(0);
 
-    expect(await harness.ops.anticipate?.(request([U1, A2, PLACEHOLDER]), { origins: originsOf(request([U1, A2, PLACEHOLDER])), sharedHost: false })).toBeDefined();
-    expect(harness.queries).toHaveLength(2);
-    const next = await send(harness.ops, request([U1, A2, U2]));
-    await until(() => harness.queries[1]?.pushed.length === 1);
-    harness.queries[1]?.emit(init, ...answers("Next."));
-    expect(await next.error).toBeUndefined();
-    expect(harness.queries[0]?.pushed).toEqual([]);
-    expect(payloads("provider.claude_sdk.query.started")).toEqual([expect.objectContaining({ engine: "reserved", sessionId: harness.queries[1]?.launch.session.id })]);
-  }));
+      expect(await harness.ops.anticipate?.(request([U1, A2, PLACEHOLDER]), { origins: originsOf(request([U1, A2, PLACEHOLDER])), sharedHost: false })).toBeDefined();
+      expect(harness.queries).toHaveLength(2);
+      const next = await send(harness.ops, request([U1, A2, U2]));
+      await until(() => harness.queries[1]?.pushed.length === 1);
+      harness.queries[1]?.emit(init, ...answers("Next."));
+      expect(await next.error).toBeUndefined();
+      expect(harness.queries[0]?.pushed).toEqual([]);
+      expect(payloads("provider.claude_sdk.query.started")).toEqual([expect.objectContaining({ engine: "reserved", sessionId: harness.queries[1]?.launch.session.id })]);
+    }, { demand: owner.demand });
+  });
 
   test("the query that takes a reserved engine reads what the engine said while reserved, in order", async () => {
     await withBridge(async (harness) => {
@@ -272,29 +273,9 @@ describe("the bridge's anticipated engines", () => {
     expect(payloads("provider.claude_sdk.query.stopped")).toEqual([expect.objectContaining({ cliVersion: "2.1.295" })]);
   });
 
-  test("a replaced reservation removes its transcript", () => withBridge(async (harness) => {
-    await harness.ops.anticipate?.(request([U1, A2, PLACEHOLDER]), { origins: originsOf(request([U1, A2, PLACEHOLDER])), sharedHost: false });
-    expect(harness.files.size).toBe(1);
-    const first = [...harness.files.keys()];
-    await harness.ops.anticipate?.(request([U1, A2, PLACEHOLDER], { output_config: { effort: "high" } }), { origins: originsOf(request([U1, A2, PLACEHOLDER], { output_config: { effort: "high" } })), sharedHost: false });
-    await until(() => harness.queries[0]?.exited === true);
-    expect(ended()).toEqual([expect.objectContaining({ rule: "replaced" })]);
-    expect(harness.files.size).toBe(1);
-    expect(first.some((path) => harness.files.has(path))).toBe(false);
-    await harness.ops.anticipate?.(request([U1, A2, PLACEHOLDER]), { origins: originsOf(request([U1, A2, PLACEHOLDER])), sharedHost: false });
-    await until(() => harness.queries[1]?.exited === true);
-    expect(harness.files.size).toBe(1);
-  }));
 });
 
 describe("the session's engine ends, as the bridge reports them to the session's demand", () => {
-  /** A session's demand that counts each ask to plan again. */
-  const watch = () => {
-    let stale = 0;
-    const demand: ProviderDemand = { scope: Scope.makeUnsafe("sequential"), stale: () => { stale += 1; } };
-    return { demand, stale: () => stale };
-  };
-
   test("an engine that served and then exits by itself asks the session to plan again once", () => {
     const owner = watch();
     return withBridge(async (harness) => {
@@ -319,32 +300,16 @@ describe("the session's engine ends, as the bridge reports them to the session's
     }, { demand: owner.demand });
   });
 
-  test("the release of the session's last claim on its idle engine asks for no plan", () => {
-    const owner = watch();
-    return withBridge(async (harness) => {
-      const first = await send(harness.ops, request([U1]));
-      harness.queries[0]?.emit(init, ...answers("Done."), turnDone);
-      expect(await first.error).toBeUndefined();
-      const claim = await harness.ops.anticipate?.(request([U1, A2, PLACEHOLDER]), { origins: originsOf(request([U1, A2, PLACEHOLDER])), sharedHost: false });
-      await claim?.release();
-      await until(() => harness.queries[0]?.exited === true);
-      expect(owner.stale()).toBe(0);
-    }, { demand: owner.demand });
-  });
-
-  test("a reserved engine that ends before it served, the engine's rotation, and the bridge's close ask for no plan", async () => {
+  test("rotation and bridge close ask for no plan", async () => {
     const owner = watch();
     await withBridge(async (harness) => {
-      await harness.ops.anticipate?.(request([U1, A2, PLACEHOLDER]), { origins: originsOf(request([U1, A2, PLACEHOLDER])), sharedHost: false });
-      harness.queries[0]?.end();
-      await until(() => payloads("provider.claude_sdk.engine.reservation_ended").length === 1);
       const first = await send(harness.ops, request([U1]));
-      await until(() => harness.queries[1]?.pushed.length === 1);
-      harness.queries[1]?.emit(init, ...answers("Done."), turnDone);
+      await until(() => harness.queries[0]?.pushed.length === 1);
+      harness.queries[0]?.emit(init, ...answers("Done."), turnDone);
       expect(await first.error).toBeUndefined();
       const rotated = await send(harness.ops, request([U1, A2, U2], { output_config: { effort: "high" } }));
-      await until(() => harness.queries[2]?.pushed.length === 1);
-      harness.queries[2]?.emit(init, ...answers("Next."), turnDone);
+      await until(() => harness.queries[1]?.pushed.length === 1);
+      harness.queries[1]?.emit(init, ...answers("Next."), turnDone);
       expect(await rotated.error).toBeUndefined();
     }, { demand: owner.demand });
     expect(owner.stale()).toBe(0);

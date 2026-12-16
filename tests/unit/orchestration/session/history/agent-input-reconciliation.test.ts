@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { InvariantViolation } from "../../../../../src/infra/guards/invariant.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../src/infra/substrate/store/event-store-types.js"
-import { answeredAskUserResult } from "../../../../../src/orchestration/session/history/ask-user-answer.js"
 import { ASK_USER_CANCELLED_RESULT } from "../../../../../src/infra/substrate/output/tools/displays/ask-user.js"
 import type { AgentInputAnswer, AgentInputAnswers } from "../../../../../src/protocol/session/question-protocol-types.js"
 import type { AgentInputDecision } from "../../../../../src/orchestration/session/agent-input/agent-input-facts.js"
@@ -130,7 +129,9 @@ describe("agent input projection", () => {
   test("orphan terminal facts reject with InvariantViolation", async () => {
     fact("agent_input.requested", "unrelated-damage", { request: 5 }, 0)
     fact("agent_input.answered", "orphan", { answers: {} }, 1)
-    await expect(loadAgentInputProjection(asAsyncEventReadSurface(ctx.store), ctx.sessionId)).rejects.toThrow(InvariantViolation)
+    await expect(loadAgentInputProjection(asAsyncEventReadSurface(ctx.store), ctx.sessionId)).rejects.toMatchObject({
+      _tag: "InvariantViolation", kind: "orphan-event", eventType: "agent_input.answered",
+    })
   })
 
   test("duplicate terminal facts reject with InvariantViolation", async () => {
@@ -138,7 +139,9 @@ describe("agent input projection", () => {
     request("duplicate")
     fact("agent_input.answered", "duplicate", { answers: CONTINUE_ANSWER }, 2)
     fact("agent_input.cancelled", "duplicate", { reason: "user_cancelled" }, 3)
-    await expect(loadAgentInputProjection(asAsyncEventReadSurface(ctx.store), ctx.sessionId)).rejects.toThrow(InvariantViolation)
+    await expect(loadAgentInputProjection(asAsyncEventReadSurface(ctx.store), ctx.sessionId)).rejects.toMatchObject({
+      _tag: "InvariantViolation", kind: "duplicate-event", eventType: "agent_input.cancelled",
+    })
   })
 })
 
@@ -166,26 +169,7 @@ describe("agent input reconciliation", () => {
     expect(inputFacts()).toEqual(before)
   })
 
-  test("answered recovery appends the canonical result exactly once and reruns idempotently", async () => {
-    await ctx.tree.appendMessage(userMessage("ask"))
-    await ctx.tree.appendMessage(askBatch(["ask-1", "ask_user"]))
-    toolInput("ask-1")
-    request("ask-1")
-    fact("agent_input.answered", "ask-1", { answers: CONTINUE_ANSWER }, 2)
-
-    const first = await reconcile()
-    const second = await reconcile()
-    const results = messages(second.entries).filter((message) => message.kind === "toolResult")
-
-    expect(first.completedLeaf).toBe(true)
-    expect(second.completedLeaf).toBe(true)
-    expect(results).toEqual([{ kind: "toolResult", toolUseId: "ask-1", content: [{ type: "text", text: "User answered:\n- Continue?: Yes" }] }])
-    const toolResults = ctx.store.read({ aggregateId: `session:${ctx.sessionId}`, types: ["tool.result.recorded"] })
-    expect(toolResults).toHaveLength(1)
-    expect(toolResults[0]?.payload).toMatchObject({ toolUseId: "ask-1", outcome: "ok", modelRequestId: "request-1" })
-  })
-
-  test("answered recovery reads stored version-2 tool results through the hydration seam", async () => {
+  test("answered recovery appends the canonical result once alongside a stored version-2 result", async () => {
     ctx.store.append({
       aggregateId: `session:${ctx.sessionId}`,
       sessionId: ctx.sessionId,
@@ -201,11 +185,18 @@ describe("agent input reconciliation", () => {
     request("ask-1")
     fact("agent_input.answered", "ask-1", { answers: CONTINUE_ANSWER }, 2)
 
-    const outcome = await reconcile()
-
-    expect(outcome.completedLeaf).toBe(true)
-    const toolResults = ctx.store.read({ aggregateId: `session:${ctx.sessionId}`, types: ["tool.result.recorded"] })
+    const first = await reconcile()
+    expect(first.completedLeaf).toBe(true)
+    const query = { aggregateId: `session:${ctx.sessionId}`, types: ["tool.result.recorded"] }
+    const toolResults = ctx.store.read(query)
     expect(toolResults.map((event) => event.payload.toolUseId)).toEqual(["read-1", "ask-1"])
+    expect(toolResults[1]?.payload).toMatchObject({ toolUseId: "ask-1", outcome: "ok", modelRequestId: "request-1" })
+
+    const second = await reconcile()
+    expect(second.completedLeaf).toBe(true)
+    const results = messages(second.entries ?? []).filter((message) => message.kind === "toolResult")
+    expect(results).toEqual([{ kind: "toolResult", toolUseId: "ask-1", content: [{ type: "text", text: "User answered:\n- Continue?: Yes" }] }])
+    expect(ctx.store.read(query)).toEqual(toolResults)
   })
 
   test("derives a settled answer while another question remains pending", async () => {
@@ -220,6 +211,7 @@ describe("agent input reconciliation", () => {
     const outcome = await reconcile()
     const results = messages(outcome.entries).filter((message) => message.kind === "toolResult")
 
+    expect(outcome.protectedPending).toBe(true)
     expect(outcome.pendingToolUseIds).toEqual(["ask-pending"])
     expect(results.map((result) => result.kind === "toolResult" ? result.toolUseId : "")).toEqual(["ask-answered"])
     const toolResults = ctx.store.read({ aggregateId: `session:${ctx.sessionId}`, types: ["tool.result.recorded"] })
@@ -236,14 +228,11 @@ describe("agent input reconciliation", () => {
 
     const result = await reconcile()
     const leaf = messages(result.entries).at(-1)
-    const settled = answeredAskUserResult(WORKFLOW_QUESTIONS, answers, decision, "ask-approve")
-
-    expect(settled.outcome).toBe(kind === "registered" ? "cancelled" : "ok")
-    if (kind === "registered") {
-      expect(settled.content).toContain("The debug workflow is retired. Flywheel no longer launches it.")
-      expect(settled.content).not.toContain("Confirmation id")
-    } else expect(settled.content).toContain("Confirmation id for this decision: ask-approve")
-    expect(leaf).toEqual({ kind: "toolResult", toolUseId: "ask-approve", content: [{ type: "text", text: settled.content }], ...(kind === "registered" ? { isError: true } : {}) })
+    const suffix = kind === "registered"
+      ? "The debug workflow is retired. Flywheel no longer launches it."
+      : "Confirmation id for this decision: ask-approve"
+    const text = `User answered:\n- Launch the Debug workflow?: Start the Debug workflow\n\n${suffix}`
+    expect(leaf).toEqual({ kind: "toolResult", toolUseId: "ask-approve", content: [{ type: "text", text }], ...(kind === "registered" ? { isError: true } : {}) })
   })
 
   test.each(["path", "registered"] as const)("workflow recovery for a %s source denies every non-approval answer without an id", async (kind) => {
@@ -447,7 +436,8 @@ describe("conversation-scoped reconciliation", () => {
 
     expect(outcome.completedLeaf).toBe(true)
     const tail = messages(await ctx.tree.getBranch()).at(-1)
-    expect(tail?.kind).toBe("toolResult")
+    expect(tail).toMatchObject({ kind: "toolResult", toolUseId: "ask-here" })
+    expect(outcome.pendingToolUseIds).toEqual([])
   })
 
   test("a pending question reports its toolUseId for tombstone protection", async () => {

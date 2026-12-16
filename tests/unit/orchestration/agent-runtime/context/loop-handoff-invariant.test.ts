@@ -1,10 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
 
 import { type InputSource, messageInput, type TurnEndedContext } from "../../../../../src/infra/substrate/events/agent-loop-events.js";
 import { runAgentLoop } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop.js";
-import { temporaryDirectories } from "../../../../helpers/directories.js";
 import { assemblyPinned, RequestToolMap, testBaseTools } from "../../../../helpers/request-tool-surface.js";
 import type { RuntimeTool } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
 import { WorkflowInjectionQueue } from "../../../../../src/orchestration/workflow-host/execution/injection-queue.js";
@@ -13,7 +10,7 @@ import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/s
 import type { BackgroundWorkResult } from "../../../../../src/orchestration/session/control/background-work/background-work-types.js";
 import { createWorkflowLoopObservers } from "../../../../../src/orchestration/workflow-host/execution/loop-observers.js";
 import { HandoffCorrectionExhausted } from "../../../../../src/orchestration/agent-runtime/handoff-correction-exhausted.js";
-import { makeCaptureClient, makeFakeLLMClient } from "./_loop-fixtures.js";
+import { makeCaptureClient } from "./_loop-fixtures.js";
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { createProcessTool } from "../../../../../src/orchestration/agent-runtime/tools/sessions/process.js";
 import { ChatTurnMailbox } from "../../../../../src/orchestration/chat/turn-mailbox.js";
@@ -30,13 +27,6 @@ function queueSource(): InputSource & { enqueue(text: string): void } {
     },
   };
 }
-
-const handoffDirectory = temporaryDirectories();
-
-function tempHandoffPath(): string {
-  return join(handoffDirectory("flywheel-handoff-"), "handoff.json");
-}
-
 
 describe("agent-loop handoff invariant", () => {
   test("an admitted handoff completes after its durable result without consuming input or executing later calls", async () => {
@@ -104,29 +94,10 @@ describe("agent-loop handoff invariant", () => {
     expect(writes.join("\n")).toContain("Nested review");
   });
 
-  const chatBackground = (mailbox: ChatTurnMailbox, notified?: () => void) => createBackgroundExecutionOwner(createBackgroundWorkRegistry({
+  const chatBackground = (mailbox: ChatTurnMailbox) => createBackgroundExecutionOwner(createBackgroundWorkRegistry({
     kind: "chat", pendingInput: () => mailbox.hasPending,
-    enqueueNotification: (text) => { mailbox.enqueueSilentSystem(text); notified?.(); },
+    enqueueNotification: (text) => { mailbox.enqueueSilentSystem(text); },
   }));
-  const runOneShot = (client: ReturnType<typeof makeCaptureClient>["client"], mailbox: ChatTurnMailbox, seal: (finalReply: string) => boolean, tools = new RequestToolMap()) => runAgentLoop({
-    client, systemPrompt: stableSystemPrompt("test"), instruction: "go", executionCwd: "/scratch", ...loopIdentity,
-    persistence: { history: { append() {} } }, seed: { kind: "fresh" }, onEvent() {},
-    inputSource: mailbox, background: chatBackground(mailbox), completeOnIdle: { seal }, tools,
-  });
-
-  test("a one-shot loop seals its final reply as the result, with no handoff call", async () => {
-    const sealed: string[] = [];
-    const { client, capturedMessages } = makeCaptureClient([{ events: [
-      { kind: "thinking_delta", text: "check", blockKey: "thinking" },
-      { kind: "text_delta", text: "the whole answer", blockKey: "text" },
-      { kind: "done", stopReason: "end_turn" },
-    ] }]);
-    const result = await runOneShot(client, new ChatTurnMailbox(), (reply) => { sealed.push(reply); return true; });
-    expect(result.kind).toBe("completed");
-    expect(sealed).toEqual(["the whole answer"]);
-    expect(capturedMessages).toHaveLength(1);
-  });
-
   test("a one-shot loop waits for work it owns and seals the reply that incorporates its result", async () => {
     const mailbox = new ChatTurnMailbox();
     const background = chatBackground(mailbox);
@@ -147,14 +118,16 @@ describe("agent-loop handoff invariant", () => {
       { events: [{ kind: "text_delta", text: "still waiting", blockKey: "text" }, { kind: "done", stopReason: "end_turn" }] },
       { events: [{ kind: "text_delta", text: "answer from the owned work", blockKey: "text" }, { kind: "done", stopReason: "end_turn" }] },
     ]);
+    const parked = Promise.withResolvers<void>();
     const running = runAgentLoop({
+      lifecycle: { onTurnParked: () => { parked.resolve(); } },
       client, systemPrompt: stableSystemPrompt("test"), instruction: "go", executionCwd: "/scratch", ...loopIdentity,
       persistence: { history: { append() {} } }, seed: { kind: "fresh" }, onEvent() {},
       inputSource: mailbox, background, completeOnIdle: { seal: (reply) => { sealed.push(reply); return true; } },
       tools: new RequestToolMap([["launch", work]]),
     });
-    while (capturedMessages.length < 3) await Bun.sleep(1);
-    await Bun.sleep(5);
+    await parked.promise;
+    expect(capturedMessages).toHaveLength(3);
     expect(sealed).toEqual([]);
     // The child's completion reaches its parent through reconciliation.
     void finish.promise.then(() => { background.tasks.deliverDurableSubagentNotification({ text: "owned work result", key: "subagent-completions:owned-work", completionRunIds: ["owned-work"] }); });
@@ -170,12 +143,17 @@ describe("agent-loop handoff invariant", () => {
     const sealed: string[] = [];
     const { client, capturedMessages } = makeCaptureClient([
       { events: [{ kind: "text_delta", text: "first answer", blockKey: "text" }, { kind: "done", stopReason: "end_turn" }] },
-      { events: [{ kind: "text_delta", text: "answer with the late input", blockKey: "text" }, { kind: "done", stopReason: "end_turn" }] },
+      { events: [{ kind: "thinking_delta", text: "check", blockKey: "thinking" }, { kind: "text_delta", text: "answer with the late input", blockKey: "text" }, { kind: "done", stopReason: "end_turn" }] },
     ]);
-    const result = await runOneShot(client, mailbox, (reply) => {
-      if (sealed.length === 0 && reply === "first answer") { mailbox.enqueueNextTurn("late input"); return false; }
-      sealed.push(reply);
-      return true;
+    const result = await runAgentLoop({
+      client, systemPrompt: stableSystemPrompt("test"), instruction: "go", executionCwd: "/scratch", ...loopIdentity,
+      persistence: { history: { append() {} } }, seed: { kind: "fresh" }, onEvent() {},
+      inputSource: mailbox, background: chatBackground(mailbox), tools: new RequestToolMap(),
+      completeOnIdle: { seal: (reply) => {
+        if (reply === "first answer") { mailbox.enqueueNextTurn("late input"); return false; }
+        sealed.push(reply);
+        return true;
+      } },
     });
     expect(result.kind).toBe("completed");
     expect(sealed).toEqual(["answer with the late input"]);
@@ -183,31 +161,8 @@ describe("agent-loop handoff invariant", () => {
     expect(JSON.stringify(capturedMessages[1])).toContain("late input");
   });
 
-  test("(a) one-shot utility: no handoffPath and no prepareWaitForInput, text-only end_turn → ok", async () => {
-    const client = makeFakeLLMClient([
-      { events: [
-        { kind: "text_delta", text: "all done", blockKey: "text" },
-        { kind: "done", stopReason: "end_turn" },
-      ] },
-    ]);
-
-    const result = await runAgentLoop({
-      tools: testBaseTools(),
-      client,
-      systemPrompt: stableSystemPrompt("test"),
-      instruction: "go",
-      executionCwd: "/scratch",
-      ...loopIdentity,
-      persistence: { history: { append: () => {} } },
-      seed: { kind: "fresh" },
-      onEvent: () => {},
-    });
-
-    expect(result.kind).toBe("completed");
-  });
-
-  test("(b) worker without prepareWaitForInput: text-only end_turn → direct nudge → handoff next turn", async () => {
-    const handoffPath = tempHandoffPath();
+  test("a worker without a wait source gets a direct handoff reminder after a text reply", async () => {
+    const handoffs: unknown[] = [];
     const { client, capturedMessages } = makeCaptureClient([
       { events: [
         { kind: "text_delta", text: "forgot to handoff", blockKey: "text" },
@@ -227,20 +182,20 @@ describe("agent-loop handoff invariant", () => {
       ...loopIdentity,
       persistence: { history: { append: () => {} } },
       seed: { kind: "fresh" },
-      handoff: { onContent: (content) => { writeFileSync(handoffPath, JSON.stringify(content, null, 2)); } },
+      handoff: { onContent: (content) => { handoffs.push(content); } },
       onEvent: () => {},
       inputSource: queueSource(),
       tools: new RequestToolMap([["handoff", testBaseTools().get("handoff")!]]),
     });
 
     expect(result.kind).toBe("completed");
+    expect(handoffs).toEqual([{ summary: "done" }]);
     expect(capturedMessages).toHaveLength(2);
     expect(capturedMessages[1]?.at(-1)).toEqual(expect.objectContaining({ kind: "user" }));
     expect(capturedMessages[1]?.at(-1)?.content).toContain("handoff");
   });
 
-
-  test("(e) terminating non-handoff tool with handoffPath set → nudge → handoff next turn", async () => {
+  test("a terminating tool cannot substitute for a required handoff", async () => {
     const makeTerminateTool = (): RuntimeTool => ({
       name: "finisher",
       action: "ui_meta",
@@ -249,7 +204,7 @@ describe("agent-loop handoff invariant", () => {
       inputSchema: { type: "object", properties: {} },
       execute: async () => ({ content: "done", outcome: "ok", terminate: true }),
     });
-    const handoffPath = tempHandoffPath();
+    const handoffs: unknown[] = [];
     const { client, capturedMessages } = makeCaptureClient([
       { events: [
         { kind: "tool_use", toolCall: { id: "tc_1", name: "finisher", input: {} } },
@@ -269,7 +224,7 @@ describe("agent-loop handoff invariant", () => {
       ...loopIdentity,
       persistence: { history: { append: () => {} } },
       seed: { kind: "fresh" },
-      handoff: { onContent: (content) => { writeFileSync(handoffPath, JSON.stringify(content, null, 2)); } },
+      handoff: { onContent: (content) => { handoffs.push(content); } },
       onEvent: () => {},
       tools: new RequestToolMap([
         ["finisher", makeTerminateTool()],
@@ -278,13 +233,14 @@ describe("agent-loop handoff invariant", () => {
     });
 
     expect(result.kind).toBe("completed");
+    expect(handoffs).toEqual([{ summary: "done" }]);
     expect(capturedMessages).toHaveLength(2);
     expect(capturedMessages[1]?.at(-1)?.kind).toBe("user");
     expect(JSON.stringify(capturedMessages[1]?.at(-1)?.content)).toContain("handoff");
   });
 
-  test("(f) compaction transparent: prefilled compact + handoff on turn 1 → ok", async () => {
-    const handoffPath = tempHandoffPath();
+  test("a queued compact without checkpoint tools still allows the worker to hand off", async () => {
+    const handoffs: unknown[] = [];
     const { client } = makeCaptureClient(
       [
         { events: [
@@ -310,13 +266,14 @@ describe("agent-loop handoff invariant", () => {
       ...loopIdentity,
       persistence: { history: { append: () => {} } },
       seed: { kind: "fresh" },
-      handoff: { onContent: (content) => { writeFileSync(handoffPath, JSON.stringify(content, null, 2)); } },
+      handoff: { onContent: (content) => { handoffs.push(content); } },
       onEvent: () => {},
       inputSource: injectionQueue,
       tools: await assemblyPinned(new RequestToolMap([["handoff", testBaseTools().get("handoff")!]])),
     });
 
     expect(result.kind).toBe("completed");
+    expect(handoffs).toEqual([{ summary: "done" }]);
   });
 
   // Regression: workflow-worker session 61bdfd1d1cfd parked indefinitely after a
@@ -326,9 +283,9 @@ describe("agent-loop handoff invariant", () => {
   // createWorkflowLoopObservers is responsible for suppressing nudges only when
   // subagents are legitimately in-flight. This test exercises the full worker
   // wrapper, not just the bare handoff observer.
-  test("(g) workflow worker: text-only end_turn with no pending tasks → nudge keeps loop progressing", async () => {
-    const handoffPath = tempHandoffPath();
-    const { client } = makeCaptureClient([
+  test("a workflow worker with no pending tasks gets an immediate handoff reminder", async () => {
+    const handoffs: unknown[] = [];
+    const { client, capturedMessages } = makeCaptureClient([
       { events: [
         { kind: "text_delta", text: "Workflow created. The user can run /workflow start.", blockKey: "text" },
         { kind: "done", stopReason: "end_turn" },
@@ -360,7 +317,7 @@ describe("agent-loop handoff invariant", () => {
       ...loopIdentity,
       persistence: { history: { append: () => {} } },
       seed: { kind: "fresh" },
-      handoff: { onContent: (content) => { writeFileSync(handoffPath, JSON.stringify(content, null, 2)); } },
+      handoff: { onContent: (content) => { handoffs.push(content); } },
       onEvent: () => {},
       inputSource: observers.inputSource,
       lifecycle: {
@@ -370,9 +327,12 @@ describe("agent-loop handoff invariant", () => {
     });
 
     expect(result.kind).toBe("completed");
+    expect(capturedMessages).toHaveLength(2);
+    expect(capturedMessages[1]?.at(-1)?.content).toContain("handoff");
+    expect(handoffs).toEqual([{ summary: "done" }]);
   });
 
-  test("(g2) workflow worker: a third text-only end without a handoff ends the loop with a broken handoff contract", async () => {
+  test("workflow worker: a third text-only end without a handoff ends the loop with a broken handoff contract", async () => {
     const textOnly = (text: string) => ({ events: [
       { kind: "text_delta" as const, text, blockKey: "text" },
       { kind: "done" as const, stopReason: "end_turn" as const },
@@ -424,7 +384,7 @@ describe("agent-loop handoff invariant", () => {
     return { run, capturedMessages, handoffs };
   }
 
-  test("(g3) workflow worker at its turn budget: a stop without a handoff is reminded and the next exhaustion turn hands off", async () => {
+  test("workflow worker at its turn budget: a stop without a handoff is reminded and the next exhaustion turn hands off", async () => {
     const observers = createWorkflowLoopObservers({ parentChannel: true, injectionQueue: new WorkflowInjectionQueue(), emit: () => {}, sessionId: "wf-budget-reminder" });
     const worker = cappedWorker([unknownCall, prose, handoffCall], observers);
 
@@ -436,7 +396,7 @@ describe("agent-loop handoff invariant", () => {
     expect(reminded.lastIndexOf("Only handoff runs now")).toBeGreaterThan(reminded.indexOf("I am finished."));
   });
 
-  test("(g4) workflow worker at its turn budget: a third stop in a row without a handoff breaks its handoff contract", async () => {
+  test("workflow worker at its turn budget: a third stop in a row without a handoff breaks its handoff contract", async () => {
     const observers = createWorkflowLoopObservers({ parentChannel: true, injectionQueue: new WorkflowInjectionQueue(), emit: () => {}, sessionId: "wf-budget-cap" });
     const worker = cappedWorker([unknownCall, prose, prose, prose, handoffCall], observers);
 
@@ -453,8 +413,8 @@ describe("agent-loop handoff invariant", () => {
     expect(worker.handoffs).toEqual([]);
   });
 
-  test("(h2) workflow worker at its turn budget: the exhaustion turn waits for running work and its result before it hands off", async () => {
-    const { promise, resolve } = createDeferred<BackgroundWorkResult>();
+  test("workflow worker at its turn budget: the exhaustion turn waits for running work and its result before it hands off", async () => {
+    const { promise, resolve } = Promise.withResolvers<BackgroundWorkResult>();
     const injectionQueue = new WorkflowInjectionQueue();
     const backgroundTasks = createBackgroundWorkRegistry({ kind: "workflow", enqueueNotification: (text) => { injectionQueue.enqueue(text, { silent: true }); } });
     backgroundTasks.track({ done: promise, meta: { id: "reviewer-1", type: "subagent", description: "Review implementation" } });
@@ -471,9 +431,9 @@ describe("agent-loop handoff invariant", () => {
     expect(JSON.stringify(worker.capturedMessages[1])).toContain("review passed");
   });
 
-  test("(h) workflow worker: active subagent blocks clean exit until notification arrives", async () => {
-    const handoffPath = tempHandoffPath();
-    const { promise, resolve } = createDeferred<BackgroundWorkResult>();
+  test("workflow worker: active subagent blocks clean exit until notification arrives", async () => {
+    const handoffs: unknown[] = [];
+    const { promise, resolve } = Promise.withResolvers<BackgroundWorkResult>();
     const { client, capturedMessages } = makeCaptureClient([
       { events: [
         { kind: "text_delta", text: "Waiting for reviewer.", blockKey: "text" },
@@ -502,6 +462,7 @@ describe("agent-loop handoff invariant", () => {
       sessionId: "wf-background-gate",
     });
 
+    const parked = Promise.withResolvers<void>();
     const run = runAgentLoop({
       client,
       systemPrompt: stableSystemPrompt("test"),
@@ -510,31 +471,31 @@ describe("agent-loop handoff invariant", () => {
       ...loopIdentity,
       persistence: { history: { append: () => {} } },
       seed: { kind: "fresh" },
-      handoff: { onContent: (content) => { writeFileSync(handoffPath, JSON.stringify(content, null, 2)); } },
+      handoff: { onContent: (content) => { handoffs.push(content); } },
       onEvent: () => {},
       inputSource: observers.inputSource,
       lifecycle: {
         onTurnEnded: observers.onTurnEnded,
+        onTurnParked: () => { parked.resolve(); },
       },
       background: createBackgroundExecutionOwner(backgroundTasks),
       tools: new RequestToolMap([["handoff", testBaseTools().get("handoff")!], ["process", createProcessTool(backgroundTasks)]]),
     });
-    // Macrotask, not one microtask: the loop resolves its planned attempt
-    // before the first request, so a fixed tick count is not a boundary.
-    await Bun.sleep(0);
+    await parked.promise;
     expect(capturedMessages).toHaveLength(1);
     // The child's completion reaches its parent through reconciliation.
     void promise.then(() => { backgroundTasks.deliverDurableSubagentNotification({ text: "review passed", key: "subagent-completions:reviewer-1", completionRunIds: ["reviewer-1"] }); });
     resolve({ status: "completed", content: "review passed" });
 
     await expect(run).resolves.toEqual({ kind: "completed" });
+    expect(handoffs).toEqual([{ summary: "done" }]);
     expect(capturedMessages).toHaveLength(2);
     expect(JSON.stringify(capturedMessages[1]?.at(-1)?.content)).toContain("review passed");
   });
 
-  test("(i) workflow worker: aborting the runner signal while parked on active subagents stops without nudge", async () => {
-    const handoffPath = tempHandoffPath();
-    const { promise } = createDeferred<BackgroundWorkResult>();
+  test("workflow worker: aborting the runner signal while parked on active subagents stops without nudge", async () => {
+    const handoffs: unknown[] = [];
+    const { promise } = Promise.withResolvers<BackgroundWorkResult>();
     const { client, capturedMessages } = makeCaptureClient([
       { events: [
         { kind: "text_delta", text: "Waiting for reviewer.", blockKey: "text" },
@@ -564,6 +525,7 @@ describe("agent-loop handoff invariant", () => {
     });
 
     const abort = new AbortController();
+    const parked = Promise.withResolvers<void>();
     const run = runAgentLoop({
       client,
       systemPrompt: stableSystemPrompt("test"),
@@ -572,29 +534,23 @@ describe("agent-loop handoff invariant", () => {
       ...loopIdentity,
       persistence: { history: { append: () => {} } },
       seed: { kind: "fresh" },
-      handoff: { onContent: (content) => { writeFileSync(handoffPath, JSON.stringify(content, null, 2)); } },
+      handoff: { onContent: (content) => { handoffs.push(content); } },
       signal: abort.signal,
       onEvent: () => {},
       inputSource: observers.inputSource,
       lifecycle: {
         onTurnEnded: observers.onTurnEnded,
+        onTurnParked: () => { parked.resolve(); },
       },
       background: createBackgroundExecutionOwner(backgroundTasks),
       tools: new RequestToolMap([["handoff", testBaseTools().get("handoff")!], ["process", createProcessTool(backgroundTasks)]]),
     });
-    // Macrotask, not one microtask: the loop resolves its planned attempt
-    // before the first request, so a fixed tick count is not a boundary.
-    await Bun.sleep(0);
+    await parked.promise;
     expect(capturedMessages).toHaveLength(1);
     abort.abort();
 
     await expect(run).resolves.toEqual({ kind: "aborted" });
+    expect(handoffs).toEqual([]);
     expect(capturedMessages).toHaveLength(1);
   });
-
-  function createDeferred<T>() {
-    let resolveFn: (value: T) => void = () => {};
-    const promise = new Promise<T>((resolve) => { resolveFn = resolve; });
-    return { promise, resolve: resolveFn };
-  }
 });

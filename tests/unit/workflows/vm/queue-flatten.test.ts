@@ -7,7 +7,7 @@ import { MAP_GROUP, PLAN, TAIL, attemptOf, branch, items, stage } from "./_map-f
 
 const IMPLEMENT = `${MAP_GROUP}:phase:1`;
 const REVIEW = `${MAP_GROUP}:phase:2`;
-import { drive, interrupt, mapBindings, mapControl, mapOutcome, phaseControl, startNext, wideControl } from "./_tree-fixtures.js";
+import { drive, interrupt, mapBindings, mapControl, mapOutcome, startNext, wideControl } from "./_tree-fixtures.js";
 import { completeAttempt, failAttempt, prepareExecution, startExecution } from "../../../../src/workflows/vm/transitions/attempt-transitions.js";
 import type { CommittedWorkflowControl } from "../../../../src/workflows/control-facts/committed-control.js";
 import { replayWorkflowControl } from "../../../../src/workflows/vm/recovery/fact-fold.js";
@@ -35,26 +35,20 @@ const flattened = plan([
   { repeat: { while: "review.continue", max: 3, stuck: true }, phases: [phase("work"), phase("review", { output: { summary: "Review.", fields: { continue: field("Why another round runs.") } } })] },
 ]);
 
-function control() {
+function flattenedControl() {
   return compileWorkflowControl(flattened.workflow, flattened.agents, { skills });
 }
 
 describe("workflow queue flattening", () => {
-  it("is a deterministic projection of control and agents only", () => {
-    const committed = control();
-    const first = flattenWorkflowView(committed, flattened.agents);
-    const second = flattenWorkflowView(structuredClone(committed), new Map([...flattened.agents].toReversed()));
-
-    expect(first).toEqual(second);
-    expect(first.attempts.map(({ definitionId }) => definitionId)).toEqual(["linear", "work", "review"]);
-    expect(first.attempts[0]).toMatchObject({ status: "pending", briefId: "plan.linear" });
-    expect(first.attempts.map(({ writes }) => writes)).toEqual([["linear-artifact"], ["work-artifact"], ["review-artifact"]]);
-    expect(first.mutationLog).toEqual([]);
-  });
-
-  it("adds mutation history from the caught-up queue with committed attempt provenance", () => {
-    const previous = control();
+  it("projects a deterministic initial queue and records only new attempts in its mutation history", () => {
+    const previous = flattenedControl();
     const current = flattenWorkflowView(previous, flattened.agents);
+    expect(current).toEqual(flattenWorkflowView(structuredClone(previous), new Map([...flattened.agents].toReversed())));
+    expect(current.attempts.map(({ definitionId }) => definitionId)).toEqual(["linear", "work", "review"]);
+    expect(current.attempts[0]).toMatchObject({ status: "pending", briefId: "plan.linear" });
+    expect(current.attempts.map(({ writes }) => writes)).toEqual([["linear-artifact"], ["work-artifact"], ["review-artifact"]]);
+    expect(current.mutationLog).toEqual([]);
+
     const retry = { ...previous.attempts[0]!, id: "retry-attempt", sequence: 2, provenance: { _tag: "retry" as const } };
     const completion = { ...previous.attempts[0]!, id: "then-attempt", sequence: 3, provenance: { _tag: "followUpV10" as const }, definitionId: "review" };
     const proposed = { ...previous, attempts: [...previous.attempts, retry, completion] };
@@ -77,7 +71,7 @@ describe("workflow queue flattening", () => {
   });
 
   it.each([200, 2_000])("maps %d attempts without agent lookup scans", (count) => {
-    const base = control();
+    const base = flattenedControl();
     const attempts = Array.from({ length: count }, (_, index) => ({ ...base.attempts[0]!, id: `attempt-${index}`, sequence: index + 1 }));
     const projected = flattenWorkflowView({ ...base, attempts }, flattened.agents);
     expect(projected.attempts).toHaveLength(count);
@@ -203,7 +197,7 @@ describe("the whole plan in the workflow view", () => {
     expect(tree.nodes.filter(({ disposition }) => disposition === "conditional")).toEqual([]);
   });
 
-  it("skips the phases after a failed agent that read it while independent work runs", () => {
+  it("keeps a dependent conditional while the failed agent's sibling runs", () => {
     const { launch, agents } = compiled([
       { phase: "fork", agents: [{ agent: "work", ...phase("work") }, { agent: "other", ...phase("other") }] },
       phase("review", { if: "work" }),
@@ -215,6 +209,9 @@ describe("the whole plan in the workflow view", () => {
     expect(running.status).toBe("executing");
     const tree = flattenWorkflowView(running, agents).tree;
     expect(tree.nodes.map(({ kind, disposition }) => [kind, disposition])).toEqual([["phase", "running"], ["agent", "failed"], ["agent", "running"], ["phase", "conditional"], ["agent", "conditional"]]);
+    expect(tree.nodes.filter(({ kind }) => kind === "phase")).toMatchObject([
+      { phaseId: "fork", form: "parallel" }, { phaseId: "review", form: "single" },
+    ]);
   });
 });
 
@@ -222,10 +219,10 @@ describe("the operational tree of a workflow with a phase or a list", () => {
   const historyAgents = testResolvedAgents(["source", "a", "b", "c"].map((id) => testResolvedAgent(id, testSkill(id))));
   const historyTree = (root: unknown) => projectTree(replayWorkflowControl([parseWorkflowSessionFact(root)]), (id) => historyAgents.get(id)!.name);
   const workflowTree = (committed: CommittedWorkflowControl) => projectTree(committed, (id) => mapBindings.get(id)!.name);
-  const nodeOf = (committed: CommittedWorkflowControl, id: string) => workflowTree(committed).nodes.find((node) => node.id === id);
+  const nodeOf = (tree: ReturnType<typeof workflowTree>, id: string) => tree.nodes.find((node) => node.id === id);
   /** Each agent, and each phase of a list that has not read its items. */
-  const shownMap = (committed: CommittedWorkflowControl) =>
-    flattenWorkflowView(committed, mapBindings).tree.nodes.flatMap((node) => node.kind === "agent" ? [`${node.definitionId}:${node.disposition}`] : node.kind === "phase" && node.list?.expanded === false ? [`${node.phaseId}:${node.disposition}`] : []);
+  const shownMap = (tree: ReturnType<typeof workflowTree>) =>
+    tree.nodes.flatMap((node) => node.kind === "agent" ? [`${node.definitionId}:${node.disposition}`] : node.kind === "phase" && node.list?.expanded === false ? [`${node.phaseId}:${node.disposition}`] : []);
 
   // The parallel phases below exist only in control from before phases,
   // whose entries could run beside each other with `after`.
@@ -260,30 +257,31 @@ describe("the operational tree of a workflow with a phase or a list", () => {
     expect(restateWorkflowView(flat, plain).tree).toEqual(flat.tree);
   });
 
-  it("plans a list as one pending phase per phase of its stream before it reads its items, and gives each phase one agent per item after", () => {
-    const launch = mapControl();
+  it("projects list phases from launch through expansion, a failed item and the settled join", () => {
+    const control = mapControl();
+    const launch = flattenWorkflowView(control, mapBindings).tree;
     expect(shownMap(launch)).toEqual(["plan:pending", "implement:pending", "review:pending", "tail:pending"]);
-    expect(workflowTree(launch).nodes.map(({ id, kind, parentId }) => [id, kind, parentId])).toEqual([
+    expect(launch.nodes.map(({ id, kind, parentId }) => [id, kind, parentId])).toEqual([
       [`${PLAN}:phase`, "phase", null], [PLAN, "agent", `${PLAN}:phase`], [IMPLEMENT, "phase", null], [REVIEW, "phase", null], [`${TAIL}:phase`, "phase", null], [TAIL, "agent", `${TAIL}:phase`],
     ]);
     expect(nodeOf(launch, IMPLEMENT)).toMatchObject({ disposition: "pending", form: "list", phaseId: "implement", list: { id: MAP_GROUP, expanded: false } });
     expect(nodeOf(launch, REVIEW)).not.toHaveProperty("join");
     // A workflow that can no longer run plans nothing it would wait for.
-    expect(shownMap({ ...launch, status: "failed" })).toEqual(["plan:pending", "implement:skipped", "review:skipped", "tail:pending"]);
+    expect(shownMap(workflowTree({ ...control, status: "failed" }))).toEqual(["plan:pending", "implement:skipped", "review:skipped", "tail:pending"]);
 
-    const expanded = drive(launch, mapOutcome(items("a", "b")), (committed) => committed.graph.nodes.some(({ kind }) => kind === "item"));
-    expect(shownMap(expanded)).toEqual(["plan:completed", "implement:pending", "implement:pending", "review:pending", "review:pending", "tail:pending"]);
+    const outcome = mapOutcome(items("a", "b", "c"), new Set([attemptOf(stage(2, 1))]));
+    const planned = drive(control, outcome, (committed) => committed.graph.nodes.some(({ kind }) => kind === "item"));
+    const expanded = flattenWorkflowView(planned, mapBindings).tree;
+    expect(shownMap(expanded)).toEqual(["plan:completed", "implement:pending", "implement:pending", "implement:pending", "review:pending", "review:pending", "review:pending", "tail:pending"]);
     expect(nodeOf(expanded, stage(2, 1))).toMatchObject({ kind: "agent", label: "Implement", parentId: IMPLEMENT, attempts: 1, currentAttemptId: attemptOf(stage(2, 1)), item: { nodeId: branch(2), key: "b", label: "Item b", ordinal: 2, text: '{"id":"b","title":"Item b"}' } });
     expect(nodeOf(expanded, stage(2, 2))).toMatchObject({ kind: "agent", label: "Review", parentId: REVIEW, item: { nodeId: branch(2), key: "b" } });
     // Only the last phase of a stream holds its join.
     expect(nodeOf(expanded, IMPLEMENT)).not.toHaveProperty("join");
-    expect(nodeOf(expanded, REVIEW)).toMatchObject({ join: { reducer: "collect@1", state: "pending", slots: 2, completed: 0, failed: 0, pending: 2, missing: 0 } });
-    expect(workflowTree(expanded).currentAgentNodeId).toBe(stage(1, 1));
-  });
+    expect(nodeOf(expanded, REVIEW)).toMatchObject({ join: { reducer: "collect@1", state: "pending", slots: 3, completed: 0, failed: 0, pending: 3, missing: 0 } });
+    expect(expanded.currentAgentNodeId).toBe(stage(1, 1));
 
-  it("shows a failed item with its reason while its siblings continue, and a settled join that names every slot", () => {
-    const failing = new Set([attemptOf(stage(2, 1))]);
-    const midway = drive(mapControl(), mapOutcome(items("a", "b", "c"), failing), (committed) => committed.attempts.some(({ state }) => state._tag === "failed"));
+    const failed = drive(planned, outcome, (committed) => committed.attempts.some(({ state }) => state._tag === "failed"));
+    const midway = workflowTree(failed);
     expect(nodeOf(midway, stage(2, 1))).toMatchObject({ disposition: "failed", reason: "summary is required" });
     expect(nodeOf(midway, stage(2, 2))).toMatchObject({ disposition: "skipped" });
     // A completed agent carries its handoff summary; a failed one carries none.
@@ -294,11 +292,12 @@ describe("the operational tree of a workflow with a phase or a list", () => {
     expect(nodeOf(midway, IMPLEMENT)?.disposition).toBe("running");
     expect(nodeOf(midway, REVIEW)).toMatchObject({ disposition: "running", join: { state: "pending", slots: 3, completed: 1, failed: 1, pending: 1, missing: 0 } });
 
-    const settled = drive(midway, mapOutcome(items("a", "b", "c"), failing));
+    const settled = drive(failed, outcome);
     // The failed item agent fails the run once nothing more can run, so a Resume can run it again.
     expect(settled.status).toBe("failed");
-    expect(nodeOf(settled, REVIEW)).toMatchObject({ disposition: "completed", join: { state: "settled", slots: 3, completed: 2, failed: 1, pending: 0, missing: 0 } });
-    expect(workflowTree(settled).currentAgentNodeId).toBeUndefined();
+    const final = workflowTree(settled);
+    expect(nodeOf(final, REVIEW)).toMatchObject({ disposition: "completed", join: { state: "settled", slots: 3, completed: 2, failed: 1, pending: 0, missing: 0 } });
+    expect(final.currentAgentNodeId).toBeUndefined();
   });
 
   it("keeps the interrupted agent current and its phase unfinished in a paused tree", () => {
@@ -316,16 +315,11 @@ describe("the operational tree of a workflow with a phase or a list", () => {
     const launch = wideControl(0);
     const empty = { reducer: "collect@1", slots: 0, completed: 0, failed: 0, pending: 0, missing: 0 };
     const last = "input-mapped:node:1:phase:2";
-    expect(workflowTree(launch).nodes.filter((node) => node.kind === "agent" && node.item !== undefined)).toEqual([]);
-    expect(workflowTree(launch).nodes.find(({ id }) => id === last)).toMatchObject({ join: { ...empty, state: "pending" } });
+    const tree = workflowTree(launch);
+    expect(tree.nodes.filter((node) => node.kind === "agent" && node.item !== undefined)).toEqual([]);
+    expect(nodeOf(tree, last)).toMatchObject({ join: { ...empty, state: "pending" } });
     const folded = prepareExecution(launch).control;
     expect(workflowTree(folded).nodes.find(({ id }) => id === last)).toMatchObject({ disposition: "completed", join: { ...empty, state: "settled" } });
-  });
-
-  it("makes a phase of named agents a parallel phase, and phases of one agent single phases", () => {
-    const forms = (committed: CommittedWorkflowControl) => workflowTree(committed).nodes.flatMap((node) => node.kind === "phase" ? [`${node.phaseId}:${node.form}`] : []);
-    expect(forms(phaseControl(true))).toEqual(["build:parallel", "tail:single"]);
-    expect(forms(phaseControl(false))).toEqual(["implement:single", "review:single", "tail:single"]);
   });
 
   it("projects about 85 items in manifest order, each with its own agents", () => {

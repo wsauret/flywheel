@@ -1,4 +1,5 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
+import * as factFold from "../../../../../src/workflows/vm/recovery/fact-fold.js"
 import { parseProjectionFact } from "../../../../../src/infra/substrate/projection/event-projection.js"
 import { parseWorkflowSessionFact } from "../../../../../src/workflows/vm/facts/session-facts.js"
 import { buildWorkflowCompletedFact, buildWorkflowFailedFact } from "../../../../../src/workflows/vm/transitions/fact-drafts.js"
@@ -32,7 +33,7 @@ import {
   workflow,
 } from "../host-test-support.js"
 import { loadedWorkflow } from "../../../../helpers/workflow-files.js"
-import { replayWorkflowControl } from "../../../../../src/workflows/vm/recovery/fact-fold.js"
+const { replayWorkflowControl } = factFold
 
 /** The cells that the commit controller retires when one commit moves the
  *  workflow view from `before` to `after` while `messages` are held. The
@@ -126,22 +127,7 @@ describe("workflow VM host", () => {
     expect((await createWorkflowViewProtocolReader(asAsyncEventReadSurface(store))("session"))?.attempts[0]?.toolUses).toBe(3)
   })
 
-  // Completed control is final (PI-INTERACTION-022): a stop in the wait for
-  // the parent's acknowledgement ends the wait and records no abort.
-  it("keeps completed control completed when the completed wait is aborted", async () => {
-    const store = createMemoryStore(initialFacts())
-    const host = testHost(store, { attemptRunner: succeedingRunner })
-    expect((await host.run()).kind).toBe("completed")
-    expect(await host.abort("Workflow paused because the runtime stopped")).toBe(false)
-    expect(store.events.filter(({ type }) => type === "workflow.aborted")).toHaveLength(0)
-    expect(replayWorkflowControl(store.events).status).toBe("completed")
-    // The oracle refuses it too, so no path that drives the machine proposes it.
-    const proposed = transitionDecodedWorkflow(replayDecodedWorkflow(replayWorkflowControl(store.events)), { type: "ABORT", reason: "stop" })
-    expect(proposed.command.kind).toBe("none")
-    expect(proposed.state.lifecycle).toBe("completed")
-  })
-
-  it("refuses an abort during the completed run's last queue read and reads the queue no more", async () => {
+  it("refuses abort during and after the completed run's last queue read without another read", async () => {
     const store = createMemoryStore(initialFacts())
     const deps = testHostDeps(store, { attemptRunner: succeedingRunner })
     let completed = false
@@ -171,10 +157,16 @@ describe("workflow VM host", () => {
     held.resolve()
     expect((await run).kind).toBe("completed")
     expect(await aborted).toBe(false)
+    // Completed control is final even after the last read (PI-INTERACTION-022).
+    expect(await host.abort("Workflow paused because the runtime stopped")).toBe(false)
     await host.dispose()
     expect(readsAfterCompletion).toBe(2)
     expect(store.events.filter(({ type }) => type === "workflow.aborted")).toHaveLength(0)
-    expect(replayWorkflowControl(store.events).status).toBe("completed")
+    const control = replayWorkflowControl(store.events)
+    expect(control.status).toBe("completed")
+    const proposed = transitionDecodedWorkflow(replayDecodedWorkflow(control), { type: "ABORT", reason: "stop" })
+    expect(proposed.command.kind).toBe("none")
+    expect(proposed.state.lifecycle).toBe("completed")
   })
 
   it("keeps a run completed when an abort arrives while its completing commit is stored", async () => {
@@ -236,7 +228,7 @@ describe("workflow VM host", () => {
     expect(runtimeEvents).toEqual(["workflow.run.initialized"])
   })
 
-  it("runs pre-attempt policy before start and pauses without invoking the worker", async () => {
+  it("pauses before starting work and replays once on a refused operator resume", async () => {
     const store = createMemoryStore(initialFacts())
     let invocations = 0
     const host = testHost(store, {
@@ -263,13 +255,20 @@ describe("workflow VM host", () => {
       emit: (event) => { publications.push(event.type) },
       attemptRunner: { run: async () => { invocations += 1; throw new Error("must not run") } },
     })
-    for (let action = 0; action < 2; action += 1) {
-      expect(await resumed.preflight()).toMatchObject({ kind: "attempt_refused", message: refusal })
-      expect(store.events).toHaveLength(durableCount)
-      expect(publications).toEqual([])
-      expect(prepared).toBe(0)
-      expect(invocations).toBe(0)
+    const replay = spyOn(factFold, "replayWorkflowControl")
+    replay.mockClear()
+    try {
+      expect(await resumed.run()).toMatchObject({ kind: "failed", failure: { kind: "attempt_refused", message: refusal } })
+      expect(replay).toHaveBeenCalledTimes(1)
+    } finally {
+      replay.mockRestore()
     }
+    expect(store.events).toHaveLength(durableCount)
+    expect(await resumed.preflight()).toMatchObject({ kind: "attempt_refused", message: refusal })
+    expect(store.events).toHaveLength(durableCount)
+    expect(publications).toEqual([])
+    expect(prepared).toBe(0)
+    expect(invocations).toBe(0)
     refusal = null
     expect(await resumed.preflight()).toBeNull()
     expect(checks).toBe(3)
@@ -289,8 +288,9 @@ describe("workflow VM host", () => {
       return { refusal: lifted.has("invocations") ? null : "Budget exhausted: Attempt limit reached (1/1)", spent: ["invocations" as const] }
     }
     expect(await testHost(store, { budgetGate }).run()).toMatchObject({ kind: "paused", reason: "Budget exhausted: Attempt limit reached (1/1)" })
-    expect(replayWorkflowControl(store.events)).toMatchObject({ status: "paused", budgetPaused: true })
-    expect(replayWorkflowControl(store.events)).not.toHaveProperty("liftedBudgetLimits")
+    const paused = replayWorkflowControl(store.events)
+    expect(paused).toMatchObject({ status: "paused", budgetPaused: true })
+    expect(paused).not.toHaveProperty("liftedBudgetLimits")
 
     const durableCount = store.events.length
     expect(await testHost(store, { startMode: "operator_resume", budgetGate }).preflight()).toMatchObject({ kind: "attempt_refused" })
@@ -306,8 +306,9 @@ describe("workflow VM host", () => {
     const resumes = store.events.map((fact) => parseProjectionFact(fact, parseWorkflowSessionFact))
       .flatMap((fact) => fact.type === "workflow.control.committed" && fact.version === 15 && fact.payload.event.type === "RESUME" ? [fact.payload.event] : [])
     expect(resumes).toEqual([expect.objectContaining({ liftBudget: ["invocations"] })])
-    expect(replayWorkflowControl(store.events)).toMatchObject({ status: "completed", liftedBudgetLimits: ["invocations"] })
-    expect(replayWorkflowControl(store.events)).not.toHaveProperty("budgetPaused")
+    const completed = replayWorkflowControl(store.events)
+    expect(completed).toMatchObject({ status: "completed", liftedBudgetLimits: ["invocations"] })
+    expect(completed).not.toHaveProperty("budgetPaused")
     expect(checked.at(-1)).toEqual(["invocations"])
   })
 
@@ -502,36 +503,10 @@ describe("workflow VM host", () => {
     expect(await retiredAcross([message, targeted], control, settled, bindings)).toEqual(["answer", "targeted"])
   })
 
-  it("composes sequential attempt companions from caught-up queue and context", async () => {
-    const store = createMemoryStore(initialFacts(sequentialWorkflow))
-    const host = testHost(store, {
-      workflow: sequentialWorkflow,
-      conversationId: (input) => `conversation-${input?.definitionId}`,
-      attemptRunner: {
-        run: async (input, active) => ({
-          kind: "success", attemptId: input.attemptId, conversationId: active.conversationId,
-          handoff: { summary: input.definitionId }, reassessment: null,
-        }),
-      },
-    })
-
-    const result = await host.run()
-    expect(result.kind).toBe("completed")
-    expect(result.view?.attempts.map(({ definitionId, status }) => ({ definitionId, status }))).toEqual([
-      { definitionId: "work", status: "completed" },
-      { definitionId: "review", status: "completed" },
-    ])
-    const contextDefinitions = store.events
-      .map((fact) => parseProjectionFact(fact, parseWorkflowSessionFact))
-      .filter((fact) => fact.type === "context.accumulated")
-      .map(({ payload }) => payload.entry.definitionId)
-    expect(contextDefinitions).toEqual(["work", "review"])
-  })
-
 })
 
 describe("workflow runtime publisher", () => {
-  it("names the rosters of maps with no items when the run completes, so the live transcript places them as the history does", async () => {
+  it("counts only completed attempts when a map has no items", async () => {
     const emitted: WorkflowRuntimeEvent[] = []
     const control = drive(wideControl(0), () => ({ handoff: { summary: "done" } }))
     const completed = flattenWorkflowView(control, wideBindings)

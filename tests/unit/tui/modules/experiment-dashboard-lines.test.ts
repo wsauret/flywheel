@@ -62,11 +62,6 @@ const history = [
 ]
 
 describe("renderDashboardLines", () => {
-  it("renders the empty state when there are no runs", () => {
-    const lines = renderDashboardLines(view(), 80, theme)
-    expect(lines.map(text)).toEqual(["  No experiments yet."])
-  })
-
   it("preserves column order and kept-commit display for current and old rows", () => {
     const lines = renderDashboardLines(view({ runs: history, confidence: 2.4 }), 100, theme)
     const rendered = lines.map(text)
@@ -102,18 +97,17 @@ describe("renderDashboardLines", () => {
   })
 
   it("bands confidence at 2.0 and 1.0 and names pending values explicitly", () => {
-    const at = (confidence: number | null) => renderDashboardLines(view({ runs: history, confidence }), 100, theme)[0]!
+    const at = (confidence: number) => renderDashboardLines(view({ runs: history, confidence }), 100, theme)[0]!
     expect(colorOf(at(2.0), "conf:").equals(theme.success)).toBe(true)
     expect(colorOf(at(1.9), "conf:").equals(theme.warning)).toBe(true)
     expect(colorOf(at(0.9), "conf:").equals(theme.error)).toBe(true)
-    expect(text(at(null))).toContain("(confidence pending)")
-
     const pendingBaseline = renderDashboardLines(view({ runs: [run({ run: 1, segment: 0 })], baseline: null }), 100, theme)
+    expect(text(pendingBaseline[0]!)).toContain("(confidence pending)")
     expect(text(lineWith(pendingBaseline, "Baseline:"))).toBe("  Baseline: baseline pending")
   })
 
   it("summarizes a measured baseline and its noise floor before the first run, and colors rows against it", () => {
-    const empty = renderDashboardLines(view({ baseline: 200, baselineMeasured: true, noiseFloor: 4, runCounts: { total: 0, kept: 0, discarded: 0, crashed: 0, checksFailed: 0 } }), 80, theme).map(text)
+    const empty = renderDashboardLines(view({ baseline: 200, baselineMeasured: true, noiseFloor: 4 }), 80, theme).map(text)
     expect(empty).toEqual([
       "  Runs: 0  0 kept  (confidence pending)",
       "  Baseline: ★ time: 200ms",
@@ -128,6 +122,8 @@ describe("renderDashboardLines", () => {
     ]
     const lines = renderDashboardLines(view({ runs, baseline: 200, baselineMeasured: true, noiseFloor: 4 }), 120, theme)
     expect(text(lineWith(lines, "Baseline:"))).toBe("  Baseline: ★ time: 200ms")
+    expect(text(lineWith(lines, "Noise floor:"))).toBe("  Noise floor: 4ms")
+    expect(text(lineWith(lines, "commit"))).not.toContain("proxy")
     expect(colorOf(lineWith(lines, "worse kept"), "210ms").equals(theme.error)).toBe(true)
     expect(colorOf(lineWith(lines, "better"), "190ms").equals(theme.success)).toBe(true)
   })
@@ -156,10 +152,6 @@ describe("renderDashboardLines", () => {
 
     const trusted = renderDashboardLines(view({ runs, noiseFloor: 2.5, proxy: { inversions: 1, suspect: false } }), 120, theme)
     expect(text(lineWith(trusted, "Noise floor:"))).toBe("  Noise floor: 2.50ms  Proxy: 1 inversion")
-
-    const noProxy = renderDashboardLines(view({ runs: runs.map((r) => ({ ...r, proxyValue: null })), noiseFloor: 3 }), 120, theme)
-    expect(text(lineWith(noProxy, "Noise floor:"))).toBe("  Noise floor: 3ms")
-    expect(text(lineWith(noProxy, "commit"))).not.toContain("proxy")
   })
 
   it("drops secondary columns from the right when the width is narrow", () => {

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { KernelToolDeps } from "../../../../../../src/orchestration/agent-runtime/tools/kernel-tool-deps.js";
 import { callerToolGrant, planToolExposure } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.js";
 import { executePreparedTool, prepareToolCall } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-dispatch.js";
-import { testBaseTools, testCapabilityModules, testRuntimeConfigCapture, plannedRequest, admitEveryTool } from "../../../../../helpers/request-tool-surface.js";
+import { testCapabilityModules, testRuntimeConfigCapture, plannedRequest, admitEveryTool } from "../../../../../helpers/request-tool-surface.js";
 import type { HandoffToolSchema } from "../../../../../../src/orchestration/agent-runtime/tools/sessions/handoff-tool-schema.js";
 import { buildSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/request/prompt/system-prompt.js";
 import { renderSystemPrompt, stableSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
@@ -29,7 +29,6 @@ import { composeFirstPartyModules } from "../../../../../../src/orchestration/mo
 import { SHIPPED_MODULES } from "../../../../../../scripts/shipped-modules.js";
 import { createToolRegistry } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-catalog.js";
 import { DEVELOPMENT_MODULES } from "../../../../../../src/orchestration/development-modules.js";
-import { learningReviewToolNames } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-registry.js";
 import { createIosSimulatorTool } from "../../../../../../src/orchestration/modules/development/ios-simulator-tool.js";
 import { createRequestToolSurface } from "../../../../../../src/orchestration/agent-runtime/request/request-tool-surface.js";
 import { DEFAULT_MODEL_INTERACTION_PROFILE, resolveModelInteractionProfile } from "../../../../../../src/orchestration/agent-runtime/request/prompt/model-interaction-profile.js";
@@ -101,25 +100,16 @@ function decisionProperties(planned: Awaited<ReturnType<typeof planToolExposure>
 }
 
 describe("planToolExposure", () => {
-  it("omits handoff when no handoff capture is configured", async () => {
-    const planned = await plan();
-    expect(planned.tools.has("handoff")).toBe(false);
-    expect(planned.omitted).toEqual(expect.arrayContaining([
-      expect.objectContaining({ name: "handoff", reason: expect.stringContaining("no handoff capture") }),
-    ]));
-  });
-
-  it("keeps the stub handoff when a handoff capture is configured", async () => {
-    expect((await plan({ handoff: {} })).tools.has("handoff")).toBe(true);
-  });
-
-  it("replaces handoff with a schema-bound variant when a handoff schema is provided", async () => {
+  it("binds the handoff validation schema without advertising the private fields", async () => {
     const schema: HandoffToolSchema = {
-      input: { type: "object", properties: { summary: { type: "string" } }, required: ["summary"] },
+      input: { type: "object", properties: { verdict: { type: "string" } }, required: ["verdict"] },
     };
-    const handoff = (await plan({ handoff: { schema } })).tools.get("handoff");
-    expect(handoff).toBeDefined();
-    expect(handoff?.inputSchema).toMatchObject({ properties: { summary: expect.anything() } });
+    const { tools } = await plan({ handoff: { schema } });
+    expect(tools.get("handoff")?.inputSchema).toEqual({ type: "object", properties: { summary: { type: "string" } }, additionalProperties: true });
+    const call = prepareToolCall({ id: "missing-verdict", name: "handoff", input: {} }, tools, admitEveryTool);
+    const result = await executePreparedTool(call, makeContext({ handoff: { onContent: () => { throw new Error("unexpected capture"); } } }));
+    expect(result.outcome).toBe("error");
+    expect(result.content).toContain("Handoff is missing required top-level fields: verdict.");
   });
 
   it("grants background management after allowlist filtering", async () => {
@@ -127,7 +117,6 @@ describe("planToolExposure", () => {
     const background = (await plan({ backgroundTasks, capabilities: ALL_CAPABILITIES }, [], { selected: new Set(["read"]) })).tools.get("process");
 
     expect(background).toBeDefined();
-    expect(testBaseTools().has("process")).toBe(false);
     expect(await background!.execute({ action: "list" }, makeContext())).toEqual({
       content: "No managed processes and no children. Other sessions of this project are in list_sessions.",
       outcome: "ok",
@@ -159,46 +148,26 @@ describe("planToolExposure", () => {
     expect(candidate.omitted).toContainEqual({ name: "benchmark", reason: "not in selected allowlist" });
   });
 
-  it("exposes a runnable skill tool that loads a package's canonical context", async () => {
-    const skill = (await plan({
-      capabilities: ALL_CAPABILITIES,
-      skills: skillRevision([testSkill("alpha", { body: "Alpha procedure." })]),
-    })).tools.get("skill");
-    expect(skill).toBeDefined();
-
-    const result = await skill!.execute({ action: "load", skill_id: "alpha" }, makeContext({ capabilities: () => true }));
-
-    expect(result.outcome).toBe("ok");
-    expect(result.content).toContain("Alpha procedure.");
-    expect(result.content).not.toContain("## Direct Execution");
-  });
-
-  it("pins skill execution to each planned request revision", async () => {
-    const first = testSkill("first");
+  it("pins the advertised skill roster and execution to the same request revision despite tool selection", async () => {
+    const first = testSkill("first", { body: "First procedure." });
+    const firstRevision = skillRevision([first, testSkill("private", { modelInvocable: false })]);
+    const oldRequest = await plan({ capabilities: ALL_CAPABILITIES, skills: firstRevision }, [], { selected: new Set(["read"]) });
     const second = testSkill("second");
-    const firstRevision = publishSkillRevision(1, new Map([[first.id, first]]));
-    let current = firstRevision;
-    const oldRequest = await plan({ capabilities: ALL_CAPABILITIES, skills: current });
-
-    current = publishSkillRevision(2, new Map([[second.id, second]]));
+    const current = publishSkillRevision(2, new Map([[second.id, second]]));
+    const nextRequest = await plan({ capabilities: ALL_CAPABILITIES, skills: current });
     const oldTool = oldRequest.tools.get("skill");
     expect(oldRequest.skillRegistry).toBe(firstRevision);
-    expect((await oldTool!.execute({ action: "load", skill_id: "first" }, makeContext({ capabilities: () => true }))).outcome).toBe("ok");
+    expect(oldTool?.promptCatalog).toContain("- first: ");
+    expect(oldTool?.promptCatalog).not.toContain("- private: ");
+    const result = await oldTool!.execute({ action: "load", skill_id: "first" }, makeContext({ capabilities: () => true }));
+    expect(result.outcome).toBe("ok");
+    expect(result.content).toContain("First procedure.");
+    expect(result.content).not.toContain("## Direct Execution");
     expect((await oldTool!.execute({ action: "load", skill_id: "second" }, makeContext({ capabilities: () => true }))).outcome).toBe("error");
 
-    const nextRequest = await plan({ capabilities: ALL_CAPABILITIES, skills: current });
+    expect(nextRequest.tools.get("skill")?.promptCatalog).toContain("- second: ");
     expect(nextRequest.skillRegistry).toBe(current);
     expect((await nextRequest.tools.get("skill")!.execute({ action: "load", skill_id: "second" }, makeContext({ capabilities: () => true }))).outcome).toBe("ok");
-  });
-
-  it("filters down to the explicit selected set without mutating the base registry", async () => {
-    const planA = await plan({}, [], { selected: new Set(["read", "search"]) });
-    expect([...planA.tools.keys()]).toEqual(expect.arrayContaining(["read", "search"]));
-    expect(planA.tools.has("bash")).toBe(false);
-    // Subsequent calls with different selections see the same base: selection
-    // is per-turn, never mutates the static map.
-    const planB = await plan();
-    expect(planB.tools.has("bash")).toBe(true);
   });
 
   it("keeps the no-tool profile empty despite ambient, handoff, and nested module authority", async () => {
@@ -270,47 +239,26 @@ describe("planToolExposure", () => {
     });
   });
 
-  it("omits the workflow tool in OFF and names capability policy as the reason", async () => {
-    const planned = await plan({ capabilities: ALL_CAPABILITIES, askUser: askUserController() }, [["workflows", workflowsRuntime("off")]]);
-
-    expect(planned.tools.has("workflow")).toBe(false);
-    expect(planned.omitted).toContainEqual({ name: "workflow", reason: "workflows is turned off. Turn it on in Settings, or remove it from disabled_modules in flywheel.toml" });
-    expect(decisionProperties(planned)).toBeUndefined();
-  });
-
-  it("advertises the workflow_launch decision in ASK only", async () => {
-    const ask = await plan({ capabilities: ALL_CAPABILITIES, askUser: askUserController() }, [["workflows", workflowsRuntime("ask")]]);
-    const on = await plan({ capabilities: ALL_CAPABILITIES, askUser: askUserController() }, [["workflows", workflowsRuntime("on")]]);
-
+  it("advertises workflow_launch only when the workflow needs Ask User approval", async () => {
+    const kernel = { capabilities: ALL_CAPABILITIES, askUser: askUserController() };
+    const ask = await plan(kernel, [["workflows", workflowsRuntime("ask")]]);
+    expect(ask.tools.has("workflow")).toBe(true);
     expect(Object.keys(decisionProperties(ask) ?? {})).toEqual(["workflow_launch"]);
+
+    const on = await plan(kernel, [["workflows", workflowsRuntime("on")]]);
+    expect(on.tools.has("workflow")).toBe(true);
     expect(decisionProperties(on)).toBeUndefined();
+
+    const off = await plan(kernel, [["workflows", workflowsRuntime("off")]]);
+    expect(off.tools.has("workflow")).toBe(false);
+    expect(off.omitted).toContainEqual({ name: "workflow", reason: "workflows is turned off. Turn it on in Settings, or remove it from disabled_modules in flywheel.toml" });
+    expect(decisionProperties(off)).toBeUndefined();
   });
 
-  it("exposes workflows only for executable mode and Ask User combinations", async () => {
-    const cases = [
-      { mode: "ask", askUser: true, exposed: true },
-      { mode: "ask", askUser: false, exposed: false },
-      { mode: "on", askUser: true, exposed: true },
-      { mode: "on", askUser: false, exposed: true },
-      { mode: "off", askUser: true, exposed: false },
-      { mode: "off", askUser: false, exposed: false },
-    ] as const;
-
-    for (const entry of cases) {
-      const planned = await plan({
-        capabilities: ALL_CAPABILITIES,
-        ...(entry.askUser ? { askUser: askUserController() } : {}),
-      }, [["workflows", workflowsRuntime(entry.mode)]]);
-      expect(planned.tools.has("workflow"), `${entry.mode}/${entry.askUser}`).toBe(entry.exposed);
-    }
-  });
-
-  it("never advertises the retired global skill decision", async () => {
-    const withWrites = await plan({ capabilities: ALL_CAPABILITIES, askUser: askUserController() }, [["learning", learningRuntime()]]);
-    const withoutWrites = await plan({ capabilities: ALL_CAPABILITIES, askUser: askUserController() });
-
-    expect(decisionProperties(withWrites)).toBeUndefined();
-    expect(decisionProperties(withoutWrites)).toBeUndefined();
+  it("withholds Ask-mode workflows without Ask User", async () => {
+    const planned = await plan({ capabilities: ALL_CAPABILITIES }, [["workflows", workflowsRuntime("ask")]]);
+    expect(planned.tools.has("workflow")).toBe(false);
+    expect(planned.omitted).toContainEqual({ name: "workflow", reason: expect.stringContaining("requires the Ask User capability") });
   });
 
   it("writes a global skill through its learning runtime without Ask User", async () => {
@@ -335,6 +283,7 @@ describe("planToolExposure", () => {
         askUser,
         userDataRoot: join(root, "request"),
       }, [["learning", learningRuntime(runtimeRoot)]]);
+      expect(decisionProperties(planned)).toBeUndefined();
       const context = makeContext({
         projectRoot,
         executionCwd: projectRoot,
@@ -369,7 +318,6 @@ describe("planToolExposure", () => {
       finalizeSkillPublication: async () => {},
     };
     const owners = [
-      { name: "skill_manage", runtime: ["learning", learningRuntime()] },
       { name: "definition_overrides", runtime: ["definition-overrides", definitionOverrides] },
       { name: "workflow", runtime: ["workflows", workflowsRuntime("ask")] },
     ] as const;
@@ -406,13 +354,6 @@ describe("planToolExposure", () => {
     ]));
   });
 
-  it("grants skill after allowlist filtering and advertises its roster", async () => {
-    const skill = (await plan({ capabilities: ALL_CAPABILITIES, skills: skillRevision([testSkill("pdf-processing")]) }, [], { selected: new Set(["read"]) })).tools.get("skill");
-    expect(skill).toBeDefined();
-    expect(testBaseTools().has("skill")).toBe(false);
-    expect(skill!.promptCatalog).toContain("pdf-processing");
-  });
-
   it("advertises a skill only while the tree's modules make it available", async () => {
     const skills = skillRevision([testSkill("pdf-processing"), testSkill("dispatching", { agents: ["advisor"] })]);
     const roster = async (disabled: readonly ModuleId[]) => (await plan({ capabilities: ALL_CAPABILITIES, skills, moduleSnapshot: composeFirstPartyModules(undefined, disabled) }))
@@ -423,54 +364,25 @@ describe("planToolExposure", () => {
     expect(withoutSubagents).toContain("- pdf-processing: ");
     expect(withoutSubagents).not.toContain("- dispatching: ");
   });
-
-  it("pins one skill revision for the advertised roster and request metadata", async () => {
-    const revision = skillRevision([testSkill("fly.code-review"), testSkill("private", { modelInvocable: false })]);
-    const planned = await plan({ capabilities: ALL_CAPABILITIES, skills: revision });
-
-    expect(planned.skillRegistry).toBe(revision);
-    expect(planned.tools.get("skill")?.promptCatalog).toContain("fly.code-review");
-  });
-
-  it("exposes only the load and resource actions", async () => {
-    const schema = JSON.stringify((await plan({ capabilities: ALL_CAPABILITIES, skills: skillRevision([testSkill("pdf-processing")]) })).tools.get("skill")!.inputSchema);
-
-    expect(schema).not.toContain("query");
-    expect(schema).not.toContain("limit");
-    expect(schema).not.toContain('\\"list\\"');
-    expect(schema).not.toContain("page");
-    expect(schema).toContain("offset");
-  });
 });
 
-describe("a request that owns no capability policy", () => {
-  /** Every optional surface wired, so absence of a policy is the only reason
-   *  any of them could be withheld. */
-  const wired = async () => plan({
+it("keeps core tools but withholds wired optional tools without a capability policy", async () => {
+  const planned = await plan({
     backgroundTasks: createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} }),
     askUser: askUserController(),
     skills: skillRevision([testSkill("pdf-processing")]),
   }, [["learning", learningRuntime()], ["workflows", workflowsRuntime("on")], ["subagents", subagentsRuntime()]]);
 
-  it("advertises no optional tool at all", async () => {
-    const planned = await wired();
-
-    for (const name of ["skill", "memory", "skill_manage", "subagent", "workflow", "process"]) {
-      expect(planned.tools.has(name)).toBe(false);
-    }
-    expect(planned.omitted).toEqual(expect.arrayContaining([
-      { name: "skill", reason: "skills is turned off. Turn it on in Settings, or remove it from disabled_modules in flywheel.toml" },
-      { name: "memory", reason: "learning is turned off. Turn it on in Settings, or remove it from disabled_modules in flywheel.toml" },
-      { name: "subagent", reason: "subagents is turned off. Turn it on in Settings, or remove it from disabled_modules in flywheel.toml" },
-    ]));
-  });
-
-  it("keeps Bash and the other core tools", async () => {
-    const planned = await wired();
-
-    for (const name of STATIC_TOOL_NAMES) expect(planned.tools.has(name)).toBe(true);
-    expect(planned.tools.get("bash")!.description).toContain("Execute a shell command");
-  });
+  for (const name of ["skill", "memory", "skill_manage", "subagent", "workflow", "process"]) {
+    expect(planned.tools.has(name)).toBe(false);
+  }
+  expect(planned.omitted).toEqual(expect.arrayContaining([
+    { name: "skill", reason: "skills is turned off. Turn it on in Settings, or remove it from disabled_modules in flywheel.toml" },
+    { name: "memory", reason: "learning is turned off. Turn it on in Settings, or remove it from disabled_modules in flywheel.toml" },
+    { name: "subagent", reason: "subagents is turned off. Turn it on in Settings, or remove it from disabled_modules in flywheel.toml" },
+  ]));
+  for (const name of STATIC_TOOL_NAMES) expect(planned.tools.has(name)).toBe(true);
+  expect(planned.tools.get("bash")!.description).toContain("Execute a shell command");
 });
 
 describe("chat first-draft review guidance gating", () => {
@@ -555,15 +467,14 @@ describe("native registry planning", () => {
     expect(planned.tools.has("exec")).toBe(false);
   });
 
-  it("keeps ambient papercut tools through explicit selection without granting learning review", async () => {
+  it("keeps ambient papercut tools and limits selection to the current request", async () => {
     const registry = createToolRegistry();
     const planned = await plan({}, [], { selected: new Set(["read"]), registry });
 
     expect([...planned.tools.keys()]).toEqual(["read", "change_directory", "papercut_log", "papercut_dispose"]);
+    expect((await plan({}, [], { registry })).tools.has("bash")).toBe(true);
     expect(registry.get("papercut_log")).toMatchObject({ category: "ambient", capabilities: [], cloneInheritance: "inherit" });
     expect(registry.get("papercut_dispose")).toMatchObject({ category: "ambient", capabilities: [], cloneInheritance: "inherit" });
-    expect(learningReviewToolNames(registry).has("papercut_log")).toBe(false);
-    expect(learningReviewToolNames(registry).has("papercut_dispose")).toBe(false);
   });
 });
 
@@ -590,6 +501,12 @@ describe("every registered tool schema", () => {
       ["development", developmentRuntime()],
       ["mcp", mcpRuntimeOver(mcpPortsOver([]))],
     ]);
+    // The skill tool advertises loading, resource reading and child scripts only.
+    const schema = asRecord(planned.tools.get("skill")?.inputSchema);
+    const properties = asRecord(schema?.properties);
+    expect(Object.keys(properties ?? {}).sort()).toEqual(["action", "input", "offset", "path", "script", "skill_id"]);
+    expect(properties?.action).toMatchObject({ enum: ["load", "resource", "child-run"] });
+
     const owner = await createRequestToolSurface(() => plannedRequest(planned), () => sourceModules, testRuntimeConfigCapture);
     const surface = await owner.resolve();
     const prompt = await surface.prepareStablePrompt(() => stableSystemPrompt("prompt"), DEFAULT_MODEL_INTERACTION_PROFILE);
@@ -601,11 +518,11 @@ describe("every registered tool schema", () => {
 
   // The message tools are the only channel from a child to its parent, so no
   // session kind, persona allowlist, or step binding scope removes them.
-  const sessionKinds: readonly (readonly [string, KernelToolDeps["purpose"], ReadonlySet<string> | undefined])[] = [["a root chat", { kind: "interactive-chat" }, undefined],
+  const sessionKinds: readonly (readonly [string, KernelToolDeps["purpose"], ReadonlySet<string>])[] = [
     ["a subagent with a narrow persona allowlist", { kind: "subagent", renderAs: "subagent", parentToolUseId: "tool-1" }, new Set(["read"])],
     ["a workflow step whose binding grants no scoped tool", { kind: "workflow-agent", briefScope: { briefId: "fly.implement" }, workflowAttemptId: "step-1" }, new Set<string>()]];
   it.each(sessionKinds)("materializes both message tools with an object root in %s", async (_name, purpose, selected) => {
-    const planned = await plan({ capabilities: ALL_CAPABILITIES, sessions: sessionMessaging, purpose }, [], selected ? { selected } : {});
+    const planned = await plan({ capabilities: ALL_CAPABILITIES, sessions: sessionMessaging, purpose }, [], { selected });
     const surface = await (await createRequestToolSurface(() => plannedRequest(planned), testCapabilityModules, testRuntimeConfigCapture)).resolve();
     const { definitions } = await surface.prepareStablePrompt(() => stableSystemPrompt("prompt"), DEFAULT_MODEL_INTERACTION_PROFILE);
     for (const name of ["message_session", "list_sessions"]) expect(definitions.find((definition) => definition.name === name)?.input_schema).toMatchObject({ type: "object" });

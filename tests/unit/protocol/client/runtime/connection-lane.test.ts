@@ -51,32 +51,15 @@ describe("runtime connection lanes", () => {
     }
   })
 
-  test("the subscription is the first write of a lane, and a call the lane opens with follows it with no wait for the runtime", async () => {
+  test("a lane writes its subscription, watches and transcript read before other calls without waiting for a frame", async () => {
     const runtime = await heartbeatRuntime()
     const connection = createRuntimeConnection({ socket: runtime.client })
-    const lanes: number[] = []
     try {
+      const lanes: number[] = []
       connection.onLane((lane) => {
         lanes.push(lane)
-        void connection.query({ type: "commandUsageSnapshot" })
+        void settled(connection.query({ type: "commandUsageSnapshot" }))
       })
-      connection.subscribe(() => {})
-      await waitFor(() => runtime.arrivals.length === 2)
-      assert.deepEqual(runtime.arrivals, ["events", "query:commandUsageSnapshot"])
-      // The runtime has sent no frame: the lane opened on the write alone.
-      assert.equal(connection.state, "connecting")
-      assert.deepEqual(lanes, [1])
-    } finally {
-      await connection.close()
-      await runtime.close()
-    }
-  })
-
-  test("the output watch statement leads the burst a lane opens with, and the transcript read follows it", async () => {
-    const runtime = await heartbeatRuntime()
-    const connection = createRuntimeConnection({ socket: runtime.client })
-    try {
-      connection.onLane(() => { void settled(connection.query({ type: "commandUsageSnapshot" })) })
       connection.onLane(() => {
         connection.watchOutput("s")
         void settled(connection.query({ type: "outputWindow", sessionId: "s", request: { range: { anchor: { kind: "tail" }, maxBlocks: 1, maxBytes: 1 } } }))
@@ -84,6 +67,8 @@ describe("runtime connection lanes", () => {
       connection.subscribe(() => {})
       await waitFor(() => runtime.arrivals.length === 4)
       assert.deepEqual(runtime.arrivals, ["events", "dispatch:output.watch:s", "query:outputWindow", "query:commandUsageSnapshot"])
+      assert.equal(connection.state, "connecting")
+      assert.deepEqual(lanes, [1])
     } finally {
       await connection.close()
       await runtime.close()

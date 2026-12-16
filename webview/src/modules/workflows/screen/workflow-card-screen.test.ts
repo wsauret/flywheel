@@ -186,15 +186,16 @@ test("the full-size card says why a changed definition stops the run and offers 
     assert.match(drifted.text(), /The implement workflow cannot continue because its definition changed after it started\. These parts changed: the order of its phases\. Restore them, then press Resume, or start a new workflow\./)
     assert.deepEqual(drifted.labels(), ["Resume", "Models"])
   } finally { drifted.dispose() }
-  const damaged = fixture.mountCardScreen({ ...VIEW, state: "paused" }, { admittedActions: ["workflow.restart", "workflow.delete"] })
+  const damaged = fixture.mountCardScreen(VIEW, { admittedActions: ["workflow.restart", "workflow.delete"], durationMs: 51_400 })
   try {
+    assert.match(damaged.text(), /Interrupted · 51s/)
     assert.match(damaged.text(), /Restart runs it again from its recorded request\./)
     damaged.click("Restart")
     assert.deepEqual(damaged.controls, [{ workflowId: "workflow", control: "restart" }])
   } finally { damaged.dispose() }
 })
 
-test("the full-size card's header counts the time the workflow worked, not the time an interrupt held it, and names saved progress that cannot run as interrupted", () => {
+test("the full-size card's header counts active time for interrupted and canceled runs", () => {
   // The phases started at the epoch, so a wall-clock span would read years.
   const interrupted = fixture.mountCardScreen(VIEW, {
     admittedActions: ["workflow.resume", "workflow.stop"], durationMs: 51_400,
@@ -204,10 +205,6 @@ test("the full-size card's header counts the time the workflow worked, not the t
     assert.match(interrupted.text(), /Interrupted · 51s/)
     assert.doesNotMatch(interrupted.text(), /tokens|10k/)
   } finally { interrupted.dispose() }
-  const damaged = fixture.mountCardScreen(VIEW, { admittedActions: ["workflow.restart", "workflow.stop"], durationMs: 51_400 })
-  try {
-    assert.match(damaged.text(), /Interrupted · 51s/)
-  } finally { damaged.dispose() }
   // A canceled run has no runner to report active time, so the header reads
   // the duration its row recorded.
   const canceled = fixture.mountCardScreen(VIEW, { stoppedBy: "person", admittedActions: [], durationMs: 103_600 })

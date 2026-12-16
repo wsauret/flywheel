@@ -76,13 +76,18 @@ const BASE_PERSONA = {
 };
 
 describe("persona tool grants", () => {
-  it("resolves every bundled persona to an explicit reviewed tool set", () => {
-    const registry = loadStandalonePersonaRegistry(PERSONA_DIR, repoDefinitions().skills(), shippedPersonaToolEntries);
+  const revision = repoDefinitions().captureRevision();
+  const { skills } = revision;
+  const registry = loadStandalonePersonaRegistry(PERSONA_DIR, skills, shippedPersonaToolEntries);
 
+  it("resolves every bundled persona to an explicit reviewed tool set", () => {
+    const readOnly: string[] = [];
     for (const [name, expected] of Object.entries(EXPECTED_PERSONA_TOOLS)) {
       const persona = registry.get(name);
       if (!persona || persona.kind !== "persona") throw new Error(`Missing bundled persona: ${name}`);
       const actual = personaToolNames(persona, registry);
+      if (isReadOnlyPersona(persona)) readOnly.push(name);
+      if (name === "implementer") expect(actual, name).toContain("bash");
       expect(actual.filter((tool) => !OPTIONAL_MODULE_TOOLS.has(tool)), name).toEqual(expected);
       for (const optional of OPTIONAL_MODULE_TOOLS) {
         expect(actual.filter((tool) => tool === optional).length, `${name}:${optional}`).toBeLessThanOrEqual(1);
@@ -90,17 +95,11 @@ describe("persona tool grants", () => {
       }
     }
     // A persona that declares no file edit or write tool is read-only; the general clone and the implementer are not.
-    const readOnly = Object.keys(EXPECTED_PERSONA_TOOLS).filter((name) => { const persona = registry.get(name); return persona !== undefined && isReadOnlyPersona(persona); });
     expect(readOnly).toEqual([...Object.keys(EXPECTED_PERSONA_TOOLS).filter((name) => name === "explorer" || name.startsWith("reviewer-")), "advisor"]);
     expect(isReadOnlyPersona({ kind: "general", name: "general", description: "Clone.", maxTurns: 50 })).toBe(false);
-    // The shipped registry installs the shell, so an implementer can run its tests.
-    const implementer = registry.get("implementer");
-    if (!implementer || implementer.kind !== "persona") throw new Error("Missing bundled persona: implementer");
-    expect(personaToolNames(implementer, registry)).toContain("bash");
   });
 
   it("reaches every bundled reviewer persona through a grant of the reviewer role, and none through an explorer grant", () => {
-    const registry = loadStandalonePersonaRegistry(PERSONA_DIR, repoDefinitions().skills(), shippedPersonaToolEntries);
     const general = registry.get("general");
     const implementer = registry.get("implementer");
     if (!general || !implementer) throw new Error("Missing bundled agent: general or implementer");
@@ -111,7 +110,6 @@ describe("persona tool grants", () => {
   });
 
   it("keeps Advisor private, read-only, and decision-focused", () => {
-    const registry = loadStandalonePersonaRegistry(PERSONA_DIR, repoDefinitions().skills(), shippedPersonaToolEntries);
     const advisor = registry.get("advisor");
     if (!advisor || advisor.kind !== "persona") throw new Error("Missing bundled persona: advisor");
 
@@ -126,8 +124,6 @@ describe("persona tool grants", () => {
   });
 
   it("loads Ship without verification instructions into an isolated publication persona", () => {
-    const skills = repoDefinitions().skills();
-    const registry = loadStandalonePersonaRegistry(PERSONA_DIR, skills, shippedPersonaToolEntries);
     const ship = registry.get("ship");
     if (!ship || ship.kind !== "persona") throw new Error("Missing bundled persona: ship");
 
@@ -166,7 +162,6 @@ describe("persona tool grants", () => {
     // the shell; without it the reviewer can only report that it is blocked.
     ["reviewer-uat", "bash", ["bash"]],
   ] as const)("dispatches %s with %s off, granted its declared tools without that module's", async (name, off, lost) => {
-    const revision = repoDefinitions().captureRevision();
     const persona = revision.personas.get(name);
     if (persona?.kind !== "persona") throw new Error(`Missing bundled persona: ${name}`);
     const prepare = async (disabled: readonly ModuleId[]) => {
@@ -212,7 +207,6 @@ describe("persona tool grants", () => {
   // its composition with Bash on. A declared tool that the child's plan
   // cannot run leaves its grant and its text.
   it.each(["web", "bash"])("drops a declared %s that the child's own plan cannot run from the explorer's grant and its text", async (unusable) => {
-    const revision = repoDefinitions().captureRevision();
     const explorer = revision.personas.get("explorer");
     if (explorer?.kind !== "persona") throw new Error("Missing bundled persona: explorer");
     const prepare = async (runs: (tool: string) => boolean) => {
@@ -238,11 +232,10 @@ describe("persona tool grants", () => {
     const projectDir = temporaryDirectory("project-personas");
     const body = "Report what you find.\n{{if:bash}}\nThis line is literal.\n{{end}}\n{{end}}";
     writeFileSync(join(projectDir, "literal.md"), `---\nname: literal\ndescription: Keeps its markers.\nrole: reviewer\ntools:\n  - read\n---\n${body}\n`);
-    const skills = repoDefinitions().skills();
-    const registry = loadStandalonePersonaRegistry(PERSONA_DIR, skills, shippedPersonaToolEntries, undefined, projectDir);
-    const persona = registry.get("literal");
+    const projectRegistry = loadStandalonePersonaRegistry(PERSONA_DIR, skills, shippedPersonaToolEntries, undefined, projectDir);
+    const persona = projectRegistry.get("literal");
     if (persona?.kind !== "persona") throw new Error("Missing project persona: literal");
-    const prepared = await prepareSubagentTools({ agent: persona, context: makeDispatchContext(), deps: makeDeps({ agentRegistry: registry, skills }), childDepth: 1 });
+    const prepared = await prepareSubagentTools({ agent: persona, context: makeDispatchContext(), deps: makeDeps({ agentRegistry: projectRegistry, skills }), childDepth: 1 });
     if (!prepared.ok) throw new Error(prepared.error.content);
     expect(prepared.task).toContain(body);
   });
@@ -250,8 +243,7 @@ describe("persona tool grants", () => {
   // The benchmark worker receives its persona registry through JSON, and a
   // dispatch narrows a persona's tools through a spread.
   it("renders a bundled persona's markers after a spread or a JSON round trip", () => {
-    const skills = repoDefinitions().skills();
-    const ship = repoDefinitions().personas().get("ship");
+    const ship = revision.personas.get("ship");
     if (ship?.kind !== "persona") throw new Error("Missing bundled persona: ship");
     const rendered = personaInstructions(ship, skills, () => true);
     expect(ship.systemPrompt).toContain("{{if:bash}}");
@@ -263,7 +255,6 @@ describe("persona tool grants", () => {
   });
 
   it("marks each persona that can change no file read-only in the roster, whatever modules are off", async () => {
-    const revision = repoDefinitions().captureRevision();
     const roster = async (disabled: readonly ModuleId[]) => {
       const composition = composeFirstPartyModules(undefined, disabled);
       const fragment = composition.contributions.find((entry) => entry.domain === "promptFragments" && entry.id === "subagent-roster");
@@ -300,7 +291,6 @@ describe("persona tool grants", () => {
       { handoff: { onContent: () => {} }, background },
     );
     const { accountHome, userDataRoot } = testDirectories(process.cwd());
-    const registry = loadStandalonePersonaRegistry(PERSONA_DIR, repoDefinitions().skills(), shippedPersonaToolEntries);
     const explorer = registry.get("explorer");
     if (!explorer || explorer.kind !== "persona") throw new Error("Missing bundled persona: explorer");
     const personaPlan = await planToolExposure({

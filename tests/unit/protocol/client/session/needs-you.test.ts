@@ -6,10 +6,10 @@ const stopped = (sessionId: string, stoppedAt: number): StoppedChat => ({ sessio
 const listed = (...ids: string[]) => ids.map((id) => ({ id }))
 
 describe("selectNeedsYou", () => {
-  test("lists questions newest first, then stopped chats newest first, and counts a chat with both once, as its question", () => {
+  test("lists only visible chats, newest questions first, without repeating a chat as stopped or unread", () => {
     const needs = selectNeedsYou({
-      waiting: { sessions: [{ sessionId: "asked-old", openedAt: 1 }, { sessionId: "both", openedAt: 5 }, { sessionId: "asked-new", openedAt: 9 }] },
-      unread: { stopped: [stopped("stopped-new", 8), stopped("both", 7), stopped("stopped-old", 2)], unread: ["working", "both"], turns: {} },
+      waiting: { sessions: [{ sessionId: "subagent", openedAt: 10 }, { sessionId: "asked-old", openedAt: 1 }, { sessionId: "both", openedAt: 5 }, { sessionId: "asked-new", openedAt: 9 }] },
+      unread: { stopped: [stopped("deleted", 9), stopped("stopped-new", 8), stopped("both", 7), stopped("stopped-old", 2)], unread: ["working", "both", "gone"], turns: {} },
       listed: listed("asked-old", "both", "asked-new", "stopped-new", "stopped-old", "working", "quiet"),
     })
 
@@ -20,15 +20,6 @@ describe("selectNeedsYou", () => {
     expect(needs.count).toBe(5)
     expect([...needs.unread]).toEqual(["working"])
     expect(needs.rows[3]).toEqual({ kind: "stopped", sessionId: "stopped-new", since: 8, stopped: stopped("stopped-new", 8) })
-  })
-
-  test("shows no session that the client does not list", () => {
-    const needs = selectNeedsYou({
-      waiting: { sessions: [{ sessionId: "subagent", openedAt: 1 }] },
-      unread: { stopped: [stopped("deleted", 2)], unread: ["gone"], turns: {} },
-      listed: listed("chat"),
-    })
-    expect(needs).toEqual({ rows: [], unread: new Set(), count: 0 })
   })
 
   test("a view that an older runtime never answered counts as empty and keeps the questions", () => {

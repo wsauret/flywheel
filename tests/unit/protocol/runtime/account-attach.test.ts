@@ -7,7 +7,6 @@ import {
   createAccountModuleAnswerReader,
   encodeAccountAttach,
   encodeAccountAttachResponse,
-  isClientIdentity,
   newAccountAttachCredential,
 } from "../../../../src/protocol/runtime/account-attach";
 
@@ -16,23 +15,20 @@ const identity = "a".repeat(64);
 const bundle = { dir: "/opt/flywheel/webview/editor", identity };
 
 describe("AccountAttach", () => {
-  it("reports every split or coalesced startup phase and preserves trailing RPC bytes", () => {
+  it("reports split and coalesced startup phases before ready and preserves trailing RPC bytes", () => {
     const phases = [{ label: "Preparing workspace state" }, { label: "Upgrading stored facts", progress: { step: 2, total: 3 } }];
-    const wire = encoder.encode(
-      encodeAccountAttachResponse({ kind: "starting" })
-      + phases.map((phase) => encodeServeStatusRecord({ flywheel: "serve.startup.phase", ...phase })).join("")
-      + encodeAccountAttachResponse({ kind: "ready" })
-    );
-    for (const split of [0, 73, wire.length - 4]) {
-      const reported: unknown[] = [];
-      const reader = createAccountAttachResponseReader((phase) => reported.push(phase));
-      if (split > 0) expect(["pending", "starting"]).toContain(reader.push(wire.subarray(0, split)).kind);
-      const rest = new Uint8Array(wire.length - split + 3);
-      rest.set(wire.subarray(split));
-      rest.set([9, 8, 7], wire.length - split);
-      expect(reader.push(rest)).toEqual({ kind: "ready", remainder: Uint8Array.of(9, 8, 7) });
-      expect(reported).toEqual(phases);
-    }
+    const starting = encoder.encode(encodeAccountAttachResponse({ kind: "starting" }));
+    const records = encoder.encode(phases.map((phase) => encodeServeStatusRecord({ flywheel: "serve.startup.phase", ...phase })).join(""));
+    const ready = encoder.encode(encodeAccountAttachResponse({ kind: "ready" }));
+    const protocol = Uint8Array.of(0, 255, 10, 4);
+    const reported: unknown[] = [];
+    const stream = createAccountAttachResponseReader((phase) => reported.push(phase));
+    expect(stream.push(starting)).toEqual({ kind: "starting" });
+    expect(stream.push(records.subarray(0, 7))).toEqual({ kind: "pending" });
+    expect(stream.push(Uint8Array.of(...records.subarray(7), ...ready.subarray(0, -4)))).toEqual({ kind: "pending" });
+    expect(reported).toEqual(phases);
+    expect(stream.push(Uint8Array.of(...ready.subarray(-4), ...protocol))).toEqual({ kind: "ready", remainder: protocol });
+    const wire = Uint8Array.of(...starting, ...records, ...ready);
     expect(createAccountAttachResponseReader().push(wire)).toEqual({ kind: "ready", remainder: new Uint8Array(0) });
     const reader = createAccountAttachResponseReader();
     expect(reader.push(encoder.encode('{"flywheel":"serve.startup.phase","label":"bad","progress":{"step":4,"total":3}}\n')).kind).toBe("failed");
@@ -125,12 +121,6 @@ describe("AccountAttach", () => {
     expect(pathWork).toBe(0);
   });
 
-  it("recognizes a client identity as sixty-four lowercase hex digits", () => {
-    expect(isClientIdentity(identity)).toBe(true);
-    expect(isClientIdentity(identity.toUpperCase())).toBe(false);
-    expect(isClientIdentity(identity.slice(1))).toBe(false);
-  });
-
   it("requires an explicit supported intent", () => {
     const credential = newAccountAttachCredential();
     const reader = createAccountAttachReader({
@@ -152,19 +142,6 @@ describe("AccountAttach", () => {
     expect(reader.push(new Uint8Array(4097).fill(32))).toEqual({ kind: "rejected" });
   });
 
-  it("reads starting and ready responses while preserving coalesced protocol bytes", () => {
-    const reader = createAccountAttachResponseReader();
-    const starting = encoder.encode(encodeAccountAttachResponse({ kind: "starting" }));
-    const ready = encoder.encode(encodeAccountAttachResponse({ kind: "ready" }));
-    const protocol = Uint8Array.of(0, 255, 10, 4);
-    const combined = new Uint8Array(ready.length + protocol.length);
-    combined.set(ready);
-    combined.set(protocol, ready.length);
-
-    expect(reader.push(starting)).toEqual({ kind: "starting" });
-    expect(reader.push(combined)).toEqual({ kind: "ready", remainder: protocol });
-  });
-
   it("reads an explicit failed response", () => {
     const reader = createAccountAttachResponseReader();
     expect(reader.push(encoder.encode(encodeAccountAttachResponse({
@@ -177,9 +154,11 @@ describe("AccountAttach", () => {
     expect(createAccountAttachResponseReader().push(encoder.encode(
       encodeAccountAttachResponse({ kind: "client", bundle }),
     ))).toEqual({ kind: "client", bundle });
-    expect(createAccountAttachResponseReader().push(encoder.encode(
-      `${JSON.stringify({ flywheel: "account.client", dir: "/opt", identity: "short" })}\n`,
-    ))).toEqual({ kind: "failed", error: "Account attach response is malformed" });
+    for (const invalid of [identity.toUpperCase(), identity.slice(1)]) {
+      expect(createAccountAttachResponseReader().push(encoder.encode(
+        encodeAccountAttachResponse({ kind: "client", bundle: { ...bundle, identity: invalid } }),
+      ))).toEqual({ kind: "failed", error: "Account attach response is malformed" });
+    }
   });
 
   it("reads explicit cutover outcomes", () => {

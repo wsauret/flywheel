@@ -29,7 +29,7 @@ describe("profile runtime state owner", () => {
     expect(published).toEqual(["work:new"])
   })
 
-  test("publishes independent profiles regardless of cross-profile completion order", () => {
+  test("keeps out-of-order profiles independent until disposal clears them", async () => {
     const published: string[] = []
     const owner = createProfileRuntimeStateOwner<string>({ publish: (state) => { published.push(`${state.profileId}:${state.snapshot}`) } })
     const work = owner.create("work", () => "work-state")
@@ -41,15 +41,12 @@ describe("profile runtime state owner", () => {
     expect(owner.current("personal")?.snapshot).toBe("personal-state")
     expect(owner.current()?.snapshot).toBe("personal-state")
     expect(published).toEqual(["personal:personal-state", "work:work-state"])
-  })
 
-  test("disposal clears snapshots and rejects later preparation", async () => {
-    const owner = createProfileRuntimeStateOwner<string>()
-    const snapshot = owner.create("work", () => "value")
-    expect(owner.publish(snapshot)).toBe(true)
     await owner.dispose()
 
     expect(owner.current("work")).toBeUndefined()
+    expect(owner.current("personal")).toBeUndefined()
+    expect(owner.current()).toBeUndefined()
     await expect(owner.prepare("work", async () => "after-dispose")).rejects.toThrow("disposed")
   })
 })

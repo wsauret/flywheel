@@ -91,23 +91,21 @@ describe("createExperimentWorktree", () => {
     return { parent, root, commands, create: (goal: string) => createExperimentWorktree({ goal, from, projectRoot: root, run }) }
   }
 
-  test("names a goal without letters or digits experiment, beside the project root", async () => {
-    const { parent, create } = project()
-    expect((await create("?!")).worktree).toEqual({ path: join(parent, "proj-experiment-experiment"), branch: "experiment-loop/experiment", baseCommit: "c0ffee" })
+  test("creates a fallback name beside the project and discards that worktree without force before deleting its branch", async () => {
+    const { parent, commands, create } = project()
+    const { worktree, discard } = await create("?!")
+    const path = join(parent, "proj-experiment-experiment")
+    expect(worktree).toEqual({ path, branch: "experiment-loop/experiment", baseCommit: "c0ffee" })
+
+    commands.length = 0
+    await discard()
+    expect(commands).toEqual([`worktree remove ${path}`, "branch -d experiment-loop/experiment"])
   })
 
   test("numbers past a directory and a branch that already hold the name", async () => {
     const { parent, create } = project({ taken: ["experiment-loop/speed-2"] })
     mkdirSync(join(parent, "proj-experiment-speed"))
     expect((await create("Speed")).worktree).toMatchObject({ path: join(parent, "proj-experiment-speed-3"), branch: "experiment-loop/speed-3" })
-  })
-
-  test("discard removes the worktree without force, then deletes its branch", async () => {
-    const { parent, commands, create } = project()
-    const { discard } = await create("speed")
-    commands.length = 0
-    await discard()
-    expect(commands).toEqual([`worktree remove ${join(parent, "proj-experiment-speed")}`, "branch -d experiment-loop/speed"])
   })
 
   test("refuses a current directory of another repository before it creates anything", async () => {

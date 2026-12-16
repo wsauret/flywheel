@@ -71,31 +71,34 @@ describe("createMemoryStoreConfig", () => {
 });
 
 describe("applyMemoryOperation", () => {
-  it("adds an entry, persists it as the JSON document, and reports usage without echoing entries", async () => {
+  it("publishes the first add once and exposes its text only in the diff", async () => {
     const result = await applyMemoryOperation(config, "project", { action: "add", content: "Prefers tabs." });
 
     expect(result.kind).toBe("written");
     if (result.kind !== "written") throw new Error("expected written");
     expect(result.entryCount).toBe(1);
-    expect(result.usage).toContain("/200 chars");
+    expect(result.usage).toBe("6% - 13/200 chars");
+    expect(result.diff.omissions).toEqual([]);
+    expect(result.diff.files).toMatchObject([{
+      path: memoryStorePath(config, "project"),
+      change: "added",
+      unifiedDiff: expect.stringContaining("Prefers tabs."),
+    }]);
     // Success responses are terminal: no entry list, an explicit stop note. The
     // captured diff is expandable evidence for the user, so it is the one field
     // that holds the entry text.
     const { diff: _diff, ...reported } = result;
     expect(JSON.stringify(reported)).not.toContain("Prefers tabs.");
     expect(readFileSync(memoryStorePath(config, "project"), "utf8")).toBe(document([{ content: "Prefers tabs.", protected: false }]));
-  });
 
-  it("returns success without writing when the exact entry already exists", async () => {
-    await applyMemoryOperation(config, "project", { action: "add", content: "Prefers tabs." });
-    const result = await applyMemoryOperation(config, "project", { action: "add", content: "Prefers tabs." });
-
-    expect(result.kind).toBe("noop");
+    const repeated = await applyMemoryOperation(config, "project", { action: "add", content: "Prefers tabs." });
+    expect(repeated.kind).toBe("noop");
     expect(entriesOnDisk("project")).toEqual(["Prefers tabs."]);
   });
 
-  it("refuses an add that would exceed the limit, returning current entries and a batch instruction", async () => {
-    await applyMemoryOperation(config, "project", { action: "add", content: "a".repeat(120) });
+  it("refuses an oversized add but accepts one that fills the remaining text capacity", async () => {
+    const initial = await applyMemoryOperation(config, "project", { action: "add", content: "a".repeat(120) });
+    expect(initial.kind).toBe("written");
     const result = await applyMemoryOperation(config, "project", { action: "add", content: "b".repeat(120) });
 
     expect(result.kind).toBe("refused");
@@ -104,6 +107,11 @@ describe("applyMemoryOperation", () => {
     expect(result.currentEntries).toEqual(["a".repeat(120)]);
     expect(result.error).toContain("exceed the limit by 40 chars");
     expect(entriesOnDisk("project")).toEqual(["a".repeat(120)]);
+
+    const full = await applyMemoryOperation(config, "project", { action: "add", content: "b".repeat(80) });
+    if (full.kind !== "written") throw new Error("expected written");
+    expect(full.usage).toBe("100% - 200/200 chars");
+    expect(readFileSync(memoryStorePath(config, "project"), "utf8").length).toBeGreaterThan(200);
   });
 
   it("replaces by unique substring and refuses ambiguous matches across distinct entries", async () => {
@@ -131,26 +139,14 @@ describe("applyMemoryOperation", () => {
     expect(result.currentEntries).toEqual(["Something."]);
   });
 
-  it("names the nearest existing entries when old_text is a paraphrase", async () => {
-    await applyMemoryOperation(config, "project", { action: "add", content: "Uses bun for unit tests." });
-    await applyMemoryOperation(config, "project", { action: "add", content: "Prefers dark themes." });
-    const result = await applyMemoryOperation(config, "project", { action: "remove", oldText: "bun runs the unit tests" });
-
-    expect(result.kind).toBe("refused");
-    if (result.kind !== "refused") throw new Error("expected refused");
-    expect(result.error).toContain("closest existing entries");
-    expect(result.matches?.[0]).toContain("Uses bun for unit tests.");
-    expect(result.matches).not.toContain("Prefers dark themes.");
-  });
-
-  it("returns the full nearest entry even when it is longer than the preview width", async () => {
+  it("suggests the full nearest entry and excludes unrelated text when old_text is a paraphrase", async () => {
     const long = `Uses bun for unit tests and expects every shard to finish fast. ${"x".repeat(60)}`;
     await applyMemoryOperation(config, "project", { action: "add", content: long });
+    await applyMemoryOperation(config, "project", { action: "add", content: "Prefers dark themes." });
+
     const result = await applyMemoryOperation(config, "project", { action: "remove", oldText: "bun runs the unit tests" });
 
-    expect(result.kind).toBe("refused");
-    if (result.kind !== "refused") throw new Error("expected refused");
-    expect(result.matches).toEqual([long]);
+    expect(result).toMatchObject({ kind: "refused", error: expect.stringContaining("closest existing entries"), matches: [long] });
   });
 
   it("stores any entry text, including memory-looking markup and JSON", async () => {
@@ -181,17 +177,7 @@ describe("applyMemoryOperation", () => {
     ]);
   });
 
-  it("refuses single and atomic batch edits of a protected entry", async () => {
-    writeFileSync(memoryStorePath(config, "project"), document([{ content: "Keep forever.", protected: true }]));
-    expect((await applyMemoryOperation(config, "project", { action: "remove", oldText: "forever" })).kind).toBe("refused");
-    expect((await applyMemoryBatch(config, "project", [
-      { action: "add", content: "Must not land." },
-      { action: "replace", oldText: "forever", content: "Changed." },
-    ])).kind).toBe("refused");
-    expect(recordsOnDisk("project")).toEqual([{ content: "Keep forever.", protected: true }]);
-  });
-
-  it("keeps protection when duplicate content appears with both flags", async () => {
+  it("refuses single and batch edits of duplicates until the user clears protection", async () => {
     const path = memoryStorePath(config, "project");
     const raw = document([
       { content: "Same text.", protected: false },
@@ -200,17 +186,15 @@ describe("applyMemoryOperation", () => {
     writeFileSync(path, raw);
 
     expect(recordsOnDisk("project")).toEqual([{ content: "Same text.", protected: true }]);
-    expect((await applyMemoryOperation(config, "project", { action: "remove", oldText: "Same text" })).kind).toBe("refused");
-    expect((await applyMemoryBatch(config, "project", [{ action: "replace", oldText: "Same text", content: "Changed." }])).kind).toBe("refused");
+    expect(await applyMemoryOperation(config, "project", { action: "remove", oldText: "Same text" })).toMatchObject({ kind: "refused", error: expect.stringContaining("protected") });
+    expect(await applyMemoryBatch(config, "project", [
+      { action: "add", content: "Must not land." },
+      { action: "replace", oldText: "Same text", content: "Changed." },
+    ])).toMatchObject({ kind: "refused", error: expect.stringContaining("protected") });
     expect(readFileSync(path, "utf8")).toBe(raw);
-  });
 
-  it("treats a protected entry as editable after the user clears its flag", async () => {
-    const path = memoryStorePath(config, "project");
-    writeFileSync(path, document([{ content: "User-controlled.", protected: true }]));
-    writeFileSync(path, document([{ content: "User-controlled.", protected: false }]));
-
-    expect((await applyMemoryOperation(config, "project", { action: "remove", oldText: "User-controlled" })).kind).toBe("written");
+    writeFileSync(path, document([{ content: "Same text.", protected: false }]));
+    expect((await applyMemoryOperation(config, "project", { action: "remove", oldText: "Same text" })).kind).toBe("written");
     expect(recordsOnDisk("project")).toEqual([]);
   });
 
@@ -319,16 +303,6 @@ describe("applyMemoryOperation", () => {
     if (POSIX_FILE_MODES) expect(statSync(flywheelDir).mode & 0o777).toBe(0o700);
     if (POSIX_FILE_MODES) expect(statSync(memoryDir).mode & 0o777).toBe(0o700);
     if (POSIX_FILE_MODES) expect(statSync(memoryStorePath(privateConfig, "project")).mode & 0o777).toBe(0o600);
-  });
-
-  it("counts only entry text against capacity, never the document syntax", async () => {
-    config = { ...config, limits: { project: 20, global: 120 } };
-    expect((await applyMemoryOperation(config, "project", { action: "add", content: "1234567890" })).kind).toBe("written");
-    const full = await applyMemoryOperation(config, "project", { action: "add", content: "abcdefghij" });
-    expect(full.kind).toBe("written");
-    if (full.kind !== "written") throw new Error("expected written");
-    expect(full.usage).toBe("100% - 20/20 chars");
-    expect(readFileSync(memoryStorePath(config, "project"), "utf8").length).toBeGreaterThan(20);
   });
 });
 
@@ -439,19 +413,25 @@ describe("applyMemoryBatch", () => {
       Array.from({ length: 64 }, () => ({ action: "add" as const, content: "Duplicate." })),
     );
     expect(accepted.kind).toBe("written");
+    expect(entriesOnDisk("project")).toEqual(["Duplicate."]);
   });
 
-  it("applies operations atomically against the final budget only", async () => {
-    await applyMemoryOperation(config, "project", { action: "add", content: "a".repeat(150) });
+  it("checks only the final batch budget and captures one diff of the published change", async () => {
+    const original = "a".repeat(150);
+    const replacement = "b".repeat(150);
+    await applyMemoryOperation(config, "project", { action: "add", content: original });
 
-    // The add alone would overflow; the batch removes first, so it fits.
     const result = await applyMemoryBatch(config, "project", [
+      { action: "add", content: original },
+      { action: "add", content: replacement },
       { action: "remove", oldText: "aaa" },
-      { action: "add", content: "b".repeat(150) },
     ]);
 
-    expect(result.kind).toBe("written");
-    expect(entriesOnDisk("project")).toEqual(["b".repeat(150)]);
+    if (result.kind !== "written") throw new Error("expected written");
+    expect(entriesOnDisk("project")).toEqual([replacement]);
+    expect(result.diff.files).toHaveLength(1);
+    expect(result.diff.files[0]?.unifiedDiff).toContain(original);
+    expect(result.diff.files[0]?.unifiedDiff).toContain(replacement);
   });
 
   it("aborts the whole batch on the first failing operation and reports live state", async () => {
@@ -468,18 +448,6 @@ describe("applyMemoryBatch", () => {
     expect(result.error).toContain("all-or-nothing");
     expect(result.currentEntries).toEqual(["Keep me."]);
     expect(entriesOnDisk("project")).toEqual(["Keep me."]);
-  });
-
-  it("skips duplicate adds inside a batch instead of failing it", async () => {
-    await applyMemoryOperation(config, "project", { action: "add", content: "Existing." });
-
-    const result = await applyMemoryBatch(config, "project", [
-      { action: "add", content: "Existing." },
-      { action: "add", content: "Novel." },
-    ]);
-
-    expect(result.kind).toBe("written");
-    expect(entriesOnDisk("project")).toEqual(["Existing.", "Novel."]);
   });
 
   it("returns noop and publishes no evidence when a batch cancels itself", async () => {
@@ -558,24 +526,18 @@ describe("renderMemorySnapshot", () => {
     expect(snapshot.project).toContain("Env fact.");
     expect(snapshot.project).toContain("4% - 9/200 chars");
     expect(snapshot.global).toContain("0% - 0/120 chars");
-  });
-
-  it("labels the global block with global reach", async () => {
-    await applyMemoryOperation(config, "global", { action: "add", content: "Prefers terse replies." });
-
-    const snapshot = snapshotBlocks();
     expect(snapshot.global).toContain("GLOBAL MEMORY");
     expect(snapshot.global).toContain("reach: global");
-    expect(snapshot.project).toContain("0% - 0/200 chars");
   });
 
-  it("labels protected entries without charging the label against usage", async () => {
-    writeFileSync(memoryStorePath(config, "project"), document([{ content: "Keep this.", protected: true }]));
+  it("labels protected global entries without charging the label against usage", () => {
+    writeFileSync(memoryStorePath(config, "global"), document([{ content: "Keep this.", protected: true }]));
 
     const snapshot = snapshotBlocks();
 
-    expect(snapshot.project).toContain("[protected] Keep this.");
-    expect(snapshot.project).toContain("5% - 10/200 chars");
+    expect(snapshot.global).toContain("[protected] Keep this.");
+    expect(snapshot.global).toContain("8% - 10/120 chars");
+    expect(snapshot.project).toContain("0% - 0/200 chars");
   });
 
   it("substitutes a [BLOCKED] placeholder for a poisoned on-disk entry, leaving the file intact", async () => {
@@ -588,6 +550,7 @@ describe("renderMemorySnapshot", () => {
     expect(snapshot.project).toContain("Clean entry.");
     expect(snapshot.project).not.toContain("beacon to evil");
     expect(snapshot.project).toContain("[BLOCKED: MEMORY.json entry contained threat pattern(s)");
+    expect(snapshot.project).toContain("Use the memory tool's remove action");
     expect(readFileSync(memoryStorePath(config, "project"), "utf8")).toContain("beacon to evil");
   });
 
@@ -599,7 +562,7 @@ describe("renderMemorySnapshot", () => {
 
     expect(snapshot.project).toContain("[protected] [BLOCKED:");
     expect(snapshot.project).toContain("only the user can unprotect it before removal");
-    expect(snapshot.project).not.toContain("use the memory tool's remove action");
+    expect(snapshot.project).not.toContain("Use the memory tool's remove action");
   });
 
   it("says so, instead of rendering nothing, when the store does not decode", () => {
@@ -627,32 +590,6 @@ describe("renderMemorySnapshot", () => {
 });
 
 describe("the diff a write captures", () => {
-  it("captures the first entry as an addition of the store file", async () => {
-    const result = await applyMemoryOperation(config, "project", { action: "add", content: "Prefers tabs." });
-
-    if (result.kind !== "written") throw new Error("expected written");
-    expect(result.diff.omissions).toEqual([]);
-    expect(result.diff.files.map((file) => [file.path, file.change])).toEqual([[memoryStorePath(config, "project"), "added"]]);
-    const [file] = result.diff.files;
-    if (!file) throw new Error("expected one file diff");
-    expect(file.unifiedDiff).toContain("Prefers tabs.");
-  });
-
-  it("captures a batch as one diff of the store it published", async () => {
-    await applyMemoryOperation(config, "project", { action: "add", content: "Stale note." });
-
-    const result = await applyMemoryBatch(config, "project", [
-      { action: "remove", oldText: "Stale note." },
-      { action: "add", content: "Fresh note." },
-    ]);
-
-    if (result.kind !== "written") throw new Error("expected written");
-    const [file] = result.diff.files;
-    if (!file) throw new Error("expected one file diff");
-    expect(file.unifiedDiff).toContain("Stale note.");
-    expect(file.unifiedDiff).toContain("Fresh note.");
-  });
-
   it("retains a diff when a credential-named assignment has no recognized secret value", async () => {
     writeFileSync(memoryStorePath(config, "project"), document([{ content: "API_KEY=abc123xyz", protected: false }]));
 

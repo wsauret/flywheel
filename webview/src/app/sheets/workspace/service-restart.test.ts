@@ -17,10 +17,11 @@ test("an unavailable service is never asked to restart", async () => {
 })
 
 test("a restart whose old service left and whose successor never answers fails with the reason after its deadline", async () => {
+  const dispatched = Promise.withResolvers<void>()
   const listeners = new Set<(state: RuntimeConnection["state"]) => void>()
   const connection = fakeRuntimeConnection({
     queries: { restartReadiness: () => ({ kind: "ready", serviceStart: "start-1" }) },
-    mutations: { "service.restart": () => ({ ok: true }) },
+    mutations: { "service.restart": () => { dispatched.resolve(); return { ok: true } } },
   }, {
     onStateChange(listener) {
       listeners.add(listener)
@@ -28,7 +29,8 @@ test("a restart whose old service left and whose successor never answers fails w
     },
   })
   const restarted = restartService(connection, 20)
-  await new Promise((resolve) => { setTimeout(resolve, 1) })
+  await dispatched.promise
+  assert.equal(listeners.size, 1)
   for (const listener of listeners) listener("recovering")
 
   await assert.rejects(restarted, { message: restartNoSuccessorReason(0) })

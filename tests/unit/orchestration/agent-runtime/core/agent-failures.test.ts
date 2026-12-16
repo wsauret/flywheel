@@ -1,72 +1,22 @@
 import { describe, it, expect } from "bun:test"
 
-describe("agent runtime typed errors (T1)", () => {
-  it("toFailureReason maps each typed error to the correct AgentFailureReason variant", async () => {
-    const { ContextOverflow, OutputOverflow, ApiError, StreamStalled, AgentAborted, fromStreamError } = await import("../../../../../src/orchestration/agent-runtime/llm/routing/runtime-errors.js")
-    const { toFailureReason } = await import("../../../../../src/orchestration/agent-runtime/runner/errors.js")
-    const { LlmStreamError } = await import("../../../../../src/orchestration/agent-runtime/llm/errors.js")
-    expect(toFailureReason(new ContextOverflow())).toEqual({ kind: "context_overflow" })
-    expect(toFailureReason(new OutputOverflow())).toEqual({ kind: "output_overflow" })
-    expect(toFailureReason(new ApiError({ message: "x", recovery: { kind: "none" } }))).toEqual({ kind: "api_error", message: "x", recovery: { kind: "none" } })
+import { AgentAborted, ApiError, fromStreamError } from "../../../../../src/orchestration/agent-runtime/llm/routing/runtime-errors.js"
+import { toFailureReason } from "../../../../../src/orchestration/agent-runtime/runner/errors.js"
+import { ContextLengthExceededError, OutputLengthExceededError, LlmStreamError, StreamIdleTimeoutError } from "../../../../../src/orchestration/agent-runtime/llm/errors.js"
+import { runWithResilience } from "../../../../../src/orchestration/agent-runtime/runner/agent-resilience.js"
+
+describe("agent failures", () => {
+  it("preserves the failure kind and details from stream errors through terminal classification", () => {
+    expect(toFailureReason(fromStreamError(new ContextLengthExceededError()))).toEqual({ kind: "context_overflow" })
+    expect(toFailureReason(fromStreamError(new OutputLengthExceededError()))).toEqual({ kind: "output_overflow" })
+    expect(toFailureReason(fromStreamError(new Error("unexpected")))).toEqual({ kind: "api_error", message: "unexpected", recovery: { kind: "retry" } })
     expect(toFailureReason(fromStreamError(new LlmStreamError("y", "transient")))).toEqual({ kind: "transient_disconnect", message: "y" })
-    expect(toFailureReason(new StreamStalled({ message: "s", attribution: { kind: "unattributed" } }))).toEqual({ kind: "stream_stalled", message: "s", attribution: { kind: "unattributed" } })
+    expect(toFailureReason(fromStreamError(new StreamIdleTimeoutError("idle", "idle")))).toEqual({ kind: "stream_stalled", message: "idle", attribution: { kind: "unattributed" } })
     expect(toFailureReason(fromStreamError(new LlmStreamError("z", "overload")))).toEqual({ kind: "api_overloaded", message: "z" })
     expect(toFailureReason(new AgentAborted())).toEqual({ kind: "aborted" })
   })
 
-})
-
-describe("agent runtime error mapping (T2)", () => {
-  it("fromStreamError maps ContextLengthExceededError to ContextOverflow", async () => {
-    const { ContextLengthExceededError } = await import("../../../../../src/orchestration/agent-runtime/llm/errors.js")
-    const { fromStreamError } = await import("../../../../../src/orchestration/agent-runtime/llm/routing/runtime-errors.js")
-    const err = fromStreamError(new ContextLengthExceededError())
-    expect(err._tag).toBe("ContextOverflow")
-  })
-
-  it("fromStreamError maps OutputLengthExceededError to OutputOverflow", async () => {
-    const { OutputLengthExceededError } = await import("../../../../../src/orchestration/agent-runtime/llm/errors.js")
-    const { fromStreamError } = await import("../../../../../src/orchestration/agent-runtime/llm/routing/runtime-errors.js")
-    const err = fromStreamError(new OutputLengthExceededError())
-    expect(err._tag).toBe("OutputOverflow")
-  })
-
-  it("fromStreamError maps LlmStreamError kind=overload to ApiOverloaded", async () => {
-    const { LlmStreamError } = await import("../../../../../src/orchestration/agent-runtime/llm/errors.js")
-    const { fromStreamError } = await import("../../../../../src/orchestration/agent-runtime/llm/routing/runtime-errors.js")
-    const err = fromStreamError(new LlmStreamError("overloaded", "overload"))
-    expect(err._tag).toBe("ApiOverloaded")
-    expect(err.message).toBe("overloaded")
-  })
-
-  it("fromStreamError maps LlmStreamError kind=transient to TransientDisconnect", async () => {
-    const { LlmStreamError } = await import("../../../../../src/orchestration/agent-runtime/llm/errors.js")
-    const { fromStreamError } = await import("../../../../../src/orchestration/agent-runtime/llm/routing/runtime-errors.js")
-    const err = fromStreamError(new LlmStreamError("stream error", "transient"))
-    expect(err._tag).toBe("TransientDisconnect")
-  })
-
-  it("fromStreamError maps post-start idle timeouts to StreamStalled", async () => {
-    const { StreamIdleTimeoutError } = await import("../../../../../src/orchestration/agent-runtime/llm/errors.js")
-    const { fromStreamError } = await import("../../../../../src/orchestration/agent-runtime/llm/routing/runtime-errors.js")
-    const err = fromStreamError(new StreamIdleTimeoutError("stream idle", "idle"))
-    expect(err._tag).toBe("StreamStalled")
-  })
-
-  it("fromStreamError maps unknown Error to ApiError", async () => {
-    const { fromStreamError } = await import("../../../../../src/orchestration/agent-runtime/llm/routing/runtime-errors.js")
-    const err = fromStreamError(new Error("something broke"))
-    expect(err._tag).toBe("ApiError")
-    expect(err.message).toBe("something broke")
-  })
-
-})
-
-describe("agent resilience with typed errors (T3)", () => {
   it("stream stalls stop after one wire invocation", async () => {
-    const { runWithResilience } = await import("../../../../../src/orchestration/agent-runtime/runner/agent-resilience.js")
-    const { fromStreamError } = await import("../../../../../src/orchestration/agent-runtime/llm/routing/runtime-errors.js")
-    const { toFailureReason } = await import("../../../../../src/orchestration/agent-runtime/runner/errors.js")
     const { withStreamAttempt } = await import("../../../../../src/orchestration/agent-runtime/llm/stream/stream-attempt.js")
     const { ThinkingStallError } = await import("../../../../../src/orchestration/agent-runtime/llm/stream/thinking-stall.js")
     const { ProviderAttemptFailure } = await import("../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js")
@@ -103,8 +53,7 @@ describe("agent resilience with typed errors (T3)", () => {
     })
   })
 
-  it("budget_exhausted is a clean terminal — no retry", async () => {
-    const { runWithResilience } = await import("../../../../../src/orchestration/agent-runtime/runner/agent-resilience.js")
+  it("treats budget exhaustion as a clean terminal", async () => {
     const states: string[] = []
     const result = await runWithResilience(
       () => Promise.resolve({ servedRequests: 0, durationMs: 50, terminal: { kind: "budget_exhausted" as const } }),
@@ -117,31 +66,28 @@ describe("agent resilience with typed errors (T3)", () => {
     expect(states).toEqual(["connected"])
   })
 
-  it("ContextOverflow is terminal — no retry", async () => {
-    const { runWithResilience } = await import("../../../../../src/orchestration/agent-runtime/runner/agent-resilience.js")
-    const states: string[] = []
+  it("reports context overflow once", async () => {
     const messages: string[] = []
     const result = await runWithResilience(
       () => Promise.resolve({ servedRequests: 0, durationMs: 50, terminal: { kind: "context_overflow" as const } }),
       {
-        setConnectionState: (s) => { states.push(s) },
+        setConnectionState: () => {},
         pushSystemMessage: (msg) => { messages.push(msg) },
       },
     )
     expect(result.terminal.kind).toBe("context_overflow")
-    expect(messages[0]).toContain("Context window exceeded")
+    expect(messages).toEqual([expect.stringContaining("Context window exceeded")])
   })
 
-  it("publishes terminal failure once without reconnect side effects", async () => {
-    const { runWithResilience } = await import("../../../../../src/orchestration/agent-runtime/runner/agent-resilience.js")
+  it("publishes the terminal disconnect once without reconnecting", async () => {
     const states: string[] = []
     const messages: string[] = []
     let attempt = 0
-    await runWithResilience(
-      () => Promise.resolve(attempt++ < 3
-        ? { servedRequests: 0, durationMs: 50, terminal: { kind: "transient_disconnect" as const, message: "timeout" } }
-        : { servedRequests: 0, durationMs: 100, terminal: { kind: "completed" as const } },
-      ),
+    const result = await runWithResilience(
+      async () => {
+        attempt++
+        return { servedRequests: 0, durationMs: 50, terminal: { kind: "transient_disconnect" as const, message: "timeout" } }
+      },
       {
         setConnectionState: (s) => { states.push(s) },
         pushSystemMessage: (msg) => { messages.push(msg) },
@@ -151,12 +97,13 @@ describe("agent resilience with typed errors (T3)", () => {
     expect(states).toEqual(["connected"])
     expect(messages).toHaveLength(1)
     expect(messages[0]).not.toContain("Reconnecting")
+    expect(result.terminal).toEqual({ kind: "transient_disconnect", message: "timeout" })
   })
 
-  it("final result maps to AgentRunResult with correct AgentFailureReason", async () => {
-    const { runWithResilience } = await import("../../../../../src/orchestration/agent-runtime/runner/agent-resilience.js")
+  it("preserves the API error's recovery instruction in the terminal result", async () => {
+    const failure = new ApiError({ message: "401", recovery: { kind: "none" } })
     const result = await runWithResilience(
-      () => Promise.resolve({ servedRequests: 0, durationMs: 50, terminal: { kind: "api_error" as const, message: "401", recovery: { kind: "none" } } }),
+      () => Promise.resolve({ servedRequests: 0, durationMs: 50, terminal: toFailureReason(failure) }),
       {
         setConnectionState: () => {},
         pushSystemMessage: () => {},

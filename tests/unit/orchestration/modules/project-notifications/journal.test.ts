@@ -106,7 +106,7 @@ describe("project notification journal", () => {
     expect(appendCalls).toBe(0)
   })
 
-  it("commits one episode when independent journals concurrently raise the same source", async () => {
+  it("keeps one episode across concurrent raises and a subsequent restart", async () => {
     const store = createStore()
     const reader = asAsyncEventReadSurface(store)
     const firstJournal = createProjectNotificationJournal({ aggregateId: AGGREGATE_ID, reader, writer: store, sessionId: "session-1", now: () => 1_000 })
@@ -120,6 +120,12 @@ describe("project notification journal", () => {
     expect(first.severity).toBe("warning")
     expect(first.sourceSessionId).toBe("session-origin")
     expect(store.countByAggregate(AGGREGATE_ID)).toBe(1)
+
+    const reopened = createProjectNotificationJournal({ aggregateId: AGGREGATE_ID, reader, writer: store, sessionId: "session-2", now: () => 9_000 })
+    expect(await reopened.raise(warning)).toEqual(first)
+    expect(reopened.projection().episodes).toEqual([first])
+    expect(store.countByAggregate(AGGREGATE_ID)).toBe(1)
+    expect(await reopened.activeSourceIds()).toEqual(new Set([warning.sourceId]))
   })
 
   it("reconciles a conflicting different source from the suffix before retrying", async () => {
@@ -138,18 +144,6 @@ describe("project notification journal", () => {
     expect(secondJournal.projection().episodes.map((episode) => episode.sourceId)).toEqual([alert.sourceId, warning.sourceId])
     expect(store.reads.every((read) => read.aggregateId === AGGREGATE_ID)).toBe(true)
     expect(store.reads.at(-1)).toEqual({ aggregateId: AGGREGATE_ID, afterPosition: 1 })
-  })
-
-  it("reopens from durable facts and deduplicates without replacing identity or timestamps", async () => {
-    const store = createStore()
-    const reader = asAsyncEventReadSurface(store)
-    const original = await createProjectNotificationJournal({ aggregateId: AGGREGATE_ID, reader, writer: store, sessionId: "session-1", now: () => 1_000 }).raise(warning)
-    const reopened = createProjectNotificationJournal({ aggregateId: AGGREGATE_ID, reader, writer: store, sessionId: "session-2", now: () => 9_000 })
-
-    expect(await reopened.raise(warning)).toEqual(original)
-    expect(reopened.projection().episodes).toEqual([original])
-    expect(store.countByAggregate(AGGREGATE_ID)).toBe(1)
-    expect(await reopened.activeSourceIds()).toEqual(new Set([warning.sourceId]))
   })
 
   it("starts a new occurrence only after authoritative resolution, including after restart", async () => {
@@ -185,19 +179,11 @@ describe("project notification journal", () => {
     const reopened = createProjectNotificationJournal({ aggregateId: AGGREGATE_ID, reader, writer: store, sessionId: "session-2", now: () => 2_000 })
     await reopened.reconcile()
     expect(reopened.projection().visible).toEqual([{ ...raised, resolvedAt: 1_000 }])
-    await reopened.dismiss(raised.sourceId, raised.id)
+    await reopened.dismiss(raised.sourceId)
     expect(reopened.projection().visible).toEqual([])
-  })
-
-  it("appends independent resolution and dismissal facts and rejects wrong targets", async () => {
-    const store = createStore()
-    const journal = createProjectNotificationJournal({ aggregateId: AGGREGATE_ID, reader: asAsyncEventReadSurface(store), writer: store, sessionId: "session-1", now: () => 1_000 })
-    await journal.raise(warning)
-
-    await journal.resolve(warning.sourceId)
-    await journal.dismiss(warning.sourceId)
-
+    expect(reopened.projection().episodes).toEqual([{ ...raised, resolvedAt: 1_000, dismissedAt: 2_000 }])
+    await reopened.dismiss(raised.sourceId, raised.id)
     expect(store.countByAggregate(AGGREGATE_ID)).toBe(3)
-    await expect(journal.resolve("missing")).rejects.toThrow("Unknown project notification source: missing")
+    await expect(reopened.resolve("missing")).rejects.toThrow("Unknown project notification source: missing")
   })
 })

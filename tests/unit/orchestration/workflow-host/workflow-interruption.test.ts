@@ -218,7 +218,7 @@ describe("workflow interruption ownership", () => {
     }
   })
 
-  it("shows messages in each receiving agent's own view and emits no turn labels, which the agent's conversation renders", async () => {
+  it("shows both whole-run and addressed messages in the receiving attempt's view across Resume", async () => {
     const root = mkdtempSync(join(tmpdir(), "flywheel-worker-steer-identity-"))
     const streamed = Promise.withResolvers<void>()
     const { runtime, runner, injected, placed } = await fixtureWorkflowRun(root, async function* (options) {
@@ -457,14 +457,12 @@ describe("workflow interruption ownership", () => {
 
   it("keeps an unrelated step parked when a person messages another lane, and retains person authority over pending sibling coverage", async () => {
     const root = mkdtempSync(join(tmpdir(), "flywheel-worker-addressed-hand-back-"))
-    const streaming: PromiseWithResolvers<void>[] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
-    const continued = Promise.withResolvers<string>()
+    const streaming = Promise.withResolvers<void>()
     let providerCalls = 0
     const { runtime, runner, injected } = await fixtureWorkflowRun(root, async function* (options) {
       providerCalls += 1
-      if (providerCalls === 2) continued.resolve(JSON.stringify(options.messages))
       yield { kind: "text_delta", text: "working", blockKey: "text" }
-      streaming[providerCalls - 1]?.resolve()
+      streaming.resolve()
       await new Promise<void>((resolve) => { options.signal?.addEventListener("abort", () => resolve(), { once: true }) })
     }, undefined, undefined, "parent")
     const otherLane = { addressedTo: [{ _tag: "item" as const, listNodeId: "map", itemNodeId: "map:branch:3", key: "t3" }] as const, leafIds: ["map:branch:3:stage:1"], label: "lane t3" }
@@ -477,7 +475,7 @@ describe("workflow interruption ownership", () => {
     try {
       expect(await runner.prepare()).toBeNull()
       const running = runner.run().catch(() => undefined)
-      await streaming[0]!.promise
+      await streaming.promise
       expect(await runner.interrupt("person")).toBe(true)
       const person = await (await interrupted()).deliver(
         { text: "Lane t3 keeps the old flag names.", submissionIds: ["local-1"], dispatchIds: ["cell-1"] },

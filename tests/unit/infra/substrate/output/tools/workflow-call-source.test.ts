@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { workflowCallLaunched, workflowCallSource, workflowContentFileName, workflowSource, workflowSourceLabel } from "../../../../../../src/infra/substrate/output/tools/workflow-call-source.js"
+import { type WorkflowCallSource, workflowCallLaunched, workflowCallSource, workflowContentFileName, workflowSource, workflowSourceLabel } from "../../../../../../src/infra/substrate/output/tools/workflow-call-source.js"
 
 describe("the source of a recorded workflow call", () => {
   it("refuses a named source for a live call while retaining its recorded label and child binding", () => {
@@ -10,16 +10,12 @@ describe("the source of a recorded workflow call", () => {
     expect(workflowSourceLabel(recorded!)).toBe("Debug")
     expect(workflowCallLaunched({ source, description: "Fix it" }, { workflowDefinitionId: "debug", description: "Fix it" })).toBe(true)
   })
-  it.each([false, true])("reads registered, path, and content sources (JSON string: %s), and the earlier top-level id", (encoded) => {
-    const sources = [
-      { input: { kind: "registered", definition_id: "debug" }, expected: { kind: "registered", definitionId: "debug" } },
-      { input: { kind: "path", path: "scratch/workflows/a.workflow.yaml" }, expected: { kind: "path", path: "scratch/workflows/a.workflow.yaml" } },
-      { input: { kind: "content", content: "id: survey-routes\n" }, expected: { kind: "content", content: "id: survey-routes\n" } },
-    ] as const
-    for (const { input, expected } of sources) {
-      expect(workflowCallSource({ source: encoded ? JSON.stringify(input) : input })).toEqual(expected)
-    }
-    expect(workflowCallSource({ workflow_definition_id: "debug", description: "d" })).toEqual({ kind: "registered", definitionId: "debug" })
+
+  it("decodes a JSON source and preserves the path or inline content", () => {
+    const path = { kind: "path", path: "scratch/workflows/a.workflow.yaml" } satisfies WorkflowCallSource
+    const content = { kind: "content", content: "id: survey-routes\n" } satisfies WorkflowCallSource
+    expect(workflowCallSource({ source: JSON.stringify(path) })).toEqual(path)
+    expect(workflowCallSource({ source: content })).toEqual(content)
   })
 
   it("reads no source from a call that names none it can launch", () => {
@@ -53,8 +49,7 @@ describe("the source of a recorded workflow call", () => {
     const child = { workflowDefinitionId: "debug", description: "Fix it" }
 
     expect(workflowCallLaunched({ workflow_definition_id: "debug", description: "Fix it" }, child)).toBe(true)
-    expect(workflowCallLaunched({ source: { kind: "registered", definition_id: "debug" }, description: "Fix it" }, child)).toBe(true)
-    expect(workflowCallLaunched({ source: { kind: "registered", definition_id: "qa" }, description: "Fix it" }, child)).toBe(false)
+    expect(workflowCallLaunched({ workflow_definition_id: "qa", description: "Fix it" }, child)).toBe(false)
     expect(workflowCallLaunched({ source: '{"kind":"registered","definition_id":"qa"}', description: "Fix it" }, child)).toBe(false)
     // Only the launch read the id that a file declares, so a path call pairs by its request.
     expect(workflowCallLaunched({ source: { kind: "path", path: "a.workflow.yaml" }, description: "Fix it" }, child)).toBe(true)

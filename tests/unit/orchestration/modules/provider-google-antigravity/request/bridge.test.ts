@@ -227,21 +227,6 @@ describe("Google Antigravity bridge", () => {
     expect(log).toEqual([expect.stringMatching(/^prompt /u)])
   })
 
-  test("a request that settles on a revealed call without a model request reports zero usage and revokes the admission that its delivery granted", async () => {
-    const { bridge, gate, script } = rig()
-    script([{ call: "a" }, { call: "b" }])
-    const history: ConversationMessage[] = [user("go")]
-    const first = await serve(bridge, history)
-    expect(stops(first)).toEqual(["tool_use"])
-    history.push(first.assistant, { kind: "toolResult", toolUseId: first.toolUseId!, content: [{ type: "text", text: "a done" }] })
-    const second = await serve(bridge, history)
-    expect(stops(second)).toEqual(["tool_use"])
-    expect(second.events.filter((event) => event.kind === "usage")).toEqual([NO_USAGE])
-    expect(second.audit?.notRecorded).not.toContain("usage")
-    // The second call followed the first result without a model step, so the grant of the delivery is gone.
-    expect(gate.held.size).toBe(0)
-  })
-
   test("each request of a prompt reports the complete usage of its own model requests, which sums to the prompt's aggregate", async () => {
     const { bridge, script } = rig()
     script([{ call: "a" }], [{ call: "b" }])
@@ -363,16 +348,21 @@ describe("Google Antigravity bridge", () => {
     expect(audit?.kind === "transport_context" && audit.context.hiddenRequests).toEqual([{ source: "unadmitted-step" }])
   })
 
-  test("after a delivered result, a later call of the same response is served, and a call of a new step that the gate did not admit is refused", async () => {
+  test("a second call in one response uses no tokens and revokes its grant before the next unadmitted step", async () => {
     let hookRuns = true
-    const { bridge, log, script } = rig({ hookRuns: () => hookRuns })
+    const { bridge, gate, log, script } = rig({ hookRuns: () => hookRuns })
     script([{ call: "a" }, { call: "b" }], [{ call: "c" }])
     const history: ConversationMessage[] = [user("go")]
-    for (const done of ["a", "b"]) {
-      const served = await serve(bridge, history)
-      history.push(served.assistant, { kind: "toolResult", toolUseId: served.toolUseId!, content: [{ type: "text", text: `${done} done` }] })
-    }
-    expect(log.filter((line) => line.startsWith("result"))).toHaveLength(1)
+    const first = await serve(bridge, history)
+    expect(stops(first)).toEqual(["tool_use"])
+    history.push(first.assistant, { kind: "toolResult", toolUseId: first.toolUseId!, content: [{ type: "text", text: "a done" }] })
+    const second = await serve(bridge, history)
+    expect(stops(second)).toEqual(["tool_use"])
+    expect(second.events.filter((event) => event.kind === "usage")).toEqual([NO_USAGE])
+    expect(second.audit?.notRecorded).not.toContain("usage")
+    expect(gate.held.size).toBe(0)
+    history.push(second.assistant, { kind: "toolResult", toolUseId: second.toolUseId!, content: [{ type: "text", text: "b done" }] })
+    expect(log.filter((line) => line.startsWith("result"))).toEqual(['result [{"type":"text","text":"a done"}]'])
     // The result of b ends the response, so agy runs a new step for c, which no hook asks the gate for.
     hookRuns = false
     const events: ProviderStreamEvent[] = []

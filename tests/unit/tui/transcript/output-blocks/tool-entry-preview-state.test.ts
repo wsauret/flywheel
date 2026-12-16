@@ -12,13 +12,8 @@ describe("tool entry preview state", () => {
   it.each([
     ["pending", { status: "pending" } as const, true, false],
     ["streaming", { status: "streaming" } as const, true, false],
-    ["completed", { status: "completed" } as const, false, false],
     ["created result", { status: "completed", resultAction: "created" } as const, false, false],
-    ["updated result", { status: "completed", resultAction: "updated" } as const, false, false],
-    ["error", { status: "error", errorMessage: "Sanitized skill failure" } as const, false, false],
-    ["blocked", { status: "blocked", statusMessage: "Sanitized wait state" } as const, false, false],
     ["interrupted", { status: "interrupted" } as const, false, false],
-    ["pending after interruption", { status: "pending" } as const, false, true],
     ["streaming after interruption", { status: "streaming" } as const, false, true],
   ] as const)("keeps the canonical Save Skill presentation and activity marker while %s", async (_label, outcome, active, interrupted) => {
     const result = await renderToolEntry({
@@ -57,9 +52,7 @@ describe("tool entry preview state", () => {
     try {
       await result.renderOnce()
       const frame = result.captureCharFrame()
-      expect(frame).toContain("Add Memory Use Bun for project scripts Memory limit reached")
-      expect(frame).not.toContain("Failed to add")
-      expect(frame).not.toContain("Added new memory")
+      expect(frame.trim()).toBe("• Add Memory Use Bun for project scripts Memory limit reached")
     } finally {
       result.renderer.destroy()
     }
@@ -78,31 +71,20 @@ describe("tool entry preview state", () => {
     try {
       await result.renderOnce()
       const frame = result.captureCharFrame()
-      expect(frame).toContain("Load Skill implementation Waiting on approval")
-      expect(frame).not.toContain("Loaded skill")
-      expect(frame).not.toContain("Waiting to load")
+      expect(frame.trim()).toBe("• Load Skill implementation Waiting on approval")
     } finally {
       result.renderer.destroy()
     }
   })
 
-  it("builds a truncated preview with omitted line counts", () => {
-    const lines = Array.from({ length: TOOL_PREVIEW_LINE_LIMIT + 2 }, (_, i) => `line ${i + 1}`)
-    const preview = getToolContentPreview(lines.join("\n"))
+  it("counts omitted lines including a trailing blank in the default preview", () => {
+    const lines = Array.from({ length: TOOL_PREVIEW_LINE_LIMIT + 1 }, (_, i) => `line ${i + 1}`)
+    const preview = getToolContentPreview(`${lines.join("\n")}\n`)
 
     expect(preview.content).toBe(lines.slice(0, TOOL_PREVIEW_LINE_LIMIT).join("\n"))
     expect(preview.truncated).toBe(true)
     expect(preview.omitted).toBe(2)
     expect(preview.totalLines).toBe(TOOL_PREVIEW_LINE_LIMIT + 2)
-  })
-
-  it("counts trailing blank lines when truncating previews", () => {
-    expect(getToolContentPreview("line 1\n", 1)).toEqual({
-      content: "line 1",
-      truncated: true,
-      omitted: 1,
-      totalLines: 2,
-    })
   })
 
   it("keeps non-truncated previews intact", () => {

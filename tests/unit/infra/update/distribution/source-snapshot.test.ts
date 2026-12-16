@@ -61,11 +61,13 @@ function snapshotted(source: ServiceSource | undefined): ServiceSource {
 }
 
 describe("a dev service's source snapshot", () => {
-  test("copies exactly the file set into the checkout's build cache, under a sixteen-hex digest", async () => {
+  test("copies the exact source set into the build cache and reuses its digest until the bytes change", async () => {
     const checkout = fixtureCheckout()
+    let copies = 0
+    const afterCopy = () => { copies += 1 }
+    const entry = entered(await enterSourceSnapshot(checkout, { afterCopy }))
 
-    const entry = entered(await enterSourceSnapshot(checkout))
-
+    expect(copies).toBe(1)
     expect(entry.kind).toBe("created")
     expect(entry.digest).toMatch(/^[0-9a-f]{16}$/)
     expect(entry.root).toBe(join(checkout, "node_modules", ".cache", "flywheel", "source", entry.digest))
@@ -74,30 +76,22 @@ describe("a dev service's source snapshot", () => {
     expect(entry.bytes).toBe([...SOURCE.values()].reduce((sum, content) => sum + content.length, 0))
     expect(realpathSync(join(entry.root, "webview", "node_modules"))).toBe(join(checkout, "webview", "node_modules"))
 
-    write(checkout, new Map([["webview/src/client.ts", "export const generation = 'second'\n"]]))
-    const next = entered(await enterSourceSnapshot(checkout))
-    expect(next.digest).not.toBe(entry.digest)
-    expect(readFileSync(join(entry.root, "webview/src/client.ts"), "utf8")).toBe("export const generation = 'first'\n")
-    expect(readFileSync(join(next.root, "webview/src/client.ts"), "utf8")).toBe("export const generation = 'second'\n")
-  })
-
-  test("reuses the snapshot of an unchanged checkout without a copy, and a touched file finds the same snapshot", async () => {
-    const checkout = fixtureCheckout()
-    let copies = 0
-    const afterCopy = () => { copies += 1 }
-    const first = entered(await enterSourceSnapshot(checkout, { afterCopy }))
-    expect(copies).toBe(1)
-
     const again = entered(await enterSourceSnapshot(checkout, { afterCopy }))
-    expect(again).toMatchObject({ kind: "reused", digest: first.digest, root: first.root })
+    expect(again).toMatchObject({ kind: "reused", digest: entry.digest, root: entry.root })
     expect(copies).toBe(1)
 
     // A new mtime with the same bytes is the same source.
     const touched = new Date(Date.now() + 60_000)
     utimesSync(join(checkout, "src", "cli", "index.ts"), touched, touched)
-    expect(entered(await enterSourceSnapshot(checkout, { afterCopy }))).toMatchObject({ kind: "reused", digest: first.digest })
+    expect(entered(await enterSourceSnapshot(checkout, { afterCopy }))).toMatchObject({ kind: "reused", digest: entry.digest })
     expect(copies).toBe(2)
-    expect(readdirSync(sourceSnapshotHome(checkout)).filter((name) => /^[0-9a-f]{16}$/.test(name))).toEqual([first.digest])
+    expect(readdirSync(sourceSnapshotHome(checkout)).filter((name) => /^[0-9a-f]{16}$/.test(name))).toEqual([entry.digest])
+
+    write(checkout, new Map([["webview/src/client.ts", "export const generation = 'second'\n"]]))
+    const next = entered(await enterSourceSnapshot(checkout))
+    expect(next.digest).not.toBe(entry.digest)
+    expect(readFileSync(join(entry.root, "webview/src/client.ts"), "utf8")).toBe("export const generation = 'first'\n")
+    expect(readFileSync(join(next.root, "webview/src/client.ts"), "utf8")).toBe("export const generation = 'second'\n")
   })
 
   test("copies again when the checkout changes during a copy, and runs live after the third change", async () => {
@@ -157,9 +151,18 @@ describe("a dev service's source snapshot", () => {
     expect(readdirSync(sourceSnapshotHome(checkout)).filter((name) => name.startsWith(".tmp-"))).toEqual([])
   })
 
-  test("removes the holder record of each gone process when a process joins the snapshot", async () => {
+  test("holds a new snapshot and replaces a dead holder when rejoining it", async () => {
     const checkout = fixtureCheckout()
     const entry = entered(await enterSourceSnapshot(checkout))
+    const home = sourceSnapshotHome(checkout)
+    const directory = openContainedDirectory(home, [])
+    try {
+      expect(sharedHoldersIn(directory, `${entry.digest}.gate`)).toEqual({ pids: [process.pid], unreadable: 0 })
+    } finally {
+      directory.close()
+    }
+    expect(existsSync(join(home, `${entry.digest}.gate`))).toBe(false)
+
     // The record of a process that its supervisor killed, which never
     // released it.
     rewriteHolders(checkout, entry.digest, { pid: GONE_PID, owner: "killed" })
@@ -170,7 +173,6 @@ describe("a dev service's source snapshot", () => {
       info.mockRestore()
     }
 
-    const home = sourceSnapshotHome(checkout)
     const records = readdirSync(home).filter((name) => name.startsWith(`${entry.digest}.gate.shared.`))
     expect(records.map((name) => JSON.parse(readFileSync(join(home, name), "utf8")).pid)).toEqual([process.pid])
   })
@@ -188,19 +190,6 @@ describe("a dev service's source snapshot", () => {
     expect(entry.kind).toBe("failed")
     if (entry.kind === "failed") expect(entry.reason).toContain("a link or a file holds part of")
     expect(readdirSync(shared)).toEqual([])
-  })
-
-  test("makes this process a holder of the snapshot it enters", async () => {
-    const checkout = fixtureCheckout()
-    const entry = entered(await enterSourceSnapshot(checkout))
-
-    const home = openContainedDirectory(sourceSnapshotHome(checkout), [])
-    try {
-      expect(sharedHoldersIn(home, `${entry.digest}.gate`)).toEqual({ pids: [process.pid], unreadable: 0 })
-    } finally {
-      home.close()
-    }
-    expect(existsSync(join(sourceSnapshotHome(checkout), `${entry.digest}.gate`))).toBe(false)
   })
 
   test("is recorded once by the process that adopts it, and reported to its service as the snapshot it runs from", async () => {
@@ -644,8 +633,7 @@ const RELATIVE_IMPORT = /^\s*(?:import|export)\b[^"'\n]*?["'](\.{1,2}\/[^"']+)["
 /** The path each place in `file` takes relative to the module's own
  *  location, where the arguments are literals or the file's own string
  *  constants. A place built from anything else is not read. */
-function moduleRelativePaths(file: string): Array<{ readonly line: number; readonly path: string }> {
-  const source = readFileSync(file, "utf8")
+function moduleRelativePaths(file: string, source: string): Array<{ readonly line: number; readonly path: string }> {
   const constants = new Map([...source.matchAll(STRING_CONSTANT)].map((match) => [match[1] ?? "", match[2] ?? ""]))
   const literal = (text: string): string | undefined => {
     const body = text.slice(1, -1)
@@ -694,43 +682,31 @@ function insideFileSet(path: string): boolean {
   return SOURCE_FILE_SET.some((member) => inRepository === member || inRepository.startsWith(`${member}/`))
 }
 
-describe("the paths a module takes relative to itself", () => {
-  test("stay inside the source a snapshot copies, so a dev service reads the checkout only through its resolvers", () => {
-    const outside = SNAPSHOT_MODULES.flatMap((file) => moduleRelativePaths(file)
-      .filter(({ path }) => !insideFileSet(path))
-      .map(({ line, path }) => `${relative(REPOSITORY, file)}:${line} -> ${relative(REPOSITORY, path) || "."}`))
+test("snapshot modules resolve their imports and resources inside the snapshot and never launch its stale dev entry", () => {
+  const entry = join(REPOSITORY, "scripts", "dev.ts")
+  const outside: string[] = []
+  const missing: string[] = []
+  const staleEntries: string[] = []
+  const resources = new Set<string>()
+  const skippedSegment = (segment: string): boolean => (segment.startsWith(".") && segment !== "." && segment !== "..") || segment.endsWith("~")
+  for (const file of SNAPSHOT_MODULES) {
+    const source = readFileSync(file, "utf8")
+    const from = relative(REPOSITORY, file)
+    for (const { line, path } of moduleRelativePaths(file, source)) {
+      resources.add(`${from} -> ${relative(REPOSITORY, path)}`.replaceAll("\\", "/"))
+      if (!insideFileSet(path)) outside.push(`${from}:${line} -> ${relative(REPOSITORY, path) || "."}`)
+      // A runtime must start from the checkout, not the client's old snapshot.
+      if (path === entry) staleEntries.push(`${from}:${line}`)
+    }
+    for (const match of source.matchAll(RELATIVE_IMPORT)) {
+      const path = resolve(dirname(file), match[1] ?? "")
+      const target = relative(REPOSITORY, path)
+      if (!insideFileSet(path) || target.split(/[\\/]/).some(skippedSegment)) missing.push(`${from} -> ${target}`)
+    }
+  }
 
-    expect(outside).toEqual([])
-  })
-
-  test("include every file a snapshot module imports by a relative path, so no import names a file the walk skips", () => {
-    // The walk skips a name that starts with a dot or ends with a tilde.
-    const skippedSegment = (segment: string): boolean => (segment.startsWith(".") && segment !== "." && segment !== "..") || segment.endsWith("~")
-    const missing = SNAPSHOT_MODULES.flatMap((file) => [...readFileSync(file, "utf8").matchAll(RELATIVE_IMPORT)]
-      .map((match) => resolve(dirname(file), match[1] ?? ""))
-      .filter((path) => !insideFileSet(path) || relative(REPOSITORY, path).split(/[\\/]/).some(skippedSegment))
-      .map((path) => `${relative(REPOSITORY, file)} -> ${relative(REPOSITORY, path)}`))
-
-    expect(missing).toEqual([])
-  })
-
-  test("never name the dev entry, which a client starts from its checkout so that a runtime runs the checkout's current source", () => {
-    // A client runs from the snapshot of its own start. A runtime it started
-    // from that snapshot's entry would run that old source, because an entry
-    // inside a snapshot takes no other.
-    const entry = join(REPOSITORY, "scripts", "dev.ts")
-    const named = SNAPSHOT_MODULES.flatMap((file) => moduleRelativePaths(file)
-      .filter(({ path }) => path === entry)
-      .map(({ line }) => `${relative(REPOSITORY, file)}:${line}`))
-
-    expect(named).toEqual([])
-  })
-
-  test("are read in each form a module names them by", () => {
-    // The reader must find the forms it guards, or the guard passes vacuously.
-    const probe = join(REPOSITORY, "src", "orchestration", "app-service", "executor", "project-executor-client.ts")
-    expect(moduleRelativePaths(probe).map(({ path }) => relative(REPOSITORY, path).split(/[\\/]/).join("/"))).toContain("scripts/project-executor.ts")
-    const tokenizer = join(REPOSITORY, "src", "infra", "providers", "local-tokenizer.ts")
-    expect(moduleRelativePaths(tokenizer).map(({ path }) => relative(REPOSITORY, path).split(/[\\/]/).join("/"))).toContain("crates/tokenizer/flywheel-tokenizer.wasm.zst")
-  })
+  // A reader that misses literal or interpolated resource URLs passes vacuously.
+  expect(resources).toContain("src/orchestration/app-service/executor/project-executor-client.ts -> scripts/project-executor.ts")
+  expect(resources).toContain("src/infra/providers/local-tokenizer.ts -> crates/tokenizer/flywheel-tokenizer.wasm.zst")
+  expect({ outside, missing, staleEntries }).toEqual({ outside: [], missing: [], staleEntries: [] })
 })

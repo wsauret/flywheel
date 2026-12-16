@@ -1,8 +1,5 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { benchmarkCommandRunner } from "../../../bench/chat-ab/benchmark-command.js";
-
-const writes = spyOn(process.stdout, "write");
-afterEach(() => writes.mockClear());
 
 function runner(output: string) {
   const exit = { code: 0, signal: null, statusOf: "payload" as const, ownership: "surrendered" as const };
@@ -15,13 +12,12 @@ function runner(output: string) {
   });
 }
 
-test("keeps git query output private after leading -C and -c options", async () => {
+test("mirrors install output but keeps git queries private after leading -C and -c options", async () => {
+  using writes = spyOn(process.stdout, "write").mockReturnValue(true);
   const result = await runner("reference diff")(["git", "-C", "/scratch/repo", "-c", "core.pager=cat", "show", "HEAD"]);
   expect(result.stdout).toBe("reference diff");
   expect(writes).not.toHaveBeenCalled();
-});
-
-test("mirrors other command output to stdout", async () => {
   await runner("installed")(["bun", "install"]);
-  expect(writes).toHaveBeenCalled();
+  expect(writes).toHaveBeenCalledTimes(1);
+  expect(writes).toHaveBeenCalledWith(new TextEncoder().encode("installed"));
 });

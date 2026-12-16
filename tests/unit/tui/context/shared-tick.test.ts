@@ -1,87 +1,43 @@
-import { describe, it, expect, afterEach } from "bun:test"
+import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
 import { createTickPool } from "../../../../src/tui/context/tick-pool.js"
 
 describe("tick pool", () => {
-  let dispose: (() => void) | undefined
+  beforeEach(() => { jest.useFakeTimers() })
+  afterEach(() => { jest.useRealTimers() })
 
-  afterEach(() => {
-    dispose?.()
-    dispose = undefined
+  it("shares elapsed ticks with late subscribers until the last listener leaves", () => {
+    const { pool, dispose: disposePool } = createRoot(dispose => ({ pool: createTickPool(), dispose }))
+    const [active, setActive] = createSignal(true)
+    const first = createRoot(stop => ({ tick: pool.createSharedTick(5, active), stop }))
+    try {
+      jest.advanceTimersByTime(5)
+      expect(first.tick()).toBe(1)
+      const second = createRoot(stop => ({ tick: pool.createSharedTick(5, () => true), stop }))
+      expect(second.tick()).toBe(1)
+      setActive(false)
+      expect(first.tick()).toBe(0)
+      first.stop()
+      jest.advanceTimersByTime(5)
+      expect(second.tick()).toBe(2)
+      second.stop()
+      jest.advanceTimersByTime(5)
+      expect(second.tick()).toBe(2)
+    } finally { disposePool() }
   })
 
-  // Poll for the tick to arrive instead of asserting a count after a fixed
-  // sleep: a loaded runner delivers 5ms timers late, so wall-clock counts
-  // flake. The deadline only binds when the interval is broken.
-  const waitForTick = async (tick: () => number, target: number): Promise<void> => {
-    const deadline = Date.now() + 5_000
-    while (Date.now() < deadline) {
-      if (tick() >= target) return
-      await Bun.sleep(5)
-    }
-  }
-
-  it("consumers at the same interval share one tick source", async () => {
-    const [first, second] = createRoot((d) => {
-      dispose = d
-      const pool = createTickPool()
-      return [pool.createSharedTick(5, () => true), pool.createSharedTick(5, () => true)]
-    })
-    await waitForTick(first, 1)
-    expect(first()).toBe(second())
-    expect(first()).toBeGreaterThanOrEqual(1)
-  })
-
-  it("disposing the last listener stops the shared interval", async () => {
-    await new Promise<void>((resolve) => {
-      createRoot((d) => {
-        dispose = d
-        const pool = createTickPool()
-
-        let tick!: () => number
-        let innerDispose: (() => void) | undefined
-        createRoot((d2) => {
-          innerDispose = d2
-          tick = pool.createSharedTick(5, () => true)
-        })
-
-        innerDispose!()
-        const frozen = tick()
-        setTimeout(() => {
-          expect(tick()).toBe(frozen)
-          resolve()
-        }, 15)
-      })
-    })
-  })
-
-  it("setting isActive to false returns 0", async () => {
-    const result = await new Promise<number>((resolve) => {
-      createRoot((d) => {
-        dispose = d
-        const pool = createTickPool()
-        const [active, setActive] = createSignal(true)
-        const tick = pool.createSharedTick(5, active)
-
-        setTimeout(() => {
-          setActive(false)
-          resolve(tick())
-        }, 15)
-      })
-    })
-    expect(result).toBe(0)
-  })
-
-  it("disposing the owning root stops all remaining intervals", async () => {
-    let tick!: () => number
-    createRoot((d) => {
-      const pool = createTickPool()
-      tick = pool.createSharedTick(5, () => true)
-      pool.createSharedTick(10, () => true)
-      d()
-    })
-    const frozen = tick()
-    await new Promise((resolve) => setTimeout(resolve, 15))
-    expect(tick()).toBe(frozen)
+  it("stops every interval when the pool owner leaves before its listeners", () => {
+    const { pool, dispose: disposePool } = createRoot(dispose => ({ pool: createTickPool(), dispose }))
+    const { fast, slow, stop: stopListeners } = createRoot(stop => ({
+      fast: pool.createSharedTick(5, () => true),
+      slow: pool.createSharedTick(10, () => true),
+      stop,
+    }))
+    try {
+      jest.advanceTimersByTime(10)
+      disposePool()
+      jest.advanceTimersByTime(10)
+      expect([fast(), slow()]).toEqual([2, 1])
+    } finally { stopListeners() }
   })
 })

@@ -172,21 +172,7 @@ describe("SessionBudgetStore durable projection", () => {
     store.close();
   });
 
-  it("persists context-only updates", async () => {
-    const baseDir = makeTmpDir();
-    const sessionId = newSessionId();
-    const budgetStore = makeSessionBudgetStore(baseDir, sessionId);
-
-    await budgetStore.recordRuntimeEvent(contextEvent(90_000, 1_000_000));
-
-    expect(await readBudgetSummary(sessionId, baseDir)).toMatchObject({
-      contextPromptTokens: 90_000,
-      contextPercent: 9,
-    });
-    budgetStore.dispose();
-  });
-
-  it("ignores subagent-attributed context measurements", async () => {
+  it("persists only the parent context when a subagent reports a different measurement", async () => {
     const baseDir = makeTmpDir();
     const sessionId = newSessionId();
     const budgetStore = makeSessionBudgetStore(baseDir, sessionId);
@@ -207,18 +193,18 @@ describe("SessionBudgetStore durable projection", () => {
       contextWindow: 1_000_000,
       percent: 9,
     });
-    expect((await readBudgetSummary(sessionId, baseDir)).contextPercent).toBe(9);
+    expect(await readBudgetSummary(sessionId, baseDir)).toMatchObject({ contextPromptTokens: 90_000, contextPercent: 9 });
     budgetStore.dispose();
   });
 
-  it("ignores recorder nulls after writer dispose", () => {
+  it("ignores recorder nulls after writer dispose", async () => {
     const baseDir = makeTmpDir();
     const sessionId = newSessionId();
     const stores = makeSessionStores(baseDir, sessionId);
     const budgetStore = createSessionBudgetStore({ sessionId, emitter: noopEmitter, reader: stores.projectionReader, recorder: stores.record });
     stores.writer.dispose();
 
-    expect(() => budgetStore.recordInvocation()).not.toThrow();
+    await budgetStore.recordInvocation();
     expect(stores.store.read({ aggregateId: `session:${sessionId}` })).toHaveLength(0);
 
     budgetStore.dispose();

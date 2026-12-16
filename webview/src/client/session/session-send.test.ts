@@ -73,7 +73,7 @@ test("nested child selection retains its root runner and sends every message as 
   await session.select("cold-workflow")
   // The member keeps the same root served without claiming a child runner.
   assert.deepEqual(connection.dispatched, [])
-  await session.send("check the tests")
+  await session.send("  check the tests  ")
   // The words show at once as a local entry, and its identity rides with the
   // input so the runtime's message can replace it.
   assert.deepEqual(connection.dispatched, [{ type: "session.send", sessionId: "cold-workflow", input: { text: "check the tests", submissionIds: [session.localSubmissions[0]?.id] } }])

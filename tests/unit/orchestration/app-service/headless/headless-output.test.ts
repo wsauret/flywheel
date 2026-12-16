@@ -40,7 +40,7 @@ function memorySink(blockFirst = false) {
 describe("headless output contract", () => {
   it("normalizes measured chat usage without producer-only fields", () => {
     const usage = normalizeHeadlessEvent({ id: "usage-event-1", type: "model.usage.measured", sessionId: "session-1", timestamp: 42, data: { usage_entry: { attemptId: "00000000-0000-4000-8000-000000000001", occurredAt: "2026-09-02T00:00:00.000Z", profileId: "test", attribution: { kind: "unattributed" }, spendMode: "direct_api", credentialLineage: "10000000-0000-4000-8000-000000000001", model: "test", tokens: { input: 11, output: 7, cacheRead: 5, cacheWrite: 0, reasoning: 0 }, classification: "real_spend", price: { kind: "priced", estimatedUsd: 0.1, rateCard: {}, provenance: "test" }, currency: "USD", coverage: "complete" }, budget_stream_id: "session-1" } })
-    expect(usage).toMatchObject({ kind: "chat.usage", inputTokens: 11, outputTokens: 7, cacheReadTokens: 5 })
+    expect(usage).toEqual({ kind: "chat.usage", version: 4, sessionId: "session-1", timestamp: 42, inputTokens: 11, outputTokens: 7, cacheReadTokens: 5 })
   })
 
   it("omits absent envelope values and all unknown events", () => {
@@ -50,21 +50,6 @@ describe("headless output contract", () => {
     } as const
     expect(normalizeHeadlessEvent(event)).toBeUndefined()
     expect(encodeHeadlessOutputRecord({ kind: "chat.turn.completed", version: 4, timestamp: 0 })).toBe("{\"kind\":\"chat.turn.completed\",\"version\":4,\"timestamp\":0}\n")
-  })
-
-  it("closes progress before publishing exactly one terminal record last", async () => {
-    const output = memorySink()
-    const bus = new EventBus()
-    const observer = createHeadlessOutputObserver(output.sink)
-    observer.connect(bus)
-    createEmit(bus)("model.turn.completed", { sessionId: "session-1", data: {} })
-    await observer.close()
-    await observer.publishTaskTerminal({ completed: true, projectRoot: "/project", sessionId: "session-1", termination: { version: 2, deadlineFired: false } })
-    await observer.publishTaskTerminal({ completed: false, projectRoot: "/ignored", termination: { version: 2, deadlineFired: false } })
-    createEmit(bus)("model.turn.completed", { sessionId: "session-1", data: {} })
-
-    const records = output.chunks.map((line) => decodeRecord(JSON.parse(line)))
-    expect(records.map(({ kind }) => kind)).toEqual(["chat.turn.completed", "chat.terminal"])
   })
 
   it("publishes task result fields through an explicit secret-safe terminal shape", async () => {
@@ -109,18 +94,8 @@ describe("headless output contract", () => {
     const record = decodeRecord(JSON.parse(output.chunks[0] ?? "{}"))
     expect(record).toMatchObject({ termination: { terminal: { kind: "model_unavailable" } } })
   })
-  it("maps a local persistence refusal to an aborted v2 terminal without publishing its internal error", async () => {
-    const output = memorySink()
-    await createHeadlessOutputObserver(output.sink).publishTaskTerminal({
-      completed: false, projectRoot: "/project",
-      termination: { version: 2, terminal: { kind: "local_persistence_error", error: new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 }) }, deadlineFired: false },
-    })
-    expect(decodeRecord(JSON.parse(output.chunks[0] ?? "{}"))).toEqual({
-      kind: "chat.terminal", version: 4, completed: false, projectRoot: "/project",
-      termination: { version: 2, terminal: { kind: "aborted" }, deadlineFired: false },
-    })
-  })
-  it("reports the exact local persistence cause through the headless stderr entrypoint", async () => {
+
+  it("reports a persistence refusal on stderr but publishes only an aborted terminal", async () => {
     const error = new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 }, "final-result")
     const stderr = spyOn(process.stderr, "write").mockReturnValue(true)
     try {
@@ -134,6 +109,11 @@ describe("headless output contract", () => {
       })
       expect(result.completed).toBe(false)
       expect(result.termination.terminal).toEqual({ kind: "local_persistence_error", error })
+      const output = memorySink()
+      await createHeadlessOutputObserver(output.sink).publishTaskTerminal(result)
+      const record = decodeRecord(JSON.parse(output.chunks[0] ?? "{}"))
+      expect(record).toMatchObject({ kind: "chat.terminal", version: 4, completed: false, projectRoot: result.projectRoot })
+      expect(record.kind === "chat.terminal" && record.termination).toEqual({ version: 2, terminal: { kind: "aborted" }, deadlineFired: false })
       expect(stderr.mock.calls.map(([chunk]) => String(chunk)).join("")).toBe(
         "Headless task did not complete: Local persistence limit exceeded. Flywheel could not save this operation: its encoded request is 129 bytes; the limit is 128 bytes. The file changes already settled. Their final tool result could not be saved.\n",
       )
@@ -153,7 +133,9 @@ describe("headless output contract", () => {
     expect(output.chunks).toHaveLength(1)
     output.drain()
     await terminal
-    expect(output.chunks.length).toBeLessThanOrEqual(66)
+    await observer.close()
+    await bus.dispose()
+    expect(output.chunks).toHaveLength(66)
     expect(JSON.parse(output.chunks.at(-1) ?? "{}").kind).toBe("chat.terminal")
   })
 
@@ -178,7 +160,9 @@ describe("headless output contract", () => {
     output.drain()
     await terminal
     expect(published).toBe(true)
-    await observer.publishTaskTerminal(result)
+    await observer.publishTaskTerminal({ completed: false, projectRoot: "/ignored", termination: { version: 2, deadlineFired: false } })
+    createEmit(bus)("model.turn.completed", { sessionId: "session-1", data: {} })
+    await bus.dispose()
     const records = output.chunks.map((line) => decodeRecord(JSON.parse(line)))
     expect(records.map(({ kind }) => kind)).toEqual(["chat.turn.completed", "chat.terminal"])
     expect(records[1]).toEqual({ kind: "chat.terminal", version: 4, ...result })

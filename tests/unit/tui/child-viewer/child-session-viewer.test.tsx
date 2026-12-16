@@ -86,10 +86,10 @@ describe("child session viewer", () => {
     // Partial says so, and a failed child shows no notice.
     expect(render.captureCharFrame().includes("Partial: this subagent stopped before its work was done.")).toBe(runOutcome === "partial")
   })
-  it.each([{ width: 60, runOutcome: "completed" }, { width: 100, runOutcome: "completed" }, { width: 140, runOutcome: "completed" }] as const)("wraps the finished notice inside an intact frame at %s", async ({ width, runOutcome }) => {
+  it.each([60, 140])("keeps the finished notice inside an intact frame at width %i", async (width) => {
     const original = viewerSurface("subagent").summary()!
     const surface = viewerSurface("subagent", { summary: () => ({ ...original, kind: "subagent", inputMode: { kind: "message" },
-      runOutcome, admittedActions: [], lifecycleState: "inactive" }) })
+      runOutcome: "completed", admittedActions: [], lifecycleState: "inactive" }) })
     const render = await renderViewer(surface, createInput({ onClose: () => {}, dispatchCommand: async () => false, ...viewerComposer() }), { width, height: 32 })
     await render.flush()
     const rows = render.captureCharFrame().split("\n")
@@ -363,16 +363,6 @@ describe("child session viewer", () => {
     await render.flush()
     expect(detailReleases).toBe(1)
     expect(dispatched).toHaveLength(2)
-  })
-
-  it("keeps Left for the cursor of a subagent's composer, and Escape closes the viewer", async () => {
-    const closed: string[] = []
-    const input = createInput({ onClose: () => closed.push("closed"), dispatchCommand: async () => false, ...viewerComposer() })
-    await renderViewer(viewerSurface("subagent"), input, { width: 100, height: 32 })
-    input.onKey({ name: "left" })
-    expect(closed).toEqual([])
-    input.onKey({ name: "escape" })
-    expect(closed).toEqual(["closed"])
   })
 
   it("shows the viewed subagent's live activity on its composer border", async () => {

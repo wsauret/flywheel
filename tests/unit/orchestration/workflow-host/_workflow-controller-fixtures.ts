@@ -17,7 +17,7 @@ import { bindRetainedOperationHost, composeRetainedOperationHosts } from "../../
 import type { HeldRetainedOperation, RetainedOperationAcceptance, RetainedOperationCommitResult } from "../../../../src/orchestration/module-contract/module-seams"
 import { bindRetainedOperations } from "../../../../src/orchestration/session/control/module-session-operations"
 import { workflowLaunchHost, type WorkflowLaunchHost } from "../../../../src/orchestration/workflow-host/lifecycle/launch-operation-contract"
-import { loadPathWorkflow } from "../../../../src/orchestration/workflow-host/lifecycle/path-workflow"
+import { readPathWorkflow } from "../../../../src/orchestration/workflow-host/lifecycle/path-workflow"
 import { prepareWorkflowLaunch } from "../../../../src/orchestration/workflow-host/lifecycle/publish"
 import type { SessionStore, SessionEntry } from "../../../../src/orchestration/session-store/types"
 import { entryRuntimeDefaults } from "../../../../src/orchestration/session-store/entry-defaults"
@@ -297,10 +297,10 @@ export function fixtureSource(deps: Pick<WorkflowControllerDeps, "projectRoot">,
   return { kind: "path" as const, path: stagedWorkflowContent(sessionDir, content).path }
 }
 
-/** The repair fixture, or the workflow file `content`, loaded as a launch from the parent chat's scratch directory. */
+/** Restore a definition for a run that already launched. Launch tests exercise authority and verification through the controller. */
 export async function fixtureWorkflow(deps: Pick<WorkflowControllerDeps, "projectRoot">, content?: string) {
   const source = fixtureSource(deps, "parent-chat", content)
-  const loaded = await loadPathWorkflow({ path: source.path, sessionDir: realpathSync(resolveSessionDir("parent-chat", deps.projectRoot)), revision: DEFINITIONS.captureRevision(), authority: fullAuthority() })
+  const loaded = await readPathWorkflow({ path: source.path, sessionDir: realpathSync(resolveSessionDir("parent-chat", deps.projectRoot)), revision: DEFINITIONS.captureRevision() })
   if (!loaded.ok) throw new Error(loaded.reason)
   return loaded.workflow
 }

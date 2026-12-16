@@ -24,8 +24,7 @@ describe("Composer draft loading", () => {
     ["/code-revew", "enter", "/code-review "],
     ["/pair", "enter", "/fly.raindrop-audit "],
     ["/settings", "enter", "/settings "],
-    ["/config", "enter", "/config "],
-    ["/quit", "enter", "/quit"],
+    ["/code", "enter", "/code"],
     ["/zzzzqq", "enter", "/zzzzqq"],
     ["/set", "tab", "/settings "],
     ["/set", "down", "/config "],
@@ -51,15 +50,16 @@ describe("Composer draft loading", () => {
     const result = await mountPrompt({
       draftCache, foregroundId: () => "chat-1", slashCatalog: catalog, promptPopupKeySlot,
       kittyKeyboard: gesture === "shift-enter" || gesture === "escape",
-      dispatchableNames: () => [...catalog().map(row => row.value.slice(1)), "quit"],
+      dispatchableNames: () => [...catalog().map(row => row.value.slice(1)), "code"],
       onSubmit: (input) => { submissions.push(input); return true },
     })
     try {
       await result.renderOnce()
-      const initiallyOwnsEnter = promptPopupKeySlot.input({ name: "return" })
-      expect(promptPopupKeySlot.input({ name: "tab" })).toBe(query !== "/quit" && query !== "/zzzzqq")
+      // /code is dispatchable but hidden, even though /code-review matches.
+      const ownsPopup = query !== "/code" && query !== "/zzzzqq"
+      expect(promptPopupKeySlot.input({ name: "return" })).toBe(ownsPopup)
+      expect(promptPopupKeySlot.input({ name: "tab" })).toBe(ownsPopup)
       if (gesture === "tab") {
-        expect(promptPopupKeySlot.input({ name: "tab" })).toBe(true)
         result.mockInput.pressTab()
         expect(draftCache.get("chat-1").text).toBe("/settings ")
       }
@@ -108,7 +108,6 @@ describe("Composer draft loading", () => {
         expect(submissions).toEqual([{ text: expected }])
         expect(draftCache.hasDraft("chat-1")).toBe(false)
       }
-      expect(initiallyOwnsEnter).toBe(query !== "/quit" && query !== "/zzzzqq")
     } finally { result.renderer.destroy() }
   })
 
@@ -277,20 +276,6 @@ describe("Composer draft loading", () => {
     }
   })
 
-  it("wires drafts through draftCache instead of SessionStore", async () => {
-    const [source, types] = await Promise.all([
-      Bun.file("src/tui/components/composer/composer.tsx").text(),
-      Bun.file("src/tui/components/composer/composer-types.ts").text(),
-    ])
-
-    expect(source).not.toContain("sessionStore")
-    expect(types).not.toContain("sessionStore")
-    expect(types).toContain("draftCache: DraftCache")
-    expect(source).toContain("props.draftCache.set")
-    expect(source).toContain("props.draftCache.get")
-    expect(source).toContain("props.draftCache.clear")
-  })
-
   it("clears the origin draft and keeps the destination draft when submit switches the foreground", async () => {
     const [foregroundId, setForegroundId] = createSignal<string | undefined>("chat-1")
     const draftCache = createDraftCache()
@@ -445,7 +430,7 @@ describe("Composer draft loading", () => {
   })
 
   it("preserves typed multiline drafts when switching sessions", async () => {
-    const multilineDraft = ["line one", "line two", "line three", "line four", "line five"].join("\n")
+    const multilineDraft = ["line one", "line two", "line three", "line four", "line five", "line six"].join("\n")
     const [foregroundId, setForegroundId] = createSignal<string | undefined>("chat-1")
     const draftCache = createDraftCache()
     draftCache.set("chat-1", { text: multilineDraft, pastes: [], attachments: [] })
@@ -469,6 +454,7 @@ describe("Composer draft loading", () => {
       expect(draftCache.get("chat-1").text).toBe(multilineDraft)
       expect(draftCache.get("chat-1").pastes).toEqual([])
       expect(result.captureCharFrame()).toContain("line one")
+      expect(result.captureCharFrame()).toContain("line six")
       expect(result.captureCharFrame()).not.toContain("[Pasted")
     } finally {
       result.renderer.destroy()

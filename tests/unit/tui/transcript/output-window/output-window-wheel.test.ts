@@ -63,66 +63,35 @@ describe("wheel coalescing", () => {
     })
   })
 
-  it("coalesces a between-frames burst and applies it whole on the next frame", () => {
+  it("applies each burst on the next frame, netting opposite reports off-tail", () => {
     const slot: TranscriptLayoutSlot = {}
     const [snap] = createSignal<TranscriptSnapshot | undefined>(snapshotFor("gen-1", 200))
     createRoot((dispose) => {
-      const controller = mountController(slot, snap)
-      const box = fakeScrollBox()
-      controller.attach(asScrollBox(box))
-      box.scrollHeight = 400
-      box.frame(16) // fresh generation tails to the bottom
-      expect(box.scrollTop).toBe(MAX_TOP)
+      try {
+        const controller = mountController(slot, snap)
+        const box = fakeScrollBox()
+        controller.attach(asScrollBox(box))
+        box.scrollHeight = 400
+        box.frame(16)
+        expect(box.scrollTop).toBe(MAX_TOP)
 
-      // A burst of 12 notches (12 rows) between paints: nothing moves inline...
-      wheel(box, "up", 12)
-      expect(box.scrollTop).toBe(MAX_TOP)
-      // ...then the next frame applies the whole backlog at once: position
-      // tracks input; the backlog coalesces, it never animates.
-      box.frame(16)
-      expect(box.scrollTop).toBe(MAX_TOP - 12)
-      box.frame(16)
-      expect(box.scrollTop).toBe(MAX_TOP - 12) // and stays put off-tail
-      dispose()
-    })
-  })
+        wheel(box, "up", 300)
+        expect(box.scrollTop).toBe(MAX_TOP)
+        box.frame(16)
+        expect(box.scrollTop).toBe(MAX_TOP - 300)
+        box.frame(16)
+        expect(box.scrollTop).toBe(MAX_TOP - 300)
 
-  it("a direction change nets with the backlog instead of dropping it", () => {
-    const slot: TranscriptLayoutSlot = {}
-    const [snap] = createSignal<TranscriptSnapshot | undefined>(snapshotFor("gen-1", 200))
-    createRoot((dispose) => {
-      const controller = mountController(slot, snap)
-      const box = fakeScrollBox()
-      controller.attach(asScrollBox(box))
-      box.scrollHeight = 400
-      box.frame(16)
-      controller.page("page-up") // park off-tail so both directions have room
-      const parked = box.scrollTop
-      wheel(box, "up", 10)
-      wheel(box, "down")
-      box.frame(16)
-      // Every report moves the view: ten rows up and one row down.
-      expect(box.scrollTop).toBe(parked - 9)
-      box.frame(16)
-      expect(box.scrollTop).toBe(parked - 9)
-      dispose()
-    })
-  })
-
-  it("a stalled-frame backlog lands whole on the next frame", () => {
-    const slot: TranscriptLayoutSlot = {}
-    const [snap] = createSignal<TranscriptSnapshot | undefined>(snapshotFor("gen-1", 400))
-    createRoot((dispose) => {
-      const controller = mountController(slot, snap)
-      const box = fakeScrollBox()
-      controller.attach(asScrollBox(box))
-      box.scrollHeight = 800 // maxScrollTop 790
-      box.frame(16)
-      expect(box.scrollTop).toBe(790)
-      wheel(box, "up", 300)
-      box.frame(16)
-      expect(box.scrollTop).toBe(790 - 300)
-      dispose()
+        const parked = box.scrollTop
+        wheel(box, "up", 10)
+        wheel(box, "down")
+        box.frame(16)
+        expect(box.scrollTop).toBe(parked - 9)
+        box.frame(16)
+        expect(box.scrollTop).toBe(parked - 9)
+      } finally {
+        dispose()
+      }
     })
   })
 

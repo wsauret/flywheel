@@ -173,7 +173,7 @@ describe("RuntimeEvents client identity", () => {
 })
 
 describe("RuntimeEvents bounded per-connection queue", () => {
-  test.each([0, 5000])("gracefully stops admission and drains %s queued events without waiting for heartbeat", async (count) => {
+  test.each([0, 5000])("stops admission and drains the retained queue after %s published events", async (count) => {
     const { stub, infos } = harness()
     const log = { debug: () => {}, info: (message: string, fields?: { readonly [key: string]: unknown }) => { infos.push({ message, fields }) }, error: () => {}, warn: () => {} }
     const received: RuntimeEventFrame[] = []
@@ -193,17 +193,29 @@ describe("RuntimeEvents bounded per-connection queue", () => {
       )
       yield* Deferred.await(blocked)
       for (let position = 0; position < count; position++) stub.emit(markerEvent(position))
+      if (count > 0) yield* TestClock.adjust(2 * RUNTIME_LIVENESS_POLICY.heartbeatIntervalMs)
       yield* Deferred.succeed(drain, undefined)
       while (stub.listenerCount() !== 0) yield* Effect.yieldNow
       stub.emit(markerEvent(count))
       yield* Deferred.succeed(release, undefined)
       yield* Fiber.join(fiber)
-    }).pipe(Effect.scoped))
-    const retained = received.filter((frame) => frame.type !== "runtime.connected" && !(frame.type === "patch" && frame.patch.payload.kind === "runtime.invalidate"))
-    expect(retained.length).toBeLessThanOrEqual(2048)
-    if (count > 0) expect(retained.map(markerPosition)).toContain(count - 1)
-    if (count > 2048) expect(received.at(-1)).toMatchObject({ type: "patch", patch: { payload: { kind: "runtime.invalidate", reason: "overflow" } } })
-    expect(received.filter((frame) => frame.type === "runtime.heartbeat").length).toBeLessThanOrEqual(1)
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())))
+    expect(received[0]?.type).toBe("runtime.connected")
+    if (count === 0) {
+      expect(received.slice(1).filter((frame) => frame.type !== "runtime.heartbeat")).toEqual([])
+      expect(received.length).toBeLessThanOrEqual(2)
+    } else {
+      expect(received.at(-1)).toMatchObject({ type: "patch", patch: { position: count - 1, payload: { kind: "runtime.invalidate", reason: "overflow" } } })
+      const queued = received.slice(1, -1)
+      expect(queued).toHaveLength(2048)
+      const heartbeats = queued.filter((frame) => frame.type === "runtime.heartbeat").length
+      // The initial tick can precede the burst and slide out of the queue.
+      expect(heartbeats).toBeGreaterThanOrEqual(2)
+      expect(heartbeats).toBeLessThanOrEqual(3)
+      const markerCount = 2048 - heartbeats
+      const retained = queued.map(markerPosition).filter((position) => position !== undefined)
+      expect(retained).toEqual(Array.from({ length: markerCount }, (_, index) => count - markerCount + index))
+    }
     expect(stub.listenerCount()).toBe(0)
     expect(infos.filter((entry) => entry.message === "runtime event stream unsubscribed")).toHaveLength(1)
   })
@@ -275,22 +287,27 @@ describe("RuntimeEvents bounded per-connection queue", () => {
     expect(infos.filter((entry) => entry.message === "runtime event stream overflowed; invalidating after the retained batch")).toHaveLength(1)
   })
 
-  test("a 654-session hydration-sized burst fits without dropping frames", async () => {
-    const { stub, layer } = harness()
+  test("the connected frame leads a 654-session hydration burst without dropped or reordered patches", async () => {
+    const { stub, layer, warnings } = harness()
     const received = await Effect.runPromise(Effect.gen(function*() {
       const client = yield* RpcTest.makeClient(RuntimeProtocolRpc)
       const positions: number[] = []
+      let first: string | undefined
       const fiber = yield* Stream.runForEach(client.RuntimeEvents(ATTACH), (input) => Effect.sync(() => {
-        const position = markerPosition(decodeFrame(input))
+        const frame = decodeFrame(input)
+        first ??= frame.type
+        const position = markerPosition(frame)
         if (position !== undefined) positions.push(position)
       })).pipe(Effect.forkScoped)
       yield* awaitListener(stub)
       for (let position = 0; position < 1308; position += 1) stub.emit(markerEvent(position))
       while (positions.at(-1) !== 1307) yield* Effect.yieldNow
       yield* Fiber.interrupt(fiber)
-      return positions
+      return { first, positions }
     }).pipe(Effect.scoped, Effect.provide(layer)))
-    expect(received).toEqual(Array.from({ length: 1308 }, (_, position) => position))
+    expect(received.first).toBe("runtime.connected")
+    expect(received.positions).toEqual(Array.from({ length: 1308 }, (_, position) => position))
+    expect(warnings).toEqual([{ message: "runtime event queue heavy load", fields: expect.objectContaining({ threshold: 1000, queuedFrames: 1000 }) }])
     expect(stub.listenerCount()).toBe(0)
   })
 
@@ -414,26 +431,6 @@ describe("RuntimeEvents bounded per-connection queue", () => {
     }
   })
 
-  test("a draining client receives events in order", async () => {
-    const { stub, layer, warnings } = harness()
-    const received = await Effect.runPromise(Effect.gen(function*() {
-      const client = yield* RpcTest.makeClient(RuntimeProtocolRpc)
-      const events: { type: string }[] = []
-      const fiber = yield* Stream.runForEach(client.RuntimeEvents(ATTACH).pipe(Stream.map((event) => decodeFrame(event))), (event) => Effect.sync(() => { events.push(event) })).pipe(Effect.forkScoped)
-      yield* awaitListener(stub)
-      for (let i = 0; i < 3; i += 1) stub.emit(markerEvent(i))
-      while (events.filter((event) => markerPosition(event) !== undefined).length < 3) yield* Effect.yieldNow
-      yield* Fiber.interrupt(fiber)
-      return events
-    }).pipe(Effect.scoped, Effect.provide(layer)))
-
-    // The first frame leads, heartbeats interleave, and patches stay ordered.
-    expect(received[0]?.type).toBe("runtime.connected")
-    expect(received.map(markerPosition).filter((position) => position !== undefined)).toEqual([0, 1, 2])
-    expect(warnings).toEqual([])
-    expect(stub.listenerCount()).toBe(0)
-  })
-
   test("an idle lane still carries heartbeat frames for the client watchdog", async () => {
     const { stub, layer } = harness()
     const received = await Effect.runPromise(Effect.gen(function*() {
@@ -552,19 +549,11 @@ describe("RuntimeEvents subscription gate", () => {
     expect(outcome).toBe("client-mismatch")
   })
 
-  test("a connection with no subscription is served at once", async () => {
-    const { layer } = gated()
-    const seen = await Effect.runPromise(Effect.gen(function*() {
-      const client = yield* RpcTest.makeClient(RuntimeProtocolRpc)
-      return registeredWhenServed(yield* client.RuntimeQuery(usage))
-    }).pipe(Effect.scoped, Effect.provide(layer)))
-    expect(seen).toBe(0)
-  })
-
-  test("a second subscription on one connection holds only the calls written after it", async () => {
+  test("each subscription gates only later reads on its connection", async () => {
     const { layer, release } = gated()
     const seen = await Effect.runPromise(Effect.gen(function*() {
       const client = yield* RpcTest.makeClient(RuntimeProtocolRpc)
+      expect(registeredWhenServed(yield* client.RuntimeQuery(usage))).toBe(0)
       // The first subscription states no identity and registers at once.
       yield* Stream.runDrain(client.RuntimeEvents(ATTACH)).pipe(Effect.forkScoped({ startImmediately: true }))
       const before = yield* client.RuntimeQuery(usage)

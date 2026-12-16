@@ -50,9 +50,10 @@ describe("parseExperimentCharter", () => {
 
   test("reads the person's goal word for word and the sections they reviewed", () => {
     const approved = `${charter.replace("## Objective", "## Goal\nMake parsing 2x faster on every corpus, without losing accuracy.\n\n## Objective")}\n## Reviewed sections\n- Metrics\n- Objective\n`
-    expect(parseExperimentCharter(approved).approval).toEqual({ goal: "Make parsing 2x faster on every corpus, without losing accuracy.", reviewedSections: ["Metrics", "Objective"] })
+    const parsed = parseExperimentCharter(approved)
+    expect(parsed.approval).toEqual({ goal: "Make parsing 2x faster on every corpus, without losing accuracy.", reviewedSections: ["Metrics", "Objective"] })
+    expect(parsed.baselineMetric).toBe(12.5)
     expect(parseExperimentCharter(approved.replace("- Metrics\n- Objective", "None.")).approval).toEqual({ goal: "Make parsing 2x faster on every corpus, without losing accuracy.", reviewedSections: [] })
-    expect(parseExperimentCharter(approved).baselineMetric).toBe(12.5)
   })
 
   test("rejects a goal without its reviewed sections and a reviewed line that names no section", () => {

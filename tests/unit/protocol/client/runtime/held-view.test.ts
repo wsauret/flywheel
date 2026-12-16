@@ -46,61 +46,35 @@ function harness(options: { readonly open?: boolean; readonly adopt?: HeldViewOp
 }
 
 describe("held view", () => {
-  test("reads nothing before a lane opens, reads once when it opens, and a patch replaces the view", async () => {
-    const h = harness({ open: false })
-    expect(h.reads).toHaveLength(0)
-    h.lanes.open()
-    expect(h.reads).toHaveLength(1)
-    h.reads[0]!.resolve({ view: update(1), position: h.position() })
-    await h.held.ready
-    h.publish(update(2))
-    expect(h.held.view).toEqual(update(2))
-    expect(h.changes).toEqual([{ revision: 1, source: "read" }, { revision: 2, source: "patch" }])
-  })
-
-  test("adopt receives the previous view and its result becomes the view", async () => {
+  test("reads once per lane, folds each patch into the previous view and keeps the result until the next lane answers", async () => {
     const previous: Array<number | undefined> = []
     // Each patch folds its revision into the held one, as a module domain's payload does.
     const h = harness({
+      open: false,
       adopt: (payload, _position, current) => {
         if (payload.kind !== "update.changed") return undefined
         previous.push(current?.revision)
         return { ...payload.update, revision: (current?.revision ?? 0) + payload.update.revision }
       },
     })
-    h.reads[0]!.resolve({ view: update(1), position: h.position() })
-    await h.held.ready
-    h.publish(update(10))
-    h.publish(update(100))
-    expect(previous).toEqual([1, 11])
-    expect(h.held.view?.revision).toBe(111)
-    expect(h.changes).toEqual([{ revision: 1, source: "read" }, { revision: 11, source: "patch" }, { revision: 111, source: "patch" }])
-  })
-
-  test("a lane break reads nothing, and the next lane reads once", async () => {
-    const h = harness()
-    h.reads[0]!.resolve({ view: update(1), position: h.position() })
-    await h.held.ready
-    h.lanes.end()
-    h.emit(LANE_BREAK)
-    expect(h.reads).toHaveLength(1)
-    h.lanes.open()
-    expect(h.reads).toHaveLength(2)
-    // The last view stays while the lane's read is out.
-    expect(h.held.view).toEqual(update(1))
-  })
-
-  test("a read that fails with its lane is silent, and any other failure is reported", async () => {
-    const h = harness()
-    h.reads[0]!.reject(new RuntimeLaneLost(new Error("the project could not open")))
-    await h.held.ready
-    expect(h.diagnostics).toEqual([])
-    h.lanes.open()
-    h.reads[1]!.reject(new Error("the runtime could not read updates"))
-    await Promise.resolve()
-    await Promise.resolve()
-    expect(h.diagnostics).toEqual(["update status read failed"])
-    h.held.dispose()
+    try {
+      expect(h.reads).toHaveLength(0)
+      h.lanes.open()
+      expect(h.reads).toHaveLength(1)
+      h.reads[0]!.resolve({ view: update(1), position: h.position() })
+      await h.held.ready
+      h.publish(update(10))
+      h.publish(update(100))
+      expect(previous).toEqual([1, 11])
+      expect(h.held.view).toEqual(update(111))
+      expect(h.changes).toEqual([{ revision: 1, source: "read" }, { revision: 11, source: "patch" }, { revision: 111, source: "patch" }])
+      h.lanes.end()
+      h.emit(LANE_BREAK)
+      expect(h.reads).toHaveLength(1)
+      h.lanes.open()
+      expect(h.reads).toHaveLength(2)
+      expect(h.held.view).toEqual(update(111))
+    } finally { h.held.dispose() }
   })
 
   test("a timed-out first read fills the view after backoff without a new lane", async () => {
@@ -121,7 +95,7 @@ describe("held view", () => {
     } finally { h.held.dispose(); jest.useRealTimers() }
   })
 
-  test("a read lost with its lane schedules no retry", async () => {
+  test("a lost read is silent and schedules no retry, but a failure on the new lane is reported", async () => {
     const clock = spyOn(globalThis, "setTimeout")
     const h = harness()
     try {
@@ -129,6 +103,11 @@ describe("held view", () => {
       await h.held.ready
       expect(clock).not.toHaveBeenCalled()
       expect(h.diagnostics).toEqual([])
+      h.lanes.open()
+      h.reads[1]!.reject(new Error("the runtime could not read updates"))
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(h.diagnostics).toEqual(["update status read failed"])
     } finally { h.held.dispose(); clock.mockRestore() }
   })
 

@@ -82,21 +82,6 @@ describe("the executor's keeper of handed-over commands", () => {
     }
   }
 
-  test("adopts a command no host holds and marks its row kept, so every status of its session shows it with Stop, and keeps its project open", async () => {
-    const fixture = await kept()
-    const shownAtChange: Promise<number>[] = []
-    fixture.keeper.onChange(() => { shownAtChange.push(fixture.shown().then((shown) => shown.length)) })
-
-    await fixture.keep()
-
-    expect(await fixture.rows()).toEqual([{ ...fixture.row, kept: true }])
-    expect(await fixture.shown()).toEqual([{ id: fixture.row.processId, description: "bun run dev", toolUseId: "toolu_previous", startedAtMs: fixture.row.startedAtMs }])
-    expect(fixture.keeper.sessions()).toEqual([STEP.sessionId])
-    // Every change the keeper reports finds the command shown already.
-    expect(shownAtChange.length).toBeGreaterThan(0)
-    expect(new Set(await Promise.all(shownAtChange))).toEqual(new Set([1]))
-  })
-
   test("settles a row that a keeper that crashed left kept, and the change it reports shows the command no more", async () => {
     const fixture = await kept({ adopt: () => ({ kind: "ended", record: { kind: "absent" } }) })
     await fixture.authority.writer.putInFlight(STEP.sessionId, COMMAND_HANDOVER_IN_FLIGHT_KIND, fixture.row.processId, { ...fixture.row, kept: true })
@@ -133,8 +118,6 @@ describe("the executor's keeper of handed-over commands", () => {
     expect(fixture.held()).toEqual([{ key: `command:${fixture.row.processId}`, conversationId: STEP.conversationId }])
     expect(await fixture.rows()).toEqual([])
     expect(fixture.recordedOutputs()).toEqual(["toolu_previous"])
-    // The background index of the session lists the command as a person stopped it.
-    await until(() => fixture.commandRecords().some((record) => record.state === "settled"))
     expect(fixture.commandRecords().at(-1)).toMatchObject({ toolUseId: "toolu_previous", processId: fixture.row.processId, state: "settled", status: "stopped" })
     // The completion carries what the record held, so the record goes.
     expect(existsSync(fixture.row.recordPath)).toBe(false)
@@ -364,9 +347,18 @@ describe("the executor's keeper of handed-over commands", () => {
     expect(await (await readSequence())?.readBlock(0)).toMatchObject({ id: "toolu_previous", content: "server ready\n" })
   })
 
-  test("a person's deletion of the session ends what the keeper holds for it", async () => {
+  test("an adopted command offers Stop and keeps its project open until the person deletes its session", async () => {
     const fixture = await kept()
+    const shownAtChange: Promise<number>[] = []
+    const unsubscribe = fixture.keeper.onChange(() => { shownAtChange.push(fixture.shown().then((shown) => shown.length)) })
     await fixture.keep()
+    unsubscribe()
+
+    expect(await fixture.rows()).toEqual([{ ...fixture.row, kept: true }])
+    expect(await fixture.shown()).toEqual([{ id: fixture.row.processId, description: "bun run dev", toolUseId: "toolu_previous", startedAtMs: fixture.row.startedAtMs }])
+    expect(fixture.keeper.sessions()).toEqual([STEP.sessionId])
+    expect(shownAtChange.length).toBeGreaterThan(0)
+    expect(new Set(await Promise.all(shownAtChange))).toEqual(new Set([1]))
 
     fixture.delete(STEP.sessionId)
     await until(() => fixture.events.length > 0)

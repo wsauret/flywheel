@@ -123,6 +123,8 @@ test("the first acquisition takes the pre-started Worker without spending the pr
     const first = owner.acquire()
     expect(workers).toHaveLength(1)
     expect(workers[0]!.frames).toEqual(["state.preload", "state.init"])
+    await standby.dispose()
+    expect(workers[0]!.terminated).toBe(false)
     await first.close()
     for (let generation = 0; generation < 3; generation += 1) await owner.acquire().close()
     expect(() => owner.acquire()).toThrow(WorkerGenerationBudgetExhausted)
@@ -158,18 +160,13 @@ test("a pre-started Worker that failed leaves the first acquisition to spawn its
   }
 })
 
-test("the service's disposal terminates an untaken pre-started Worker and leaves a taken one to its project", async () => {
+test("the service's disposal terminates an untaken pre-started Worker", async () => {
   const { workers, restore } = recordingWorkers()
   try {
     const untaken = startProjectStateStandby("worker.ts")
     await untaken.dispose()
     expect(workers[0]!.terminated).toBe(true)
     expect(untaken.take()).toBeUndefined()
-
-    const taken = startProjectStateStandby("worker.ts")
-    expect(taken.take()).toBeDefined()
-    await taken.dispose()
-    expect(workers[1]!.terminated).toBe(false)
   } finally {
     restore()
   }

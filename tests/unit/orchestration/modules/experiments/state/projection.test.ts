@@ -7,7 +7,7 @@ import { asAsyncEventReadSurface, asAsyncEventWriter, CorruptEventRowError, type
 import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import type { ExperimentFact, ExperimentInitializedFact } from "../../../../../../src/orchestration/modules/experiments/state/facts.js"
-import { createExperimentProjection, type ExperimentSnapshot } from "../../../../../../src/orchestration/modules/experiments/state/projection.js"
+import { createExperimentProjection } from "../../../../../../src/orchestration/modules/experiments/state/projection.js"
 import * as resultAnalysis from "../../../../../../src/orchestration/modules/experiments/state/result-analysis.js"
 import { createExperimentsRuntime } from "../../../../../../src/orchestration/modules/experiments/runtime.js"
 import { createSessionFactWriter } from "../../../../../../src/orchestration/session/persistence/session-fact-writer.js"
@@ -24,14 +24,21 @@ afterEach(() => {
   directories.length = 0
 })
 
-function storePair(): [LocalSqliteEventStore, LocalSqliteEventStore] {
+function databaseFile() {
   const directory = mkdtempSync(join(tmpdir(), "flywheel-experiment-projection-"))
   directories.push(directory)
-  const dbFile = resolveEventStoreDbFile(directory)
-  const left = createSqliteEventStore(dbFile)
-  const right = createSqliteEventStore(dbFile)
-  stores.push(left, right)
-  return [left, right]
+  return resolveEventStoreDbFile(directory)
+}
+
+function openStore(file = databaseFile()) {
+  const store = createSqliteEventStore(file)
+  stores.push(store)
+  return store
+}
+
+function storePair() {
+  const file = databaseFile()
+  return [openStore(file), openStore(file)] as const
 }
 
 function append(store: LocalSqliteEventStore, sessionId: string, fact: ExperimentFact): StoredFact {
@@ -81,27 +88,6 @@ function runtimeGuard(store: LocalSqliteEventStore, sessionId: string) {
   }))
   if (!runtime) throw new Error("expected an experiments runtime")
   return runtime.guard
-}
-
-/** The whole-history analysis that the fold must equal for a segment
- *  without a measured baseline: the first run is the baseline, the best kept
- *  run is the best, and confidence is the best gain over the MAD of every
- *  positive metric of the segment, with at least three of them. */
-function wholeHistoryAnalysis(snapshot: ExperimentSnapshot) {
-  const runs = snapshot.runs.filter((entry) => entry.segment === snapshot.currentSegment)
-  const lower = (snapshot.configuration?.direction ?? "lower") === "lower"
-  const median = (values: readonly number[]) => {
-    const sorted = [...values].sort((x, y) => x - y)
-    const mid = Math.floor(sorted.length / 2)
-    return sorted.length % 2 === 0 ? (sorted[mid - 1]! + sorted[mid]!) / 2 : sorted[mid]!
-  }
-  const baseline = runs[0]?.metric ?? null
-  const kept = runs.filter((entry) => entry.status === "keep").map((entry) => entry.metric)
-  const best = kept.length === 0 ? null : lower ? Math.min(...kept) : Math.max(...kept)
-  const values = runs.map((entry) => entry.metric).filter((metric) => metric > 0)
-  const mad = values.length < 3 ? 0 : median(values.map((value) => Math.abs(value - median(values))))
-  const confidence = mad === 0 || baseline === null || best === null || best === baseline ? null : Math.abs(best - baseline) / mad
-  return { analysis: { baseline, best, confidence } }
 }
 
 function run(runNumber: number, segment: number, metric: number, status: "keep" | "discard" = "keep"): ExperimentFact {
@@ -156,7 +142,7 @@ describe("createExperimentProjection", () => {
   })
 
   test("makes only a schema-invalid or unsupported session snapshot unavailable", async () => {
-    const [store] = storePair()
+    const store = openStore()
     append(store, "good", initialized(0))
     append(store, "bad", initialized(0))
     store.append({ aggregateId: "session:bad", type: "experiment.run.recorded", version: 1, timestamp: Date.now(), actor: "flywheel", sessionId: "bad", payload: { ...(run(1, 0, 10).payload), status: "invented" } })
@@ -167,24 +153,20 @@ describe("createExperimentProjection", () => {
     expect((await createExperimentProjection(asAsyncEventReadSurface(store), "good").replay())?.configuration?.name).toBe("segment-0")
   })
 
-  test("snapshot() equals the whole-history analysis after replay and after each applied run", async () => {
+  test("a new segment resets the baseline and updates confidence from live runs, including discards", async () => {
     const [reader, writer] = storePair()
     append(writer, "s1", mode())
     append(writer, "s1", initialized(1))
-    for (const [index, metric] of [12, 9, 11, 7].entries()) append(writer, "s1", run(index + 1, 1, metric, index === 2 ? "discard" : "keep"))
+    append(writer, "s1", run(1, 1, 7))
     append(writer, "s1", initialized(2))
-    append(writer, "s1", run(5, 2, 20))
+    append(writer, "s1", run(2, 2, 20))
     const projection = createExperimentProjection(asAsyncEventReadSurface(reader), "s1")
 
-    const replayed = await projection.replay()
-    if (!replayed) throw new Error("expected a snapshot")
-    expect(replayed).toMatchObject(wholeHistoryAnalysis(replayed))
-    for (const [index, metric] of [18, 25, 15, 30].entries()) {
-      const applied = await projection.apply(append(writer, "s1", run(index + 6, 2, metric, index === 1 ? "discard" : "keep")))
-      if (!applied) throw new Error("expected a snapshot")
-      expect(applied).toMatchObject(wholeHistoryAnalysis(applied))
-    }
-    expect(projection.snapshot()?.analysis.confidence).not.toBeNull()
+    expect((await projection.replay())?.analysis).toMatchObject({ baseline: 20, best: 20, confidence: null })
+    const apply = async (fact: ExperimentFact) => (await projection.apply(append(writer, "s1", fact)))?.analysis
+    expect(await apply(run(3, 2, 18))).toMatchObject({ best: 18, confidence: null })
+    expect(await apply(run(4, 2, 25, "discard"))).toMatchObject({ best: 18, confidence: 1 })
+    expect(await apply(run(5, 2, 15))).toMatchObject({ baseline: 20, best: 15, confidence: 2 })
     expect(projection.snapshot()?.secondaryMetrics).toEqual([{ name: "memory_mb", unit: "mb" }])
   })
 
@@ -210,7 +192,7 @@ describe("createExperimentProjection", () => {
 
   for (const runCount of [10, 1_000]) {
     test(`guard() after ${runCount} recorded runs analyses no run, and recording one run advances the analysis by that run only`, async () => {
-      const [store] = storePair()
+      const store = openStore()
       append(store, "s1", mode())
       append(store, "s1", initialized(1))
       for (let index = 1; index <= runCount; index += 1) append(store, "s1", run(index, 1, 100 - (index % 7)))

@@ -14,15 +14,12 @@ import { resolveWorkflowAgents } from "../../../../src/workflows/definitions/age
 import { loadedWorkflow } from "../../../helpers/workflow-files.js"
 
 const temporary = temporaryDirectories()
-async function agentStore(dir: string) {
-  return (await publishStep(dir)).store
-}
 
 describe("a step whose handoff corrections or turn budget run out", () => {
   // PI-AGENT-138: the turn budget asks the step to wrap up and never fails it.
   async function cappedStep(responses: Parameters<typeof scriptedWorker>[2], prefix: string) {
     const dir = temporary(prefix)
-    const store = await agentStore(dir)
+    const { store } = await publishStep(dir)
     const requests: string[] = []
     try {
       const worker = scriptedWorker(dir, handoverAuthority({ reader: store, writer: asAsyncEventWriter(store) }), responses, (request) => { requests.push(JSON.stringify(request?.messages)) }, {}, undefined, 1)
@@ -51,37 +48,21 @@ describe("a step whose handoff corrections or turn budget run out", () => {
 
   it("fails as the step's invalid handoff, not as a request the provider rejected", async () => {
     const dir = temporary("step-handoff-exhausted-")
-    const store = await agentStore(dir)
-    const authority = handoverAuthority({ reader: store, writer: asAsyncEventWriter(store) })
-    const exhausted = new HandoffCorrectionExhausted({ message: "handoff failed 3 consecutive attempts; last error: Handoff rejected" })
-    const worker = handoverWorker(dir, () => ({
-      send() {},
-      abort() {},
-      done: Promise.reject(exhausted),
-    }), authority)
+    const { store } = await publishStep(dir)
+    try {
+      const authority = handoverAuthority({ reader: store, writer: asAsyncEventWriter(store) })
+      const exhausted = new HandoffCorrectionExhausted({ message: "handoff failed 3 consecutive attempts; last error: Handoff rejected" })
+      const worker = handoverWorker(dir, () => ({
+        send() {},
+        abort() {},
+        done: Promise.reject(exhausted),
+      }), authority)
 
-    const run = worker(STEP, attemptBrief("work"), undefined, CONVERSATION)
+      const run = worker(STEP, attemptBrief("work"), undefined, CONVERSATION)
 
-    await expect(run).rejects.toBeInstanceOf(HandoffInvalidError)
-    await expect(run).rejects.toThrow(`Handoff invalid for attempt ${STEP.id}: ${exhausted.message}`)
-    store.close()
-  })
-
-  it("delivers the last refused handoff with its problems when the agent handed off at least once", async () => {
-    const dir = temporary("step-handoff-delivered-")
-    const store = await agentStore(dir)
-    const authority = handoverAuthority({ reader: store, writer: asAsyncEventWriter(store) })
-    const refused = { payload: { summary: "Studied it.", sources: ["a", "b"] }, issues: [{ path: "sources", message: "Expected a value with a length of at most 1" }] }
-    const worker = handoverWorker(dir, (options) => {
-      options.runtimeSurfaces?.handoff?.onRejected?.({ payload: { summary: "First try." }, issues: [{ path: "summary", message: "too short" }] })
-      options.runtimeSurfaces?.handoff?.onRejected?.(refused)
-      return { send() {}, abort() {}, done: Promise.reject(new HandoffCorrectionExhausted({ message: "handoff failed 3 consecutive attempts" })) }
-    }, authority)
-
-    const output = await worker(STEP, attemptBrief("work"), undefined, CONVERSATION)
-
-    expect(output).toMatchObject({ output: "completed", handoffContent: refused.payload, handoffIssues: refused.issues })
-    store.close()
+      await expect(run).rejects.toBeInstanceOf(HandoffInvalidError)
+      await expect(run).rejects.toThrow(`Handoff invalid for attempt ${STEP.id}: ${exhausted.message}`)
+    } finally { store.close() }
   })
 })
 
@@ -93,16 +74,18 @@ describe("a step whose output quotes its evidence", () => {
     phases: [{ phase: "work", brief: "Do the work.", name: "Work", output: { summary: "The work.", fields: { evidence: { type: "list", max: 1, of: { type: "quote" } } } } }],
   }))
 
-  async function quotedStep(prefix: string, quote: string) {
+  async function quotedStep(prefix: string, quote: string, correction?: string) {
     const dir = temporary(prefix)
-    const store = await agentStore(dir)
+    const { store } = await publishStep(dir)
     const file = join(dir, "limit.ts")
     writeFileSync(file, "export const limit = 1024;\n")
     const authority = handoverAuthority({ reader: store, writer: asAsyncEventWriter(store) })
     const read = (): ProviderStreamEvent[] => [{ kind: "tool_use", toolCall: { id: "read-limit", name: "read", input: { file_path: file } } }, { kind: "done", stopReason: "tool_use" }]
     const commandEvidenceSource = createCommandEvidenceSource({ workflowId: WORKFLOW, projectRoot: dir, projectionReader: authority.projectionReader, awaitDurableFacts: async () => {} })
     try {
-      const worker = scriptedWorker(dir, authority, [read, handoffCall({ summary: "Found it.", evidence: [quote] })], undefined, { commandEvidenceSource, resolvedAgents: quoting })
+      const responses = [read, handoffCall({ summary: "Found it.", evidence: [quote] })]
+      if (correction) responses.push(handoffCall({ summary: "Corrected.", evidence: [correction] }))
+      const worker = scriptedWorker(dir, authority, responses, undefined, { commandEvidenceSource, resolvedAgents: quoting })
       return await worker(STEP, attemptBrief("work"), undefined, CONVERSATION)
     } finally { store.close() }
   }
@@ -114,11 +97,11 @@ describe("a step whose output quotes its evidence", () => {
     })
   })
 
-  it("delivers a quote that no tool result holds, after its corrections ran out, marked unverified with its issue", async () => {
+  it("delivers the last refused quote and its issue after corrections run out", async () => {
     const reason = "occurs in no completed tool result of the submitting agent's own conversation"
-    expect(await quotedStep("step-quote-unverified-", "export const limit = 2048;")).toMatchObject({
+    expect(await quotedStep("step-quote-unverified-", "export const limit = 4096;", "export const limit = 2048;")).toMatchObject({
       output: "completed",
-      handoffContent: { evidence: [{ quote: "export const limit = 2048;", verified: false, reason }] },
+      handoffContent: { summary: "Corrected.", evidence: [{ quote: "export const limit = 2048;", verified: false, reason }] },
       handoffIssues: [expect.objectContaining({ path: "evidence.0", message: `quote ${reason}` })],
     })
   })

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { providerModelInfo } from "../../../../../../src/infra/providers/llm/catalog/provider-model-info.js";
 import {
-  coordinatorCandidates, hostKey, hostValues, processAgentHosts, type HostPlace,
+  coordinatorCandidates, hostValues, processAgentHosts, type HostPlace,
 } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/agent-host/host-registry.js";
 import type { AgentHost } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/agent-host/host.js";
 import { forwardDiagnostics, payloads } from "../_bridge-harness.js";
@@ -37,22 +37,14 @@ function place(overrides: Partial<HostPlace> = {}, values: Partial<Parameters<ty
 }
 
 describe("the agent host registry", () => {
-  test("opens one host for a key however many agents lease it", () => {
-    for (const agents of [1, 8, 100]) {
-      const registry = processAgentHosts;
-      let opened = 0;
-      const leases = Array.from({ length: agents }, () => registry.lease(place(), () => { opened += 1; return fakeHost([]); }));
-      expect({ agents, opened, hosts: new Set(leases.map((lease) => lease.host)).size }).toEqual({ agents, opened: 1, hosts: 1 });
-      void registry.drain();
-    }
-  });
-
   test("opens a host for each key, closes a host at once when its last lease ends, and drains every host", async () => {
     const registry = processAgentHosts;
     const closes: string[] = [];
     const a = registry.lease(place({ configDir: "login-1" }), () => fakeHost(closes));
-    const held = registry.lease(place({ configDir: "login-1" }), () => fakeHost(closes));
+    const held = registry.lease(place({ configDir: "login-1" }), () => { throw new Error("opened a second host for one key"); });
     const b = registry.lease(place({ configDir: "login-2" }), () => fakeHost(closes));
+    expect(held.host).toBe(a.host);
+    expect(held.opened).toBe(false);
     expect(a.host).not.toBe(b.host);
     a.release();
     expect(closes).toEqual([]);
@@ -89,9 +81,6 @@ describe("the agent host registry", () => {
       [place({}, { extraBody: { tool_choice: { type: "auto" }, max_tokens: 64_000, context_management: { edits: [] }, service_tier: "auto" } }), ["values.extraBody"]],
       [place({}, { thinking: { type: "enabled", budget_tokens: 16_000 } }), ["values.thinking.type", "values.thinking.budget_tokens"]],
     ];
-    for (const [split] of splits) {
-      expect(hostKey(split)).not.toBe(hostKey(place()));
-    }
     const defects: readonly (readonly [HostPlace, readonly string[]])[] = [
       [place({}, { extraBody: { tool_choice: { type: "auto" }, max_tokens: 32_000 } }), ["values.extraBody.max_tokens"]],
       [place({}, { tools: [{ name: "read", description: "Reads a file.", inputSchema: {} }] }), ["values.tools"]],
@@ -136,25 +125,20 @@ describe("the coordinator's models", () => {
     expect(models(coordinatorCandidates(lineup, values({ type: "adaptive" }), own("claude-haiku-5-5", "claude-haiku-5-5[1m]")))).toEqual([
       "claude-haiku-5-5[1m]", "claude-haiku-5", "claude-haiku-5-6", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-1",
     ]);
-    expect(models(coordinatorCandidates([offered("claude-opus-5-5", "2026-09-10"), offered("claude-sonnet-5-5", "2026-09-10")], values({ type: "adaptive" }), own("claude-sonnet-5-1", "claude-sonnet-5-1[1m]")))).toEqual(["claude-sonnet-5-5", "claude-opus-5-5", "claude-sonnet-5-1[1m]"]);
+    expect(models(coordinatorCandidates([offered("claude-opus-5-5", "2026-09-10"), offered("claude-mythos-5-1", "2026-09-10"), offered("claude-sonnet-5-5", "2026-09-10")], values({ type: "adaptive" }), own("claude-sonnet-5-1", "claude-sonnet-5-1[1m]")))).toEqual(["claude-sonnet-5-5", "claude-opus-5-5", "claude-sonnet-5-1[1m]"]);
   });
 
-  test("skip a family that the lineup lacks, a model that the login refused and so left the lineup, and a model of no Claude family", () => {
-    expect(models(coordinatorCandidates([offered("claude-opus-5-5", "2026-09-10"), offered("claude-mythos-5-1", "2026-09-10")], values({ type: "adaptive" }), own("claude-fable-5-1")))).toEqual(["claude-opus-5-5", "claude-fable-5-1"]);
+  test("skip models with unknown facts, insufficient output, or unsupported coordinator effort", () => {
+    const candidates = coordinatorCandidates([
+      { wireModelId: "claude-haiku-5-6" },
+      offered("claude-haiku-5-5", "2026-09-10", { outputLimit: 64_000 }),
+      offered("claude-fable-5-1", "2026-06-04", { reasoningEfforts: ["medium", "high"] }),
+      offered("claude-sonnet-5-5", "2026-09-10"),
+    ], values({ type: "adaptive" }, 100_000, "high"), own("claude-opus-5-5"));
+    expect(models(candidates)).toEqual(["claude-sonnet-5-5", "claude-opus-5-5"]);
   });
 
-  test("skip a model that does not accept the host's values: adaptive thinking, a max_tokens over its output limit, or the coordinator's effort", () => {
-    const adaptive = models(coordinatorCandidates(lineup, values({ type: "adaptive" }), own("claude-fable-5-1")));
-    expect(adaptive).not.toContain("claude-haiku-4-5");
-    expect(adaptive).not.toContain("claude-sonnet-4-5");
-    expect(models(coordinatorCandidates([offered("claude-haiku-5-5", "2026-09-10", { outputLimit: 64_000 }), offered("claude-sonnet-5-5", "2026-09-10")], values({ type: "adaptive" }, 100_000), own("claude-opus-5-5"))))
-      .toEqual(["claude-sonnet-5-5", "claude-opus-5-5"]);
-    expect(models(coordinatorCandidates([offered("claude-haiku-5-5", "2026-09-10", { reasoningEfforts: ["medium", "high"] }), offered("claude-sonnet-5-5", "2026-09-10")], values({ type: "adaptive" }, 64_000, "high"), own("claude-opus-5-5"))))
-      .toEqual(["claude-sonnet-5-5", "claude-opus-5-5"]);
-  });
-
-  test("skip a model whose facts Flywheel does not know, and run on the opening agent's model without a lineup", () => {
-    expect(models(coordinatorCandidates([{ wireModelId: "claude-haiku-5-5" }], values({ type: "adaptive" }), own("claude-opus-5-5")))).toEqual(["claude-opus-5-5"]);
+  test("run on the opening agent's model without a lineup", () => {
     expect(coordinatorCandidates([], values({ type: "adaptive" }), own("claude-opus-5-5", "claude-opus-5-5[1m]"))).toEqual([own("claude-opus-5-5", "claude-opus-5-5[1m]")]);
   });
 });

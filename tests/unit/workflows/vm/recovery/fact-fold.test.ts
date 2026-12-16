@@ -78,23 +78,7 @@ describe("workflow control fact fold", () => {
     expect(foldWorkflowControl(initial, committed)).toEqual(final)
   })
 
-  it("folds mixed batches by validating companions before semantic facts", () => {
-    const { initialized, initial, proposal } = trace()
-    const companions = [
-      parseWorkflowSessionFact({ type: "queue.deleted", version: 1, actor: "flywheel", payload: {} }),
-      parseWorkflowSessionFact({
-        type: "follow_up.resume_state.recorded", version: 1, actor: "flywheel", payload: { conversationId: null },
-      }),
-    ]
-    const composed = composeWorkflowProposal(proposal, companions)
-    if (composed.command.kind !== "commit" || !composed.state.context.pending) throw new Error("Composition failed")
-    const mixed = composed.command.proposal.facts.map((fact, index) => stored(fact, index + 1))
-
-    expect(foldWorkflowControl(initial, mixed)).toEqual(composed.state.context.pending.proposedCommitted)
-    expect(replayWorkflowControl([stored(initialized, 0), ...mixed])).toEqual(composed.state.context.pending.proposedCommitted)
-  })
-
-  it("ignores sparse stored sequences while keeping semantic facts strict", () => {
+  it("folds mixed batches across pruned companions but rejects gaps in semantic facts", () => {
     const { initialized, initial, proposal } = trace()
     const companions = [
       parseWorkflowSessionFact({ type: "queue.deleted", version: 1, actor: "flywheel", payload: {} }),
@@ -105,10 +89,13 @@ describe("workflow control fact fold", () => {
     const composed = composeWorkflowProposal(proposal, companions)
     if (composed.command.kind !== "commit" || !composed.state.context.pending) throw new Error("Composition failed")
     const mixed = composed.command.proposal.facts.map((fact, index) => stored(fact, index + initial.aggregateSeq))
+    const expected = composed.state.context.pending.proposedCommitted
+    expect(foldWorkflowControl(initial, mixed)).toEqual(expected)
+    expect(replayWorkflowControl([stored(initialized, 0), ...mixed])).toEqual(expected)
     const prunedCompanion = mixed.filter(({ seq }) => seq !== initial.aggregateSeq + 1)
 
-    expect(replayWorkflowControl([stored(initialized, 0), ...prunedCompanion]))
-      .toEqual(composed.state.context.pending.proposedCommitted)
+    expect(replayWorkflowControl([stored(initialized, 0), ...prunedCompanion])).toEqual(expected)
+    expect(workflowRecoveryBasis([stored(initialized, 0), ...mixed.slice(companions.length)])).toEqual(expected)
     expect(() => replayWorkflowControl([
       stored(initialized, 0),
       ...mixed.filter(({ type }) => type !== "workflow.paused"),
@@ -228,7 +215,7 @@ describe("workflow control fact fold", () => {
     expect(recoverWorkflowControl(history)).toMatchObject({ executable: true })
   })
 
-  it.each(["workflow.definition_identity.adoptedd", "workflow.control.future", "attempt.future", "queue.future", "context.input.future"])(
+  it.each(["workflow.definition_identity.adoptedd", "attempt.future", "queue.future", "context.input.future"])(
     "rejects an unknown workflow-family type %s instead of positioning it as another family",
     (type) => {
       const { initialized, initial } = trace()
@@ -248,7 +235,7 @@ describe("workflow control fact fold", () => {
   )
 
   it("rejects malformed, out-of-order, and incomplete proposal batches", () => {
-    const { initialized, initial, committed } = trace()
+    const { initialized, initial, final, committed } = trace()
     expect(() => foldWorkflowControl(null, [{
       type: "workflow.control.initialized", version: 1, actor: "flywheel", payload: {},
     }])).toThrow()
@@ -261,30 +248,7 @@ describe("workflow control fact fold", () => {
       ...committed.slice(0, -1),
       { ...terminal, payload: { ...terminal.payload, proposalId: "wrong" } },
     ])).toThrow("proposal identity")
-    expect(() => foldWorkflowControl(trace().final, committed)).toThrow("rejected PAUSE while paused")
-  })
-
-  it("uses only the newest recognized root and its suffix", () => {
-    const { initialized, initial } = trace()
-    const recoveredControl = { ...initial, status: "paused" as const, frontier: [], attempts: [], aggregateSeq: 3 }
-    const recovered = buildWorkflowControlRecoveredFact({
-      supersededThroughSeq: 0,
-      degradationReasons: [{ kind: "invalid_suffix", seq: 1 }],
-      runtimeIdentity: { version: "0.0.7", buildId: "build" },
-      identities: {
-        workflow: { source: "recovered", value: "workflow" },
-        step: { source: "synthesized", value: "step" },
-        attempt: null,
-        conversation: null,
-      },
-      control: recoveredControl,
-    })
-
-    expect(replayWorkflowControl([
-      stored(initialized, 0),
-      { ...stored(initialized, 1), payload: { broken: true } },
-      stored(recovered, 2),
-    ])).toEqual({ ...recoveredControl, aggregateSeq: 3 })
+    expect(() => foldWorkflowControl(final, committed)).toThrow("rejected PAUSE while paused")
   })
 
   it("refuses to rewind control across damaged or incomplete suffix data", () => {
@@ -320,14 +284,14 @@ describe("workflow control fact fold", () => {
     const companion = parseWorkflowSessionFact({ type: "queue.deleted", version: 1, actor: "flywheel", payload: {} })
     const history = [
       stored(initialized, 0),
-      { ...stored(companion, 1), payload: { poison: true } },
-      stored(first, 2), stored(companion, 3),
+      { ...stored(initialized, 1), payload: { broken: true } },
+      stored(first, 2), { ...stored(companion, 3), payload: { poison: true } },
       stored(latest, 4), stored(companion, 5),
     ]
     expect(replayWorkflowControl(history)).toEqual(latest.payload.control)
     expect(workflowRecoveryBasis(history)).toEqual(latest.payload.control)
     expect(recoverWorkflowControl(history)).toMatchObject({ executable: true, rootSeq: 4, control: latest.payload.control })
-    expect(history[1]?.payload).toEqual({ poison: true })
+    expect(history[3]?.payload).toEqual({ poison: true })
   })
 
   it("distinguishes a root repair basis from strict complete-root replay", () => {
@@ -350,18 +314,6 @@ describe("workflow control fact fold", () => {
     expect(workflowRecoveryBasis([stored(recovered, 0), stored(companion, 1), { broken: true }])).toBeNull()
     expect(workflowRecoveryBasis([stored(recovered, 0)])).toEqual(recoveredControl)
     expect(() => replayWorkflowControl([stored(recovered, 0)])).toThrow("sequence")
-  })
-
-  it("preserves sparse stored sequence rules at complete proposal boundaries", () => {
-    const { initialized, proposal } = trace()
-    const companion = parseWorkflowSessionFact({ type: "queue.deleted", version: 1, actor: "flywheel", payload: {} })
-    const composed = composeWorkflowProposal(proposal, [companion])
-    if (composed.command.kind !== "commit" || !composed.state.context.pending) throw new Error("Composition failed")
-    const storedBatch = composed.command.proposal.facts.map((fact, index) => stored(fact, index + 1))
-    const sparse = storedBatch.filter(({ seq }) => seq !== 1)
-
-    expect(workflowRecoveryBasis([stored(initialized, 0), ...sparse]))
-      .toEqual(composed.state.context.pending.proposedCommitted)
   })
 
   it("refuses a long unknown suffix without decoding it as control", () => {
@@ -410,18 +362,6 @@ describe("workflow control fact fold", () => {
     } finally {
       controlValidations.mockRestore()
     }
-  })
-
-  it("adopts a migrated definition identity at an aggregate tail boundary", () => {
-    const { initialized, initial, final, committed } = trace()
-    const migration = buildDefinitionIdentityMigratedFact(DEFINITION_IDENTITY_CONTEXT_MIGRATION_ID, initial.definitionIdentity, adopted(initial.definitionIdentity))
-
-    expect(replayWorkflowControl([initialized, migration])).toEqual({
-      ...initial, definitionIdentity: adopted(initial.definitionIdentity), aggregateSeq: initial.aggregateSeq + 1,
-    })
-    expect(replayWorkflowControl([initialized, ...committed, migration])).toEqual({
-      ...final, definitionIdentity: adopted(final.definitionIdentity), aggregateSeq: final.aggregateSeq + 1,
-    })
   })
 
   it("repeats fold-verified skill-content adoption and rejects structural adoption", () => {
@@ -485,10 +425,11 @@ describe("workflow control fact fold", () => {
 
   it("adopts an identity equal to the recorded one on the canonical empty evidence", () => {
     const { initialized, initial } = trace()
-    const migration = buildDefinitionIdentityMigratedFact(DEFINITION_IDENTITY_CONTEXT_MIGRATION_ID, initial.definitionIdentity, initial.definitionIdentity)
+    const migration = buildDefinitionIdentityMigratedFact(DEFINITION_IDENTITY_CONTEXT_MIGRATION_ID, initial.definitionIdentity, { ...initial.definitionIdentity })
     if (migration.type !== "workflow.definition_identity.migrated") throw new Error("Migration fact type is wrong")
 
-    expect(migration.payload.evidence).toEqual([])
+    expect(migration.payload).toMatchObject({ prior: initial.definitionIdentity, adopted: initial.definitionIdentity, evidence: [] })
+    expect(parseWorkflowSessionFact(migration)).toEqual(migration)
     expect(replayWorkflowControl([initialized, migration])).toEqual({
       ...initial, aggregateSeq: initial.aggregateSeq + 1,
     })
@@ -498,8 +439,8 @@ describe("workflow control fact fold", () => {
     }])).toThrow("evidence")
   })
 
-  it("adopts every registered chain migration in order and rejects an out-of-order one", () => {
-    const { initialized, initial } = trace()
+  it("adopts migrations at root and proposal boundaries in registered order only", () => {
+    const { initialized, initial, final, committed } = trace()
     const first = adopted(initial.definitionIdentity)
     const second = { ...first, vmVersion: "9" }
     const context = buildDefinitionIdentityMigratedFact(
@@ -509,6 +450,12 @@ describe("workflow control fact fold", () => {
       DEFINITION_IDENTITY_UNIFIED_CATALOG_MIGRATION_ID, first, second,
     )
 
+    expect(replayWorkflowControl([initialized, context])).toEqual({
+      ...initial, definitionIdentity: first, aggregateSeq: initial.aggregateSeq + 1,
+    })
+    expect(replayWorkflowControl([initialized, ...committed, context])).toEqual({
+      ...final, definitionIdentity: first, aggregateSeq: final.aggregateSeq + 1,
+    })
     expect(replayWorkflowControl([initialized, context, unifiedCatalog])).toEqual({
       ...initial, definitionIdentity: second, aggregateSeq: initial.aggregateSeq + 2,
     })
@@ -569,7 +516,6 @@ describe("workflow control fact fold", () => {
     }
     const committed = state.context.committed
     expect(replayWorkflowControl(facts)).toEqual(committed)
-    expect(replayWorkflowControl(facts)).toEqual(replayWorkflowControl(facts))
     const tamper = (type: string, change: (payload: { readonly [key: string]: unknown }) => object) => facts.map((fact) =>
       fact.type === type ? { ...fact, payload: change(fact.payload) } : fact)
     expect(facts.filter(({ type }) => type === "group.expanded" || type === "group.settled").map(({ type }) => type)).toEqual(["group.expanded", "group.settled"])

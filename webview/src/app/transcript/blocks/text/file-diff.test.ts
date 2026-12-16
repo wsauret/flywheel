@@ -7,24 +7,11 @@ import type { FrontendToolEntry } from "../../../../../../src/protocol/runtime/a
 import { createMutationEvidenceReader } from "../../../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
 import type { MutationFilesView } from "../../../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
 import { fakeRuntimeConnection } from "../../../../test-support/runtime-connection-fixture.js"
-import { fileURLToPath } from "node:url"
-import { importBuiltModule } from "../../../../test-support/import-built-module.js"
-import { loadSolidFixture } from "../../../../test-support/solid-transform.js"
+import { buildMemoryHostFixture } from "../../../../test-support/budget-render-test-loader.js"
 import { collapsedPreview, mutationEvidenceFixture } from "../../../../../../tests/fixtures/mutation-evidence-fixture.js"
 import { mountFileDiff } from "../../render-ownership-loader-fixture.js"
 
-const build = await Bun.build({
-  entrypoints: [fileURLToPath(new URL("../tools/tool-settlement-fixture.tsx", import.meta.url))],
-  target: "bun", conditions: ["browser"], format: "esm",
-  plugins: [{ name: "evidence-memory-host", setup(builder) {
-    builder.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }))
-    builder.onLoad({ filter: /\.tsx$/ }, loadSolidFixture("memory-host"))
-  } }],
-})
-if (!build.success) throw new Error(build.logs.map(String).join("\n"))
-const output = build.outputs.find(candidate => candidate.kind === "entry-point")
-if (!output) throw new Error("Evidence fixture build produced no JavaScript")
-const { mountToolRow }: typeof import("../tools/tool-settlement-fixture.js") = await importBuiltModule(output)
+const { mountToolRow }: typeof import("../tools/tool-settlement-fixture.js") = await buildMemoryHostFixture(new URL("../tools/tool-settlement-fixture.tsx", import.meta.url))
 
 const actualFixture = await mutationEvidenceFixture({
     version: 1,
@@ -55,35 +42,37 @@ const proposed: FileChangeBody = {
 }
 
 describe("shared file diff model", () => {
-  test("patches a growing proposal through partial-line completion and append", () => {
+  test("patches escaped edit rows in place through partial-line completion and append", () => {
     const proposal = (text: string, partial: boolean, append = false): FileChangeBody => ({
       kind: "proposed", proposedDiff: { files: [{
         id: "file-1", path: "src/a.ts", action: "update", hunks: [{
           id: "hunk-1", oldStart: 1, newStart: 1, omittedBefore: 0, omittedAfter: 0,
           lines: [
-            { id: "old", kind: "remove", text: "old line", partial: false },
+            { id: "old", kind: "remove", text: "const old = <b>", partial: false },
             { id: "new", kind: "add", text, partial },
             ...(append ? [{ id: "append", kind: "add" as const, text: "next line", partial: false }] : []),
           ],
         }],
       }] },
     })
-    const mounted = mountFileDiff(proposal("new", true))
+    const mounted = mountFileDiff(proposal("const node = <b>", true))
     try {
+      assert.match(mounted.text(), /<span>const old = &lt;b&gt;<\/span>.*<span class="diff-partial">const node = &lt;b&gt;<\/span>/)
       const body = mounted.body()
       assert.ok(body)
       // The memory host keeps parsed markup opaque. Native line and selection
       // continuity are checked in Chromium, where the browser parses it.
       const markup = body.childNodes[0]
       assert.ok(markup, "the diff must render parsed markup")
-      for (const next of [proposal("new line", true), proposal("new line", false), proposal("new line", false, true)]) {
+      for (const next of [proposal("const node = <b>new", true), proposal("const node = <b>new", false), proposal("const node = <b>new", false, true)]) {
         mounted.publish(next)
         assert.equal(mounted.body(), body)
         assert.equal(body.childNodes[0], markup, "growth must patch the resident markup")
-        assert.match(mounted.text(), /old line/)
-        assert.match(mounted.text(), /new line/)
+        assert.match(mounted.text(), /const old = &lt;b&gt;/)
+        assert.match(mounted.text(), /const node = &lt;b&gt;new/)
       }
-      assert.doesNotMatch(mounted.text(), /diff-partial/)
+      assert.match(mounted.text(), /<span>const node = &lt;b&gt;new<\/span>/)
+      assert.doesNotMatch(mounted.text(), /diff-partial|hljs/)
       assert.match(mounted.text(), /next line/)
     } finally { mounted.dispose() }
   })
@@ -206,25 +195,6 @@ describe("shared file diff model", () => {
       const separated = mounted.text()
       assert.equal((separated.match(/class="diff-gap"/g) ?? []).length, 1)
       assert.match(separated, /9 unchanged lines/)
-    } finally { mounted.dispose() }
-  })
-  test("marks a partial streamed row and escapes its text", () => {
-    const escaped: FileChangeBody = { kind: "proposed", proposedDiff: { files: [{ id: "file-1", path: "src/a.ts", action: "update", hunks: [{ id: "hunk-1", oldStart: 1, newStart: 1, omittedBefore: 0, omittedAfter: 0, lines: [
-      { id: "line-1", kind: "remove", text: "<b>", partial: false },
-      { id: "line-2", kind: "add", text: "<b>", partial: true },
-    ] }] }] } }
-    const mounted = mountFileDiff(escaped)
-    try {
-      assert.match(mounted.text(), /<span>&lt;b&gt;<\/span><\/div><div class="diff-line diff-add">.*<span class="diff-partial">&lt;b&gt;<\/span>/)
-    } finally { mounted.dispose() }
-  })
-  test("escapes edit code without syntax coloring", () => {
-    const mounted = mountFileDiff({ kind: "proposed", proposedDiff: { files: [{ id: "live", path: "src/live.ts", action: "update", hunks: [{ id: "h", oldStart: 1, newStart: 1, omittedBefore: 0, omittedAfter: 0, lines: [
-      { id: "line", kind: "add", text: "const node = <tag>", partial: false },
-    ] }] }] } })
-    try {
-      assert.match(mounted.text(), /<span>const node = &lt;tag&gt;<\/span>/)
-      assert.doesNotMatch(mounted.text(), /hljs/)
     } finally { mounted.dispose() }
   })
   test("keeps disclosure attached through path arrival, canonical omissions, and reordering", () => {

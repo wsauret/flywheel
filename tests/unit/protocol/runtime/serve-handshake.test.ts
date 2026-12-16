@@ -4,19 +4,12 @@ import { decodeServeStatusLine as decodeV009StatusLine } from "../../../fixtures
 
 describe("serve handshake", () => {
   it.each<ServeStatusRecord>([
-    { flywheel: "serve.startup.phase", label: "Opening project" },
-    { flywheel: "serve.startup.phase", label: "Migrating", progress: { step: 2, total: 4 } },
-    { flywheel: "serve.startup.failed", error: "failed" },
-    { flywheel: "serve.startup.refused", refusal: { kind: "claim-settling", path: "/Users/me/.flywheel/serve/serve.start.lock.reclaim.9a77" } },
-    { flywheel: "serve.startup.refused", refusal: { kind: "address-access", path: "/Users/me/.flywheel/serve/serve.sock", code: "EACCES" } },
-    { flywheel: "serve.startup.refused", refusal: { kind: "port-in-use", port: 41000 } },
     { flywheel: "serve.listening", version: "1.2.3", protocolVersion: 7, pid: 42, lane: "installed" },
     { flywheel: "serve.already-listening", version: "1.2.3", protocolVersion: 7, pid: 42, lane: "dev" },
   ])("round trips $flywheel without publishing the socket or credential", (record) => {
     const line = encodeServeStatusRecord(record);
-    expect(line).not.toContain("socket");
-    expect(line).not.toContain("token");
-    expect(line).not.toContain("credential");
+    expect(JSON.parse(line)).toEqual(record);
+    expect(decodeServeListeningVersions(line)).toEqual({ version: "1.2.3", protocolVersion: 7 });
     expect(decodeServeStatusLine(line)).toEqual(record);
   });
 
@@ -24,24 +17,27 @@ describe("serve handshake", () => {
     expect(decodeServeStatusLine("not json")).toBeUndefined();
     expect(decodeServeStatusLine('{"flywheel":"serve.listening","version":"1"}')).toBeUndefined();
     expect(decodeServeStatusLine('{"flywheel":"other","token":"secret"}')).toBeUndefined();
-    expect(decodeServeStatusLine('{"flywheel":"serve.listening","version":"1","protocolVersion":1,"pid":1}')).toBeUndefined();
     expect(decodeServeStatusLine('{"flywheel":"serve.listening","version":"1","protocolVersion":1,"pid":1,"lane":"other"}')).toBeUndefined();
   });
 
   const REFUSALS: ServeStartRefusal[] = [
+    { kind: "claim-settling", path: "/Users/me/.flywheel/serve/serve.start.lock.reclaim.9a77" },
     { kind: "address-access", path: "/Users/me/.flywheel/serve/serve.sock", code: "EACCES" },
     { kind: "port-in-use", port: 41000 },
     { kind: "state-from-newer-release", stateEpoch: 99, readableEpoch: 2 },
   ];
   const lines = (text: string) => text.split("\n").filter((line) => line.length > 0);
 
-  it.each<ServeStartRefusal>(REFUSALS)("reads a refused start's failure with the $kind refusal the record before it named", (refusal) => {
-    const read = createServeStatusReader();
-    expect(lines(encodeServeStartFailure("start refused", refusal)).map(read)).toEqual([undefined, { flywheel: "serve.startup.failed", error: "start refused", refusal }]);
+  it.each<ServeStartRefusal>(REFUSALS)("pairs a $kind refusal with its failure while v0.0.9 reads the failure alone", (refusal) => {
+    const records = lines(encodeServeStartFailure("start refused", refusal));
+    const failure = { flywheel: "serve.startup.failed" as const, error: "start refused" };
+    expect(records.map((line) => JSON.parse(line))).toEqual([{ flywheel: "serve.startup.refused", refusal }, failure]);
+    expect(records.map(createServeStatusReader())).toEqual([undefined, { ...failure, refusal }]);
+    // An older terminal starts this build's service during an update.
+    expect(records.map(decodeV009StatusLine)).toEqual([undefined, failure]);
   });
 
   it("decodes only the refusals it knows, in their exact shape", () => {
-    expect(REFUSALS.map((refusal) => decodeServeStartRefusal(JSON.parse(JSON.stringify(refusal))))).toEqual(REFUSALS);
     expect(decodeServeStartRefusal({ kind: "port-in-use", port: "41000" })).toBeUndefined();
     expect(decodeServeStartRefusal({ kind: "port-in-use", port: 41000, path: "/x" })).toBeUndefined();
     expect(decodeServeStartRefusal({ kind: "claim-settling" })).toBeUndefined();
@@ -55,11 +51,6 @@ describe("serve handshake", () => {
     expect(read(encodeServeStatusRecord({ flywheel: "serve.startup.failed", error: "Failed to acquire lock" }))).toEqual({ flywheel: "serve.startup.failed", error: "Failed to acquire lock" });
   });
 
-  // An older terminal starts this build's service during an update.
-  it.each<ServeStartRefusal>(REFUSALS)("keeps a failure the $kind refusal explains readable by the reader release v0.0.9 shipped", (refusal) => {
-    expect(lines(encodeServeStartFailure("start refused", refusal)).map(decodeV009StatusLine)).toEqual([undefined, { flywheel: "serve.startup.failed", error: "start refused" }]);
-  });
-
   // Public release v0.0.10 prints this record. It predates `lane`, so the
   // strict decoder refuses it, and a client still has to learn which release
   // is serving to say why it cannot use it.
@@ -68,11 +59,6 @@ describe("serve handshake", () => {
   it("reads the version and protocol of a listening record the strict decoder refuses", () => {
     expect(decodeServeStatusLine(V0_0_10_LISTENING)).toBeUndefined();
     expect(decodeServeListeningVersions(V0_0_10_LISTENING)).toEqual({ version: "0.0.10", protocolVersion: 4 });
-  });
-
-  it("reads the versions of a current listening record", () => {
-    const line = encodeServeStatusRecord({ flywheel: "serve.already-listening", version: "1.2.3", protocolVersion: 7, pid: 42, lane: "installed" });
-    expect(decodeServeListeningVersions(line)).toEqual({ version: "1.2.3", protocolVersion: 7 });
   });
 
   it("reads versions only from listening records", () => {

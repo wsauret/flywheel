@@ -115,7 +115,10 @@ describe("SessionPreviewPane", () => {
         await rendered.mockMouse.click(line.indexOf(heading) + 1, y)
         await paint()
       }
-      expect(rendered.captureCharFrame()).not.toContain("resident-tool")
+      const closedGroup = rendered.captureCharFrame()
+      expect(closedGroup).toContain("Ran 2 commands ▸")
+      expect(closedGroup).not.toContain("resident-tool")
+      expect(closedGroup).not.toContain("second command")
       await openGroup("Ran 2 commands")
       const textNodes = descendants(preview).filter(node => node instanceof TextRenderable)
       const tool = textNodes.find(node => node.plainText.includes("resident-tool"))
@@ -213,16 +216,6 @@ describe("SessionPreviewPane", () => {
     } finally {
       rendered.renderer.destroy()
     }
-  })
-
-  it("starts a settled group of shell calls closed in the preview", async () => {
-    const frame = await renderPreview({ status: "ready", streamingToolText: {}, blocks: [1, 2].map(n => ({
-      kind: "tool", id: `bash-${n}`, name: "bash", action: "shell_exec", status: "completed", timestamp: n,
-      presentation: { name: "Bash", detail: `echo preview-${n}` },
-    })) })
-    expect(frame).toContain("Ran 2 commands ▸")
-    expect(frame).not.toContain("preview-1")
-    expect(frame).not.toContain("preview-2")
   })
 
   it("does not show loading when no session is selected", async () => {

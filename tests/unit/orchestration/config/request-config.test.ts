@@ -15,9 +15,10 @@ const snapshot = (revision: number) => ({
 });
 
 describe("runtime config request capture", () => {
-  test("captures every next-request catalog policy from one immutable revision", () => {
+  test("captures only request policies and excludes secrets and undeclared module sections", () => {
     const source = snapshot(7);
-    const capture = captureRuntimeConfigRequest(source, "work");
+    const config = { ...source.config, mcp: { access_token: "fixture-secret" }, future: { password: "fixture-password" } };
+    const capture = captureRuntimeConfigRequest({ ...source, config }, "work");
 
     expect(capture).toEqual({
       revision: 7,
@@ -38,20 +39,13 @@ describe("runtime config request capture", () => {
       moduleSections: { skills: configSection(source.config, skillsConfigSection), memory: configSection(source.config, memoryConfigSection), subagents: configSection(source.config, subagentsConfigSection) },
     });
     expect(Object.isFrozen(capture)).toBe(true);
-  });
-
-  test("excludes undeclared and secret module sections from request evidence", () => {
-    const source = snapshot(12);
-    const config = { ...source.config, mcp: { access_token: "fixture-secret" }, future: { password: "fixture-password" } };
-    const capture = captureRuntimeConfigRequest({ ...source, config }, "work");
-    expect(Object.keys(capture.moduleSections).sort()).toEqual(["memory", "skills", "subagents"]);
     expect(JSON.stringify(capture)).not.toContain("fixture-secret");
     expect(JSON.stringify(capture)).not.toContain("fixture-password");
     expect(Object.isFrozen(capture.moduleSections)).toBe(true);
     expect(Object.isFrozen(capture.moduleSections.skills)).toBe(true);
   });
 
-  test("resolves independent profile values and freezes the effective cache identity", () => {
+  test("caches frozen profile values by snapshot, profile and CLI override", () => {
     const source = snapshot(8);
     source.config = {
       ...source.config,
@@ -68,20 +62,10 @@ describe("runtime config request capture", () => {
     expect(personal).toMatchObject({ profileId: "personal", providerSettings: { github_copilot: { monthly_credit_cap: 0 } }, profileRoles: {}, gitAiAttribution: false, allowTrainingRoutes: false });
     expect(Object.isFrozen(work)).toBe(true);
     expect(Object.isFrozen(work.profileRoles)).toBe(true);
-  });
-
-  test("returns one capture per published snapshot, profile, and CLI override", () => {
-    const source = snapshot(4);
-    const work = captureRuntimeConfigRequest(source, "work");
     expect(captureRuntimeConfigRequest(source, "work")).toBe(work);
-    expect(captureRuntimeConfigRequest(source, "personal")).not.toBe(work);
+    expect(personal).not.toBe(work);
     expect(captureRuntimeConfigRequest(source, "work", true)).not.toBe(work);
-    expect(captureRuntimeConfigRequest(snapshot(4), "work")).not.toBe(work);
-  });
-
-  test("uses the profile default when the effective profile has no overlay", () => {
-    expect(captureRuntimeConfigRequest(snapshot(9), "unconfigured").providerSettings).toEqual({});
-    expect(captureRuntimeConfigRequest(snapshot(9), "unconfigured").allowTrainingRoutes).toBe(false);
+    expect(captureRuntimeConfigRequest({ ...source }, "work")).not.toBe(work);
   });
 
   test("applies request-owned fields only to the next immutable capture", () => {

@@ -210,13 +210,12 @@ describe("headless chat settlement", () => {
     expect(await pending).toBe("complete")
   })
 
-  it.each(["incomplete", "input_required"] as const)("returns one-shot %s after the first prompt with stdin still open", async (outcome) => {
+  it("returns incomplete after an unsealed one-shot prompt with stdin still open", async () => {
     const fixture = channelFixture()
-    if (outcome === "input_required") fixture.questions.set("root", { kind: "question", toolUseId: "ask", questions: [], timestamp: 0 })
     const input = new PassThrough()
     input.write(OPEN + prompt("hello"))
     try {
-      expect(await runChannel(fixture, { input, write: fixture.write, completion: unsealed })).toBe(outcome)
+      expect(await runChannel(fixture, { input, write: fixture.write, completion: unsealed })).toBe("incomplete")
       expect(input.writableEnded).toBe(false)
       expect(fixture.calls).toEqual([{ type: "chat.open" }, { type: "session.activate", sessionId: "root" }, { type: "session.send", sessionId: "root", input: "hello" }])
     } finally { input.destroy() }
@@ -241,6 +240,7 @@ describe("headless chat settlement", () => {
       fixture.views.set("child", child)
       fixture.changed()
       expect(await pending).toBe("input_required")
+      expect(fixture.calls).toEqual([{ type: "chat.open" }, { type: "session.activate", sessionId: "root" }, { type: "session.send", sessionId: "root", input: "hello" }])
       expect(input.writableEnded).toBe(false)
     } finally { input.destroy() }
   })
@@ -335,15 +335,27 @@ describe("headless chat settlement", () => {
         expect(await pending).toBe("incomplete")
         return
       }
-      const parentResult = deferred<void>()
-      fixture.pendingTurns.set("root", parentResult.promise)
-      unregister()
-      fixture.changed()
-      await new Promise((resolve) => setTimeout(resolve, 0))
-      expect(ended).toBe(false)
-      fixture.pendingTurns.delete("root")
-      parentResult.resolve()
-      expect(await pending).toBe("complete")
+      // Each settlement wake the runtime publishes to the chat's subscribers.
+      let wake = deferred<void>()
+      const unsubscribe = fixture.client.subscribe((event) => {
+        if (event.type === "patch" && event.patch.payload.kind === "settlement.changed") wake.resolve()
+      })
+      try {
+        const parentResult = deferred<void>()
+        fixture.pendingTurns.set("root", parentResult.promise)
+        unregister()
+        fixture.changed()
+        await wake.promise
+        // The workflow ended, but the parent's turn end is not recorded yet.
+        expect(await fixture.client.query({ type: "chatSettlement", sessionId: "root" })).toEqual({ state: "busy" })
+        expect(ended).toBe(false)
+        wake = deferred<void>()
+        fixture.pendingTurns.delete("root")
+        parentResult.resolve()
+        // The recorded turn end alone wakes the chat; no other event follows.
+        await wake.promise
+        expect(await pending).toBe("complete")
+      } finally { unsubscribe() }
     } finally {
       unregister()
       await disposeSupervisorTestContext(context)

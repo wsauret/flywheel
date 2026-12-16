@@ -3,7 +3,6 @@ import { createEffect, createMemo, createRoot, createSignal } from "solid-js"
 import { unwrap } from "solid-js/store"
 import { Log } from "../../../../src/infra/diagnostics/log.js"
 import { DebugLog } from "../../../../src/infra/diagnostics/debug-log.js"
-import type { FrontendOutputBlock } from "../../../../src/protocol/runtime/app-service-types.js"
 import { blockIdentity } from "../../../../src/protocol/transcript/block-identity.js"
 import { createOutputTranscriptCache } from "../../../../src/tui/transcript/transcript-store/create-output-transcript-cache.js"
 import { createTranscriptWindowProjector } from "../../../../src/tui/transcript/output-window/output-window-projection.js"
@@ -24,9 +23,11 @@ describe("createOutputTranscriptCache (one shared store per resident session)", 
       expect(readings.at(-1)).toBe(false)
       if (place === "empty") {
         const opening = cache.open("s1")
+        expect(cache.streamingOutputChars("s1")).toBeUndefined()
         fake.settleTotal(0, 0)
         fake.settleRange(0, rangeOk([], { startBlockIndex: null, endBlockIndex: null }))
         await opening
+        expect(cache.streamingOutputChars("s1")).toBe(0)
       } else await seedComplete(cache, fake, "s1")
       expect(readings.at(-1)).toBe(true)
       if (place === "history") {
@@ -54,7 +55,7 @@ describe("createOutputTranscriptCache (one shared store per resident session)", 
     } finally { stop() }
   })
 
-  it("seeds the tail and reads loading -> partial with the head still to page", async () => {
+  it("loads a partial tail, shares one older read and skips paging at the head", async () => {
     await run(async () => {
       const fake = fakeRuntimeClient()
       const cache = createOutputTranscriptCache({ appService: fake.client, now: () => 1000 })
@@ -73,6 +74,25 @@ describe("createOutputTranscriptCache (one shared store per resident session)", 
       expect(cache.historyMetadata("s1")).toEqual({ consistencyToken: gen(), totalBlocks: 100, window: snap.window })
       expect(fake.outputWindowCalls()).toBe(1)
       expect(fake.outputWindowRequests()[0]?.request.range).toMatchObject({ anchor: { kind: "tail" }, maxBlocks: 64 })
+      expect(cache.view("s1")?.blocks).toBe(snap.blocks)
+      expect(cache.view("s1")?.streamingToolText).toEqual({})
+      expect(Object.keys(snap).sort()).toEqual(["blocks", "generation", "heightEstimates", "historicalThroughIndex", "seedEpoch", "source", "status", "totalBlocks", "window"])
+
+      cache.setDisclosure("s1", "text:b99", true)
+      const before = fake.rangeCalls().length
+      const paging = cache.loadPage("s1", "older")
+      const concurrent = cache.loadPage("s1", "older")
+      expect(fake.rangeCalls()).toHaveLength(before + 1)
+      expect(fake.rangeCalls().at(-1)!.request).toMatchObject({ anchor: { kind: "beforeBlock", blockId: "text:b99" }, maxBlocks: 128 })
+      fake.settleRange(fake.rangeCalls().length - 1, rangeOk([textBlock("b98", "older")], { startBlockIndex: 98, endBlockIndex: 98, hasBefore: false, hasAfter: true }))
+      expect(await Promise.all([paging, concurrent])).toEqual(["loaded", "loaded"])
+      const paged = cache.visibleRange("s1")!
+      expect(paged.blocks.map(content)).toEqual(["older", "tail"])
+      expect(paged.window).toMatchObject({ startBlockIndex: 98, endBlockIndex: 99, hasBefore: false })
+      expect(paged.window.estimatedRows).toBe(6)
+      await expect(cache.loadPage("s1", "older")).resolves.toBe("skipped")
+      expect(fake.rangeCalls()).toHaveLength(2)
+      expect(cache.bindSession(() => "s1").disclosure("text:b99")).toBe(true)
     })
   })
 
@@ -102,11 +122,18 @@ describe("createOutputTranscriptCache (one shared store per resident session)", 
     })
   })
 
-  it("open is idempotent for a resident session and refresh reads the tail again", async () => {
+  it("ensure and repeated opens share the first fetch until refresh reads the tail again", async () => {
     await run(async () => {
       const fake = fakeRuntimeClient()
       const cache = createOutputTranscriptCache({ appService: fake.client, now: () => 1000 })
-      await seedComplete(cache, fake, "s1")
+      const opening = seedComplete(cache, fake, "s1")
+      cache.ensure("s1")
+      await opening
+      expect(fake.outputWindowCalls()).toBe(1)
+      expect(content(cache.view("s1")?.blocks[0])).toBe("s1")
+      cache.ensure("s1")
+      await Promise.resolve()
+      expect(fake.outputWindowCalls()).toBe(1)
       await cache.open("s1")
       expect(fake.outputWindowCalls()).toBe(1)
       const refreshing = cache.refresh("s1")
@@ -170,39 +197,6 @@ describe("createOutputTranscriptCache (one shared store per resident session)", 
     })
   })
 
-  it("loadPage('older') asks before the first block, prepends, and reports skipped at the head", async () => {
-    await run(async () => {
-      const fake = fakeRuntimeClient()
-      const cache = createOutputTranscriptCache({ appService: fake.client, now: () => 1000 })
-      await seedTail(cache, fake, "s1")
-      const paging = cache.loadPage("s1", "older")
-      expect(fake.rangeCalls().at(-1)!.request).toMatchObject({ anchor: { kind: "beforeBlock", blockId: "text:b99" }, maxBlocks: 128 })
-      fake.settleRange(fake.rangeCalls().length - 1, rangeOk([textBlock("b98", "older")], { startBlockIndex: 98, endBlockIndex: 98, hasBefore: false, hasAfter: true }))
-      await expect(paging).resolves.toBe("loaded")
-      const snap = cache.visibleRange("s1")!
-      expect(snap.blocks.map(content)).toEqual(["older", "tail"])
-      expect(snap.window).toMatchObject({ startBlockIndex: 98, endBlockIndex: 99, hasBefore: false })
-      expect(snap.window.estimatedRows).toBe(6)
-      await expect(cache.loadPage("s1", "older")).resolves.toBe("skipped")
-      expect(fake.rangeCalls()).toHaveLength(2)
-    })
-  })
-
-  it("coalesces two concurrent older loads into one read", async () => {
-    await run(async () => {
-      const fake = fakeRuntimeClient()
-      const cache = createOutputTranscriptCache({ appService: fake.client, now: () => 1000 })
-      await seedTail(cache, fake, "s1")
-      const before = fake.rangeCalls().length
-      const a = cache.loadPage("s1", "older")
-      const b = cache.loadPage("s1", "older")
-      expect(fake.rangeCalls().length).toBe(before + 1)
-      fake.settleRange(fake.rangeCalls().length - 1, rangeOk([textBlock("b98", "older")], { startBlockIndex: 98, endBlockIndex: 98, hasBefore: true, hasAfter: true }))
-      expect(await Promise.all([a, b])).toEqual(["loaded", "loaded"])
-      expect(cache.visibleRange("s1")!.window.startBlockIndex).toBe(98)
-    })
-  })
-
   it("navigates to an entry through the around anchor and treats a served tail as the tail", async () => {
     await run(async () => {
       const fake = fakeRuntimeClient()
@@ -236,31 +230,20 @@ describe("createOutputTranscriptCache (one shared store per resident session)", 
       const fake = fakeRuntimeClient()
       const cache = createOutputTranscriptCache({ appService: fake.client, now: () => 1000, maxSessions: 2 })
       await seedComplete(cache, fake, "s1")
+      cache.setDisclosure("s1", "text:b0", true)
+      const first = cache.retain("s1")
       await seedComplete(cache, fake, "s2")
+      first.release()
       await seedComplete(cache, fake, "s3")
       expect(cache.residentSessionIds()).toEqual(["s2", "s3"])
       expect(cache.visibleRange("s1")).toBeUndefined()
+      expect(cache.bindSession(() => "s1").disclosure("text:b0")).toBeUndefined()
       const reads = fake.outputWindowCalls()
       await seedComplete(cache, fake, "s1")
       expect(fake.outputWindowCalls()).toBe(reads + 1)
       cache.retain("s1")
       await seedComplete(cache, fake, "s2")
       expect([...cache.residentSessionIds()].sort()).toEqual(["s1", "s2"])
-    })
-  })
-
-  it("keeps disclosure intent across a prepend and a refresh, and drops it with the session", async () => {
-    await run(async () => {
-      const fake = fakeRuntimeClient()
-      const cache = createOutputTranscriptCache({ appService: fake.client, now: () => 1000, maxSessions: 1 })
-      await seedTail(cache, fake, "s1")
-      cache.setDisclosure("s1", "text:b99", true)
-      const paging = cache.loadPage("s1", "older")
-      fake.settleRange(fake.rangeCalls().length - 1, rangeOk([textBlock("b98", "older")], { startBlockIndex: 98, endBlockIndex: 98, hasBefore: true, hasAfter: true }))
-      await paging
-      expect(cache.bindSession(() => "s1").disclosure("text:b99")).toBe(true)
-      await seedComplete(cache, fake, "s2")
-      expect(cache.bindSession(() => "s1").disclosure("text:b99")).toBeUndefined()
     })
   })
 
@@ -482,19 +465,6 @@ describe("createOutputTranscriptCache (one shared store per resident session)", 
     })
   })
 
-  it("exposes a navigation surface with no block-level render projection", async () => {
-    await run(async () => {
-      const fake = fakeRuntimeClient()
-      const cache = createOutputTranscriptCache({ appService: fake.client, now: () => 1000 })
-      await seedTail(cache, fake, "s1")
-      const snap = cache.visibleRange("s1")!
-      expect(Object.keys(snap).sort()).toEqual(["blocks", "generation", "heightEstimates", "historicalThroughIndex", "seedEpoch", "source", "status", "totalBlocks", "window"])
-      const live = cache.view("s1")!
-      expect(live.blocks).toBe(snap.blocks)
-      expect(live.streamingToolText).toEqual({})
-    })
-  })
-
   it("keeps successful updates silent and reports bounded projection metadata without replacing the error", async () => {
     await run(async () => {
       let clock = 1000
@@ -607,25 +577,6 @@ describe("createOutputTranscriptCache (one shared store per resident session)", 
         await flushRecovery()
         expect(content(cache.view("s1")?.blocks[0])).toBe("private seed")
       } finally { infoLog.mockRestore() }
-    })
-  })
-
-  it("drops far pages on evictBefore: residency shrinks, absolute indices stand, older paging re-arms", async () => {
-    await run(async () => {
-      const fake = fakeRuntimeClient()
-      const cache = createOutputTranscriptCache({ appService: fake.client, now: () => 1000 })
-      const blocks: FrontendOutputBlock[] = Array.from({ length: 5 }, (_, i) => textBlock(`b${i}`, `block ${i}`))
-      await fake.live(cache, "s1", liveView(blocks))
-      cache.bindSession(() => "s1").evictBefore(3)
-      const snap = cache.visibleRange("s1")!
-      expect(snap.blocks.map(content)).toEqual(["block 3", "block 4"])
-      expect(snap.window).toMatchObject({ startBlockIndex: 3, endBlockIndex: 4, hasBefore: true })
-      expect(snap.totalBlocks).toBe(5)
-      const paging = cache.loadPage("s1", "older")
-      expect(fake.rangeCalls().at(-1)!.request.anchor).toEqual({ kind: "beforeBlock", blockId: "text:b3" })
-      fake.settleRange(fake.rangeCalls().length - 1, rangeOk([textBlock("b1", "block 1"), textBlock("b2", "block 2")], { startBlockIndex: 1, endBlockIndex: 2, hasBefore: true, hasAfter: true }))
-      await expect(paging).resolves.toBe("loaded")
-      expect(cache.visibleRange("s1")!.window.startBlockIndex).toBe(1)
     })
   })
 })

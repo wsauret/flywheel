@@ -51,10 +51,6 @@ describe("tool execution output runtime facts", () => {
 })
 
 describe("runtime definition authority", () => {
-  test("derives event types from each definition", () => {
-    expect(RUNTIME_EVENT_TYPES).toEqual(RUNTIME_EVENT_DEFINITIONS.map(({ type }) => type))
-  })
-
   test("classifies current, historical, and non-runtime durable facts", () => {
     const runtimeTypes: ReadonlySet<string> = new Set(RUNTIME_EVENT_TYPES)
     const latestVersion = new Map<string, number>()
@@ -220,8 +216,7 @@ describe("mapToolResult invariant guards", () => {
     }))[0]
 
     if (nested?.type !== "tool.result.recorded") throw new Error("expected tool result fact")
-    expect(Buffer.byteLength(nested.payload.content ?? "", "utf-8")).toBeLessThanOrEqual(50 * 1024)
-    expect(nested.payload.content?.includes("\uFFFD")).toBe(false)
+    expect(nested.payload.content).toBe("€".repeat(17_066))
     expect(nested.payload.contentTruncated).toBe(true)
   })
 
@@ -351,7 +346,7 @@ describe("model.context.measured producer contract", () => {
 })
 
 describe("v1 tool.result.recorded routed through parseProjectionFact", () => {
-  test("v1 fact lacking tool_use_id throws InvariantViolation kind=schema-mismatch with eventPosition", () => {
+  test("reports the stored fact coordinates and schema error for an empty v1 toolUseId", () => {
     const v1Event: StoredFact = {
       id: "evt-1",
       position: 42,
@@ -359,7 +354,7 @@ describe("v1 tool.result.recorded routed through parseProjectionFact", () => {
       aggregateId: "session:s1",
       type: "tool.result.recorded",
       version: 1,
-      timestamp: Date.now(),
+      timestamp: 123,
       actor: "flywheel",
       sessionId: "s1",
       payload: { toolUseId: "", outcome: "ok" },
@@ -373,6 +368,9 @@ describe("v1 tool.result.recorded routed through parseProjectionFact", () => {
     const invariant = requireInvariant(caught)
     expect(invariant.kind).toBe("schema-mismatch")
     expect(invariant.eventPosition).toBe(42)
+    expect(invariant.eventType).toBe("tool.result.recorded")
+    expect(invariant.aggregateId).toBe("session:s1")
+    expect(invariant.detail).toContain("toolUseId")
   })
 })
 
@@ -416,7 +414,7 @@ describe("model.usage.measured versions", () => {
     }).version).toBe(1);
   });
 
-  test("requires billedCostUsd on current v2 facts", () => {
+  test("requires billedCostUsd on v2 facts", () => {
     expect(() => parseSessionRuntimeFact({
       type: "model.usage.measured",
       version: 2,

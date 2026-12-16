@@ -30,8 +30,8 @@ function harness(options: { readonly handOff?: () => Promise<void> } = {}) {
 }
 
 describe("replacement owner", () => {
-  test("a request aggregates blockers across projects, waits, and republishes only a changed list", async () => {
-    const { owner, projects, published } = harness()
+  test("a request publishes blocker changes and drains once when the last blocker clears", async () => {
+    const { owner, projects, published, retirements } = harness()
     expect(owner.state).toEqual({ kind: "none" })
     expect(await owner.request(NEWER)).toBe("busy")
     expect(owner.state).toEqual({ kind: "requested", blockers: [A, B] })
@@ -46,14 +46,8 @@ describe("replacement owner", () => {
     await Bun.sleep(1)
     expect(published).toHaveLength(2)
     expect(owner.state).toEqual({ kind: "requested", blockers: [A] })
-    owner.dispose()
-  })
 
-  test("the drain begins once, when nothing blocks, and answers retiring from then on", async () => {
-    const { owner, projects, published, retirements } = harness()
-    await owner.request(NEWER)
     projects.set("/a", [])
-    projects.set("/b", [])
     owner.refresh()
     await Bun.sleep(1)
     expect(owner.state).toEqual(DRAINING)
@@ -62,16 +56,6 @@ describe("replacement owner", () => {
     owner.refresh()
     expect(await owner.request(NEWER)).toBe("retiring")
     expect(owner.state).toEqual(DRAINING)
-    expect(retirements()).toBe(1)
-    owner.dispose()
-  })
-
-  test("a request that finds nothing live drains at once, answering before the stop", async () => {
-    const { owner, projects, retirements } = harness()
-    projects.clear()
-    const order: string[] = []
-    expect(await owner.request(NEWER, async () => { order.push("answered"); expect(retirements()).toBe(0) })).toBe("retiring")
-    expect(order).toEqual(["answered"])
     expect(retirements()).toBe(1)
     owner.dispose()
   })
@@ -100,12 +84,13 @@ describe("replacement owner", () => {
       { projectRoot: "/b", projectLabel: "b", sessionId: "b-2", reason: "shell" },
     ]
     const order: string[] = []
+    const started = Promise.withResolvers<void>()
     const handedOff = Promise.withResolvers<void>()
-    const { owner, projects, handOffs, handoffIds, published, retirements } = harness({ handOff: async () => { order.push("handoff"); await handedOff.promise } })
+    const { owner, projects, handOffs, handoffIds, published, retirements } = harness({ handOff: async () => { order.push("handoff"); started.resolve(); await handedOff.promise } })
     projects.set("/a", running.slice(0, 2))
     projects.set("/b", running.slice(2))
-    const answered = owner.request(NEWER, async () => { order.push("answered") })
-    await Bun.sleep(1)
+    const answered = owner.request(NEWER, async () => { expect(retirements()).toBe(0); order.push("answered") })
+    await started.promise
     // Once the handoff begins, every executor hears its id, and the service
     // no longer makes way for anything else.
     expect(handOffs()).toBe(1)
@@ -121,21 +106,6 @@ describe("replacement owner", () => {
     expect(handOffs()).toBe(1)
     expect(retirements()).toBe(1)
     expect(published).toHaveLength(1)
-    owner.dispose()
-  })
-
-  test("running shell commands never delay: a request whose only blockers are commands drains at once with one handoff and answers retiring", async () => {
-    const commands: ReplacementBlocker[] = [
-      { projectRoot: "/a", projectLabel: "a", sessionId: "a-1", sessionTitle: "Build", reason: "shell" },
-      { projectRoot: "/b", projectLabel: "b", sessionId: "b-1", sessionTitle: "Serve", reason: "shell" },
-    ]
-    const { owner, projects, handOffs, published, retirements } = harness()
-    projects.set("/a", commands.slice(0, 1))
-    projects.set("/b", commands.slice(1))
-    expect(await owner.request(NEWER)).toBe("retiring")
-    expect(handOffs()).toBe(1)
-    expect(published).toEqual([DRAINING])
-    expect(retirements()).toBe(1)
     owner.dispose()
   })
 

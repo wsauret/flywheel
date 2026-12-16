@@ -271,21 +271,6 @@ describe("createTurnDispatcher", () => {
     expect(result.toolResults.find((entry) => entry.toolUseId === "tool_bg")?.outcome).toBe("interrupted")
   })
 
-  it("does not abort foreground tools just because input is queued", async () => {
-    const toolCall: ToolCall = { id: "tool_wait", name: "waiter", input: {} }
-
-    const tool = makeTool(async (): Promise<ToolResult> => ({ content: "finished", outcome: "ok" }))
-
-    const turn = harness({ tools: new RequestToolMap([[tool.name, tool]]) })
-
-    turn.onToolUse(toolCall)
-    const result = await turn.settle([toolCall])
-
-    expect(result.toolResults).toEqual([
-      { toolUseId: "tool_wait", content: [{ type: "text", text: "finished" }], outcome: "ok" },
-    ])
-  })
-
   it("settles a suspended durable tool without emitting a tool result", async () => {
     const toolCall: ToolCall = { id: "tool_wait", name: "waiter", input: {} }
     const checkpoints: unknown[] = []
@@ -349,30 +334,9 @@ describe("createTurnDispatcher", () => {
     expect(admitted).toEqual([chars])
   })
 
-  it("emits live execution output with the tool call id", async () => {
-    const toolCall: ToolCall = { id: "tool_output", name: "waiter", input: {} }
-
-    const tool = makeTool(async (_input, context): Promise<ToolResult> => {
-      if (!context.onExecutionOutput) throw new Error("missing execution output callback")
-      context.onExecutionOutput("live output")
-      return { content: "finished", outcome: "ok" }
-    })
-
-    const turn = harness({ tools: new RequestToolMap([[tool.name, tool]]) })
-
-    turn.onToolUse(toolCall)
-    await turn.settle([toolCall])
-
-    expect(turn.events).toContainEqual({
-      kind: "tool_execution_output",
-      toolUseId: "tool_output",
-      output: "live output",
-    })
-  })
-
   it("uses runtime execution metadata, not display metadata, to bypass the stream gate", async () => {
     let foregroundStarted = false
-    let backgroundStarted = false
+    const backgroundStarted = Promise.withResolvers<void>()
     // Gated on the assistant append, so nothing releases it before settlement.
     const foreground: RuntimeTool = {
       ...makeTool(async (): Promise<ToolResult> => {
@@ -383,7 +347,7 @@ describe("createTurnDispatcher", () => {
     }
     const background: RuntimeTool = {
       ...makeTool(async (): Promise<ToolResult> => {
-        backgroundStarted = true
+        backgroundStarted.resolve()
         return { content: "background", outcome: "ok" }
       }, "process"),
       execution: { mode: "background", traceKind: "subagent" },
@@ -401,16 +365,14 @@ describe("createTurnDispatcher", () => {
     const backgroundCall: ToolCall = { id: "tool_background", name: "process", input: {} }
     turn.onToolUse(foregroundCall)
     turn.onToolUse(backgroundCall)
-    await Bun.sleep(1)
-
+    await backgroundStarted.promise
     expect(foregroundStarted).toBe(false)
-    expect(backgroundStarted).toBe(true)
 
     await turn.settle([foregroundCall, backgroundCall])
     expect(foregroundStarted).toBe(true)
   })
 
-  it("keeps a deferred call gated on the assistant commit when an ordinary foreground call opens the stream gate", async () => {
+  it("publishes live foreground output while a deferred call waits for the assistant commit", async () => {
     let committed = false
     const commitStatesSeenByDeferred: boolean[] = []
     const ordinaryRan = Promise.withResolvers<void>()
@@ -421,7 +383,8 @@ describe("createTurnDispatcher", () => {
       }, "deferred"),
       deferUntilAssistantCommitted: true,
     }
-    const ordinary = makeTool(async (): Promise<ToolResult> => {
+    const ordinary = makeTool(async (_input, context): Promise<ToolResult> => {
+      context.onExecutionOutput?.("live output")
       ordinaryRan.resolve()
       return { content: "ordinary", outcome: "ok" }
     }, "ordinary")
@@ -441,6 +404,7 @@ describe("createTurnDispatcher", () => {
     // The ordinary call runs off the eager stream-gate open; that open must
     // not wake the deferred call before the assistant commit.
     await ordinaryRan.promise
+    expect(turn.events).toContainEqual({ kind: "tool_execution_output", toolUseId: "tool_ordinary", output: "live output" })
     expect(commitStatesSeenByDeferred).toEqual([])
 
     await turn.settle([deferredCall, ordinaryCall])

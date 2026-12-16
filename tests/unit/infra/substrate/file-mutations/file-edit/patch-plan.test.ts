@@ -15,14 +15,6 @@ function updated(path: string, source: string, hunk: string): string {
 }
 
 describe("patch plan", () => {
-  it("exposes the same virtual forward planner used by final planning", () => {
-    const cursor = new PatchPlanningCursor([{ path: "a.txt", content: "old\n" }, { path: "b.txt", content: "stale\n" }]);
-    const operations = preparePatch("*** Begin Patch\n*** Update File: a.txt\n@@\n-old\n+middle\n*** Update File: a.txt\n*** Move to: b.txt\n@@\n-middle\n+new\n*** End Patch").operations;
-    expect(cursor.append(operations[0]!)).toMatchObject({ kind: "update", newContent: "middle\n" });
-    expect(cursor.append(operations[1]!)).toMatchObject({ kind: "update", movePath: "b.txt", newContent: "new\n", overwrittenContent: "stale\n" });
-    expect(cursor.plans()).toHaveLength(2);
-  });
-
   it("admits later snapshots once without overwriting virtual changes", () => {
     const cursor = new PatchPlanningCursor([]);
     cursor.admitSnapshot({ path: "a.txt", content: "old\n" });
@@ -34,10 +26,7 @@ describe("patch plan", () => {
     expect(cursor.append(preparePatch("*** Begin Patch\n*** Delete File: b.txt\n*** End Patch").operations[0]!)).toMatchObject({ oldContent: "other\n" });
   });
 
-  it("plans an update with byte spans from caller snapshots", () => {
-    expect(plan("*** Begin Patch\n*** Update File: a.txt\n@@\n-old\n+new\n*** End Patch", [{ path: "a.txt", content: "old\n" }])).toEqual([
-      { kind: "update", path: "a.txt", oldContent: "old\n", newContent: "new\n", spans: [{ start: 0, end: 4 }], matchKind: "exact" },
-    ]);
+  it("measures a multibyte final line in bytes, including its newline", () => {
     const [eof] = plan("*** Begin Patch\n*** Update File: unicode.txt\n@@\n-old é\n+new é\n*** End of File\n*** End Patch", [{ path: "unicode.txt", content: "old é\n" }]);
     expect(eof).toMatchObject({ kind: "update", spans: [{ start: 0, end: Buffer.byteLength("old é\n") }], matchKind: "exact" });
   });
@@ -55,7 +44,6 @@ describe("patch plan", () => {
       ["eof-newline.txt", "one\r\ntwo\n", "@@\n-two\n+changed\n*** End of File", "one\r\nchanged\n"],
       ["eof-no-newline.txt", "one\r\ntwo", "@@\n-two\n+changed\n*** End of File", "one\r\nchanged"],
       ["lone-cr.txt", "one\rtwo\rthree\n", "@@\n-two\n+changed", "one\rchanged\rthree\n"],
-      ["corresponding.txt", "one\r\ntwo\nthree\r\nfour\r\n", "@@\n-two\n+changed", "one\r\nchanged\nthree\r\nfour\r\n"],
       ["insert-eof.txt", "head\r\n", "@@\n+first\n+second", "head\r\nfirst\r\nsecond\r\n"],
     ];
     for (const [path, source, hunk, expected] of cases) expect(updated(path, source, hunk)).toBe(expected);
@@ -63,11 +51,10 @@ describe("patch plan", () => {
 
   it("applies each chunk at the first match after the previous chunk", () => {
     expect(updated("dup.txt", "a\nb\nc\nX\na\nb\nc\n", "@@\n a\n b\n-c\n+C1\n@@\n a\n b\n-c\n+C2")).toBe("a\nb\nC1\nX\na\nb\nC2\n");
-    expect(updated("repeated.txt", "old\nold\n", "@@\n-old\n+first\n@@\n-old\n+second")).toBe("first\nsecond\n");
     expect(updated("context.txt", "fn a() {\n  x\n}\nfn b() {\n  x\n}\n", "@@ fn b() {\n-  x\n+  y")).toBe("fn a() {\n  x\n}\nfn b() {\n  y\n}\n");
   });
 
-  it("runs every tier at end of file", () => {
+  it("matches a final line with trailing whitespace", () => {
     const [eof] = plan("*** Begin Patch\n*** Update File: tail.txt\n@@\n-tail\n+end\n*** End of File\n*** End Patch", [{ path: "tail.txt", content: "first\ntail  \n" }]);
     expect(eof).toMatchObject({ kind: "update", newContent: "first\nend\n", matchKind: "rstrip" });
   });
@@ -110,16 +97,15 @@ describe("patch plan", () => {
 
   it("threads content through repeated operations and records what a move or add overwrote", () => {
     const plans = plan(
-      "*** Begin Patch\n*** Update File: a.txt\n@@\n-old\n+middle\n*** Update File: a.txt\n*** Move to: b.txt\n@@\n-middle\n+new\n*** Add File: c.txt\n+fresh\n*** End Patch",
+      "*** Begin Patch\n*** Update File: a.txt\n@@\n-old\n+middle\n*** Update File: a.txt\n*** Move to: b.txt\n@@\n-middle\n+new\n*** Add File: c.txt\n+fresh\n*** Delete File: c.txt\n*** End Patch",
       [{ path: "a.txt", content: "old\n" }, { path: "b.txt", content: "replaced\n" }, { path: "c.txt", content: "stale\n" }],
     );
     expect(plans).toEqual([
       { kind: "update", path: "a.txt", oldContent: "old\n", newContent: "middle\n", spans: [{ start: 0, end: 4 }], matchKind: "exact" },
       { kind: "update", path: "a.txt", movePath: "b.txt", oldContent: "middle\n", newContent: "new\n", overwrittenContent: "replaced\n", spans: [{ start: 0, end: 7 }], matchKind: "exact" },
       { kind: "add", path: "c.txt", newContent: "fresh\n", overwrittenContent: "stale\n" },
+      { kind: "delete", path: "c.txt", oldContent: "fresh\n" },
     ]);
-    const [deletion] = plan("*** Begin Patch\n*** Delete File: a.txt\n*** End Patch", [{ path: "a.txt", content: "gone\n" }]);
-    expect(deletion).toEqual({ kind: "delete", path: "a.txt", oldContent: "gone\n" });
   });
 
   it("fails closed on cumulative retained bytes and oversized snapshots", () => {

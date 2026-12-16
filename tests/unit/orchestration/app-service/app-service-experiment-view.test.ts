@@ -17,8 +17,6 @@ import { inMemoryEventReader } from "../../../helpers/in-memory-event-reader.js"
 import { repoDefinitions } from "../../../helpers/project-definitions.js"
 import { chatEntry, fakeManager, fakeProjections, fakeSessionStore, runtimeSupervisor } from "./app-service-doubles.js"
 
-const noopOutputProjection = { flush: async (_sessionId: string) => {}, watch: () => {}, dispose: () => {} }
-
 function view(running: boolean): FrontendExperimentView {
   return {
     name: "speed", metric: { name: "latency_ms", unit: "ms" }, secondaryMetrics: [], direction: "lower", segment: 0,
@@ -51,14 +49,10 @@ function experimentsServices(liveIds: string[]) {
   return { services, calls }
 }
 
-function experimentsRuntime(liveIds: string[]) {
-  const { services, calls } = experimentsServices(liveIds)
-  return { runtime: createExperimentsProtocol(services), calls }
-}
-
 describe("experiments protocol runtime", () => {
   test("a live session is served by the local projection and never by the background lane", async () => {
-    const { runtime, calls } = experimentsRuntime(["chat-live"])
+    const { services, calls } = experimentsServices(["chat-live"])
+    const runtime = createExperimentsProtocol(services)
 
     const result = await runtime.serve.experimentViewSnapshot({ type: "experimentViewSnapshot", sessionId: "chat-live" })
 
@@ -66,31 +60,21 @@ describe("experiments protocol runtime", () => {
     expect(calls.background).toEqual([])
     runtime.dispose()
   })
-
-  test("an inactive session is served by the background lane and never by the live projection", async () => {
-    const { runtime, calls } = experimentsRuntime([])
-
-    const result = await runtime.serve.experimentViewSnapshot({ type: "experimentViewSnapshot", sessionId: "old-chat" })
-
-    expect(result).toEqual({ experimentView: view(false), snapshotPosition: 0 })
-    expect(calls.background).toEqual(["experiment_view:old-chat"])
-    runtime.dispose()
-  })
 })
 
 describe("FlywheelAppService module queries", () => {
-  function harness() {
+  test("the first inactive session query reaches the background lane and shutdown disposes the module once", async () => {
     const store = fakeSessionStore(new Map())
     const manager = fakeManager()
-    const calls = { served: new Array<string>(), disposed: 0 }
-    const routes = composeModuleProtocolRuntimes([experimentsModule], experimentsServices([]).services, () => [experimentsModule.id])
+    const { services, calls: { background } } = experimentsServices([])
+    const calls = { served: new Array<string>(), disposed: 0, background }
+    const routes = composeModuleProtocolRuntimes([experimentsModule], services, () => [experimentsModule.id])
     const service = createFlywheelAppService({
       projectRoot: tmpdir(),
       projection: createFrontendProjection({ projectRoot: tmpdir(), sessionStore: store, manager }),
       bus: createRuntimeUiBus(),
       runtimeSupervisor: runtimeSupervisor(),
       ...fakeProjections(),
-      outputProjection: noopOutputProjection,
       moduleProtocol: {
         ...routes,
         serve(query) {
@@ -103,24 +87,15 @@ describe("FlywheelAppService module queries", () => {
         },
       },
     })
-    return { service, calls }
-  }
 
-  test("a module query is routed to the module protocol runtime by its discriminant, with no module case in the service", async () => {
-    const { service, calls } = harness()
+    expect(calls).toEqual({ served: [], disposed: 0, background: [] })
 
     const result = await service.query({ type: "experimentViewSnapshot", sessionId: "chat-1" })
-
     expect(result).toEqual({ experimentView: view(false), snapshotPosition: 0 })
     expect(calls.served).toEqual(["experimentViewSnapshot"])
-  })
-
-  test("startup touches no module runtime; shutdown disposes it once", async () => {
-    const { service, calls } = harness()
-    expect(calls).toEqual({ served: [], disposed: 0 })
+    expect(calls.background).toEqual(["experiment_view:chat-1"])
 
     await runRuntimeShutdownBarrier(service.shutdown)
-
     expect(calls.disposed).toBe(1)
   })
 })

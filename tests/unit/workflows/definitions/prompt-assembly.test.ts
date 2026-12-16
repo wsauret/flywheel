@@ -23,18 +23,11 @@ const step: AttemptRow = {
 };
 
 describe("assembleAgentPrompt", () => {
-  it("places one context bundle in the user prompt", () => {
+  it("keeps the context in the user prompt and the brief and output rules in the task", () => {
     const contextBundle = "## User Request\n\nAdd user login\n\n## Inherited Artifacts\n\nreviewed plan";
     const result = assembleAgentPrompt({ capabilities: () => true, attempt: step, agent: resolvedStep, contextBundle, skills });
-    expect(result.task).toContain("You are an implementation agent.");
     expect(result.task).not.toContain("Add user login");
-    expect(result.userPrompt).toContain("## Brief\n\nImplement safely.");
-    expect(result.userPrompt).toContain(contextBundle);
-    expect(result.userPrompt.match(/## User Request/g)).toHaveLength(1);
-  });
-
-  it("assembles only the step's own layers, body first and output requirements last", () => {
-    const result = assembleAgentPrompt({ capabilities: () => true, attempt: step, agent: resolvedStep, contextBundle: "", skills });
+    expect(result.userPrompt).toBe(`## Brief\n\nImplement safely.\n\n${contextBundle}`);
     expect(result.task.startsWith("You are an implementation agent.")).toBe(true);
     expect(result.task).not.toContain("blocks merge");
     expect(result.task.endsWith(resolvedStep.output.instructions(true))).toBe(true);
@@ -56,8 +49,8 @@ describe("assembleAgentPrompt", () => {
       contextBundle: "## User Request\n\nBuild it",
       skills,
     });
-    expect(result.userPrompt.indexOf("## For Item Context")).toBeLessThan(result.userPrompt.indexOf("## User Request"));
-    expect(result.userPrompt).toContain(JSON.stringify(forItem, null, 2));
+    const item = `## Item\n\n${JSON.stringify(forItem, null, 2)}`;
+    expect(result.userPrompt).toContain(`${item}\n\n## User Request\n\nBuild it`);
     expect(result.userPrompt).not.toContain("## Vote");
 
     // A lane of a map with votes states its vote after its item, so its
@@ -70,8 +63,7 @@ describe("assembleAgentPrompt", () => {
       skills,
       vote: { number: 2, count: 3 },
     });
-    expect(lane.userPrompt).toContain("## Vote\n\nYou cast vote 2 of 3 on the item in your item context.");
-    expect(lane.userPrompt.indexOf("## For Item Context")).toBeLessThan(lane.userPrompt.indexOf("## Vote"));
-    expect(lane.userPrompt.indexOf("## Vote")).toBeLessThan(lane.userPrompt.indexOf("## User Request"));
+    expect(lane.userPrompt).toContain(`${item}\n\n## Vote\n\nYou cast vote 2 of 3 on the item in your item context.`);
+    expect(lane.userPrompt).toEndWith("## User Request\n\nBuild it");
   });
 });

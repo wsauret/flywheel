@@ -15,23 +15,13 @@ function compiled(phases: readonly unknown[]): CommittedWorkflowControl {
   return compileWorkflowControl(definition, resolveWorkflowAgents(definition), { skills });
 }
 
-function control(): CommittedWorkflowControl {
-  return compiled(["one", "two", "three"].map((id) => ({ phase: id, ...record(id) })));
-}
+const base = compiled(["one", "two", "three"].map((id) => ({ phase: id, ...record(id) })));
+const phased = compiled([
+  { phase: "build", agents: [{ agent: "one", ...record("one") }, { agent: "two", ...record("two") }] },
+  { phase: "three", ...record("three") },
+]);
 
-/** Real compiled control of a phase of named agents: phase "build" holds
- *  agents one and two, and phase three runs after it. */
-function phaseControl(): CommittedWorkflowControl {
-  return compiled([
-    { phase: "build", agents: [{ agent: "one", ...record("one") }, { agent: "two", ...record("two") }] },
-    { phase: "three", ...record("three") },
-  ]);
-}
-
-/** Verify a defect injected into typed compiled control. */
-function verifyControl(injected: CommittedWorkflowControl): ReturnType<typeof verifyInstantiatedWorkflow> {
-  return verifyInstantiatedWorkflow(injected);
-}
+const verifyControl: (control: CommittedWorkflowControl) => ReturnType<typeof verifyInstantiatedWorkflow> = verifyInstantiatedWorkflow;
 
 function defectNames(report: ReturnType<typeof verifyInstantiatedWorkflow>): string[] {
   expect(report.result).toBe("invalid");
@@ -39,18 +29,7 @@ function defectNames(report: ReturnType<typeof verifyInstantiatedWorkflow>): str
 }
 
 describe("instantiated workflow defect verification", () => {
-  it("accepts a valid concrete control and reaches a terminal witness", () => {
-    const report = verifyInstantiatedWorkflow(control());
-    expect(["proved", "partially_proved"]).toContain(report.result);
-    expect(report.findings).toEqual(expect.arrayContaining([
-      expect.objectContaining({ name: "terminal_reachable", target: "completed" }),
-    ]));
-    expect(report.findings.find(({ name, target }) => name === "terminal_reachable" && target === "completed")?.witness)
-      .toEqual(expect.arrayContaining(["ATTEMPT_STARTED", "COMMIT_SUCCEEDED"]));
-  });
-
   it("detects unreachable work", () => {
-    const base = control();
     const target = base.graph.nodes[1]?.id;
     if (!target) throw new Error("fixture target missing");
     const report = verifyControl({
@@ -64,11 +43,10 @@ describe("instantiated workflow defect verification", () => {
       },
     });
     expect(defectNames(report)).toContain("unreachable_work");
-    expect(report.findings).toContainEqual(expect.objectContaining({ target }));
+    expect(report.findings).toContainEqual(expect.objectContaining({ name: "unreachable_work", target }));
   });
 
   it("detects a join that no list can fold", () => {
-    const base = control();
     const required = base.graph.nodes[0];
     const target = base.graph.nodes[1];
     if (!required || !target) throw new Error("fixture nodes missing");
@@ -80,11 +58,10 @@ describe("instantiated workflow defect verification", () => {
       },
     });
     expect(defectNames(report)).toContain("impossible_join");
-    expect(report.findings).toContainEqual(expect.objectContaining({ target: target.id }));
+    expect(report.findings).toContainEqual(expect.objectContaining({ name: "impossible_join", target: target.id }));
   });
 
   it("detects unbounded and falsely bounded dependency cycles", () => {
-    const base = control();
     const first = base.graph.nodes[0];
     const second = base.graph.nodes[1];
     if (!first || !second) throw new Error("fixture nodes missing");
@@ -124,7 +101,6 @@ describe("instantiated workflow defect verification", () => {
   });
 
   it("detects invalid dependency targets, and follow-up targets of control from before phases", () => {
-    const base = control();
     const first = base.graph.nodes[0];
     if (!first || first.kind !== "agent") throw new Error("fixture agent missing");
     const report = verifyControl({
@@ -143,7 +119,6 @@ describe("instantiated workflow defect verification", () => {
   });
 
   it("detects missing ownership and invalid parent ownership", () => {
-    const base = control();
     const first = base.graph.nodes[0];
     const second = base.graph.nodes[1];
     if (!first || !second) throw new Error("fixture nodes missing");
@@ -153,13 +128,15 @@ describe("instantiated workflow defect verification", () => {
       graph: { ...base.graph, nodes: [unowned, ...base.graph.nodes.slice(1)] },
     });
     expect(defectNames(missing)).toContain("missing_ownership");
-    expect(missing.findings).toContainEqual(expect.objectContaining({ target: first.id }));
+    expect(missing.findings).toContainEqual(expect.objectContaining({ name: "missing_ownership", target: first.id }));
 
-    const phased = phaseControl();
     const [phase, child, , last] = phased.graph.nodes;
     if (phase?.kind !== "phase" || child?.ownership._tag !== "phase" || !last) throw new Error("phase fixture missing");
-    expect(verifyInstantiatedWorkflow(phased).result).not.toBe("invalid");
-    const invalidParent = verifyControl({
+    const valid = verifyInstantiatedWorkflow(phased);
+    expect(valid.result).toBe("partially_proved");
+    expect(valid.findings.find(({ name, target }) => name === "terminal_reachable" && target === "completed")?.witness)
+      .toEqual(expect.arrayContaining(["ATTEMPT_STARTED", "COMMIT_SUCCEEDED"]));
+    const invalidParent = verifyInstantiatedWorkflow({
       ...phased,
       graph: {
         ...phased.graph,
@@ -182,7 +159,6 @@ describe("instantiated workflow defect verification", () => {
 
   // Only a phase container of control from before phases declared limits.
   it("detects parent budget overruns against declared limits", () => {
-    const phased = phaseControl();
     const phase = phased.graph.nodes[0];
     if (phase?.kind !== "phase") throw new Error("phase fixture missing");
     expect(phased.graph.budgets).toBeUndefined();
@@ -209,20 +185,19 @@ describe("instantiated workflow defect verification", () => {
   });
 
   it("detects queued attempts past the attempt limit", () => {
-    const base = control();
     const report = verifyControl({ ...base, guardrails: { ...base.guardrails, maxAttempts: 2 } });
     expect(defectNames(report)).toContain("attempt_limit_overrun");
   });
 
   it("detects a repeat that holds more rounds than its bound", () => {
     const definition = dryWorkflow(1);
-    const base = compileWorkflowControl(definition, resolveWorkflowAgents(definition), { skills: mapSkills });
-    expect(verifyControl(base).findings.map(({ name }) => name)).not.toContain("while_bound_exceeded");
-    const first = base.graph.nodes.find(({ id }) => id === dryRound(1));
+    const repeat = compileWorkflowControl(definition, resolveWorkflowAgents(definition), { skills: mapSkills });
+    expect(verifyInstantiatedWorkflow(repeat).findings.map(({ name }) => name)).not.toContain("while_bound_exceeded");
+    const first = repeat.graph.nodes.find(({ id }) => id === dryRound(1));
     if (first?.kind !== "list") throw new Error("Expected round 1");
     const second = { ...first, id: dryRound(2), order: first.order + 1, ownership: { _tag: "round" as const, workflowDefinitionId: definition.id, parentNodeId: DRY_LOOP, round: 2 } };
-    const nodes = [...base.graph.nodes.slice(0, first.order + 1), second, ...base.graph.nodes.slice(first.order + 1).map((node) => ({ ...node, order: node.order + 1 }))];
-    expect(defectNames(verifyControl({ ...base, graph: { ...base.graph, nodes } }))).toContain("while_bound_exceeded");
+    const nodes = [...repeat.graph.nodes.slice(0, first.order + 1), second, ...repeat.graph.nodes.slice(first.order + 1).map((node) => ({ ...node, order: node.order + 1 }))];
+    expect(defectNames(verifyInstantiatedWorkflow({ ...repeat, graph: { ...repeat.graph, nodes } }))).toContain("while_bound_exceeded");
   });
 
   it("verifies a compiled list over 0, 1, and 2 synthetic items without a defect", () => {

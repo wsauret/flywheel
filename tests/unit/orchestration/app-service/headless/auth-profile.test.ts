@@ -61,7 +61,7 @@ describe("headless auth profile", () => {
     }
   })
 
-  test("uses the selected profile snapshot and scrubs its transport path", async () => {
+  test("uses Copilot OAuth only from the selected snapshot, scrubs its file and leaves preferences intact", async () => {
     const projectRoot = await mkdtemp(join(tmpdir(), "flywheel-headless-profile-snapshot-"))
     const directories = testDirectories(projectRoot)
     const authFile = join(await privateStage(projectRoot), "auth.json")
@@ -77,7 +77,6 @@ describe("headless auth profile", () => {
     await writeFile(preferencePath, preferenceBytes)
     const previous = { profile: process.env.FLYWHEEL_AUTH_PROFILE, file: process.env.FLYWHEEL_BENCHMARK_AUTH_FILE }
     process.env.FLYWHEEL_AUTH_PROFILE = "Work"
-    let copilotInstanceId: string | undefined
     try {
       const result = await runHeadlessTask("test", {
         modelsClient: fakeModelsClient,
@@ -87,12 +86,20 @@ describe("headless auth profile", () => {
         launcher: { spawnOwned: async () => { throw new Error("unused") }, adoptOwned: async () => { throw new Error("unused") }, open() { return this }, close: async () => ({ settled: true as const }) },
         printErrorsToStderr: false,
         prepareWorkflowDeps: async (input) => {
-          copilotInstanceId = input.overrides?.connection?.subscriptionCredentials.get("github_copilot")?.[0]?.instanceId
+          const credentials = input.overrides?.connection?.subscriptionCredentials.get("github_copilot")
+          expect(credentials?.map(({ instanceId, credential }) => ({ instanceId, type: credential.type, expires: credential.type === "oauth" ? credential.expires : undefined }))).toEqual([
+            { instanceId: "copilot-work", type: "oauth", expires: 1 },
+          ])
+          const credential = credentials?.[0]?.credential
+          expect(credential?.type === "oauth" ? Redacted.value(credential.access) : undefined).toBe("copilot-secret")
+          expect(credential?.type === "oauth" && credential.refresh !== undefined ? Redacted.value(credential.refresh) : undefined).toBe("github-secret")
+          expect(input.overrides?.connection?.oauthPersistence).toBe("access-only")
+          expect(existsSync(join(profileDirectory, "auth.json"))).toBe(false)
+          expect(process.env.github_copilot).toBeUndefined()
           throw new Error("stop after auth capture")
         },
       })
       expect(result.error).toBe("stop after auth capture")
-      expect(copilotInstanceId).toBe("copilot-work")
       expect(existsSync(authFile)).toBe(false)
       expect(readFileSync(preferencePath, "utf8")).toBe(preferenceBytes)
       expect(existsSync(join(profileDirectory, "model-preferences-v5.json"))).toBe(false)
@@ -153,48 +160,6 @@ describe("headless auth profile", () => {
       ])
     } finally {
       globalThis.fetch = originalFetch
-      for (const [name, value] of [["FLYWHEEL_AUTH_PROFILE", previous.profile], ["FLYWHEEL_BENCHMARK_AUTH_FILE", previous.file]] as const) {
-        if (value === undefined) Reflect.deleteProperty(process.env, name)
-        else process.env[name] = value
-      }
-      await rm(projectRoot, { recursive: true, force: true })
-    }
-  })
-
-  test("carries Copilot OAuth only in the benchmark snapshot", async () => {
-    const projectRoot = await mkdtemp(join(tmpdir(), "flywheel-headless-copilot-snapshot-"))
-    const directories = testDirectories(projectRoot)
-    const authFile = join(await privateStage(projectRoot), "auth.json")
-    const access = await new AuthProfileStore(directories.userDataRoot).create("CopilotWork")
-    access.close()
-    await writeFile(authFile, JSON.stringify({ profile: "CopilotWork", credentials: { github_copilot: [{ id: "copilot-primary", identity: "copilot@example.com", lineageId: "00000000-0000-4000-8000-000000000004", credential: { type: "oauth", access: "copilot-secret", refresh: "github-secret", expires: 1 } }] } }), { mode: 0o600 })
-    const previous = { profile: process.env.FLYWHEEL_AUTH_PROFILE, file: process.env.FLYWHEEL_BENCHMARK_AUTH_FILE }
-    process.env.FLYWHEEL_AUTH_PROFILE = "CopilotWork"
-    try {
-      const result = await runHeadlessTask("test", {
-        modelsClient: fakeModelsClient,
-        directories,
-        authProfile: "CopilotWork",
-        authSnapshot: authFile,
-        launcher: { spawnOwned: async () => { throw new Error("unused") }, adoptOwned: async () => { throw new Error("unused") }, open() { return this }, close: async () => ({ settled: true as const }) },
-        printErrorsToStderr: false,
-        prepareWorkflowDeps: async (input) => {
-          const credentials = input.overrides?.connection?.subscriptionCredentials.get("github_copilot")
-          expect(credentials?.map(({ instanceId, credential }) => ({ instanceId, type: credential.type, expires: credential.type === "oauth" ? credential.expires : undefined }))).toEqual([
-            { instanceId: "copilot-primary", type: "oauth", expires: 1 },
-          ])
-          const credential = credentials?.[0]?.credential
-          expect(credential?.type === "oauth" ? Redacted.value(credential.access) : undefined).toBe("copilot-secret")
-          expect(credential?.type === "oauth" && credential.refresh !== undefined ? Redacted.value(credential.refresh) : undefined).toBe("github-secret")
-          expect(input.overrides?.connection?.oauthPersistence).toBe("access-only")
-          expect(existsSync(join(input.authDirectory?.() ?? "", "auth.json"))).toBe(false)
-          expect(process.env.github_copilot).toBeUndefined()
-          throw new Error("captured Copilot connection")
-        },
-      })
-      expect(result.error).toBe("captured Copilot connection")
-      expect(existsSync(authFile)).toBe(false)
-    } finally {
       for (const [name, value] of [["FLYWHEEL_AUTH_PROFILE", previous.profile], ["FLYWHEEL_BENCHMARK_AUTH_FILE", previous.file]] as const) {
         if (value === undefined) Reflect.deleteProperty(process.env, name)
         else process.env[name] = value

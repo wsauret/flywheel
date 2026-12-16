@@ -23,14 +23,6 @@ describe("createPasteBurstController", () => {
     expect(typed).toEqual(["a"])
   })
 
-  test("emits two fast ASCII characters as one paste", () => {
-    const { burst, pasted } = harness()
-    burst.onCharacter("a", 100)
-    burst.onCharacter("b", 104)
-    burst.flushDue(112)
-    expect(pasted).toEqual(["ab"])
-  })
-
   test("accumulates characters, Enter, and Tab while active", () => {
     const { burst, pasted } = harness()
     burst.onCharacter("a", 100)
@@ -51,11 +43,12 @@ describe("createPasteBurstController", () => {
     expect(burst.onControl("\n", 102)).toBe(false)
   })
 
-  test("keeps Enter suppressed for 120 ms after a burst", () => {
-    const { burst } = harness()
+  test("flushes two fast ASCII characters as one paste and suppresses Enter for 120 ms", () => {
+    const { burst, pasted } = harness()
     burst.onCharacter("a", 100)
     burst.onCharacter("b", 101)
     burst.flushDue(109)
+    expect(pasted).toEqual(["ab"])
     expect(burst.newlineShouldInsert(221)).toBe(true)
     expect(burst.newlineShouldInsert(222)).toBe(false)
   })

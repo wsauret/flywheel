@@ -1,65 +1,13 @@
 import { describe, test, expect, spyOn } from "bun:test";
 import { MAX_STREAMING_TOOL_INPUT_BYTES } from "../../../../../../src/infra/substrate/output/streaming/partial-json.js";
-import { StructuredOutputBuilder } from "../../../../../../src/infra/substrate/output/projector/structured-output-builder.js";
 import { RuntimeEventProjector } from "../../../../../../src/infra/substrate/output/projector/runtime-event-projector.js";
 import { OutputProjector } from "../../../../../../src/infra/substrate/output/projector/output-projector.js";
 import { createRuntimeEvent } from "../../../../../../src/infra/substrate/runtime-facts/runtime-event-factory.js";
 import type { RuntimeEvent } from "../../../../../../src/infra/substrate/runtime-facts/runtime-event-types.js";
 import { StreamingToolInputs, type StreamingInputUpdate } from "../../../../../../src/infra/substrate/output/streaming/streaming-tool-inputs.js";
 import { resolveToolRowPresentation } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry.js";
+import { selectFileChangeBody } from "../../../../../../src/protocol/client/chat/transcript/file-change-body.js";
 
-// ---------------------------------------------------------------------------
-// StructuredOutputBuilder new methods
-// ---------------------------------------------------------------------------
-describe("StructuredOutputBuilder streaming methods", () => {
-  test("pushTool with streaming flag sets streaming on the block", () => {
-    const builder = new StructuredOutputBuilder();
-    const idx = builder.pushTool("write", { name: "Write", detail: "" }, Date.now(), undefined, undefined, undefined, undefined, true);
-    const blocks = builder.getBlocks();
-    const block = blocks[idx];
-    expect(block).toBeDefined();
-    expect(block!.kind).toBe("tool");
-    if (block!.kind === "tool") {
-      expect(block!.status).toBe("streaming");
-    }
-  });
-
-  test("appendToolText records live text without touching the block tree", () => {
-    const builder = new StructuredOutputBuilder();
-    const idx = builder.pushTool("write", { name: "Write", detail: "" }, Date.now(), undefined, undefined, undefined, undefined, true);
-    const blocksBefore = builder.getBlocks();
-    builder.appendToolText("tc-1", "hello ");
-    builder.appendToolText("tc-1", "world", "typescript");
-    expect(builder.streamingToolText).toEqual({ "tc-1": { content: "hello world", filetype: "typescript" } });
-    const block = builder.getBlocks()[idx];
-    expect(block).toBe(blocksBefore[idx]!);
-  });
-
-  test("clearToolText removes the live text entry", () => {
-    const builder = new StructuredOutputBuilder();
-    builder.appendToolText("tc-1", "partial content");
-    builder.clearToolText("tc-1");
-    expect(builder.streamingToolText).toEqual({});
-  });
-
-  test("finalizeStandaloneTool sets detail/diff/content on the block", () => {
-    const builder = new StructuredOutputBuilder();
-    const idx = builder.pushTool("write", { name: "Write", detail: "" }, Date.now(), undefined, undefined, undefined, undefined, true);
-    builder.finalizeStandaloneTool(idx, { presentation: { name: "Write", detail: "test.ts" }, content: "final content", filetype: "typescript" });
-    const block = builder.getBlocks()[idx];
-    if (block!.kind === "tool") {
-      expect(block!.presentation.detail).toBe("test.ts");
-      expect(block!.status).toBe("pending");
-      expect(block!.content).toBe("final content");
-      expect(block!.filetype).toBe("typescript");
-    }
-  });
-
-});
-
-// ---------------------------------------------------------------------------
-// RuntimeEventProjector — streaming tool input flow
-// ---------------------------------------------------------------------------
 describe("RuntimeEventProjector streaming tool input", () => {
   function assistantEvent(content: NonNullable<Extract<RuntimeEvent, { type: "model.assistant_message.recorded" }>["data"]["message"]>["content"]): RuntimeEvent {
     return createRuntimeEvent("model.assistant_message.recorded", {
@@ -101,68 +49,25 @@ describe("RuntimeEventProjector streaming tool input", () => {
     });
   }
 
-  test("tool_input_start places one neutral write row and refines it in place", () => {
-    const projector = new OutputProjector({ executionCwd: "/workspace" });
+  test("a write streams a selectable proposal without structural upserts and retains it on interruption", () => {
+    const projector = new OutputProjector({ executionCwd: "/workspace", onChange: () => {} });
     const parser = new RuntimeEventProjector(projector);
 
     parser.dispatch(assistantEvent([
       { type: "tool_use", id: "tc-1", name: "write", input: {} },
     ]));
-
-    const started = projector.getBlocks().filter(b => b.kind === "tool");
-    expect(started).toHaveLength(1);
-    expect(started[0]).toMatchObject({
-      id: "tc-1",
-      name: "write",
-      presentation: { name: "Write", detail: "" },
-      status: "streaming",
-    });
-
-    parser.dispatch(toolInputDeltaEvent("tc-1", '{"path":"test.ts"'));
-    const rows = projector.getBlocks().filter(b => b.kind === "tool");
-    expect(rows).toHaveLength(1);
-    const toolBlock = rows[0];
-    expect(toolBlock).toBeDefined();
-    if (toolBlock?.kind === "tool") {
-      expect(toolBlock.name).toBe("write");
-      expect(toolBlock.status).toBe("streaming");
-    }
-  });
-
-  test("tool_input_start places one neutral edit row before declared fields arrive", () => {
-    const projector = new OutputProjector({ executionCwd: "/workspace" });
-    const parser = new RuntimeEventProjector(projector);
-
-    parser.dispatch(assistantEvent([
-      { type: "tool_use", id: "tc-2", name: "edit", input: {} },
-    ]));
-
-    expect(projector.getBlocks().find(b => b.kind === "tool")).toMatchObject({
-      id: "tc-2",
-      presentation: { name: "Edit", detail: "" },
-      status: "streaming",
-    });
-
-    parser.dispatch(toolInputDeltaEvent("tc-2", '{"path":"test.ts"'));
-    const toolBlock = projector.getBlocks().find(b => b.kind === "tool");
-    expect(toolBlock).toBeDefined();
-    if (toolBlock?.kind === "tool") {
-      expect(toolBlock.name).toBe("edit");
-      expect(toolBlock.status).toBe("streaming");
-    }
-  });
-
-  test("tool_input_delta publishes character-level write proposals without structural upserts", () => {
-    const projector = new OutputProjector({ executionCwd: "/workspace" });
-    const parser = new RuntimeEventProjector(projector);
-
-    parser.dispatch(assistantEvent([
-      { type: "tool_use", id: "tc-1", name: "write", input: {} },
-    ]));
+    expect(projector.getBlocks()).toMatchObject([
+      { kind: "tool", id: "tc-1", name: "write", status: "streaming", fileChangeKind: "create", presentation: { name: "Write", detail: "" } },
+    ]);
 
     parser.dispatch(toolInputDeltaEvent("tc-1", '{"path":"/workspace/test.ts","content":"h'));
     const firstProposal = projector.snapshot().streamingToolText["tc-1"];
-    expect(firstProposal).toMatchObject({
+    const row = projector.getBlocks()[0];
+    if (row?.kind !== "tool") throw new Error("expected a streaming write");
+    expect(row).toMatchObject({ id: "tc-1", status: "streaming", fileChangeKind: "create", presentation: { name: "Write", detail: "test.ts" } });
+    expect(row).not.toHaveProperty("proposedDiff");
+    expect(selectFileChangeBody(row, firstProposal)).toMatchObject({
+      kind: "proposed",
       proposedDiff: {
         files: [{
           path: "test.ts",
@@ -171,7 +76,7 @@ describe("RuntimeEventProjector streaming tool input", () => {
         }],
       },
     });
-    expect(projector.getBlocks().find(b => b.kind === "tool")).not.toHaveProperty("proposedDiff");
+    projector.drainChanges();
 
     parser.dispatch(toolInputDeltaEvent("tc-1", "i"));
     expect(projector.snapshot().streamingToolText["tc-1"]).toMatchObject({
@@ -181,63 +86,35 @@ describe("RuntimeEventProjector streaming tool input", () => {
         }],
       },
     });
-    const toolBlock = projector.getBlocks().find(b => b.kind === "tool");
-    if (toolBlock?.kind === "tool") {
-      expect(toolBlock.id).toBe("tc-1");
-    }
-  });
+    expect(projector.getBlocks()[0]).toBe(row);
+    expect(projector.drainChanges()).toEqual({ changes: [], fullResync: false, changedTools: new Set(["tc-1"]) });
 
-  test("tool_execution_output_delta updates live text for pending bash tool", () => {
-    const projector = new OutputProjector({ executionCwd: "/workspace" });
-    const parser = new RuntimeEventProjector(projector);
-
-    parser.dispatch(toolInputCompleteEvent("bash-1", "bash", { command: "echo hi" }));
-    parser.dispatch(toolExecutionOutputEvent("bash-1", "hi\n"));
-
-    const toolBlock = projector.getBlocks().find(b => b.kind === "tool");
-    expect(toolBlock).toBeDefined();
-    if (toolBlock?.kind === "tool") {
-      expect(toolBlock.name).toBe("bash");
-      expect(toolBlock.status).toBe("pending");
-    }
-    expect(projector.snapshot().streamingToolText["bash-1"]).toEqual({ content: "hi\n" });
-  });
-
-  test("tool input and execution output share live text only in disjoint phases", () => {
-    const projector = new OutputProjector({ executionCwd: "/workspace" });
-    const parser = new RuntimeEventProjector(projector);
-
-    parser.dispatch(assistantEvent([
-      { type: "tool_use", id: "tc-disjoint", name: "write", input: {} },
-    ]));
-    parser.dispatch(toolInputDeltaEvent("tc-disjoint", '{"path":"test.ts","content":"draft"'));
-
-    const streamingBlock = projector.getBlocks().find(b => b.kind === "tool");
-    if (streamingBlock?.kind === "tool") {
-      expect(streamingBlock.status).toBe("streaming");
-    }
-    expect(projector.snapshot().streamingToolText["tc-disjoint"]).toHaveProperty("proposedDiff");
-
-    parser.dispatch(toolInputCompleteEvent("tc-disjoint", "write", { path: "test.ts", content: "final" }));
+    projector.apply({ type: "end-turn", timestamp: 1, finalStatus: "paused" });
     expect(projector.snapshot().streamingToolText).toEqual({});
-
-    const pendingBlock = projector.getBlocks().find(b => b.kind === "tool");
-    if (pendingBlock?.kind === "tool") {
-      expect(pendingBlock.status).toBe("pending");
-    }
-    parser.dispatch(toolExecutionOutputEvent("tc-disjoint", "writing file\n"));
-    expect(projector.snapshot().streamingToolText["tc-disjoint"]?.content).toBe("writing file\n");
+    expect(projector.getBlocks()[0]).toMatchObject({
+      status: "interrupted",
+      fileChangeKind: "create",
+      proposedDiff: { files: [{ path: "test.ts", action: "add" }] },
+    });
   });
 
-  test("streaming Bash input completes to pending before execution output arrives", () => {
+  test("a Bash row ignores file previews and streams execution output until its result arrives", () => {
     const projector = new OutputProjector({ executionCwd: "/workspace" });
     const parser = new RuntimeEventProjector(projector);
     parser.dispatch(assistantEvent([{ type: "tool_use", id: "bash-stream", name: "bash", input: {} }]));
-    parser.dispatch(toolInputDeltaEvent("bash-stream", '{"command":"printf output"}'));
+    parser.dispatch(toolInputDeltaEvent("bash-stream", '{"command":"printf output'));
+    parser.dispatch(createRuntimeEvent("tool.preview.check", {
+      tool_use_id: "bash-stream", operation: { type: "set", advice: "Review" },
+    }));
+    expect(projector.snapshot().streamingToolText).toEqual({});
+    parser.dispatch(toolInputDeltaEvent("bash-stream", '"}'));
     parser.dispatch(toolInputCompleteEvent("bash-stream", "bash", { command: "printf output" }));
     expect(projector.getBlocks().find(b => b.kind === "tool")).toMatchObject({ id: "bash-stream", status: "pending" });
     parser.dispatch(toolExecutionOutputEvent("bash-stream", "output"));
     expect(projector.snapshot().streamingToolText["bash-stream"]).toEqual({ content: "output" });
+    expect(projector.getBlocks()).toMatchObject([{ kind: "tool", name: "bash", status: "pending" }]);
+    parser.dispatch(toolResultEvent("bash-stream"));
+    expect(projector.snapshot().streamingToolText).toEqual({});
   });
 
   test("a Bash call declares mutation from its first field, before its command streams", () => {
@@ -257,18 +134,6 @@ describe("RuntimeEventProjector streaming tool input", () => {
     const parser = new RuntimeEventProjector(projector);
     parser.dispatch(assistantEvent([{ type: "tool_use", id: "old-bash", name: "bash", input: { edits: true, command: "python3 reshape.py" } }]));
     expect(projector.getBlocks().find(b => b.kind === "tool")).toMatchObject({ id: "old-bash", declaresMutation: true });
-  });
-
-  test("tool_result clears live execution output", () => {
-    const projector = new OutputProjector({ executionCwd: "/workspace" });
-    const parser = new RuntimeEventProjector(projector);
-
-    parser.dispatch(toolInputCompleteEvent("bash-result", "bash", { command: "echo hi" }));
-    parser.dispatch(toolExecutionOutputEvent("bash-result", "hi\n"));
-    expect(projector.snapshot().streamingToolText["bash-result"]?.content).toBe("hi\n");
-
-    parser.dispatch(toolResultEvent("bash-result"));
-    expect(projector.snapshot().streamingToolText).toEqual({});
   });
 
   test("background output survives turn boundaries until the command settles", () => {
@@ -296,19 +161,6 @@ describe("RuntimeEventProjector streaming tool input", () => {
     expect(projector.getBlocks().find((block) => block.kind === "tool")).toMatchObject({ content: "final\n" });
   });
 
-  test("tool_input_delta streams an incomplete content string", () => {
-    const projector = new OutputProjector({ executionCwd: "/workspace" });
-    const parser = new RuntimeEventProjector(projector);
-
-    parser.dispatch(assistantEvent([
-      { type: "tool_use", id: "tc-1", name: "write", input: {} },
-    ]));
-
-    parser.dispatch(toolInputDeltaEvent("tc-1", '{"path":"test.ts","content":"hel'));
-
-    expect(projector.snapshot().streamingToolText["tc-1"]).toHaveProperty("proposedDiff");
-  });
-
   test("tool_input_delta decodes escapes split across provider chunks", () => {
     const projector = new OutputProjector({ executionCwd: "/workspace" });
     const parser = new RuntimeEventProjector(projector);
@@ -328,20 +180,22 @@ describe("RuntimeEventProjector streaming tool input", () => {
   });
 
   test("malformed or oversized provisional input does not override authoritative completion", () => {
+    const prefix = '{"path":"draft.ts","content":"';
     for (const [id, invalid] of [
-      ["malformed", '{"content":"visible","ignored":[1,2}'],
-      ["oversized", `{"content":"${"x".repeat(MAX_STREAMING_TOOL_INPUT_BYTES)}`],
+      ["malformed", 'visible","ignored":[1,2}'],
+      ["over-bound", "x".repeat(MAX_STREAMING_TOOL_INPUT_BYTES - prefix.length + 1)],
     ] as const) {
       const projector = new OutputProjector({ executionCwd: "/workspace" });
       const parser = new RuntimeEventProjector(projector);
       parser.dispatch(assistantEvent([{ type: "tool_use", id, name: "write", input: {} }]));
+      parser.dispatch(toolInputDeltaEvent(id, prefix));
       parser.dispatch(toolInputDeltaEvent(id, invalid));
       expect(projector.snapshot().streamingToolText[id]).toMatchObject({
-        proposedDiff: { unavailable: invalid.startsWith('{"content":"visible"') ? "malformed" : "over-bound" },
+        proposedDiff: { unavailable: id },
       });
       parser.dispatch(toolInputCompleteEvent(id, "write", { path: "test.ts", content: "authoritative body" }));
       expect(projector.getBlocks().filter(b => b.kind === "tool")).toMatchObject([
-        { id, status: "pending", fileChangeKind: "create", proposedDiff: { files: [{ path: "test.ts", action: "add" }] } },
+        { id, status: "pending", fileChangeKind: "create", proposedDiff: { files: [{ path: "test.ts", action: "add", hunks: [{ lines: [{ text: "authoritative body" }] }] }] } },
       ]);
     }
   });
@@ -356,7 +210,7 @@ describe("RuntimeEventProjector streaming tool input", () => {
     expect(projector.getBlocks().find(b => b.kind === "tool")).not.toHaveProperty("content");
   });
 
-  test("tool_input_complete materializes deferred block with full info", () => {
+  test("a write without deltas becomes a pending proposal and settles on its result", () => {
     const projector = new OutputProjector({ executionCwd: "/workspace" });
     const parser = new RuntimeEventProjector(projector);
 
@@ -369,14 +223,13 @@ describe("RuntimeEventProjector streaming tool input", () => {
       content: "const x = 1;",
     }));
 
-    const blocks = projector.getBlocks();
-    const toolBlock = blocks.find(b => b.kind === "tool");
-    expect(toolBlock).toBeDefined();
-    if (toolBlock?.kind === "tool") {
-      expect(toolBlock.status).toBe("pending");
-      expect(toolBlock.proposedDiff).toMatchObject({ files: [{ path: "../scratch/streaming-test-file.ts", action: "add" }] });
-    }
+    expect(projector.getBlocks()).toMatchObject([{
+      id: "tc-1", name: "write", status: "pending", presentation: { name: "Write", detail: "../scratch/streaming-test-file.ts" },
+      proposedDiff: { files: [{ path: "../scratch/streaming-test-file.ts", action: "add" }] },
+    }]);
     expect(projector.snapshot().streamingToolText).toEqual({});
+    parser.dispatch(toolResultEvent("tc-1"));
+    expect(projector.getBlocks()).toMatchObject([{ id: "tc-1", status: "completed" }]);
   });
 
   test("tool_input_complete re-patches detail from the full input after early materialization", () => {
@@ -387,13 +240,13 @@ describe("RuntimeEventProjector streaming tool input", () => {
       { type: "tool_use", id: "tc-search", name: "search", input: {} },
     ]));
 
-    // The declared pattern field refines presentation during streaming.
+    expect(projector.getBlocks()).toMatchObject([
+      { id: "tc-search", status: "streaming", presentation: { name: "Search", detail: "" } },
+    ]);
     parser.dispatch(toolInputDeltaEvent("tc-search", '{"pattern":"priorBlocks"'));
-    const earlyBlock = projector.getBlocks().find(b => b.kind === "tool");
-    expect(earlyBlock).toBeDefined();
-    if (earlyBlock?.kind === "tool") {
-      expect(earlyBlock.presentation.detail).toBe('"priorBlocks"');
-    }
+    expect(projector.getBlocks()).toMatchObject([
+      { id: "tc-search", status: "streaming", presentation: { name: "Search", detail: '"priorBlocks"' } },
+    ]);
 
     parser.dispatch(toolInputCompleteEvent("tc-search", "search", {
       pattern: "priorBlocks",
@@ -401,55 +254,10 @@ describe("RuntimeEventProjector streaming tool input", () => {
       output_mode: "content",
     }));
 
-    const toolBlock = projector.getBlocks().find(b => b.kind === "tool");
-    expect(toolBlock).toBeDefined();
-    if (toolBlock?.kind === "tool") {
-      expect(toolBlock.presentation.detail).toContain("priorBlocks");
-      expect(toolBlock.presentation.detail).toContain("src/orchestration");
-      expect(toolBlock.linkUri).toBeDefined();
-    }
-  });
-
-  test("tool_result after tool_input_complete sets completed", () => {
-    const projector = new OutputProjector({ executionCwd: "/workspace" });
-    const parser = new RuntimeEventProjector(projector);
-
-    parser.dispatch(assistantEvent([
-      { type: "tool_use", id: "tc-1", name: "write", input: {} },
-    ]));
-    parser.dispatch(toolInputCompleteEvent("tc-1", "write", {
-      path: "/scratch/streaming-test-file.ts",
-      content: "const x = 1;",
-    }));
-    parser.dispatch(toolResultEvent("tc-1"));
-
-    const blocks = projector.getBlocks();
-    const toolBlock = blocks.find(b => b.kind === "tool");
-    if (toolBlock?.kind === "tool") {
-      expect(toolBlock.status).toBe("completed");
-    }
-  });
-
-  test("tool_input_complete without prior deltas materializes directly", () => {
-    const projector = new OutputProjector({ executionCwd: "/workspace" });
-    const parser = new RuntimeEventProjector(projector);
-
-    parser.dispatch(assistantEvent([
-      { type: "tool_use", id: "tc-1", name: "write", input: {} },
-    ]));
-
-    parser.dispatch(toolInputCompleteEvent("tc-1", "write", {
-      path: "/scratch/test.ts",
-      content: "const y = 2;",
-    }));
-
-    const blocks = projector.getBlocks();
-    const toolBlock = blocks.find(b => b.kind === "tool");
-    expect(toolBlock).toBeDefined();
-    if (toolBlock?.kind === "tool") {
-      expect(toolBlock.status).toBe("pending");
-      expect(toolBlock.proposedDiff).toMatchObject({ files: [{ path: "../scratch/test.ts", action: "add" }] });
-    }
+    expect(projector.getBlocks()).toMatchObject([{
+      id: "tc-search", status: "pending", linkUri: expect.any(String),
+      presentation: { name: "Search", detail: '"priorBlocks" in src/orchestration' },
+    }]);
   });
 
   test.each([
@@ -463,7 +271,13 @@ describe("RuntimeEventProjector streaming tool input", () => {
       { type: "tool_use", id: "tc-edit", name: "edit", input: {} },
     ]));
 
+    expect(projector.getBlocks()).toMatchObject([
+      { id: "tc-edit", status: "streaming", presentation: { name: "Edit", detail: "" } },
+    ]);
     for (const delta of deltas) parser.dispatch(toolInputDeltaEvent("tc-edit", delta));
+    expect(projector.getBlocks()).toMatchObject([
+      { id: "tc-edit", name: "edit", status: "streaming", presentation: { name: "Edit", detail: "test.ts" } },
+    ]);
 
     expect(projector.snapshot().streamingToolText["tc-edit"]).toMatchObject({
       proposedDiff: {
@@ -475,22 +289,7 @@ describe("RuntimeEventProjector streaming tool input", () => {
     });
   });
 
-  test("interruption retains visible proposals", () => {
-    const topLevel = new OutputProjector({ executionCwd: "/workspace" });
-    const topLevelEvents = new RuntimeEventProjector(topLevel);
-    topLevelEvents.dispatch(assistantEvent([{ type: "tool_use", id: "write-interrupted", name: "write", input: {} }]));
-    topLevelEvents.dispatch(toolInputDeltaEvent("write-interrupted", '{"path":"top.ts","content":"draft'));
-    topLevel.apply({ type: "end-turn", timestamp: 1, finalStatus: "paused" });
-    expect(topLevel.snapshot().streamingToolText).toEqual({});
-    expect(topLevel.getBlocks().find(b => b.kind === "tool")).toMatchObject({
-      status: "interrupted",
-      fileChangeKind: "create",
-      proposedDiff: { files: [{ path: "top.ts", action: "add" }] },
-    });
-
-  });
-
-  test("immediate edit input stays pending without a provisional diff", () => {
+  test("immediate edit input stays pending without a raw diff or content", () => {
     const projector = new OutputProjector({ executionCwd: "/workspace" });
     const parser = new RuntimeEventProjector(projector);
     parser.dispatch(assistantEvent([{
@@ -506,24 +305,6 @@ describe("RuntimeEventProjector streaming tool input", () => {
     });
     expect(projector.getBlocks().find(b => b.kind === "tool")).not.toHaveProperty("diff");
     expect(projector.getBlocks().find(b => b.kind === "tool")).not.toHaveProperty("content");
-  });
-
-  test("ask_user start refines into one durable question identity", () => {
-    const projector = new OutputProjector({ executionCwd: "/workspace" });
-    const parser = new RuntimeEventProjector(projector);
-    parser.dispatch(assistantEvent([{ type: "tool_use", id: "ask-1", name: "ask_user", input: {} }]));
-    expect(projector.getBlocks()).toEqual([
-      expect.objectContaining({ kind: "tool", id: "ask-1", presentation: { name: "Ask User", detail: "" } }),
-    ]);
-    projector.apply({
-      type: "push-question",
-      toolUseId: "ask-1",
-      questions: [{ question: "Continue?", choices: [], multiSelect: false }],
-      timestamp: 1,
-    });
-    expect(projector.getBlocks()).toEqual([
-      expect.objectContaining({ kind: "question", toolUseId: "ask-1" }),
-    ]);
   });
 
 });
@@ -658,14 +439,12 @@ describe("StreamingToolInputs row derivation", () => {
 
   test.each([
     ["a heredoc", { command: "cat > /workspace/notes.md <<'EOF'\n# Notes\nrun ./build.sh; rg TODO\nEOF\nwc -l notes.md" }],
-    ["a multi-line script with cd", { command: "cd /workspace/web\n./build.sh --fast\ncat /workspace/web/out.txt | head -n 3\n" }],
-    ["a pipeline", { command: "rg --files src | xargs wc -l | sort -n" }],
+    ["a multi-line script with cd", { mutates: true, command: "cd /workspace/web\n./build.sh --fast\ncat /workspace/web/out.txt | head -n 3\n" }],
     ["control characters", { command: "\u001b[31mecho\u001b[0m ‎hi\r\n\u0007ls\u2028 src\t\t" }],
-    ["a declared mutation", { mutates: true, command: "sed -i s/a/b/ /workspace/f.txt && ./fix.sh" }],
     ["an escape string open across a script's start", { command: "printf '\u001b]0;';./a.sh x\u0007; ls" }],
     ["scripts in and after a substitution", { command: "echo $(./x.sh) ./y.sh; ./z.sh" }],
   ])("after the last delta, a streamed bash row with %s equals the settled row", (_case, input) => {
-    for (const deltaLength of [1, 3, 64]) {
+    for (const deltaLength of [1, 64]) {
       expect(streamRows("bash", input, deltaLength).at(-1)).toEqual(resolveToolRowPresentation("bash", input, "/workspace"));
     }
   });

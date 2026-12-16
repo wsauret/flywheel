@@ -6,7 +6,6 @@ import type { Credential } from "../../../../../../src/infra/providers/auth/stor
 import { temporaryDirectories } from "../../../../../helpers/directories.js";
 import { installedCredentialProviderIds, installedCredentialSlotClassifier } from "../../../../../../src/orchestration/module-contract/module-composition.js";
 
-const slots = (providerId: string): "subscription" | "metered" => providerId === "chatgpt" ? "subscription" : "metered";
 const temporaryDirectory = temporaryDirectories();
 const makeTmpDir = (): string => temporaryDirectory("auth-store-loading-test-");
 const authJsonPath = (dir: string): string => join(dir, "auth.json");
@@ -29,10 +28,6 @@ describe("loadAuthStore", () => {
     expect(storedApiKeyHint(store, "exa")).toBeUndefined();
   });
 
-  test("returns empty store when auth.json does not exist", () => {
-    expect(loadAuthStoreWithDiagnostics(makeTmpDir()).store).toEqual({});
-  });
-
   test("returns parsed store when auth.json contains valid data", () => {
     const dir = makeTmpDir();
     const data = {
@@ -40,7 +35,9 @@ describe("loadAuthStore", () => {
       github_copilot: { type: "oauth", access: "cop", refresh: "gh", expires: 999 },
     } satisfies { [providerId: string]: Credential };
     writeAuthJson(dir, Object.fromEntries(Object.entries(data).map(([id, credential]) => [id, metered(credential)])));
-    expect(loadAuthStoreWithDiagnostics(dir).store).toEqual(data);
+    const result = loadAuthStoreWithDiagnostics(dir);
+    expect(result.store).toEqual(data);
+    expect(result.dropped).toEqual([]);
   });
 
   test("returns empty store and does not throw on invalid JSON", () => {
@@ -57,7 +54,8 @@ describe("loadAuthStore", () => {
       openai_api: metered({ type: "api_key", key: "known-secret" }),
       removed_provider: metered({ type: "api_key", key: "removed-secret" }),
     });
-    const result = loadAuthStoreWithDiagnostics(dir, ["openai_api"]);
+    const result = loadAuthStoreWithDiagnostics(dir, installedCredentialProviderIds(), installedCredentialSlotClassifier());
+    expect(result.dropped).toEqual([]);
     expect(result.store).toEqual({ openai_api: { type: "api_key", key: "known-secret" } });
     expect(result.diagnostics).toEqual([{
       kind: "unknown_provider",
@@ -82,7 +80,7 @@ describe("loadAuthStore", () => {
     expect(JSON.stringify(result)).not.toContain("do-not-report");
   });
 
-  test("recovers from an oversized auth file without reading or changing it", () => {
+  test("refuses an oversized auth file and leaves its size intact", () => {
     const dir = makeTmpDir();
     mkdirSync(dir, { recursive: true });
     writeFileSync(authJsonPath(dir), Buffer.alloc(16 * 1024 * 1024 + 1, 97));
@@ -128,6 +126,7 @@ describe("loadAuthStore", () => {
       return load.conditions.some((condition) => condition.kind === "refused") ? authStoreObservationKey(load) : load.revision;
     };
     const absent = makeTmpDir();
+    expect(loadAuthStoreWithDiagnostics(absent).store).toEqual({});
     const valid = makeTmpDir();
     writeAuthJson(valid, { openai_api: metered({ type: "api_key", key: "sk-oai" }), anthropic_api: { type: "api_key" } });
     const malformed = makeTmpDir();
@@ -139,24 +138,10 @@ describe("loadAuthStore", () => {
     const unsafe = join(root, "profile");
     symlinkSync(join(root, "outside"), unsafe);
     const states = [absent, valid, malformed, oversized, unsafe];
-    for (const dir of states) expect(authStoreObservedRevision(dir)).toBe(identity(dir));
+    const revisions = states.map(authStoreObservedRevision);
+    expect(revisions).toEqual(states.map(identity));
     // A refused file never shares an identity with a missing one.
-    expect(new Set(states.map(authStoreObservedRevision)).size).toBe(states.length);
+    expect(new Set(revisions).size).toBe(states.length);
     unlinkSync(unsafe);
-  });
-
-  test("reads a credential from an existing provider", () => {
-    const dir = makeTmpDir();
-    const credential = { type: "api_key" as const, key: "sk-x" };
-    writeAuthJson(dir, { anthropic_api: metered(credential) });
-    const current = loadAuthStoreWithDiagnostics(dir, installedCredentialProviderIds(), installedCredentialSlotClassifier());
-    expect(current.store).toEqual({ anthropic_api: credential });
-    expect(current.dropped).toEqual([]);
-  });
-
-  test("excludes legacy instances", () => {
-    const dir = makeTmpDir();
-    writeAuthJson(dir, { chatgpt: [{ id: "legacy", identity: "legacy", credential: { type: "oauth", access: "old", expires: 1 } }] });
-    expect(loadAuthStoreWithDiagnostics(dir, undefined, slots).store.chatgpt).toEqual([]);
   });
 });

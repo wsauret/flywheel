@@ -91,7 +91,7 @@ test("reverts tracked and untracked changes while preserving experiment control 
   ])
 })
 
-test("stops revert after a failed checkout", async () => {
+test("a failed reset prevents checkout and cleanup", async () => {
   let calls = 0
   await expect(revertExperimentChanges({
     cwd: "/worktree",

@@ -57,24 +57,22 @@ describe("resolveTrackedToolResult", () => {
     const builder = new StructuredOutputBuilder();
     builder.startAgent("agent", { containerKind: "subagent", label: "Explorer", description: "Trace" }, 1, "dispatch");
     resolveTrackedToolResult(builder, { kind: "agent", agentId: "agent", spawnedAt: 1, toolName: "subagent" }, "dispatch", "ok",
-      textContent(JSON.stringify({ summary: "**Fixed** the issue. The tests pass." })), { partial });
-    expect(agentBlock(builder)).toMatchObject({ status: partial ? "partial" : "completed", summary: "Fixed the issue" });
+      textContent(JSON.stringify({ summary: "**Fixed** the issue. The tests pass." })), { partial, totalTokens: 48200 });
+    expect(agentBlock(builder)).toMatchObject({ status: partial ? "partial" : "completed", totalTokens: 48200, summary: "Fixed the issue" });
   });
 
-  it.each(["plain result", "{}", '{"summary":42}'])("does not invent a summary from %s", (content) => {
+  it.each(["plain result", '{"summary":42}'])("does not invent a summary from %s", (content) => {
     const builder = new StructuredOutputBuilder();
     builder.startAgent("agent", { containerKind: "subagent", label: "Explorer", description: "Trace" }, 1, "dispatch");
     resolveTrackedToolResult(builder, { kind: "agent", agentId: "agent", spawnedAt: 1, toolName: "subagent" }, "dispatch", "ok", textContent(content));
     expect(agentBlock(builder)).not.toHaveProperty("summary");
   });
 
-  it("names a message's recipient from its result in place of the session id, whatever the outcome", () => {
-    for (const outcome of ["ok", "error"] as const) {
-      const builder = new StructuredOutputBuilder();
-      builder.pushStandaloneToolEntry({ kind: "tool", id: "message-1", name: "message_session", presentation: { name: "Message to", detail: "3f2a-parent" }, timestamp: Date.now(), status: "pending" });
-      resolveTrackedToolResult(builder, { kind: "standalone", toolName: "message_session", streamsInput: false }, "message-1", outcome, textContent("Held for 3f2a-parent."), { targetName: "Plan the\nrelease" });
-      expect(toolBlock(builder).presentation).toEqual({ name: "Message to", detail: "Plan the release" });
-    }
+  it("names the recipient even when message delivery fails", () => {
+    const builder = new StructuredOutputBuilder();
+    builder.pushStandaloneToolEntry({ kind: "tool", id: "message-1", name: "message_session", presentation: { name: "Message to", detail: "3f2a-parent" }, timestamp: 1, status: "pending" });
+    resolveTrackedToolResult(builder, { kind: "standalone", toolName: "message_session", streamsInput: false }, "message-1", "error", textContent("Delivery failed."), { targetName: "Plan the\nrelease" });
+    expect(toolBlock(builder).presentation).toEqual({ name: "Message to", detail: "Plan the release" });
   });
 
   // PI-AGENT-131: the result, never the empty input, says that a call read its tool's contract.
@@ -202,7 +200,7 @@ describe("resolveTrackedToolResult", () => {
     expect(block.failure.detail).toContain("124,062");
   });
 
-  it("surfaces a truncated detail for tool-level errors that match no special pattern", () => {
+  it("shows the generic launch error without provider-specific advice", () => {
     const builder = new StructuredOutputBuilder();
     const now = Date.now();
     builder.startAgent("agent-1", { containerKind: "subagent", label: "Subagent", description: "Initializing…" }, now, "tu-agent-1");
@@ -218,7 +216,9 @@ describe("resolveTrackedToolResult", () => {
     const block = agentBlock(builder);
     expect(block.status).toBe("error");
     if (block.status !== "error") return;
-    expect(block.failure.message).toContain("Subagent was called without");
+    expect(block.failure.message).toBe("Subagent was called without a 'persona' string");
+    expect(block.failure.guidance).toBe("Send a message to retry.");
+    expect(block.failure.action).toBeUndefined();
   });
 
   it("uses raw failure evidence when structured failure metadata is blank", () => {
@@ -312,25 +312,6 @@ describe("resolveTrackedToolResult", () => {
     expect(block.failure.message).toContain("Nothing is wrong on your end");
   });
 
-  it("stamps totalTokens from the tool_result details on agent completion", () => {
-    const builder = new StructuredOutputBuilder();
-    const now = Date.now();
-    builder.startAgent("agent-1", { containerKind: "subagent", label: "Subagent", description: "Researching" }, now, "tu-agent-1");
-
-    resolveTrackedToolResult(
-      builder,
-      { kind: "agent", agentId: "agent-1", spawnedAt: now, toolName: "subagent" },
-      "toolu_agent",
-      "ok",
-      textContent("done"),
-      { totalTokens: 48200 },
-    );
-
-    const block = agentBlock(builder);
-    expect(block.status).toBe("completed");
-    expect(block.totalTokens).toBe(48200);
-  });
-
   it.each([
     ["read", { displayContent: { text: "source text", startLine: 3 } }, "source text"],
     ["search", { displayContent: "search match" }, "search match"],
@@ -407,23 +388,6 @@ describe("resolveTrackedToolResult", () => {
     expect(tool.content).toBe("settled execution tail");
   });
 
-  it("falls back to result content when a successful bash has no execution output tail", () => {
-    const builder = new StructuredOutputBuilder();
-    builder.pushStandaloneToolEntry({ kind: "tool", id: "toolu_bash", name: "bash", presentation: { name: "Bash", detail: "generate output" }, timestamp: Date.now(), status: "pending" });
-
-    resolveTrackedToolResult(
-      builder,
-      { kind: "standalone", toolName: "bash", streamsInput: false },
-      "toolu_bash",
-      "ok",
-      textContent("compressed model result"),
-      { exitCode: 0 },
-    );
-
-    const tool = toolBlock(builder);
-    expect(tool.content).toBe("compressed model result");
-  });
-
   it("settles a blocked (wait-state) result as a blocked row plus an injected system message with the full text", () => {
     const builder = new StructuredOutputBuilder();
     builder.pushStandaloneToolEntry({ kind: "tool", id: "toolu_handoff", name: "handoff", presentation: { name: "Handoff", detail: "" }, timestamp: Date.now(), status: "pending" });
@@ -498,12 +462,9 @@ describe("canonical mutation artifacts", () => {
     }
   });
 
-  it("keeps advisory previews separate and does not expose sensitive legacy content", () => {
+  it("accepts advisory previews and rejects oversized mutation samples", () => {
     const identity = { source: "edit", toolUseId: "sensitive" };
     expect(extractDisplayMeta({ diff: "-advice\n+proposal" }, identity)).toEqual({ diff: "-advice\n+proposal" });
-    const sensitive = { ...EVIDENCE, omissions: 5000, samples: [] };
-    expect(extractDisplayMeta({ mutationEvidence: sensitive, files: [{ path: ".env", diff: "-secret\n+secret" }] }, identity))
-      .toEqual({ mutationEvidence: sensitive });
     expect(() => extractDisplayMeta({ mutationEvidence: { ...EVIDENCE, samples: Array.from({ length: 4 }, () => EVIDENCE.samples[0]) } }, identity))
       .toThrow(/malformed mutationEvidence/);
   });

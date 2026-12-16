@@ -1,12 +1,12 @@
 import { describe, test, expect } from "bun:test";
-import { MAX_STREAMING_TOOL_INPUT_BYTES, TopLevelJsonStringDecoder } from "../../../../../../src/infra/substrate/output/streaming/partial-json.js";
+import { TopLevelJsonStringDecoder } from "../../../../../../src/infra/substrate/output/streaming/partial-json.js";
 import { StreamingToolTextStore } from "../../../../../../src/infra/substrate/output/streaming/streaming-tool-text.js";
 
 describe("TopLevelJsonStringDecoder", () => {
-  test("exposes completed declared booleans and whole-object completion", () => {
+  test("exposes only declared fields as the boolean and object complete", () => {
     const decoder = new TopLevelJsonStringDecoder(["old_string", "replace_all"]);
 
-    expect(decoder.append('{"old_string":"x","replace_all":tr')).toMatchObject({
+    expect(decoder.append('{"undeclared":"secret","old_string":"x","replace_all":tr')).toMatchObject({
       completedFields: ["old_string"],
       completedObject: false,
     });
@@ -16,6 +16,7 @@ describe("TopLevelJsonStringDecoder", () => {
       completedObject: true,
     });
     expect(decoder.fields).toEqual({ old_string: "x", replace_all: true });
+    expect(decoder.field("undeclared")).toBeUndefined();
     expect(decoder.field("replace_all")).toBe(true);
   });
 
@@ -38,7 +39,7 @@ describe("TopLevelJsonStringDecoder", () => {
     expect(decoder.field("replace_all")).toBeUndefined();
   });
 
-  test.each([1, 4, 1000])("streams the declared string fields of each object item of a declared list and exposes the list whole, %i characters per append", (appendLength) => {
+  test.each([1, 1000])("streams the declared string fields of each object item of a declared list and exposes the list whole, %i characters per append", (appendLength) => {
     const decoder = new TopLevelJsonStringDecoder(["path", "edits", "edits.*.old_string"]);
     const source = JSON.stringify({ path: "a", edits: [{ old_string: "x\"}]", other: { old_string: "nested" }, new_string: "y" }, { old_string: "\uD83D\uDE00" }] });
     const additions: { [field: string]: string } = {};
@@ -73,7 +74,7 @@ describe("TopLevelJsonStringDecoder", () => {
     expect(decoder.fields).toEqual({});
   });
 
-  test("decodes only exact declared fields and rejects malformed skipped values", () => {
+  test("rejects malformed skipped values", () => {
     const malformed = [
       '{"content":"shown","ignored":truX}',
       '{"ignored":[1,2},"content":"hidden"}',
@@ -85,11 +86,6 @@ describe("TopLevelJsonStringDecoder", () => {
       expect(decoder.failed).toBe(true);
       expect(decoder.fields).toEqual({});
     }
-
-    const decoder = new TopLevelJsonStringDecoder(["content"]);
-    decoder.append('{"undeclared":"secret","content":"shown"}');
-    expect(decoder.fields).toEqual({ content: "shown" });
-    expect(decoder.field("undeclared")).toBeUndefined();
   });
 
   test("processes a 1 MiB field and sanitizer in linear byte counts", () => {
@@ -132,12 +128,5 @@ describe("TopLevelJsonStringDecoder", () => {
     expect(streamed.fields).toEqual({ command: value });
     expect(streamed.field("command")).toBe(value);
     expect(whole.field("command")).toBe(value);
-  });
-
-  test("fails closed when cumulative canonical input exceeds the bound", () => {
-    const decoder = new TopLevelJsonStringDecoder(["content"]);
-    decoder.append(`{"content":"${"x".repeat(MAX_STREAMING_TOOL_INPUT_BYTES)}`);
-    expect(decoder.failed).toBe(true);
-    expect(decoder.fields).toEqual({});
   });
 });

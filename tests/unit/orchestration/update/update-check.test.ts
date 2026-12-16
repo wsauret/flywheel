@@ -3,6 +3,7 @@ import { checkForUpdate, type UpdateScheduler } from "../../../../src/orchestrat
 import { parseRepositoryIdentity } from "../../../../src/infra/update/release-manifest.js";
 import { parseReleaseVersion, type ReleaseVersion } from "../../../../src/infra/update/version-order.js";
 import { fakeFetch } from "../../../helpers/fake-fetch.js";
+import { testScheduler } from "./_update-service-harness.js";
 
 const REPOSITORY = parseRepositoryIdentity("acme/flywheel");
 const ASSET = "flywheel-darwin-arm64.tar.gz";
@@ -16,11 +17,7 @@ function version(canonical: string): ReleaseVersion {
   return parsed;
 }
 
-interface ManifestOverrides {
-  readonly [key: string]: unknown;
-}
-
-function manifest(released: string, overrides: ManifestOverrides = {}): string {
+function manifest(released: string): string {
   return JSON.stringify({
     version: released,
     assets: [{
@@ -29,33 +26,7 @@ function manifest(released: string, overrides: ManifestOverrides = {}): string {
       size: 1024,
       sha256: SHA256,
     }],
-    ...overrides,
   });
-}
-
-interface PendingTimer {
-  readonly fire: () => void;
-  readonly delayMs: number;
-  cancelled: boolean;
-}
-
-function testScheduler() {
-  const timers: PendingTimer[] = [];
-  const scheduler: UpdateScheduler = {
-      nowMs: () => 1_000,
-      setTimer: (fire, delayMs) => {
-        const timer: PendingTimer = { fire, delayMs, cancelled: false };
-        timers.push(timer);
-        return () => { timer.cancelled = true; };
-      },
-  };
-  return {
-    timers,
-    scheduler,
-    fireAll: () => {
-      for (const timer of timers) if (!timer.cancelled) timer.fire();
-    },
-  };
 }
 
 /** A scheduler on fake time: `advance` moves the clock and fires every
@@ -110,30 +81,9 @@ async function check(fetch: typeof globalThis.fetch, currentVersion = "1.2.3", s
 }
 
 describe("update metadata check", () => {
-  test("reports the release as a candidate when the publisher is ahead of this build", async () => {
-    const result = await check(respondWith(manifest("1.3.0")));
-
-    expect(result.kind).toBe("candidate");
-    if (result.kind !== "candidate") throw new Error("expected a candidate");
-    expect(result.release.version.canonical).toBe("1.3.0");
-    expect(result.release.asset).toEqual({ name: ASSET, url: `https://github.com/acme/flywheel/releases/download/v1.3.0/${ASSET}`, sizeBytes: 1024, sha256: SHA256 });
-  });
-
   test("reports current for an equal or older published release", async () => {
     expect(await check(respondWith(manifest("1.2.3")))).toEqual({ kind: "current" });
     expect(await check(respondWith(manifest("1.2.2")))).toEqual({ kind: "current" });
-  });
-
-  test("asks the configured repository's own release channel", async () => {
-    const requested: string[] = [];
-    const fetch = fakeFetch(async (input) => {
-      requested.push(String(input));
-      return new Response(manifest("1.3.0"));
-    });
-
-    await check(fetch);
-
-    expect(requested).toEqual(["https://github.com/acme/flywheel/releases/latest/download/release.json"]);
   });
 
   test("asks for one named release when the caller names it, and refuses a manifest of another", async () => {
@@ -149,8 +99,8 @@ describe("update metadata check", () => {
     const notJson = await check(respondWith("<html>rate limited</html>"));
     const missingVersion = await check(respondWith(JSON.stringify({ assets: [] })));
 
-    expect(notJson.kind).toBe("unavailable");
-    expect(missingVersion.kind).toBe("unavailable");
+    expect(notJson).toEqual({ kind: "unavailable", reason: expect.stringContaining("the manifest is not JSON") });
+    expect(missingVersion).toEqual({ kind: "unavailable", reason: expect.stringContaining("the manifest states no version and asset list") });
   });
 
   test("a platform the release publishes no archive for is unavailable", async () => {
@@ -238,7 +188,7 @@ describe("update metadata check", () => {
     const pending = checkForUpdate({ repository: REPOSITORY, assetName: ASSET, currentVersion: version("1.2.3"), fetch, scheduler: testScheduler().scheduler, signal: controller.signal });
     controller.abort();
 
-    expect((await pending).kind).toBe("unavailable");
+    expect(await pending).toEqual({ kind: "unavailable", reason: "The operation was aborted." });
   });
 });
 
@@ -247,18 +197,8 @@ describe("the redirects a metadata request follows", () => {
   const TAGGED = "https://github.com/acme/flywheel/releases/download/v1.3.0/release.json";
   const MIRROR = "https://release-mirror.example.net/release.json?token=1";
 
-  test("a chain of HTTPS hops to any host is followed, and the manifest is read from its end", async () => {
-    const publisher = recordingFetch((url) => {
-      if (url === MANIFEST_URL) return redirectTo(TAGGED);
-      if (url === TAGGED) return redirectTo(MIRROR);
-      return new Response(manifest("1.3.0"));
-    });
-
-    expect((await check(publisher.fetch)).kind).toBe("candidate");
-    expect(publisher.requested).toEqual([MANIFEST_URL, TAGGED, MIRROR]);
-  });
-
-  test("each hop that answers restarts the stall bound, so a slow chain is not a stalled one", async () => {
+  test("selects the newer release asset across HTTPS redirects and renews the stall bound at each hop", async () => {
+    const requested: string[] = [];
     const clock = fakeClock();
     // Every hop answers just inside one bound, so the whole chain takes
     // nearly three bounds of fake time before the first byte of the body.
@@ -266,26 +206,32 @@ describe("the redirects a metadata request follows", () => {
       clock.advance(DEFAULT_STALL_MS - 1);
       if (init?.signal?.aborted === true) throw new Error("The operation was aborted.");
       const url = String(input);
+      requested.push(url);
       if (url === MANIFEST_URL) return redirectTo(TAGGED);
       if (url === TAGGED) return redirectTo(MIRROR);
       return new Response(manifest("1.3.0"));
     });
 
-    expect((await check(fetch, "1.2.3", clock.scheduler)).kind).toBe("candidate");
+    const result = await check(fetch, "1.2.3", clock.scheduler);
+    expect(result.kind).toBe("candidate");
+    if (result.kind !== "candidate") throw new Error("expected a candidate");
+    expect(result.release.version.canonical).toBe("1.3.0");
+    expect(result.release.asset).toEqual({ name: ASSET, url: `https://github.com/acme/flywheel/releases/download/v1.3.0/${ASSET}`, sizeBytes: 1024, sha256: SHA256 });
+    expect(requested).toEqual([MANIFEST_URL, TAGGED, MIRROR]);
     expect(clock.nowMs()).toBeGreaterThan(DEFAULT_STALL_MS * 2);
   });
 
   test("a hop to plain HTTP is unavailable, and is never requested", async () => {
     const publisher = recordingFetch((url) => (url === MANIFEST_URL ? redirectTo("http://objects.githubusercontent.com/release.json") : new Response(manifest("1.3.0"))));
 
-    expect((await check(publisher.fetch)).kind).toBe("unavailable");
+    expect(await check(publisher.fetch)).toEqual({ kind: "unavailable", reason: expect.stringContaining("does not use HTTPS") });
     expect(publisher.requested).toEqual([MANIFEST_URL]);
   });
 
   test("a redirect that names no target is unavailable", async () => {
     const publisher = recordingFetch(() => new Response(null, { status: 302 }));
 
-    expect((await check(publisher.fetch)).kind).toBe("unavailable");
+    expect(await check(publisher.fetch)).toEqual({ kind: "unavailable", reason: expect.stringContaining("named no redirect target") });
     expect(publisher.requested).toEqual([MANIFEST_URL]);
   });
 });

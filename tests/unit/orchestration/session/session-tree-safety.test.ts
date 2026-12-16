@@ -82,17 +82,6 @@ describe("the owner lock refuses a replaced session component", () => {
 });
 
 describe("deleting one session's artifacts", () => {
-  it("removes the tree and reports an absent one as done", () => {
-    ensureSessionDir(sessionId, baseDir);
-    fs.mkdirSync(path.join(resolveSessionDir(sessionId, baseDir), "scratch"), { recursive: true });
-    fs.writeFileSync(path.join(resolveSessionDir(sessionId, baseDir), "scratch", "run.sh"), "#!/bin/sh\n");
-
-    deleteSessionArtifacts(sessionId, baseDir);
-    deleteSessionArtifacts(sessionId, baseDir);
-
-    expect(fs.existsSync(resolveSessionDir(sessionId, baseDir))).toBe(false);
-  });
-
   it("unlinks a symlink inside the session instead of deleting what it points at", () => {
     ensureSessionDir(sessionId, baseDir);
     fs.writeFileSync(path.join(outside, "evidence.txt"), "not ours");
@@ -154,17 +143,10 @@ describe("a project root another writer replaced", () => {
 describe("one session's breadcrumb tree", () => {
   const breadcrumbDir = (id: string): string => path.join(baseDir, ".flywheel", "agent-outputs", id);
 
-  /** A breadcrumb carries its write time in its name, so a test states the age
-   *  it wants instead of touching the clock or the inode. */
-  function plantBreadcrumb(id: string, writtenAt: number, tool = "search"): string {
-    fs.mkdirSync(breadcrumbDir(id), { recursive: true });
-    const name = `${tool}_${new Date(writtenAt).toISOString().replace(/[:.]/g, "-")}_abc123.txt`;
-    const filePath = path.join(breadcrumbDir(id), name);
-    fs.writeFileSync(filePath, "full output");
-    return filePath;
-  }
-
-  it("writes one owner-only file per breadcrumb and refuses an id that is not one path component", () => {
+  it("writes owner-only breadcrumbs and deletes both session trees idempotently without following links", () => {
+    ensureSessionDir(sessionId, baseDir);
+    fs.mkdirSync(path.join(resolveSessionDir(sessionId, baseDir), "scratch"), { recursive: true });
+    fs.writeFileSync(path.join(resolveSessionDir(sessionId, baseDir), "scratch", "run.sh"), "#!/bin/sh\n");
     const written = writeArtifactBreadcrumb({ projectRoot: baseDir, artifactScopeId: sessionId, toolName: "bash", content: "payload" });
 
     expect(fs.readFileSync(written, "utf8")).toBe("payload");
@@ -172,20 +154,17 @@ describe("one session's breadcrumb tree", () => {
     expect(path.dirname(written)).toBe(breadcrumbDir(sessionId));
     expect(() => writeArtifactBreadcrumb({ projectRoot: baseDir, artifactScopeId: "a/b", toolName: "bash", content: "x" }))
       .toThrow("one path component");
-  });
 
-  it("deletes the breadcrumb tree with the session tree, and follows no link out of it", () => {
-    ensureSessionDir(sessionId, baseDir);
-    const breadcrumb = plantBreadcrumb(sessionId, Date.now());
     fs.writeFileSync(path.join(outside, "evidence.txt"), "not ours");
     fs.symlinkSync(outside, path.join(breadcrumbDir(sessionId), "linked"));
 
     deleteSessionArtifacts(sessionId, baseDir);
 
-    expect(fs.existsSync(breadcrumb)).toBe(false);
+    expect(fs.existsSync(written)).toBe(false);
     expect(fs.existsSync(breadcrumbDir(sessionId))).toBe(false);
     expect(fs.existsSync(resolveSessionDir(sessionId, baseDir))).toBe(false);
     expect(fs.readFileSync(path.join(outside, "evidence.txt"), "utf8")).toBe("not ours");
+    deleteSessionArtifacts(sessionId, baseDir);
   });
 });
 
@@ -214,48 +193,23 @@ describe("the project-wide breadcrumb sweep", () => {
     setSystemTime();
   });
 
-  it("applies one cutoff to every session", async () => {
-    const fresh = plant("session-fresh", NOW - 6 * DAY_MS);
-    const aged = plant("session-aged", NOW - 8 * DAY_MS);
-    ensureSessionDir("session-fresh", baseDir);
-
-    await sweepAt(NOW);
-
-    expect(fs.existsSync(fresh)).toBe(true);
-    expect(fs.existsSync(aged)).toBe(false);
-    // The emptied tree goes with its last breadcrumb; the session tree stays,
-    // because only session deletion owns that.
-    expect(fs.existsSync(path.dirname(aged))).toBe(false);
-    expect(fs.existsSync(resolveSessionDir("session-fresh", baseDir))).toBe(true);
-  });
-
-  it("keeps a breadcrumb exactly at the retention boundary", async () => {
-    const boundary = plant("session-boundary", NOW - 7 * DAY_MS);
-
-    await sweepAt(NOW);
-
-    expect(fs.existsSync(boundary)).toBe(true);
-  });
-
-  it("uses file modification time rather than the timestamp in its name", async () => {
-    const expired = plant("session-expired-mtime", NOW - 8 * DAY_MS, NOW);
-    const fresh = plant("session-fresh-mtime", NOW - 6 * DAY_MS, NOW - 30 * DAY_MS);
-
-    await sweepAt(NOW);
-
-    expect(fs.existsSync(expired)).toBe(false);
-    expect(fs.existsSync(fresh)).toBe(true);
-  });
-
-  it("leaves a name it did not mint where it stands", async () => {
-    const dir = path.join(baseDir, ".flywheel", "agent-outputs", "session-foreign");
-    fs.mkdirSync(dir, { recursive: true });
-    const foreign = path.join(dir, "notes.txt");
+  it("expires only minted names past the inclusive modification-time boundary across sessions", async () => {
+    const boundary = plant("session-fresh", NOW - 7 * DAY_MS, NOW - 30 * DAY_MS);
+    const expired = plant("session-aged", NOW - 8 * DAY_MS, NOW);
+    ensureSessionDir("session-aged", baseDir);
+    const foreignDir = path.join(baseDir, ".flywheel", "agent-outputs", "session-foreign");
+    fs.mkdirSync(foreignDir, { recursive: true });
+    const foreign = path.join(foreignDir, "notes.txt");
     fs.writeFileSync(foreign, "someone else's file");
+    fs.utimesSync(foreign, 0, 0);
 
-    await sweepAt(NOW + 1_000 * DAY_MS);
+    await sweepAt(NOW);
 
-    expect(fs.existsSync(foreign)).toBe(true);
+    expect(fs.readFileSync(foreign, "utf8")).toBe("someone else's file");
+    expect(fs.existsSync(boundary)).toBe(true);
+    expect(fs.existsSync(expired)).toBe(false);
+    expect(fs.existsSync(path.dirname(expired))).toBe(false);
+    expect(fs.existsSync(resolveSessionDir("session-aged", baseDir))).toBe(true);
   });
 
   it("isolates an unsafe entry and still removes expired safe breadcrumbs", async () => {

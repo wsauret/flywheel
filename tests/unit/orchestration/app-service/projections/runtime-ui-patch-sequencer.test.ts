@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { createRuntimeUiPatchSequencer } from "../../../../../src/orchestration/app-service/projections/runtime-ui-patch-sequencer.js"
-import type { RuntimeCursorIdentity, RuntimeUiPatch, RuntimeUiPatchPayload } from "../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
+import type { RuntimeCursorIdentity, RuntimeUiPatchPayload } from "../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import { RUNTIME_UI_PATCH_FIXTURES } from "../../../protocol/runtime-ui-patch-fixtures.js"
 
 function payload(): RuntimeUiPatchPayload {
@@ -31,50 +31,32 @@ describe("RuntimeUiPatchSequencer", () => {
     const next = sequencer.publish({ cursor: session, payload: payload() })
     expect(next.position).toBe(patch.position + 1)
     expect(next.prevPosition).toBe(patch.position)
-    expect(sequencer.classify(next, { cursor: session, heldPosition: patch.position })).toBe("applied")
     expect(sequencer.classify(next, { cursor: session, heldPosition: secondClient })).toBe("applied")
+    expect(sequencer.classify(next, { cursor: session, heldPosition: first })).toBe("gap")
+    expect(sequencer.classify(next, { cursor: session, heldPosition: next.position })).toBe("stale")
   })
 
-  test("an in-order patch is applied; a passed patch is a stale no-op", () => {
-    const sequencer = createRuntimeUiPatchSequencer()
-    const cursor = { scope: "session", domain: "output", sessionId: "s1" } as const
-    const patch = sequencer.publish({ cursor, payload: payload() })
-    expect(sequencer.classify(patch, { cursor, heldPosition: patch.prevPosition })).toBe("applied")
-    expect(sequencer.classify(patch, { cursor, heldPosition: patch.position })).toBe("stale")
-  })
-
-  test("a patch whose prevPosition does not meet the held position is a gap", () => {
-    const sequencer = createRuntimeUiPatchSequencer()
-    const cursor = { scope: "session", domain: "output", sessionId: "s1" } as const
-    sequencer.publish({ cursor, payload: payload() })
-    const second = sequencer.publish({ cursor, payload: payload() })
-    // Receiver still holds the snapshot base; the second patch skips the first.
-    expect(sequencer.classify(second, { cursor, heldPosition: 0 })).toBe("gap")
-  })
-
-  test("a cross-domain or cross-session cursor mismatch is a gap", () => {
-    const sequencer = createRuntimeUiPatchSequencer()
-    const patch = sequencer.publish({ cursor: { scope: "session", domain: "output", sessionId: "s1" }, payload: payload() })
-    const crossDomain: RuntimeUiPatch = { ...patch, cursor: { scope: "session", domain: "session", sessionId: "s1" } }
-    const crossSession: RuntimeUiPatch = { ...patch, cursor: { scope: "session", domain: "output", sessionId: "s2" } }
-    expect(sequencer.classify(crossDomain, { cursor: { scope: "session", domain: "output", sessionId: "s1" }, heldPosition: patch.prevPosition })).toBe("gap")
-    expect(sequencer.classify(crossSession, { cursor: { scope: "session", domain: "output", sessionId: "s1" }, heldPosition: patch.prevPosition })).toBe("gap")
-  })
-
-  test("a single-cursor snapshot does not break an unrelated cursor's chain (no cross-domain resnapshot cascade)", () => {
+  test("a cursor snapshot preserves independent chains across domains and sibling sessions", () => {
     const sequencer = createRuntimeUiPatchSequencer()
     const session = { scope: "session", domain: "session", sessionId: "s1" } as const
     const output = { scope: "session", domain: "output", sessionId: "s1" } as const
 
-    // Both cursors take a patch; the session cursor records its own last position.
+    const sibling = { ...output, sessionId: "s2" }
     const sessionPatch = sequencer.publish({ cursor: session, payload: payload() })
-    sequencer.publish({ cursor: output, payload: payload() })
+    const outputPatch = sequencer.publish({ cursor: output, payload: payload() })
+    const siblingHeld = sequencer.publish({ cursor: sibling, payload: payload() }).position
+    const receiver = { cursor: output, heldPosition: outputPatch.prevPosition }
+    expect(sequencer.classify({ ...outputPatch, cursor: session }, receiver)).toBe("gap")
+    expect(sequencer.classify({ ...outputPatch, cursor: sibling }, receiver)).toBe("gap")
     const sessionHeld = sessionPatch.position
 
     // A snapshot covering ONLY the output:s1 cursor must not disturb session:s1.
     // It is an observational high-water read of output:s1's current position.
     const outputHeld = sequencer.snapshotPosition({ kind: "cursor", cursor: output })
-    expect(outputHeld).toBeGreaterThan(0)
+    expect(outputHeld).toBe(outputPatch.position)
+    const nextSibling = sequencer.publish({ cursor: sibling, payload: payload() })
+    expect(nextSibling.prevPosition).toBe(siblingHeld)
+    expect(sequencer.classify(nextSibling, { cursor: sibling, heldPosition: siblingHeld })).toBe("applied")
 
     // The session cursor's next patch must still chain from its own held position,
     // so a receiver holding sessionHeld classifies it `applied`, not `gap`.
@@ -123,21 +105,6 @@ describe("RuntimeUiPatchSequencer", () => {
     expect(first.prevPosition).toBe(0)
     expect(first.position).toBe(2)
     expect(sequencer.classify(first, { cursor: session, heldPosition: baseline })).toBe("applied")
-  })
-
-  test("a single-cursor snapshot does not disturb an active same-domain sibling", () => {
-    const sequencer = createRuntimeUiPatchSequencer()
-    const first = { scope: "session", domain: "output", sessionId: "s1" } as const
-    const second = { scope: "session", domain: "output", sessionId: "s2" } as const
-
-    sequencer.publish({ cursor: first, payload: payload() })
-    const secondHeld = sequencer.publish({ cursor: second, payload: payload() }).position
-
-    expect(sequencer.snapshotPosition({ kind: "cursor", cursor: first })).toBeGreaterThan(0)
-
-    const nextSecond = sequencer.publish({ cursor: second, payload: payload() })
-    expect(nextSecond.prevPosition).toBe(secondHeld)
-    expect(sequencer.classify(nextSecond, { cursor: second, heldPosition: secondHeld })).toBe("applied")
   })
 
   test("an equal whole-value publication mints nothing and the next change chains from the last publication", () => {

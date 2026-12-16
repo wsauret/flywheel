@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { NativeSession, rgbToHex, type RGBA } from "@opentui/core"
 import { testRender, useRenderer } from "@opentui/solid"
 import { Writable } from "node:stream"
@@ -11,9 +11,9 @@ function oscDefaultBackground(color: RGBA): string {
   return `\x1b]11;${rgbToHex(color)}\x07`
 }
 
-test("captures before compatible OSC 11 writes and never sets a system background", async () => {
-  let context!: ReturnType<typeof useTheme>
-  const [themeName, publishTheme] = createSignal("flywheel")
+test("waits for capture, skips system, and writes padded dark and full-intensity light OSC 11 colors", async () => {
+  const [themeName, publishTheme] = createSignal("ayu")
+  const [mode, setMode] = createSignal<"dark" | "light">("dark")
   let finish!: () => void
   const writes: string[] = []
   const result = await testRender(() => {
@@ -27,9 +27,8 @@ test("captures before compatible OSC 11 writes and never sets a system backgroun
     }))
     spyOn(renderer, "resetTerminalBgColor").mockImplementation(() => { writes.push("\x1b]111\x07") })
     return createComponent(ThemeProvider, {
-      mode: "dark", get themeName() { return themeName() }, compatibleRendering: () => "on", renderer,
+      get mode() { return mode() }, get themeName() { return themeName() }, compatibleRendering: () => "on", renderer,
       get children() {
-        context = useTheme()
         createTerminalBackground({
           write: sequence => { writes.push(new TextDecoder().decode(sequence)); return true },
           idle: async () => {},
@@ -43,12 +42,13 @@ test("captures before compatible OSC 11 writes and never sets a system backgroun
     expect(writes.some(sequence => sequence.startsWith("\x1b]11;"))).toBe(false)
     finish()
     for (let index = 0; index < 12; index++) await Promise.resolve()
-    expect(writes.filter(sequence => sequence.startsWith("\x1b]11;"))).toEqual([oscDefaultBackground(context.theme.background)])
+    expect(writes.filter(sequence => sequence.startsWith("\x1b]11;"))).toEqual(["\x1b]11;#0b0e14\x07"])
     publishTheme("system")
     for (let index = 0; index < 12; index++) await Promise.resolve()
     expect(writes.filter(sequence => sequence.startsWith("\x1b]11;"))).toHaveLength(1)
-    publishTheme("dracula")
-    expect(writes.filter(sequence => sequence.startsWith("\x1b]11;"))).toHaveLength(2)
+    setMode("light")
+    publishTheme("vesper")
+    expect(writes.filter(sequence => sequence.startsWith("\x1b]11;"))).toEqual(["\x1b]11;#0b0e14\x07", "\x1b]11;#ffffff\x07"])
   } finally { result.renderer.destroy(); await result.renderer.closed }
 })
 
@@ -186,32 +186,4 @@ test("delivers only the latest background after a real native output refusal", a
     await result.dispose()
     sink.destroy()
   }
-})
-
-describe("the default background sequence", () => {
-  async function backgroundWrites(themeName: string, mode: "dark" | "light"): Promise<string[]> {
-    const writes: string[] = []
-    const result = await testRender(() => createComponent(ThemeProvider, {
-      mode, themeName, compatibleRendering: () => "on",
-      get children() {
-        createTerminalBackground({
-          write: sequence => { writes.push(new TextDecoder().decode(sequence)); return true },
-          idle: async () => {},
-        })
-        return null
-      },
-    }), { width: 20, height: 3 })
-    try {
-      await result.renderOnce()
-      return writes.filter(sequence => sequence.startsWith("\x1b]11;"))
-    } finally { result.renderer.destroy(); await result.renderer.closed }
-  }
-
-  test("pads single-digit channels", async () => {
-    expect(await backgroundWrites("ayu", "dark")).toEqual(["\x1b]11;#0b0e14\x07"])
-  })
-
-  test("handles full-intensity channels", async () => {
-    expect(await backgroundWrites("vesper", "light")).toEqual(["\x1b]11;#ffffff\x07"])
-  })
 })

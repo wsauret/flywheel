@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 
 import { rootCliAction } from "../../../src/cli/root-args.js"
 import { rootUsage } from "../../../src/cli/root-help.js"
-import { SUBCOMMANDS, isSubcommand } from "../../../src/cli/subcommands.js"
+import { SUBCOMMANDS } from "../../../src/cli/subcommands.js"
 import { installedCliNouns } from "../../../src/orchestration/module-contract/module-catalog.js"
 
 describe("root CLI args", () => {
@@ -20,9 +20,6 @@ describe("root CLI args", () => {
     }
   })
   test("runs headless chat over ACP, with or without --acp", async () => {
-    for (const flag of ["--deadline-seconds=30", "--model=m", "--effort=low", "--system-prompt=x"]) {
-      expect((await rootCliAction(["--headless", flag])).kind).toBe("error")
-    }
     for (const chat of [["--headless"], ["--headless", "--acp"]]) {
       const args = [...chat, "--auth-profile=benchmark", "--auth-snapshot", "/scratch/auth.json", "--disable-tool", "web"]
       expect(await rootCliAction([...args, "--allow-persistent-processes"])).toEqual({ kind: "run", args, allowPersistentProcesses: true })
@@ -71,23 +68,17 @@ describe("root CLI args", () => {
     expect(await rootCliAction(["-h"])).toEqual({ kind: "help" })
   })
 
-  test("uses canonical CLI terminology in root help", async () => {
-    const usage = await rootUsage()
-    expect(usage).toContain("flywheel <subcommand> [args]")
-    expect(usage).toContain("Subcommands:")
-    expect(usage).not.toContain("<command>")
-    expect(usage).not.toContain("Commands:")
-  })
-
-  test("lets launch-affecting flags start the relevant runtime path", async () => {
+  test("opens the terminal with or without log output", async () => {
     expect(await rootCliAction([])).toEqual({ kind: "run", args: [] })
     expect(await rootCliAction(["--print-logs"])).toEqual({ kind: "run", args: ["--print-logs"] })
-    expect(await rootCliAction(["--headless", "--task", "ship it"])).toEqual({ kind: "run", args: ["--headless", "--task", "ship it"] })
   })
 
-  test("passes generic headless tool, prompt, and auth options to the headless owner", async () => {
-    const args = ["--headless", "--task", "ship it", "--system-prompt", "literal", "--disable-tool", "web", "--auth-profile=Work", "--auth-snapshot", "/private/auth.json"]
+  test("passes direct-task options through and rejects missing task text or unsupported overrides", async () => {
+    const args = ["--headless", "--task", "ship it", "--system-prompt", "literal", "--disable-tool", "web", "--auth-profile=Work", "--auth-snapshot", "/private/auth.json", "--deadline-seconds", "30", "--jsonl"]
     expect(await rootCliAction(args)).toEqual({ kind: "run", args })
+    expect(await rootCliAction(["--headless", "--task", ""])).toEqual({ kind: "error", message: "--task requires a value" })
+    expect(await rootCliAction(["--headless", "--task", "--print-logs"])).toEqual({ kind: "error", message: "--task requires a value" })
+    expect(await rootCliAction(["--headless", "--system-prompt=x"])).toEqual({ kind: "error", message: "--system-prompt is only valid with --headless --task" })
     expect(await rootCliAction(["--system-prompt", "literal"])).toEqual({ kind: "error", message: "--system-prompt is only valid with --headless --task" })
     expect(await rootCliAction(["--headless", "--task", "ship", "--interaction-profile=profile"])).toEqual({ kind: "error", message: "Unknown option: --interaction-profile=profile" })
   })
@@ -100,6 +91,8 @@ describe("root CLI args", () => {
     expect(await rootCliAction(["--model", "gpt-6.1-sol"]))
       .toEqual({ kind: "error", message: "--model is only valid with --headless --task" })
     expect(await rootCliAction(["--headless", "--task", "notes", "--effort", "low"]))
+      .toEqual({ kind: "error", message: "--effort is only valid with --model" })
+    expect(await rootCliAction(["--headless", "--effort=low"]))
       .toEqual({ kind: "error", message: "--effort is only valid with --model" })
     expect(await rootCliAction(["--headless", "--task", "notes", "--model="]))
       .toEqual({ kind: "error", message: "--model requires a value" })
@@ -140,38 +133,22 @@ describe("root CLI args", () => {
     })
   })
 
-  test("passes canonical subcommands through to their owners", async () => {
-    expect(await rootCliAction(["auth", "--help"])).toEqual({ kind: "run", args: ["auth", "--help"] })
-    expect(await rootCliAction(["font", "install"])).toEqual({ kind: "run", args: ["font", "install"] })
-    expect(await rootCliAction(["update"])).toEqual({ kind: "run", args: ["update"] })
-    expect(await rootCliAction(["web"])).toEqual({ kind: "run", args: ["web"] })
-    expect(await rootCliAction(["events", "maintain", "--stats"])).toEqual({ kind: "run", args: ["events", "maintain", "--stats"] })
-  })
-
   test("rejects every retired root command spelling", async () => {
     const retired = ["events:search", "skills:list", "skills:why", "skills:restore", "skills:prune", "skills:consolidate", "skills:doctor", "memory:show", "maintain", "workflow:verify"]
     for (const name of retired) {
-      expect(await isSubcommand(name)).toBe(false)
-      expect(await rootCliAction([name])).toEqual({ kind: "error", message: `Unknown subcommand or argument: ${name}` })
       expect(await rootCliAction([name, "--help"])).toEqual({ kind: "error", message: `Unknown subcommand or argument: ${name}` })
     }
   })
 
-  test("guard recognizes exactly the dispatchable subcommands (one source of truth)", async () => {
+  test("passes every registered noun and its help flag to the command owner", async () => {
     const moduleNouns = [...installedCliNouns().keys()]
+    const names = new Set([...Object.keys(SUBCOMMANDS), ...moduleNouns, "auth", "font", "update", "web", "events"])
     expect(moduleNouns).toEqual(expect.arrayContaining(["skills", "memory", "workflow"]))
     // Module nouns come from the catalog alone; the kernel table types none of them.
     for (const noun of moduleNouns) expect(Object.hasOwn(SUBCOMMANDS, noun)).toBe(false)
-    for (const name of [...Object.keys(SUBCOMMANDS), ...moduleNouns]) {
-      expect(await isSubcommand(name)).toBe(true)
-      expect(await rootCliAction([name])).toEqual({ kind: "run", args: [name] })
+    for (const name of names) {
+      expect(await rootCliAction([name, "--help"])).toEqual({ kind: "run", args: [name, "--help"] })
     }
-    // A name neither the kernel table nor the catalog registers is never treated as a run command.
-    expect(await isSubcommand("not-a-subcommand")).toBe(false)
-    expect(await rootCliAction(["not-a-subcommand"])).toEqual({
-      kind: "error",
-      message: "Unknown subcommand or argument: not-a-subcommand",
-    })
   })
 
   test("rejects unknown root flags and arguments instead of opening the TUI", async () => {
@@ -181,33 +158,21 @@ describe("root CLI args", () => {
     expect(await rootCliAction(["--workflow=plan-implement"])).toEqual({ kind: "error", message: "Unknown option: --workflow=plan-implement" })
   })
 
-  test("accepts deadlines for direct tasks and rejects them without headless", async () => {
-    expect(await rootCliAction(["--headless", "--task", "ship it", "--deadline-seconds", "30"])).toEqual({
-      kind: "run",
-      args: ["--headless", "--task", "ship it", "--deadline-seconds", "30"],
+  test("rejects deadlines and JSONL outside direct headless tasks", async () => {
+    expect(await rootCliAction(["--headless", "--deadline-seconds=30"])).toEqual({
+      kind: "error",
+      message: "--deadline-seconds is only valid with --task; chat settings use protocol mutations",
     })
     expect(await rootCliAction(["--deadline-seconds", "30"])).toEqual({ kind: "error", message: "Unknown option: --deadline-seconds" })
-  })
-
-  test("accepts system prompts only for direct headless tasks", async () => {
-    expect(await rootCliAction(["--headless", "--task", "ship it", "--system-prompt", "custom"])).toEqual({
-      kind: "run",
-      args: ["--headless", "--task", "ship it", "--system-prompt", "custom"],
-    })
-    expect(await rootCliAction(["--headless", "--system-prompt", "custom"])).toEqual({ kind: "error", message: "--system-prompt is only valid with --headless --task" })
-    expect(await rootCliAction(["--system-prompt", "custom"])).toEqual({ kind: "error", message: "--system-prompt is only valid with --headless --task" })
-  })
-
-  test("accepts JSONL only with a direct headless task", async () => {
-    expect(await rootCliAction(["--headless", "--task", "ship it", "--jsonl"])).toEqual({
-      kind: "run",
-      args: ["--headless", "--task", "ship it", "--jsonl"],
-    })
     expect(await rootCliAction(["--jsonl"])).toEqual({ kind: "error", message: "--jsonl is only valid with --headless --task" })
   })
 
   test("documents root informational flags", async () => {
     const usage = await rootUsage()
+    expect(usage).toContain("flywheel <subcommand> [args]")
+    expect(usage).toContain("Subcommands:")
+    expect(usage).not.toContain("<command>")
+    expect(usage).not.toContain("Commands:")
     expect(usage).toContain("--version")
     expect(usage).toContain("--help")
     expect(usage).toContain("--project-root")

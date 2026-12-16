@@ -7,12 +7,14 @@ function paginationRows(body: unknown): readonly unknown[] {
   return typeof body === "object" && body !== null && "rows" in body && Array.isArray(body.rows) ? body.rows : [];
 }
 
-test("provider listing retains the HTTP status without reading or logging the response body", async () => {
+test("provider listing retains the HTTP status without reading the response body", async () => {
   const original = globalThis.fetch;
-  globalThis.fetch = Object.assign(async () => new Response("private provider response", { status: 503 }), { preconnect: original.preconnect });
+  const response = new Response("private provider response", { status: 503 });
+  globalThis.fetch = Object.assign(async () => response, { preconnect: original.preconnect });
   try {
     const result = await fetchCatalog("https://catalog.test/models", {}, { limits: TEST_CATALOG_LIMITS, extractRows: paginationRows }, new AbortController().signal);
     expect(result).toEqual({ kind: "failed", reason: "http", status: 503 });
+    expect(response.bodyUsed).toBe(false);
   } finally {
     globalThis.fetch = original;
   }
@@ -53,10 +55,15 @@ test("unpaginated catalog rejects source row overflow before aliases collapse", 
 
 test("paginated catalog rejects a repeated cursor as malformed", async () => {
   const original = globalThis.fetch;
-  globalThis.fetch = Object.assign(async () => Response.json({ rows: [], next: "same" }), { preconnect: original.preconnect });
+  let requests = 0;
+  globalThis.fetch = Object.assign(async () => {
+    requests++;
+    return Response.json({ rows: [] });
+  }, { preconnect: original.preconnect });
   try {
     const result = await fetchPaginatedCatalog("https://catalog.test/models", {}, { limits: { ...TEST_CATALOG_LIMITS, canonicalRows: 3 }, extractRows: paginationRows }, new AbortController().signal, () => "https://catalog.test/models");
     expect(result).toEqual({ kind: "failed", reason: "malformed" });
+    expect(requests).toBe(1);
   } finally {
     globalThis.fetch = original;
   }

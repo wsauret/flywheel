@@ -144,7 +144,7 @@ describe("the terminal handoff", () => {
     const given = options({ remote: "machine.project" })
     const replaced: { command: readonly string[]; env: { readonly [name: string]: string | undefined } }[] = []
     const handoff = createTerminalHandoff(given, {
-      env: { [REMOTE_HANDOFF_ENV]: "stale.project" },
+      env: { [REMOTE_HANDOFF_ENV]: "stale.project", [LAUNCH_STATE_ENV]: "/stale.json" },
       leaveTerminal: async () => untouched(),
       replace: (command, env) => {
         replaced.push({ command, env })
@@ -153,7 +153,7 @@ describe("the terminal handoff", () => {
       exit: exited,
     })
     await expect(handoff.follow(target)).rejects.toBeInstanceOf(Replaced)
-    expect(replaced).toEqual([{ command: ["/versions/2.0.0/b/flywheel-bin", "--remote", "--allow-persistent-processes"], env: { FLYWHEEL_NATIVE_DIR: "/versions/2.0.0/b/native/darwin-arm64", [HANDOFF_SCREEN_ENV]: expect.any(String), [REMOTE_HANDOFF_ENV]: "machine.project" } }])
+    expect(replaced).toStrictEqual([{ command: ["/versions/2.0.0/b/flywheel-bin", "--remote", "--allow-persistent-processes"], env: { FLYWHEEL_NATIVE_DIR: "/versions/2.0.0/b/native/darwin-arm64", [HANDOFF_SCREEN_ENV]: expect.any(String), [REMOTE_HANDOFF_ENV]: "machine.project" } }])
   })
 
   test("closes the suspended renderer after its Windows successor ends, then exits with its status", async () => {
@@ -193,24 +193,20 @@ describe("the terminal handoff", () => {
     expect(takeLaunchState(ran[LAUNCH_STATE_ENV] ?? "", given.projectRoot)).toEqual({ kind: "restore", state: place(given.projectRoot, "session-now") })
   })
 
-  test("passes on the place it was handed when no shell has mounted yet, and nothing when it holds none", async () => {
+  test("passes on the place it was handed when no shell has mounted yet", async () => {
     const given = options({ incoming: place("/work/project", "session-handed") })
-    const envs: { readonly [name: string]: string | undefined }[] = []
-    const replace = (_command: readonly string[], env: { readonly [name: string]: string | undefined }): never => {
-      envs.push(env)
-      return exited(0)
-    }
     const handed: unknown[] = []
-    const keep = (command: readonly string[], env: { readonly [name: string]: string | undefined }): never => {
-      handed.push(takeLaunchState(env[LAUNCH_STATE_ENV] ?? "", "/work/project"))
-      return replace(command, env)
-    }
-    await expect(createTerminalHandoff(given, { env: {}, leaveTerminal: async () => untouched(), replace: keep, exit: exited }).follow(target)).rejects.toBeInstanceOf(Replaced)
-    expect(handed).toEqual([expect.objectContaining({ kind: "restore", state: expect.objectContaining({ foreground: "session-handed" }) })])
-
-    // A place this process was itself handed and inherited never reaches a successor that gets none.
-    await expect(createTerminalHandoff(options(), { env: { [LAUNCH_STATE_ENV]: "/stale.json" }, leaveTerminal: async () => untouched(), replace, exit: exited }).follow(target)).rejects.toBeInstanceOf(Replaced)
-    expect(envs[1] !== undefined && LAUNCH_STATE_ENV in envs[1]).toBe(false)
+    const handoff = createTerminalHandoff(given, {
+      env: {},
+      leaveTerminal: async () => untouched(),
+      replace: (_command, env) => {
+        handed.push(takeLaunchState(env[LAUNCH_STATE_ENV] ?? "", given.projectRoot))
+        return exited(0)
+      },
+      exit: exited,
+    })
+    await expect(handoff.follow(target)).rejects.toBeInstanceOf(Replaced)
+    expect(handed).toEqual([{ kind: "restore", state: given.incoming }])
   })
 
   test("resumes the terminal, removes the state file, and reports the same failure after a successor that cannot start", async () => {

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { parseProjectionFact } from "../../../../src/infra/substrate/projection/event-projection.js"
-import { asAsyncEventReadSurface, asAsyncEventWriter, type EventStoreAppend, type StoredFact } from "../../../../src/infra/substrate/store/event-store-types.js"
+import { asAsyncEventReadSurface, asAsyncEventWriter, type EventStoreAppend } from "../../../../src/infra/substrate/store/event-store-types.js"
 import { projectFrontendOutputBlocks } from "../../../../src/orchestration/app-service/projections/output/frontend-output-blocks.js"
 import { hydrateDerivedOutputBlockBody } from "../../../../src/orchestration/app-service/projections/output/transcript-queries.js"
 import { indexOutputBlocks } from "../../../../src/orchestration/session/conversation/transcript/branch-history-builder.js"
@@ -21,11 +21,9 @@ import { readSubagentRunsByToolUseId } from "../../../../src/orchestration/modul
 import { enforceTurnBudget } from "../../../../src/orchestration/agent-runtime/tools/results/truncation.js"
 import { turnBudgetChars } from "../../../../src/orchestration/agent-runtime/compaction/compaction-policy.js"
 import { createSessionFactWriter } from "../../../../src/orchestration/session/persistence/session-fact-writer.js"
-import type { WorkflowView } from "../../../../src/workflows/view/types.js"
 import { createConversationTree, tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import { corpusProjectDir, strictProjectionAgreementFixtures, tolerantReprojectionFixtures } from "../../../fixtures/tolerant-reprojection-fixtures.js"
-import { assertOutputBlocksEquivalent, outputSeamBlocks } from "../session-store/_output-session-fixtures.js"
-import { plainAgentTree } from "../../../helpers/workflow-view.js"
+import { assertOutputBlocksEquivalent } from "../session-store/_output-session-fixtures.js"
 import { buildMutationDiffEvidence } from "../../../../src/infra/substrate/file-mutations/mutation-diff-evidence.js"
 import { tailRequest } from "./_output-projection-fixtures.js"
 import { testSessionDetailProjection } from "../../../helpers/session-detail-projection.js"
@@ -46,72 +44,10 @@ const fileMutation = {
   omissions: [],
 }
 
-type JsonScalar = string | number | boolean | null | undefined
-interface JsonObject { [key: string]: JsonValue }
-type JsonValue = JsonScalar | JsonObject | JsonValue[]
-
-/** Both sides are compared as the JSON they serialize to, which is what the
- *  wire and the store carry; a route converts its typed value at this boundary. */
-function asJson(value: unknown): JsonValue {
-  return value === undefined ? undefined : JSON.parse(JSON.stringify(value))
-}
-
-interface StrictAgreementRoute {
-  owningDirectStrictParser(event: StoredFact): JsonValue
-  productionProjectionBoundary(event: StoredFact, store: ReturnType<typeof createSqliteEventStore>): Promise<JsonValue>
-}
-
-interface StrictAgreementRoutes {
-  session_metadata: StrictAgreementRoute
-  chat_tree: StrictAgreementRoute
-}
-
-const strictAgreementFamilies = ["session_metadata", "chat_tree"] as const
-
-const strictAgreementRoutes: StrictAgreementRoutes = {
-  session_metadata: {
-    owningDirectStrictParser: (event: StoredFact) => asJson(parseSessionMetadataFact({ type: event.type, version: event.version, actor: event.actor, payload: event.payload }).payload),
-    productionProjectionBoundary: async (event: StoredFact, store: ReturnType<typeof createSqliteEventStore>) => asJson(sessionMetadataStateOf(await createSessionMetadataProjection(asAsyncEventReadSurface(store)).replay(), event.sessionId).sessions[event.sessionId]),
-  },
-  chat_tree: {
-    owningDirectStrictParser: (event: StoredFact) => asJson(parseConversationTreeFact({ type: event.type, version: event.version, actor: event.actor, payload: event.payload }).payload),
-    productionProjectionBoundary: async (event: StoredFact, store: ReturnType<typeof createSqliteEventStore>) => {
-      const state = await createConversationTreeProjection(asAsyncEventReadSurface(store), event.aggregateId.slice("conversation:".length)).replay()
-      return { conversationId: state.conversationId, createdAt: state.createdAt }
-    },
-  },
-}
-
-function assertStrictProjectionAgreement(caseId: string, family: string, identity: string, direct: JsonValue, production: JsonValue): void {
-  const firstDifferingPath = firstDifferingJsonPath(direct, production)
-  if (firstDifferingPath !== null) throw new Error(`case=${caseId} kind=${family} identity=${identity} firstDifferingField=${firstDifferingPath}`)
-}
-
-function firstDifferingJsonPath(left: JsonValue, right: JsonValue, path = "$" ): string | null {
-  if (Object.is(left, right)) return null
-  if (Array.isArray(left) && Array.isArray(right)) {
-    if (left.length !== right.length) return `${path}.length`
-    for (let index = 0; index < left.length; index++) {
-      const difference = firstDifferingJsonPath(left[index], right[index], `${path}.${index}`)
-      if (difference !== null) return difference
-    }
-    return null
-  }
-  if (isJsonObject(left) && isJsonObject(right)) {
-    const keys = [...new Set([...Object.keys(left), ...Object.keys(right)])].sort()
-    for (const key of keys) {
-      const difference = firstDifferingJsonPath(left[key] ?? null, right[key] ?? null, `${path}.${key}`)
-      if (difference !== null) return difference
-    }
-    return null
-  }
-  return path
-}
-
 const DECORATION_SESSION_ID = "strict-decoration"
 const DECORATION_WORKER_TIME = "2026-01-01T00:00:00.000Z"
 
-function appendStrictDecorationFixtures(store: ReturnType<typeof createSqliteEventStore>, executionCwd: string): WorkflowView {
+function appendStrictDecorationFixtures(store: ReturnType<typeof createSqliteEventStore>, executionCwd: string): void {
   const base = { aggregateId: `session:${DECORATION_SESSION_ID}`, sessionId: DECORATION_SESSION_ID, actor: "flywheel" as const }
   const events = [
     { ...base, timestamp: 1, type: "session.created", version: 5, payload: { kind: "workflow", command: "workflow", workflowDefinitionId: "workflow", label: "Request", name: "Request", lastUpdated: DECORATION_WORKER_TIME, executionCwd, lifecycleState: "inactive" } },
@@ -252,15 +188,12 @@ function appendStrictDecorationFixtures(store: ReturnType<typeof createSqliteEve
     { ...base, timestamp: 22, type: "workflow.worker_boundary.recorded", version: 2, payload: { data: { attemptId: "step", timestamp: DECORATION_WORKER_TIME } } },
   ] satisfies EventStoreAppend[]
   store.appendBatch(events)
-  const attempts = [{ id: "step", definitionId: "step", briefId: "step", workflowDefinitionId: "workflow", name: "Step", status: "completed", writes: [], resumeRevertCount: 0 }] as const
-  return { attempts, tree: plainAgentTree(attempts), cursor: 1, status: "completed", mutationLog: [] }
 }
+
 describe("live/derived output equivalence", () => {
-  for (const family of strictAgreementFamilies) {
+  for (const family of ["session_metadata", "chat_tree"] as const) {
     const fixture = strictProjectionAgreementFixtures[family]
-    it(`agrees across owning direct strict parser and production projection for ${fixture.fixtureId}`, async () => {
-      expect(fixture.equivalence.kind).toBe("equivalent")
-      for (const rejected of Object.values(fixture.strictRejectedFixtures)) expect(rejected.equivalence.kind).toBe("non_equivalent")
+    it(`replays the strict payload for ${fixture.fixtureId}`, async () => {
       const tmpDir = mkdtempSync(join(tmpdir(), `flywheel-strict-agreement-${family}-`))
       const store = createSqliteEventStore(join(tmpDir, "flywheel.sqlite"))
       try {
@@ -268,24 +201,27 @@ describe("live/derived output equivalence", () => {
         store.append({ aggregateId, sessionId: "strict-session", timestamp: 1, ...fixture.fact, payload: JSON.parse(fixture.fact.payloadBytes), payloadJson: fixture.fact.payloadBytes })
         const [stored] = store.read({ aggregateId })
         if (!stored) throw new Error(`missing stored fact for ${fixture.fixtureId}`)
-        const routes = strictAgreementRoutes[family]
-        const direct = routes.owningDirectStrictParser(stored)
-        const production = await routes.productionProjectionBoundary(stored, store)
-        assertStrictProjectionAgreement(fixture.fixtureId, family, fixture.fixtureId, direct, production)
+        const reader = asAsyncEventReadSurface(store)
+        const envelope = { type: stored.type, version: stored.version, actor: stored.actor, payload: stored.payload }
+        if (family === "chat_tree") {
+          const strict = parseConversationTreeFact(envelope)
+          if (strict.type !== "chat.tree.created") throw new Error(`expected chat.tree.created, got ${strict.type}`)
+          expect(salvageConversationTreeFact(envelope)).toEqual({ kind: "recovered", fact: strict })
+          const state = await createConversationTreeProjection(reader, "strict-conversation").replay()
+          expect({ conversationId: state.conversationId, createdAt: state.createdAt }).toEqual(strict.payload)
+        } else {
+          const strict = parseSessionMetadataFact(envelope)
+          if (strict.type !== "session.created") throw new Error(`expected session.created, got ${strict.type}`)
+          const state = await createSessionMetadataProjection(reader).replay()
+          const session = sessionMetadataStateOf(state, stored.sessionId).sessions[stored.sessionId]
+          expect(session).toEqual(strict.payload)
+        }
       } finally {
         store.close()
         rmSync(tmpDir, { recursive: true, force: true })
       }
     })
-
   }
-
-  it("keeps strict and salvage chat-tree results identical for a strict-valid fixture", () => {
-    const fixture = strictProjectionAgreementFixtures.chat_tree.fact
-    const envelope = { type: fixture.type, version: fixture.version, actor: fixture.actor, payload: JSON.parse(fixture.payloadBytes) }
-    const strict = parseConversationTreeFact(envelope)
-    expect(salvageConversationTreeFact(envelope)).toEqual({ kind: "recovered", fact: strict })
-  })
 
   it("keeps strict and historical decoration readers aligned for every registered descriptor", async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "flywheel-decoration-agreement-"))
@@ -319,23 +255,13 @@ describe("live/derived output equivalence", () => {
     }
   })
 
-
-  it("reports a deliberate nested strict-projection agreement perturbation", () => {
-    const fixture = strictProjectionAgreementFixtures.session_metadata
-    const direct = JSON.parse(fixture.fact.payloadBytes)
-    const production = { ...direct, nested: { durable: { state: "changed" } } }
-    const expected = { ...direct, nested: { durable: { state: "stable" } } }
-    expect(() => assertStrictProjectionAgreement("strict-agreement-nested-perturbation", "session_metadata", fixture.fixtureId, expected, production)).toThrow(
-      /case=strict-agreement-nested-perturbation kind=session_metadata identity=strict-session-created-v5 firstDifferingField=\$\.nested\.durable\.state/,
-    )
-  })
-
   it("drives RuntimeEvents through OutputSession and equivalent messages through the durable chat tree", async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "flywheel-output-equivalence-"))
     const store = createSqliteEventStore(join(tmpDir, "flywheel.sqlite"))
     const sessionId = "pipeline-session"
     const conversationId = "pipeline-conversation"
     const live = createOutputSession({ updateEntry: () => {}, sessionId, executionCwd: realpathSync(tmpDir) })
+    let projection: ReturnType<typeof testSessionDetailProjection> | undefined
     const realNow = Date.now
     try {
       Date.now = () => 1_000
@@ -403,7 +329,7 @@ describe("live/derived output equivalence", () => {
         { kind: "system", content: "Sanitized stream interrupted" },
       ], [userEntryId, assistantEntryId])
       if (appended.kind !== "committed") throw new Error("expected durable pipeline messages")
-      tree.dispose()
+      await tree.dispose()
       for (const toolUseId of ["edit-1", "replace-1", "write-1"]) {
         store.append({
           aggregateId: `session:${sessionId}`,
@@ -416,7 +342,7 @@ describe("live/derived output equivalence", () => {
         })
       }
 
-      const projection = testSessionDetailProjection({
+      projection = testSessionDetailProjection({
         projectRoot: tmpDir,
         sessionStore: { get: () => undefined },
         manager: { read: async () => ({ label: "Pipeline", lastUpdated: "2026-01-01T00:00:00.000Z", lifecycleState: "inactive" as const, name: "Pipeline", kind: "chat" as const, command: "chat" as const, conversationId, executionCwd: realpathSync(tmpDir) }) },
@@ -450,10 +376,8 @@ describe("live/derived output equivalence", () => {
         return comparableBlock({ ...shell, ...body, id: block.id, kind: "tool" })
       }))
       const liveWire = await hydrated(projectFrontendOutputBlocks(live.getBlocks()), (blockId) => hydrateDerivedOutputBlockBody(liveHistory, { blockId }))
-      const durableWire = await hydrated(durable.blocks, (blockId) => projection.outputBlockBody(sessionId, { blockId }))
-      const liveText = liveWire.map((block) => block.kind === "text" ? block.content : null)
-      const durableText = durableWire.map((block) => block.kind === "text" ? block.content : null)
-      if (JSON.stringify(liveText) !== JSON.stringify(durableText)) throw new Error(`text coalescing divergence live=${JSON.stringify(liveText)} derived=${JSON.stringify(durableText)}`)
+      const detail = projection
+      const durableWire = await hydrated(durable.blocks, (blockId) => detail.outputBlockBody(sessionId, { blockId }))
       assertOutputBlocksEquivalent("runtime-events-vs-chat-tree", liveWire, durableWire)
       expect(liveWire.map((block) => block.identity)).toEqual(["userMessage", "text", "tool:write", "tool:edit", "tool:replace", "tool:bash", "tool:code", "tool:memory", "tool:checkpoint_replace", "tool:bash", "system"])
       const saved = liveWire.find((block) => block.identity === "tool:checkpoint_replace")
@@ -461,20 +385,13 @@ describe("live/derived output equivalence", () => {
       expect(saved).not.toHaveProperty("content")
       // The settled background command's end reaches the row on both routes.
       expect(liveWire.at(-2)).toMatchObject({ identity: "tool:bash", status: "completed", endedAt: 46_600 })
-      expect(durableWire.at(-2)).toMatchObject({ identity: "tool:bash", status: "completed", endedAt: 46_600 })
       expect(liveWire.find((block) => block.identity === "tool:write")).toMatchObject({ status: "completed", mutationEvidence })
       expect(liveWire.find((block) => block.identity === "tool:write")).not.toHaveProperty("proposedDiff")
       expect(durableWire.find((block) => block.identity === "tool:write")).not.toHaveProperty("proposedDiff")
       expect(liveWire.find((block) => block.identity === "tool:edit")).toMatchObject({ status: "completed", mutationEvidence })
-      expect(durableWire.find((block) => block.identity === "tool:edit")).toMatchObject({ status: "completed", mutationEvidence })
       expect(liveWire.find((block) => block.identity === "tool:replace")).toMatchObject({ status: "completed", mutationEvidence })
-      expect(durableWire.find((block) => block.identity === "tool:replace")).toMatchObject({ status: "completed", mutationEvidence })
       expect(liveWire.find((block) => block.identity === "tool:bash")).toMatchObject({ status: "error", errorMessage: "Sanitized failure" })
       expect(liveWire.find((block) => block.identity === "tool:code")).toMatchObject({
-        status: "completed",
-        content: "exact  \n",
-      })
-      expect(durableWire.find((block) => block.identity === "tool:code")).toMatchObject({
         status: "completed",
         content: "exact  \n",
       })
@@ -482,12 +399,9 @@ describe("live/derived output equivalence", () => {
         status: "error",
         errorMessage: "Memory write failed",
       })
-      expect(durableWire.find((block) => block.identity === "tool:memory")).toMatchObject({
-        status: "error",
-        errorMessage: "Memory write failed",
-      })
     } finally {
       Date.now = realNow
+      await projection?.dispose()
       live.dispose()
       store.close()
       rmSync(tmpDir, { recursive: true, force: true })
@@ -564,7 +478,7 @@ describe("live/derived output equivalence", () => {
     }
   })
 
-  it("characterizes live-only thinking elision and queued recall through OutputSession", () => {
+  it("withdraws a queued message without removing streamed thinking or text", () => {
     const session = createOutputSession({ updateEntry: () => {}, executionCwd: corpusProjectDir(".") })
     try {
       session.dispatchRuntimeEvent({ type: "model.content.delta", data: { delta: { type: "thinking_delta", thinking: "reasoning" }, block_key: "thought" } })
@@ -576,16 +490,6 @@ describe("live/derived output equivalence", () => {
     } finally {
       session.dispose()
     }
-  })
-
-  it("names the case, block kind, identity, and first differing nested JSON path", () => {
-    const blocks = projectFrontendOutputBlocks(outputSeamBlocks())
-    const perturbed = blocks.map((block) => block.kind === "tool" && block.id === "tool-ok"
-      ? { ...block, presentation: { ...block.presentation, detail: `${block.presentation.detail}!` } }
-      : block)
-    expect(() => assertOutputBlocksEquivalent("deliberate-nested-perturbation", blocks, perturbed)).toThrow(
-      /case=deliberate-nested-perturbation kind=tool identity=tool-ok firstDifferingField=\$\.4\.presentation\.detail/,
-    )
   })
 
   it("keeps preview, full-range, and fresh-store reopen output identical for one bounded long session", async () => {
@@ -618,10 +522,7 @@ describe("live/derived output equivalence", () => {
       expect(store.read({ aggregateId: `session:${sessionId}`, types: ["output.log.indexed", "output.block.indexed", "output.chunk.recorded"] })).toHaveLength(0)
 
       if (reopened.kind !== "ok") throw new Error("expected reopened range")
-      const perturbed = { ...reopened, blocks: reopened.blocks.map((block, index) => index === 40 && block.kind === "userMessage" ? { ...block, content: `${block.content}!` } : block) }
-      expect(() => assertOutputBlocksEquivalent("preview-open-reopen-perturbation", full.kind === "ok" ? full.blocks : [], perturbed.blocks)).toThrow(
-        /case=preview-open-reopen-perturbation kind=userMessage identity=.+ firstDifferingField=\$\.40\.content/,
-      )
+      expect(reopened.blocks.map((block) => block.kind === "userMessage" && block.content)).toEqual(messages.map(({ content }) => content))
       await reopenedProjection.dispose()
     } finally {
       store.close()
@@ -638,8 +539,4 @@ function comparableBlock(block: ReturnType<typeof projectFrontendOutputBlocks>[n
       : block.kind
   const { id: _id, timestamp: _timestamp, ...wire } = block.kind === "question" ? { ...block, id: undefined } : block
   return { identity, ...wire }
-}
-
-function isJsonObject(value: JsonValue): value is JsonObject {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
 }

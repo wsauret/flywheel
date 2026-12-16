@@ -17,35 +17,26 @@ const step: AttemptRow = {
   resumeRevertCount: 0,
 };
 
-function resolvedAt(label: string) {
-  return testResolvedAgent("work", skill, {
-    output: {
-      summary: `${label} summary guidance`,
-      fields: { [`only_${label.toLowerCase()}`]: { type: "string", description: `${label} field guidance` } },
-    },
-  });
-}
-
-describe("workflow output pinning", () => {
-  it("builds the prompt and the handoff tool from the one output the agent resolved", async () => {
-    const resolvedA = resolvedAt("A");
-    resolvedAt("B");
-    const tool = handoffToolSchemaFromOutput(resolvedA.output);
+describe("workflow output contracts", () => {
+  it("describes and accepts the same required field in the prompt and the handoff tool", async () => {
+    const agent = testResolvedAgent("work", skill, {
+      output: { fields: { finding: { type: "string", description: "State the finding." } } },
+    });
+    const tool = handoffToolSchemaFromOutput(agent.output);
 
     const prompt = assembleAgentPrompt({
       capabilities: () => true,
       attempt: step,
-      agent: resolvedA,
+      agent,
       contextBundle: "",
       skills,
     });
 
-    expect(prompt.task).toContain("A field guidance");
-    expect(prompt.task).not.toContain("B field guidance");
-    expect(tool.input.properties).toHaveProperty("only_a");
-    expect(tool.input.properties).not.toHaveProperty("only_b");
+    expect(prompt.task).toContain("State the finding.");
+    expect(tool.input.properties).toHaveProperty("finding");
     const context = { executionCwd: "/scratch/work" };
-    expect(await tool.accept?.({ summary: "done", only_a: "proof" }, context)).toEqual({ ok: true, payload: { summary: "done", only_a: "proof" }, repairs: [], notes: [] });
-    expect((await tool.accept?.({ summary: "done", only_b: "changed" }, context))?.ok).toBe(false);
+    const payload = { summary: "done", finding: "proof" };
+    expect(await tool.accept?.(payload, context)).toEqual({ ok: true, payload, repairs: [], notes: [] });
+    expect(await tool.accept?.({ summary: "done" }, context)).toMatchObject({ ok: false, problems: [expect.objectContaining({ path: "finding" })] });
   });
 });

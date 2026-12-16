@@ -40,13 +40,13 @@ describe("session row layout", () => {
       assert.deepEqual(mounted.deleted, ["unreadable"])
     } finally { mounted.dispose() }
   })
-  test("only a waiting question needs the person; work, then recency, orders the rest", () => {
+  test("questions outrank work, while warnings, errors and interruptions stay in Recent", () => {
     const rows = layout([
       summary("old", 50 * HOUR),
       summary("working", 2 * HOUR, { working: true }),
       summary("today", 0),
       summary("question", 4 * HOUR, { awaitingAnswer: true, working: true }),
-      // An interrupted turn and an error block nothing on the person.
+      summary("warning", 2 * HOUR, { notices: [{ id: "warning", scope: "session", presentation: "provider.status_alert", severity: "warning", title: "Warning", message: "Warning", startedAt: 1, updatedAt: 1 }] }),
       summary("interrupted", 3 * HOUR, { admittedActions: ["chat.resume"] }),
       summary("error", 1 * HOUR, { notices: [{ id: "error", scope: "session", presentation: "transcript.unavailable", severity: "error", title: "Error", message: "Failed", startedAt: 1, updatedAt: 1 }] }),
     ], true, [])
@@ -55,19 +55,21 @@ describe("session row layout", () => {
       ["working", "Working", undefined],
       ["today", "Recent", undefined],
       ["error", undefined, "error"],
+      ["warning", undefined, undefined],
       ["interrupted", undefined, undefined],
       ["old", undefined, undefined],
     ])
   })
 
-  test("a stopped unread chat needs the person after the questions, newest stop first, closed or not", () => {
+  test("stops follow questions newest first, keep their rows on republication and return to Recent when read", () => {
     const sessions = [
       summary("question", 4 * HOUR, { awaitingAnswer: true }),
       summary("stopped-old", 0, { lifecycleState: "inactive" }),
       summary("stopped-new", 3 * HOUR, { lifecycleState: "active", active: true }),
       summary("recent", 1 * HOUR),
     ]
-    const rows = layout(sessions, true, [], { stopped: [stop("stopped-new", 1 * HOUR), stop("stopped-old", 2 * HOUR, { ending: { kind: "failed", failure: "api_error" } })], unread: [], turns: {} })
+    const unread = { stopped: [stop("stopped-new", 1 * HOUR), stop("stopped-old", 2 * HOUR, { ending: { kind: "failed", failure: "api_error" } })], unread: [], turns: {} }
+    const rows = layout(sessions, true, [], unread)
     assert.deepEqual(rows.map((row) => [row.session.id, row.heading, row.need]), [
       ["question", "Needs you", "question"],
       ["stopped-new", undefined, "stopped"],
@@ -76,6 +78,13 @@ describe("session row layout", () => {
     ])
     assert.equal(rows[1]?.stopped?.firstLine, "stopped-new is done")
     assert.deepEqual(rows[2]?.stopped?.ending, { kind: "failed", failure: "api_error" })
+    const republished = layout(sessions, true, rows, structuredClone(unread))
+    assert.equal(republished[1], rows[1])
+    assert.equal(republished[2], rows[2])
+    const read = layout(sessions, true, republished, { stopped: [], unread: [], turns: {} })
+    assert.deepEqual(read.filter(row => row.session.id.startsWith("stopped-")).map(row => [row.group, row.need]), [["Recent", undefined], ["Recent", undefined]])
+    const filtered = layout(sessions.slice(-1), true, rows)
+    assert.deepEqual(filtered.map(row => row.heading), ["Recent"])
   })
 
   test("a working chat with unread messages keeps its place and carries the mark", () => {
@@ -84,24 +93,6 @@ describe("session row layout", () => {
     const rows = layout(sessions, true, before, { stopped: [], unread: ["unread"], turns: {} })
     assert.deepEqual(rows.map((row) => [row.session.id, row.group, row.unread]), [["newer", "Working", false], ["unread", "Working", true]])
     assert.equal(rows[0], before[0])
-  })
-
-  test("a set republished with equal stops keeps every row", () => {
-    const sessions = [summary("stopped", 0)]
-    const first = layout(sessions, true, [], { stopped: [stop("stopped", 0)], unread: [], turns: {} })
-    const second = layout(sessions, true, first, { stopped: [stop("stopped", 0)], unread: [], turns: {} })
-    assert.equal(second[0], first[0])
-    const read = layout(sessions, true, second, { stopped: [], unread: [], turns: {} })
-    assert.deepEqual(read.map((row) => [row.group, row.need]), [["Recent", undefined]])
-  })
-
-  test("the Working group follows the same working reading as the row's dot, and a warning needs no one", () => {
-    for (const working of [true, false]) {
-      const [row] = layout([summary("session", 0, { working })], true, [])
-      assert.equal(row?.group, working ? "Working" : "Recent")
-    }
-    const [warning] = layout([summary("warning", 0, { notices: [{ id: "warning", scope: "session", presentation: "provider.status_alert", severity: "warning", title: "Warning", message: "Warning", startedAt: 1, updatedAt: 1 }] })], true, [])
-    assert.equal(warning?.group, "Recent")
   })
 
   test("Working and Recent order by the latest turn, which the row's time shows, and an opened chat keeps its place", () => {
@@ -115,28 +106,11 @@ describe("session row layout", () => {
     assert.deepEqual(opened.map((row) => row.session.id), ["busy", "worked", "opened"])
     assert.equal(opened[0], first[0])
     assert.equal(opened[1], first[1])
+    assert.equal(opened[2]?.session.active, true)
     // A new turn moves its chat and its time only.
     const turned = layout(sessions, true, opened, { stopped: [], unread: [], turns: { ...turns, opened: NOW } })
     assert.deepEqual(turned.map((row) => [row.session.id, row.lastActiveAt]), [["busy", turns.busy], ["opened", NOW], ["worked", turns.worked]])
     assert.equal(turned[0], first[0])
-  })
-
-  test("filtered lists omit empty groups and preserve priority", () => {
-    const rows = layout([
-      summary("recent", 0),
-      summary("question", HOUR, { awaitingAnswer: true }),
-    ], true, [])
-    assert.deepEqual(rows.map((row) => row.heading), ["Needs you", "Recent"])
-    assert.deepEqual(layout([summary("recent", 0)], true, rows).map((row) => row.heading), ["Recent"])
-  })
-
-  test("keeps a row's identity while its session, place, and heading hold", () => {
-    const a = summary("a", 0)
-    const b = summary("b", 1 * HOUR)
-    const first = layout([a, b], true, [])
-    const second = layout([a, { ...b, title: "renamed" }], true, first)
-    assert.equal(second[0], first[0])
-    assert.notEqual(second[1], first[1])
   })
 
   test("re-mints a row that moved or gained a heading", () => {

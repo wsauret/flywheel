@@ -2,30 +2,10 @@ import { describe, expect, it } from "bun:test";
 import { resolveSubagentRole } from "../../../../src/orchestration/config/models/role-selection.js";
 import { validateRoleIds } from "../../../../src/orchestration/config/roles.js"
 
-// ---------------------------------------------------------------------------
-// Known role discovery with custom persona roles (T4)
-// ---------------------------------------------------------------------------
-
-describe("known role discovery", () => {
-  it("accepts a custom persona role as a known role", () => {
-    expect(validateRoleIds(["reviewer", "implementer"])).toEqual([]);
-  });
-
-  it("still prunes unknown non-persona roles", () => {
-    const unknowns = validateRoleIds(["reviewer", "bogus-nonexistent-role"]);
-    expect(unknowns).not.toContain("reviewer");
-    expect(unknowns).toContain("bogus-nonexistent-role");
-  });
-
-  it("accepts a step-agent slot using a discovered persona role", () => {
-    expect(validateRoleIds(["brief.implement.persona.reviewer"])).toEqual([]);
-  });
-
+it("reports only unknown roles among persona roles and brief seats", () => {
+  expect(validateRoleIds(["reviewer", "implementer", "brief.implement.persona.reviewer", "bogus-nonexistent-role"]))
+    .toEqual(["bogus-nonexistent-role"]);
 });
-
-// ---------------------------------------------------------------------------
-// Subagent role resolution (Phase 2)
-// ---------------------------------------------------------------------------
 
 describe("resolveSubagentRole", () => {
   it("ignores runtime and binding aliases", () => {

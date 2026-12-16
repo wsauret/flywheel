@@ -103,49 +103,35 @@ test("a start still waiting at ten seconds writes one record that names its step
   }
 })
 
-test("a stop the account asked for records its end at INFO", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "flywheel-executor-stop-"))
+test("a slow stop records heartbeat silence but ends at INFO without marking an unexpected exit", async () => {
+  const executor = executorWithLog()
   try {
-    await Log.init({ dir, level: "INFO" })
-    const host = fixture()
-    const client = host.acquire()
-    await client.ready
-    expect(await client.stop()).toEqual({ settled: true })
-    await Log.closeGlobal()
-
-    expect(recordsAbout(defaultLevelRecords(dir), "executor generation end")).toEqual([
-      ["log.info", expect.objectContaining({ message: "executor generation ending", cause: "was stopped" })],
-      ["log.info", expect.objectContaining({ message: "executor generation ended", settled: true })],
-    ])
-  } finally {
-    await Log.closeGlobal()
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
-test("a stopping executor's silence is counted and recorded", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "flywheel-executor-stopping-"))
-  try {
-    await Log.init({ dir, level: "INFO" })
+    await Log.init({ dir: executor.dir, level: "INFO" })
     // The fixture executor beats once as its channels come up and never
     // again, and it answers the stop only when the test lets it. The first
     // check, one second in, finds that heartbeat; the next three miss.
     const flushed = Promise.withResolvers<void>()
-    const host = fixture({ stopAnswer: flushed.promise })
+    const host = fixture({ stopAnswer: flushed.promise, executorPid: executor.executorPid, projectRoot: executor.projectRoot })
     const client = host.acquire()
     await client.ready
     const stopping = client.stop()
     await host.clock.advance(4 * 1_000)
     flushed.resolve()
     expect(await stopping).toEqual({ settled: true })
-    await Log.closeGlobal()
+    expect(await exitRecords(executor.dir)).toEqual([])
+    expect(readdirSync(executor.executorLogDir)).toEqual([executor.executorLog])
 
-    expect(recordsAbout(defaultLevelRecords(dir), "executor heartbeat")).toEqual([
+    const records = defaultLevelRecords(executor.dir)
+    expect(recordsAbout(records, "executor heartbeat")).toEqual([
       ["log.warn", expect.objectContaining({ message: "executor heartbeat stalled", missedPeriods: 3, silentMs: 4_000 })],
+    ])
+    expect(recordsAbout(records, "executor generation end")).toEqual([
+      ["log.info", expect.objectContaining({ message: "executor generation ending", cause: "was stopped" })],
+      ["log.info", expect.objectContaining({ message: "executor generation ended", settled: true })],
     ])
   } finally {
     await Log.closeGlobal()
-    rmSync(dir, { recursive: true, force: true })
+    executor.cleanup()
   }
 })
 
@@ -201,10 +187,9 @@ test("repeated channel detaches of one generation record the first episode and c
     const client = host.acquire()
     await client.ready
     for (let episode = 0; episode < 3; episode++) {
-      host.dropPeer("lifecycle")
-      await Bun.sleep(20)
+      await host.dropPeer("lifecycle")
       host.reconnect("lifecycle")
-      await Bun.sleep(20)
+      expect(await client.blockers()).toEqual([])
     }
     await client.stop()
     await Log.closeGlobal()
@@ -502,14 +487,10 @@ test("an executor Flywheel ended through terminate names that end's cause and de
   }
 })
 
-test("an executor that answers a requested Stop leaves no exit record and keeps its logs ordinary", async () => {
+test("a stop before readiness leaves no exit record and keeps the executor logs ordinary", async () => {
   const executor = executorWithLog()
   try {
     await Log.init({ dir: executor.dir, level: "INFO" })
-    const stopped = fixture({ executorPid: executor.executorPid, projectRoot: executor.projectRoot })
-    const running = stopped.acquire()
-    await running.ready
-    expect(await running.stop()).toEqual({ settled: true })
     const early = fixture({ executorPid: executor.executorPid, projectRoot: executor.projectRoot })
     const starting = early.acquire()
     expect(await starting.stop()).toEqual({ settled: true })

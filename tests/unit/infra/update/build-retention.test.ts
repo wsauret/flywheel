@@ -1,10 +1,6 @@
 /**
- * Build collection, one retention reason at a time.
- *
- * Each reason is proved on its own, because they are independent: a build kept
- * for one reason proves nothing about another. The fixtures stamp
- * modification times explicitly, since the retention band is the only thing
- * that reads them and a same-millisecond tie would decide nothing.
+ * Each retention reason protects a different build older than the retention
+ * band. Explicit modification times keep ties from deciding the result.
  *
  * Liveness is a pid probe, so a dead process is a pid the operating system
  * cannot have issued. Nothing here spawns anything.
@@ -95,109 +91,53 @@ function collectibleBuild(): string {
 }
 
 describe("what keeps a build", () => {
-  test("the build current resolves to is never collected", async () => {
-    const active = build("1.4.0", "a", 100);
-    activate("1.4.0", active);
-    fillRetentionBand();
-    const spare = collectibleBuild();
-
-    const collected = await collectBuildTrees({ userDataRoot, execPath: process.execPath });
-
-    expect(collected.removedBuilds).toEqual([spare]);
-    expect(installedBuilds()).toContain(`1.4.0/${active}`);
-  });
-
-  test("the build this process is executing is never collected", async () => {
-    const active = build("1.5.0", "a");
+  test("a sweep removes only surplus builds, keeping protected builds, the two newest spares and unrelated files", async () => {
+    const active = build("1.5.0", "a", 100);
     activate("1.5.0", active);
-    const running = build("1.4.0", "b", 300);
-    fillRetentionBand();
-    const spare = collectibleBuild();
-
-    const collected = await collectBuildTrees({ userDataRoot, execPath: execPathOf("1.4.0", running) });
-
-    expect(collected.removedBuilds).toEqual([spare]);
-    expect(installedBuilds()).toContain(`1.4.0/${running}`);
-  });
-
-  test("a build a live registration names is never collected", async () => {
-    const active = build("1.5.0", "a");
-    activate("1.5.0", active);
-    const held = build("1.0.0", "b", 300);
-    fillRetentionBand();
-    const spare = collectibleBuild();
+    const running = build("1.4.0", "b", 200);
+    const held = build("1.3.0", "c", 300);
     register(held, process.pid);
-
-    const collected = await collectBuildTrees({ userDataRoot, execPath: process.execPath });
-
-    expect(collected.removedBuilds).toEqual([spare]);
-    expect(installedBuilds()).toContain(`1.0.0/${held}`);
-  });
-
-  test("the last proved build is never collected, however many builds are newer", async () => {
-    const active = build("1.5.0", "a");
-    activate("1.5.0", active);
-    const proved = build("1.0.0", "b", 300);
-    fillRetentionBand();
-    const spare = collectibleBuild();
-    // A rollback returns to this build when the active one cannot start or
-    // cannot open any project.
-    recordBuildProved(userDataRoot, { version: "1.0.0", buildId: proved });
-
-    const collected = await collectBuildTrees({ userDataRoot, execPath: process.execPath });
-
-    expect(collected.removedBuilds).toEqual([spare]);
-    expect(installedBuilds()).toContain(`1.0.0/${proved}`);
-  });
-
-  test("a registration whose process is gone keeps nothing", async () => {
-    const active = build("1.5.0", "a");
-    activate("1.5.0", active);
-    const abandoned = build("1.0.0", "b", 300);
-    fillRetentionBand();
+    const proved = build("1.2.0", "d", 400);
+    recordBuildProved(userDataRoot, { version: "1.2.0", buildId: proved });
+    const newest = build("1.1.0", "e", 10);
+    const next = build("1.0.0", "f", 20);
+    const abandoned = build("1.6.0", "7", 30);
     register(abandoned, UNISSUED_PID);
+    const stranger = path.join(versionsDir(userDataRoot), "1.5.0", "not-a-build");
+    fs.mkdirSync(stranger);
+    fs.writeFileSync(path.join(stranger, "notes.txt"), "someone else's");
+    fs.writeFileSync(path.join(userDataRoot, "flywheel.toml"), "theme = 'dark'\n");
+    fs.mkdirSync(path.join(userDataRoot, "sessions", "one"), { recursive: true });
+    const request = { userDataRoot, execPath: execPathOf("1.4.0", running) };
 
-    const collected = await collectBuildTrees({ userDataRoot, execPath: process.execPath });
+    expect(buildCollectionPending(request)).toBe(true);
+    expect(installedBuilds()).toContain(`1.6.0/${abandoned}`);
+    const collected = await collectBuildTrees(request);
 
-    expect(collected.removedBuilds).toContain(`1.0.0/${abandoned}`);
-  });
-
-  test("the newest collectible builds are kept as the retention band", async () => {
-    const active = build("1.5.0", "a");
-    activate("1.5.0", active);
-    const newest = build("1.4.0", "b", 10);
-    const next = build("1.3.0", "c", 20);
-    const oldest = build("1.2.0", "d", 30);
-
-    const collected = await collectBuildTrees({ userDataRoot, execPath: process.execPath });
-
-    expect(collected.removedBuilds).toEqual([`1.2.0/${oldest}`]);
-    expect(installedBuilds()).toEqual([`1.3.0/${next}`, `1.4.0/${newest}`, `1.5.0/${active}`]);
+    expect(collected.removedBuilds).toEqual([`1.6.0/${abandoned}`]);
+    expect(fs.existsSync(path.join(versionsDir(userDataRoot), "1.6.0"))).toBe(false);
+    expect(installedBuilds()).toEqual([
+      `1.0.0/${next}`, `1.1.0/${newest}`, `1.2.0/${proved}`,
+      `1.3.0/${held}`, `1.4.0/${running}`, `1.5.0/${active}`, "1.5.0/not-a-build",
+    ]);
+    expect(fs.readFileSync(path.join(stranger, "notes.txt"), "utf8")).toBe("someone else's");
+    expect(fs.existsSync(path.join(userDataRoot, "flywheel.toml"))).toBe(true);
+    expect(fs.existsSync(path.join(userDataRoot, "sessions", "one"))).toBe(true);
+    expect(fs.existsSync(path.join(userDataRoot, "current"))).toBe(true);
+    expect(buildCollectionPending(request)).toBe(false);
   });
 
   test("an account whose current build cannot be read keeps every build it has", async () => {
     build("1.5.0", "a");
     fillRetentionBand();
     const before = installedBuilds();
+    expect(buildCollectionPending({ userDataRoot, execPath: process.execPath })).toBe(false);
 
     const collected = await collectBuildTrees({ userDataRoot, execPath: process.execPath });
 
     expect(collected.removedBuilds).toEqual([]);
     expect(collected.keptBuilds).toBe(3);
     expect(installedBuilds()).toEqual(before);
-  });
-
-  test("a directory that states no build is left exactly as it is", async () => {
-    const active = build("1.5.0", "a");
-    activate("1.5.0", active);
-    fillRetentionBand();
-    const stranger = path.join(versionsDir(userDataRoot), "1.5.0", "not-a-build");
-    fs.mkdirSync(stranger);
-    fs.writeFileSync(path.join(stranger, "notes.txt"), "someone else's");
-
-    await collectBuildTrees({ userDataRoot, execPath: process.execPath });
-
-    expect(fs.existsSync(path.join(stranger, "notes.txt"))).toBe(true);
   });
 });
 
@@ -312,68 +252,8 @@ describe("a Windows account", () => {
   });
 });
 
-describe("the survey before a collection", () => {
-  test("an account whose builds every retention reason keeps has nothing to collect", () => {
-    const active = build("1.5.0", "a");
-    activate("1.5.0", active);
-    fillRetentionBand();
-
-    expect(buildCollectionPending({ userDataRoot, execPath: process.execPath })).toBe(false);
-  });
-
-  test("a build no reason keeps is something to collect, and the survey removes nothing", () => {
-    const active = build("1.5.0", "a");
-    activate("1.5.0", active);
-    fillRetentionBand();
-    const spare = collectibleBuild();
-
-    expect(buildCollectionPending({ userDataRoot, execPath: process.execPath })).toBe(true);
-    expect(installedBuilds()).toContain(spare);
-  });
-
-  test("an abandoned staging remainder is something to collect, at the versions root or inside a version", () => {
-    const active = build("1.5.0", "a");
-    activate("1.5.0", active);
-    const placement = path.join(versionsDir(userDataRoot), "1.5.0", `.staging.${UNISSUED_PID}.abcdef`);
-    fs.mkdirSync(placement);
-    expect(buildCollectionPending({ userDataRoot, execPath: process.execPath })).toBe(true);
-
-    fs.rmSync(placement, { recursive: true });
-    fs.mkdirSync(path.join(versionsDir(userDataRoot), `.update.${UNISSUED_PID}.def456`));
-    expect(buildCollectionPending({ userDataRoot, execPath: process.execPath })).toBe(true);
-  });
-
-  test("an account whose current build cannot be read has only its remainders to collect", () => {
-    build("1.5.0", "a");
-    fillRetentionBand();
-    collectibleBuild();
-
-    expect(buildCollectionPending({ userDataRoot, execPath: process.execPath })).toBe(false);
-  });
-
-  test("an account with no versions root has nothing to collect", () => {
-    const empty = path.join(TMP, "account-never-surveyed");
-    fs.mkdirSync(empty, { recursive: true });
-
-    expect(buildCollectionPending({ userDataRoot: empty })).toBe(false);
-  });
-});
-
 describe("what is collected", () => {
-  test("a version directory left with no build goes with the builds", async () => {
-    const active = build("1.5.0", "a");
-    activate("1.5.0", active);
-    build("1.4.0", "b", 10);
-    build("1.3.0", "c", 20);
-    const lonely = build("1.2.0", "d", 30);
-
-    await collectBuildTrees({ userDataRoot, execPath: process.execPath });
-
-    expect(fs.existsSync(path.join(versionsDir(userDataRoot), "1.2.0"))).toBe(false);
-    expect(installedBuilds()).not.toContain(`1.2.0/${lonely}`);
-  });
-
-  test("a withdrawn sweep stops between trees and says there is more to take", async () => {
+  test("a sweep withdrawn before it starts leaves builds and remainders for the next run", async () => {
     const active = build("1.9.0", "a");
     activate("1.9.0", active);
     for (const [index, marker] of ["b", "c", "d", "e", "f"].entries()) build(`1.${index}.0`, marker, 100 + index);
@@ -384,7 +264,6 @@ describe("what is collected", () => {
 
     const collected = await collectBuildTrees({ userDataRoot, execPath: process.execPath, signal: withdrawal.signal });
 
-    // A shutdown withdraws the sweep, and the next run takes what it left.
     expect(collected.removedBuilds).toEqual([]);
     expect(collected.removedRemainders).toEqual([]);
     expect(collected.truncated).toBe(true);
@@ -399,6 +278,7 @@ describe("what is collected", () => {
     fs.mkdirSync(path.join(versionDir, `.staging.${UNISSUED_PID}.abcdef`));
     fs.mkdirSync(path.join(versionDir, `.staging.${process.pid}.123456`));
     fs.mkdirSync(path.join(versionDir, ".staging.no-pid-at-all"));
+    expect(buildCollectionPending({ userDataRoot, execPath: process.execPath })).toBe(true);
 
     const collected = await collectBuildTrees({ userDataRoot, execPath: process.execPath });
 
@@ -418,6 +298,7 @@ describe("what is collected", () => {
       fs.writeFileSync(path.join(remainder, "spooled"), "half a download");
     }
 
+    expect(buildCollectionPending({ userDataRoot, execPath: process.execPath })).toBe(true);
     const collected = await collectBuildTrees({ userDataRoot, execPath: process.execPath });
 
     expect(collected.removedRemainders).toEqual([`.update.${UNISSUED_PID}.def456`]);
@@ -475,20 +356,7 @@ describe("what is collected", () => {
     const empty = path.join(TMP, "account-never-installed");
     fs.mkdirSync(empty, { recursive: true });
 
+    expect(buildCollectionPending({ userDataRoot: empty })).toBe(false);
     expect(await collectBuildTrees({ userDataRoot: empty })).toEqual({ removedBuilds: [], removedRemainders: [], keptBuilds: 0, truncated: false });
-  });
-
-  test("nothing outside the versions root is touched", async () => {
-    const active = build("1.5.0", "a");
-    activate("1.5.0", active);
-    fillRetentionBand();
-    fs.writeFileSync(path.join(userDataRoot, "flywheel.toml"), "theme = 'dark'\n");
-    fs.mkdirSync(path.join(userDataRoot, "sessions", "one"), { recursive: true });
-
-    await collectBuildTrees({ userDataRoot, execPath: process.execPath });
-
-    expect(fs.existsSync(path.join(userDataRoot, "flywheel.toml"))).toBe(true);
-    expect(fs.existsSync(path.join(userDataRoot, "sessions", "one"))).toBe(true);
-    expect(fs.existsSync(path.join(userDataRoot, "current"))).toBe(true);
   });
 });

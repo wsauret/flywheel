@@ -70,7 +70,7 @@ describe("retired index retirement", () => {
 })
 
 describe("retired-family prune", () => {
-  test("deletes every retired-family row across sessions and keeps every durable row", async () => {
+  test("a withdrawn prune leaves all retired families for the next sweep, which keeps durable rows on both passes", async () => {
     for (const type of RETIRED_FACT_TYPES) {
       append("prune-a", type, 1, "flywheel", 1_000, { marker: type })
       append("prune-b", type, 1, "flywheel", 2_000, { marker: type })
@@ -79,6 +79,7 @@ describe("retired-family prune", () => {
       append("prune-a", type, 1, "flywheel", 3_000, durablePayload(type))
     }
 
+    await expect(pruneRetiredFactFamilies(dbPath, { signal: AbortSignal.abort(new Error("withdrawn")) })).rejects.toThrow("withdrawn")
     const stats = readEventStoreMaintenanceStats(dbPath)
     expect(stats.retiredRowCount).toBe(RETIRED_FACT_TYPES.length * 2)
     expect(stats.retiredPayloadBytes).toBeGreaterThan(0)
@@ -94,20 +95,13 @@ describe("retired-family prune", () => {
     expect(remainingA).toEqual([...DURABLE_TYPES].sort())
     expect(store.read({ aggregateId: "session:prune-b" })).toEqual([])
     expect(readEventStoreMaintenanceStats(dbPath).retiredRowCount).toBe(0)
-  })
-
-  test("is idempotent: a second run deletes nothing", async () => {
-    for (const type of RETIRED_FACT_TYPES) append("prune-twice", type, 1, "flywheel", 1_000, {})
-    append("prune-twice", "chat.entries.appended", 1, "flywheel", 2_000, durablePayload("chat.entries.appended"))
-
-    expect((await pruneRetiredFactFamilies(dbPath)).rowsDeleted).toBe(RETIRED_FACT_TYPES.length)
 
     const second = await pruneRetiredFactFamilies(dbPath)
     expect(second).toMatchObject({ storeFound: true, rowsDeleted: 0, payloadBytesDeleted: 0, deletedByType: [] })
-    expect(store.read({ aggregateId: "session:prune-twice" }).map((event) => event.type)).toEqual(["chat.entries.appended"])
+    expect(store.read({ aggregateId: "session:prune-a" }).map((event) => event.type).sort()).toEqual(remainingA)
   })
 
-  test("deletes a family larger than one chunk, releasing the write lock between chunks", async () => {
+  test("counts the last partial chunk when pruning a family larger than one chunk", async () => {
     // One statement per chunk is the whole point of the sweep: a live runtime's
     // append waits out a chunk, never a family. 5001 rows means the last chunk
     // is short, which is also the loop's termination condition.
@@ -129,46 +123,6 @@ describe("retired-family prune", () => {
     expect(result.rowsDeleted).toBe(rows)
     expect(result.deletedByType).toEqual([{ type: "model.stream.started", count: rows, payloadBytes: rows * 2 }])
     expect(readEventStoreMaintenanceStats(dbPath).retiredRowCount).toBe(0)
-  })
-
-  test("leaves reclaimable pages for the caller's separate, exclusive vacuum", async () => {
-    const payload = JSON.stringify({ blob: "x".repeat(1024 * 1024) })
-    const db = new Database(dbPath)
-    try {
-      // The fixture needs real allocated pages, not repeated host JSON encoding.
-      db.transaction(() => {
-        db.exec("insert into event_sequence (aggregate_id, seq) values ('session:prune-vacuum', 4)")
-        db.query(`
-          with recursive n(i) as (select 0 union all select i + 1 from n where i < 3)
-          insert into event (id, aggregate_id, seq, type, version, timestamp, actor, session_id, payload)
-          select 'vacuum-' || i, 'session:prune-vacuum', i + 1, 'model.stream.event_observed', 1,
-            1000 + i, 'provider', 'prune-vacuum', $payload from n
-        `).run({ $payload: payload })
-      })()
-    } finally {
-      db.close()
-    }
-    const sizeBefore = readEventStoreMaintenanceStats(dbPath).dbFileSize
-
-    const result = await pruneRetiredFactFamilies(dbPath)
-
-    expect(result.rowsDeleted).toBe(4)
-    const afterPrune = readEventStoreMaintenanceStats(dbPath)
-    expect(afterPrune.dbFileSize).toBeGreaterThanOrEqual(sizeBefore * 0.9)
-    expect(afterPrune.reclaimableBytes).toBeGreaterThan(0)
-
-    const vacuum = vacuumEventStore(dbPath, { force: true })
-
-    expect(vacuum.skippedReason).toBeUndefined()
-    expect(vacuum.after).toBeDefined()
-    expect(vacuum.after!.dbFileSize).toBeLessThan(sizeBefore / 2)
-  })
-
-  test("vacuum skips below the reclaim thresholds", async () => {
-    append("prune-small", "model.stream.started", 1, "flywheel", 1_000, { small: true })
-
-    expect((await pruneRetiredFactFamilies(dbPath)).rowsDeleted).toBe(1)
-    expect(vacuumEventStore(dbPath)).toMatchObject({ storeFound: true, skippedReason: "below-threshold" })
   })
 
   test("shouldVacuum follows the standing thresholds", () => {
@@ -439,13 +393,18 @@ describe("space reclaim", () => {
     expect(incrementalVacuumStep(dbPath, INCREMENTAL_VACUUM_STEP_PAGES)).toBe(0)
     expect(readStoreUsage(dbPath, 0)?.incremental).toBe(false)
 
-    await pruneRetiredFactFamilies(dbPath)
+    const sizeBefore = readEventStoreMaintenanceStats(dbPath).dbFileSize
+    expect((await pruneRetiredFactFamilies(dbPath)).rowsDeleted).toBe(8)
+    expect(readEventStoreMaintenanceStats(dbPath).dbFileSize).toBeGreaterThanOrEqual(sizeBefore * 0.9)
     const pruned = readStoreUsage(dbPath, 0)!
     expect(pruned.reclaimableBytes).toBeGreaterThan(4 * 1024 * 1024)
     // Without the mode, a step frees nothing: only the explicit command converts.
     expect(incrementalVacuumStep(dbPath, INCREMENTAL_VACUUM_STEP_PAGES)).toBe(0)
 
-    vacuumEventStore(dbPath, { force: true })
+    expect(vacuumEventStore(dbPath)).toMatchObject({ storeFound: true, skippedReason: "below-threshold" })
+    const vacuum = vacuumEventStore(dbPath, { force: true })
+    expect(vacuum.skippedReason).toBeUndefined()
+    expect(vacuum.after!.dbFileSize).toBeLessThan(sizeBefore / 2)
     const converted = readStoreUsage(dbPath, 0)!
     expect(converted.incremental).toBe(true)
     expect(converted.storeBytes).toBeLessThan(pruned.storeBytes / 2)
@@ -574,14 +533,5 @@ describe("startup maintenance store reads", () => {
     expect(stats.pageSize).toBeGreaterThan(0)
     expect(stats.reclaimableBytes).toBe(0)
     expect(readEventStoreSizeStats(join(tmpDir, "absent.sqlite")).storeFound).toBe(false)
-  })
-
-  test("prune stops at the next chunk boundary once its signal is aborted", async () => {
-    append("prune-withdrawn", "model.stream.started", 1, "flywheel", 1_000, { n: 1 })
-    const controller = new AbortController()
-    controller.abort(new Error("withdrawn"))
-
-    await expect(pruneRetiredFactFamilies(dbPath, { signal: controller.signal })).rejects.toThrow("withdrawn")
-    expect(readEventStoreMaintenanceStats(dbPath).retiredRowCount).toBe(1)
   })
 })

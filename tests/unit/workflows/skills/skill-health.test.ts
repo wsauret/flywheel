@@ -44,68 +44,27 @@ beforeEach(() => {
 });
 
 describe("inspectSkillLibrary", () => {
-  it("reports nothing for a healthy package", () => {
-    writeSkill("healthy", "# Method\n\nRead `references/detail.md` when the case is unusual.", new Map([["references/detail.md", "x".repeat(2_000)]]));
+  it("accepts packaged paths, named references, and prose placeholders", () => {
+    const dir = join(ownedSkillStoreDirs(DIRS).project, "healthy");
+    writeSkill("healthy", "# Method\n\nRun `scripts/probe.ts` and read `references/detail.md` for `docs/guides/...`.", new Map([["references/detail.md", "Details."]]));
+    mkdirSync(join(dir, "scripts"));
+    writeFileSync(join(dir, "scripts", "probe.ts"), "probe");
 
     expect(inspect()).toEqual([]);
   });
 
   it("finds a reference the body never names, which no agent can reach", () => {
-    writeSkill("orphaned", "# Method\n\nNothing points anywhere.", new Map([["references/lost.md", "x".repeat(2_000)]]));
+    writeSkill("orphaned", "# Method\n\nNothing points anywhere.", new Map([["references/lost.md", "Unused."]]));
 
     const finding = inspect().find((entry) => entry.kind === "reference-unreachable");
     expect(finding).toMatchObject({ kind: "reference-unreachable", skill: "orphaned", path: "references/lost.md" });
   });
 
-  it("finds a body pointer to a reference that does not exist", () => {
-    writeSkill("dangling", "# Method\n\nRead `references/absent.md` for the detail.");
-
-    expect(inspect().find((entry) => entry.kind === "reference-dangling")).toMatchObject({ skill: "dangling", path: "references/absent.md" });
-  });
-
-  it("finds a repo path that no longer resolves, and names where it moved", () => {
-    writeFileSync(join(PROJECT, "docs", "moved-guide.md"), "guide");
-    writeSkill("stale", "# Method\n\nRead `docs/guides/moved-guide.md` first.");
-
-    expect(inspect().find((entry) => entry.kind === "path-stale")).toMatchObject({
-      skill: "stale",
-      path: "docs/guides/moved-guide.md",
-      movedTo: "docs/moved-guide.md",
-    });
-  });
-
-  it("does not report a path that resolves inside the package itself", () => {
-    const dir = join(ownedSkillStoreDirs(DIRS).project, "packaged");
-    writeSkill("packaged", "# Method\n\nRun `scripts/probe.ts` to check.");
-    mkdirSync(join(dir, "scripts"), { recursive: true });
-    writeFileSync(join(dir, "scripts", "probe.ts"), "probe");
-
-    expect(kinds(inspect())).not.toContain("path-stale");
-  });
-
-  it("does not report an ellipsis placeholder, which is prose and not a pointer", () => {
-    writeSkill("placeholder", "# Method\n\nRead `docs/guides/...` for the rest.");
-
-    expect(kinds(inspect())).not.toContain("path-stale");
-  });
-
-  it("finds a pointer to a skill that is not installed", () => {
-    writeSkill("pointer", "# Method\n\nLoad the `retired-skill` skill before verifying.");
-
-    expect(inspect().find((entry) => entry.kind === "skill-pointer-stale")).toMatchObject({ skill: "pointer", target: "retired-skill" });
-  });
-
-  it("does not report a pointer to a skill that is installed", () => {
+  it("reports only missing skill targets", () => {
     writeSkill("live-sibling", "# Method\n\nBody.");
-    writeSkill("pointer", "# Method\n\nLoad the `live-sibling` skill before verifying.");
+    writeSkill("pointer", "# Method\n\nLoad the `live-sibling` skill, then the `retired-skill` skill.");
 
-    expect(kinds(inspect())).not.toContain("skill-pointer-stale");
-  });
-
-  it("finds a body over the budget, which only a direct edit can produce", () => {
-    writeSkill("swollen", "# Method\n\n" + "word ".repeat(2_600));
-
-    expect(inspect().find((entry) => entry.kind === "body-over-budget")).toMatchObject({ skill: "swollen" });
+    expect(inspect()).toMatchObject([{ kind: "skill-pointer-stale", skill: "pointer", target: "retired-skill" }]);
   });
 
   it("holds a bundled body that its readers need on every load to its own measured budget, and an external package of that id to the global one", () => {
@@ -127,12 +86,6 @@ describe("inspectSkillLibrary", () => {
     expect(inspect().find((entry) => entry.kind === "body-over-budget")).toMatchObject({ skill: "branched" });
   });
 
-  it("finds a body crowding the budget before it is over it", () => {
-    writeSkill("crowded", "# Method\n\n" + "word ".repeat(2_000));
-
-    expect(kinds(inspect())).toContain("body-crowded");
-  });
-
   it("finds a heading used twice in one body, which hides content under the wrong one", () => {
     writeSkill("repeated", "## Verify\n\nOne.\n\n## Other\n\nTwo.\n\n## Verify\n\nThree.");
 
@@ -143,8 +96,9 @@ describe("inspectSkillLibrary", () => {
     writeSkill("mixed", "# Method\n\nRead `references/absent.md`.\n\n" + "word ".repeat(2_000));
     const findings = inspect();
 
-    expect(findings.find((entry) => entry.kind === "reference-dangling")?.severity).toBe("broken");
-    expect(findings.find((entry) => entry.kind === "body-crowded")?.severity).toBe("smell");
+    expect(findings).toHaveLength(2);
+    expect(findings).toContainEqual(expect.objectContaining({ kind: "reference-dangling", severity: "broken", skill: "mixed", path: "references/absent.md" }));
+    expect(findings).toContainEqual(expect.objectContaining({ kind: "body-crowded", severity: "smell" }));
   });
 });
 
@@ -162,7 +116,7 @@ describe("repairMovedPaths", () => {
 
     const result = repairMovedPaths(inspectSkillLibrary({ revision, directories: DIRS, includeUnowned: true }), revision);
 
-    expect(result.repaired.map((entry) => entry.skill)).toEqual(["installed"]);
+    expect(result.repaired).toMatchObject([{ kind: "path-stale", skill: "installed", path: "docs/guides/moved-guide.md", movedTo: "docs/moved-guide.md" }]);
     expect(result.linked.map((entry) => entry.skill)).toEqual(["linked"]);
     expect(readFileSync(join(ownedSkillStoreDirs(DIRS).project, "installed", "SKILL.md"), "utf8")).toContain("`docs/moved-guide.md`");
     expect(readFileSync(join(source, "SKILL.md"), "utf8")).toBe(sourceSkill);

@@ -76,29 +76,47 @@ describe("unified Usage protocol", () => {
     } finally { aggregate.mockRestore(); quotas.mockRestore(); authority.dispose() }
   })
 
-  test("returns empty account activity at and before tracking began", async () => {
+  test("account activity starts empty and counts only the local calendar month before the exclusive end", async () => {
     const root = mkdtempSync(join(tmpdir(), "usage-protocol-")); roots.push(root)
-    const trackingStart = Date.parse("2025-01-20T00:00:00.000Z")
+    const trackingStart = new Date(2025, 0, 20).getTime()
     const authority = createUsageAuthority({ profileDir: root, profileId: "default", now: () => trackingStart })
-    const service = serviceFor(authority)
-    for (const asOf of [trackingStart, trackingStart - 1]) {
-      const result = await service.query({ type: "usage.accounts", scope: { kind: "defaults" }, asOf })
-      expect(result.sources).toHaveLength(2)
-      for (const source of result.sources) expect(source.activity).toMatchObject({
-        state: "available", startMs: new Date(new Date(asOf).getFullYear(), new Date(asOf).getMonth(), 1).getTime(), endMs: asOf,
-        trackingStartMs: trackingStart, partial: true, attempts: 0, estimatedBilledUsd: 0, includedValueUsd: 0,
+    try {
+      const service = serviceFor(authority)
+      for (const asOf of [trackingStart, trackingStart - 1]) {
+        const result = await service.query({ type: "usage.accounts", scope: { kind: "defaults" }, asOf })
+        expect(result.sources).toHaveLength(2)
+        for (const source of result.sources) expect(source.activity).toMatchObject({
+          state: "available", startMs: new Date(2025, 0, 1).getTime(), endMs: asOf,
+          trackingStartMs: trackingStart, partial: true, attempts: 0, estimatedBilledUsd: 0, includedValueUsd: 0,
+        })
+        expect(Schema.decodeUnknownSync(runtimeQueryResultSchema("usage.accounts"))(result)).toEqual(result)
+      }
+
+      const asOf = new Date(2025, 1, 20, 12).getTime()
+      authority.append(entry({
+        occurredAt: new Date(2025, 0, 31, 23, 59).toISOString(),
+        price: { kind: "priced", estimatedUsd: 1, rateCard: { inputPerMillionUsd: 1 }, provenance: "live" },
+      }))
+      authority.append(entry({ occurredAt: new Date(2025, 1, 1).toISOString() }))
+      authority.append(entry({
+        occurredAt: new Date(asOf).toISOString(),
+        price: { kind: "priced", estimatedUsd: 2, rateCard: { inputPerMillionUsd: 1 }, provenance: "live" },
+      }))
+      const accounts = await service.query({ type: "usage.accounts", scope: { kind: "defaults" }, asOf })
+      expect(accounts.sources.find((source) => source.kind === "metered")?.activity).toMatchObject({
+        state: "available", startMs: new Date(2025, 1, 1).getTime(), endMs: asOf, attempts: 1, estimatedBilledUsd: 3,
       })
-      expect(Schema.decodeUnknownSync(runtimeQueryResultSchema("usage.accounts"))(result)).toEqual(result)
+    } finally {
+      authority.dispose()
     }
-    authority.dispose()
   })
 
   test("keeps unknown prices visible without marking the period incomplete", async () => {
     const root = mkdtempSync(join(tmpdir(), "usage-protocol-")); roots.push(root)
     const authority = createUsageAuthority({ profileDir: root, profileId: "default", now: () => Date.parse("2025-01-01T00:00:00.000Z") })
     authority.append(entry())
-    authority.append(entry({ attemptId: crypto.randomUUID(), attribution: { kind: "candidate", providerId: "chatgpt", instanceId: "account-a" }, spendMode: "included", credentialLineage: "00000000-0000-4000-8000-000000000020", model: "gpt-4o", tokens: { input: 10, output: 5, cacheRead: 2, cacheWrite: 1, reasoning: 3 }, classification: "subscription_equivalent", price: { kind: "priced", estimatedUsd: 2, rateCard: { inputPerMillionUsd: 1 }, provenance: "live" } }))
-    authority.append(entry({ attemptId: crypto.randomUUID(), model: "unknown-model", price: { kind: "unavailable", reason: "missing catalog price" } }))
+    authority.append(entry({ attribution: { kind: "candidate", providerId: "chatgpt", instanceId: "account-a" }, spendMode: "included", credentialLineage: "00000000-0000-4000-8000-000000000020", model: "gpt-4o", tokens: { input: 10, output: 5, cacheRead: 2, cacheWrite: 1, reasoning: 3 }, classification: "subscription_equivalent", price: { kind: "priced", estimatedUsd: 2, rateCard: { inputPerMillionUsd: 1 }, provenance: "live" } }))
+    authority.append(entry({ model: "unknown-model", price: { kind: "unavailable", reason: "missing catalog price" } }))
     let checkCalls = 0
     const service = serviceFor(authority, () => { checkCalls += 1 })
 
@@ -120,26 +138,14 @@ describe("unified Usage protocol", () => {
     const metered = spend.sources.find((source) => source.sourceId === "00000000-0000-4000-8000-000000000010")
     expect(metered).toMatchObject({ priceUnavailable: true })
     expect(metered?.models.find((model) => model.model === "unknown-model")).toMatchObject({ priceUnavailable: true, estimatedBilledUsd: 0, includedValueUsd: 0 })
-    expect((await service.query({ type: "usage.history", scope: { kind: "defaults" }, range: "24h" })).sources[0]?.samples).toBeArray()
-    expect((await service.query({ type: "usage.history", scope: { kind: "defaults" }, range: "Month" })).sources[0]?.samples).toBeArray()
-    expect((await service.query({ type: "usage.history", scope: { kind: "defaults" }, range: "All" })).range).toBe("All")
+    const asOf = new Date(2025, 0, 20).getTime()
+    const month = await service.query({ type: "usage.history", scope: { kind: "defaults" }, range: "Month", asOf })
+    expect(month).toMatchObject({ range: "Month", startMs: new Date(2025, 0, 1).getTime(), endMs: asOf })
+    expect(month.sources[0]?.samples).toEqual([])
+    expect(await service.query({ type: "usage.history", scope: { kind: "defaults" }, range: "All", asOf })).toMatchObject({ range: "All", startMs: Date.parse(authority.trackingStart) })
     expect(checkCalls).toBe(0)
     await expect(service.dispatch({ type: "usage.refresh", scope: { kind: "defaults" } })).resolves.toMatchObject({ ok: true, usage: { profileId: "default" } })
     expect(checkCalls).toBe(1)
-    authority.dispose()
-  })
-
-  test("account activity is local calendar-month-to-date with an exclusive end", async () => {
-    const root = mkdtempSync(join(tmpdir(), "usage-protocol-")); roots.push(root)
-    const asOf = new Date(2025, 1, 20, 12).getTime()
-    const authority = createUsageAuthority({ profileDir: root, profileId: "default", now: () => new Date(2025, 0, 1).getTime() })
-    authority.append(entry({ attemptId: crypto.randomUUID(), occurredAt: new Date(2025, 0, 31, 23, 59).toISOString() }))
-    authority.append(entry({ attemptId: crypto.randomUUID(), occurredAt: new Date(2025, 1, 1).toISOString() }))
-    authority.append(entry({ attemptId: crypto.randomUUID(), occurredAt: new Date(asOf).toISOString() }))
-    const accounts = await serviceFor(authority).query({ type: "usage.accounts", scope: { kind: "defaults" }, asOf })
-    expect(accounts.sources.find((source) => source.kind === "metered")?.activity).toMatchObject({
-      state: "available", startMs: new Date(2025, 1, 1).getTime(), endMs: asOf, attempts: 1,
-    })
     authority.dispose()
   })
 
@@ -169,8 +175,9 @@ describe("unified Usage protocol", () => {
     const decode = Schema.decodeUnknownSync(runtimeQueryResultSchema("usage.accounts"), { onExcessProperty: "error" })
     const result = {
       kind: "usage.accounts", profileId: "default", authorityIncarnation: "authority", revision: 1, generation: 1, asOf: 1,
-      sources: [{ kind: "subscription", sourceId: "chatgpt:a", providerId: "chatgpt", label: "Personal", active: true, activity: { state: "ledger-unavailable" }, observation: { state: "pending" }, quotaAccounting: { state: "available", windows: [{ state: "available", metricKey: "window", startMs: 1, endMs: 2, trackingStartMs: 1, partial: false, attempts: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, total: 0 }, includedValueUsd: 0, priceUnavailable: false }] } }],
+      sources: [{ kind: "subscription", sourceId: "chatgpt:a", providerId: "chatgpt", label: "Personal", active: true, activity: { state: "ledger-unavailable" }, observation: { state: "pending" }, quotaAccounting: { state: "available", windows: [{ state: "available", metricKey: "window", startMs: 1, endMs: 2, trackingStartMs: 1, partial: false, attempts: 0, unmeasuredAttempts: 0, partialAttempts: 0, cacheComplete: true, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, total: 0 }, includedValueUsd: 0, priceUnavailable: false }] } }],
     }
+    expect(decode(result)).toEqual(result)
     expect(() => decode({ ...result, asOf: Number.MAX_SAFE_INTEGER + 1 })).toThrow()
     expect(() => decode({ ...result, revision: Number.MAX_SAFE_INTEGER + 1 })).toThrow()
     for (const [startMs, endMs] of [[1, Number.MAX_SAFE_INTEGER + 1], [1, 1], [2, 1]]) {

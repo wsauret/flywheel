@@ -107,8 +107,8 @@ describe("terminal read rows", () => {
     }
   })
 
-  it.each(["search", "list", "custom_tool"])("reveals wrapped %s output beyond the first 20 displayed rows", async name => {
-    const call = entry(name, { path: "src", pattern: "match" })
+  it("reveals wrapped search output beyond 20 displayed rows and remembers expansion through folding", async () => {
+    const call = entry("search", { path: "src", pattern: "match" })
     const result = await renderToolRun(runOf({ ...call, content: `${"x".repeat(1700)}END` }), { tailCanGrow: false })
     try {
       await result.renderOnce()
@@ -197,22 +197,15 @@ describe("terminal read rows", () => {
     expect(await captureToolRun(run, 1)).toContain("└ Read read.ts:1-20 ▾")
   })
 
-  it("keeps full identifiers for grouped skill resources", async () => {
+  it("keeps skill loads separate from resource reads with matching file names", async () => {
     const frame = await captureToolRun(runOf(
+      loadSkill("alpha"),
       readResource("alpha", "references/config.md"),
       readResource("beta", "templates/config.md"),
-    ), 1)
-    expect(frame).toContain("└ Read Skill Resource config.md, config.md")
+    ), 2)
+    expect(frame).toContain("├ Load Skill alpha")
+    expect(frame).toContain("└ Read Skill Resource config.md, config.md ▾")
     expect(frame).toContain("alpha/references/config.md")
     expect(frame).toContain("beta/templates/config.md")
-  })
-
-  it("never merges a skill load into an adjacent resource read", async () => {
-    const frame = await captureToolRun(runOf(
-      loadSkill("implementation"),
-      readResource("implementation", "references/guide.md"),
-    ))
-    expect(frame).toContain("├ Load Skill implementation")
-    expect(frame).toContain("└ Read Skill Resource guide.md")
   })
 })

@@ -1,4 +1,4 @@
-/** Help on every registered command: `flywheel <noun> --help|-h` and `flywheel <noun> <verb> --help|-h` print help
+/** Help on every registered command: `flywheel <noun> --help` and `flywheel <noun> <verb> --help` print help
  *  on stdout, print nothing on stderr, leave the exit status 0, and never run the verb's action. The cases come from
  *  the kernel table and the installed module catalog, so a verb is covered as soon as it is registered. A module verb
  *  that does not answer help itself is replaced by a recorder, so a dispatch that reaches it fails the case; a verb
@@ -16,8 +16,6 @@ import { DEVELOPMENT_MODULES } from "../../../src/orchestration/development-modu
 import type { CliNounContribution, CliVerb, CommandProcessResources } from "../../../src/orchestration/module-contract/cli-contribution.js"
 import { refusingLauncher } from "../../helpers/launcher-fake.js"
 import { canonicalTestDirectory, temporaryDirectories } from "../../helpers/directories.js"
-
-const HELP_FLAGS = ["--help", "-h"] as const
 
 const noLaunch = (): Promise<never> => Promise.reject(new Error("no help answer starts a process"))
 const launcher: LauncherContext = { scope: refusingLauncher, guardian: { openGeneration: noLaunch, pid: noLaunch }, startGuardian: noLaunch }
@@ -46,24 +44,28 @@ function leadingWords(syntax: string, count: number): readonly string[] | undefi
   return words.length === count && words.every((word) => /^[a-z][a-z-]*$/.test(word)) ? words : undefined
 }
 
-/** Every invocation that names a registered noun, verb, or verb form, without the help flag. */
+/** Check each registered form. Only independent help parsers need both spellings;
+ *  the synthetic module tests cover the shared selector's short flag. */
 function commandLines(): readonly (readonly string[])[] {
   const lines = new Map<string, readonly string[]>()
-  const add = (words: readonly string[]) => lines.set(words.join(" "), words)
+  const add = (words: readonly string[], ownHelp = false) => {
+    lines.set(words.join(" "), [...words, "--help"])
+    if (ownHelp) lines.set(`${words.join(" ")} -h`, [...words, "-h"])
+  }
   for (const [noun, { verbs }] of Object.entries(SUBCOMMANDS)) {
-    add([noun])
+    add([noun], true)
     for (const { syntax } of verbs) {
       const verb = leadingWords(syntax, 1)
-      if (verb) add([noun, ...verb])
+      if (verb) add([noun, ...verb], noun !== "font" && noun !== "auth")
     }
   }
   for (const [noun, { verbs }] of installedCliNouns(recordingCatalog)) {
     add([noun])
-    for (const [verb, { forms }] of Object.entries(verbs)) {
-      add([noun, verb])
+    for (const [verb, { forms, answersHelp }] of Object.entries(verbs)) {
+      add([noun, verb], answersHelp)
       for (const form of forms ?? []) {
         const words = leadingWords(form.syntax, 2)
-        if (words?.[0] === verb) add([noun, ...words])
+        if (words?.[0] === verb) add([noun, ...words], answersHelp)
       }
     }
   }
@@ -134,24 +136,20 @@ beforeEach(() => { reached.length = 0 })
 afterEach(() => { process.exitCode = originalExitCode })
 
 describe("help on every registered command", () => {
-  it("explains how to find and open a chat from both sessions help pages", async () => {
-    for (const words of [["sessions", "--help"], ["sessions", "list", "--help"]]) {
-      const { stdout } = await answer(words, isolatedDirectories())
-      expect(stdout).toContain("flywheel sessions list")
-      expect(stdout).toContain("--project-root")
-      expect(stdout).toContain("--json")
-      expect(stdout).toContain("lastActiveAt")
-      expect(stdout).toMatch(/flywheel --session-id [a-f0-9]{12}\b/)
-    }
-  })
-
-  const cases = commandLines().flatMap((words) => HELP_FLAGS.map((flag) => ({ command: [...words, flag].join(" "), words: [...words, flag] })))
+  const cases = commandLines().map((words) => ({ command: words.join(" "), words }))
 
   it.each(cases)("flywheel $command prints help on stdout with exit status 0 and runs nothing", async ({ words }) => {
     const result = await answer(words, isolatedDirectories())
 
     expect({ stderr: result.stderr, exitCode: result.exitCode, reached }).toEqual({ stderr: "", exitCode: 0, reached: [] })
     expect(result.stdout).toContain("Usage")
+    if (words[0] === "sessions" && words.at(-1) === "--help") {
+      expect(result.stdout).toContain("flywheel sessions list")
+      expect(result.stdout).toContain("--project-root")
+      expect(result.stdout).toContain("--json")
+      expect(result.stdout).toContain("lastActiveAt")
+      expect(result.stdout).toMatch(/flywheel --session-id [a-f0-9]{12}\b/)
+    }
   })
 
   it.each([...installedCliNouns(recordingCatalog)].flatMap(([noun, { module, verbs }]) => Object.keys(verbs).map((verb) => ({ noun, verb, module }))))(

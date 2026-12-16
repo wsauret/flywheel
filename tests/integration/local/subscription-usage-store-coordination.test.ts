@@ -128,37 +128,26 @@ describe("profile-local subscription usage coordination", () => {
     const root = mkdtempSync(join(tmpdir(), "subscription-usage-join-"));
     roots.push(root);
     let reads = 0;
-    const first = createSubscriptionUsageStore({ profileDir: root, freshnessMs: 0 });
-    const second = first.fetch(account, async () => {
-      reads += 1;
-      await Bun.sleep(10);
-      return success(1_700_000_000_000, 40);
-    }, { forceRefresh: true });
-    const joined = first.fetch(account, async () => {
-      reads += 1;
-      return success(1_700_000_000_001, 30);
-    }, { forceRefresh: true });
-
-    expect(await Promise.all([second, joined])).toEqual([await first.current(first.accountKey(account)), await first.current(first.accountKey(account))]);
-    expect(reads).toBe(1);
-    first.dispose();
-  });
-
-  test("a waiting process adopts the committed reader generation", async () => {
-    const root = mkdtempSync(join(tmpdir(), "subscription-usage-wait-"));
-    roots.push(root);
     const nowMs = 1_700_000_000_000;
-    const first = createSubscriptionUsageStore({ profileDir: root, now: () => nowMs, freshnessMs: 0 });
-    const second = createSubscriptionUsageStore({ profileDir: root, now: () => nowMs, freshnessMs: 0 });
-    const key = first.accountKey(account);
-    const lease = first.claimFetch(key, { nowMs, leaseMs: 100 });
-    if (lease.kind !== "won") throw new Error("first claim did not win");
-    const waiting = second.acquireFetch(key, { deadlineMs: nowMs + 1_000, leaseMs: 100 });
-    expect(first.completeFetch(lease.lease, success(nowMs, 40)).kind).toBe("committed");
-    expect(await waiting).toBeUndefined();
-    expect(second.current(key)?.readerGeneration).toBe(1);
-    first.dispose();
-    second.dispose();
+    const store = createSubscriptionUsageStore({ profileDir: root, now: () => nowMs });
+    try {
+      const first = store.fetch(account, async () => {
+        reads += 1;
+        return success(nowMs, 40);
+      }, { forceRefresh: true });
+      const joined = store.fetch(account, async () => {
+        reads += 1;
+        return success(nowMs + 1, 30);
+      }, { forceRefresh: true });
+
+      const [snapshot, shared] = await Promise.all([first, joined]);
+      expect(reads).toBe(1);
+      expect(snapshot).toMatchObject({ readerGeneration: 1, metrics: [{ remaining: { value: 40 } }] });
+      expect(shared).toEqual(snapshot);
+      expect(store.current(account)).toEqual(snapshot);
+    } finally {
+      store.dispose();
+    }
   });
 
   test("applies the same monotonic comparison to direct and leased writes", () => {
@@ -183,27 +172,30 @@ describe("profile-local subscription usage coordination", () => {
     store.dispose();
   });
 
-  test("losing process waits outside the write transaction and fenced stale results cannot publish", async () => {
+  test("a displaced reader cannot publish and adopts the replacement's committed generation", async () => {
     const root = mkdtempSync(join(tmpdir(), "subscription-usage-fence-"));
     roots.push(root);
     let nowMs = 1_700_000_000_000;
     const first = createSubscriptionUsageStore({ profileDir: root, now: () => nowMs, freshnessMs: 0 });
     const second = createSubscriptionUsageStore({ profileDir: root, now: () => nowMs, freshnessMs: 0 });
-    const key = first.accountKey(account);
-    const lease = first.claimFetch(key, { nowMs, leaseMs: 5 });
-    expect(lease.kind).toBe("won");
-    if (lease.kind !== "won") throw new Error("first claim did not win");
+    try {
+      const key = first.accountKey(account);
+      const lease = first.claimFetch(key, { nowMs, leaseMs: 5 });
+      if (lease.kind !== "won") throw new Error("first claim did not win");
 
-    nowMs += 6;
-    const replacement = second.claimFetch(key, { nowMs, leaseMs: 1_000 });
-    expect(replacement.kind).toBe("won");
-    if (replacement.kind !== "won") throw new Error("replacement claim did not win");
+      nowMs += 6;
+      const replacement = second.claimFetch(key, { nowMs, leaseMs: 1_000 });
+      if (replacement.kind !== "won") throw new Error("replacement claim did not win");
+      expect(first.completeFetch(lease.lease, success(nowMs, 1)).kind).toBe("rejected");
 
-    expect(first.completeFetch(lease.lease, success(nowMs, 1)).kind).toBe("rejected");
-    expect(second.completeFetch(replacement.lease, success(nowMs, 40)).kind).toBe("committed");
-    expect(second.current(key)?.metrics[0]?.remaining?.value).toBe(40);
-    first.dispose();
-    second.dispose();
+      const waiting = first.acquireFetch(key, { deadlineMs: nowMs + 1_000 });
+      expect(second.completeFetch(replacement.lease, success(nowMs, 40)).kind).toBe("committed");
+      expect(await waiting).toBeUndefined();
+      expect(first.current(key)).toMatchObject({ readerGeneration: 2, metrics: [{ remaining: { value: 40 } }] });
+    } finally {
+      first.dispose();
+      second.dispose();
+    }
   });
 
   test("threshold alerts are fenced across success, release, expiry, and retry", () => {

@@ -64,21 +64,6 @@ function submit(tool: RuntimeTool, input: { [key: string]: unknown }, ctx: ToolD
 describe("handoff tool", () => {
   const temporaryDirectory = temporaryDirectories();
 
-  it("checks the required top-level keys before the contract runs", async () => {
-    const captured: { [key: string]: unknown }[] = [];
-    const tool = createHandoffTool({ schema: toolFor({ summary: "What was done.", fields: { notes: { type: "string", description: "Notes." } } }) });
-    const ctx = makeContext({ handoff: { onContent: (content) => { captured.push(content); } } });
-
-    const missing = await tool.execute({ summary: "done" }, ctx);
-    expect(missing.outcome).toBe("error");
-    expect(missing.content).toContain("missing required top-level fields: notes");
-    expect(captured).toEqual([]);
-
-    const ok = await tool.execute({ summary: "done", notes: "kept" }, ctx);
-    expect(ok.outcome).toBe("ok");
-    expect(captured).toEqual([{ summary: "done", notes: "kept" }]);
-  });
-
   it("reports every nested schema error of an inline output in one report", async () => {
     let captured: { [key: string]: unknown } | null = null;
     const tool = createHandoffTool({
@@ -146,22 +131,6 @@ describe("handoff tool", () => {
     expect(captured).toEqual([]);
   });
 
-  it("stores the content of a file output, not its path", async () => {
-    const scratchRoot = temporaryDirectory("flywheel-file-output-");
-    const planPath = join(scratchRoot, "plan.json");
-    await writeFile(planPath, JSON.stringify(validPlan));
-    const schema = toolFor(implementationPlan);
-    const tool = createHandoffTool({ schema });
-    const captured: { [key: string]: unknown }[] = [];
-
-    expect(schema.input.properties).toHaveProperty("path");
-    expect(schema.input.properties).not.toHaveProperty("milestones");
-    const result = await tool.execute({ path: planPath }, makeContext({ scratchDir: scratchRoot, handoff: { onContent: (content) => { captured.push(content); } } }));
-
-    expect(result.outcome).toBe("ok");
-    expect(captured).toEqual([validPlan]);
-  });
-
   it("rejects an unreadable or invalid output file without capture", async () => {
     const scratchRoot = temporaryDirectory("flywheel-file-output-invalid-");
     const plansRoot = join(scratchRoot, "plans");
@@ -188,10 +157,11 @@ describe("handoff tool", () => {
     const captured: { [key: string]: unknown }[] = [];
     const ctx = makeContext({ scratchDir: scratchRoot, handoff: { onContent: (content) => { captured.push(content); } } });
 
-    for (const path of ["plans/relative.json", join(plansRoot, "missing.json"), plansRoot, outsidePath, escapePath, malformedPath, invalidPath]) {
+    for (const path of ["plans/relative.json", join(plansRoot, "missing.json"), plansRoot, outsidePath]) {
       expect((await tool.execute({ path }, ctx)).outcome).toBe("error");
     }
     const outside = await tool.execute({ path: escapePath }, ctx);
+    expect(outside.outcome).toBe("error");
     expect(outside.content).toContain(`path: the output file must be inside your scratchpad directory ${scratchRoot}`);
     // An agent that wrote elsewhere before its scratchpad existed learns where
     // the file belongs, not that the scratchpad is missing.
@@ -199,15 +169,18 @@ describe("handoff tool", () => {
     const unmade = await tool.execute({ path: outsidePath }, { ...ctx, scratchDir: absentScratch });
     expect(unmade.content).toContain(`path: the output file must be inside your scratchpad directory ${absentScratch}`);
     const malformed = await tool.execute({ path: malformedPath }, ctx);
+    expect(malformed.outcome).toBe("error");
     expect(malformed.content).toContain("- path: the output file is not valid JSON at line 1, column 2: expected '}'\n> 1 | {\n    |  ^\nFix `path`");
     expect(malformed.content).toContain("edit that JSON file");
     expect(malformed.content).toContain("with only `path`");
     const invalid = await tool.execute({ path: invalidPath }, ctx);
+    expect(invalid.outcome).toBe("error");
     expect(invalid.content).toContain("`summary`, `schema_version`, `context`, `milestones`, `success_criteria`, `implementation_contract`");
     for (const key of ["summary", "schema_version", "context", "milestones", "success_criteria"]) {
       expect(invalid.content).toContain(`- ${key} (line 1): Missing key`);
     }
     const fieldErrors = await tool.execute({ path: fieldErrorsPath }, ctx);
+    expect(fieldErrors.outcome).toBe("error");
     expect(fieldErrors.content).toContain("- schema_version (line 2): Expected 1\n");
     expect(fieldErrors.content).toContain("- context.key_files.0 (line 6): Expected string\n");
     expect(fieldErrors.content).toContain("- milestones.0.goal (line 15): Expected string\n");
@@ -251,7 +224,7 @@ describe("handoff tool", () => {
     expect(duplicate.content).toContain(`- milestones (line ${milestonesLine}): each item must have a different "id"`);
   });
 
-  it("accepts an output file at the byte limit and rejects one byte more", async () => {
+  it("captures the file contents at the byte limit and rejects one byte more", async () => {
     const maxBytes = 1_000_000;
     const scratchRoot = temporaryDirectory("flywheel-file-output-size-");
     const exactPath = join(scratchRoot, "exact.json");
@@ -263,7 +236,10 @@ describe("handoff tool", () => {
     await writeFile(exactPath, exact);
     await writeFile(oversizedPath, `${exact} `);
 
-    const tool = createHandoffTool({ schema: toolFor(implementationPlan) });
+    const schema = toolFor(implementationPlan);
+    expect(schema.input.properties).toHaveProperty("path");
+    expect(schema.input.properties).not.toHaveProperty("milestones");
+    const tool = createHandoffTool({ schema });
     const captured: { [key: string]: unknown }[] = [];
     const ctx = makeContext({ scratchDir: scratchRoot, handoff: { onContent: (content) => { captured.push(content); } } });
 
@@ -289,7 +265,7 @@ describe("handoff tool", () => {
     expect(problems).toContain("- summary: Expected string");
     expect(problems.some((line) => line.startsWith("- report: "))).toBe(true);
     // A path field can name an existing directory.
-    const directory = await createHandoffTool({ schema: toolFor(reportField) }).execute({ summary: "Probed.", report: "probe" }, ctx);
+    const directory = await tool.execute({ summary: "Probed.", report: "probe" }, ctx);
     expect(directory.outcome).toBe("ok");
   });
 
@@ -393,7 +369,7 @@ describe("handoff tool", () => {
     });
   });
 
-  it("splits the declared fields a step's handoff collapsed into one value, in either markup form", async () => {
+  it("recovers declared fields in either markup form and accepts an unchanged repeated value", async () => {
     const expected = {
       summary: "Fixed the inclusive loop bound.",
       cause: "The loop bound used <= instead of <.",
@@ -401,9 +377,11 @@ describe("handoff tool", () => {
       findings: [{ file: "src/range.ts", issue: "inclusive bound" }],
     };
     const findingsJson = '[{"file": "src/range.ts", "issue": "inclusive bound"}]';
+    const tool = createHandoffTool({ schema: toolFor(diagnosis) });
     for (const collapsed of [
       {
         summary: expected.summary,
+        red_result: expected.red_result,
         cause: `${expected.cause}</cause>\n<red_result>${expected.red_result}</red_result>\n<findings>${findingsJson}</findings>\n</invoke>`,
       },
       {
@@ -412,7 +390,7 @@ describe("handoff tool", () => {
       },
     ]) {
       const captured: unknown[] = [];
-      const result = await submit(createHandoffTool({ schema: toolFor(diagnosis) }), collapsed, makeContext({ handoff: { onContent: (content) => { captured.push(content); } } }));
+      const result = await submit(tool, collapsed, makeContext({ handoff: { onContent: (content) => { captured.push(content); } } }));
 
       expect(result.outcome).toBe("ok");
       expect(captured).toEqual([expected]);
@@ -423,26 +401,12 @@ describe("handoff tool", () => {
     }
   });
 
-  it("accepts a collapsed field that repeats a top-level value unchanged", async () => {
-    const captured: unknown[] = [];
-    const result = await submit(createHandoffTool({ schema: toolFor(diagnosis) }), {
-      summary: "Fixed it.",
-      cause: "Off by one.</cause>\n<red_result>expected 3, received 4</red_result>\n<findings>[]</findings>",
-      red_result: "expected 3, received 4",
-    }, makeContext({ handoff: { onContent: (content) => { captured.push(content); } } }));
-
-    expect(result.outcome).toBe("ok");
-    expect(captured).toEqual([{ summary: "Fixed it.", cause: "Off by one.", red_result: "expected 3, received 4", findings: [] }]);
-  });
-
   it("rejects collapsed handoffs that cannot be safely recovered", async () => {
-    const cases: { tool: RuntimeTool; input: { [key: string]: unknown } }[] = [
+    const toolForDiagnosis = createHandoffTool({ schema: toolFor(diagnosis) });
+    const cases: { tool: RuntimeTool; marker: string; input: { [key: string]: unknown } }[] = [
       // The shape the check exists for: arguments serialized as tags inside one string, ending in the leaked call terminator.
-      ...[
-        "Did the work.</summary>\n<artifacts>not valid json at all</artifacts>\n</invoke>\n",
-        "Did the work.</summary>\n<artifacts>not valid json",
-        'Did the work.</parameter>\n<parameter name="files_modified">not json</parameter>',
-      ].map((summary) => ({ tool: handoffDefinition, input: { summary } })),
+      { tool: handoffDefinition, marker: "</artifacts>", input: { summary: "Did the work.</summary>\n<artifacts>not valid json</artifacts>\n</invoke>" } },
+      { tool: handoffDefinition, marker: "</parameter>", input: { summary: 'Did the work.</parameter>\n<parameter name="files_modified">not json</parameter>' } },
       ...[
         // A tag that names no declared field.
         { summary: "Fixed it.", red_result: "x", findings: [], cause: "Off by one.</cause>\n<notes>see log</notes>" },
@@ -452,14 +416,14 @@ describe("handoff tool", () => {
         { summary: "Fixed it.", findings: [], cause: "Off by one.</cause>\n<red_result>x</red_result>\nand more prose" },
         // A list field whose body is not JSON.
         { summary: "Fixed it.", red_result: "x", cause: "Off by one.</cause>\n<findings>src/range.ts is wrong</findings>" },
-      ].map((input) => ({ tool: createHandoffTool({ schema: toolFor(diagnosis) }), input })),
+      ].map((input) => ({ tool: toolForDiagnosis, marker: "</cause>", input })),
     ];
-    for (const { tool, input } of cases) {
+    for (const { tool, marker, input } of cases) {
       const captured: unknown[] = [];
       const result = await submit(tool, input, makeContext({ handoff: { onContent: (content) => { captured.push(content); } } }));
 
       expect(result.outcome).toBe("error");
-      expect(result.content).toContain("- Your `");
+      expect(result.content).toContain(`embedded tag (\`${marker}\`)`);
       expect(result.content).toContain("collapsed into a single argument");
       expect(captured).toEqual([]);
     }
@@ -469,12 +433,11 @@ describe("handoff tool", () => {
     for (const summary of [
       // A real rejected handoff: the summary quotes the compaction wrapper a harness sends.
       "The injected entry is role `user` with text `A previous instance has summarized the conversation thus far as follows:\\n\\n<summary>\\n(the summary)\\n</summary>\\n\\nIMPORTANT: Files referenced in the summary may not be available.` (`304255-304303`).",
-      "Synthetic context: `The following is a summary of a branch:\n\n<summary>...</summary>`; constructed in `messages.ts:19-24`.",
-      "I removed the </summary> mention from the docs but kept everything else.",
+      "The validator rejects </parameter> tags in values like a < b and b > c.",
       "The fix strips the trailing terminator, for example </invoke>",
     ]) {
       const captured: unknown[] = [];
-      const result = await handoffDefinition.execute({ summary }, makeContext({ handoff: { onContent: (content) => { captured.push(content); } } }));
+      const result = await submit(handoffDefinition, { summary }, makeContext({ handoff: { onContent: (content) => { captured.push(content); } } }));
 
       expect(result.outcome).toBe("ok");
       expect(captured).toEqual([{ summary }]);
@@ -490,17 +453,6 @@ describe("handoff tool", () => {
     );
     expect(result.outcome).toBe("ok");
     expect(captured).toEqual([{ summary: "A valid summary that meets the requirement." }]);
-  });
-
-  it("accepts prose containing comparison angle brackets", async () => {
-    let captured: { [key: string]: unknown } | null = null;
-    const summary = "Refactored the comparator so a < b and b > c are evaluated correctly.";
-    const result = await handoffDefinition.execute(
-      { summary },
-      makeContext({ handoff: { onContent: (content) => { captured = content; } } }),
-    );
-    expect(result.outcome).toBe("ok");
-    expect<unknown>(captured).toEqual({ summary });
   });
 
   it("blocks stream-start admission until task and server completion receipts commit", async () => {

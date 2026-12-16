@@ -10,7 +10,7 @@ import type { RowUsage } from "../../../../../src/orchestration/modules/provider
 import { createRequestStream, type McpToolCall, type RequestStream, type RequestStreamOptions } from "../../../../../src/orchestration/modules/provider-google-antigravity/stream-map.js";
 import { controlledClock } from "../../agent-runtime/llm/stream/_stream-deadline-clock.js";
 
-spyOn(Log.create({ service: "provider-google-antigravity" }), "warn").mockImplementation(() => {});
+const warn = spyOn(Log.create({ service: "provider-google-antigravity" }), "warn").mockImplementation(() => {});
 
 const SESSION = "d7274172-83fc-41f8-86f0-d6541a04c389";
 
@@ -117,30 +117,32 @@ describe("request stream", () => {
     expect(stream.promptEnded(TEXT_RESULT)).toEqual([]);
   });
 
-  test("a call after the request's own model request reports the usage of its rows, complete with cached reads", () => {
-    const ledger = rowLedger({ inputTokens: 2120, cacheReadTokens: 2732, outputTokens: 30, reasoningTokens: 0 });
-    const { stream } = requestStream(0, ledger.usage);
-    const events = [...feed(stream, [{ sessionUpdate: "usage_update", used: 4882, size: 1048576 }, TOOL_CALL]), ...stream.toolCall(MCP_CALL)];
-    expect(events.filter((event) => event.kind === "usage")).toEqual([{ kind: "usage", final: true, inputTokens: 2120, outputTokens: 30, cacheReadTokens: 2732, cacheCreateTokens: 0, reasoningTokens: 0 }]);
-    expect(events.at(-1)).toEqual({ kind: "done", stopReason: "tool_use" });
+  test("the call and final answer report their own rows and only the answer checks the prompt aggregate", () => {
+    const ledger = rowLedger(
+      { inputTokens: 2120, cacheReadTokens: 2732, outputTokens: 30, reasoningTokens: 0 },
+      { inputTokens: 2132, cacheReadTokens: 2823, outputTokens: 54, reasoningTokens: 3 },
+    );
+    const { stream: call } = requestStream(0, ledger.usage);
+    const callEvents = [...feed(call, [{ sessionUpdate: "usage_update", used: 4882, size: 1048576 }, TOOL_CALL]), ...call.toolCall(MCP_CALL)];
+    expect(callEvents.filter((event) => event.kind === "usage")).toEqual([{ kind: "usage", final: true, inputTokens: 2120, outputTokens: 30, cacheReadTokens: 2732, cacheCreateTokens: 0, reasoningTokens: 0 }]);
+    expect(callEvents.at(-1)).toEqual({ kind: "done", stopReason: "tool_use" });
     expect(ledger.settled).toEqual([4882]);
-    expect(stream.usageReported).toBe(true);
-    expect(stream.tokensReported).toBe(4882);
-  });
+    expect(ledger.aggregates).toEqual([]);
+    expect(call.usageReported).toBe(true);
+    expect(call.tokensReported).toBe(4882);
 
-  test("the request that ends a prompt reports the usage of its own rows, and the aggregate only checks them", () => {
-    const ledger = rowLedger({ inputTokens: 2132, cacheReadTokens: 2823, outputTokens: 54, reasoningTokens: 3 });
-    const { stream } = requestStream(4882, ledger.usage);
+    const { stream } = requestStream(call.tokensReported, ledger.usage);
     const usage: AcpUsage = { inputTokens: 4252, outputTokens: 84, cachedReadTokens: 5555, cachedWriteTokens: 0, thoughtTokens: 3, totalTokens: 9891 };
     const events = [...feed(stream, [MESSAGE, { sessionUpdate: "usage_update", used: 5009, size: 1048576 }]), ...stream.promptEnded({ stopReason: "end_turn", usage })];
     expect(events.filter((event) => event.kind === "usage")).toEqual([{ kind: "usage", final: true, inputTokens: 2132, outputTokens: 54, cacheReadTokens: 2823, cacheCreateTokens: 0, reasoningTokens: 3 }]);
-    expect(ledger.settled).toEqual([5009]);
+    expect(ledger.settled).toEqual([4882, 5009]);
     expect(ledger.aggregates).toEqual([usage]);
   });
 
   test("a call after the request's own model request whose rows cannot state its usage reports its total as partial input usage", () => {
-    const { stream } = requestStream();
-    const events = [...feed(stream, [IDLE_OCCUPANCY, { sessionUpdate: "usage_update", used: 1069, size: 1048576 }, TOOL_CALL]), ...stream.toolCall(MCP_CALL)];
+    const { stream, occupancy } = requestStream();
+    expect(feed(stream, [IDLE_OCCUPANCY, { sessionUpdate: "usage_update", used: 1069, size: 1048576 }])).toEqual([]);
+    const events = [...feed(stream, [TOOL_CALL]), ...stream.toolCall(MCP_CALL)];
     expect(events).toEqual([
       { kind: "provider_response_started" },
       ...CALL_EVENTS.slice(0, 3),
@@ -150,7 +152,8 @@ describe("request stream", () => {
     expect(stream.usageReported).toBe(true);
     expect(stream.tokensReported).toBe(1069);
     // A later occupancy report belongs to the next request.
-    feed(stream, [{ sessionUpdate: "usage_update", used: 1174, size: 1048576 }]);
+    expect(feed(stream, [{ sessionUpdate: "usage_update", used: 1174, size: 1048576 }])).toEqual([]);
+    expect(occupancy).toEqual([0, 1069, 1174]);
     expect(stream.tokensReported).toBe(1069);
   });
 
@@ -180,21 +183,25 @@ describe("request stream", () => {
   });
 
   test("a failure notice then end_turn without usage throws the typed failure and never starts the response", () => {
+    warn.mockClear();
     let frames = 0;
     const stream = createRequestStream({ requestId: "r1", liveness: { ...noLiveness, frame() { frames += 1; } }, onOccupancy: () => {}, promptTokensReported: 0, modelRequested: () => true, usage: NO_ROWS });
     expect(feed(stream, [RATE_LIMIT_NOTICE])).toEqual([]);
     expect(failureOf(() => stream.promptEnded({ stopReason: "end_turn" }))._tag).toBe("RateLimitFailure");
     expect(frames).toBe(0);
+    expect(warn).not.toHaveBeenCalled();
     // A refused prompt was not served, so an engine stop leaves the route unavailable.
     expect(classifyProviderFailure(stream.connectionEnded({ kind: "ended" }))._tag).toBe("RouteUnavailableFailure");
   });
 
   test("a spent-quota notice then end_turn with zero usage throws the quota failure with its reset and emits no text", () => {
+    warn.mockClear();
     const { stream } = requestStream();
     const notice = { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 55h4m19s.\n" } };
     expect(feed(stream, [notice])).toEqual([]);
     const zero: AcpUsage = { inputTokens: 0, outputTokens: 0, cachedReadTokens: 0, cachedWriteTokens: 0, thoughtTokens: 0, totalTokens: 0 };
     expect(failureOf(() => stream.promptEnded({ stopReason: "end_turn", usage: zero }))).toMatchObject({ _tag: "QuotaExhaustedFailure", retryAfterMs: ((55 * 60 + 4) * 60 + 19) * 1000 });
+    expect(warn).not.toHaveBeenCalled();
   });
 
   test("a final chunk of the notice form in a prompt that reports usage is the model's answer", () => {
@@ -220,12 +227,6 @@ describe("request stream", () => {
     const events = [...feed(stream, [RATE_LIMIT_NOTICE, MESSAGE]), ...stream.promptEnded(TEXT_RESULT)];
     expect(events.filter((event) => event.kind === "text_delta").map((event) => event.kind === "text_delta" && event.text)).toEqual([RATE_LIMIT_NOTICE.content.text, "c"]);
     expect(events.at(-1)).toEqual({ kind: "done", stopReason: "end_turn" });
-  });
-
-  test("occupancy reports alone emit no usage", () => {
-    const { stream, occupancy } = requestStream();
-    expect(feed(stream, [{ sessionUpdate: "usage_update", used: 1277, size: 1048576 }, { sessionUpdate: "usage_update", used: 1385, size: 1048576 }])).toEqual([]);
-    expect(occupancy).toEqual([1277, 1385]);
   });
 
   test("a silent main step times out once although agy keeps sending chatter", async () => {

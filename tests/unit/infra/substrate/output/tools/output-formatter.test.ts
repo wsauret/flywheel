@@ -6,10 +6,16 @@ describe("output-formatter", () => {
   const executionCwd = process.cwd();
 
   describe("getDetail via contract", () => {
-    it("unknown tool shows first string value", () => {
-      expect(
-        getToolDisplay("CustomTool").getDetail?.({ query: "hello", count: 5 }, executionCwd),
-      ).toBe("hello");
+    it("prefers an unknown tool's subject over its description and other strings", () => {
+      expect(getToolDisplay("CustomTool").getDetail?.({ other: "other", description: "desc", subject: "subject" }, executionCwd)).toBe("subject");
+    });
+
+    it("prefers the description when the subject is empty", () => {
+      expect(getToolDisplay("CustomTool").getDetail?.({ other: "other", description: "desc", subject: "" }, executionCwd)).toBe("desc");
+    });
+
+    it("falls back to the first nonempty string", () => {
+      expect(getToolDisplay("CustomTool").getDetail?.({ count: 5, description: "", query: "hello", other: "other" }, executionCwd)).toBe("hello");
     });
 
     it("unknown tool with no string values returns null", () => {

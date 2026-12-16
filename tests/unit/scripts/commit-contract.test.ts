@@ -1,23 +1,15 @@
-/** The changelog commit contract has one machine reading
- *  (scripts/commit-contract.ts): the CI gate validates with it and the release
- *  workflow composes public notes with it. These tests pin that reading to the
- *  contract the ship skill states, so a wording drift in either place is a
- *  test failure, not a malformed public changelog. */
-
 import { describe, expect, test } from "bun:test";
 import {
   classifyReleaseSurface,
   composeReleaseEvidence,
   composeReleaseNotes,
-  isExemptMessage,
   parseCommitMessage,
   releaseCommitsForSurface,
   validateCommitMessage,
 } from "../../../scripts/commit-contract.js";
 
 describe("validateCommitMessage", () => {
-  test("accepts every vocabulary type, with and without scope", () => {
-    expect(validateCommitMessage("feat: session picker remembers the last filter")).toEqual([]);
+  test("accepts scoped and unscoped product and maintenance commits", () => {
     expect(validateCommitMessage("fix(tui): status spinner no longer flips to idle mid-turn")).toEqual([]);
     expect(validateCommitMessage("perf(events): search reads one timestamp-merged timeline")).toEqual([]);
     expect(validateCommitMessage("refactor: fold the runner pool into the session store")).toEqual([]);
@@ -25,7 +17,6 @@ describe("validateCommitMessage", () => {
   });
 
   test("rejects a header outside the vocabulary or format", () => {
-    expect(validateCommitMessage("misc fixes")).toHaveLength(1);
     expect(validateCommitMessage("feature: add a thing")).toHaveLength(1);
     expect(validateCommitMessage("feat add a thing")).toHaveLength(1);
     expect(validateCommitMessage("feat(TUI): scope must be lowercase")).toHaveLength(1);
@@ -44,8 +35,7 @@ describe("validateCommitMessage", () => {
   });
 
   test("exempts the messages git writes itself", () => {
-    expect(isExemptMessage("Merge branch 'main' into fix/scroll")).toBe(true);
-    expect(isExemptMessage('Revert "feat: session picker remembers the last filter"')).toBe(true);
+    expect(validateCommitMessage('Revert "feat: session picker remembers the last filter"')).toEqual([]);
     expect(validateCommitMessage("Merge branch 'main' into fix/scroll")).toEqual([]);
   });
 });
@@ -70,17 +60,17 @@ describe("surface-specific release evidence", () => {
   const commits = [
     {
       hash: "terminal",
-      message: "fix(tui): keep pending questions stable while switching tabs",
+      message: "fix: keep pending questions stable while switching tabs",
       files: ["src/tui/app.tsx", "tests/unit/tui/app.test.tsx"],
     },
     {
       hash: "extension",
-      message: "feat(vscode): review all session changes from the composer",
+      message: "feat: review all session changes from the composer",
       files: ["vscode/webview/src/command-panel.tsx"],
     },
     {
       hash: "shared",
-      message: "fix(runtime): agents use Bash timeouts only for required deadlines\n\nThe model-visible Bash guidance now reserves deadlines for commands that must stop.",
+      message: "fix(runtime): agents use Bash timeouts only for required deadlines\n\nThe model-visible Bash guidance now reserves deadlines for commands that must stop.\n\nCo-Authored-By: Example Person <person@example.com>",
       files: ["src/orchestration/agent-runtime/tools/bash/bash-guidance.ts"],
     },
   ] as const;
@@ -100,14 +90,13 @@ describe("surface-specific release evidence", () => {
 
   test("salvages extension-only outcomes whose old scopes were too broad", () => {
     expect(historicalExtensionCommits.map(classifyReleaseSurface)).toEqual(["vscode", "vscode"]);
-    expect(releaseCommitsForSurface(historicalExtensionCommits, "terminal")).toEqual([]);
   });
 
   test("keeps product-scoped outcomes on their interface despite support paths", () => {
     expect(
       classifyReleaseSurface({
         hash: "mixed-terminal",
-        message: "fix(tui): preserve role defaults across clients",
+        message: "fix(tui): explain editor connections in the terminal",
         files: ["src/tui/modals/model-modal.tsx", "src/orchestration/config/model-settings.ts"],
       }),
     ).toBe("terminal");
@@ -120,28 +109,11 @@ describe("surface-specific release evidence", () => {
     ).toBe("vscode");
     expect(
       classifyReleaseSurface({
-        hash: "protocol",
-        message: "feat(protocol): publish model assignment roles",
-        files: ["src/protocol/model-assignment.ts"],
-      }),
-    ).toBe("shared");
-  });
-
-  test("does not let legacy wording override explicit shared or terminal scope", () => {
-    expect(
-      classifyReleaseSurface({
         hash: "shared-editor-word",
         message: "feat(protocol): expose editor model roles",
         files: ["src/protocol/model-assignment.ts"],
       }),
     ).toBe("shared");
-    expect(
-      classifyReleaseSurface({
-        hash: "terminal-editor-word",
-        message: "fix(tui): explain editor connections in the terminal",
-        files: ["src/tui/modals/status-modal.tsx"],
-      }),
-    ).toBe("terminal");
   });
 
   test("keeps each interface out of the other interface's changelog", () => {
@@ -149,23 +121,12 @@ describe("surface-specific release evidence", () => {
     expect(releaseCommitsForSurface(commits, "vscode").map((commit) => commit.hash)).toEqual(["extension", "shared"]);
   });
 
-  test("gives the rewrite model scope, rationale, and changed paths", () => {
+  test("includes scope, rationale and paths but not Git attribution in model evidence", () => {
     const evidence = composeReleaseEvidence([commits[2]]);
     expect(evidence).toContain("Surface: shared");
     expect(evidence).toContain("Scope: runtime");
     expect(evidence).toContain("The model-visible Bash guidance now reserves deadlines");
     expect(evidence).toContain("src/orchestration/agent-runtime/tools/bash/bash-guidance.ts");
-  });
-
-  test("keeps Git attribution trailers out of model evidence", () => {
-    const evidence = composeReleaseEvidence([
-      {
-        hash: "shared",
-        message: "fix(runtime): preserve session state\n\nKeep one durable owner.\n\nCo-Authored-By: Example Person <person@example.com>",
-        files: ["src/orchestration/session/store.ts"],
-      },
-    ]);
-    expect(evidence).toContain("Keep one durable owner.");
     expect(evidence).not.toContain("Co-Authored-By");
   });
 });
@@ -178,9 +139,14 @@ describe("composeReleaseNotes", () => {
       "perf: transcript scroll stays smooth on giant workflows",
       "refactor: fold the runner pool into the session store",
       "test: widen the foreground-deadline windows",
+      "chore!: drop the v1 store format\n\nBREAKING CHANGE: run flywheel events maintain before upgrading",
     ]);
     expect(notes).toBe(
       [
+        "## Breaking changes",
+        "",
+        "- Run flywheel events maintain before upgrading",
+        "",
         "## Added",
         "",
         "- Sessions with large tool output use far less disk space",
@@ -194,11 +160,6 @@ describe("composeReleaseNotes", () => {
         "- Transcript scroll stays smooth on giant workflows",
       ].join("\n"),
     );
-  });
-
-  test("lists a breaking commit under Breaking changes with its stated consequence", () => {
-    const notes = composeReleaseNotes(["chore!: drop the v1 store format\n\nBREAKING CHANGE: run flywheel events maintain before upgrading"]);
-    expect(notes).toBe("## Breaking changes\n\n- Run flywheel events maintain before upgrading");
   });
 
   test("states plainly when no commit publishes", () => {

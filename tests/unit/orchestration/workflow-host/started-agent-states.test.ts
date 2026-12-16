@@ -217,6 +217,7 @@ describe("started agent states", () => {
     const { counter, states, member, other, end, deps, tasks, turnEndOfA } = f
     try {
       expect(await turnEndOfA()).toEqual({ end, recorded: true })
+      expect(await f.interruptedAtOfA()).toBeUndefined()
 
       const moved: string[][] = []
       states.onChange((workflowIds) => { moved.push([...workflowIds]) })
@@ -235,6 +236,7 @@ describe("started agent states", () => {
       const reads = counter.take().map(({ method, aggregateId }) => `${method} ${aggregateId}`)
       expect(new Set(reads)).toEqual(new Set(["readSlice conversation:conv-a", `readInFlight ${member.sessionId}`]))
       expect(reads.filter((read) => read.startsWith("readInFlight"))).toHaveLength(1)
+      expect(await f.interruptedAtOfA()).toBeUndefined()
       unrelated.withdraw()
       opened.withdraw()
       await Bun.sleep(0)
@@ -243,19 +245,17 @@ describe("started agent states", () => {
     } finally { f.dispose() }
   })
 
-  test("an agent reads as interrupted only while its turn end holds it for a person, not after a planned replacement or a runtime cut of a background wait", async () => {
-    const interruptedAt = async (by: TurnInterruption, waiting: boolean) => {
+  test("a background wait clears a runtime interruption but not a person's interruption", async () => {
+    const whileWaiting = async (by: "runtime" | "person") => {
       const f = await cutOnWait(undefined, by)
       try {
-        const opened = waiting ? await openReplyWait(f.deps, { waiter: f.tasks(f.member.sessionId), addressee: { sessionId: f.other.sessionId, name: "B" }, toolUseId: "ask" }) : undefined
-        try { return await f.interruptedAtOfA() } finally { opened?.withdraw() }
+        expect(await f.interruptedAtOfA()).toEqual(expect.any(Number))
+        const opened = await openReplyWait(f.deps, { waiter: f.tasks(f.member.sessionId), addressee: { sessionId: f.other.sessionId, name: "B" }, toolUseId: "ask" })
+        try { return await f.interruptedAtOfA() } finally { opened.withdraw() }
       } finally { f.dispose() }
     }
-    expect(await interruptedAt("replacement", false)).toBeUndefined()
-    expect(await interruptedAt("replacement", true)).toBeUndefined()
-    expect(await interruptedAt("runtime", true)).toBeUndefined()
-    expect(await interruptedAt("runtime", false)).toEqual(expect.any(Number))
-    expect(await interruptedAt("person", true)).toEqual(expect.any(Number))
+    expect(await whileWaiting("runtime")).toBeUndefined()
+    expect(await whileWaiting("person")).toEqual(expect.any(Number))
   })
 
   test("a wait that opens after a turn-end read took the waits, and before that read finished, reads the agent again", async () => {

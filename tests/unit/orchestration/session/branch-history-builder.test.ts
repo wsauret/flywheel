@@ -17,32 +17,7 @@ function message(id: string, parentId: string | null, entryMessage: MessageEntry
 }
 
 describe("TreeBlockProjection branch fold", () => {
-  it("folds user, assistant, tool, and compaction entries in tree order with stable ids", () => {
-    const entries: ConversationEntry[] = [
-      message("u1", null, { kind: "user", content: "run it" }),
-      message("a1", "u1", {
-        kind: "assistant",
-        content: [
-          { type: "text", text: "Running." },
-          { type: "tool_use", id: "toolu_1", name: "bash", input: { command: "echo ok" } },
-        ],
-      }),
-      message("r1", "a1", { kind: "toolResult", toolUseId: "toolu_1", content: [{ type: "text", text: "ok" }] }),
-      { id: "c1", parentId: "r1", timestamp: T0, kind: "compaction", summary: "summary", retainedMessages: [], sourceLeafId: "r1", tokensBefore: 100, tokensAfter: 10 },
-    ]
-
-    const builder = new TreeBlockProjection({ executionCwd: CWD })
-    for (const entry of entries) builder.add(entry)
-    const blocks = builder.snapshot()
-
-    expect(blocks.map((block) => block.kind)).toEqual(["userMessage", "text", "tool", "system"])
-    expect(blocks.map((block) => "id" in block ? block.id : undefined)).toEqual(["u1", "a1:0", "toolu_1", "c1"])
-    const tool = blocks[2]
-    if (tool?.kind !== "tool") throw new Error("expected tool block")
-    expect(tool.status).toBe("completed")
-  })
-
-  it("matches the batch fold after every supported entry kind is added incrementally", () => {
+  it("folds mixed entries in tree order with stable ids after each append", () => {
     const entries: ConversationEntry[] = [
       message("u1", null, { kind: "user", content: "inspect" }),
       message("a1", "u1", { kind: "assistant", content: [
@@ -69,6 +44,18 @@ describe("TreeBlockProjection branch fold", () => {
       for (const prior of entries.slice(0, index + 1)) batch.add(prior)
       expect(builder.snapshot()).toEqual(batch.snapshot())
     }
+
+    expect(builder.snapshot()).toMatchObject([
+      { kind: "userMessage", id: "u1", content: "inspect" },
+      { kind: "text", id: "a1:1", content: "Working." },
+      { kind: "thinking", id: "a1:2", content: "chain" },
+      { kind: "system", id: "a1:3", message: "[image: image/png]" },
+      { kind: "tool", id: "toolu_all", status: "completed", content: "ok" },
+      { kind: "system", id: "s1", message: "system" },
+      { kind: "system", id: "cs1", message: "summary" },
+      { kind: "system", id: "c1", message: expect.stringContaining("Context compacted") },
+      { kind: "system", id: "b1", message: "Branch summary: branch" },
+    ])
   })
 
   it("keeps a review notice one system block that carries its skill mutations", async () => {
@@ -128,11 +115,10 @@ describe("TreeBlockProjection branch fold", () => {
       message("a2", "r1", { kind: "assistant", content: [{ type: "tool_use", id: "toolu_dup", name: "bash", input: { command: "two" } }] }),
       message("r2", "a2", { kind: "toolResult", toolUseId: "toolu_dup", content: [{ type: "text", text: "two" }] }),
     ]
-    const builder = new TreeBlockProjection({ executionCwd: CWD })
-    for (const entry of entries) builder.add(entry)
-
-    expect(builder.snapshot()).toEqual(branchBlocks(entries, { executionCwd: CWD }))
-    expect(builder.snapshot().map((block) => "id" in block ? block.id : undefined)).toEqual(["toolu_dup", "toolu_dup#2"])
+    expect(branchBlocks(entries, { executionCwd: CWD })).toMatchObject([
+      { id: "toolu_dup", status: "completed", content: "one" },
+      { id: "toolu_dup#2", status: "completed", content: "two" },
+    ])
   })
 
   it("re-settles only known tools when result meta and subagent runs arrive late", () => {
@@ -173,8 +159,12 @@ describe("TreeBlockProjection branch fold", () => {
       message("a2", "u2", { kind: "assistant", content: "second answer" }),
     ], { executionCwd: CWD })
 
-    expect(blocks.map((block) => block.kind)).toEqual(["userMessage", "text", "userMessage", "text"])
-    expect(blocks.filter((block) => block.kind === "text").map((block) => block.content)).toEqual(["first answer", "second answer"])
+    expect(blocks).toMatchObject([
+      { kind: "userMessage", id: "u1", content: "first prompt" },
+      { kind: "text", id: "a1", content: "first answer" },
+      { kind: "userMessage", id: "u2", content: "second prompt" },
+      { kind: "text", id: "a2", content: "second answer" },
+    ])
   })
 
   it("throws on malformed Flywheel-owned tree entries", () => {
@@ -189,21 +179,6 @@ describe("TreeBlockProjection branch fold", () => {
     expect(() => branchBlocks([
       message("bad-result", null, { kind: "toolResult", toolUseId: "missing_tool", content: [{ type: "text", text: "orphan" }] }),
     ], { executionCwd: CWD })).toThrow(/Malformed session tree toolResult bad-result: missing\/mismatched toolUseId missing_tool/)
-  })
-
-  it("rebuilds cursor state deterministically", () => {
-    const entries = [
-      message("u1", null, { kind: "user", content: "one" }),
-      message("a1", "u1", { kind: "assistant", content: "two" }),
-      message("u2", "a1", { kind: "user", content: "three" }),
-      message("a2", "u2", { kind: "assistant", content: "four" }),
-    ]
-
-    const first = branchBlocks(entries, { executionCwd: CWD })
-    const second = branchBlocks(entries, { executionCwd: CWD })
-
-    expect(second).toEqual(first)
-    expect(first.map((block) => "id" in block ? block.id : undefined)).toEqual(["u1", "a1", "u2", "a2"])
   })
 
   it("projects current and historical process-management calls as no blocks", () => {
@@ -233,8 +208,7 @@ describe("TreeBlockProjection branch fold", () => {
     ]
     const full = branchBlocks(entries, { executionCwd: CWD })
 
-    expect(full.some((block) => "id" in block && block.id === "background_blocked")).toBe(false)
-    expect(full.some((block) => block.kind === "userMessage" && block.content === "Background task is not ready")).toBe(false)
+    expect(full).toMatchObject([{ kind: "text", id: "blocked-a2", content: "done" }])
   })
 
   it("projects a tool_use with leading text as two blocks", () => {

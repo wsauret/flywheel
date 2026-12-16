@@ -77,12 +77,14 @@ describe("Windows contained path validation", () => {
     withDirectory(pathBackend(), (directory) => {
       for (const method of ["openChild", "openExistingChild"] as const) {
         for (const [name, code] of [["linked", "ELOOP"], ["file", "ENOTDIR"]] as const) {
-          expect(() => directory[method](name)).toThrow(ContainedPathError);
+          let failure: unknown;
           try {
-            directory[method](name);
+            directory[method](name)?.close();
           } catch (error) {
-            expect(error).toMatchObject({ code });
+            failure = error;
           }
+          expect(failure, `${method}(${name})`).toBeInstanceOf(ContainedPathError);
+          expect(failure).toMatchObject({ code });
         }
       }
       expect(directory.openExistingChild("missing")).toBeUndefined();
@@ -90,10 +92,11 @@ describe("Windows contained path validation", () => {
   });
 
   it("rejects separators, drive syntax, absolute names, and ADS names", () => {
-    const backend = pathBackend();
-    for (const name of ["folder\\name", "folder/name", "C:stream", "C:\\file", "/absolute", "\\absolute", "file:stream"]) {
-      expect(() => withDirectory(backend, (directory) => directory.writeFile(name, "nope"))).toThrow();
-    }
+    withDirectory(pathBackend(), (directory) => {
+      for (const name of ["folder\\name", "folder/name", "C:stream", "C:\\file", "/absolute", "\\absolute", "file:stream"]) {
+        expect(() => directory.writeFile(name, "nope"), name).toThrow();
+      }
+    });
     expect(readdirSync(base)).toEqual([]);
   });
 
@@ -139,26 +142,28 @@ describe("Windows link publication", () => {
   it("reads either separator and trailing white space, as the launcher reads them, and names nothing for a target that is not there", () => {
     mkdirSync(join(base, "build"));
     writeFileSync(join(base, "current"), "build\r\n");
-    const backend = pathBackend();
-    const linked = withDirectory(backend, (directory) => directory.openLinkedChild("current"));
-    linked?.close();
-    expect(linked).toBeDefined();
+    withDirectory(pathBackend(), (directory) => {
+      const linked = directory.openLinkedChild("current");
+      linked?.close();
+      expect(linked).toBeDefined();
 
-    writeFileSync(join(base, "current"), "missing");
-    expect(withDirectory(backend, (directory) => directory.openLinkedChild("current"))).toBeUndefined();
-    expect(withDirectory(backend, (directory) => directory.openLinkedChild("absent"))).toBeUndefined();
+      writeFileSync(join(base, "current"), "missing");
+      expect(directory.openLinkedChild("current")).toBeUndefined();
+      expect(directory.openLinkedChild("absent")).toBeUndefined();
+    });
   });
 
   it("rejects absolute, traversing, and Windows-form link targets, written or read", () => {
-    const backend = pathBackend();
-    for (const target of ["", "/absolute", "C:\\outside", "../outside", "build/../outside", "build\\outside", "build:stream"]) {
-      expect(() => withDirectory(backend, (directory) => directory.publishLink(".pending", "current", target))).toThrow();
-    }
-    expect(readdirSync(base)).toEqual([]);
-    for (const text of ["..\\outside", "C:\\outside", "\\\\server\\share"]) {
-      writeFileSync(join(base, "current"), text);
-      expect(() => withDirectory(backend, (directory) => directory.openLinkedChild("current"))).toThrow();
-    }
+    withDirectory(pathBackend(), (directory) => {
+      for (const target of ["", "/absolute", "C:\\outside", "../outside", "build/../outside", "build\\outside", "build:stream"]) {
+        expect(() => directory.publishLink(".pending", "current", target), JSON.stringify(target)).toThrow();
+      }
+      expect(readdirSync(base)).toEqual([]);
+      for (const text of ["..\\outside", "C:\\outside", "\\\\server\\share"]) {
+        writeFileSync(join(base, "current"), text);
+        expect(() => directory.openLinkedChild("current"), text).toThrow();
+      }
+    });
   });
 
   it("replaces the pointer only through its bounded rename, and leaves it whole when that rename fails", () => {

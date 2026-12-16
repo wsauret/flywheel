@@ -81,7 +81,7 @@ describe("useClickToggle arming (click = down + up on the same element)", () => 
     }
   })
 
-  it("toggles on mouse-up only after a mouse-down armed it", async () => {
+  it("consumes one armed release and cancels the next press on mouse-out", async () => {
     const { hook, press, toggles, dispose } = await mountPressedToggle("body", () => true)
     try {
       const bareUp = press()
@@ -94,31 +94,17 @@ describe("useClickToggle arming (click = down + up on the same element)", () => 
       hook.handlers.onMouseUp(click)
       expect(toggles()).toBe(1)
       expect(click.propagationStopped).toBe(true)
-    } finally {
-      dispose()
-    }
-  })
 
-  it("consumes the armed state: a second mouse-up does not toggle", async () => {
-    const { hook, press, toggles, dispose } = await mountPressedToggle("body", () => true)
-    try {
-      hook.handlers.onMouseDown(press())
-      hook.handlers.onMouseUp(press())
-      hook.handlers.onMouseUp(press())
+      const repeated = press()
+      hook.handlers.onMouseUp(repeated)
+      expect(repeated.propagationStopped).toBe(false)
       expect(toggles()).toBe(1)
-    } finally {
-      dispose()
-    }
-  })
 
-  it("disarms on mouse-out, so a release after leaving the element never toggles", async () => {
-    const { hook, press, toggles, dispose } = await mountPressedToggle("body", () => true)
-    try {
       hook.handlers.onMouseDown(press())
       hook.handlers.onMouseOut(press())
       const up = press()
       hook.handlers.onMouseUp(up)
-      expect(toggles()).toBe(0)
+      expect(toggles()).toBe(1)
       expect(up.propagationStopped).toBe(false)
     } finally {
       dispose()
@@ -336,47 +322,31 @@ describe("useClickToggle body area", () => {
     return { ...result, hooks, toggles }
   }
 
-  it("toggles on every cell of a body, while the blank space beside a header does nothing", async () => {
+  it("highlights and toggles blank cells in the innermost body, never in a header", async () => {
     const result = await mountNested()
     try {
+      await result.mockMouse.moveTo(3, 4)
+      expect(result.hooks.inner.hovered()).toBe(true)
+      await result.mockMouse.moveTo(12, 3)
+      expect(result.hooks.inner.hovered()).toBe(true)
+      await result.mockMouse.moveTo(10, 0)
+      expect(result.hooks.inner.hovered()).toBe(false)
+      expect(result.hooks.outer.hovered()).toBe(false)
       await result.mockMouse.click(10, 0)
       expect(result.toggles).toEqual({ outer: 0, inner: 0 })
       // After the glyphs of "out", and on the body's padding column.
       for (const [x, y] of [[10, 1], [0, 1]] as const) await result.mockMouse.click(x, y)
       expect(result.toggles).toEqual({ outer: 2, inner: 0 })
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
-  it("gives a click to the innermost body under the pointer, and the space beside a nested heading to the enclosing body", async () => {
-    const result = await mountNested()
-    try {
       // After "ab", then the blank line between "ab" and "cd".
       for (const [x, y] of [[10, 3], [3, 4]] as const) await result.mockMouse.click(x, y)
-      expect(result.toggles).toEqual({ outer: 0, inner: 2 })
+      expect(result.toggles).toEqual({ outer: 2, inner: 2 })
       await result.mockMouse.click(10, 2)
-      expect(result.toggles).toEqual({ outer: 1, inner: 2 })
+      expect(result.toggles).toEqual({ outer: 3, inner: 2 })
     } finally {
       result.renderer.destroy()
     }
   })
 
-  it("highlights over a blank body line as over its text", async () => {
-    const result = await mountNested()
-    try {
-      const hovered: [boolean, boolean][] = []
-      // The blank line, the space after "ab", then the space after "head".
-      for (const [x, y] of [[3, 4], [12, 3], [10, 0]] as const) {
-        await result.mockMouse.moveTo(x, y)
-        hovered.push([result.hooks.inner.hovered(), result.hooks.outer.hovered()])
-      }
-      expect(hovered.map(([inner]) => inner)).toEqual([true, true, false])
-      expect(hovered[2]).toEqual([false, false])
-    } finally {
-      result.renderer.destroy()
-    }
-  })
 })
 
 async function selectableBody(clickable = true) {

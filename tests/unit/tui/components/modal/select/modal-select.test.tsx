@@ -18,45 +18,11 @@ function option(id: string): ModalSelectOption<string> {
 
 describe("ModalSelect", () => {
 
-  it("marks clipped option rows with a truncation marker", async () => {
-    const resultModel: FilteredResult<string> = {
-      rows: [{
-        kind: "option",
-        id: "long",
-        rowIndex: 0,
-        option: { id: "long", title: "Settings", value: "long", description: "A description that cannot fit" },
-      }],
-      totalMatches: 1,
-      capped: false,
-    }
-    const result = await testRender(() => (
-      <ThemeProvider mode="dark">
-        <ModalFrame title="Select" width={24} onClose={() => {}}>
-          <ModalSelect
-            result={resultModel}
-            cursor={0}
-            theme={theme}
-            listMaxHeight={2}
-            onRowClick={() => {}}
-            footerRows={["Enter open"]}
-          />
-        </ModalFrame>
-      </ThemeProvider>
-    ), { width: 24, height: 10 })
-
-    try {
-      await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("...")
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
-  it("aligns titles across current, status-icon, and plain rows", async () => {
+  it("aligns current, status-icon and plain titles and marks a clipped description", async () => {
     const resultModel: FilteredResult<string> = {
       rows: [
         { kind: "option", id: "current", rowIndex: 0, option: option("current") },
-        { kind: "option", id: "create", rowIndex: 1, option: { ...option("create"), statusIcon: "+" } },
+        { kind: "option", id: "create", rowIndex: 1, option: { ...option("create"), statusIcon: "+", description: "A description that cannot fit within the remaining width of the option row" } },
         { kind: "option", id: "plain", rowIndex: 2, option: { ...option("plain"), description: "description", rightDetail: "detail" } },
       ],
       totalMatches: 3,
@@ -73,15 +39,17 @@ describe("ModalSelect", () => {
     try {
       await result.renderOnce()
       const lines = result.captureCharFrame().split("\n")
+      expect(lines.find((line) => line.includes("create"))).toContain("...")
       const columnOf = (title: string): number => (lines.find((line) => line.includes(title)) ?? "").indexOf(title)
       expect(columnOf("create")).toBe(columnOf("current"))
       expect(columnOf("plain")).toBe(columnOf("current"))
-      const spans = result.captureSpans().lines.flatMap((line) => line.spans)
+      const styled = result.captureSpans().lines
+      const spans = styled.flatMap((line) => line.spans)
       const spanWith = (text: string) => spans.find((span) => span.text.includes(text))
       const dim = createTextAttributes({ dim: true })
       expect(spanWith("current")?.fg.equals(theme.text)).toBe(true)
       expect(spanWith("plain")?.fg.equals(theme.textSubtle)).toBe(true)
-      const plainSpans = result.captureSpans().lines.find((line) => line.spans.some((span) => span.text.includes("plain")))?.spans ?? []
+      const plainSpans = styled.find((line) => line.spans.some((span) => span.text.includes("plain")))?.spans ?? []
       for (const text of ["plain", "hint", "description", "detail"]) {
         const span = plainSpans.find((candidate) => candidate.text.includes(text))
         expect(span).toBeDefined()

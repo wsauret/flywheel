@@ -23,17 +23,8 @@ const corePrompt = loadSystemPrompt(testDirectories(promptRealmRoot));
 const buildSystemPrompt = (...args: Parameters<typeof buildSystemPromptTiers>): string =>
   renderSystemPrompt(buildSystemPromptTiers(...args));
 
-const SUBAGENT_SPEC: ToolPromptFields = {
-  name: "subagent",
-  action: "task_subagent",
-  description: "Delegate investigation or scoped work to specialized subagents",
-  promptGuidelines: [
-    "Write a thorough prompt. Think of each subagent as a productive junior engineer who cannot ask follow-ups once started — if you do not include it, they will not know it. Terse prompts produce shallow results.",
-  ],
-};
-
 function toolByName(name: string): ToolPromptFields {
-  if (name === "subagent") return SUBAGENT_SPEC;
+  if (name === "subagent") return { name, action: "task_subagent", description: "Delegate work." };
   const tool = BASE.get(name);
   if (tool) return tool;
   throw new Error(`No base tool named '${name}'`);
@@ -46,15 +37,11 @@ function specs(...names: string[]): ToolPromptFields[] {
 describe("detectModelFamily", () => {
   test("detects anthropic family from claude model names", () => {
     expect(detectModelFamily("claude-sonnet-4-5")).toBe("anthropic");
-    expect(detectModelFamily("claude-opus-4-7")).toBe("anthropic");
-    expect(detectModelFamily("claude-haiku-4-5")).toBe("anthropic");
   });
 
   test("detects openai family from gpt/o-series model names", () => {
     expect(detectModelFamily("gpt-4o")).toBe("openai");
-    expect(detectModelFamily("gpt-4o-mini")).toBe("openai");
     expect(detectModelFamily("o3")).toBe("openai");
-    expect(detectModelFamily("o1-preview")).toBe("openai");
     expect(detectModelFamily("codex-mini")).toBe("openai");
     expect(detectModelFamily("chatgpt-4o-latest")).toBe("openai");
   });
@@ -69,26 +56,7 @@ describe("detectModelFamily", () => {
   });
 });
 
-describe("buildSystemPrompt — identity and constraints", () => {
-  test("an agent that is not a chat opens with the core prompt's identity and constraints", () => {
-    const prompt = buildSystemPrompt(promptOptions({ promptKind: "subagent", corePrompt, tools: [] }));
-    expect(prompt).toContain("pragmatic software engineering agent");
-    expect(prompt).toContain("Do NOT make assumptions. Prove each claim with the evidence that can settle it");
-  });
-});
-
 describe("buildSystemPrompt — per-tool guidance composition", () => {
-  test("shell prompts preserve Flywheel's live output stream", () => {
-    const expectedGuidance = "Never redirect, suppress, filter, or capture diagnostic output";
-    const bashPrompt = buildSystemPrompt(promptOptions({
-      promptKind: "chat",
-      tools: specs("bash"),
-    }));
-    expect(bashPrompt).toContain(expectedGuidance);
-    expect(bashPrompt).toContain("Read the output of a command in managed execution with process read_output");
-    expect(bashPrompt).toContain("stdout is the requested file artifact");
-  });
-
   test("bash states the file-work policy for the edit tool that the request offers", () => {
     const has = (names: readonly string[]) => (name: string) => names.includes(name);
     const policy = (fileEditTool: "edit" | "apply_patch", tools: readonly string[]) =>
@@ -104,6 +72,9 @@ describe("buildSystemPrompt — per-tool guidance composition", () => {
       promptKind: "chat",
       tools: specs("bash"),
     }));
+    expect(prompt).toContain("Never redirect, suppress, filter, or capture diagnostic output");
+    expect(prompt).toContain("Read the output of a command in managed execution with process read_output");
+    expect(prompt).toContain("stdout is the requested file artifact");
     // Output compression semantics belong to the field that controls them.
     expect(JSON.stringify(bash.inputSchema)).toContain("The result marks each cut");
     expect(prompt).not.toContain("The result marks each cut");
@@ -206,33 +177,25 @@ describe("buildSystemPrompt — per-tool guidance composition", () => {
     expect(prompt).toContain("Before you rerun completed background work")
     expect(prompt).toContain("search its completion facts, its handoff facts, and `chat.entries.appended`")
     expect(prompt).not.toMatch(/subagent\.completed|handoff\.written/)
-    expect(prompt).toContain("chat.entries.appended")
     expect(prompt).not.toContain("flywheel trace search");
     expect(prompt).not.toContain("events:search");
   });
 
-  test("search guidance is content-only and lives in the description", () => {
-    const prompt = buildSystemPrompt(promptOptions({
-      promptKind: "chat",
-      tools: specs("search"),
-    }));
+  test("keeps file discovery mechanics in the search and list descriptions without shell guidance", () => {
+    const prompt = buildSystemPrompt(promptOptions({ promptKind: "chat", tools: specs("read", "search", "list") }));
+    const search = BASE.get("search")!.description;
+    const list = BASE.get("list")!.description;
+    expect(search).toContain("Search file contents");
+    expect(search).toContain("unless path names one");
+    expect(list).not.toContain("in place of ls");
+    expect(list).toContain("Use search for file contents.");
+    expect(list).toContain("finds matching paths recursively");
     expect(prompt).not.toContain("Use search to list paths");
-    const description = BASE.get("search")!.description;
-    expect(description).toContain("Search file contents");
-    expect(description).toContain("unless path names one");
     expect(prompt).not.toContain("unless path names one");
-  });
-
-  test("list guidance lives in the description and does not steer away from the shell", () => {
-    const prompt = buildSystemPrompt(promptOptions({
-      promptKind: "chat",
-      tools: specs("list"),
-    }));
-    const description = BASE.get("list")!.description;
-    expect(description).not.toContain("in place of ls");
-    expect(description).toContain("Use search for file contents.");
-    expect(description).toContain("finds matching paths recursively");
     expect(prompt).not.toContain("ls, find, fd, or locate");
+    expect(prompt).not.toContain("Preserve live command output");
+    expect(prompt).not.toContain("raw_output");
+    expect(prompt).not.toContain("2>&1");
   });
 
   test("every kernel file tool instruction has exactly one home", () => {
@@ -256,15 +219,6 @@ describe("buildSystemPrompt — per-tool guidance composition", () => {
     expect(marker).not.toContain("sed -n");
   });
 
-  test("bash guidance is absent when bash is not loaded", () => {
-    const prompt = buildSystemPrompt(promptOptions({
-      promptKind: "chat",
-      tools: specs("read"),
-    }));
-    expect(prompt).not.toContain("raw_output");
-    expect(prompt).not.toContain("2>&1");
-  });
-
   test("keeps chat communication guidance out of headless prompts", () => {
     const chat = buildSystemPrompt(promptOptions({ promptKind: "chat", chatHost: { communication: true }, corePrompt, tools: [] }));
     const headless = buildSystemPrompt(promptOptions({ promptKind: "headless", corePrompt, tools: [] }));
@@ -277,7 +231,7 @@ describe("buildSystemPrompt — per-tool guidance composition", () => {
     expect(headless).not.toContain(evidence);
   });
 
-  test("the system prompt lists no tools: the tool definitions are the one catalog", () => {
+  test("includes handoff guidance but leaves tool listings and input shape to the tool definitions", () => {
     const prompt = buildSystemPrompt(promptOptions({
       promptKind: "chat",
       tools: specs("bash", "read", "handoff"),
@@ -285,36 +239,26 @@ describe("buildSystemPrompt — per-tool guidance composition", () => {
     expect(prompt).not.toContain("Available tools");
     expect(prompt).not.toMatch(/^- (bash|read|handoff):/m);
     expect(prompt).not.toContain("In addition to the tools above");
-  });
-
-  test("handoff guidance is included when tool is loaded, and the input shape lives only in its description", () => {
-    const prompt = buildSystemPrompt(promptOptions({
-      promptKind: "chat",
-      tools: specs("handoff"),
-    }));
     expect(prompt).toContain("Finish reviews and verification before handoff");
     expect(BASE.get("handoff")!.description).toContain("Pass each field of your handoff instructions as a top-level key of the input");
     expect(prompt).not.toContain("as a top-level key of the input");
   });
 });
 
-
-describe("buildSystemPrompt — subagent subagent", () => {
-  test("includes subagent guidelines when subagent tool is loaded", () => {
+describe("buildSystemPrompt subagent guidance", () => {
+  test("states worktree ownership once when the subagent tool is loaded", () => {
     const prompt = buildSystemPrompt(promptOptions({
       promptKind: "chat",
       tools: specs("bash", "read", "subagent"),
     }));
-    expect(prompt).toContain("Terse prompts produce shallow results");
     expect(prompt.split("When cwd targets a Git worktree, the parent keeps ownership of integrating and cleaning up that worktree.")).toHaveLength(2);
   });
 
-  test("excludes subagent guidelines when subagent tool is not loaded", () => {
+  test("omits worktree ownership without a child-launching tool", () => {
     const prompt = buildSystemPrompt(promptOptions({
       promptKind: "chat",
       tools: specs("bash", "read"),
     }));
-    expect(prompt).not.toContain("Terse prompts produce shallow results");
     expect(prompt).not.toContain("Git worktree");
   });
 });

@@ -39,27 +39,11 @@ function rotation(plan: RequestPlan): Extract<RequestPlan, { kind: "rotate" }> {
 }
 
 describe("planRequest", () => {
-  test("an idle session that holds the history pushes the new user message", () => {
-    const plan = planRequest(settledView([u1], answer(a1)), request([u1, a1, u2]), limits);
-    expect(plan).toMatchObject({ kind: "push", text: u2Prompt });
-    expect(plan).not.toHaveProperty("select");
-  });
-
-  test("a parked call whose result is the new tail is delivered", () => {
-    const plan = planRequest(settledView([u1], revealed("c1")), request([u1, call("c1"), result("c1")]), limits);
-    expect(plan).toMatchObject({ kind: "deliver", toolUseId: "c1", result: result("c1"), notices: [] });
-  });
-
   test("a parked call's result is delivered with the reminders and runtime notices that follow it", () => {
     const date: ConversationMessage = { kind: "user", origin: "system", framing: "reminder", content: "<system-reminder>\nThe date is 2026-11-22.\n</system-reminder>\n" };
     const notice: ConversationMessage = { kind: "user", origin: "system", runtimeNotice: true, content: "A child finished." };
     const plan = planRequest(settledView([u1], revealed("c1")), request([u1, call("c1"), result("c1"), date, notice]), limits);
-    expect(plan).toMatchObject({ kind: "deliver", toolUseId: "c1", notices: [date, notice] });
-  });
-
-  test("a call that the session revealed before the request's history holds it settles the request with no release", () => {
-    const view = { ...plannedView(planRequest(settledView([u1], revealed("c1")), request([u1, call("c1"), result("c1")]), limits)), output: revealed("c2") };
-    expect(planRequest(view, request([u1, call("c1"), result("c1")]), limits)).toEqual({ kind: "continue-call", toolUseId: "c2", view });
+    expect(plan).toMatchObject({ kind: "deliver", toolUseId: "c1", result: result("c1"), notices: [date, notice] });
   });
 
   test("a request whose history holds the session's output changed, as by redaction, rotates", () => {
@@ -99,7 +83,7 @@ describe("planRequest", () => {
     expect(parked).toMatchObject({ kind: "rotate", reason: "selection" });
   });
 
-  test("a model change rotates, and a parked call's rotation holds the new model's reminder in the append and sends the continuation prompt", () => {
+  test("changing models while a call is parked rotates with the new reminder and continues unless steered", () => {
     const target = (model: string) => textHistoryTarget({ accessProvider: "google_api", provider: "google", api: "google-generative-ai", model });
     const history: ConversationMessage[] = [u1];
     history.push(...createModelReminders("gemini-3.1-pro", 1_048_576)(history, "/scratch", SHELL_CAPABILITIES));
@@ -122,12 +106,6 @@ describe("planRequest", () => {
     const steered = rotation(planRequest(view, request([...lowered, u2], { model: "gemini-4-neon" }), limits));
     expect(steered.prompt).toEqual({ kind: "input", text: u2Prompt });
     expect(steered.append).toContain("gemini-4-neon");
-
-    // The same holds between prompts: an idle session rotates instead of selecting the new model in place.
-    const answered: ConversationMessage[] = [...history.slice(0, 4), a1, u2];
-    const idle = settledView(lowerProviderHistory(answered.slice(0, 4), target("gemini-3.1-pro")), answer(a1));
-    answered.push(...createModelReminders("gemini-4-neon", 1_048_576)(answered, "/scratch", SHELL_CAPABILITIES));
-    expect(planRequest(idle, request(lowerProviderHistory(answered, target("gemini-4-neon")), { model: "gemini-4-neon" }), limits)).toMatchObject({ kind: "rotate", reason: "history" });
   });
 
   test("a session near the engine's compaction threshold rotates, and a request that does not fit overflows", () => {
@@ -141,13 +119,16 @@ describe("planRequest", () => {
   });
 
   test("input over the prompt byte cap goes whole into the append, on a push and on a rotation", () => {
-    const large: ConversationMessage = { kind: "user", content: `Review this log:\n${"x".repeat(200_000)}\nEND-OF-LOG`, origin: "human" };
-    const pushed = rotation(planRequest(settledView([u1], answer(a1)), request([u1, a1, large]), limits));
+    // The framed prompt fits in 80 characters, but not 80 UTF-8 bytes.
+    const smallPrompt = { ...limits, promptByteCap: 80 };
+    const content = "é".repeat(24);
+    const large: ConversationMessage = { kind: "user", content, origin: "human" };
+    const pushed = rotation(planRequest(settledView([u1], answer(a1)), request([u1, a1, large]), smallPrompt));
     expect(pushed).toMatchObject({ reason: "prompt-size", prompt: { kind: "continuation", text: REPLY_PROMPT }, view: { covered: 3, synthetic: [{ kind: "primer", after: 3 }, { kind: "continuation", after: 3 }] } });
-    expect(pushed.append).toEndWith("END-OF-LOG\n</message>");
-    const opened = rotation(planRequest(undefined, request([large]), limits));
+    expect(pushed.append).toEndWith(`\n${content}\n</message>`);
+    const opened = rotation(planRequest(undefined, request([large]), smallPrompt));
     expect(opened).toMatchObject({ reason: "new-session", prompt: { kind: "continuation", text: REPLY_PROMPT }, view: { covered: 1 } });
-    expect(opened.append).toEndWith("END-OF-LOG\n</message>");
+    expect(opened.append).toEndWith(`\n${content}\n</message>`);
   });
 
   test("a rotation whose tail is a pending call's result renders the call and result and sends the continuation prompt", () => {

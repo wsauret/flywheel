@@ -206,7 +206,7 @@ describe("selection drag across shell regions", () => {
     }
   })
 
-  it("scrolls downward and selects off-screen transcript text over the composer", async () => {
+  it("selects off-screen text over the composer and stops scrolling on release", async () => {
     const { result, scrollbox, composerY } = await mountShellSurface()
     try {
       const before = scrollbox.scrollTop
@@ -216,15 +216,24 @@ describe("selection drag across shell regions", () => {
 
       await result.mockMouse.pressDown(start.x, start.y)
       await result.mockMouse.moveTo(start.x, composerY + 1)
-      for (let frame = 0; frame < 10; frame += 1) {
-        updateFrame(scrollbox, 100)
-        await result.renderOnce()
-      }
+      // Leave room below the selection so reaching the end cannot mask a missed release.
+      updateFrame(scrollbox, 200)
+      await result.renderOnce()
 
       const selected = result.renderer.getSelection()?.getSelectedText() ?? ""
       expect(scrollbox.scrollTop).toBeGreaterThan(before)
       expect(transcriptRowRange(selected).max).toBeGreaterThan(visibleRange.max)
       expect(selected).not.toContain("COMPOSER SHOULD NOT COPY")
+      const releasedAt = scrollbox.scrollTop
+      expect(releasedAt).toBeLessThan(scrollbox.scrollHeight - scrollbox.viewport.height)
+      await result.mockMouse.release(start.x, composerY + 1)
+      updateFrame(scrollbox, 1_000)
+      expect(scrollbox.scrollTop).toBe(releasedAt)
+
+      await result.mockMouse.pressDown(4, composerY + 1)
+      await result.mockMouse.moveTo(4, scrollbox.y + scrollbox.height - 1)
+      updateFrame(scrollbox, 1_000)
+      expect(scrollbox.scrollTop).toBe(releasedAt)
     } finally {
       result.renderer.destroy()
     }
@@ -251,34 +260,6 @@ describe("selection drag across shell regions", () => {
       expect(selected).not.toContain("HEADER SHOULD NOT COPY")
     } finally {
       result.renderer.destroy()
-    }
-  })
-
-  it("stops on release and ignores drags that start in the composer", async () => {
-    const first = await mountShellSurface()
-    try {
-      const start = visibleTranscriptCoordinates(first.result)[0]
-      if (!start) throw new Error("No visible transcript row")
-      await first.result.mockMouse.pressDown(start.x, start.y)
-      await first.result.mockMouse.moveTo(start.x, first.composerY + 1)
-      updateFrame(first.scrollbox, 200)
-      const releasedAt = first.scrollbox.scrollTop
-      await first.result.mockMouse.release(start.x, first.composerY + 1)
-      updateFrame(first.scrollbox, 1_000)
-      expect(first.scrollbox.scrollTop).toBe(releasedAt)
-    } finally {
-      first.result.renderer.destroy()
-    }
-
-    const second = await mountShellSurface()
-    try {
-      const before = second.scrollbox.scrollTop
-      await second.result.mockMouse.pressDown(4, second.composerY + 1)
-      await second.result.mockMouse.moveTo(4, second.scrollbox.y + second.scrollbox.height - 1)
-      updateFrame(second.scrollbox, 1_000)
-      expect(second.scrollbox.scrollTop).toBe(before)
-    } finally {
-      second.result.renderer.destroy()
     }
   })
 

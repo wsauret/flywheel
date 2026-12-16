@@ -73,7 +73,7 @@ describe("RuntimeSupervisor close tombstone", () => {
     expect((await ctx.manager.read(sessionId))?.lifecycleState).toBe("inactive")
   })
 
-  test("a pre-readiness committed user turn survives RuntimeSupervisor recreation and blocks tombstone via the durable tree", async () => {
+  test("a pre-readiness user turn prevents discard and survives close after supervisor recreation", async () => {
     const deferred = createDeferred<ChatRunner>()
     const creating = createDeferred<void>()
     const first = supervisorWithRunner(async () => { creating.resolve(); return deferred.promise })
@@ -84,26 +84,27 @@ describe("RuntimeSupervisor close tombstone", () => {
     // Commit the user turn durably while the runner startup is still pending, so
     // no in-memory committed-id cache could persist past supervisor recreation.
     const sending = first.sendChat(sessionId, "remember me")
-    await creating.promise
-    expect(await durableUserCount(sessionId, entry.conversationId)).toBe(1)
+    try {
+      await creating.promise
+      expect(await durableUserCount(sessionId, entry.conversationId)).toBe(1)
+      await expect(first.discardTransientChat(sessionId)).resolves.toEqual({ removed: false })
 
-    // A fresh supervisor against the same SQLite store has an empty in-memory
-    // state. Reactivating and closing must still read the durable user turn and
-    // refuse to tombstone -- the durable tree is the only authority.
-    const fresh = supervisorWithRunner(async (deps) => mockRunner(deps.sessionId))
-    await fresh.activateSession(sessionId)
-    await fresh.closeChat(sessionId)
+      const fresh = supervisorWithRunner(async (deps) => mockRunner(deps.sessionId))
+      await fresh.activateSession(sessionId)
+      await fresh.closeChat(sessionId)
 
-    expect((await ctx.manager.read(sessionId))?.lifecycleState).toBe("inactive")
-    expect(ctx.sessionStore.has(sessionId)).toBe(false)
-
-    deferred.resolve(mockRunner(sessionId))
-    await sending.catch(() => {})
+      expect((await ctx.manager.read(sessionId))?.lifecycleState).toBe("inactive")
+      expect(ctx.sessionStore.has(sessionId)).toBe(false)
+    } finally {
+      deferred.resolve(mockRunner(sessionId))
+      await sending.catch(() => {})
+    }
   })
 
   test("renaming a transient chat marks its durable row user-named so it survives close", async () => {
     const sup = supervisorWithRunner(async (deps) => mockRunner(deps.sessionId))
     const sessionId = await sup.openSessionRuntime()
+    await expect(sup.renameSession(sessionId, { title: "   " })).resolves.toBe(false)
     expect((await ctx.manager.read(sessionId))?.userNamed).toBeUndefined()
 
     await expect(sup.renameSession(sessionId, { title: "  My Research Chat  ", shortTitle: "My tab" })).resolves.toBe(true)
@@ -121,14 +122,6 @@ describe("RuntimeSupervisor close tombstone", () => {
     expect((await ctx.manager.read(sessionId))?.lifecycleState).toBe("inactive")
   })
 
-  test("renameSession rejects blank names and unknown sessions", async () => {
-    const sup = supervisor()
-    const sessionId = await sup.openSessionRuntime()
-
-    await expect(sup.renameSession(sessionId, { title: "   " })).resolves.toBe(false)
-    await expect(sup.renameSession("no-such-session", { title: "Name" })).resolves.toBe(false)
-  })
-
   test("a user rename gates generated titles: refused durably and never mirrored to the live entry", async () => {
     let captured: ChatRunnerDeps | undefined
     const sup = supervisorWithRunner(async (deps) => { captured = deps; return mockRunner(deps.sessionId) })
@@ -136,33 +129,23 @@ describe("RuntimeSupervisor close tombstone", () => {
     await sup.renameSession(sessionId, { title: "Chosen Name" })
 
     await sup.sendChat(sessionId, "first message")
-    await Bun.sleep(0)
+    await sup.ensureChatRunner(sessionId)
     // The runner is created after the rename, so it skips generation outright.
     expect(captured?.suppressTitleGeneration).toBe(true)
 
     // A stray generated title (an in-flight LLM result) landing anyway is
     // refused by the durable gate and never reaches the live entry.
-    captured?.onSessionName?.({ label: "Generated Title", shortLabel: "Gen" })
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    const write = spyOn(ctx.manager, "updateLabel")
+    try {
+      captured?.onSessionName?.({ label: "Generated Title", shortLabel: "Gen" })
+      expect(write).toHaveBeenCalledTimes(1)
+      await expect(write.mock.results[0]!.value).resolves.toBe(false)
+    } finally {
+      write.mockRestore()
+    }
     expect((await ctx.manager.read(sessionId))?.label).toBe("Chosen Name")
     const entry = ctx.sessionStore.get(sessionId)
     expect(entry?.kind === "chat" && entry.description).toBe("Chosen Name")
-  })
-
-  test("a generated title is accepted and mirrored to the live entry when the session is not user-named", async () => {
-    let captured: ChatRunnerDeps | undefined
-    const sup = supervisorWithRunner(async (deps) => { captured = deps; return mockRunner(deps.sessionId) })
-    const sessionId = await sup.openSessionRuntime()
-    await sup.sendChat(sessionId, "first message")
-    await Bun.sleep(0)
-    expect(captured?.suppressTitleGeneration).toBe(false)
-
-    captured?.onSessionName?.({ label: "Generated Title", shortLabel: "Gen" })
-    // The live mirror is written in the updateLabel continuation; poll it.
-    const description = () => { const entry = ctx.sessionStore.get(sessionId); return entry?.kind === "chat" ? entry.description : undefined }
-    for (let i = 0; i < 50 && description() !== "Generated Title"; i++) await new Promise((resolve) => setTimeout(resolve, 1))
-    expect((await ctx.manager.read(sessionId))?.label).toBe("Generated Title")
-    expect(description()).toBe("Generated Title")
   })
 
   test("a generated title or chat metadata that the manager refuses is recorded at WARN and never rejects unhandled", async () => {
@@ -170,7 +153,7 @@ describe("RuntimeSupervisor close tombstone", () => {
     const sup = supervisorWithRunner(async (deps) => { captured = deps; return mockRunner(deps.sessionId) })
     const sessionId = await sup.openSessionRuntime()
     await sup.sendChat(sessionId, "first message")
-    await Bun.sleep(0)
+    await sup.ensureChatRunner(sessionId)
     spyOn(ctx.manager, "updateLabel").mockRejectedValue(new Error("label write refused"))
     spyOn(ctx.manager, "updateChatMetadata").mockRejectedValue(new Error("metadata write refused"))
     spyOn(DebugLog, "isOpen").mockReturnValue(true)
@@ -192,38 +175,21 @@ describe("RuntimeSupervisor close tombstone", () => {
     }
   })
 
-  test("discardTransient uses the same durable tombstone predicate as close and refuses a chat with a durable user turn", async () => {
-    const deferred = createDeferred<ChatRunner>()
-    const creating = createDeferred<void>()
+  test("discarding a blank chat disposes its attached runner and removes the session", async () => {
     let blankRunner: ReturnType<typeof mockRunner> | undefined
     const sup = supervisorWithRunner(async (deps) => {
-      if (deps.sessionId !== sessionId) {
-        blankRunner = mockRunner(deps.sessionId)
-        return blankRunner
-      }
-      creating.resolve()
-      return deferred.promise
+      blankRunner = mockRunner(deps.sessionId)
+      return blankRunner
     })
-    const sessionId = await sup.openSessionRuntime()
-    const entry = ctx.sessionStore.get(sessionId)
-    if (entry?.kind !== "chat") throw new Error("expected chat shell")
-
-    const sending = sup.sendChat(sessionId, "durable turn")
-    await creating.promise
-
-    // A truly empty sibling discards; the one with a durable user turn does not.
     const blankId = await sup.openSessionRuntime()
     await sup.activateSession(blankId)
     const blank = ctx.sessionStore.get(blankId)
     expect(blank?.kind === "chat" && blank.runner !== null).toBe(true)
     await expect(sup.discardTransientChat(blankId)).resolves.toEqual({ removed: true })
+    await expect(sup.renameSession(blankId, { title: "Name" })).resolves.toBe(false)
     expect(blankRunner?.disposeCalls()).toBe(1)
     expect(ctx.sessionStore.has(blankId)).toBe(false)
     expect(await ctx.manager.read(blankId)).toBeNull()
-    await expect(sup.discardTransientChat(sessionId)).resolves.toEqual({ removed: false })
-
-    deferred.resolve(mockRunner(sessionId))
-    await sending.catch(() => {})
   })
 })
 

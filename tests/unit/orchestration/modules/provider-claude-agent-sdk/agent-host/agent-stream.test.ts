@@ -165,22 +165,15 @@ describe("the adapter's stream deadline while the stream holds a response's late
     }
   }
 
-  const TEXT: readonly HostStepItem[] = Array.from({ length: 12 }, (_, chunk) => ({ kind: "text", index: 1, text: `part ${chunk} ` }));
+  const TEXT: readonly HostStepItem[] = Array.from({ length: 3 }, (_, chunk) => ({ kind: "text", index: 1, text: `part ${chunk} ` }));
 
-  test("counts the chunks that it holds back as progress, so a response that generates past the deadline completes", async () => {
-    const { events, error } = await served(TEXT, false);
+  test("credits both the chunk ending thinking and later buffered chunks toward the deadline", async () => {
+    // Each chunk comes two thirds of the deadline after the one before it, and the first of them closes the thinking
+    // block while its row is missing.
+    const { events, error } = await served(TEXT, false, REASONING_DEADLINE_MS * 2 / 3);
 
     expect(error).toBeUndefined();
     expect(events.filter((event) => event.kind === "text_delta").length).toBe(TEXT.length);
-  });
-
-  test("counts the chunk that ends the thinking block, so chunks that each arrive in time outlast the deadline together", async () => {
-    // Each chunk comes two thirds of the deadline after the one before it, and the first of them closes the thinking
-    // block while its row is missing.
-    const { events, error } = await served(TEXT.slice(0, 2), false, REASONING_DEADLINE_MS * 2 / 3);
-
-    expect(error).toBeUndefined();
-    expect(events.filter((event) => event.kind === "text_delta").length).toBe(2);
   });
 
   test("still fails a response that stops sending chunks as a thinking stall", async () => {

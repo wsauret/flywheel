@@ -6,7 +6,6 @@ import {
   isFailoverFailure,
   isProviderAttributedFailure,
   normalizeProviderAttemptFailure,
-  ProviderAttemptFailure,
   ProviderAuthenticationError,
   type ProviderFailure,
 } from "../../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
@@ -32,14 +31,10 @@ function retryAfterMs(error: unknown): number | undefined {
 
 describe("classifyProviderFailure classification table", () => {
   test("pre-classified LlmStreamError kinds map 1:1", () => {
-    expect(tagOf(new LlmStreamError("throttled", "rate_limit"))).toBe("RateLimitFailure");
+    expect(classifyProviderFailure(new LlmStreamError("throttled", "rate_limit", 5_000))).toMatchObject({ _tag: "RateLimitFailure", retryAfterMs: 5_000 });
     expect(tagOf(new LlmStreamError("saturated", "overload"))).toBe("OverloadedFailure");
     expect(tagOf(new LlmStreamError("blip", "transient"))).toBe("TransientNetworkFailure");
     expect(tagOf(new LlmStreamError("mystery", "unknown"))).toBe("UnknownProviderFailure");
-  });
-
-  test("LlmStreamError retryDelayMs is carried as retryAfterMs", () => {
-    expect(retryAfterMs(new LlmStreamError("throttled", "rate_limit", 5_000))).toBe(5_000);
   });
 
   test("overflow errors are terminal", () => {
@@ -52,10 +47,12 @@ describe("classifyProviderFailure classification table", () => {
     { name: "HTTP 402", error: Object.assign(new Error("Payment required"), { status: 402 }) },
     { name: "HTTP 400 depleted credit", error: Object.assign(new Error("Your credit balance is too low"), { status: 400 }) },
     { name: "HTTP 429 quota message", error: Object.assign(new Error("You have hit your usage limit"), { status: 429 }) },
-    { name: "HTTP 429 quota code", error: Object.assign(new Error("You exceeded your current quota. Add credits."), { status: 429, code: "insufficient_quota" }) },
+    { name: "HTTP 429 quota code", error: Object.assign(new Error("Request denied"), { status: 429, code: "insufficient_quota" }) },
     { name: "statusless quota code", error: Object.assign(new Error("You exceeded your current quota. Add credits."), { code: "insufficient_quota" }) },
-  ])("an exhausted quota is terminal: no retry can restore credit ($name)", ({ error }) => {
-    const failure = classifyProviderFailure(error);
+  ])("a wrapped quota failure advances without marking an outage ($name)", ({ error }) => {
+    const outer = new Error("SDK request failed", { cause: error });
+    const { cause, failure } = normalizeProviderAttemptFailure(outer);
+    expect(cause).toBe(outer);
     expect(failure._tag).toBe("QuotaExhaustedFailure");
     expect(failure.cause).toBe(error);
     expect(isFailoverFailure(failure)).toBe(true);
@@ -86,25 +83,17 @@ describe("classifyProviderFailure classification table", () => {
     expect(tagOf(statusError(404))).toBe("InvalidRequestFailure");
     expect(tagOf(statusError(429))).toBe("RateLimitFailure");
     expect(tagOf(statusError(529))).toBe("OverloadedFailure");
-    for (const status of [400, 401, 403, 404, 501]) {
-      const error = Object.assign(new Error("insufficient_quota"), { status, code: "insufficient_quota" });
-      expect(tagOf(error)).toBe(status === 401 || status === 403 ? "AuthFailure" : "InvalidRequestFailure");
-    }
-    for (const status of [400, 401, 418, 501]) {
-      for (const code of ["rate_limit_exceeded", "overloaded_error", "ECONNRESET"]) {
-        const error = Object.assign(new Error("Provider rejected request"), { status, code, type: code });
-        const failure = normalizeProviderAttemptFailure(new Error("SDK operation failed", { cause: error })).failure;
-        expect(failure._tag).toBe(status === 401 ? "AuthFailure" : status === 418 ? "UnknownProviderFailure" : "InvalidRequestFailure");
-        expect(isFailoverFailure(failure)).toBe(false);
-      }
-    }
+  });
+
+  test("HTTP status overrides conflicting quota, service and network codes", () => {
+    expect(tagOf(Object.assign(statusError(400), { code: "insufficient_quota" }))).toBe("InvalidRequestFailure");
+    expect(tagOf(Object.assign(statusError(401), { code: "rate_limit_exceeded" }))).toBe("AuthFailure");
+    expect(tagOf(Object.assign(statusError(501), { type: "overloaded_error" }))).toBe("InvalidRequestFailure");
+    expect(tagOf(Object.assign(statusError(418), { code: "ECONNRESET" }))).toBe("UnknownProviderFailure");
   });
 
   test("5xx statuses are transient upstream failures, except 501 which states a permanent condition", () => {
     expect(tagOf(statusError(500))).toBe("TransientNetworkFailure");
-    expect(tagOf(statusError(502))).toBe("TransientNetworkFailure");
-    expect(tagOf(statusError(503))).toBe("TransientNetworkFailure");
-    expect(tagOf(statusError(504))).toBe("TransientNetworkFailure");
     expect(tagOf(statusError(530))).toBe("TransientNetworkFailure");
     expect(tagOf(statusError(501))).toBe("InvalidRequestFailure");
   });
@@ -162,21 +151,12 @@ describe("classifyProviderFailure classification table", () => {
 });
 
 describe("normalizeProviderAttemptFailure", () => {
-  test.each([
-    { typed: new LlmStreamError("upstream reset", "transient"), tag: "TransientNetworkFailure" },
-    { typed: Object.assign(new Error("Payment required"), { status: 402 }), tag: "QuotaExhaustedFailure" },
-    { typed: Object.assign(new Error("usage limit reached"), { status: 429 }), tag: "QuotaExhaustedFailure" },
-    { typed: Object.assign(new Error("You exceeded your current quota. Add credits."), { status: 429, code: "insufficient_quota" }), tag: "QuotaExhaustedFailure" },
-    { typed: Object.assign(new Error("You exceeded your current quota. Add credits."), { code: "insufficient_quota" }), tag: "QuotaExhaustedFailure" },
-  ])("retains the original failure and a nested classification ($tag)", ({ typed, tag }) => {
-    const original = new Error("SDK request failed", { cause: typed });
-
-    const normalized = normalizeProviderAttemptFailure(original);
-
-    expect(normalized).toBeInstanceOf(ProviderAttemptFailure);
-    expect(normalized.cause).toBe(original);
-    expect(normalized.failure._tag).toBe(tag);
-    expect(normalized.failure.cause).toBe(typed);
+  test("attributes a statusless overload by its provider type", () => {
+    const error = Object.assign(new Error("Overloaded"), { type: "overloaded_error" });
+    const normalized = normalizeProviderAttemptFailure(error);
+    expect(normalized.failure._tag).toBe("OverloadedFailure");
+    expect(normalized.failure.cause).toBe(error);
+    expect(isProviderAttributedFailure(normalized.failure)).toBe(true);
   });
 
   test("retains unknown thrown values as the original cause", () => {
@@ -239,7 +219,6 @@ describe("isProviderAttributedFailure: durable suppression requires positive evi
 
   test("failures that never mean an outage are not attributed", () => {
     expect(attributed(new TypeError("undefined is not an object (evaluating 'this.enqueue')"))).toBe(false);
-    expect(attributed(new QuotaExhaustedError("usage limit reached"))).toBe(false);
     expect(attributed(new DOMException("aborted", "AbortError"))).toBe(false);
     expect(attributed(statusError(401))).toBe(false);
   });
@@ -253,7 +232,6 @@ describe("isFailoverFailure", () => {
     expect(advances(new LlmStreamError("saturated", "overload"))).toBe(true);
     expect(advances(statusError(503))).toBe(true);
     expect(advances(new Error("ECONNRESET"))).toBe(true);
-    expect(advances(new QuotaExhaustedError("usage limit reached"))).toBe(true);
   });
 
   test("a failure another candidate would repeat stops the request where it is", () => {

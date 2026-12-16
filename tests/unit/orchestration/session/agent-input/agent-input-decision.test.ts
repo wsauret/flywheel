@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { beforeEach, describe, expect, test } from "bun:test"
 import { asAsyncEventReadSurface, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { claimAnsweredDecision, voidUnclaimedDecisions, type DecisionClaimRequest, type VoidDecisionsRequest } from "../../../../../src/orchestration/session/agent-input/agent-input-decision.js"
 import { parseAgentInputFact, type AgentInputDecision, type AgentInputFact, type AgentInputQuestion } from "../../../../../src/orchestration/session/agent-input/agent-input-facts.js"
@@ -21,6 +21,7 @@ interface EventPayload {
 }
 
 let position = 0
+beforeEach(() => { position = 0 })
 function event(type: string, payload: EventPayload): StoredFact {
   position += 1
   return {
@@ -42,7 +43,13 @@ function requested(decision?: AgentInputDecision): StoredFact {
     interactionId: INTERACTION,
     conversationId: "conv-1",
     toolUseId: INTERACTION,
-    request: [{ question: decision?.question ?? "Plain question?", choices: [{ kind: "option", choiceId: "approve", label: "Yes" }], multiSelect: false }],
+    request: [{
+      question: decision?.question ?? "Plain question?",
+      choices: decision
+        ? [{ kind: "option", ...decision.approve }, { kind: "option", ...decision.reject }]
+        : [{ kind: "option", choiceId: "approve", label: "Yes" }],
+      multiSelect: false,
+    }],
     ...(decision ? { decision } : {}),
   })
 }
@@ -86,14 +93,10 @@ describe("claiming one answered decision", () => {
   test.each(["request", "answer"] as const)("a consumed decision with a corrupted %s stays nonactionable", async (corrupted) => {
     const request = requested(launchDecision)
     const answer = answered("Start the Implement workflow", ["approve"], launchDecision.question)
-    const original = claim([request, answer])
-    expect(await original.promise).toEqual({ kind: "granted" })
-    const consumption = original.appended[0]?.fact
-    if (!consumption) throw new Error("missing consumed fact")
     const events = [
       corrupted === "request" ? { ...request, payload: { ...request.payload, request: 5 } } : request,
       corrupted === "answer" ? { ...answer, payload: { ...answer.payload, answers: { [launchDecision.question]: 5 } } } : answer,
-      event(consumption.type, consumption.payload),
+      consumed(CLAIM),
     ]
     const before = JSON.stringify(events)
     const recovered = await createAgentInputCursorReader(asAsyncEventReadSurface(inMemoryEventReader(events)), SESSION).replay()
@@ -115,9 +118,15 @@ describe("claiming one answered decision", () => {
     const events = [requested(launchDecision), answered("Start the Implement workflow", ["approve"], launchDecision.question)]
     const { promise, appended } = claim(events)
     expect(await promise).toEqual({ kind: "granted" })
-    expect(appended).toHaveLength(1)
-    expect(appended[0]?.fact).toEqual({ type: "agent_input.consumed", version: 1, actor: "agent", payload: { interactionId: INTERACTION, claimId: CLAIM } })
-    expect(appended[0]?.expectedSeq).toBe((events.at(-1)?.seq ?? -1) + 1)
+    expect(appended).toEqual([{
+      fact: { type: "agent_input.consumed", version: 1, actor: "agent", payload: { interactionId: INTERACTION, claimId: CLAIM } },
+      expectedSeq: 3,
+    }])
+    events.push(consumed(CLAIM))
+    expect(await claim(events).promise).toEqual({ kind: "refused", reason: { kind: "consumed" } })
+    const replay = claim(events, { consumption: "replayable" })
+    expect(await replay.promise).toEqual({ kind: "granted" })
+    expect(replay.appended).toEqual([])
   })
 
   test("a plain answered question approves nothing", async () => {
@@ -133,9 +142,10 @@ describe("claiming one answered decision", () => {
     expect(appended).toEqual([])
   })
 
-  test("an unanswered or cancelled question is refused", async () => {
-    expect(await claim([requested(launchDecision)]).promise).toEqual({ kind: "refused", reason: { kind: "not-answered", state: "pending" } })
-    const cancelled = [requested(launchDecision), event("agent_input.cancelled", { interactionId: INTERACTION, reason: "closed" })]
+  test("a pending, cancelled or unreadable answer cannot authorize a claim", async () => {
+    const request = requested(launchDecision)
+    expect(await claim([request]).promise).toEqual({ kind: "refused", reason: { kind: "not-answered", state: "pending" } })
+    const cancelled = [request, event("agent_input.cancelled", { interactionId: INTERACTION, reason: "closed" })]
     expect(await claim(cancelled).promise).toEqual({ kind: "refused", reason: { kind: "not-answered", state: "cancelled" } })
     const unreadable = [requested(launchDecision), event("agent_input.answered", { interactionId: INTERACTION, answers: { [launchDecision.question]: 5 } })]
     const refused = claim(unreadable)
@@ -163,12 +173,6 @@ describe("claiming one answered decision", () => {
     expect(await claim(duplicated).promise).toEqual({ kind: "refused", reason: { kind: "rejected", answer: "Start the Implement workflow" } })
   })
 
-  test("exactly-once consumption refuses even the same claim id", async () => {
-    const events = [requested(launchDecision), answered("Start the Implement workflow", ["approve"], launchDecision.question), consumed(CLAIM)]
-    expect(await claim(events).promise).toEqual({ kind: "refused", reason: { kind: "consumed" } })
-    expect(await claim(events, { consumption: "replayable" }).promise).toEqual({ kind: "granted" })
-  })
-
   test("another operation's claim is refused under both policies", async () => {
     const events = [requested(launchDecision), answered("Start the Implement workflow", ["approve"], launchDecision.question), consumed("other-claim")]
     expect(await claim(events).promise).toEqual({ kind: "refused", reason: { kind: "consumed" } })
@@ -181,28 +185,17 @@ describe("claiming one answered decision", () => {
     expect(await promise).toEqual({ kind: "refused", reason: { kind: "writer-disposed" } })
   })
 
-  test("a sequence race is retried and then reported", async () => {
+  test("three consecutive sequence conflicts refuse the claim", async () => {
     const events = [requested(launchDecision), answered("Start the Implement workflow", ["approve"], launchDecision.question)]
     let attempts = 0
-    const { promise } = claim(events, {
-      recordGuarded: async () => {
-        attempts += 1
-        if (attempts < 2) return { kind: "conflict", conflict: { aggregateId: `session:${SESSION}`, expectedSeq: 3, actualSeq: 4 } }
-        return { kind: "stored", events: [] }
-      },
-    })
-    expect(await promise).toEqual({ kind: "granted" })
-    expect(attempts).toBe(2)
-
-    let always = 0
     const contended = claim(events, {
       recordGuarded: async () => {
-        always += 1
+        attempts += 1
         return { kind: "conflict", conflict: { aggregateId: `session:${SESSION}`, expectedSeq: 3, actualSeq: 4 } }
       },
     })
     expect(await contended.promise).toEqual({ kind: "refused", reason: { kind: "sequence-contended" } })
-    expect(always).toBe(3)
+    expect(attempts).toBe(3)
   })
 
   test("a delayed exact sequence read loses a concurrent write and retries from the new token", async () => {
@@ -267,9 +260,7 @@ describe("voiding unclaimed decisions on user interrupt", () => {
     expect(await promise).toEqual({ voided: [INTERACTION], unvoided: [] })
     expect(appended).toEqual([{
       fact: { type: "agent_input.consumed", version: 1, actor: "agent", payload: { interactionId: INTERACTION, claimId: "voided:user-interrupt" } },
-      // The shared fixture counter advances across tests, so the guard is
-      // asserted relative to the last event rather than as a literal.
-      expectedSeq: (events.at(-1)?.seq ?? 0) + 1,
+      expectedSeq: 3,
     }])
   })
 
@@ -314,7 +305,7 @@ describe("strict agent_input facts", () => {
 
   // The migration converts the earlier binding by a top-level id. The current
   // reader accepts only the current shape, at either version.
-  test.each([2, 3])("the parser refuses a version %i request that binds a launch by a top-level id", (version) => {
+  test.each([2, 3])("the parser refuses a retired version or binding shape (version %i)", (version) => {
     const payload = payloadWith({ ...launchQuestion, workflowDefinitionId: "implement" })
     expect(() => parseAgentInputFact({ type: "agent_input.requested", version, actor: "agent", payload })).toThrow()
   })

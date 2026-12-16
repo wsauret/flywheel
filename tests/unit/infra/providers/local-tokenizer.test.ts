@@ -8,16 +8,12 @@ import {
 import type { ClaudeTokenizerIdentity } from "../../../../src/infra/providers/model-id.js"
 
 describe("local tokenizer", () => {
-  test("does not load or count a mapped model before preparation", async () => {
+  test("maps approved model identities to native encodings only after preparation", async () => {
     expect(localTokenizerForModel("arbitrary-model")?.count("secret prompt")).toBeUndefined()
     expect(() => localTokenizerForModel("gpt-4o")?.count("secret prompt")).toThrow("Local tokenizer is not prepared")
     expect(() => commonLocalTokenizer()).toThrow("Local tokenizer is not prepared")
 
     await Promise.all([prepareLocalTokenizer(), prepareLocalTokenizer()])
-  })
-
-  test("maps approved canonical model identities to their native encodings", async () => {
-    await prepareLocalTokenizer()
 
     const mappings: ReadonlyArray<readonly [string, LocalTokenizerIdentity, number]> = [
       ["gpt-4o", "O200kBase", 4],
@@ -31,17 +27,16 @@ describe("local tokenizer", () => {
       ["o4-mini", "O200kBase", 4],
       ["gpt-5", "O200kBase", 4],
       ["gpt-5-chat-latest", "O200kBase", 4],
-      ["gpt-5.1-chat-latest", "O200kBase", 4],
-      ["gpt-5.2-chat-latest", "O200kBase", 4],
-      ["gpt-5.3-chat-latest", "O200kBase", 4],
+      ["gpt-5.5-chat-latest", "O200kBase", 4],
       ["gpt-6-luna", "O200kBase", 4],
       ["gpt-6.1-sol", "O200kBase", 4],
       ["gpt-6-astra", "O200kBase", 4],
       ["gpt-6-luna-2026-07-09", "O200kBase", 4],
     ]
     for (const [model, identity, count] of mappings) {
-      expect(localTokenizerForModel(model)?.identity, model).toBe(identity)
-      expect(localTokenizerForModel(model)?.count("Hello, world!"), model).toBe(count)
+      const tokenizer = localTokenizerForModel(model)
+      expect(tokenizer?.identity, model).toBe(identity)
+      expect(tokenizer?.count("Hello, world!"), model).toBe(count)
     }
 
     const catalogMappings: ReadonlyArray<readonly [ClaudeTokenizerIdentity, LocalTokenizerIdentity, number]> = [
@@ -51,8 +46,9 @@ describe("local tokenizer", () => {
       ["ClaudeV5Sonnet", "ClaudeV5Sonnet", 6],
     ]
     for (const [catalogIdentity, identity, count] of catalogMappings) {
-      expect(localTokenizerForModel("catalog-resolved-claude", catalogIdentity)?.identity).toBe(identity)
-      expect(localTokenizerForModel("catalog-resolved-claude", catalogIdentity)?.count("Hello, world!")).toBe(count)
+      const tokenizer = localTokenizerForModel("catalog-resolved-claude", catalogIdentity)
+      expect(tokenizer?.identity).toBe(identity)
+      expect(tokenizer?.count("Hello, world!")).toBe(count)
     }
 
     const retiredGeneration = [5, 6].join(".")
@@ -78,7 +74,8 @@ describe("local tokenizer", () => {
     await prepareLocalTokenizer()
     const text = "A\ud800B\udc00C"
 
-    expect(localTokenizerForModel("gpt-4o")?.count(text)).toBe(localTokenizerForModel("gpt-4o")?.count(text))
+    const tokenizer = localTokenizerForModel("gpt-4o")
+    expect([tokenizer?.count(text), tokenizer?.count(text)]).toEqual([5, 5])
   })
 
   test("counts common Unicode comparison units without an approved model mapping", async () => {

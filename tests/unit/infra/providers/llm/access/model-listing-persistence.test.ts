@@ -305,7 +305,7 @@ test("failed refresh serves the same credential's saved catalog rather than losi
   const authDir = access.authDirectory;
   seedCredential(authDir);
   await writeProviderModelCatalog(catalogProfile(access, [provider(unusedFetch)]), { account: ACCOUNT, lineage: LINEAGE }, [
-    { modelId: "saved-only", offerings: [{ wireModelId: "saved-only", metadata: null, dataUse: "standard" }] },
+    { modelId: "saved-only", offerings: [{ wireModelId: "removed/stable", metadata: null, dataUse: "standard" }] },
   ], TEST_CATALOG_LIMITS);
   const before = access.readFile("provider-model-catalogs.json", TEST_CATALOG_LIMITS.durableBytes);
   access.close();
@@ -317,9 +317,13 @@ test("failed refresh serves the same credential's saved catalog rather than losi
       providers: createAccessProviderSelection([provider(async ({ credential }) => ({ discovery: { kind: "failed", reason: "http", status: 503 }, credential }))]),
       modelsClient: modelsClient(),
     });
-    const candidate = (await client.getModelCatalogs(auth(), { mode: "refresh" })).candidates.get(accessProviderAccountKey(ACCOUNT));
+    const refreshed = await client.getModelCatalogs(auth(), { mode: "refresh" });
+    const candidate = refreshed.candidates.get(accessProviderAccountKey(ACCOUNT));
+    expect(refreshed.providers.get("delayed")).toEqual(new Set(["saved-only"]));
     expect(candidate?.outcome).toMatchObject({ kind: "catalog", provenance: "first-party-cached", liveOutcome: "discovery-failed" });
-    expect(candidate?.visibleModels?.has("saved-only")).toBe(true);
+    expect(candidate?.visibleModels?.get("saved-only")?.[0]?.wireModelId).toBe("removed/stable");
+    const cached = await client.getModelCatalogs(auth(), { mode: "cached-first" });
+    expect(cached.providers.get("delayed")).toEqual(new Set(["saved-only"]));
     expect(catalogBytes(authDir)).toEqual(before);
   } finally {
     rmSync(root, { recursive: true, force: true });

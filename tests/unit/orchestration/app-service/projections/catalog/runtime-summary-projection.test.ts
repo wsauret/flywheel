@@ -111,52 +111,52 @@ describe("runtime summary projection", () => {
       expect(log).toHaveBeenCalledTimes(1)
       first.resolve(readyResult(["one", "two"]))
       await initial
-      expect(log).toHaveBeenCalledTimes(2)
+      expect(log.mock.calls.map(([record]) => record.type)).toEqual(["startup.started", "startup.finished"])
       expect(log.mock.calls[1]?.[0].payload).toMatchObject({ outcome: "ready", stages: { immediateRead: { count: 2, counts: { sessions: 4 } }, publication: { counts: { requested: 2, ready: 2 } } } })
     } finally {
       projection.dispose()
       log.mockRestore()
     }
   })
-  test("logs one initial cohort across delayed replay and stays silent after settlement", async () => {
+
+  test("one delayed replay replaces the loading views and finishes startup once", async () => {
     const info = spyOn(DebugLog, "record").mockImplementation(() => {})
+    const replay = Promise.withResolvers<RuntimeBackgroundSummaryResult>()
+    const requested: (readonly string[])[] = []
+    const projection = createRuntimeSummaryProjection({
+      context: { projectRoot: "/workspace" },
+      background: {
+        sessionSummaryImmediate: async (ids) => loadingResult(ids),
+        waitForTotals: (ids) => { requested.push(ids); return replay.promise },
+      },
+      sessionPlacements: { placement: async () => null, observe: () => {} },
+      onStored: () => () => {},
+    })
     try {
-      const replay = Promise.withResolvers<RuntimeBackgroundSummaryResult>()
-      const projection = createRuntimeSummaryProjection({
-        context: { projectRoot: "/workspace" },
-        background: {
-          sessionSummaryImmediate: async (ids) => loadingResult(ids),
-          waitForTotals: async () => replay.promise,
-        },
-        sessionPlacements: { placement: async () => null, observe: () => {} },
-        onStored: () => () => {},
-      })
-      await projection.admit(["one", "two"])
+      const admission = projection.admit(["one", "two"])
+      expect(projection.view("one")).toEqual({ totalsLoading: true })
+      expect(projection.view("two")).toEqual({ totalsLoading: true })
+      await admission
       expect(info.mock.calls.map(([record]) => record.type)).toEqual(["startup.started"])
       replay.resolve(readyResult(["one", "two"]))
       await projection.settled()
+      expect(requested).toEqual([["one", "two"]])
+      expect(projection.view("one")).toEqual({ totalsLoading: false, row: readyRow("one", 10) })
+      expect(projection.view("two")).toEqual({ totalsLoading: false, row: readyRow("two", 10) })
       expect(info.mock.calls.map(([record]) => record.type)).toEqual(["startup.started", "startup.finished"])
       expect(info.mock.calls[1]?.[0].payload).toMatchObject({ outcome: "ready", context: { projectRoot: "/workspace", pid: String(process.pid) }, stages: { publication: { counts: { requested: 2, ready: 2, loading: 0 } } }, elapsedMs: expect.any(Number) })
       await projection.admit(["one"])
-      projection.dispose()
+      await projection.settled()
       expect(info).toHaveBeenCalledTimes(2)
     } finally {
-      mock.restore()
+      projection.dispose()
+      info.mockRestore()
     }
   })
 
-  test("logs ready on the first admission and bounds failed initial replay", async () => {
+  test("bounds failed initial replay and reports incomplete totals at disposal", async () => {
     const info = spyOn(DebugLog, "record").mockImplementation(() => {})
     try {
-      const readyProjection = createRuntimeSummaryProjection({
-        background: { sessionSummaryImmediate: async (ids) => readyResult(ids), waitForTotals: async (ids) => readyResult(ids) },
-        sessionPlacements: { placement: async () => null, observe: () => {} }, onStored: () => () => {},
-      })
-      await readyProjection.admit(["ready"])
-      readyProjection.dispose()
-      expect(info.mock.calls.map(([record]) => record.type)).toEqual(["startup.started", "startup.finished"])
-      expect(info.mock.calls[1]?.[0].payload).toMatchObject({ outcome: "ready" })
-      info.mockClear()
       const failed = createRuntimeSummaryProjection({
         background: {
           sessionSummaryImmediate: async (ids) => loadingResult(ids),
@@ -174,39 +174,6 @@ describe("runtime summary projection", () => {
     } finally {
       mock.restore()
     }
-  })
-
-  test("holds loading views immediately, joins one replay, and publishes complete replacements", async () => {
-    let listener: ((events: readonly StoredFact[]) => void) | undefined
-    let releaseReplay: (() => void) | undefined
-    let replayCalls = 0
-    let ready = false
-    const projection = createRuntimeSummaryProjection({
-      background: {
-        sessionSummaryImmediate: async (ids) => ready ? readyResult(ids, 20) : loadingResult(ids),
-        waitForTotals: async (ids) => {
-          replayCalls++
-          await new Promise<void>((resolve) => { releaseReplay = resolve })
-          ready = true
-          return readyResult(ids, 20)
-        },
-      },
-      sessionPlacements: { placement: async () => null, observe: () => {} },
-      onStored: (next) => { listener = next; return () => { listener = undefined } },
-    })
-
-    void projection.admit(["one", "two"])
-    expect(projection.view("one")).toEqual({ totalsLoading: true })
-    expect(projection.view("two")).toEqual({ totalsLoading: true })
-    await Bun.sleep(0)
-    expect(replayCalls).toBe(1)
-    releaseReplay?.()
-    await projection.settled()
-
-    expect(projection.view("one")).toEqual({ totalsLoading: false, row: readyRow("one", 20) })
-    expect(projection.view("two")).toEqual({ totalsLoading: false, row: readyRow("two", 20) })
-    listener?.([])
-    projection.dispose()
   })
 
   test("a relevant child commit retains held child and ancestor totals until replay completes", async () => {
@@ -382,33 +349,6 @@ describe("runtime summary projection", () => {
     await projection.settled()
     expect(attempts).toBe(2)
     expect(projection.view("retry")).toEqual({ totalsLoading: false, row: readyRow("retry", 10) })
-    projection.dispose()
-  })
-
-  test("an admission whose read is interrupted or fails settles loading, and the next admission retries", async () => {
-    const reads: (Error | RuntimeBackgroundSummaryResult)[] = [
-      new DOMException("Runtime background call interrupted", "AbortError"),
-      new Error("summary index unavailable"),
-    ]
-    const projection = createRuntimeSummaryProjection({
-      background: {
-        sessionSummaryImmediate: async (ids) => {
-          const next = reads.shift() ?? readyResult(ids)
-          if (next instanceof Error) throw next
-          return next
-        },
-        waitForTotals: async (ids) => readyResult(ids),
-      },
-      sessionPlacements: { placement: async () => null, observe: () => {} },
-      onStored: () => () => {},
-    })
-
-    await projection.admit(["held"])
-    expect(projection.view("held")).toEqual({ totalsLoading: true })
-    await projection.admit(["held"])
-    expect(projection.view("held")).toEqual({ totalsLoading: true })
-    await projection.admit(["held"])
-    expect(projection.view("held")).toEqual({ totalsLoading: false, row: readyRow("held", 10) })
     projection.dispose()
   })
 

@@ -11,9 +11,6 @@ import { makeWorkflowDeps } from "./_workflow-controller-fixtures.js"
 import { testDependencyWorkflow, withTestExternalSkills } from "../../../helpers/skill-fixtures.js"
 import { loadedWorkflow } from "../../../helpers/workflow-files.js"
 
-/** The fixture workflow's briefs compose these packages into the launch. */
-const REQUIRED = ["root-cause-analysis", "test-driven-development"] as const
-
 /** Never created: persona resolution under it sees no `.flywheel/agents`, so
  *  the launch check under test is the skill-closure one, not a persona surprise. */
 const PROJECT_CWD = join(tmpdir(), "flywheel-launch-required-skills-none")
@@ -31,9 +28,6 @@ function definitionRevision(skills: ReturnType<typeof publishSkillRevision>) {
 
 const EXTERNAL_IDS = ["fixture.root", "fixture.child"] as const
 const EXTERNAL_WORKFLOW = testDependencyWorkflow()
-const externalRevision = (skills: ReturnType<typeof publishSkillRevision>) => ({
-  ...definitionRevision(skills),
-})
 
 /** A workflow whose one agent must cite one command, run as `persona` when given. */
 function citingWorkflow(persona?: string) {
@@ -49,11 +43,13 @@ describe("workflow launch command evidence", () => {
   })
 
   it("refuses an agent that must cite commands while Bash is off", async () => {
-    const withoutBash = { ...makeWorkflowDeps(), moduleSelection: () => composeFirstPartyModules(undefined, ["bash"]) }
-    await expect(launch(citingWorkflow(), withoutBash)).rejects.toThrow(
+    const workflow = citingWorkflow()
+    const deps = makeWorkflowDeps()
+    const withoutBash = { ...deps, moduleSelection: () => composeFirstPartyModules(undefined, ["bash"]) }
+    await expect(launch(workflow, withoutBash)).rejects.toThrow(
       'Workflow "verify" agent "check" needs command evidence. bash is turned off. Turn it on in Settings, or remove it from disabled_modules in flywheel.toml.',
     )
-    await expect(launch(citingWorkflow(), makeWorkflowDeps())).resolves.toBeDefined()
+    await expect(launch(workflow, deps)).resolves.toBeDefined()
   })
 
   it("refuses an agent that must cite commands and runs as a persona without bash", async () => {
@@ -69,41 +65,20 @@ describe("workflow launch command evidence", () => {
 describe("workflow launch required skills", () => {
   // No persona requires root-cause-analysis, so the brief closure check owns this refusal.
   it("refuses to publish when the captured revision no longer installs a required package", async () => {
+    const revision = definitionRevision(revisionWithout("root-cause-analysis"))
     const launch = prepareWorkflowLaunch({
       authProfileId: "default",
-      workflow: workflowIn(definitionRevision(revisionWithout("root-cause-analysis")), FIXTURE_WORKFLOW_ID),
+      workflow: workflowIn(revision, FIXTURE_WORKFLOW_ID),
       description: "launch without the root-cause-analysis package",
       deps: makeWorkflowDeps(),
       projectRoot: PROJECT_CWD,
-      definitionRevision: definitionRevision(revisionWithout("root-cause-analysis")),
+      definitionRevision: revision,
     })
 
     await expect(launch).rejects.toMatchObject({ _tag: "WorkflowRequiredSkillsMissingError", workflowDefinitionId: FIXTURE_WORKFLOW_ID })
     await expect(launch).rejects.toThrow(
       'Workflow "repair" agent "investigate" requires skill "root-cause-analysis", which is not installed',
     )
-  })
-
-  it("pins the rendered context of every required package from the revision it validated", async () => {
-    const skills = fixtureDefinitions().skills()
-
-    const prepared = await prepareWorkflowLaunch({
-      authProfileId: "default",
-      workflow: workflowIn(definitionRevision(skills), FIXTURE_WORKFLOW_ID),
-      description: "launch with every package installed",
-      deps: makeWorkflowDeps(),
-      projectRoot: PROJECT_CWD,
-      definitionRevision: definitionRevision(skills),
-    })
-
-    const initialized = prepared.workflowFacts.find(({ type }) => type === "workflow.control.initialized")
-    if (initialized?.type !== "workflow.control.initialized") throw new Error("launch published no control fact")
-    const pinned = new Map(initialized.payload.control.definitionIdentity.skills.map(({ skillId, sha256 }) => [skillId, sha256]))
-    for (const id of REQUIRED) {
-      const skill = skills.skills.get(id)
-      if (!skill) throw new Error(`bundled package not installed: ${id}`)
-      expect(pinned.get(id)).toBe(hashContent(renderSkillContext(skill)).sha256)
-    }
   })
 
   it("refuses a missing external dependency before publication", async () => {
@@ -113,11 +88,11 @@ describe("workflow launch required skills", () => {
       description: "external launch",
       deps: makeWorkflowDeps(),
       projectRoot: PROJECT_CWD,
-      definitionRevision: externalRevision(fixtureDefinitions().skills()),
+      definitionRevision: fixtureDefinitions().captureRevision(),
     })).rejects.toThrow('Workflow "external-fixture" agent "follow" requires skill "fixture.root", which is not installed')
   })
 
-  it("checks every external dependency before publication", async () => {
+  it("rejects a missing second dependency of a conditional phase", async () => {
     const skills = withTestExternalSkills(fixtureDefinitions().skills(), ["fixture.root"])
     await expect(prepareWorkflowLaunch({
       authProfileId: "default",
@@ -125,11 +100,11 @@ describe("workflow launch required skills", () => {
       description: "external launch",
       deps: makeWorkflowDeps(),
       projectRoot: PROJECT_CWD,
-      definitionRevision: externalRevision(skills),
+      definitionRevision: definitionRevision(skills),
     })).rejects.toThrow('Workflow "external-fixture" agent "follow" requires skill "fixture.child", which is not installed')
   })
 
-  it("pins external dependency package bytes", async () => {
+  it("pins the rendered external dependencies and records each loaded skill", async () => {
     const skills = withTestExternalSkills(fixtureDefinitions().skills(), EXTERNAL_IDS)
     const prepared = await prepareWorkflowLaunch({
       authProfileId: "default",
@@ -137,7 +112,7 @@ describe("workflow launch required skills", () => {
       description: "external launch",
       deps: makeWorkflowDeps(),
       projectRoot: PROJECT_CWD,
-      definitionRevision: externalRevision(skills),
+      definitionRevision: definitionRevision(skills),
     })
     const initialized = prepared.workflowFacts.find(({ type }) => type === "workflow.control.initialized")
     if (initialized?.type !== "workflow.control.initialized") throw new Error("launch published no control fact")

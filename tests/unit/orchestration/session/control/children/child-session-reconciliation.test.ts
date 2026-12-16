@@ -163,8 +163,12 @@ describe("child workflow completion reconciliation", () => {
     expect(store.aggregateSeq(`conversation:${conversationId}`)).toBe(conversationSequence)
   })
 
-  test("atomically reconstructs one completed result and hidden system-origin entry, then converges", async () => {
-    const { store, writer, parentSessionId, conversationId, toolUseId } = await setup("completed")
+  test("concurrent sweeps publish the renamed child's short summary once, not its long description", async () => {
+    const { store, writer, parentSessionId, conversationId, toolUseId } = await setup("completed", "", {
+      description: `Implement the reviewed change\n\n${"Detailed acceptance criterion. ".repeat(300)}`,
+    })
+    const manager = createSessionManager({ projectRoot: tmpDir, executionCwd: tmpDir, store })
+    await manager.updateLabel("child", { label: "Renamed child", shortLabel: "Renamed" }, "user")
     const localReader = asAsyncEventReadSurface(store)
     let notificationCellsRead = 0
     let sequenceTokensRead = 0
@@ -313,24 +317,6 @@ describe("child workflow completion reconciliation", () => {
     expect(parentTools(store).find((tool) => tool.toolUseId === toolUseId)?.contentPreview).toStartWith(
       "Workflow completed: \"Reviewed change\" (workflow child). 6/6 agents finished. The survey reports coverage required 1 of 2, 1 unsurveyed. Review the agent results",
     )
-  })
-
-  test("uses the short summary without copying a long workflow description", async () => {
-    const description = `Implement the reviewed change\n\n${"Detailed acceptance criterion. ".repeat(300)}`
-    const { store, writer, parentSessionId, conversationId, toolUseId } = await setup("completed", "", {
-      description,
-      taskInput: { summary: "Wake known projects" },
-    })
-
-    await reconcileChatLaunchedWorkflowCompletions({ parentSessionId, reader: store, writer })
-
-    const expected = `Workflow completed: "Wake known projects" (workflow child). 1/1 agents finished. Review the agent results and continue the original request.${WORK_STEP}`
-    expect(parentTools(store).find((tool) => tool.toolUseId === toolUseId)?.contentPreview).toBe(expected)
-    expect((await createConversationTreeProjection(asAsyncEventReadSurface(store), conversationId).replay()).entriesById["workflow-completion:child"]).toMatchObject({
-      kind: "message",
-      message: { kind: "user", content: expected, origin: "system" },
-    })
-    expect(expected).not.toContain(description)
   })
 
   test("uses the historical task_summary when summary is absent", async () => {
@@ -518,17 +504,6 @@ describe("child workflow completion reconciliation", () => {
       linkedNonterminalWorkflowToolUseIds: ["workflow-tool"],
     })
     expect(paused.store.read({ aggregateId: "session:parent", types: ["tool.result.recorded"] })).toHaveLength(0)
-  })
-
-  test("accepts a child renamed after launch", async () => {
-    const { store, writer, parentSessionId } = await setup("completed")
-    const manager = createSessionManager({ projectRoot: tmpDir, executionCwd: tmpDir, store })
-    await manager.updateLabel("child", { label: "Renamed child", shortLabel: "Renamed" }, "user")
-
-    expect(await reconcileChatLaunchedWorkflowCompletions({ parentSessionId, reader: store, writer })).toMatchObject({
-      reconciledCount: 1,
-      durableTerminalChildSessionIds: ["child"],
-    })
   })
 
   // The correction and the reconciliation read the call's source through the

@@ -116,17 +116,6 @@ test("keeps execution without a handoff completed but does not invent a handoff 
   }
 });
 
-test("dry-run includes poor acceptance pairs and exact missing-completion reasons without admission or writes", async () => {
-  const { directory, options } = await fixture();
-  const before = await readdir(directory);
-  const summary = await judgeCodingCampaign({ ...options, dryRun: true }, { admit: async () => { throw new Error("Dry run admitted"); } });
-  expect(summary.pairs).toBe(1);
-  expect(summary.pending).toBe(1);
-  expect(summary.authorityVerified).toBe(false);
-  expect(summary.skipped).toEqual([{ task: taskId, repeat: 1, reason: "both treatments need completed execution" }]);
-  expect(await readdir(directory)).toEqual(before);
-});
-
 test("judges blinded changes in both orders with refutation and reuses only the same usage authority", async () => {
   const { directory, options } = await fixture(undefined, 2, "complete", "gpt-6.1-sol");
   let calls = 0;
@@ -191,10 +180,18 @@ test("keeps ordered comparisons distinct when treatment names contain hyphens", 
   expect((await readdir(directory)).filter((name) => name.startsWith("judge-"))).toHaveLength(2);
 });
 
-test("keeps a judgement from changed judge inputs as history and judges the pair again", async () => {
+test("previews a poor acceptance pair without writes and rejudges changed inputs without losing history", async () => {
   const { directory, options } = await fixture();
   const campaignBefore = await readFile(join(directory, "campaign.json"));
   const eventsBefore = await readFile(join(directory, "events.jsonl"));
+  const files = await readdir(directory);
+  const preview = () => judgeCodingCampaign({ ...options, dryRun: true }, { admit: async () => { throw new Error("Dry run admitted"); } });
+  expect(await preview()).toMatchObject({
+    pairs: 1, pending: 1, authorityVerified: false,
+    skipped: [{ task: taskId, repeat: 1, reason: "both treatments need completed execution" }],
+  });
+  expect(await readdir(directory)).toEqual(files);
+
   await judgeCodingCampaign(options, { admit: async () => admitted(tie) });
   const path = await judgeLedger(directory);
   const rows = (await readFile(path, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
@@ -202,7 +199,7 @@ test("keeps a judgement from changed judge inputs as history and judges the pair
   rows.find((row) => row.kind === "pair").identity = recordedIdentity;
   await writeFile(path, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
   const before = await readFile(path);
-  const report = await judgeCodingCampaign({ ...options, dryRun: true }, { admit: async () => { throw new Error("Must not admit"); } });
+  const report = await preview();
   expect(report.judged).toBe(0);
   expect(report.pending).toBe(1);
   expect(report.recordedJudgements).toMatchObject([{ identity: recordedIdentity, pair: `before/after/${taskId}/0`, result: { winner: "tie" } }]);

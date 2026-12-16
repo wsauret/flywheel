@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import type OpenAI from "openai";
-import { z } from "zod";
 import { wireClient } from "../../_wire-fixtures.js";
 import type { ModelInfo } from "../../../../../../../src/infra/providers/llm/models/models.js";
 import { createChatCompletionsAdapter } from "../../../../../../../src/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions.js";
@@ -16,50 +14,28 @@ const finishChunk = {
   usage: { prompt_tokens: 1, completion_tokens: 1 },
 };
 
-/** Captures the model param of every SDK call the adapter makes. */
-function capturingClient(models: string[]): OpenAI {
-  return wireClient([finishChunk], (params) => { models.push(z.string().parse(params.model)); });
-}
-
 describe("OpenRouter outbound wire model", () => {
   test.each([
-    ["claude-opus-4-8", "anthropic/claude-opus-4.8"],
-    ["o3-mini", "openai/o3-mini"],
-    ["gemini-3.5-flash", "google/gemini-3.5-flash"],
-    ["kimi-k3", "moonshotai/kimi-k3"],
-  ])("streams %s as wire id %s", async (internal, wire) => {
-    const models: string[] = [];
-    const adapter = await createChatCompletionsAdapter(capturingClient(models), internal, modelInfo(internal), {
-      accessProvider: "openrouter",
-      wireModelId: wire,
-    });
-    for await (const _event of adapter.streamWithTools({ messages: [{ kind: "user", content: "hi" }], tools: [], systemPrompt: stableSystemPrompt("") })) { /* drain */ }
-    expect(models).toEqual([wire]);
-    expect(adapter.model).toBe(internal);
-  });
-
-  test.each([
-    ["o3-mini", true, "developer"],
-    ["o3-mini", false, "system"],
-    ["claude-opus-4-8", true, "system"],
-  ])("uses %s reasoning=%s with the %s prompt role", async (model, reasoning, role) => {
-    const messages: Array<Array<{ role: string }>> = [];
-    const client = wireClient([finishChunk], (params) => {
-      messages.push(z.array(z.object({ role: z.string() })).parse(params.messages));
-    });
-    const wireModelId = model === "o3-mini" ? "openai/o3-mini" : "anthropic/claude-opus-4.8";
+    ["o3-mini", "openai/o3-mini", true, "developer"],
+    ["o3-mini", "openai/o3-mini", false, "system"],
+    ["claude-opus-4-8", "anthropic/claude-opus-4.8", true, "system"],
+  ] as const)("sends %s as %s with reasoning=%s and the %s prompt role", async (model, wireModelId, reasoning, role) => {
+    const requests: unknown[] = [];
+    const client = wireClient([finishChunk], (params) => { requests.push(params); });
     const adapter = await createChatCompletionsAdapter(client, model, modelInfo(model, reasoning), {
       accessProvider: "openrouter", wireModelId,
     });
 
     for await (const _event of adapter.streamWithTools({ messages: [], tools: [], systemPrompt: stableSystemPrompt("instructions") })) { /* drain */ }
 
-    expect(messages[0]?.[0]?.role).toBe(role);
+    expect(requests).toMatchObject([{ model: wireModelId, messages: [{ role }] }]);
+    expect(adapter.model).toBe(model);
   });
 
   test("non-OpenRouter access providers send the model unchanged", async () => {
-    const models: string[] = [];
-    const adapter = await createChatCompletionsAdapter(capturingClient(models), "gpt-5.5", modelInfo("gpt-5.5"), {
+    const models: unknown[] = [];
+    const client = wireClient([finishChunk], (params) => { models.push(params.model); });
+    const adapter = await createChatCompletionsAdapter(client, "gpt-5.5", modelInfo("gpt-5.5"), {
       accessProvider: "github_copilot",
     });
     for await (const _event of adapter.streamWithTools({ messages: [{ kind: "user", content: "hi" }], tools: [], systemPrompt: stableSystemPrompt("") })) { /* drain */ }

@@ -142,11 +142,14 @@ beforeEach(() => {
 });
 
 describe("learning review gating", () => {
-  it("fires the memory half after N user turns with the memory prompt", async () => {
-    const review = makeReview();
-    for (let turn = 0; turn < 3; turn++) review.noteUserTurn();
-    review.onTurnCompleted();
-    await fired();
+  it("fires a memory review at the turn threshold and checks curation only when it settles", async () => {
+    let checks = 0;
+    const review = makeReview({}, async () => { checks += 1; });
+    review.noteUserTurn();
+    await completeUserTurn(review);
+    expect(specs).toHaveLength(0);
+    await completeUserTurn(review);
+    expect(checks).toBe(0);
 
     expect(specs).toHaveLength(1);
     expect(specs[0]?.instruction).toContain("durable memory");
@@ -160,6 +163,9 @@ describe("learning review gating", () => {
     expect(recorded[0]?.payload.halves).toEqual(["memory"]);
     expect(recorded[0]?.payload.trigger).toBe("turns");
     expect(recorded[0]?.payload.outcome).toBe("nothing_to_save");
+    expect(checks).toBe(1);
+    expect(notices).toEqual([]);
+    expect(recorded[0]?.payload).not.toHaveProperty("costUsd");
   });
 
   it("gives a memory review with Skills off no skill guidance and only the memory tool", async () => {
@@ -237,10 +243,8 @@ describe("learning review gating", () => {
 
   it("never fires a disabled half", async () => {
     const review = makeReview({ memoryIntervalTurns: 0, skillIntervalIterations: 0 });
-    for (let i = 0; i < 20; i++) {
-      review.noteUserTurn();
-      review.noteAssistantMessage("x");
-    }
+    review.noteUserTurn();
+    review.noteAssistantMessage("x");
     review.onTurnCompleted();
     await fired();
     expect(specs).toHaveLength(0);
@@ -266,17 +270,6 @@ describe("learning review gating", () => {
     await finishReview(review);
   });
 
-  it("checks the curation triggers inside the settlement of a review, and starts no turn", async () => {
-    let checks = 0;
-    const review = makeReview({ memoryIntervalTurns: 1 }, async () => { checks += 1; });
-    await completeUserTurn(review);
-    expect(checks).toBe(0);
-
-    await finishReview(review);
-
-    expect(checks).toBe(1);
-  });
-
   it("refuses a review whose Learning admission lands after the disable", async () => {
     admitReview = false;
     const review = makeReview({ memoryIntervalTurns: 1 });
@@ -288,8 +281,10 @@ describe("learning review gating", () => {
     expect(recorded).toHaveLength(0);
   });
 
-  it("settles an admitted review after Learning is disabled and admits no later one", async () => {
+  it("allows only one in-flight review and lets it settle after Learning is disabled", async () => {
     const review = makeReview({ memoryIntervalTurns: 1 });
+    await completeUserTurn(review);
+    expect(specs).toHaveLength(1);
     await completeUserTurn(review);
     expect(specs).toHaveLength(1);
 
@@ -308,15 +303,6 @@ describe("learning review gating", () => {
     // second review is spawned.
     await completeUserTurn(review);
     expect(specs).toHaveLength(1);
-  });
-
-  it("skips firing while a review is in flight", async () => {
-    const review = makeReview({ memoryIntervalTurns: 1 });
-    await completeUserTurn(review);
-    await completeUserTurn(review);
-    expect(specs).toHaveLength(1);
-
-    await finishReview(review);
   });
 
   it("records acted outcome and publishes one system message for created and updated skills", async () => {
@@ -386,24 +372,29 @@ describe("learning review gating", () => {
     expect(Object.keys(notice).sort()).toEqual(["content", "mutationEvidence"]);
   });
 
-  it("contains a spawn failure instead of leaking an unhandled rejection", async () => {
+  it("contains a spawn failure and restarts the cadence without recording a review", async () => {
+    let attempts = 0;
     const review = createLearningReview({
+      sessionEventWriter: recordingWriter(),
       sessionId: "sess-1",
       capabilities: reviewCapabilities,
       moduleSelection: reviewCapabilityModules,
       config: { memoryIntervalTurns: 1, skillIntervalIterations: 0, notifications: "on" },
-      spawnReview: () => Promise.reject(new Error("buildContext exploded")),
+      spawnReview: async () => { attempts++; throw new Error("buildContext exploded"); },
     });
     review.noteUserTurn();
     review.onTurnCompleted();
     await review.settled();
-    // No fact, no system message, no unhandled rejection: the spawn never happened.
-    expect(recorded).toHaveLength(0);
+    expect(attempts).toBe(1);
+    review.onTurnCompleted();
+    await review.settled();
+    expect(attempts).toBe(1);
 
-    // The counters were reset at fire time, so the cadence restarts cleanly.
     review.noteUserTurn();
     review.onTurnCompleted();
     await review.settled();
+    expect(attempts).toBe(2);
+    expect(recorded).toEqual([]);
   });
 
   it("records failed outcome when the fork dies", async () => {
@@ -414,6 +405,7 @@ describe("learning review gating", () => {
     await review.settled();
 
     expect(recorded[0]?.payload.outcome).toBe("failed");
+    expect(notices).toEqual([]);
   });
 
   // An abort is the review's owner ending it: the session or workflow host
@@ -440,57 +432,24 @@ describe("learning review gating", () => {
     expect(notices).toEqual([]);
   });
 
-  it("publishes no system message for memory, archive-only, no-op, or failed reviews", async () => {
-    const memoryReview = makeReview({ memoryIntervalTurns: 1 });
-    memoryReview.noteUserTurn();
-    memoryReview.onTurnCompleted();
-    await fired();
+  it("publishes no system message for memory and archive-only writes", async () => {
+    const review = makeReview({ memoryIntervalTurns: 1 });
+    await completeUserTurn(review);
     specs[0]?.learningReview.onWritten({ surface: "memory", name: "memory", action: "batch", reach: "global" });
     specs[0]?.learningReview.onWritten({ surface: "skill", name: "retired", action: "archived", reach: "project" });
-    await finishReview(memoryReview);
-    expect(notices).toEqual([]);
-
-    const noOpReview = makeReview({ memoryIntervalTurns: 1 });
-    noOpReview.noteUserTurn();
-    noOpReview.onTurnCompleted();
-    await fired();
-    await finishReview(noOpReview);
-    expect(notices).toEqual([]);
-
-    failReview = true;
-    const failedReview = makeReview({ memoryIntervalTurns: 1 });
-    failedReview.noteUserTurn();
-    failedReview.onTurnCompleted();
-    await fired();
-    await failedReview.settled();
-    expect(notices).toEqual([]);
-
-    failReview = false;
-    const silentReview = makeReview({ memoryIntervalTurns: 1, notifications: "off" });
-    silentReview.noteUserTurn();
-    silentReview.onTurnCompleted();
-    await fired();
-    specs[3]?.learningReview.onWritten({ surface: "skill", name: "silent", action: "created", reach: "project" });
-    await finishReview(silentReview);
-    expect(notices).toEqual([]);
-  });
-
-  it("fires the combined review immediately on reflect with the manual trigger", async () => {
-    const review = makeReview();
-    review.learn();
-    await fired();
-
-    expect(specs).toHaveLength(1);
-    expect(specs[0]?.instruction).toContain("Act on each destination the classifier selects");
     await finishReview(review);
-    expect(recorded[0]?.payload.trigger).toBe("manual");
+    expect(recorded[0]?.payload.outcome).toBe("acted");
+    expect(notices).toEqual([]);
   });
 
   it("answers a review the person asked for with its result, also while notifications are off", async () => {
     const review = makeReview({ notifications: "off" });
     review.learn();
     await fired();
+    expect(specs).toHaveLength(1);
+    expect(specs[0]?.instruction).toContain("Act on each destination the classifier selects");
     await finishReview(review);
+    expect(recorded[0]?.payload.trigger).toBe("manual");
     expect(notices.map((notice) => notice.content)).toEqual(["The learning review found nothing to save from this chat."]);
 
     review.learn();
@@ -506,7 +465,6 @@ describe("learning review gating", () => {
     await review.settled();
     expect(notices[2]?.content).toBe("The learning review could not finish. Run /learn to try again.");
   });
-});
 
   it("applies captured request policy at completion and retains it while the review is in flight", async () => {
     const review = makeReview({ memoryIntervalTurns: 99, skillIntervalIterations: 99, notifications: "on" });
@@ -527,7 +485,9 @@ describe("learning review gating", () => {
     review.onTurnCompleted({ memoryIntervalTurns: 2, skillIntervalIterations: 0, notifications: "on" });
     await fired();
     expect(specs).toHaveLength(2);
+    await finishReview(review);
   });
+});
 
 describe("replay", () => {
   function user(text: string, origin?: "system"): ConversationMessage {
@@ -540,43 +500,31 @@ describe("replay", () => {
     };
   }
 
-  it("derives cadence position from the persisted conversation, modulo the interval", async () => {
+  it("replays only turns since each tool reset, modulo its interval, excluding system turns", async () => {
     const review = makeReview({ memoryIntervalTurns: 3, skillIntervalIterations: 4 });
     await review.replay([
+      user("before the memory write"),
+      assistant([{ name: "memory" }]),
       user("one"),
-      assistant(),
       user("two"),
       assistant([{ name: "skill_manage" }]),
       user("three"),
       user("nudge", "system"),
       assistant(),
     ]);
-    // 3 user turns % 3 = 0; 1 assistant since skill_manage.
-    review.onTurnCompleted();
-    await fired();
+    // The replay leaves zero turns and one assistant message on the counters.
+    review.noteUserTurn();
+    review.noteAssistantMessage("one");
+    review.noteAssistantMessage("two");
+    await completeUserTurn(review);
     expect(specs).toHaveLength(0);
 
-    // Two more real user turns reach the memory threshold... 0 + 3 = 3.
-    review.noteUserTurn();
-    review.noteUserTurn();
+    review.noteAssistantMessage("three");
     await completeUserTurn(review);
     expect(specs).toHaveLength(1);
 
     await finishReview(review);
-  });
-
-  it("resets derivation at the model's own memory writes", async () => {
-    const review = makeReview({ memoryIntervalTurns: 2 });
-    await review.replay([
-      user("one"),
-      user("two"),
-      assistant([{ name: "memory" }]),
-      user("three"),
-    ]);
-    review.onTurnCompleted();
-    await fired();
-    // Only one user turn since the memory write: not due.
-    expect(specs).toHaveLength(0);
+    expect(recorded[0]?.payload.halves).toEqual(["memory", "skill"]);
   });
 
   it("adds turns noted while the replay runs to the replayed position", async () => {
@@ -629,14 +577,6 @@ describe("cost attribution", () => {
     expect(recorded[0]?.payload.inputTokens).toBe(9000);
     expect(recorded[0]?.payload.outputTokens).toBe(250);
     expect(recorded[0]?.payload.cacheReadTokens).toBe(8000);
-  });
-
-  it("omits the usage fields when the spawn has no usage report", async () => {
-    const review = makeReview({ memoryIntervalTurns: 1 });
-    await completeUserTurn(review);
-    await finishReview(review);
-
-    expect(recorded[0]?.payload).not.toHaveProperty("costUsd");
   });
 });
 

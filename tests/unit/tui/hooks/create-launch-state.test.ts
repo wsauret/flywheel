@@ -138,11 +138,18 @@ describe("the terminal's place", () => {
       })
     })
   }
-  it("waits for the first catalog snapshot before activating the saved foreground, but restores only once", async () => {
+  it("seeds local state immediately and restores tabs and the child once the first catalog arrives", async () => {
     await createRoot(async (dispose) => {
-      const { deps, events, setCatalogReady } = fixture(HANDED)
+      const { deps, events, setCatalogReady, slots, disclosed } = fixture(HANDED)
       setCatalogReady(false)
       const place = createLaunchState(deps)
+
+      expect(disclosed.get("b")).toEqual({ "tool:t1": true })
+      expect(slots.get("b")?.restoreAnchor).toEqual({ blockIndex: 4, rowOffsetWithinBlock: 2 })
+      // Following the live end is what a fresh transcript does already.
+      expect(slots.get("a")?.restoreAnchor).toBeUndefined()
+      expect(deps.draftCache.get("a")).toEqual({ text: "draft a", pastes: [], attachments: [], caret: 3 })
+
       const restoring = place.restore()
       await Promise.resolve()
       expect(events).toEqual([])
@@ -153,23 +160,6 @@ describe("the terminal's place", () => {
       setCatalogReady(true)
       await Promise.resolve()
       expect(events).toHaveLength(3)
-      dispose()
-    })
-  })
-
-  it("seeds expanded rows and held scroll places at once, then opens the tabs, the foreground, and the modal it was handed", async () => {
-    await createRoot(async (dispose) => {
-      const { deps, events, slots, disclosed } = fixture(HANDED)
-      const place = createLaunchState(deps)
-
-      expect(disclosed.get("b")).toEqual({ "tool:t1": true })
-      expect(slots.get("b")?.restoreAnchor).toEqual({ blockIndex: 4, rowOffsetWithinBlock: 2 })
-      // Following the live end is what a fresh transcript does already.
-      expect(slots.get("a")?.restoreAnchor).toBeUndefined()
-      expect(deps.draftCache.get("a")).toEqual({ text: "draft a", pastes: [], attachments: [], caret: 3 })
-
-      await place.restore()
-      expect(events).toEqual(["open a", "open b", "activate child"])
       dispose()
     })
   })

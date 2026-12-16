@@ -13,13 +13,16 @@ describe("streaming patch", () => {
 
   it("feeds each sealed line once during preview and stops at the first end marker", () => {
     const append = spyOn(PatchOperationParser.prototype, "append");
-    const stream = new StreamingPatch();
-    const patch = "*** Begin Patch\n*** Add File: a\n+x\n*** End Patch\n*** Delete File: b\n*** End Patch";
-    for (let index = 0; index < patch.length; index += 3) stream.append(patch.slice(index, index + 3));
+    try {
+      const stream = new StreamingPatch();
+      const patch = "*** Begin Patch\n*** Add File: a\n+x\n*** End Patch\n*** Delete File: b\n*** End Patch";
+      for (let index = 0; index < patch.length; index += 3) stream.append(patch.slice(index, index + 3));
 
-    expect(append).toHaveBeenCalledTimes(3);
-    expect(stream.finish().operations).toEqual([{ kind: "add", path: "a", contents: "x\n" }]);
-    append.mockRestore();
+      expect(append).toHaveBeenCalledTimes(3);
+      expect(stream.finish().operations).toEqual([{ kind: "add", path: "a", contents: "x\n" }]);
+    } finally {
+      append.mockRestore();
+    }
   });
 
   it("rejects any completed invalid opening line without waiting for the envelope", () => {

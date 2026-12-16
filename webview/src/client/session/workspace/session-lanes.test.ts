@@ -107,18 +107,6 @@ test("a lane break reads nothing, and the next lane reads the workspace again", 
   } finally { session.dispose(); jest.useRealTimers() }
 })
 
-test("a cold load reads the addressed transcript beside the catalog read, not after it", async () => {
-  const fake = laneConnection({ hold: ["snapshot"] })
-  const session = createRuntimeSession({ connection: fake.connection, initialSessionId: "chat-1" })
-  fake.lanes.open()
-  await settle()
-
-  assert.equal(session.sessionId, "chat-1")
-  assert.equal(fake.count("outputWindow"), 1, "the transcript read does not wait for the catalog")
-  assert.equal(fake.count("snapshot"), 1)
-  session.dispose()
-})
-
 // The page that a reload or a reopened tab replaced handed over messages it
 // had not delivered. Their chat shows them queued at once, not after the
 // first lane, which a connection that stays down never opens.

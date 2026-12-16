@@ -31,15 +31,15 @@ describe("search path resolution", () => {
     return { outcome: result.outcome, content: result.content, input: prepared.input };
   }
 
-  function seedRoots(): void {
-    for (const [file, text] of [["src/a.ts", "needle"], ["src/lib/a.test.ts", "needle"], ["tests/b.ts", "needle"], ["tests/b.js", "needle"], ["other/c.ts", "needle"], ["node_modules/pkg/d.ts", "needle"]] as const) {
+  function seedRoots(...files: string[]): void {
+    for (const file of files) {
       fs.mkdirSync(path.dirname(path.join(tmpDir, file)), { recursive: true });
-      fs.writeFileSync(path.join(tmpDir, file), text);
+      fs.writeFileSync(path.join(tmpDir, file), "needle");
     }
   }
 
   it("searches the nearest existing parent of a missing path and says so before the results", async () => {
-    seedRoots();
+    seedRoots("src/a.ts", "src/lib/a.test.ts", "tests/b.ts");
 
     const widened = await dispatchSearch({ pattern: "needle", path: "src/missing/deeper" });
     expect(widened.outcome).toBe("ok");
@@ -53,7 +53,6 @@ describe("search path resolution", () => {
   });
 
   it("never widens above the execution directory or into a protected directory", async () => {
-    seedRoots();
     fs.mkdirSync(path.join(tmpDir, "secret"));
 
     const above = await dispatchSearch({ pattern: "needle", path: "../agent-tools-search-absent" });
@@ -74,7 +73,7 @@ describe("search path resolution", () => {
   });
 
   it("never widens an incomplete uniqueness lookup even when it found no candidates", async () => {
-    seedRoots();
+    fs.mkdirSync(path.join(tmpDir, "src"));
     const lookup = spyOn(ripgrep, "listFiles").mockResolvedValue({
       entries: [], truncated: true, nextOffset: 1000, limit: 1000, traversalIssues: 0, entryLimitReached: false,
     });
@@ -89,7 +88,7 @@ describe("search path resolution", () => {
   });
 
   it("heals wrong extensions, project-relative paths, and unique basenames before searching", async () => {
-    seedRoots();
+    seedRoots("src/a.ts", "src/lib/a.test.ts", "tests/b.ts");
     for (const [requested, expected] of [["src/a.tsx", "src/a.ts"], ["wrong/lib/a.test.ts", "src/lib/a.test.ts"]] as const) {
       const result = await dispatchSearch({ path: requested, pattern: "needle" });
       expect(result.outcome).toBe("ok");
@@ -100,9 +99,9 @@ describe("search path resolution", () => {
     const result = await dispatchSearch({ path: "src/a.ts", pattern: "needle" }, makeContext({ executionCwd: path.join(tmpDir, "worktree"), projectRoot: tmpDir }));
     expect(result.outcome).toBe("ok");
     expect(result.content).toContain("project root");
-    const ambiguous = await dispatchSearch({ path: "missing/b.ts", pattern: "needle" });
-    expect(ambiguous.outcome).toBe("ok");
-    fs.writeFileSync(path.join(tmpDir, "other", "b.ts"), "needle");
+    const unique = await dispatchSearch({ path: "missing/b.ts", pattern: "needle" });
+    expect(unique.content).toStartWith("[Path 'missing/b.ts' does not exist; showing 'tests/b.ts' instead.]");
+    seedRoots("other/b.ts");
     const refused = await dispatchSearch({ path: "missing/b.ts", pattern: "needle" });
     expect(refused.outcome).toBe("error");
     expect(refused.content).toContain("other/b.ts");
@@ -110,7 +109,7 @@ describe("search path resolution", () => {
   });
 
   it("searches every path of a space- or comma-separated path list together", async () => {
-    seedRoots();
+    seedRoots("src/a.ts", "src/lib/a.test.ts", "tests/b.ts", "tests/b.js", "other/c.ts", "node_modules/pkg/d.ts");
 
     for (const listed of ["src tests", "src, tests", "src,tests/b.ts"]) {
       const result = await dispatchSearch({ pattern: "needle", path: listed });
@@ -176,7 +175,7 @@ describe("search path resolution", () => {
   });
 
   it("declares the canonical search root as the reserved path of a search and of a read with search arguments", async () => {
-    seedRoots();
+    seedRoots("src/a.ts");
     const reserved: Array<readonly string[]> = [];
     const gate: ToolExecutionGate = (gateInput) => {
       reserved.push(gateInput.preparedReservedPaths);
@@ -192,7 +191,7 @@ describe("search path resolution", () => {
   });
 
   it("moves a glob in the path into the glob filter", async () => {
-    seedRoots();
+    seedRoots("src/a.ts", "src/lib/a.test.ts");
 
     const result = await dispatchSearch({ pattern: "needle", path: "src/**/*.test.ts" });
     expect(result.input).toMatchObject({ path: "src", glob: "**/*.test.ts" });

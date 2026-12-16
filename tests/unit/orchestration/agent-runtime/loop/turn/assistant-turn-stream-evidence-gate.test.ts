@@ -68,7 +68,7 @@ test.each([
   expect(order).toEqual([...Array.from({ length: attempts }, () => ["canonical", "closed", "retry"]).flat(), "canonical", "closed"]);
 });
 
-test("a failed response that no candidate replaces ends after its settlement", async () => {
+test("a content refusal settles as a stream error without replacement", async () => {
   const order: string[] = [];
   const builds: string[] = [];
   const client = providers(async function* () {
@@ -87,7 +87,7 @@ test("a failed response that no candidate replaces ends after its settlement", a
       }),
     }),
   });
-  expect(result.outcome.kind).toBe("stream_error");
+  expect(result.outcome).toMatchObject({ kind: "stream_error", error: { _tag: "ContentRefused" } });
   expect(builds).toEqual(["chatgpt"]);
   expect(order).toEqual(["canonical", "failed"]);
 });

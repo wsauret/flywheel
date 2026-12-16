@@ -205,34 +205,30 @@ describe("auth modal provider model selection", () => {
     })
   })
 
-  it("toggles the exact OpenRouter account free-route preference with f", async () => {
+  it("toggles OpenRouter free routes with f until the server omits the control", async () => {
     await createRoot(async (dispose) => {
-      const { modal, modals, dispatch } = createModal(() => openRouterAuthView)
-      modal.openAuthModal()
-      const openrouter = modal.authRows().findIndex((row) => (row.kind === "provider" || row.kind === "account") && row.option.id === "openrouter")
-      modal.selectProvider(openrouter)
-      await settle()
-      expect(modal.authView()).toMatchObject({ kind: "provider-settings", freeRoutes: { enabled: false, changing: false } })
+      try {
+        const { modal, modals, dispatch, setNextFreeRouteResult } = createModal(() => openRouterAuthView)
+        modal.openAuthModal()
+        const openrouter = modal.authRows().findIndex((row) => (row.kind === "provider" || row.kind === "account") && row.option.id === "openrouter")
+        modal.selectProvider(openrouter)
+        await settle()
+        expect(modal.authView()).toMatchObject({ kind: "provider-settings", freeRoutes: { enabled: false, changing: false } })
 
-      modals.input({ name: "f" })
-      await settle()
-      expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "provider_free_routes.set", target: { kind: "singleton", providerId: "openrouter" }, enabled: true }))
-      expect(modal.authView()).toMatchObject({ kind: "provider-settings", freeRoutes: { enabled: true, changing: false } })
-      dispose()
-    })
-  })
+        modals.input({ name: "f" })
+        await settle()
+        expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "provider_free_routes.set", target: { kind: "singleton", providerId: "openrouter" }, enabled: true }))
+        expect(modal.authView()).toMatchObject({ kind: "provider-settings", freeRoutes: { enabled: true, changing: false } })
 
-  it("removes a free-route control omitted by the mutation result", async () => {
-    await createRoot(async (dispose) => {
-      const { modal, modals, setNextFreeRouteResult } = createModal(() => openRouterAuthView)
-      modal.openAuthModal()
-      modal.selectProvider(modal.authRows().findIndex((row) => row.kind === "provider" && row.option.id === "openrouter"))
-      setNextFreeRouteResult("missing")
-      modals.input({ name: "f" })
-      await settle()
-      expect(modal.authView().kind).toBe("provider-settings")
-      expect("freeRoutes" in modal.authView()).toBe(false)
-      dispose()
+        setNextFreeRouteResult("missing")
+        modals.input({ name: "f" })
+        await settle()
+        expect(dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: "provider_free_routes.set", queriedEligibilityRevision: 8, enabled: false }))
+        expect(modal.authView().kind).toBe("provider-settings")
+        expect("freeRoutes" in modal.authView()).toBe(false)
+      } finally {
+        dispose()
+      }
     })
   })
 
@@ -290,26 +286,6 @@ describe("auth modal provider model selection", () => {
     })
   })
 
-  it("wraps model rows and applies a toggle after the matching ack", async () => {
-    await createRoot(async (dispose) => {
-      const { modal, modals, dispatch } = createModal()
-      modal.openAuthModal()
-      modals.input({ name: "down" })
-      modals.input({ name: "return" })
-      modals.input({ name: "return" })
-      await settle()
-      modals.input({ name: "up" })
-      expect(modal.authView()).toMatchObject({ kind: "provider-models", cursor: 1 })
-      modals.input({ name: "space" })
-      await settle()
-      expect(dispatch).toHaveBeenCalledWith({ type: "provider_model.set", queriedProfileId: "default", queriedEligibilityRevision: 7, target: { kind: "singleton", providerId: "anthropic_api" }, modelId: "claude-sonnet-4", checked: false })
-      const view = modal.authView()
-      expect(view).toMatchObject({ kind: "provider-models", eligibilityRevision: 8 })
-      expect(view.kind === "provider-models" ? view.rows.map((row) => row.checked) : []).toEqual([false, false])
-      dispose()
-    })
-  })
-
   it("keeps the highlighted model while a narrower query still matches it", async () => {
     await createRoot(async (dispose) => {
       const { modal, modals } = createModal()
@@ -330,28 +306,39 @@ describe("auth modal provider model selection", () => {
     })
   })
 
-  it("filters model rows while typing and deselects the complete account with Ctrl+D", async () => {
+  it("keeps search through loading, toggles the match and deselects hidden models with Ctrl+D", async () => {
     await createRoot(async (dispose) => {
-      const { modal, modals, dispatch } = createModal()
-      modal.openAuthModal()
-      modals.input({ name: "down" })
-      modals.input({ name: "return" })
-      modals.input({ name: "return" })
-      await settle()
+      try {
+        const { modal, modals, dispatch, setProviderModelQueryRows, holdNextProviderModelQuery } = createModal()
+        setProviderModelQueryRows(providerModelView.rows.map((row) => ({ ...row, checked: true })))
+        modal.openAuthModal()
+        modals.input({ name: "down" })
+        modals.input({ name: "return" })
+        const release = holdNextProviderModelQuery()
+        try {
+          modal.openAccountModels()
+          for (const name of "sonnet") modals.input({ name })
+          expect(modal.authView()).toMatchObject({ kind: "provider-models", loading: true, query: "sonnet" })
+        } finally {
+          release()
+        }
+        await settle()
+        expect(modal.authView()).toMatchObject({ kind: "provider-models", loading: false, query: "sonnet", cursor: 0 })
+        modals.input({ name: "space" })
+        await settle()
+        expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "provider_model.set", modelId: "claude-sonnet-4", checked: false }))
+        const filtered = modal.authView()
+        expect(filtered.kind === "provider-models" && filtered.rows.map((row) => row.checked)).toEqual([true, false])
 
-      for (const name of "sonnet") modals.input({ name })
-      expect(modal.authView()).toMatchObject({ kind: "provider-models", query: "sonnet", cursor: 0 })
-      modals.input({ name: "space" })
-      await settle()
-      expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "provider_model.set", modelId: "claude-sonnet-4" }))
-
-      modals.input({ name: "d", ctrl: true })
-      for (let attempt = 0; attempt < 5 && dispatch.mock.calls.length < 2; attempt += 1) await Bun.sleep(0)
-      expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "provider_models.deselect_all", target: { kind: "singleton", providerId: "anthropic_api" } }))
-      expect(modal.authView()).toMatchObject({ kind: "provider-models", query: "sonnet" })
-      const view = modal.authView()
-      expect(view.kind === "provider-models" ? view.rows.every((row) => !row.checked) : false).toBe(true)
-      dispose()
+        modals.input({ name: "d", ctrl: true })
+        await settle()
+        expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "provider_models.deselect_all", target: { kind: "singleton", providerId: "anthropic_api" } }))
+        expect(modal.authView()).toMatchObject({ kind: "provider-models", query: "sonnet" })
+        const view = modal.authView()
+        expect(view.kind === "provider-models" && view.rows.map((row) => row.checked)).toEqual([false, false])
+      } finally {
+        dispose()
+      }
     })
   })
 
@@ -456,29 +443,6 @@ describe("auth modal provider model selection", () => {
       modals.input({ name: "d", ctrl: true })
       await settle()
       expect(dispatch).not.toHaveBeenCalled()
-      dispose()
-    })
-  })
-
-  it("preserves search typed while the provider catalog is loading", async () => {
-    await createRoot(async (dispose) => {
-      const { modal, modals, holdNextProviderModelQuery } = createModal()
-      modal.openAuthModal()
-      const providerIndex = modal.authRows().findIndex((row) => (row.kind === "provider" || row.kind === "account") && row.option.id === "anthropic_api")
-      modal.selectProvider(providerIndex)
-      const release = holdNextProviderModelQuery()
-      modal.openAccountModels()
-      for (const name of "sonnet") modals.input({ name })
-      expect(modal.authView()).toMatchObject({ kind: "provider-models", loading: true, query: "sonnet" })
-
-      release()
-      for (let attempt = 0; attempt < 5; attempt += 1) {
-        const view = modal.authView()
-        if (view.kind === "provider-models" && !view.loading) break
-        await Bun.sleep(0)
-      }
-
-      expect(modal.authView()).toMatchObject({ kind: "provider-models", loading: false, query: "sonnet", cursor: 0 })
       dispose()
     })
   })

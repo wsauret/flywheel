@@ -27,7 +27,7 @@ const DEFAULTS: AuthProfileResolution = {
 }
 
 describe("auth profile watcher owner", () => {
-  test("refreshes the exact live-session profile without changing the default selection", async () => {
+  test("refreshes the live profile and switches its watcher to the successor on a coalesced catalog change", async () => {
     const callbacks = new Map<string, () => void>()
     const disposed: string[] = []
     const store = {
@@ -36,62 +36,17 @@ describe("auth profile watcher owner", () => {
         return { dispose: () => { disposed.push("catalog") } }
       },
       watchAuthFile(directory: string, onChange: () => void): ActiveProfileWatcher {
+        expect(callbacks.has(directory)).toBe(false)
         callbacks.set(directory, onChange)
         return { dispose: () => { disposed.push(directory) } }
       },
     } satisfies Pick<AuthProfileStore, "watchAuthFile" | "watchCatalog">
     const refreshed: string[] = []
-    const stickyProfile = "a"
-    const owner = createAuthProfileWatcherOwner({
-      store,
-      defaultProfile: () => ({ id: stickyProfile, directory: `/profiles/${stickyProfile}`, source: "sticky", retirements: {}, availableProfiles: [{ id: "a" }, { id: "b" }] }),
-      sessions: {
-        listActive: async () => ({ sessions: [{ id: "session-b", lifecycleState: "active", authProfileId: "b" }] }),
-      },
-      profileDirectory: (profileId) => `/profiles/${profileId}`,
-      refresh: async (profileId) => { refreshed.push(profileId) },
-      refreshCatalog: async () => { refreshed.push("catalog") },
-      onError: (error) => { throw error },
-    })
-
-    await owner.reconcile()
-    expect([...callbacks.keys()]).toEqual(["catalog", "/profiles/a", "/profiles/b"])
-    callbacks.get("/profiles/b")?.()
-    await Promise.resolve()
-    await Promise.resolve()
-
-    expect(refreshed).toEqual(["b"])
-    callbacks.get("catalog")?.()
-    callbacks.get("catalog")?.()
-    await owner.reconcile()
-    expect(refreshed).toEqual(["b", "catalog"])
-    expect(stickyProfile).toBe("a")
-    await owner.dispose()
-    expect(disposed).toEqual(["catalog", "/profiles/a", "/profiles/b"])
-    callbacks.get("catalog")?.()
-    expect(refreshed).toEqual(["b", "catalog"])
-  })
-
-  test("does not watch a deleted profile still referenced by an active session", async () => {
-    const watched: string[] = []
-    const disposed: string[] = []
-    let availableProfiles: readonly { readonly id: string }[] = [{ id: "a" }, { id: "b" }, { id: "c" }]
+    let availableProfiles = [{ id: "a" }, { id: "b" }, { id: "c" }]
     let retirements: AuthProfileRetirements = {}
     const owner = createAuthProfileWatcherOwner({
-      store: {
-        watchCatalog: () => ({ dispose() {} }),
-        watchAuthFile(directory: string): ActiveProfileWatcher {
-          watched.push(directory)
-          return { dispose: () => { disposed.push(directory) } }
-        },
-      },
-      defaultProfile: () => ({
-        id: "a",
-        directory: "/profiles/a",
-        source: "sticky",
-        availableProfiles,
-        retirements,
-      }),
+      store,
+      defaultProfile: () => ({ id: "a", directory: "/profiles/a", source: "sticky", retirements, availableProfiles }),
       sessions: {
         listActive: async () => ({ sessions: [{ id: "session-b", lifecycleState: "active", authProfileId: "b" }] }),
       },
@@ -99,20 +54,33 @@ describe("auth profile watcher owner", () => {
         if (!availableProfiles.some((profile) => profile.id === profileId)) throw new Error(`profile ${profileId} was deleted`)
         return `/profiles/${profileId}`
       },
-      refresh: async () => {},
-      refreshCatalog: async () => {},
+      refresh: async (profileId) => { refreshed.push(profileId) },
+      refreshCatalog: async () => { refreshed.push("catalog") },
       onError: (error) => { throw error },
     })
 
-    await owner.reconcile()
-    expect(watched).toEqual(["/profiles/a", "/profiles/b"])
-    availableProfiles = [{ id: "a" }, { id: "c" }]
-    retirements = { b: "c" }
-    await owner.reconcile()
-    expect(disposed).toEqual(["/profiles/b"])
-    expect(watched).toEqual(["/profiles/a", "/profiles/b", "/profiles/c"])
-    await owner.dispose()
+    try {
+      await owner.reconcile()
+      expect([...callbacks.keys()]).toEqual(["catalog", "/profiles/a", "/profiles/b"])
+      callbacks.get("/profiles/b")?.()
+      expect(refreshed).toEqual(["b"])
+
+      availableProfiles = [{ id: "a" }, { id: "c" }]
+      retirements = { b: "c" }
+      callbacks.get("catalog")?.()
+      callbacks.get("catalog")?.()
+      await owner.reconcile()
+      expect(refreshed).toEqual(["b", "catalog"])
+      expect(disposed).toEqual(["/profiles/b"])
+      expect([...callbacks.keys()]).toEqual(["catalog", "/profiles/a", "/profiles/b", "/profiles/c"])
+    } finally {
+      await owner.dispose()
+    }
+    expect(disposed).toEqual(["/profiles/b", "catalog", "/profiles/a", "/profiles/c"])
+    callbacks.get("catalog")?.()
+    expect(refreshed).toEqual(["b", "catalog"])
   })
+
   test("serializes reconciliations and never opens a watcher after disposal", async () => {
     const listing = Promise.withResolvers<{ sessions: { id: string; lifecycleState: "active"; authProfileId: string }[] }>()
     const started = Promise.withResolvers<void>()

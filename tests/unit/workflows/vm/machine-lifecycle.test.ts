@@ -59,7 +59,7 @@ function acknowledge(result: WorkflowTransitionResult): WorkflowTransitionResult
 }
 
 describe("workflow machine lifecycle", () => {
-  it("splits proposal, success, and stale commit events", () => {
+  it("ignores stale and duplicate commits and pauses, resumes and aborts the committed attempt", () => {
     const initial = initializeWorkflow(control());
     expect(initial).toMatchObject({ state: { lifecycle: "ready", context: { pending: null } }, command: { kind: "none" } });
 
@@ -84,26 +84,24 @@ describe("workflow machine lifecycle", () => {
     expect(started.state.context.pending?.facts.map(({ type }) => type)).toEqual([
       "attempt.started", "workflow.control.committed",
     ]);
-    const committed = acknowledge(started);
-    expect(committed.state.lifecycle).toBe("executing");
-    expect(committed.state.context.committed.attempts[0]).toMatchObject({
+    const executing = acknowledge(started);
+    expect(executing.state.lifecycle).toBe("executing");
+    expect(executing.state.context.committed.attempts[0]).toMatchObject({
       state: { _tag: "running" }, conversationId: "conversation-1",
     });
-    expect(committed.command).toMatchObject({ kind: "run_attempts", attempts: [{ attemptId: "attempt-1" }] });
+    expect(executing.command).toMatchObject({ kind: "run_attempts", attempts: [{ attemptId: "attempt-1" }] });
 
-    const duplicate = transitionDecodedWorkflow(committed.state, {
+    const duplicate = transitionDecodedWorkflow(executing.state, {
       type: "COMMIT_SUCCEEDED",
       proposalId: started.state.context.pending?.proposalId ?? "missing",
-      aggregateSeq: committed.state.context.committed.aggregateSeq,
+      aggregateSeq: executing.state.context.committed.aggregateSeq,
     });
     expect(duplicate.command.kind).toBe("none");
-  });
+    expect(duplicate.state).toEqual(executing.state);
+    expect(recorded(executing.state, {
+      type: "FOLLOW_UP_REQUESTED", input: { text: "Steer" }, identity: { kind: "identified", inputID: "steer-1" }, conversationId: "not-follow-up", requestSequence: 1,
+    })).toEqual({ state: executing.state, command: { kind: "none" } });
 
-  it("commits pause, resume, abort, and follow-up transitions", () => {
-    const prepared = acknowledge(transitionDecodedWorkflow(initializeWorkflow(control()).state, { type: "START" }));
-    const executing = acknowledge(transitionDecodedWorkflow(prepared.state, {
-      type: "ATTEMPT_STARTED", attemptId: "attempt-1", conversationId: "conversation-1",
-    }));
     const paused = acknowledge(transitionDecodedWorkflow(executing.state, { type: "PAUSE", reason: "operator" }));
     expect(paused.state.lifecycle).toBe("paused");
     expect(paused.command.kind).toBe("none");
@@ -121,10 +119,12 @@ describe("workflow machine lifecycle", () => {
     expect(aborted.state.context.committed.status).toBe("paused");
     expect(aborted.state.context.committed.attempts[0]?.state._tag).toBe("pending");
     expect(aborted.state.context.pending).toBeNull();
+  });
 
+  it("preserves a recorded follow-up across recovery and resumes it only after the resume commit", () => {
     const completed = initializeWorkflow(control("completed"));
     const followUp = acknowledge(recorded(completed.state, {
-      type: "FOLLOW_UP_REQUESTED", input: { text: "Explain" }, identity: { kind: "identified", inputID: "input-1" }, conversationId: "follow-up-1", requestSequence: 1,
+      type: "FOLLOW_UP_REQUESTED", input: { text: "Keep this exact prompt" }, identity: { kind: "identified", inputID: "input-1" }, conversationId: "follow-up-1", requestSequence: 1,
     }));
     expect(followUp.state.lifecycle).toBe("follow_up");
     expect(followUp.command).toEqual({ kind: "none" });
@@ -137,19 +137,10 @@ describe("workflow machine lifecycle", () => {
       conversationId: "follow-up-1",
       requestSequence: 1,
       identity: { kind: "identified", inputID: "input-1" },
-      pendingInput: { text: "Explain" },
+      pendingInput: { text: "Keep this exact prompt" },
     });
 
-    expect(recorded(executing.state, {
-      type: "FOLLOW_UP_REQUESTED", input: { text: "Steer" }, identity: { kind: "identified", inputID: "steer-1" }, conversationId: "not-follow-up", requestSequence: 1,
-    })).toEqual({ state: executing.state, command: { kind: "none" } });
-  });
-
-  it("replays the Resume of an aborted recorded follow-up only after its ordinary resume commit", () => {
-    const requested = acknowledge(recorded(initializeWorkflow(control("completed")).state, {
-      type: "FOLLOW_UP_REQUESTED", input: { text: "Keep this exact prompt" }, identity: { kind: "identified", inputID: "input-1" }, conversationId: "follow-up-1", requestSequence: 1,
-    }));
-    const aborted = acknowledge(recorded(requested.state, { type: "ABORT", reason: "operator" }));
+    const aborted = acknowledge(recorded(followUp.state, { type: "ABORT", reason: "operator" }));
     const before = aborted.state.context.committed;
     const proposed = recorded(replayDecodedWorkflow(before), { type: "RESUME", readers: {} });
     expect(proposed.command.kind).toBe("commit");
@@ -158,7 +149,7 @@ describe("workflow machine lifecycle", () => {
       "workflow.resumed", "workflow.control.committed",
     ]);
     const resumed = acknowledge(proposed);
-    expect(resumed.command).toEqual(requested.command);
+    expect(resumed.command).toEqual(followUp.command);
     expect(resumed.state.lifecycle).toBe("follow_up");
     expect(resumed.state.context.committed).toEqual({
       ...before, status: "follow_up", aggregateSeq: before.aggregateSeq + 2,

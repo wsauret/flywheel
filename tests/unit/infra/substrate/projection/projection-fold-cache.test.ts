@@ -298,7 +298,9 @@ test("Effect collections, shared references, and an own __proto__ key survive th
   const buffer = new Uint8Array([1, 2, 3, 4])
   const views = [buffer.subarray(0, 2), buffer.subarray(2)]
   const state = { map: HashMap.make(["a", shared]), set: HashSet.make("x", "y"), plain: new Map([["b", shared]]), when: new Date(5), handoff, views }
-  const slot = cacheSlot()
+  const cache = openProjectionFoldCache(join(directory("fold-cache-values-"), "folds.sqlite"), "build-a", {})
+  opened.push(cache)
+  const slot = cache.slot("executor", KEY)
   expect(await saveAt(slot, state)).toBe(true)
   const restored = slot.adopt<typeof state>(slot.load()!, evidenceAt(1))!
   expect(restored.views).toEqual(views)
@@ -317,7 +319,7 @@ test("Effect collections, shared references, and an own __proto__ key survive th
   // An extra property would travel inline but be lost when its container is
   // rebuilt, so each is refused however small the container is.
   const extra = <T extends object>(value: T): T => Object.assign(value, { extra: 1 })
-  const many = Array.from({ length: 50_000 }, (_, index) => index)
+  const many = Array.from({ length: 15_000 }, (_, index) => index)
   const bytes = new Uint8Array(4)
   const unrestorables = [
     new Index(), new (class extends Map<string, number> {})(), { [Symbol("key")]: 1 }, withHidden, withGetter, Object.create(null), sparse,
@@ -325,21 +327,26 @@ test("Effect collections, shared references, and an own __proto__ key survive th
     // Views of one buffer in two slices would restore with two buffers.
     [bytes.subarray(0, 2), many, bytes.subarray(2)],
   ]
-  for (const unrestorable of unrestorables) {
-    expect(await saveAt(cacheSlot(), { value: unrestorable })).toBe(false)
+  // A refusal persists per key, so each value needs its own slot, not its own database.
+  for (const [index, value] of unrestorables.entries()) {
+    const candidate = cache.slot("executor", `refused:${index}`)
+    expect(candidate.accepts(), `before value ${index}`).toBe(true)
+    expect(await saveAt(candidate, { value }), `value ${index}`).toBe(false)
   }
 })
 
 test("a state that spans many slices round-trips exactly, with every container kind split across slices", async () => {
-  const rows = Array.from({ length: 30_000 }, (_, index) => ({ index, name: `row ${index}`, tags: [index % 7, [index % 3]] }))
+  // Each container alone walks at least 16,000 values, more than one slice of
+  // the encoding holds, so a slice boundary falls inside every one of them.
+  const rows = Array.from({ length: 2_000 }, (_, index) => ({ index, name: `row ${index}`, tags: [index % 7, [index % 3]] }))
   const state = {
     rows,
-    nested: [Array.from({ length: 25_000 }, (_, index) => index), [[1, 2], { deep: "value" }]],
-    record: Object.fromEntries(Array.from({ length: 25_000 }, (_, index) => [`key ${index}`, { index }])),
-    plainMap: new Map(Array.from({ length: 20_000 }, (_, index) => [index, `value ${index}`])),
-    plainSet: new Set(Array.from({ length: 20_000 }, (_, index) => `member ${index}`)),
-    hashMap: HashMap.fromIterable(Array.from({ length: 20_000 }, (_, index) => [`session ${index}`, { index, set: HashSet.make(index) }] as const)),
-    hashSet: HashSet.fromIterable(Array.from({ length: 20_000 }, (_, index) => `id ${index}`)),
+    nested: [Array.from({ length: 15_000 }, (_, index) => index), [[1, 2], { deep: "value" }]],
+    record: Object.fromEntries(Array.from({ length: 4_000 }, (_, index) => [`key ${index}`, { index }])),
+    plainMap: new Map(Array.from({ length: 8_000 }, (_, index) => [index, `value ${index}`])),
+    plainSet: new Set(Array.from({ length: 16_000 }, (_, index) => `member ${index}`)),
+    hashMap: HashMap.fromIterable(Array.from({ length: 2_500 }, (_, index) => [`session ${index}`, { index, set: HashSet.make(index) }] as const)),
+    hashSet: HashSet.fromIterable(Array.from({ length: 16_000 }, (_, index) => `id ${index}`)),
     when: new Date(7),
     bytes: new Uint8Array([1, 2, 3]),
     small: { a: 1, list: [] },
@@ -368,7 +375,7 @@ test("a save yields to the event loop between the slices that it walks", async (
   setImmediate(tick)
   // The walk reads every property through this trap, so it records which
   // turn of the event loop each slice of the walk ran in.
-  const target = Object.fromEntries(Array.from({ length: 100_000 }, (_, index) => [`key ${index}`, index]))
+  const target = Object.fromEntries(Array.from({ length: 48_000 }, (_, index) => [`key ${index}`, index]))
   const walkedIn = new Set<number>()
   const rows = new Proxy(target, { getOwnPropertyDescriptor: (object, key) => { walkedIn.add(ticks); return Reflect.getOwnPropertyDescriptor(object, key) } })
   const slot = cacheSlot()
@@ -383,7 +390,7 @@ test("a save yields to the event loop between the slices that it walks", async (
 })
 
 test("a contended save gives up between slices without writing, and a later save writes", async () => {
-  const state = { rows: Array.from({ length: 100_000 }, (_, index) => index) }
+  const state = { rows: Array.from({ length: 30_000 }, (_, index) => index) }
   const slot = cacheSlot()
   let asked = 0
   expect(await saveAt(slot, state, 1, () => { asked += 1; return true })).toBe(false)
@@ -423,13 +430,14 @@ test.each([
   const cache = openProjectionFoldCache(cachePath, "build-a", { afterFacts: 2, quietMs: 0 })
   opened.push(cache)
   attachProjectionFoldCache([counted], cache, "executor")
-  // Each fact adds many values, so the fold takes many slices to save.
+  // Each fact adds many values, so the fold takes about six slices to save
+  // and the contender arrives while slices remain.
   let reduced = 0
   const definition = {
     ...tallyDefinition(() => {}),
     reduce: (state: Tally, stored: StoredFact) => {
       reduced += 1
-      return { ...state, counted: state.counted + 1, values: [...state.values, ...Array.from({ length: 10_000 }, () => Number(stored.payload.value))] }
+      return { ...state, counted: state.counted + 1, values: [...state.values, ...Array.from({ length: 3_000 }, () => Number(stored.payload.value))] }
     },
   }
   const projection = heldProjection(counted, KEY, () => createEventProjection(counted, definition))
@@ -457,15 +465,16 @@ test.each([
 test("a reference shared across slices refuses the state for its build", async () => {
   const path = join(directory("fold-cache-shared-"), "folds.sqlite")
   const shared = { name: "shared" }
-  expect(await saveAt(cacheSlot(path), { first: shared, between: Array.from({ length: 50_000 }, (_, index) => index), second: shared })).toBe(false)
+  expect(await saveAt(cacheSlot(path), { first: shared, between: Array.from({ length: 15_000 }, (_, index) => index), second: shared })).toBe(false)
   expect(cacheSlot(path).accepts()).toBe(false)
 })
 
 test("a state is refused for its build when its compressed bytes pass the cap, and saved when only its raw bytes do", async () => {
   const path = join(directory("fold-cache-bytes-"), "folds.sqlite")
   expect(await saveAt(cacheSlot(path), { bytes: new Uint8Array(randomBytes(9 * 1024 * 1024)) })).toBe(false)
-  expect(cacheSlot(path).accepts()).toBe(false)
-  expect(cacheSlot(path).load()).toBeUndefined()
+  const reopened = cacheSlot(path)
+  expect(reopened.accepts()).toBe(false)
+  expect(reopened.load()).toBeUndefined()
 
   // The large bytes fill a slice by their size, and the refusal comes before
   // the walk reaches the next slice.
@@ -508,9 +517,8 @@ test("closing the cache cancels the saves that its projections requested, before
   cache.close()
   await saves(() => projection.replay())
   expect(evidenceReads).toBe(1)
-  expect(cacheSlot(cachePath).load()).toBeUndefined()
-
   const slot = cacheSlot(cachePath)
+  expect(slot.load()).toBeUndefined()
   const closing = openProjectionFoldCache(cachePath, "build-a", SAVE_AT_ONCE)
   const queued = closing.slot("executor", KEY)
   let ran = 0

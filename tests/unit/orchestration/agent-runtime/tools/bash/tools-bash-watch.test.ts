@@ -88,13 +88,14 @@ async function launchWatch(input: { readonly timeout?: number; readonly holds?: 
 }
 
 describe("bash watch", () => {
-  it("delivers each batch of complete lines as an event under the key of its end position, only to its own registry, and ends with how it ended", async () => {
+  it("falls back to the command for a non-text summary and delivers position-keyed batches only to its own registry", async () => {
     const other: string[] = [];
     createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: (text) => { other.push(text); } });
-    const watch = await launchWatch();
+    const watch = await launchWatch({ summary: 42 });
     expect(watch.result.outcome).toBe("ok");
-    expect(watch.result.content).toContain(`watch ${watch.processId}`);
+    expect(watch.result.content).toContain(`Running in background as watch ${watch.processId}. Each line`);
     expect(watch.records[0]).toMatchObject({ state: "running", watch: true });
+    expect(watch.records[0]).not.toHaveProperty("summary");
 
     watch.write("ERROR one <tag>\nERROR two\n");
     await waitUntil(() => watch.events().length === 1);
@@ -229,13 +230,6 @@ describe("watch summary", () => {
     expect(row?.text).toMatch(/^The watched command exited with code 0 after /);
   });
 
-  it("runs a watch whose summary is not text, and names it by its command", async () => {
-    const watch = await launchWatch({ summary: 42 });
-    expect([watch.result.outcome, watch.result.content]).toEqual(["ok", expect.stringContaining(`Running in background as watch ${watch.processId}. Each line`)]);
-    expect(watch.records[0]).not.toHaveProperty("summary");
-    watch.registry.terminate("toolu_watch");
-    await waitUntil(() => watch.delivered.some(({ key }) => key?.endsWith(":end") === true));
-  });
 });
 
 describe("watch ending", () => {
@@ -245,8 +239,34 @@ describe("watch ending", () => {
     const logPath = path.join(directory, "watch.log");
     fs.writeFileSync(logPath, "");
     const delivered: Delivered[] = [];
-    const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: (text, key) => { delivered.push({ text, key }); } });
+    const outcome = deferred<Delivered>();
     const exit = deferred<OwnedExit>();
+    const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: (text, key) => {
+      delivered.push({ text, key });
+      if (key === "watch:bash-bg-noisy:end") outcome.resolve({ text, key });
+    } });
+    // The watch reads the clock through Date.now, so the test moves it 1 s
+    // each time the tailer has read the last line, then writes the next one:
+    // one event every second is over the limit of one every 2 s.
+    // The ten-event burst runs out by 20 s. A watch still running at 60 s
+    // gets a normal exit, so a missing cutoff reports the wrong end reason.
+    const maxLines = 60;
+    let written = 0;
+    let now = Date.now();
+    const writeLine = (): void => {
+      fs.appendFileSync(logPath, `ERROR ${written}\n`);
+      written += 1;
+    };
+    const emitLiveTail = (tail: string): void => {
+      if (!tail.split("\n").includes(`ERROR ${written - 1}`)) return;
+      if (written >= maxLines) {
+        exit.resolve({ code: 0, signal: null, statusOf: "payload", ownership: "surrendered" });
+        return;
+      }
+      now += 1_000;
+      setSystemTime(new Date(now));
+      writeLine();
+    };
     const command = startManagedCommand({
       source: { owned: makeMockOwnedProcess({ exited: exit.promise, terminate: async () => {
         const settled: OwnedExit = { code: null, signal: "SIGTERM", statusOf: "payload", ownership: "surrendered" };
@@ -262,28 +282,20 @@ describe("watch ending", () => {
       executionOutputThrottleMs: 5,
       postExitDrainGraceMs: 0,
       watch: { position: 0, events: 0 },
+      emitLiveTail,
     });
-    await command.track();
-    const end = (): Delivered | undefined => delivered.find(({ key }) => key === "watch:bash-bg-noisy:end");
-    // The watch reads the clock through Date.now, so the test moves it 250 ms
-    // for each line: one event every 250 ms is over the limit of one every 2 s.
-    let now = Date.now();
+    let last: Delivered;
     try {
-      for (let line = 0; line < 400 && end() === undefined; line += 1) {
-        fs.appendFileSync(logPath, `ERROR ${line}\n`);
-        now += 250;
-        setSystemTime(new Date(now));
-        await Bun.sleep(15);
-      }
+      await command.track();
+      writeLine();
+      last = await outcome.promise;
     } finally {
       setSystemTime();
     }
-    const last = end();
-    expect(last).toBeDefined();
     const events = delivered.filter(({ key }) => key !== "watch:bash-bg-noisy:end");
     expect(events.length).toBeGreaterThanOrEqual(10);
     expect(events.some(({ text }) => text.includes("<dropped_events>"))).toBe(true);
-    const row = watchNoticeRow([last!.key!], last!.text);
+    const row = watchNoticeRow([last.key!], last.text);
     expect(row?.watch.kind).toBe("end");
     expect(row?.text).toMatch(new RegExp(`^The watch was stopped because the command wrote too much output: \\d+ events dropped over 3\\ds\\. It delivered ${events.length} events\\.`));
   });

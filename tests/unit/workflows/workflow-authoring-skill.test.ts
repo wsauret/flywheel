@@ -26,10 +26,11 @@ const SKILL_DIR = join(import.meta.dir, "..", "..", "..", "src", "orchestration"
 // The body as an agent that holds every capability reads it.
 const read = (path: string): string => renderCapabilityText(readFileSync(join(SKILL_DIR, path), "utf8"), () => true)
 
-function exampleOutput(example: string, phase: string) {
-  const workflow = loadedWorkflow(yaml.load(read(`examples/${example}.workflow.yaml`)))
+const loadExample = (example: string) => loadedWorkflow(yaml.load(read(`examples/${example}.workflow.yaml`)))
+
+function exampleOutput(workflow: ReturnType<typeof loadedWorkflow>, phase: string) {
   const brief = workflow.briefs.get(phase)
-  if (!brief) throw new Error(`No ${phase} brief in ${example}`)
+  if (!brief) throw new Error(`No ${phase} brief in ${workflow.id}`)
   return (submission: UnknownRecord) => acceptAgentOutput(brief.output, submission, {
     executionCwd: SKILL_DIR,
     pathExists: (path) => Bun.file(path).exists(),
@@ -62,6 +63,8 @@ const RECORD_KEYS = {
 const LOOP_KEYS = { while: true, max: true, stuck: true, each: true, reassess: true } as const satisfies { readonly [Key in keyof Required<Extract<RepeatLoop, { readonly while: string }>> | keyof Required<Extract<RepeatLoop, { readonly each: string }>>]: true }
 
 describe("the workflow-authoring reference", () => {
+  const grammar = read("SKILL.md")
+  const buildReview = loadExample("build-review-loop")
   for (const [example, phase, positive, negative] of [
     ["review-changes", "checks", "confirmed", "refuted"],
     ["build-review-loop", "checks", "confirmed", "refuted"],
@@ -69,7 +72,7 @@ describe("the workflow-authoring reference", () => {
     ["loop-until-dry", "judge", "real", "not_real"],
   ] as const) {
     it(`keeps inconclusive observations distinct from both decisions in ${example}`, async () => {
-      const accept = exampleOutput(example, phase)
+      const accept = exampleOutput(example === "build-review-loop" ? buildReview : loadExample(example), phase)
       const claim = { summary: "Check the save action.", expected: "Save retains the draft.", ...(example === "build-review-loop" ? { cause: "Save clears the draft." } : {}) }
       for (const [verdict, observed, evidence] of [
         [positive, "Draft lost.", "Save clears the only copy at editor.ts:12."],
@@ -85,8 +88,8 @@ describe("the workflow-authoring reference", () => {
   }
 
   it("carries gaps through repair even when the verifier has no further edits to request", async () => {
-    const verify = exampleOutput("build-review-loop", "verify")
-    const repair = exampleOutput("build-review-loop", "refix")
+    const verify = exampleOutput(buildReview, "verify")
+    const repair = exampleOutput(buildReview, "refix")
     const draft = { criteria: ["save: device check pending"], deviations: [], files: ["editor.ts"], worktrees: [] }
     const gap = { check: "save", expected: "The draft reopens.", observed: "No device.", evidence: "Reopen the draft on a device.", verdict: "uncertain" }
     const failure = { check: "cancel", expected: "Cancel retains edits.", observed: "The edit disappeared.", evidence: "editor.ts:12 clears the draft.", verdict: "failed" }
@@ -104,7 +107,6 @@ describe("the workflow-authoring reference", () => {
   })
 
   it("routes brief authors to conditional resources without expanding them into every prompt", () => {
-    const grammar = read("SKILL.md")
     for (const name of ["implement", "spec", "review"]) {
       expect(grammar).toContain(`references/${name}-briefs.md`)
       expect(grammar).not.toContain(`{{ref:${name}-briefs}}`)
@@ -112,7 +114,7 @@ describe("the workflow-authoring reference", () => {
   })
 
   it("lists every shipped element kind with exactly its keys, and lists the plan element as gated", () => {
-    const rows = tableRows(read("SKILL.md"), "### Phase and repeat keys")
+    const rows = tableRows(grammar, "### Phase and repeat keys")
     const shipped = rows.filter(([, status]) => status === "shipped")
     const gated = rows.filter(([, status]) => status !== "shipped")
     expect(Object.fromEntries(shipped.map(([element, , keys]) => [codeSpans(element)[0], codeSpans(keys).sort()])))
@@ -123,7 +125,6 @@ describe("the workflow-authoring reference", () => {
   })
 
   it("lists every record key and every repeat key", () => {
-    const grammar = read("SKILL.md")
     expect(tableRows(grammar, "### Record keys").flatMap(([key]) => codeSpans(key)).filter((key) => key !== "output.submit").sort()).toEqual(Object.keys(RECORD_KEYS).sort())
     expect(tableRows(grammar, "### Repeats").flatMap(([key]) => codeSpans(key)).map((key) => key.replace(/^repeat\./u, "")).sort()).toEqual(Object.keys(LOOP_KEYS).sort())
   })
@@ -133,38 +134,36 @@ describe("the workflow-authoring reference", () => {
     const parameters = (cell: string | undefined) => (cell === "none" ? [] : (cell ?? "").split(",").map((part) => ({ name: codeSpans(part)[0], optional: part.includes("(optional)") })))
     expect(rows.map(([reducer, cell]) => ({ reducer: codeSpans(reducer)[0], parameters: parameters(cell) })))
       .toEqual(REGISTERED_REDUCERS.map(({ id, version, parameters: declared }) => ({ reducer: `${id}@${version}`, parameters: declared.map(({ name, optional }) => ({ name, optional })) })))
-    for (const { id } of REGISTERED_REDUCERS) expect(read("SKILL.md")).toContain(`\`${id}\``)
+    for (const { id } of REGISTERED_REDUCERS) expect(grammar).toContain(`\`${id}\``)
   })
 
-  it("loads command words and underscores as local names, but refuses them as workflow ids", async () => {
+  it("accepts command words, underscores and leading digits locally but rejects underscores in workflow ids", async () => {
     const revision = repoDefinitions().captureRevision()
+    const sessionDir = realpathSync(temporary("flywheel-local-names-"))
     const load = async (content: string) => {
-      const sessionDir = realpathSync(temporary("flywheel-local-names-"))
       const result = await readPathWorkflow({ ...stagedWorkflowContent(sessionDir, content), sessionDir, revision })
       if (!result.ok) throw new Error(JSON.stringify(result))
       return result
     }
-    for (const name of ["help", "work_one", "1work"]) {
-      const document = {
-        id: "local-names",
-        name: "Local names",
-        input: { fields: { items: { type: "list", max: 1, of: { type: "string" } } } },
-        phases: [{ phase: name, over: "input.items", name: "Work", brief: "Work." }],
-      }
-      const loaded = await load(yaml.dump(document))
-      expect([...agentRecords(loaded.workflow).keys()]).toEqual([name])
-      expect<unknown>(loaded.workflow.phases).toEqual(document.phases)
-      if (name === "work_one") await expect(load(yaml.dump({ ...document, id: name }))).rejects.toThrow("dot-free lowercase slug")
+    const names = ["help", "work_one", "1work"]
+    const document = {
+      id: "local-names",
+      name: "Local names",
+      input: { fields: { items: { type: "list", max: 1, of: { type: "string" } } } },
+      phases: names.map((phase) => ({ phase, over: "input.items", name: "Work", brief: "Work." })),
     }
+    const loaded = await load(yaml.dump(document))
+    expect([...agentRecords(loaded.workflow).keys()]).toEqual(names)
+    expect<unknown>(loaded.workflow.phases).toEqual(document.phases)
+    await expect(load(yaml.dump({ ...document, id: "work_one" }))).rejects.toThrow("dot-free lowercase slug")
   })
 
   it("lists the envelope keys that a field cannot take", () => {
-    const grammar = read("SKILL.md")
     for (const key of envelopeKeys) expect(grammar).toContain(`\`${key}\``)
   })
 
   it("shows each pattern of section 3 as a phases list that decodes", () => {
-    const patterns = tableRows(read("SKILL.md"), "## 3. One workflow, one shape")
+    const patterns = tableRows(grammar, "## 3. One workflow, one shape")
     expect(patterns.length).toBeGreaterThan(0)
     for (const [pattern, skeleton] of patterns) {
       const phases = codeSpans(skeleton).map((entry) => yaml.load(entry.replace(/^- /u, "")))
@@ -174,7 +173,7 @@ describe("the workflow-authoring reference", () => {
   })
 
   it("states each limit as the code enforces it", () => {
-    const limits = new Map(tableRows(read("SKILL.md"), "## 9. Limits, in numbers").map(([limit, value]) => [limit, value]))
+    const limits = new Map(tableRows(grammar, "## 9. Limits, in numbers").map(([limit, value]) => [limit, value]))
     const decodes = (document: unknown): boolean => Schema.decodeUnknownResult(WorkflowDefinitionSchema)(document)._tag === "Success"
     const withEntry = <Entry,>(entry: Entry) => ({ id: "limits", name: "Limits", phases: [entry] })
     const range = <Entry,>(label: string, entry: (iterations: number) => Entry) => {

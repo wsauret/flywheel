@@ -34,63 +34,14 @@ describe("write tool", () => {
   afterEach(() => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
-  it("records file lineage when creating a file", async () => {
-    const recorder = createRecordingFileMutationStore();
-    const ctx = makeContext({
-      executionCwd: tmpDir,
-      toolUseId: "tool-write",
-      modelRequestId: "request-1",
-      sessionEventWriter: recorder.writer,
-    });
-
-    const result = await runTool({
-      id: "tool-write",
-      name: "write",
-      input: { path: "created.txt", content: "hello\n" },
-    }, ctx, testBaseTools());
-
-    expect(result.outcome).toBe("ok");
-    expect(recorder.changes).toHaveLength(1);
-    expect(recorder.changes[0]).toMatchObject({
-      path: path.join(fs.realpathSync(tmpDir), "created.txt"),
-      displayPath: "created.txt",
-      changeKind: "created",
-      before: null,
-      origin: { kind: "tool_call", toolUseId: "tool-write", modelRequestId: "request-1" },
-    });
-    expect(recorder.changes[0]?.after?.preview).toBe("hello");
-  });
-
-  it("publishes the canonical mutation artifact in its result details", async () => {
-    const recorder = createRecordingFileMutationStore();
-    const ctx = makeContext({
-      executionCwd: tmpDir,
-      toolUseId: "tool-write",
-      modelRequestId: "request-1",
-      sessionEventWriter: recorder.writer,
-    });
-
-    const result = await runTool({
-      id: "tool-write",
-      name: "write",
-      input: { path: "created.txt", content: "hello\n" },
-    }, ctx, testBaseTools());
-
-    expect(result.outcome).toBe("ok");
-    const { mutationEvidence } = Schema.decodeUnknownSync(Schema.Struct({ mutationEvidence: MutationEvidenceSchema }))(result.details);
-    const page = await readMutationEvidenceFiles(mutationEvidence, 0, 128, recorder.readContentNode);
-    if (page.kind !== "available") throw new Error("Expected retained write evidence");
-    expect(page.files).toMatchObject([{ kind: "applied", file: { path: path.join(fs.realpathSync(tmpDir), "created.txt"), change: "added" } }]);
-    expect(page.nextOffset).toBeNull();
-  });
-
-  it("prepares durable attribution before publishing file bytes", async () => {
-    const target = path.join(tmpDir, "persist-failure.txt");
+  it("prepares attribution before creation and records the new file and its default mode", async () => {
+    const target = path.join(tmpDir, "created.txt");
     const order: string[] = [];
     const recorder = createRecordingFileMutationStore();
     const ctx = makeContext({
       executionCwd: tmpDir,
-      toolUseId: "tool-write-failure",
+      toolUseId: "tool-write",
+      modelRequestId: "request-1",
       sessionEventWriter: {
         ...recorder.writer,
         // Preparation is in-flight state, so the ordering runs through both
@@ -107,9 +58,9 @@ describe("write tool", () => {
     });
 
     const result = await runTool({
-      id: "tool-write-failure",
+      id: "tool-write",
       name: "write",
-      input: { path: "persist-failure.txt", content: "written" },
+      input: { path: "created.txt", content: "hello\n" },
     }, ctx, testBaseTools());
 
     expect(result.outcome).toBe("ok");
@@ -118,7 +69,29 @@ describe("write tool", () => {
       "file.changed:true",
       "file.artifact.recorded:true",
     ]);
+    expect(recorder.changes).toHaveLength(1);
+    expect(recorder.changes[0]).toMatchObject({
+      path: path.join(fs.realpathSync(tmpDir), "created.txt"),
+      displayPath: "created.txt",
+      changeKind: "created",
+      before: null,
+      origin: { kind: "tool_call", toolUseId: "tool-write", modelRequestId: "request-1" },
+    });
+    expect(recorder.changes[0]?.after?.preview).toBe("hello");
+    const { mutationEvidence } = Schema.decodeUnknownSync(Schema.Struct({ mutationEvidence: MutationEvidenceSchema }))(result.details);
+    const page = await readMutationEvidenceFiles(mutationEvidence, 0, 128, recorder.readContentNode);
+    if (page.kind !== "available") throw new Error("Expected retained write evidence");
+    expect(page.files).toMatchObject([{ kind: "applied", file: { path: path.join(fs.realpathSync(tmpDir), "created.txt"), change: "added" } }]);
+    expect(page.nextOffset).toBeNull();
+    if (process.platform !== "win32") {
+      const mode = 0o666 & ~process.umask();
+      expect(fs.statSync(target).mode & 0o777).toBe(mode);
+      const header = parseFileMutationOperationHeader(recorder.prepared[0]?.payload);
+      const operation = await readFileMutationOperation(header, recorder.readContentNode);
+      expect(operation).toMatchObject({ items: [{ precondition: { kind: "absent" }, postcondition: { access: { kind: "posix", mode } } }] });
+    }
   });
+
   it("refuses publication without creating parents when durable preparation is not stored", async () => {
     const target = path.join(tmpDir, "missing", "disposed-writer.txt");
     const ctx = makeContext({
@@ -180,7 +153,6 @@ describe("write tool", () => {
     expect(fs.existsSync(path.dirname(target))).toBe(false);
     expect(result.content).toContain("database or disk is full");
   });
-
 });
 
 describe("write retained authority", () => {
@@ -274,19 +246,6 @@ describe("write retained authority", () => {
     const result = await runTool({ id: "alias", name: "write", input: { path: "alias/nested/file.txt", content: "alias" } }, makeContext({ executionCwd: tmpDir, toolUseId: "alias", sessionEventWriter: recorder.writer }), testBaseTools());
     expect(result.outcome).toBe("ok");
     expect(recorder.changes[0]?.path).toBe(path.join(fs.realpathSync(physical), "nested/file.txt"));
-  });
-
-  it("records and verifies a new file's mode as the user's own tools would create it", async () => {
-    if (process.platform === "win32") return;
-    const recorder = createRecordingFileMutationStore();
-    const target = path.join(tmpDir, "mode.txt");
-    const mode = 0o666 & ~process.umask();
-    const result = await runTool({ id: "mode", name: "write", input: { path: "mode.txt", content: "mode" } }, makeContext({ executionCwd: tmpDir, toolUseId: "mode", sessionEventWriter: recorder.writer }), testBaseTools());
-    expect(result.outcome).toBe("ok");
-    expect(fs.statSync(target).mode & 0o777).toBe(mode);
-    const header = parseFileMutationOperationHeader(recorder.prepared[0]?.payload);
-    const operation = await readFileMutationOperation(header, recorder.readContentNode);
-    expect(operation).toMatchObject({ items: [{ precondition: { kind: "absent" }, postcondition: { access: { kind: "posix", mode } } }] });
   });
 });
 

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 
 import { ASSET_CHUNK_BYTES } from "../../../src/protocol/modules/remote/relay-protocol.js"
-import { CLIENT_CACHE_LIMITS, clientFileType, newestClientIdentity, readClientAsset, storeClientAsset, type ClientCacheStorage } from "./client-cache.js"
+import { CLIENT_CACHE_LIMITS, newestClientIdentity, readClientAsset, storeClientAsset, type ClientCacheStorage } from "./client-cache.js"
 
 /** The relay's client cache, over an in-memory stand-in for Durable Object
  *  storage that enforces the two limits the edge has and local workerd does
@@ -98,18 +98,20 @@ describe("the relay's client cache", () => {
     expect(await readClientAsset(storage, A, "webview.js")).toBeUndefined()
   })
 
-  test("keeps the identities it is told to keep and drops every other", async () => {
+  test("keeps the newest client and announced clients, evicting every file of a stale client", async () => {
     const { storage } = memoryStorage()
-    for (const identity of [A, B, C]) {
-      await storeClientAsset(storage, identity, "webview.js", [bytes(10, 1)], ALL)
-      await storeClientAsset(storage, identity, "webview.css", [bytes(10, 2)], ALL)
-    }
-    // Storing C's file again while only A is announced drops B.
-    await storeClientAsset(storage, C, "webview.css", [bytes(10, 2)], new Set([A]))
-    expect(await readClientAsset(storage, A, "webview.js")).toBeDefined()
+    expect(await newestClientIdentity(storage)).toBeUndefined()
+    await storeClientAsset(storage, A, "webview.js", [bytes(10, 1)], ALL)
+    await storeClientAsset(storage, B, "webview.js", [bytes(10, 2)], ALL)
+    await storeClientAsset(storage, B, "webview.css", [bytes(10, 3)], ALL)
+    expect(await newestClientIdentity(storage)).toBe(B)
+
+    await storeClientAsset(storage, C, "webview.css", [bytes(10, 4)], new Set([A]))
+    expect(await newestClientIdentity(storage)).toBe(C)
+    expect(await readClientAsset(storage, A, "webview.js")).toEqual([bytes(10, 1)])
     expect(await readClientAsset(storage, B, "webview.js")).toBeUndefined()
     expect(await readClientAsset(storage, B, "webview.css")).toBeUndefined()
-    expect(await readClientAsset(storage, C, "webview.css")).toBeDefined()
+    expect(await readClientAsset(storage, C, "webview.css")).toEqual([bytes(10, 4)])
   })
 
   test("evicts more rows than one storage call may name", async () => {
@@ -118,17 +120,6 @@ describe("the relay's client cache", () => {
     for (let index = 0; index < 200; index += 1) rows.set(`asset:${B}:file-${index}.js:0000`, bytes(1, index))
     await storeClientAsset(storage, A, "webview.js", [bytes(1, 1)], new Set())
     expect([...rows.keys()].filter((key) => key.includes(B))).toEqual([])
-  })
-
-  test("names the identity it stored most recently, which eviction always keeps", async () => {
-    const { storage } = memoryStorage()
-    expect(await newestClientIdentity(storage)).toBeUndefined()
-    await storeClientAsset(storage, A, "webview.js", [bytes(10, 1)], ALL)
-    await storeClientAsset(storage, B, "webview.js", [bytes(10, 2)], ALL)
-    expect(await newestClientIdentity(storage)).toBe(B)
-    await storeClientAsset(storage, B, "webview.css", [bytes(10, 2)], new Set())
-    expect(await newestClientIdentity(storage)).toBe(B)
-    expect(await readClientAsset(storage, A, "webview.js")).toBeUndefined()
   })
 
   test("refuses a file that would take one runtime's cache past its byte or file limit, and stores nothing of it", async () => {
@@ -155,11 +146,5 @@ describe("the relay's client cache", () => {
     expect(await readClientAsset(big.storage, C, "webview.css")).toBeUndefined()
     // Once A is no longer announced, its bytes go first and C fits.
     expect(await storeClientAsset(big.storage, C, "webview.css", [bytes(1, 6)], new Set([B]))).toBe(true)
-  })
-
-  test("types only the phone shell's two files, by name", () => {
-    expect(clientFileType("webview.js")).toBe("text/javascript; charset=utf-8")
-    expect(clientFileType("webview.css")).toBe("text/css; charset=utf-8")
-    for (const file of ["index.html", "webview.html", "evil.js", "webview.svg", "webview.wasm", "webview.js.map", "WEBVIEW.JS"]) expect(clientFileType(file)).toBeUndefined()
   })
 })

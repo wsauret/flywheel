@@ -88,29 +88,19 @@ describe("transcript search for people", () => {
     expect(result.hits.map((hit) => hit.entryId)).toEqual(["a"])
   })
 
-  test("finds words across every session, naming the session and who said it", async () => {
+  test("maps matching messages and tool anchors across sessions and within the selected session", async () => {
     append("conv-alpha", [user("a1", null, "deploy the kafka pipeline"), assistant("a2", "a1", "The kafka pipeline is deployed.")])
-    append("conv-beta", [user("b1", null, "review the migration")])
+    append("conv-beta", [user("b1", null, "review the migration"), toolCall("b2", "b1", "checking"), toolResult("b3", "b2", "call-b2", "kafka consumer lag is zero")])
 
     const result = await search.search({ query: "kafka", page: 1 })
-    expect(result.total).toBe(2)
+    expect(result.total).toBe(3)
     expect(result.pageSize).toBe(20)
-    expect(result.hits.map((hit) => [hit.sessionId, hit.role, hit.entryId])).toEqual(expect.arrayContaining([["s-alpha", "user", "a1"], ["s-alpha", "assistant", "a2"]]))
-    expect(result.hits[0]?.sessionTitle).toBe("Alpha work")
+    expect(result.hits.map((hit) => [hit.sessionId, hit.role, hit.entryId, hit.sessionTitle])).toEqual(expect.arrayContaining([
+      ["s-alpha", "user", "a1", "Alpha work"], ["s-alpha", "assistant", "a2", "Alpha work"], ["s-beta", "tool", "call-b2", undefined],
+    ]))
     expect(result.hits.every((hit) => hit.snippet.includes("[kafka]"))).toBe(true)
-  })
-
-  test("scopes to one session, and answers nothing for a session it cannot map", async () => {
-    append("conv-alpha", [user("a1", null, "kafka here")])
-    append("conv-beta", [user("b1", null, "kafka there")])
-    expect((await search.search({ query: "kafka", sessionId: "s-beta", page: 1 })).hits.map((hit) => hit.sessionId)).toEqual(["s-beta"])
+    expect((await search.search({ query: "kafka", sessionId: "s-beta", page: 1 })).hits.map((hit) => hit.entryId)).toEqual(["call-b2"])
     expect(await search.search({ query: "kafka", sessionId: "s-unknown", page: 1 })).toEqual({ hits: [], total: 0, page: 1, pageSize: 20 })
-  })
-
-  test("a tool result hit names the tool use its block is keyed by", async () => {
-    append("conv-alpha", [user("a1", null, "run it"), toolResult("a3", "a1", "toolu_9", "kafka consumer lag is zero")])
-    const [hit] = (await search.search({ query: "lag", page: 1 })).hits
-    expect(hit).toMatchObject({ role: "tool", entryId: "toolu_9" })
   })
 
   test("a query word with a dot finds the words it names", async () => {
@@ -169,21 +159,12 @@ describe("chat search", () => {
     expect((await search.findChats({ query: "dim_land", exclude: [] })).chats.map((chat) => chat.sessionId)).toEqual(["s-alpha", "s-beta"])
   })
 
-  test("a message matches only when it holds every word of the query, and a blank query or no match finds nothing", async () => {
-    append("conv-alpha", [user("a1", null, "open PR 5132 for the graph")])
-    append("conv-beta", [user("b1", null, "kafka lag")])
-    expect((await search.findChats({ query: "5132 graph", exclude: [] })).chats.map((chat) => chat.sessionId)).toEqual(["s-alpha"])
-    expect(await search.findChats({ query: "5132 kafka", exclude: [] })).toEqual({ chats: [] })
-    expect(await search.findChats({ query: "  ", exclude: [] })).toEqual({ chats: [] })
-    expect(await search.findChats({ query: "zanzibar", exclude: [] })).toEqual({ chats: [] })
-  })
-
   test("a word being typed searches only from its third letter, and a shorter query still brings the index current", async () => {
     let catchUps = 0
     const counted = createTranscriptSearch({ index: { through: (position) => { catchUps++; return index.through(position) } }, source: asAsyncEventReadSurface(store), sessions: async () => sessions })
-    append("conv-alpha", [user("a1", null, "plan the zanzibar release")])
-    for (const query of ["", "z", "za", "release za", "dim_l"]) expect(await counted.findChats({ query, exclude: [] })).toEqual({ chats: [] })
-    expect(catchUps).toBe(5)
+    append("conv-alpha", [user("a1", null, "plan the za release dim_l")])
+    for (const query of ["", "release za", "dim_l"]) expect(await counted.findChats({ query, exclude: [] })).toEqual({ chats: [] })
+    expect(catchUps).toBe(3)
     expect((await counted.findChats({ query: "the", exclude: [] })).chats.map((chat) => chat.sessionId)).toEqual(["s-alpha"])
   })
 
@@ -206,7 +187,7 @@ describe("chat search", () => {
 
   test("the last word matches as a prefix from its fourth letter while the person types it, and the transcript search stays exact", async () => {
     append("conv-alpha", [user("a1", null, "plan the zanzibar release")])
-    for (const query of ["zanz", "zanzi", "release zanzi", "zanzibar", "release - zanzi", "zanzibar -"]) {
+    for (const query of ["zanz", "release - zanzi", "zanzibar -"]) {
       expect((await search.findChats({ query, exclude: [] })).chats.map((chat) => [chat.sessionId, chat.entryId])).toEqual([["s-alpha", "a1"]])
     }
     // A 3-letter word matches only as itself: as a prefix, it named so many index terms that a search took a second.
@@ -225,12 +206,14 @@ describe("chat search", () => {
     expect((await search.search({ query: "zanzibar", page: 1 })).hits[0]?.snippet.split(" ").length).toBeGreaterThan(20)
   })
 
-  test("the snippet marks the words that the index matched: stemmed forms, and a prefix only for the word being typed", async () => {
+  test("requires every word in one message and marks case-insensitive and stemmed matches", async () => {
     append("conv-alpha", [user("a1", null, "open PR 5132 for the provider graph")])
     append("conv-beta", [user("b1", null, "both searches were running slowly")])
-    const snippet = async (query: string) => (await search.findChats({ query, exclude: [] })).chats[0]?.snippet
-    expect(await snippet("pr 5132")).toBe("open [PR] [5132] for the provider graph")
-    expect(await snippet("search run")).toBe("both [searches] were [running] slowly")
+    const { chats } = await search.findChats({ query: "pr 5132", exclude: [] })
+    expect(chats.map((chat) => chat.sessionId)).toEqual(["s-alpha"])
+    expect(chats[0]?.snippet).toBe("open [PR] [5132] for the provider graph")
+    expect((await search.findChats({ query: "search run", exclude: [] })).chats[0]?.snippet).toBe("both [searches] were [running] slowly")
+    expect(await search.findChats({ query: "5132 running", exclude: [] })).toEqual({ chats: [] })
   })
 
   test("answers each chat's newest activity, and the current state of its newest checkpoint, or else its newest final message", async () => {

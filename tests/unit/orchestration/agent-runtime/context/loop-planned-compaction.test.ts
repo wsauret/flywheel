@@ -4,7 +4,7 @@ import { Log } from "../../../../../src/infra/diagnostics/log.js";
 import { DebugLog } from "../../../../../src/infra/diagnostics/debug-log.js";
 import { compactInput, messageInput, type AgentLoopInput, type TurnParkedContext } from "../../../../../src/infra/substrate/events/agent-loop-events.js";
 import { runAgentLoop } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop.js";
-import type { ProviderStreamEvent, StreamEvent, StreamOptions } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
+import type { ProviderStreamEvent, StreamEvent } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js";
 import { emptyConversationCheckpoint } from "../../../../../src/orchestration/session/conversation-records/conversation-checkpoint.js";
 import type { ConversationCheckpoint } from "../../../../../src/orchestration/session/persistence/conversation-checkpoint-facts.js";
@@ -283,14 +283,12 @@ describe("planned agent-loop compaction", () => {
   test.each([
     ["saves", [[probe, save]], [], SAVED],
     ["reads twice, then saves", [[read], [read], [save]], [""], SAVED],
-    ["has its write refused, then saves", [[refusedSave], [save]], ["Still not saved: currentState."], SAVED],
     ["saves one write beside a refused one of the same section, then saves", [[save, refusedSave], [save]], ["Still not saved: currentState."], SAVED],
     ["appends after a refused removal", [[{ ...remove, id: "stale", input: { section: "decisions", value: { remove: [REFUSED] } } }, decide], [remove]], ["Still not saved: decision removal."], SAVED],
     ["removes after a refused append", [[{ ...decide, id: "bad-date", input: { ...decide.input, date: "invalid" } }, remove], [decide]], ["Still not saved: decision append."], SAVED],
     ["has three writes refused, saves another section, then resends them", [refusedTail, [decide], savedTail], [TAIL_UNSAVED, TAIL_UNSAVED], SAVED],
     ["has three writes refused and only saves another section", [refusedTail, [decide], [decide], [decide]], [TAIL_UNSAVED, TAIL_UNSAVED, TAIL_UNSAVED], UNSAVED],
     ["answers in text only, then saves", [[], [save]], [""], SAVED],
-    ["reads, answers in text only, then saves", [[read], [], [save]], [""], SAVED],
     ["fails, then saves", ["fail", [save]], [""], SAVED],
     ["writes nothing", [[probe], [], [read], [probe]], ["", "", ""], UNSAVED],
     ["is cut off three times, then answers in text only", ["cut", "cut", "cut", []], ["", "", ""], UNSAVED],
@@ -446,7 +444,6 @@ describe("planned agent-loop compaction", () => {
   });
 
   test.each([
-    [{ checkpoint: true, brief: false, saved: true, recallAvailable: false }, "Continue the task from the checkpoint above."],
     [{ checkpoint: true, brief: false, saved: false, recallAvailable: true }, "This reset came before a checkpoint save, so the checkpoint above may not include the latest work. Use the read-only `recall` tool to recover missing details from recorded history; use `expand` for a known durable entry ID. Then continue the task."],
     [{ checkpoint: false, brief: true, saved: false, recallAvailable: false }, "Continue the task from the brief above."],
     [{ checkpoint: false, brief: false, saved: false, recallAvailable: true }, "Use the read-only `recall` tool to recover the latest user request and the work done for it from recorded history, then continue the task."],
@@ -466,7 +463,9 @@ describe("planned agent-loop compaction", () => {
     const checkpoint = { ...emptyConversationCheckpoint(), relevantSkills: [{ id: "implementation", reason: "Code remains." }] };
     const open = (tools: { name: string }[]) => resetOpening({ checkpoint, brief: undefined, saved: true, recallAvailable: false, capabilities: promptCapabilities(tools) });
     expect(await open([{ name: "skill" }])).toEndWith("Reload the listed relevant skills that still apply with the `skill` tool. Continue the task from the checkpoint above.");
-    expect(await open([])).not.toContain("`skill` tool");
+    const withoutSkills = await open([]);
+    expect(withoutSkills).not.toContain("`skill` tool");
+    expect(withoutSkills).toEndWith(`A fresh context window has started without summarizing the prior conversation. ${SAVED}`);
   });
 
   test("the reset opening restates the images of the brief after its text", async () => {
@@ -475,51 +474,6 @@ describe("planned agent-loop compaction", () => {
     if (typeof opening === "string") throw new Error("expected an opening with the brief's images");
     expect(opening[0]).toMatchObject({ type: "text", text: expect.stringContaining("Describe the screenshot.") });
     expect(opening.slice(1)).toEqual([image]);
-  });
-
-  test("prepareWaitForInput compact control checkpoints, resets, and re-parks", async () => {
-    const requests: StreamOptions[] = [];
-    const { client, capturedMessages } = makeCaptureClient([
-      { events: [text("Ready to compact.", "text-0"), done("end_turn")] },
-      { events: [{ kind: "tool_use", toolCall: { id: "save", name: "checkpoint_replace", input: { section: "currentState", value: "saved" } } }, done("tool_use")] },
-    ], { onRequest: (options) => { requests.push(options); } });
-    const events: StreamEvent[] = [];
-    const waits: AgentLoopInput[] = [compactInput()];
-    let waitCalls = 0;
-    const result = await runAgentLoop({
-      client,
-      ...withSessionNotes(),
-      systemPrompt: stableSystemPrompt("test"),
-      instruction: "do it",
-      executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
-      providerSessionKey: "queued-compact", promptCacheKey: "queued-compact",
-      sessionId: "agent-session",
-      artifactScopeId: "queued-compact",
-      retrievalSessionId: "queued-compact",
-      persistence: { history: { append: () => {} } },
-      seed: { kind: "fresh" },
-      onEvent: (event) => {
-        if (event.kind === "compaction_start") events.push(event);
-      },
-      inputSource: {
-        drainPending: () => null,
-        prepareWaitForInput: () => ({
-          commit: async () => {
-            waitCalls++;
-            return waits.shift() ?? null;
-          },
-          cancel: async () => {},
-        }),
-      },
-    });
-
-    expect(result.kind).toBe("input_closed");
-    expect(events).toHaveLength(1);
-    expect(JSON.stringify(capturedMessages[1])).toContain("Save the checkpoint now:");
-    expect(capturedMessages).toHaveLength(2);
-    expect(waitCalls).toBe(2);
-    expect(requests.map((request) => request.providerSessionKey)).toEqual(["queued-compact", "queued-compact"]);
   });
 
   test("a message queued behind a parked compact keeps its own tool-continuation turn", async () => {
@@ -597,11 +551,16 @@ describe("planned agent-loop compaction", () => {
       current: () => pinned.current(),
     };
     const advertised: string[][] = [];
+    const sessions: Array<string | undefined> = [];
+    let resets = 0;
     const { client, capturedMessages } = makeCaptureClient([
       { events: [text("Ready.", "text-0"), done("end_turn")] },
       { events: [{ kind: "tool_use", toolCall: { id: "save", name: "checkpoint_replace", input: { section: "currentState", value: "saved" } } }, done("tool_use")] },
       { events: [text("Second.", "text-2"), done("end_turn")] },
-    ], { onRequest: (options) => { advertised.push(options.tools.map((tool) => tool.name)); } });
+    ], { onRequest: (options) => {
+      advertised.push(options.tools.map((tool) => tool.name));
+      sessions.push(options.providerSessionKey);
+    } });
     const waits: Array<() => AgentLoopInput> = [
       () => { selected = withRecall.tools; return compactInput(); },
       () => { selected = withoutRecall.tools; return messageInput("second"); },
@@ -614,12 +573,13 @@ describe("planned agent-loop compaction", () => {
       instruction: "do it",
       executionCwd: "/scratch",
       userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      sessionId: "agent-session",
       providerSessionKey: "parked-surface", promptCacheKey: "parked-surface",
       artifactScopeId: "parked-surface",
       retrievalSessionId: "parked-surface",
       persistence: { history: { append: () => {} } },
       seed: { kind: "fresh" },
-      onEvent: () => {},
+      onEvent: (event) => { if (event.kind === "compaction_done") resets++; },
       inputSource: {
         drainPending: () => null,
         prepareWaitForInput: () => ({
@@ -631,6 +591,9 @@ describe("planned agent-loop compaction", () => {
 
     expect(result.kind).toBe("input_closed");
     expect(capturedMessages).toHaveLength(3);
+    expect(resets).toBe(1);
+    expect(sessions).toEqual(["parked-surface", "parked-surface", "parked-surface"]);
+    expect(JSON.stringify(capturedMessages[1])).toContain("Save the checkpoint now:");
     // The checkpoint instruction names recall only when its request offers it.
     expect(advertised[1]).toContain("recall");
     expect(JSON.stringify(capturedMessages[1])).toContain("Use the `recall` tool");

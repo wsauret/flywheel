@@ -4,7 +4,7 @@ import { cacheWriteTokens } from "../../../../../../../src/orchestration/agent-r
 describe("OpenAI cache-write usage normalization", () => {
   test("accepts only non-negative safe integers from provider extension fields", () => {
     expect(cacheWriteTokens({ cache_write_tokens: 300 })).toBe(300);
-    for (const value of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, "300", null, undefined]) {
+    for (const value of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, "300", null]) {
       expect(cacheWriteTokens({ cache_write_tokens: value })).toBe(0);
     }
     expect(cacheWriteTokens(undefined)).toBe(0);

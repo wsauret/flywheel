@@ -17,7 +17,7 @@ const noOp = (): void => {}
 const EMPTY_PRESENTATION = { value: "", cursor: 0, selection: null, preferredVisualColumn: null } as const
 
 describe("AuthModal provider models", () => {
-  it.each([false, true])("keeps exact account preferences editable with rejected auth: %s", async (rejected) => {
+  it("keeps exact account preferences editable despite rejected authentication", async () => {
     const result = await testRender(() => createComponent(ThemeProvider, {
       mode: "dark",
       get children() {
@@ -29,7 +29,7 @@ describe("AuthModal provider models", () => {
             eligibilityRevision: 1,
             target: { kind: "singleton", providerId: "openai_api" },
             providerTitle: "OpenAI API",
-            catalog: rejected ? { kind: "unavailable", reason: "authentication-invalid" } : { kind: "available", provenance: "models-dev-live", liveOutcome: "valid" },
+            catalog: { kind: "unavailable", reason: "authentication-invalid" },
             rows: [{ modelId: "gpt-5", checked: true, optInAvailable: true, configured: true }],
             preferenceAvailable: true,
             query: "",
@@ -51,7 +51,7 @@ describe("AuthModal provider models", () => {
       expect(frame).toContain("[x] Enable new models automatically")
       expect(frame).not.toContain("alt+a auto new")
       expect(frame).toContain("[x] gpt-5")
-      if (rejected) expect(frame).toContain("Preferences can be saved. Reconnect before sending requests.")
+      expect(frame).toContain("Preferences can be saved. Reconnect before sending requests.")
     } finally { result.renderer.destroy() }
   })
 
@@ -117,22 +117,23 @@ describe("AuthModal provider models", () => {
       expect(selections).toEqual([13])
     } finally { result.renderer.destroy() }
   })
-  it("keeps the checkbox and model visible before a long unavailable reason at width 40", async () => {
+  it("prioritizes model names over unavailable details at width 40", async () => {
     const result = await testRender(() => createComponent(ThemeProvider, {
       mode: "dark",
       get children() {
         return createComponent(AuthModal, { onAnswerLoginQuestion: () => {},
-          view: { kind: "provider-models", profileId: "default", autoEnableNewModels: true, eligibilityRevision: 7, target: { kind: "singleton", providerId: "openrouter" }, providerTitle: "OpenRouter", catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" }, rows: [{ modelId: "openai/gpt-6-luna", checked: false, optInAvailable: false, configured: true, unavailableReason: "This unavailable reason is intentionally much too long" }], preferenceAvailable: true, query: "", loading: false, cursor: 0, originCursor: 0 },
+          view: { kind: "provider-models", profileId: "default", autoEnableNewModels: true, eligibilityRevision: 7, target: { kind: "singleton", providerId: "openrouter" }, providerTitle: "OpenRouter", catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" }, rows: [{ modelId: "openai/gpt-6-luna", checked: false, optInAvailable: false, configured: true, unavailableReason: "This unavailable reason is intentionally much too long" }, { modelId: "model-1", checked: false, optInAvailable: false, configured: true, unavailableReason: "Blocked" }], preferenceAvailable: true, query: "", loading: false, cursor: 0, originCursor: 0 },
           rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp,
         })
       },
-    }), { width: 40, height: 14 })
+    }), { width: 40, height: 20 })
     try {
       await result.renderOnce()
       const frame = result.captureCharFrame()
       expect(frame).toContain("ctrl+t")
-      expect(frame).toContain(">     openai/gpt-6-luna")
-      expect(frame).not.toContain(" · Unavailable")
+      const lines = frame.split("\n")
+      expect(lines.find((line) => line.includes("gpt-6-luna"))?.split("│")[1]?.trimEnd()).toEndWith(">     openai/gpt-6-luna")
+      expect(lines.find((line) => line.includes("model-1"))?.split("│")[1]?.trimEnd()).toEndWith("Unavailable")
       expect(frame).not.toContain("intentionally much too long")
     } finally {
       result.renderer.destroy()
@@ -154,25 +155,6 @@ describe("AuthModal provider models", () => {
       const frame = result.captureCharFrame()
       expect(frame).toContain(">     openai/gpt-6-luna · Unavailable · This un...")
       expect(frame).not.toContain("intentionally much too long")
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
-  it("omits unavailable detail when no reason grapheme fits", async () => {
-    const result = await testRender(() => createComponent(ThemeProvider, {
-      mode: "dark",
-      get children() {
-        return createComponent(AuthModal, { onAnswerLoginQuestion: () => {},
-          view: { kind: "provider-models", profileId: "default", eligibilityRevision: 7, target: { kind: "singleton", providerId: "openrouter" }, providerTitle: "OpenRouter", catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" }, rows: [{ modelId: "model-1", checked: false, optInAvailable: false, configured: true, unavailableReason: "Blocked" }], query: "", loading: false, cursor: 0, originCursor: 0 },
-          rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp,
-        })
-      },
-    }), { width: 40, height: 14 })
-    try {
-      await result.renderOnce()
-      const row = result.captureCharFrame().split("\n").find((line) => line.includes("model-1"))
-      expect(row?.split("│")[1]?.trimEnd()).toEndWith("Unavailable")
     } finally {
       result.renderer.destroy()
     }
@@ -300,6 +282,7 @@ describe("AuthModal provider models on a small screen", () => {
       await result.renderOnce()
       await result.renderOnce()
       const frame = result.captureCharFrame()
+      expect(frame).not.toContain("alt+a auto new")
       for (const shown of ["Recheck access", "3 access checks pending", "> [ ] gpt-model-29", "ctrl+d deselect all", "space/enter toggle", "↑↓ navigate", "esc close", "╰"]) expect(frame).toContain(shown)
     } finally { result.renderer.destroy() }
   })

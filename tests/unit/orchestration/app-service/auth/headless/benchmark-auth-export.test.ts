@@ -368,64 +368,17 @@ describe("headless auth snapshot export", () => {
     }
   })
 
-  test("rejects a scalar subscription credential during export", async () => {
-    const root = mkdtempSync(join(tmpdir(), "flywheel-headless-auth-scalar-"))
-    const directories = privateAccountDirectories(root)
-    const access = await new AuthProfileStore(directories.userDataRoot).create("scalar-work", "Scalar Work")
-    access.writeFile("auth.json", JSON.stringify({
-      github_copilot: { type: "oauth", access: "oauth", refresh: "refresh", expires: 123 },
-    }))
-    access.close()
-    const stage = privateStage(root)
-    const output = join(stage, "auth.json")
-    try {
-      await expect(writeHeadlessAuthSnapshot({
-        userDataRoot: directories.userDataRoot,
-        projectRoot: directories.projectRoot,
-        selector: "Scalar Work",
-        output,
-        resolveKey: async () => Redacted.make("unused"),
-        providers: PROVIDERS,
-      })).rejects.toThrow("export failed")
-      expect(existsSync(output)).toBe(false)
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
-  })
-
   test.each([
-    ["scalar credential", "strict-scalar", { openai_api: { type: "api_key", key: "key", unexpected: true } }],
-    ["subscription instance", "strict-subscription", { github_copilot: [{ id: "account", identity: "account", credential: { type: "oauth", access: "oauth", expires: 123 }, unexpected: true }] }],
-  ])("rejects excess properties in a %s during export", async (_name, profileId, auth) => {
-    const root = mkdtempSync(join(tmpdir(), "flywheel-headless-auth-excess-"))
-    const directories = privateAccountDirectories(root)
-    const access = await new AuthProfileStore(directories.userDataRoot).create(profileId, "Strict Work")
-    access.writeFile("auth.json", JSON.stringify(auth))
-    access.close()
-    const stage = privateStage(root)
-    const output = join(stage, "auth.json")
-    try {
-      await expect(writeHeadlessAuthSnapshot({
-        userDataRoot: directories.userDataRoot,
-        projectRoot: directories.projectRoot,
-        selector: "Strict Work",
-        output,
-        resolveKey: async () => Redacted.make("unused"),
-        providers: PROVIDERS,
-      })).rejects.toThrow("export failed")
-      expect(existsSync(output)).toBe(false)
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
-  })
-
-  test.each([
-    ["legacy scalar", { github_copilot: { type: "api_key", key: "!credential-helper" } }],
-    ["collection entry", { github_copilot: [{ id: "account", identity: "account", credential: { type: "api_key", key: "!credential-helper" } }] }],
-  ])("rejects an API key in an OAuth-only %s without resolving it", async (_name, auth) => {
+    ["a scalar OAuth subscription", "scalar-work", { github_copilot: { type: "oauth", access: "oauth", refresh: "refresh", expires: 123 } }],
+    ["a scalar API-key subscription", "api-subscription", { opencode_go: { type: "api_key", key: "!credential-helper" } }],
+    ["a legacy API-key scalar for an OAuth-only provider", "legacy-key", { github_copilot: { type: "api_key", key: "!credential-helper" } }],
+    ["excess scalar properties", "strict-scalar", { openai_api: { type: "api_key", key: "key", lineageId: crypto.randomUUID(), unexpected: true } }],
+    ["excess account properties", "strict-subscription", { github_copilot: [{ id: "account", identity: "account", lineageId: crypto.randomUUID(), credential: { type: "oauth", access: "oauth", expires: 123 }, unexpected: true }] }],
+    ["an API key in an OAuth-only account", "wrong-key", { github_copilot: [{ id: "account", identity: "account", lineageId: crypto.randomUUID(), credential: { type: "api_key", key: "!credential-helper" } }] }],
+    ["OAuth in an API-key provider", "wrong-oauth", { openai_api: { type: "oauth", access: "oauth", expires: 123, lineageId: crypto.randomUUID() } }],
+  ] as const)("rejects %s before resolving keys or writing a snapshot", async (_name, profileId, auth) => {
     const root = mkdtempSync(join(tmpdir(), "flywheel-headless-auth-kind-"))
     const directories = privateAccountDirectories(root)
-    const profileId = `kind-${_name.replace(" ", "-")}`
     const access = await new AuthProfileStore(directories.userDataRoot).create(profileId, "Kind Work")
     access.writeFile("auth.json", JSON.stringify(auth))
     access.close()
@@ -437,57 +390,6 @@ describe("headless auth snapshot export", () => {
         userDataRoot: directories.userDataRoot,
         projectRoot: directories.projectRoot,
         selector: profileId,
-        output,
-        resolveKey: async () => {
-          resolutions++
-          return Redacted.make("must-not-resolve")
-        },
-        providers: PROVIDERS,
-      })).rejects.toThrow("export failed")
-      expect(resolutions).toBe(0)
-      expect(existsSync(output)).toBe(false)
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
-  })
-
-  test("rejects OAuth in an API-key provider", async () => {
-    const root = mkdtempSync(join(tmpdir(), "flywheel-headless-auth-oauth-kind-"))
-    const directories = privateAccountDirectories(root)
-    const access = await new AuthProfileStore(directories.userDataRoot).create("oauth-kind", "OAuth Kind")
-    access.writeFile("auth.json", JSON.stringify({ openai_api: { type: "oauth", access: "oauth", expires: 123 } }))
-    access.close()
-    const stage = privateStage(root)
-    const output = join(stage, "auth.json")
-    try {
-      await expect(writeHeadlessAuthSnapshot({
-        userDataRoot: directories.userDataRoot,
-        projectRoot: directories.projectRoot,
-        selector: "OAuth Kind",
-        output,
-        resolveKey: async () => Redacted.make("unused"),
-        providers: PROVIDERS,
-      })).rejects.toThrow("export failed")
-      expect(existsSync(output)).toBe(false)
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
-  })
-
-  test("rejects a scalar credential for an API-key subscription provider", async () => {
-    const root = mkdtempSync(join(tmpdir(), "flywheel-headless-auth-api-subscription-"))
-    const directories = privateAccountDirectories(root)
-    const access = await new AuthProfileStore(directories.userDataRoot).create("api-subscription", "API Subscription")
-    access.writeFile("auth.json", JSON.stringify({ opencode_go: { type: "api_key", key: "!credential-helper" } }))
-    access.close()
-    const stage = privateStage(root)
-    const output = join(stage, "auth.json")
-    let resolutions = 0
-    try {
-      await expect(writeHeadlessAuthSnapshot({
-        userDataRoot: directories.userDataRoot,
-        projectRoot: directories.projectRoot,
-        selector: "API Subscription",
         output,
         resolveKey: async () => {
           resolutions++

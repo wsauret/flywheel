@@ -20,15 +20,20 @@ describe("patch parser", () => {
     expect(parser.finish(9).operations).toEqual([{ kind: "add", path: "b.txt", contents: "added\n" }]);
   });
 
-  it("prepares update, add, delete, and move operations with sorted unique paths", () => {
+  it("keeps only executable operations, nonempty chunks and their sorted paths", () => {
     const prepared = preparePatch([
       "*** Begin Patch",
+      "*** Update File: absent.txt",
       "*** Update File: z.txt",
       "*** Move to: a.txt",
+      "@@",
       "@@ fn main",
       " keep",
       "-old",
+      "-removed",
       "+new",
+      " tail",
+      "@@",
       "*** Add File: m.txt",
       "+one",
       "+two",
@@ -38,7 +43,7 @@ describe("patch parser", () => {
     expect(prepared.paths).toEqual(["a.txt", "b.txt", "m.txt", "z.txt"]);
     expect(prepared.environmentId).toBeUndefined();
     expect(prepared.operations).toEqual([
-      { kind: "update", path: "z.txt", movePath: "a.txt", chunks: [{ changeContext: "fn main", oldLines: ["keep", "old"], newLines: ["keep", "new"], contextLineIndices: [[0, 0]], isEndOfFile: false }] },
+      { kind: "update", path: "z.txt", movePath: "a.txt", chunks: [{ changeContext: "fn main", oldLines: ["keep", "old", "removed", "tail"], newLines: ["keep", "new", "tail"], contextLineIndices: [[0, 0], [3, 2]], isEndOfFile: false }] },
       { kind: "add", path: "m.txt", contents: "one\ntwo\n" },
       { kind: "delete", path: "b.txt" },
     ]);
@@ -52,20 +57,11 @@ describe("patch parser", () => {
   });
 
   it("stops at the first end marker and accepts an environment id after delete", () => {
-    expect(preparePatch("*** Begin Patch\n*** Add File: a\n+x\n*** End Patch\n*** Delete File: b\n*** End Patch").operations).toEqual([
-      { kind: "add", path: "a", contents: "x\n" },
-    ]);
-    expect(preparePatch("*** Begin Patch\n*** Delete File: a\n*** Environment ID: env-1\n*** End Patch")).toEqual({
+    expect(preparePatch("*** Begin Patch\n*** Delete File: a\n*** Environment ID: env-1\n*** End Patch\n*** Delete File: b\n*** End Patch")).toEqual({
       operations: [{ kind: "delete", path: "a" }],
       paths: ["a"],
       environmentId: "env-1",
     });
-  });
-
-  it("pairs each context line with its position on both sides of a deletion", () => {
-    const prepared = preparePatch("*** Begin Patch\n*** Update File: a.txt\n@@\n one\n-two\n-three\n four\n*** End Patch");
-    const [operation] = prepared.operations;
-    expect(operation?.kind === "update" ? operation.chunks[0]?.contextLineIndices : undefined).toEqual([[0, 0], [3, 1]]);
   });
 
   it("fails closed at every byte and count bound", () => {
@@ -99,13 +95,5 @@ describe("patch parser", () => {
       expect(caught).toBeInstanceOf(FileEditPlanError);
       expect(caught instanceof Error ? caught.message : undefined).toBe(message);
     }
-  });
-
-  it("drops empty update sections and chunks while retaining executable changes and their paths", () => {
-    const prepared = preparePatch("*** Begin Patch\n*** Update File: absent.txt\n*** Update File: a.txt\n@@\n@@ again\n-old\n+new\n@@\n*** End Patch");
-    expect(prepared.paths).toEqual(["a.txt"]);
-    expect(prepared.operations).toEqual([{
-      kind: "update", path: "a.txt", chunks: [{ changeContext: "again", oldLines: ["old"], newLines: ["new"], contextLineIndices: [], isEndOfFile: false }],
-    }]);
   });
 });

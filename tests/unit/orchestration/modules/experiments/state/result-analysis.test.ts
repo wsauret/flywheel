@@ -12,10 +12,9 @@ function confidence(runs: readonly ExperimentRun[]): number | null {
 }
 
 describe("experiment result analysis", () => {
-  test("computes confidence from the segment's MAD and best kept improvement when the noise floor is unknown", () => {
-    expect(confidence([run(10, "keep"), run(12, "discard"), run(8, "keep")])).toBe(1);
-    expect(confidence([run(10, "keep"), run(12, "discard")])).toBeNull();
-    expect(confidence([run(10, "keep"), run(10, "discard"), run(10, "keep")])).toBeNull();
+  test("reports no confidence without spread or without a better kept result", () => {
+    expect(confidence([run(10, "keep"), run(10, "discard"), run(8, "keep")])).toBeNull();
+    expect(confidence([run(10, "keep"), run(12, "discard"), run(8, "discard")])).toBeNull();
   });
 
   test("ignores non-positive measurements when estimating confidence", () => {

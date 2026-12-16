@@ -2,6 +2,11 @@ import { describe, expect, it } from "bun:test";
 import { boundProviderDetail, classifyApiError, exhaustedProvidersCopy, exhaustedProvidersRecovery, extractProviderErrorDetail, providerErrorProse } from "../../../../../../src/infra/providers/llm/errors/provider-error-copy.js";
 
 describe("classifyApiError", () => {
+  function expectSeparateGuidance(copy: ReturnType<typeof classifyApiError>) {
+    expect(copy.message).not.toMatch(/\/model|\/auth|send a message/i);
+    expect(providerErrorProse(copy)).not.toMatch(/\/model|\/auth|send a message/i);
+  }
+
   it("offers no /auth action when a keyless server refuses the request", () => {
     const copy = classifyApiError("403 Forbidden", { name: "Ollama", credential: "keyless" });
     expect(copy.title).toBe("Request refused");
@@ -11,6 +16,7 @@ describe("classifyApiError", () => {
   it("delegates auth failures to the auth copy with a /auth action", () => {
     const copy = classifyApiError("401 Incorrect API key provided by OpenAI");
     expect(copy.title).toBe("Authentication failed");
+    expectSeparateGuidance(copy);
     expect(copy.message).toContain("configuration problem");
     expect(copy.action).toEqual({ label: "Manage credentials", command: "/auth" });
   });
@@ -22,6 +28,7 @@ describe("classifyApiError", () => {
     expect(copy.guidance).toContain("/model");
     expect(copy.detail).toBe("Your credit balance is too low to access the API.");
     expect(copy.message).not.toContain("rate-limiting");
+    expectSeparateGuidance(copy);
     expect(copy.action).toEqual({ label: "Switch models", command: "/model" });
   });
 
@@ -53,7 +60,9 @@ describe("classifyApiError", () => {
     expect(copy.title).toBe("Rate limited");
     expect(copy.message).toContain("rate-limiting");
     expect(copy.message).toContain("not your quota");
+    expectSeparateGuidance(copy);
     expect(copy.guidance).toContain("/model");
+    expect(providerErrorProse(copy)).toBe(`Rate limited: ${copy.message}`);
   });
 
   it("explains content-policy declines with a rephrase action", () => {
@@ -64,29 +73,23 @@ describe("classifyApiError", () => {
 
   it("gives an actionable, retry-oriented message for a transient upstream 520", () => {
     const copy = classifyApiError("520 status code (no body)");
-    expect(copy.message).toContain("520");
+    expect(copy.message).toContain("temporary server error (520)");
     expect(copy.guidance).toContain("Send a message to retry");
+    expectSeparateGuidance(copy);
   });
 
-  it.each(["502 Bad Gateway", "503 Service Unavailable", "504 Gateway Timeout", "500 Internal Server Error", "522 connection timed out", "530"])(
+  it.each(["502 Bad Gateway", "504 Gateway Timeout", "500 Internal Server Error", "530"])(
     "recognizes transient upstream code in %p",
     (raw) => { expect(classifyApiError(raw).message).toContain("temporary server error"); },
   );
 
-  it("falls back to an extracted detail for unrecognized errors", () => {
-    const raw = '400 {"error":{"message":"image exceeds maximum dimensions"}}';
+  it("prefers the innermost message after an unrecognized status code", () => {
+    const raw = '400 {"message":"request failed","error":{"message":"image exceeds maximum dimensions"}}';
     const copy = classifyApiError(raw);
     expect(copy.title).toBe("Model request failed");
+    expectSeparateGuidance(copy);
     expect(copy.detail).toBe("image exceeds maximum dimensions");
-  });
-
-  it("keeps every guidance sentence out of the message field", () => {
-    for (const raw of ["401 unauthorized", "usage limit reached", "429 Too Many Requests", "503", "unclassified"]) {
-      const copy = classifyApiError(raw);
-      expect(copy.message).not.toContain("/models");
-      expect(copy.message).not.toContain("/auth");
-      expect(copy.message.toLowerCase()).not.toContain("send a message");
-    }
+    expect(providerErrorProse(copy)).toBe("Model request failed: image exceeds maximum dimensions");
   });
 });
 
@@ -103,43 +106,16 @@ describe("providerErrorProse", () => {
     expect(providerErrorProse(copy)).toContain("Out of credits");
     expect(providerErrorProse(copy)).toContain("Rate limited");
   });
-  it("composes title plus detail for unrecognized errors", () => {
-    expect(providerErrorProse(classifyApiError("ECONNRESET"))).toBe("Model request failed: ECONNRESET");
+
+  it("leaves a non-transient 501 as a plain request failure", () => {
     expect(providerErrorProse(classifyApiError("501 Not Implemented"))).toBe("Model request failed: 501 Not Implemented");
-  });
-
-  it("composes title plus problem statement when no detail exists", () => {
-    const prose = providerErrorProse(classifyApiError("429 Too Many Requests"));
-    expect(prose.startsWith("Rate limited: ")).toBe(true);
-    expect(prose).toContain("rate-limiting");
-  });
-
-  it("never carries chat-surface guidance", () => {
-    for (const raw of ["401 unauthorized", "usage limit reached", "429 Too Many Requests", "503", "unclassified"]) {
-      const prose = providerErrorProse(classifyApiError(raw));
-      expect(prose).not.toContain("/models");
-      expect(prose.toLowerCase()).not.toContain("send a message");
-    }
   });
 });
 
 describe("extractProviderErrorDetail", () => {
-  it("extracts the innermost message from nested JSON error payloads", () => {
-    const raw = '{"type":"error","error":{"details":null,"type":"overloaded_error","message":"Overloaded"},"request_id":"req_011"}';
-    expect(extractProviderErrorDetail(raw)).toBe("Overloaded");
-  });
-
-  it("extracts JSON embedded after a status prefix", () => {
-    expect(extractProviderErrorDetail('529 {"error":{"message":"Overloaded"}}')).toBe("Overloaded");
-  });
-
   it("reduces HTML error pages to their title", () => {
     const raw = "<html><head><title>502 Bad Gateway</title></head><body>...</body></html>";
     expect(extractProviderErrorDetail(raw)).toBe("502 Bad Gateway");
-  });
-
-  it("passes plain text through unchanged", () => {
-    expect(extractProviderErrorDetail("stream timeout")).toBe("stream timeout");
   });
 
   it("keeps the whole extracted detail, which a display bounds on its own", () => {

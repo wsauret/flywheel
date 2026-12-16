@@ -24,7 +24,7 @@ describe("judging what the account service prints", () => {
   })
 
   test("a release at the minimum that speaks another protocol is named by its protocol, not as a silent service", () => {
-    const older = judgeServeStatusLine(V0_0_10_LISTENING, "0.0.4", createServeStatusReader())
+    const older = judgeServeStatusLine(V0_0_10_LISTENING, "0.0.10", createServeStatusReader())
     assert.deepEqual(older, {
       kind: "failed",
       failure: { kind: "protocol_unsupported", version: 4, required: RUNTIME_PROTOCOL_VERSION },
@@ -40,32 +40,20 @@ describe("judging what the account service prints", () => {
     assert.equal(newer.kind === "failed" ? describeStartFailure(newer.failure) : "", "This extension is older than the running Flywheel. Update the Flywheel extension.")
   })
 
-  test("a current listening record it cannot read is named in words, with the record left to the log", () => {
-    const line = `{"flywheel":"serve.listening","version":"0.0.12","protocolVersion":${RUNTIME_PROTOCOL_VERSION}}`
-    const verdict = judgeServeStatusLine(line, "0.0.4", createServeStatusReader())
+  test("reports an incomplete or unknown-lane listening record as unreadable instead of waiting", () => {
+    const header = { flywheel: "serve.listening", version: "0.0.12", protocolVersion: RUNTIME_PROTOCOL_VERSION }
+    const verdict = judgeServeStatusLine(JSON.stringify(header), "0.0.4", createServeStatusReader())
     assert.deepEqual(verdict, { kind: "failed", failure: { kind: "no_endpoint", detail: "its listening record could not be read" } })
     assert.equal(verdict.kind === "failed" ? describeStartFailure(verdict.failure) : "", "Flywheel did not report where its background service listens (its listening record could not be read).")
+    const unknownLane = JSON.stringify({ ...header, pid: 7, lane: "elsewhere" })
+    assert.deepEqual(judgeServeStatusLine(unknownLane, "0.0.4", createServeStatusReader()), verdict)
   })
 
   test("an older service already listening is judged the same way", () => {
     const line = V0_0_10_LISTENING.replace("serve.listening", "serve.already-listening")
-    assert.equal(judgeServeStatusLine(line, "0.0.11", createServeStatusReader()).kind, "failed")
-  })
-
-  test("a current record is the listening service", () => {
-    const record = { flywheel: "serve.listening", version: "0.0.11", protocolVersion: RUNTIME_PROTOCOL_VERSION, pid: 7, lane: "installed" } as const
-    assert.deepEqual(judgeServeStatusLine(encodeServeStatusRecord(record), "0.0.4", createServeStatusReader()), { kind: "listening", status: record })
-  })
-
-  test("a current version whose record cannot be read is a failure, not a wait", () => {
-    const line = JSON.stringify({ flywheel: "serve.listening", version: "0.0.11", protocolVersion: RUNTIME_PROTOCOL_VERSION, pid: 7, lane: "elsewhere" })
-    assert.equal(judgeServeStatusLine(line, "0.0.4", createServeStatusReader()).kind, "failed")
-  })
-
-  test("a startup failure is reported with its error", () => {
-    assert.deepEqual(judgeServeStatusLine(encodeServeStatusRecord({ flywheel: "serve.startup.failed", error: "no disk" }), "0.0.4", createServeStatusReader()), {
+    assert.deepEqual(judgeServeStatusLine(line, "0.0.11", createServeStatusReader()), {
       kind: "failed",
-      failure: { kind: "startup_failed", error: "no disk" },
+      failure: { kind: "version_unsupported", version: "0.0.10", minimum: "0.0.11" },
     })
   })
 
@@ -82,11 +70,6 @@ describe("judging what the account service prints", () => {
       verdict.kind === "failed" ? describeStartFailure(verdict.failure) : "",
       "Flywheel's background service could not start: its address refused this user's connection (EACCES). Fix the permissions of `/Users/me/.flywheel/serve/serve.sock` so that you can connect to it, or remove the file. Flywheel can start after that.",
     )
-  })
-
-  test("a start's step is shown and other output is not an answer yet", () => {
-    assert.deepEqual(judgeServeStatusLine(encodeServeStatusRecord({ flywheel: "serve.startup.phase", label: "Opening" }), "0.0.4", createServeStatusReader()), { kind: "phase", label: "Opening" })
-    assert.deepEqual(judgeServeStatusLine("plain text", "0.0.4", createServeStatusReader()), { kind: "pending" })
   })
 })
 
@@ -152,23 +135,31 @@ async function startWith(answers: readonly ((child: FakeServe) => void)[], optio
 }
 
 describe("starting the account service from the editor", () => {
-  test("asks the executable to find or start the service, so a registered service is started by its service manager", async () => {
-    const { result, spawned } = await startWith([(child) => child.finish(0, [LISTENING])])
-    assert.equal(result.ok && result.service.pid, 7)
-    assert.deepEqual(spawned, [["serve", "ensure"]])
-  })
-
-  test("waits for the find-or-start's own answer however long it takes, showing each step it reports", async () => {
+  test("waits for the service, showing each step and logging diagnostics at their own levels", async () => {
+    const record = (type: string, message: string) => JSON.stringify({ ts: 1, type, payload: { service: "process-supervisor", message } })
+    const { log, lines } = recordingLog()
     const phases: string[] = []
     const phase = encodeServeStatusRecord({ flywheel: "serve.startup.phase", label: "Starting account service" })
     // The start waits out a service manager's restart delay, and the
     // extension adds no bound of its own.
     const { result, spawned } = await startWith([(child) => {
-      child.stdout.write(`${phase}\n`)
+      child.stdout.write(`plain text\n${phase}\n`)
+      child.stderr.write(`${record("log.info", "launcher scope closing")}\n`)
+      child.stderr.write(`${record("log.warn", "the login home could not be read")}\n`)
+      child.stderr.write(`${record("log.error", "the account store is unreadable")}\n`)
+      child.stderr.write("flywheel: plain words\n")
       setTimeout(() => child.finish(0, [LISTENING]), 60)
-    }], { phases })
-    assert.equal(result.ok && result.service.pid, 7)
+    }], { phases, log })
+    assert.deepEqual(result.ok && result.service, { pid: 7, lane: "installed", version: "0.0.11", protocolVersion: RUNTIME_PROTOCOL_VERSION })
     assert.deepEqual(phases, ["Starting account service"])
+    assert.deepEqual(lines, [
+      { level: "info", line: "running /installed/flywheel serve ensure" },
+      { level: "debug", line: "launcher scope closing" },
+      { level: "warn", line: "the login home could not be read" },
+      { level: "error", line: "the account store is unreadable" },
+      { level: "info", line: "flywheel: plain words" },
+      { level: "info", line: `serve ensure: the account service is listening: pid 7, lane installed, version 0.0.11, protocol ${RUNTIME_PROTOCOL_VERSION}` },
+    ])
     assert.deepEqual(spawned, [["serve", "ensure"]])
   })
 
@@ -182,49 +173,15 @@ describe("starting the account service from the editor", () => {
 
   test("reports a failed find-or-start with its own reason and starts nothing else", async () => {
     const failed = encodeServeStatusRecord({ flywheel: "serve.startup.failed", error: "the registered account service did not start listening within 65 seconds" })
-    const { result, spawned } = await startWith([(child) => child.finish(1, [failed])])
+    const { log, lines } = recordingLog()
+    const { result, spawned } = await startWith([(child) => child.finish(1, [failed])], { log })
+    assert.deepEqual(lines.at(-1), { level: "error", line: "serve ensure failed: The Flywheel runtime could not start: the registered account service did not start listening within 65 seconds" })
     assert.deepEqual(result, { ok: false, failure: { kind: "startup_failed", error: "the registered account service did not start listening within 65 seconds" } })
     assert.deepEqual(spawned, [["serve", "ensure"]])
   })
 })
 
 describe("the editor's log of the account service start", () => {
-  const record = (type: string, message: string) => JSON.stringify({ ts: 1, type, payload: { service: "process-supervisor", message } })
-
-  test("names each run of the find-or-start and the service that answered it", async () => {
-    const { log, lines } = recordingLog()
-    await startWith([(child) => child.finish(0, [LISTENING])], { log })
-    assert.deepEqual(lines, [
-      { level: "info", line: "running /installed/flywheel serve ensure" },
-      { level: "info", line: `serve ensure: the account service is listening: pid 7, lane installed, version 0.0.11, protocol ${RUNTIME_PROTOCOL_VERSION}` },
-    ])
-  })
-
-  test("names the reason a run failed", async () => {
-    const { log, lines } = recordingLog()
-    const failed = encodeServeStatusRecord({ flywheel: "serve.startup.failed", error: "the registered account service did not start listening within 65 seconds" })
-    await startWith([(child) => child.finish(1, [failed])], { log })
-    assert.deepEqual(lines.at(-1), { level: "error", line: "serve ensure failed: The Flywheel runtime could not start: the registered account service did not start listening within 65 seconds" })
-  })
-
-  test("logs what the command writes on stderr as plain words at the record's own level, below the default level for its routine records", async () => {
-    const { log, lines } = recordingLog()
-    await startWith([(child) => {
-      child.stderr.write(`${record("log.info", "launcher scope closing")}\n`)
-      child.stderr.write(`${record("log.warn", "the login home could not be read")}\n`)
-      child.stderr.write(`${record("log.error", "the account store is unreadable")}\n`)
-      child.stderr.write("flywheel: plain words\n")
-      setImmediate(() => child.finish(0, [LISTENING]))
-    }], { log })
-    const stderr = lines.filter((entry) => !entry.line.startsWith("running ") && !entry.line.startsWith("serve ensure"))
-    assert.deepEqual(stderr, [
-      { level: "debug", line: "launcher scope closing" },
-      { level: "warn", line: "the login home could not be read" },
-      { level: "error", line: "the account store is unreadable" },
-      { level: "info", line: "flywheel: plain words" },
-    ])
-  })
-
   test("names an older release's refusal of serve ensure in its own words, not its record", async () => {
     const { log, lines } = recordingLog()
     const { result } = await startWith([(child) => child.finish(1, [], [JSON.stringify({ ts: 1, type: "log.error", payload: { service: "default", message: "Unknown serve option: ensure" } })])], { log })

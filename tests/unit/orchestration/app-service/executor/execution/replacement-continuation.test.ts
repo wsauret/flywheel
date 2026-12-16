@@ -219,14 +219,10 @@ describe("continuing a planned replacement's work", () => {
       resumePlannedWorkflow: async (sessionId: string) => {
         planned.push(sessionId)
         expect(await readPlannedSessionContinuationAsync(asAsyncEventReadSurface(ctx.store), parentSessionId)).toBeNull()
+        expect((await readPlannedSessionContinuationAsync(projectionReader, sessionId))?.handoffId).toBe("handoff-published")
         return { kind: "resumed" as const, sessionId }
       },
-      dispatch: resumeDispatch(async (mutation) => {
-        dispatched.push(mutation)
-        expect(await readPlannedSessionContinuationAsync(asAsyncEventReadSurface(ctx.store), parentSessionId)).toBeNull()
-        expect((await readPlannedSessionContinuationAsync(asAsyncEventReadSurface(ctx.store), childSessionId))?.handoffId).toBe("handoff-published")
-        return { ok: true }
-      }),
+      dispatch: resumeDispatch(async (mutation) => { dispatched.push(mutation); return { ok: true } }),
       handoffId: "handoff-published",
       settled: () => {},
     })
@@ -452,7 +448,8 @@ describe("continuing a planned replacement's work", () => {
     for (const sessionId of [byRuntime, byPerson, byStop]) expect(await readPlannedSessionContinuationAsync(asAsyncEventReadSurface(ctx.store), sessionId)).toBeNull()
   })
 
-  test.each((["ahead", "expired"] as const).flatMap((deadline) => [false, true].map((reply) => ({ deadline, reply }))))("reattaches a chat's $deadline background wait (reply: $reply) without Resume and retires its owed continuation", async ({ deadline, reply }) => {
+  test.each(["ahead", "expired", "reply"] as const)("reattaches a chat's background wait (%s) without Resume and retires its owed continuation", async (deadline) => {
+    const reply = deadline === "reply"
     const writer = ctx.runtime.runSync(EventStoreWriterService)
     const duration = 60_000
     const at = Date.now() - (deadline === "ahead" ? 30_000 : duration + 30_000)

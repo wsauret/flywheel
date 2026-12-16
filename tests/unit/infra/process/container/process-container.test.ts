@@ -47,15 +47,9 @@ function fakeContainer(emptiesOn?: "SIGTERM" | "SIGKILL" | "start"): FakeContain
   }
 }
 
-function recordingSleep() {
-  const slept: number[] = []
-  return {
-    slept,
-    sleep: async (ms: number) => {
-      slept.push(ms)
-      await Bun.sleep(ms)
-    },
-  }
+function advanceClock(ms: number): Promise<void> {
+  setSystemTime(new Date(Date.now() + ms))
+  return Promise.resolve()
 }
 
 describe("container settlement", () => {
@@ -77,23 +71,21 @@ describe("container settlement", () => {
     expect(containers.map((container) => container.signals)).toEqual([["SIGTERM"], ["SIGTERM"]])
   })
 
-  test("reports the containers that outlived the kill instead of claiming settlement", async () => {
-    const containers = [fakeContainer(), fakeContainer("SIGKILL")]
+  test("counts only survivors after one grace shared by TERM and KILL", async () => {
+    const containers = [fakeContainer(), fakeContainer("SIGKILL"), fakeContainer(), fakeContainer("SIGTERM")]
+    const start = Date.now()
+    setSystemTime(new Date(start))
+    try {
+      const settlement = await emptyContainers(containers, GRACE_MS, advanceClock, { reason: "test" })
 
-    const settlement = await emptyContainers(containers, GRACE_MS, (ms) => Bun.sleep(ms), { reason: "test" })
-
-    expect(settlement).toEqual({ kind: "unsettled", remaining: 1 })
-    expect(containers[0]?.signals).toEqual(["SIGTERM", "SIGKILL"])
-  })
-
-  test("spends one absolute grace on the whole escalation, not one grace per phase", async () => {
-    const clock = recordingSleep()
-    const containers = [fakeContainer(), fakeContainer()]
-
-    const settlement = await emptyContainers(containers, GRACE_MS, clock.sleep, { reason: "test" })
-
-    expect(settlement).toEqual({ kind: "unsettled", remaining: 2 })
-    expect(clock.slept.reduce((total, ms) => total + ms, 0)).toBeLessThanOrEqual(GRACE_MS)
+      expect(settlement).toEqual({ kind: "unsettled", remaining: 2 })
+      expect(containers.map((container) => container.signals)).toEqual([
+        ["SIGTERM", "SIGKILL"], ["SIGTERM", "SIGKILL"], ["SIGTERM", "SIGKILL"], ["SIGTERM"],
+      ])
+      expect(Date.now() - start).toBe(GRACE_MS)
+    } finally {
+      setSystemTime()
+    }
   })
 
   test("keeps an interval to observe the kill in, even when the term spent the whole grace", async () => {
@@ -121,12 +113,8 @@ describe("container settlement", () => {
     // A virtual clock instead of real sleeps: the escalation's deadlines are
     // wall-clock reads, and a real sleep that overshoots on a loaded machine
     // spends the kill-observation slice before the second probe can run.
-    const sleep = (ms: number): Promise<void> => {
-      setSystemTime(new Date(Date.now() + ms))
-      return Promise.resolve()
-    }
     try {
-      const settlement = await emptyContainers([container], GRACE_MS, sleep, { reason: "test" })
+      const settlement = await emptyContainers([container], GRACE_MS, advanceClock, { reason: "test" })
 
       expect(signals).toEqual(["SIGTERM", "SIGKILL"])
       expect(settlement).toEqual({ kind: "empty" })
@@ -236,11 +224,17 @@ describe("container identity", () => {
   })
 
   test("reports an absence only when the kernel proved the pid runs no process", () => {
-    expect(unixContainerIdentity(4242, libprocProbe({}))).toEqual({ kind: "absent" })
+    const probe = libprocProbe({})
+    expect(unixContainerIdentity(4242, probe)).toEqual({ kind: "absent" })
+    expect(unixProcessIdentity(4242, probe)).toEqual({ kind: "absent" })
+    expect(processStart(4242, probe)).toEqual({ kind: "absent" })
   })
 
   test("proves nothing when the query did not answer", () => {
-    expect(unixContainerIdentity(4242, libprocProbe({ processes: { 4242: { kind: "unavailable" } } }))).toEqual({ kind: "unproven" })
+    const probe = libprocProbe({ processes: { 4242: { kind: "unavailable" } } })
+    expect(unixContainerIdentity(4242, probe)).toEqual({ kind: "unproven" })
+    expect(unixProcessIdentity(4242, probe)).toEqual({ kind: "unproven" })
+    expect(processStart(4242, probe)).toEqual({ kind: "unproven" })
   })
 
   test("proves nothing when no kernel surface could be opened", () => {
@@ -248,18 +242,16 @@ describe("container identity", () => {
 
     expect(unixContainerIdentity(4242, probe)).toEqual({ kind: "unproven" })
     expect(unixProcessIdentity(4242, probe)).toEqual({ kind: "unproven" })
+    expect(processStart(4242, probe)).toEqual({ kind: "unproven" })
   })
 
-  test("proves the container gone when its pid holds a live process that leads no group", () => {
+  test("identifies a live non-leader but proves the container gone", () => {
     // The kernel never gives a pid to a new process while a group with that id
     // exists, so a live non-leader at the pid is proof, not a missing answer.
-    expect(unixContainerIdentity(4242, libprocProbe({ processes: { 4242: RUNNING(4242, 100) } }))).toEqual({ kind: "other" })
-  })
-
-  test("identifies a process whatever group it is in, and tells an absence from no answer", () => {
-    expect(unixProcessIdentity(4242, libprocProbe({ processes: { 4242: RUNNING(4242, 100) } }))).toEqual({ kind: "process", identity: "4242 100 7" })
-    expect(unixProcessIdentity(4242, libprocProbe({}))).toEqual({ kind: "absent" })
-    expect(unixProcessIdentity(4242, libprocProbe({ processes: { 4242: { kind: "unavailable" } } }))).toEqual({ kind: "unproven" })
+    const probe = libprocProbe({ processes: { 4242: RUNNING(4242, 100, 42) } })
+    expect(unixContainerIdentity(4242, probe)).toEqual({ kind: "other" })
+    expect(unixProcessIdentity(4242, probe)).toEqual({ kind: "process", identity: "4242 100 42" })
+    expect(processStart(4242, probe)).toEqual({ kind: "process", start: "42" })
   })
 })
 
@@ -283,7 +275,7 @@ describe("own container escalation", () => {
     ])
   })
 
-  test("delivers TERM through the process group even when no listing answered", () => {
+  test("sends only group TERM and keeps ownership when the membership listing fails", () => {
     // The listing is only needed to find members one by one. TERM needs none:
     // the group reaches every member, and the supervisor reads its own copy as
     // part of the escalation it is running.
@@ -293,6 +285,9 @@ describe("own container escalation", () => {
     container.signal("SIGTERM", { reason: "test" })
 
     expect(signals).toEqual([`SIGTERM -${process.pid}`])
+    container.signal("SIGKILL", { reason: "test" })
+    expect(signals).toEqual([`SIGTERM -${process.pid}`])
+    expect(container.populated()).toBe(true)
   })
 
   test("sends KILL to each proven member and never to the supervisor itself", () => {
@@ -306,16 +301,6 @@ describe("own container escalation", () => {
     ownUnixContainer(probe).signal("SIGKILL", { reason: "test" })
 
     expect(signals).toEqual([`SIGKILL ${MEMBER}`, `SIGKILL ${OTHER_MEMBER}`])
-  })
-
-  test("sends no KILL while membership is unproven, and stays owned", () => {
-    const signals: string[] = []
-    const container = ownUnixContainer(libprocProbe({ groups: { [process.pid]: undefined }, signals }))
-
-    container.signal("SIGKILL", { reason: "test" })
-
-    expect(signals).toEqual([])
-    expect(container.populated()).toBe(true)
   })
 })
 
@@ -383,10 +368,12 @@ describe("Windows tree container", () => {
     const probe = windowsProbe(() => [ROOT])
 
     expect(windowsProcessIdentity(4242, probe)).toEqual({ kind: "process", identity: "4242|4242" })
+    expect(processStart(4242, probe)).toEqual({ kind: "process", start: "4242" })
     expect(windowsProcessIdentity(9999, probe)).toEqual({ kind: "absent" })
+    expect(processStart(9999, probe)).toEqual({ kind: "absent" })
   })
 
-  test("admits the whole descendant closure, not just the root's children", () => {
+  test("keeps the tree until its last surviving grandchild exits", () => {
     let alive: readonly WindowsRow[] = [ROOT, CHILD, GRANDCHILD]
     const container = windowsContainer(4242, windowsProbe(() => alive), "4242|4242")
 
@@ -394,13 +381,6 @@ describe("Windows tree container", () => {
     // Only the grandchild survives: it was admitted through its parent, so the
     // container it belongs to is still owned.
     alive = [GRANDCHILD]
-    expect(container.populated()).toBe(true)
-  })
-
-  test("proves an admitted tree gone only when every admitted member is", () => {
-    let alive: readonly WindowsRow[] = [ROOT, CHILD]
-    const container = windowsContainer(4242, windowsProbe(() => alive), "4242|4242")
-
     expect(container.populated()).toBe(true)
     alive = []
     expect(container.populated()).toBe(false)
@@ -513,10 +493,12 @@ describe("Windows tree container", () => {
     // A walk that failed proved nothing, and an owner may not surrender a
     // container on no evidence.
     let alive: readonly WindowsRow[] | undefined = [ROOT, CHILD]
-    const container = windowsContainer(4242, windowsProbe(() => alive), "4242|4242")
+    const probe = windowsProbe(() => alive)
+    const container = windowsContainer(4242, probe, "4242|4242")
 
     expect(container.populated()).toBe(true)
     alive = undefined
+    expect(processStart(4242, probe)).toEqual({ kind: "unproven" })
     expect(container.populated()).toBe(true)
   })
 
@@ -545,12 +527,15 @@ const PROBE_ARGV: readonly string[] = process.platform === "win32"
   : ["pgrep", "-g", "4242"]
 
 describe("probe launches", () => {
-  test("runs a probe from an operating system program instead of resolving it on PATH", () => {
+  test("resolves a system program and builds its environment without the inherited PATH", () => {
     const launch = trustedProbeLaunch(PROBE_ARGV)
 
     expect(isAbsolute(launch.argv[0] ?? "")).toBe(true)
     expect(fs.existsSync(launch.argv[0] ?? "")).toBe(true)
     expect(launch.argv.slice(1)).toEqual(PROBE_ARGV.slice(1))
+    expect(launch.env.PATH?.split(delimiter).every((dir) => isAbsolute(dir))).toBe(true)
+    expect(launch.env.PATH).not.toBe(process.env.PATH)
+    expect(Object.keys(launch.env)).not.toContain("HOME")
   })
 
   test("fails closed when no trusted directory contains the probe", () => {
@@ -578,14 +563,6 @@ describe("probe launches", () => {
     // internal question and must never open one.
     expect(trustedProbeLaunch(PROBE_ARGV).windowsHide).toBe(true)
   })
-
-  test("gives a probe an environment no inherited PATH can reach into", () => {
-    const launch = trustedProbeLaunch(PROBE_ARGV)
-
-    expect(launch.env.PATH?.split(delimiter).every((dir) => isAbsolute(dir))).toBe(true)
-    expect(launch.env.PATH).not.toBe(process.env.PATH)
-    expect(Object.keys(launch.env)).not.toContain("HOME")
-  })
 })
 
 /** A procfs the test scripted: stat text per pid, the listing, and the
@@ -611,20 +588,16 @@ function procProbe(procfs: Procfs): ContainerProbe {
 }
 
 describe("procfs container identity", () => {
-  test("names the container of a group leader without running any program", () => {
-    const probe = procProbe(fakeProcfs({ 4242: STAT(4242, "bash", "S", 4242) }))
-
-    expect(unixContainerIdentity(4242, probe)).toEqual({ kind: "container", identity: "4242 4242 12345" })
-  })
-
-  test("parses a command name that contains spaces and parentheses", () => {
+  test("identifies a group leader whose command name contains spaces and parentheses", () => {
     const probe = procProbe(fakeProcfs({ 4242: { kind: "content", text: `4242 (a) b) (c) S 1 4242 4242 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 777 0 0` } }))
 
     expect(unixContainerIdentity(4242, probe)).toEqual({ kind: "container", identity: "4242 4242 777" })
   })
 
   test("reports an absence when the stat entry is gone", () => {
-    expect(unixContainerIdentity(4242, procProbe(fakeProcfs({})))).toEqual({ kind: "absent" })
+    const probe = procProbe(fakeProcfs({}))
+    expect(unixContainerIdentity(4242, probe)).toEqual({ kind: "absent" })
+    expect(processStart(4242, probe)).toEqual({ kind: "absent" })
   })
 
   test("reads an exited process that waits to be reaped as absent", () => {
@@ -632,6 +605,7 @@ describe("procfs container identity", () => {
 
     expect(unixContainerIdentity(4242, probe)).toEqual({ kind: "absent" })
     expect(unixProcessIdentity(4242, probe)).toEqual({ kind: "absent" })
+    expect(processStart(4242, probe)).toEqual({ kind: "absent" })
   })
 
   test("reads a zombie group leader whose other threads still run as present", () => {
@@ -644,34 +618,34 @@ describe("procfs container identity", () => {
   })
 
   test("proves the container gone when its pid holds a live process that leads no group", () => {
-    expect(unixContainerIdentity(4242, procProbe(fakeProcfs({ 4242: STAT(4242, "bash", "S", 100) })))).toEqual({ kind: "other" })
+    const probe = procProbe(fakeProcfs({ 4242: STAT(4242, "bash", "S", 100, "777") }))
+    expect(unixContainerIdentity(4242, probe)).toEqual({ kind: "other" })
+    expect(processStart(4242, probe)).toEqual({ kind: "process", start: "777" })
   })
 
   test("proves nothing about an unreadable entry or a malformed stat", () => {
-    const cases: readonly Procfs[] = [
-      fakeProcfs({ 4242: { kind: "unreadable" } }),
-      fakeProcfs({ 4242: { kind: "content", text: "not a stat line" } }),
-      fakeProcfs({ 4242: STAT(4242, "bash", "S", 4242, "12345", Number.NaN) }),
-    ]
-
-    for (const procfs of cases) {
-      expect(unixContainerIdentity(4242, procProbe(procfs))).toEqual({ kind: "unproven" })
-    }
+    const probe = procProbe(fakeProcfs({
+      4242: { kind: "unreadable" },
+      4243: { kind: "content", text: "not a stat line" },
+      4244: STAT(4244, "bash", "S", 4244, "12345", Number.NaN),
+    }))
+    expect(unixContainerIdentity(4242, probe)).toEqual({ kind: "unproven" })
+    expect(processStart(4242, probe)).toEqual({ kind: "unproven" })
+    expect(unixContainerIdentity(4243, probe)).toEqual({ kind: "unproven" })
+    expect(processStart(4243, probe)).toEqual({ kind: "unproven" })
+    expect(unixContainerIdentity(4244, probe)).toEqual({ kind: "unproven" })
   })
 })
 
 describe("procfs container membership", () => {
-  test("releases a container whose group holds nothing", () => {
-    const probe = procProbe(fakeProcfs({ [STRANGER]: STAT(STRANGER, "other", "S", STRANGER) }))
-
-    expect(unixContainer(4242, probe).populated()).toBe(false)
-  })
-
-  test("releases a container when the host also runs kernel threads (pgrp 0)", () => {
+  test("releases an empty group despite unrelated processes and kernel threads (pgrp 0)", () => {
     // A real Linux host always lists kthreadd and friends. Their stat rows are
     // valid but hold pgrp 0, and treating them as unparseable left every scan
     // unproven, so every owned command burned its whole kill grace.
-    const probe = procProbe(fakeProcfs({ [KERNEL_THREAD]: STAT(KERNEL_THREAD, "kthreadd", "S", 0) }))
+    const probe = procProbe(fakeProcfs({
+      [STRANGER]: STAT(STRANGER, "other", "S", STRANGER),
+      [KERNEL_THREAD]: STAT(KERNEL_THREAD, "kthreadd", "S", 0),
+    }))
 
     expect(unixContainer(4242, probe).populated()).toBe(false)
   })
@@ -715,37 +689,6 @@ describe("procfs container membership", () => {
     for (const procfs of unproven) {
       expect(unixContainer(4242, procProbe(procfs)).populated()).toBe(true)
     }
-  })
-})
-
-describe("process start stamp", () => {
-  test("reads the libproc unique id, the /proc starttime, and the Windows creation time", () => {
-    expect(processStart(4242, libprocProbe({ processes: { 4242: RUNNING(4242, 100, 42) } }))).toEqual({ kind: "process", start: "42" })
-    expect(processStart(4242, procProbe(fakeProcfs({ 4242: STAT(4242, "bash", "S", 100, "777") })))).toEqual({ kind: "process", start: "777" })
-    expect(processStart(4242, windowsProbe(() => [{ pid: 4242, parentPid: 1 }]))).toEqual({ kind: "process", start: "4242" })
-  })
-
-  test("reads a free pid and an exit that waits to be reaped as absent, as the identity does", () => {
-    const absent: readonly ContainerProbe[] = [
-      libprocProbe({}),
-      procProbe(fakeProcfs({})),
-      procProbe(fakeProcfs({ 4242: STAT(4242, "bash", "Z", 4242) })),
-      windowsProbe(() => []),
-    ]
-
-    for (const probe of absent) expect(processStart(4242, probe)).toEqual({ kind: "absent" })
-  })
-
-  test("proves nothing when the kernel did not answer or no kernel surface can be asked", () => {
-    const unanswered: readonly ContainerProbe[] = [
-      libprocProbe({ processes: { 4242: { kind: "unavailable" } } }),
-      procProbe(fakeProcfs({ 4242: { kind: "unreadable" } })),
-      procProbe(fakeProcfs({ 4242: { kind: "content", text: "not a stat line" } })),
-      windowsProbe(() => undefined),
-      { signal: () => {}, groupExists: () => true },
-    ]
-
-    for (const probe of unanswered) expect(processStart(4242, probe)).toEqual({ kind: "unproven" })
   })
 })
 

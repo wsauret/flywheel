@@ -125,7 +125,7 @@ describe("executor stop signals", () => {
     expect(raised.map((raise) => raise.signal)).toEqual(["SIGTERM"])
   })
 
-  test("a signal while the executor serves starts the ordered stop, which keeps every empty chat, and ends by that signal once the stop settles", async () => {
+  test("the first signal starts one ordered stop that keeps every empty chat, later signals join, and the process ends by the first", async () => {
     const { deliver, raised, records, listener } = listen()
     const stop = orderedStop()
     listener.serve({ stop: stop.stop, lifecycle: lifecycleChannel(), finished: () => false })
@@ -134,10 +134,14 @@ describe("executor stop signals", () => {
     expect(stop.calls).toEqual([{ trigger: "signal SIGTERM", clientsHold: true }])
     await reactions()
     expect(raised).toEqual([])
+    deliver("SIGINT")
+    expect(stop.calls).toHaveLength(1)
+    expect(records.slice(1)).toEqual([{ level: "debug", message: "executor stop signal joins the running stop", fields: { signal: "SIGINT", endsBy: "SIGTERM" } }])
+    expect(raised).toEqual([])
     stop.resolve()
     await reactions()
     expect(records.at(-1)).toEqual({ level: "info", message: "executor ends by its stop signal", fields: { signal: "SIGTERM", after: "stop settled" } })
-    expect(raised.map((raise) => raise.signal)).toEqual(["SIGTERM"])
+    expect(raised).toEqual([{ signal: "SIGTERM", listening: 0 }])
   })
 
   test("a rejected stop records its failure and ends by the signal once, with no unhandled rejection", async () => {
@@ -153,19 +157,6 @@ describe("executor stop signals", () => {
     expect(records.at(-1)).toEqual({ level: "warn", message: "executor ends by its stop signal", fields: { signal: "SIGTERM", after: "stop failed", error: "project executor shutdown blocked at sessions" } })
     expect(raised.map((raise) => raise.signal)).toEqual(["SIGTERM"])
     expect(unhandled).toEqual([])
-  })
-
-  test("a second signal joins the running stop and writes a DEBUG record, and the process ends by the first", async () => {
-    const { deliver, raised, records, listener } = listen()
-    const stop = orderedStop()
-    listener.serve({ stop: stop.stop, lifecycle: lifecycleChannel(), finished: () => false })
-    deliver("SIGTERM")
-    deliver("SIGINT")
-    expect(stop.calls).toHaveLength(1)
-    expect(records.slice(1)).toEqual([{ level: "debug", message: "executor stop signal joins the running stop", fields: { signal: "SIGINT", endsBy: "SIGTERM" } }])
-    stop.resolve()
-    await reactions()
-    expect(raised.map((raise) => raise.signal)).toEqual(["SIGTERM"])
   })
 
   test("a detach during the stop ends the process by the first signal before the stop settles, and only once", async () => {
@@ -198,23 +189,12 @@ describe("executor stop signals", () => {
   test("the account reads the stop signal an executor ended by from its exit status, on POSIX and on Windows, and reads no other end as one", () => {
     const posix = listen()
     posix.deliver("SIGINT")
+    expect(posix.raised).toEqual([{ signal: "SIGINT", listening: 0 }])
     const windows = listen("win32")
     windows.deliver("SIGHUP")
     expect(posix.raised.map(({ signal }) => executorStopSignalOf({ code: null, signal }, "darwin"))).toEqual(["SIGINT"])
     expect(windows.exits.map((code) => executorStopSignalOf({ code, signal: null }, "win32"))).toEqual(["SIGHUP"])
     expect([{ code: null, signal: "SIGKILL" }, { code: 0, signal: null }].map((exit) => executorStopSignalOf(exit, "linux"))).toEqual([undefined, undefined])
     expect([{ code: 1, signal: null }, { code: 137, signal: null }].map((exit) => executorStopSignalOf(exit, "win32"))).toEqual([undefined, undefined])
-  })
-
-  test("the listener for a signal is removed before that signal is raised again, so its default action ends the process", async () => {
-    const at = listen()
-    at.deliver("SIGINT")
-    const ordered = listen()
-    const stop = orderedStop()
-    ordered.listener.serve({ stop: stop.stop, lifecycle: lifecycleChannel(), finished: () => false })
-    ordered.deliver("SIGTERM")
-    stop.resolve()
-    await reactions()
-    expect([...at.raised, ...ordered.raised]).toEqual([{ signal: "SIGINT", listening: 0 }, { signal: "SIGTERM", listening: 0 }])
   })
 })

@@ -106,7 +106,7 @@ describe("runtime invocation publication", () => {
     expect(lstatSync(childDir).isDirectory()).toBe(false);
   });
 
-  it("leaves neither aggregate facts nor session resources when append fails", async () => {
+  it("leaves neither aggregate facts nor session resources when parent preparation fails", async () => {
     const refusal = new Error("parent refused");
     const launch = await setupRace({ duringPreparation: async () => {
       expect(existsSync(resolveSessionDir("child-1", launch.baseDir))).toBe(false);
@@ -122,7 +122,7 @@ describe("runtime invocation publication", () => {
     expect(existsSync(resolveSessionDir("child-1", launch.baseDir))).toBe(false);
   });
 
-  it("keeps an existing session directory when append fails", async () => {
+  it("keeps an existing session directory when parent preparation fails", async () => {
     const launch = await setupRace({ duringPreparation: async () => { throw new Error("parent refused"); } });
     const childDir = resolveSessionDir("child-1", launch.baseDir);
     mkdirSync(childDir);
@@ -164,13 +164,16 @@ describe("runtime invocation publication", () => {
     expect(launch.store.read({ aggregateId: `session:${launch.parentId}` }).some(({ type }) => type === "session.child.linked")).toBe(false);
   });
 
-  it("appends the host's anchor verbatim, and a settled anchor leaves the parent nothing to resume or recover", async () => {
+  it("appends the settled anchor after a concurrent reply during preparation, leaving nothing to resume or recover", async () => {
     const anchorId = turnEndEntryId({ reason: "settled" }, "operation-1");
-    const launch = await setupRace({ parentEntryId: anchorId });
-    await appendParentEntry(launch.store, launch.parentId, launch.conversationId, "a1");
+    const launch = await setupRace({
+      parentEntryId: anchorId,
+      duringPreparation: (store, parentId, conversationId) => appendParentEntry(store, parentId, conversationId, "a1"),
+    });
 
     await launch.publish("child-1");
 
+    expect(launch.raced()).toBe(true);
     const tree = await tryOpenConversationTree({ conversationId: launch.conversationId, sessionId: launch.parentId, store: launch.deps.projectionReader, writer: asAsyncEventWriter(launch.store) });
     if (!tree) throw new Error("expected the parent conversation");
     expect((await tree.getBranch()).at(-1)).toMatchObject({
@@ -183,15 +186,7 @@ describe("runtime invocation publication", () => {
     // Ownerless recovery over a parent whose owner died finds no turn to record.
     await tree.recordInterruptedTurn("crash", { ownerDead: true });
     expect((await tree.getBranch()).map((entry) => entry.id)).toEqual(["u1", "a1", anchorId]);
-  });
-
-  it("keeps a parent entry that commits during preparation on the active branch, before the invocation's entry", async () => {
-    const race = await setupRace({ duringPreparation: (store, parentId, conversationId) => appendParentEntry(store, parentId, conversationId, "a1") });
-
-    await race.publish("child-1");
-
-    expect(race.raced()).toBe(true);
-    expect(await race.branch()).toEqual(["u1", "a1", "launch-entry"]);
+    tree.dispose();
   });
 
   it("retries onto the new leaf when a parent entry commits after preparation read the guard", async () => {
@@ -217,6 +212,7 @@ describe("runtime invocation publication", () => {
     expect(race.attempts()).toBe(3);
     expect(await race.branch()).toEqual(["u1", "a1", "u2", "a3"]);
     expect(race.store.read({ aggregateId: "session:child-1" })).toEqual([]);
+    expect(race.store.read({ aggregateId: "workflow:child-1" })).toEqual([]);
   });
 
   it("refuses publication when the parent is deleted during preparation", async () => {
@@ -236,6 +232,7 @@ describe("runtime invocation publication", () => {
 
     expect(race.raced()).toBe(true);
     expect(race.store.read({ aggregateId: "session:child-1" })).toEqual([]);
+    expect(race.store.read({ aggregateId: "workflow:child-1" })).toEqual([]);
     expect(race.store.read({ aggregateId: `conversation:${race.conversationId}` }).flatMap(({ payload }) =>
       Array.isArray(payload.entries) ? payload.entries.map((entry: { readonly id: string }) => entry.id) : [])).toEqual(["u1"]);
   });

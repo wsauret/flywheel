@@ -3,7 +3,7 @@ import { Redacted } from "effect"
 
 import { createAccountService } from "../../../../src/orchestration/app-service/account/account-service.js"
 import { createAccountSocketRouter } from "../../../../src/orchestration/app-service/account/connections/account-socket-router.js"
-import { createProjectRuntime } from "../../../../src/orchestration/app-service/account/projects/project-runtime.js"
+import { createProjectRuntime, type ProjectRuntime } from "../../../../src/orchestration/app-service/account/projects/project-runtime.js"
 import { createRuntimeOwnership } from "../../../../src/orchestration/app-service/runtime/runtime-ownership.js"
 import { runRuntimeShutdownBarrier } from "../../../../src/orchestration/app-service/runtime/runtime-shutdown.js"
 import { encodeAccountAttach, newAccountAttachCredential } from "../../../../src/protocol/runtime/account-attach.js"
@@ -207,37 +207,23 @@ describe("AccountService monotonic lifecycle", () => {
     expect({ opens, disposals }).toEqual({ opens: 2, disposals: 2 })
   })
 
-  test("production owners compose 0 to 1 to 2 to 1 to 0 and reopen", async () => {
-    const clients: number[] = [0]
-    let held = 0
-    let generations = 0
-    const service = createAccountService({
+  test("only the project whose last socket closed expires, and the next attach holds a new runtime", async () => {
+    const expired = deferred<string>()
+    const disposed: string[] = []
+    const service = createAccountService<ProjectRuntime>({
       canonicalizeProjectRoot: (root) => root,
-      openProject: async () => {
-        generations += 1
-        const runtime = createProjectRuntime({
-          projectRoot: "/project",
-          idleGraceMs: 0,
-          blockers: async () => [],
-          onIdle: async () => {},
-          closeEndpoint: async () => {},
-          closeTransports: async () => {},
-          runShutdownBarrier: async () => {},
-        })
-        return {
-          holdClient() {
-            const release = runtime.holdClient()
-            held += 1
-            clients.push(held)
-            return () => {
-              release()
-              held -= 1
-              clients.push(held)
-            }
-          },
-          dispose: () => runtime.dispose(),
-        }
-      },
+      openProject: async (root) => createProjectRuntime({
+        projectRoot: root,
+        idleGraceMs: 1,
+        blockers: async () => [],
+        onIdle: async (): Promise<void> => {
+          await service.close(root, "idle")
+          expired.resolve(root)
+        },
+        closeEndpoint: async () => {},
+        closeTransports: async () => {},
+        runShutdownBarrier: async () => { disposed.push(root) },
+      }),
       recordTrustedAttach: async () => {},
     })
     service.openAdmission()
@@ -254,53 +240,31 @@ describe("AccountService monotonic lifecycle", () => {
         return { receive: async () => {}, release: runtime.holdClient() }
       },
     })
-    const attach = new TextEncoder().encode(encodeAccountAttach({ projectRoot: "/project", credential, intent: "runtime" }))
+    const attach = new TextEncoder().encode(encodeAccountAttach({ projectRoot: "/a", credential, intent: "runtime" }))
+    try {
+      const releaseB = (await service.open("/b")).holdClient()
+      expect(await router.receive("first", attach)).toBe("accepted")
+      const a = await service.open("/a")
+      expect(a.held()).toBe(true)
+      expect(await router.receive("second", attach)).toBe("accepted")
+      router.close("first")
+      expect(a.held()).toBe(true)
+      router.close("second")
+      expect(a.held()).toBe(false)
+      expect(await expired.promise).toBe("/a")
+      expect(disposed).toEqual(["/a"])
+      expect(service.state("/a")).toBeUndefined()
+      expect(service.state("/b")).toBe("open")
 
-    await router.receive("first", attach)
-    await router.receive("second", attach)
-    router.close("first")
-    router.close("second")
-    await service.close("/project")
-    await router.receive("reopen", attach)
-
-    expect(clients).toEqual([0, 1, 2, 1, 0, 1])
-    expect(generations).toBe(2)
-    router.close("reopen")
-    await service.dispose()
-  })
-
-  test("idle expiration closes only its owning project through the account service", async () => {
-    const disposed: string[] = []
-    const service = createAccountService({
-      canonicalizeProjectRoot: (root) => root,
-      openProject: async (root) => {
-        const runtime = createProjectRuntime({
-          projectRoot: "/project",
-          idleGraceMs: 1,
-          blockers: async () => [],
-          onIdle: () => service.close(root),
-          closeEndpoint: async () => {},
-          closeTransports: async () => {},
-          runShutdownBarrier: async () => { disposed.push(root) },
-        })
-        return { holdClient: () => runtime.holdClient(), dispose: () => runtime.dispose() }
-      },
-      recordTrustedAttach: async () => {},
-    })
-    service.openAdmission()
-
-    const a = await service.open("/a")
-    const b = await service.open("/b")
-    const releaseA = a.holdClient()
-    const releaseB = b.holdClient()
-    releaseA()
-    await Bun.sleep(5)
-
-    expect(disposed).toEqual(["/a"])
-    expect(service.state("/a")).toBeUndefined()
-    expect(service.state("/b")).toBe("open")
-    releaseB()
-    await service.dispose()
+      expect(await router.receive("reopen", attach)).toBe("accepted")
+      const reopened = await service.open("/a")
+      expect(reopened).not.toBe(a)
+      expect(reopened.held()).toBe(true)
+      router.close("reopen")
+      releaseB()
+    } finally {
+      await service.dispose()
+    }
   })
 
   test("an idle close that fails leaves the project failed and never ends the account service", async () => {

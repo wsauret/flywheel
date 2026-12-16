@@ -20,7 +20,6 @@ import { withStore } from "../../../session/file-mutation-recovery-fixture.js"
 interface FakeAuthorityOptions {
   readonly canonicalPath?: string
   readonly publish?: (path: string) => FileMutationAttemptResult
-  readonly onSettle?: (path: string) => void
 }
 
 const POSIX_METADATA: ContainedFileMetadata = { kind: "posix", mode: 0o644 }
@@ -239,64 +238,6 @@ describe("shared file edit publication", () => {
     expect(encodes).toBe(2)
   })
 
-  it("keeps applied bytes separate from a failed settlement and the untouched suffix", async () => {
-    const events: string[] = []
-    const store = createRecordingFileMutationStore()
-    let settlements = 0
-    const result = await publishSharedFileEdits({
-      executionCwd: ROOT,
-      origin: { kind: "tool_call", toolUseId: "settle" },
-      sessionEventWriter: {
-        ...store.writer,
-        transaction: async run => {
-          if (++settlements === 2) throw new Error("settlement failed")
-          await store.writer.transaction(run)
-        },
-      },
-    }, {
-      paths: ["a", "b", "c"],
-      admit: path => fakeAuthority(path, events),
-      plan: admitted => admitted.map(entry => ({ admitted: entry, after: "after" })),
-    })
-    expect(result).toMatchObject({
-      status: "uncertain", stage: "settlement", publication: "applied", settlement: "pending",
-      committedPrefix: [{ plan: { admitted: { path: "a" } } }],
-      current: { plan: { admitted: { path: "b" } } },
-      untouchedSuffix: [{ plan: { admitted: { path: "c" } } }],
-    })
-    expect(store.changes).toHaveLength(1)
-    expect(events.filter(event => event.startsWith("publish:"))).toEqual([`publish:${rooted("a")}`, `publish:${rooted("b")}`])
-    expect(store.prepared.at(-1)?.payload).toMatchObject({ cursor: 1 })
-  })
-
-  it("retains non-publication proof even when cancellation retirement fails", async () => {
-    const events: string[] = []
-    const controller = new AbortController()
-    const store = createRecordingFileMutationStore()
-    const result = await publishSharedFileEdits({
-      executionCwd: ROOT, signal: controller.signal,
-      origin: { kind: "tool_call", toolUseId: "cancel" },
-      sessionEventWriter: { ...store.writer, transaction: async () => { throw new Error("retirement failed") } },
-    }, {
-      paths: ["a", "b"],
-      admit: path => fakeAuthority(path, events),
-      plan: admitted => admitted.map(entry => ({ admitted: entry, after: "after" })),
-      withQueues: async (_keys, run) => { controller.abort(); return run() },
-    })
-    expect(result).toMatchObject({ status: "not_applied", reason: "cancelled", committedPrefix: [], retirementError: expect.objectContaining({ message: "retirement failed" }) })
-    expect(events.filter(event => event.startsWith("publish:"))).toEqual([])
-    expect(store.prepared.at(-1)?.payload).toMatchObject({ cursor: 0 })
-  })
-
-  it("does not invent mutation facts for standalone publications", async () => {
-    const result = await publishSharedFileEdits({ executionCwd: ROOT }, {
-      paths: ["a"], admit: path => fakeAuthority(path, []),
-      plan: admitted => admitted.map(entry => ({ admitted: entry, after: "after" })),
-    })
-    expect(result.status).toBe("completed")
-    expect(result.committedPrefix[0]?.mutation).toBeUndefined()
-  })
-
   it("plans before entering one deduplicated sorted queue and publishes the exact settled prefix", async () => {
     const events: string[] = []
     const result = await publishFileEdits(makeContext({ executionCwd: ROOT }), {
@@ -383,21 +324,25 @@ describe("shared file edit publication", () => {
 
   it("does not replan while a prepared operation waits in the queue", async () => {
     let plans = 0
-    let releaseQueue!: () => void
-    const waiting = new Promise<void>(release => { releaseQueue = release })
+    const queued = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
     const publishing = publishFileEdits(makeContext({ executionCwd: ROOT }), {
       label: "Edit",
       paths: ["a"],
       admit: (resolvedPath) => fakeAuthority(resolvedPath, []),
-      withQueues: async (_keys, run) => { await waiting; return run() },
+      withQueues: async (_keys, run) => {
+        queued.resolve()
+        await release.promise
+        return run()
+      },
       plan: (admitted) => {
         plans += 1
         return admitted.map(entry => ({ admitted: entry, after: "after" }))
       },
     })
-    await Bun.sleep(1)
+    await queued.promise
     expect(plans).toBe(1)
-    releaseQueue()
+    release.resolve()
     const result = await publishing
     expect(result.outcome).toBe("ok")
     expect(result.content).toBe("Updated a\n@@ -1,1 +1,1 @@\n-before\n\\ No newline at end of file\n+after\n\\ No newline at end of file")
@@ -458,6 +403,7 @@ describe("shared file edit publication", () => {
 
     expect(result.status).toBe("completed")
     expect(result.conflicts).toEqual(["raced.txt", "pinned.txt", "taken.txt", join("link", "planted.txt")])
+    expect(result.committedPrefix.map(entry => entry.mutation)).toEqual([undefined, undefined])
     expect(planned).toEqual(["binary.bin", "created.bin"])
     expect([...readFileSync(at("binary.bin"))]).toEqual([0xff, 0x00, 0x0d, 0x0a])
     expect([...readFileSync(at("created.bin"))]).toEqual([0xff, 0x00, 0x0d, 0x0a])

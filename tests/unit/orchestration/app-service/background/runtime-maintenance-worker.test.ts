@@ -202,7 +202,7 @@ function maintainLifecycle(directories: ReturnType<typeof workspace>, signal = n
 }
 
 describe("startup maintenance under capability policy", () => {
-  test("archive publication retains its fact writer until the durable audit settles", async () => {
+  test("a cancelled pass leaves the skill untouched, then an enabled pass archives it with one durable audit", async () => {
     const directories = workspace('["skills", "learning"]');
     const prepared = prepareWorkspaceState(directories);
     const skillDirectory = join(directories.projectRoot, ".flywheel", "skills", "ancient");
@@ -212,6 +212,8 @@ describe("startup maintenance under capability policy", () => {
     const old = new Date(Date.now() - 120 * 24 * 60 * 60 * 1000);
     utimesSync(skillFile, old, old);
     try {
+      await expect(maintainLifecycle(directories, AbortSignal.abort(new Error("maintenance cancelled")))).rejects.toThrow("maintenance cancelled");
+      expect(existsSync(skillFile)).toBe(true);
       expect(await maintainLifecycle(directories)).toEqual({ ran: true });
       expect(existsSync(skillDirectory)).toBe(false);
       expect(existsSync(join(directories.projectRoot, ".flywheel", "skills", ".archive", "ancient"))).toBe(true);
@@ -223,23 +225,6 @@ describe("startup maintenance under capability policy", () => {
       } finally {
         store.close();
       }
-    } finally {
-      prepared.generation.release();
-    }
-  });
-
-  test("a cancelled maintenance lifetime starts no optional lifecycle work", async () => {
-    const directories = workspace('["skills", "learning"]');
-    const controller = new AbortController();
-    controller.abort(new Error("maintenance cancelled"));
-    await expect(maintainLifecycle(directories, controller.signal)).rejects.toThrow("maintenance cancelled");
-  });
-
-  test("runs skill lifecycle maintenance while Skills and Learning are enabled", async () => {
-    const directories = workspace('["skills", "learning"]');
-    const prepared = prepareWorkspaceState(directories);
-    try {
-      expect(await maintainLifecycle(directories)).toEqual({ ran: true });
     } finally {
       prepared.generation.release();
     }

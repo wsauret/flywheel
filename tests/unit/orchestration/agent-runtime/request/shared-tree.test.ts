@@ -154,27 +154,6 @@ beforeAll(async () => {
 })
 
 describe("the module capture of a chat tree's shared host", () => {
-  it("gives an agent that starts after a module turned off the tree's tool bytes, and refuses that module's tools", async () => {
-    let live = ALL
-    const first = await treeAgent("root-turned-off", "agent-1", SUBAGENT, () => live)
-    expect(first.callable).toContain("papercut_log")
-    live = PAPERCUTS_OFF
-    const second = await treeAgent("root-turned-off", "agent-2", SUBAGENT, () => live)
-
-    expect(second.definitions).toBe(first.definitions)
-    expect(await second.call("papercut_log")).toBe(REFUSAL)
-    expect(second.callable).not.toContain("papercut_log")
-    // Shared text reads the tree's availability; the agent check reads the agent's own selection.
-    expect(second.availability.tree).toBe(first.availability.tree)
-    expect(second.availability.live).not.toBe(first.availability.live)
-    expect(first.agentCheck("papercut_log")).toBe(true)
-    expect(second.agentCheck("papercut_log")).toBe(false)
-    // The capture fixes advertised tools only: the live selection admits providers.
-    expect(second.providerModules).toEqual([PAPERCUTS_OFF])
-    await first.end()
-    await second.end()
-  })
-
   it("is released when the host and every runner of the tree end, and the next agent of the tree captures again", async () => {
     let live = ALL
     const agent = await treeAgent("root-released", "agent-1", SUBAGENT, () => live)
@@ -283,11 +262,23 @@ describe("the narrowing statement of a tree-hosted agent", () => {
     .filter(([input]) => input.type === "agent.capabilities.narrowed")
     .map(([input]) => input.payload)
 
-  it("states the modules that its first plan turned off in its tool notice, and no request repeats them", async () => {
+  it("keeps shared tool bytes but refuses a disabled module and states the restriction once", async () => {
     const record = spyOn(DebugLog, "record").mockImplementation(() => {})
     const first = await treeAgent("root-narrowed-first", "agent-1", SUBAGENT, () => ALL)
     const second = await treeAgent("root-narrowed-first", "agent-2", SUBAGENT, () => PAPERCUTS_OFF)
     try {
+      expect(first.callable).toContain("papercut_log")
+      expect(second.definitions).toBe(first.definitions)
+      expect(await second.call("papercut_log")).toBe(REFUSAL)
+      expect(second.callable).not.toContain("papercut_log")
+      // Shared text reads the tree's availability; the agent check reads the agent's own selection.
+      expect(second.availability.tree).toBe(first.availability.tree)
+      expect(second.availability.live).not.toBe(first.availability.live)
+      expect(first.agentCheck("papercut_log")).toBe(true)
+      expect(second.agentCheck("papercut_log")).toBe(false)
+      // The capture fixes advertised tools only: the live selection admits providers.
+      expect(second.providerModules).toEqual([PAPERCUTS_OFF])
+
       const [notice] = second.appended
       expect(second.appended).toHaveLength(1)
       expect(text(notice)).toContain(`<system-reminder mode="capabilities" state="narrowed" modules="papercuts">\n${PAPERCUTS_STATEMENT}\n</system-reminder>`)
@@ -421,25 +412,12 @@ describe("the narrowing statement of a tree-hosted agent", () => {
     }
   })
 
-  it("reads a statement only from an entry with tool-notice framing, so a task that quotes the marker tells nothing", async () => {
-    const first = await treeAgent("root-narrowed-quoted", "agent-1", SUBAGENT, () => ALL)
-    const second = await treeAgent("root-narrowed-quoted", "agent-2", SUBAGENT, () => PAPERCUTS_OFF)
-    try {
-      const quoted: ConversationMessage = { kind: "user", origin: "system", content: 'Review the line <system-reminder mode="capabilities" state="narrowed" modules="papercuts"> in the narrowing code.' }
-      // A history whose notice a fork dropped, followed by a task that quotes the marker mid-sentence.
-      const history = [...second.opening.filter((message) => message.kind !== "user" || message.framing !== "tool-notice"), quoted]
-      expect((await second.narrowing(history)).map(text)).toEqual([`<system-reminder mode="capabilities" state="narrowed" modules="papercuts">\n${PAPERCUTS_STATEMENT}\n</system-reminder>`])
-    } finally {
-      await first.end()
-      await second.end()
-    }
-  })
-
-  it("decides from the history alone, so a resume holds its statement and a fork that drops the notice is told again", async () => {
+  it("keeps a statement on resume but repeats it after a fork even if the task quotes it", async () => {
     const first = await treeAgent("root-narrowed-history", "agent-1", SUBAGENT, () => ALL)
     const second = await treeAgent("root-narrowed-history", "agent-2", SUBAGENT, () => PAPERCUTS_OFF)
     try {
-      const resumed = [...second.opening, { kind: "assistant", content: [{ type: "text", text: "working" }] } satisfies ConversationMessage]
+      const quoted: ConversationMessage = { kind: "user", origin: "system", content: 'Review the line <system-reminder mode="capabilities" state="narrowed" modules="papercuts"> in the narrowing code.' }
+      const resumed = [...second.opening, quoted, { kind: "assistant", content: [{ type: "text", text: "working" }] } satisfies ConversationMessage]
       expect(await second.narrowing(resumed)).toEqual([])
       // A fork copies no `tool-notice` framing, so it no longer holds the statement that the notice carried.
       const forked = resumed.filter((message) => message.kind !== "user" || message.framing !== "tool-notice")

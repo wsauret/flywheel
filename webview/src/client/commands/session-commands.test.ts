@@ -90,8 +90,8 @@ test("a built-in invokes through the runtime with the rendered revision and open
   assert.deepEqual(outcome, { kind: "focus-session", sessionId: "destination" })
   assert.deepEqual(connection.dispatched, [{ type: "session.activate", sessionId: "source" }, { type: "command.invoke", id: "fork", revision: 3, sessionId: "source" }, { type: "session.activate", sessionId: "destination" }])
   assert.equal(session.sessionId, "destination")
-  assert.ok(connection.sequence.indexOf("transcript:destination") < connection.sequence.indexOf("snapshot:2"))
-  assert.equal(source.id, "source")
+  const transcript = connection.sequence.indexOf("transcript:destination")
+  assert.ok(transcript >= 0 && transcript < connection.sequence.indexOf("snapshot:2"))
   session.dispose()
 })
 
@@ -174,7 +174,7 @@ test("a refused outcome retains the source and opens no destination", async () =
   assert.deepEqual(await session.invokeCommand("source", "fork"), { kind: "warning", message: "Fork rejected" })
 
   assert.equal(session.sessionId, "source")
-  assert.equal(connection.sequence.includes("transcript:destination"), false)
+  assert.deepEqual(connection.sequence.filter(step => step.startsWith("transcript:")), ["transcript:source"])
   session.dispose()
 })
 
@@ -199,6 +199,7 @@ test("unpublished commands stay local and distinguish unknown tokens from disabl
 
   assert.deepEqual(await session.invokeCommand("source", "ship", "carefully"), { kind: "unavailable", message: UNKNOWN_COMMAND_NOTICE })
   session.commands.accept({ revision: 4, builtInCommands: [], offCommands: [{ id: "review", aliases: ["probe"], modules: ["Learning"] }] })
+  assert.deepEqual(await session.invokeCommand("source", "review"), { kind: "unavailable", message: '"/review" needs the Learning module, which is off. Turn it on in Settings.' })
   assert.deepEqual(await session.invokeCommand("source", "probe"), { kind: "unavailable", message: '"/probe" needs the Learning module, which is off. Turn it on in Settings.' })
 
   assert.deepEqual(connection.dispatched, [{ type: "session.activate", sessionId: "source" }])

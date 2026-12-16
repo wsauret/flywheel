@@ -13,10 +13,6 @@ import { MODULE_IDS } from "../../../../../src/protocol/runtime/module-ids.js";
 import { makeDeps as makeSubagentDeps } from "../subagent/_fixtures.js";
 import { renderSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 
-// ---------------------------------------------------------------------------
-// Task 4: HarnessRunner wires the workflow tool into allToolDefs
-// ---------------------------------------------------------------------------
-
 /** Background dispatch (subagent, workflow) is exposed only to a runner whose
  *  host owns the work it starts, so every dispatch-exposing case supplies an
  *  owner. */
@@ -57,7 +53,7 @@ function makeOptions(overrides?: AgentOptionsOverride): AgentOptions {
   };
 }
 
-function makeFakeClient(captureToolNames: (names: string[]) => void) {
+function makeFakeClient(capture: (request: StreamOptions) => void) {
   return async () => asModelClient({
     accessProvider: "anthropic_api" as const,
     modelFamily: "anthropic" as const,
@@ -67,7 +63,7 @@ function makeFakeClient(captureToolNames: (names: string[]) => void) {
     supportsReasoning: false,
     priceFor() { return { status: "unavailable", reason: "missing-rate-card" }; },
     async *streamWithTools(opts: StreamOptions): AsyncGenerator<ProviderStreamEvent> {
-      captureToolNames(opts.tools.map(t => t.name));
+      capture(opts);
       yield { kind: "text_delta", text: "hi", blockKey: "text" } as const;
       yield { kind: "done", stopReason: "end_turn" } as const;
     },
@@ -75,27 +71,30 @@ function makeFakeClient(captureToolNames: (names: string[]) => void) {
 }
 
 describe("LiveAgent workflow tool wiring", () => {
-  it("when startWorkflow is present, allToolDefs includes workflow", async () => {
-    const capturedToolNames: string[][] = [];
+  it("advertises the workflow tool with its guidelines even without subagents", async () => {
+    const requests: StreamOptions[] = [];
     const runner = newTestRunner(
       makeOptions({
         runtimeSurfaces: { startWorkflow: async () => ({ error: "no launch happens in this test" }) },
       }),
-      makeFakeClient((names) => capturedToolNames.push(names)),
+      makeFakeClient((request) => requests.push(request)),
     );
 
     runner.send("hello");
     await runner.done;
 
-    expect(capturedToolNames.length).toBeGreaterThanOrEqual(1);
-    expect(capturedToolNames[0]).toContain("workflow");
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.tools.map((tool) => tool.name)).toContain("workflow");
+    const prompt = renderSystemPrompt(requests[0]!.systemPrompt);
+    expect(prompt).toContain("checkpoint's approved Design intent and Decisions");
+    expect(prompt).not.toContain("Available workflows:");
   });
 
   it("exposes background management whenever the runner owns background work", async () => {
     const capturedToolNames: string[][] = [];
     const runner = newTestRunner(
       makeOptions(),
-      makeFakeClient((names) => capturedToolNames.push(names)),
+      makeFakeClient(({ tools }) => capturedToolNames.push(tools.map((tool) => tool.name))),
     );
 
     runner.send("hello");
@@ -127,7 +126,7 @@ describe("LiveAgent workflow tool wiring", () => {
         runtimeSurfaces: { startWorkflow: async () => ({ error: "no launch happens in this test" }) },
         agentRegistry,
       }),
-      makeFakeClient((names) => capturedToolNames.push(names)),
+      makeFakeClient(({ tools }) => capturedToolNames.push(tools.map((tool) => tool.name))),
     );
 
     runner.send("hello");
@@ -137,34 +136,4 @@ describe("LiveAgent workflow tool wiring", () => {
     expect(capturedToolNames[0]).toContain("workflow");
     expect(capturedToolNames[0]).toContain("subagent");
   });
-
-  it("system prompt includes workflow tool guidelines when startWorkflow is present", async () => {
-    let capturedSystemPrompt = "";
-    const runner = newTestRunner(
-      makeOptions({
-        runtimeSurfaces: { startWorkflow: async () => ({ error: "no launch happens in this test" }) },
-      }),
-      async () => asModelClient({
-        accessProvider: "anthropic_api" as const,
-        modelFamily: "anthropic" as const,
-        model: "test",
-        contextLimit: 100_000,
-        outputLimit: 8_000,
-        supportsReasoning: false,
-        priceFor() { return { status: "unavailable", reason: "missing-rate-card" }; },
-        async *streamWithTools(opts: StreamOptions): AsyncGenerator<ProviderStreamEvent> {
-          capturedSystemPrompt = renderSystemPrompt(opts.systemPrompt);
-          yield { kind: "text_delta", text: "hi", blockKey: "text" } as const;
-          yield { kind: "done", stopReason: "end_turn" } as const;
-        },
-      }),
-    );
-
-    runner.send("hello");
-    await runner.done;
-
-    expect(capturedSystemPrompt).toContain("checkpoint's approved Design intent and Decisions");
-    expect(capturedSystemPrompt).not.toContain("Available workflows:");
-  });
-
 });

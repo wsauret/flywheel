@@ -71,26 +71,6 @@ async function renderQuestionHistory(block: QuestionBlock, width = 100, images?:
 }
 
 describe("QuestionHistoryBlock", () => {
-  it("renders an Ask User heading with one railed row per answered question", async () => {
-    const frame = await renderQuestionHistory({
-      kind: "question",
-      toolUseId: "tool_mq",
-      questions: [
-        entry("Which store should hold the cache?", ["SQLite", "Memory"], "Store scope"),
-        entry("Which unit source should we use?", ["Mart", "History"], "Unit source"),
-      ],
-      answers: {
-        "Which store should hold the cache?": "SQLite",
-        "Which unit source should we use?": "Mart",
-      },
-      timestamp: 1000,
-    })
-
-    expect(frame).toContain("Ask User")
-    expect(frame).toContain("├ Store scope SQLite")
-    expect(frame).toContain("└ Unit source Mart")
-  })
-
   it("wraps a long freeform answer in full under the rail", async () => {
     const question = "What should we do when the border cannot be represented exactly?"
     const answer = "Use a normal border until OpenTUI exposes per-edge border width controls, then revisit the thickening behavior."
@@ -150,6 +130,7 @@ describe("QuestionHistoryBlock", () => {
       reads: questionImageReads({ query, onLane: (listener) => { listener(1); return () => {} } }),
     })
 
+    expect(frame).toContain("Ask User")
     expect(asked).toEqual([{ sessionId: "session-a", toolUseId: "tool_mockups", question: 0, choiceId: "mockup-b" }])
     const lines = frame.split("\n")
     const answer = lines.findIndex((line) => line.includes("├ Mockup Mockup B"))

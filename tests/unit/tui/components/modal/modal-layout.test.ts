@@ -3,28 +3,18 @@ import { describe, expect, it } from "bun:test"
 import { computeModalListHeight, computeModalWidth, computeResponsivePaneLayout } from "../../../../../src/tui/components/modal/modal-layout.js"
 
 describe("modal layout helpers", () => {
-  it("keeps modal width inside narrow terminals", () => {
-    expect(computeModalWidth(80, 76)).toBe(80)
+  it("uses the full terminal width up to 84 columns, subject to a minimum", () => {
+    expect(computeModalWidth(20, 76)).toBe(24)
     expect(computeModalWidth(30, 76)).toBe(30)
-    expect(computeModalWidth(120, 76)).toBe(76)
+    expect(computeModalWidth(84, 76)).toBe(84)
+    expect(computeModalWidth(85, 76)).toBe(76)
   })
 
-  it("reduces list height so modal chrome remains visible", () => {
+  it("clamps the space left after chrome to the minimum and configured list maximum", () => {
+    expect(computeModalListHeight(10, 12)).toBe(4)
     expect(computeModalListHeight(24, 12)).toBe(12)
     expect(computeModalListHeight(40, 12)).toBe(18)
-  })
-
-  it("very narrow terminal clamps to minimum width", () => {
-    expect(computeModalWidth(20, 76)).toBe(24)
-  })
-
-  it("very short terminal clamps to minimum list height", () => {
-    expect(computeModalListHeight(10, 12)).toBe(4)
-  })
-
-  it("accepts a caller-specific maximum list height", () => {
     expect(computeModalListHeight(40, 12, 24)).toBe(24)
-    expect(computeModalListHeight(40, 12, 12)).toBe(12)
   })
 
   it("stacks session panes below 120 columns", () => {

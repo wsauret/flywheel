@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventStateReadSurface, type LocalSqliteEventStore } from "../../../../src/infra/substrate/store/event-store-types"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store"
-import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths"
 import { readChildCompletionConversation } from "../../../../src/orchestration/session/control/children/child-completion-conversation"
 import { holdChildReconciliationIndex, readChildReconciliationChanges } from "../../../../src/orchestration/session/control/children/child-reconciliation-index"
 import { heldProjection } from "../../../../src/infra/substrate/projection/projection-registry"
@@ -34,10 +33,16 @@ afterEach(() => { for (const store of stores.splice(0)) store.close() })
 // stops a slow machine from failing them.
 const scaleSetupTimeoutMs = 30_000
 
+// A fresh reader models a reopen. All writes and reads use the same connection.
+function openStore() {
+  const store = createSqliteEventStore(":memory:")
+  stores.push(store)
+  return store
+}
+
 async function setup(status: "completed" | "failed" | "paused" = "completed", suffix = "") {
   const projectRoot = temporaryDirectory("child-reconciliation-cost-")
-  const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
-  stores.push(store)
+  const store = openStore()
   return { ...await setupWorkflowParent(store, projectRoot, status, suffix, {}), projectRoot }
 }
 
@@ -182,8 +187,7 @@ describe("child reconciliation work", () => {
     for (const children of [4, 80]) {
       for (const history of [2, 40]) {
         const projectRoot = temporaryDirectory("child-reconciliation-reopen-")
-        const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
-        stores.push(store)
+        const store = openStore()
         const writer = asAsyncEventWriter(store)
         const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
         const parentSessionId = await manager.createChat({ id: "parent", conversationId: "parent-conversation", name: "Parent" })
@@ -218,8 +222,7 @@ describe("child reconciliation work", () => {
     const costs: Array<{ idle: string[][]; changed: number; changedFacts: number }> = []
     for (const siblings of [2, 20]) {
       const projectRoot = temporaryDirectory("child-reconciliation-siblings-")
-      const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
-      stores.push(store)
+      const store = openStore()
       const writer = asAsyncEventWriter(store)
       const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
       for (let p = 0; p <= siblings; p += 1) {
@@ -269,8 +272,7 @@ describe("child reconciliation work", () => {
     // also has the longer history.
     for (const children of [4, 40]) {
       const projectRoot = temporaryDirectory("child-reconciliation-held-")
-      const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
-      stores.push(store)
+      const store = openStore()
       const writer = asAsyncEventWriter(store)
       const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
       const parentSessionId = await manager.createChat({ id: "parent", conversationId: "parent-conversation", name: "Parent" })

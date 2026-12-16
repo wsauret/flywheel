@@ -34,42 +34,26 @@ function readPolicy(): boolean {
   return createUpdatePolicyStore(userDataRoot).read().effective;
 }
 
-function readAutoInstall() {
-  return createUpdatePolicyStore(userDataRoot).read();
-}
-
 describe("the effective update policy", () => {
-  test("an account with no config file keeps the documented default", () => {
-    expect(readPolicy()).toBe(true);
-  });
-
-  test("the durable setting is what the file says", () => {
-    writeConfig("[updates]\nauto_install = false\n");
+  test("a new account defaults to auto-install and persists a disable before refusing a stale edit", async () => {
+    const policy = createUpdatePolicyStore(userDataRoot);
+    expect(policy.read()).toEqual({ persisted: true, forcedOff: false, effective: true });
+    await expect(policy.write(true, false)).resolves.toEqual({ ok: true });
     expect(readPolicy()).toBe(false);
 
-    writeConfig("[updates]\nauto_install = true\n");
-    expect(readPolicy()).toBe(true);
+    expect(await policy.write(true, true)).toMatchObject({ ok: false, error: { name: "ConfigStaleWriteError" } });
+    expect(readPolicy()).toBe(false);
   });
 
-  test("an override reports the durable value it is holding off, not just the answer", () => {
-    writeConfig("[updates]\nauto_install = true\n");
+  test("the override reports the durable setting and cannot re-enable a disabled file", () => {
     process.env.FLYWHEEL_DISABLE_AUTOUPDATE = "true";
-
-    expect(readAutoInstall()).toEqual({ persisted: true, forcedOff: true, effective: false });
-  });
-
-  test("an override is reported even when the durable setting is already off", () => {
+    const policy = createUpdatePolicyStore(userDataRoot);
+    writeConfig("[updates]\nauto_install = true\n");
+    expect(policy.read()).toEqual({ persisted: true, forcedOff: true, effective: false });
     writeConfig("[updates]\nauto_install = false\n");
-    process.env.FLYWHEEL_DISABLE_AUTOUPDATE = "true";
-
-    expect(readAutoInstall()).toEqual({ persisted: false, forcedOff: true, effective: false });
-  });
-
-  test("the override only ever disables, so it cannot re-enable what the file turned off", () => {
-    writeConfig("[updates]\nauto_install = false\n");
+    expect(policy.read()).toEqual({ persisted: false, forcedOff: true, effective: false });
     process.env.FLYWHEEL_DISABLE_AUTOUPDATE = "0";
-
-    expect(readPolicy()).toBe(false);
+    expect(policy.read()).toEqual({ persisted: false, forcedOff: false, effective: false });
   });
 
   test("a config file that cannot be parsed fails closed", async () => {
@@ -97,33 +81,16 @@ describe("the effective update policy", () => {
     expect(readPolicy()).toBe(false);
   });
 
-  test("use-time revalidation decodes only automatic installation", async () => {
+  test("revalidation ignores unrelated config errors and stops after disposal", async () => {
     writeConfig('allow_persistent_processes = "unrelated-invalid-value"\n\n[updates]\nauto_install = true\n');
 
     const policy = createUpdatePolicyStore(userDataRoot);
-    expect(await policy.revalidate((current) => current.effective)).toBe(true);
-  });
-
-  test("disposes the one-shot owner it allocates", async () => {
-    const policy = createUpdatePolicyStore(userDataRoot);
-
-    await policy.dispose();
+    try {
+      expect(await policy.revalidate((current) => current.effective)).toBe(true);
+    } finally {
+      await policy.dispose();
+    }
     await expect(policy.revalidate((current) => current.effective)).rejects.toThrow("disposed");
-  });
-
-  test("a write persists the durable value the next read answers", async () => {
-    await expect(createUpdatePolicyStore(userDataRoot).write(true, false)).resolves.toEqual({ ok: true });
-
-    expect(readPolicy()).toBe(false);
-  });
-
-  test("a stale write is refused without changing the durable value", async () => {
-    writeConfig("[updates]\nauto_install = false\n");
-
-    const result = await createUpdatePolicyStore(userDataRoot).write(true, true);
-
-    expect(result.ok).toBe(false);
-    expect(readPolicy()).toBe(false);
   });
 
   test("writes every semantic TOML form without creating a second authority", async () => {
@@ -134,6 +101,7 @@ describe("the effective update policy", () => {
       "updates = { auto_install = true }\n",
     ]) {
       writeConfig(source);
+      expect(readPolicy()).toBe(true);
       await expect(createUpdatePolicyStore(userDataRoot).write(true, false)).resolves.toEqual({ ok: true });
       expect(readPolicy()).toBe(false);
       expect(readFileSync(join(userDataRoot, "flywheel.toml"), "utf8").match(/auto_install/g)).toHaveLength(1);
@@ -142,7 +110,7 @@ describe("the effective update policy", () => {
 });
 
 describe("update policy setting", () => {
-  test("persists the durable value before it publishes the live policy", async () => {
+  test("publishes the persisted disable as the live policy", async () => {
     const { service, published, policy } = harness();
 
     await expect(service.setAutoInstall(true, false)).resolves.toEqual({ ok: true });

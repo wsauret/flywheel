@@ -45,8 +45,8 @@ describe("workflow run scope", () => {
     return { service, scope: { kind: "workflow" as const, workflowId: launched.workflowId }, records, seat, roles }
   }
 
-  test("lists each declared record once by phase, with who set its pair, before any agent starts", async () => {
-    const { service, scope, records, seat } = await launchedRun()
+  test("lists declared records by phase before launch and resolves a saved choice until Inherit clears it", async () => {
+    const { service, scope, records, seat, roles } = await launchedRun()
     expect(records.map(({ phaseId, definitionId }) => [phaseId, definitionId])).toEqual([["survey", "survey"], ["check", "security"], ["check", "style"]])
     const rows = await service.loadAssignments({ scope, slots: records.map(({ roleId }) => roleSlot(roleId)) })
     expect(rows.map(({ label, model, effort, modelSource }) => ({ label, model, effort, modelSource }))).toEqual([
@@ -56,10 +56,7 @@ describe("workflow run scope", () => {
       { label: "style", model: "gpt-5.5", effort: "low", modelSource: "default" },
     ])
     expect((await service.listModelOptions({ scope, slot: seat("security") })).some((option) => option.inherit)).toBe(true)
-  })
 
-  test("a save writes the run's choice for the record, which an agent that starts later resolves to, and Inherit clears it", async () => {
-    const { service, scope, seat, roles } = await launchedRun()
     const slot = seat("security")
     const saved = await service.saveEffort({ scope, slot, model: "gpt-5-mini", effort: "high", expected: ABSENT })
     expect(saved.label).toBe("security")

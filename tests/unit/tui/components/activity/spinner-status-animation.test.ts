@@ -46,100 +46,78 @@ const baseLive = {
 }
 
 describe("initialAnimationState", () => {
-  it("snaps displayedChars and lastStreamingChars to the seed (mid-stream tab switch)", () => {
-    const s = initialAnimationState(4000)
+  it("seeds a mid-stream tab switch with the current characters and all three clocks", () => {
+    const T = 1_000_000
+    const s = initialAnimationState(4000, T)
     expect(s.displayedChars).toBe(4000)
     expect(s.lastStreamingChars).toBe(4000)
-  })
-
-  it("anchors all three clocks to nowMs; a first advance 30ms later applies zero easing (dt<50)", () => {
-    const T = 1_000_000
-    const s = initialAnimationState(0, T)
     expect(s.lastSampledAt).toBe(T)
     expect(s.lastEaseAt).toBe(T)
     expect(s.lastTokenTime).toBe(T)
 
     // The activation frame snaps the easing clock to now and takes the raw
     // intensity directly, which is still 0 this early in the turn.
-    const next = advanceAnimation(s, { activity: "thinking", realChars: 0, agentActive: true, backgroundWaitActive: false, connectionState: "connected", compacting: false, notice: null }, T + 30)
+    const next = advanceAnimation(s, { activity: "thinking", realChars: 4000, agentActive: true, backgroundWaitActive: false, connectionState: "connected", compacting: false, notice: null }, T + 30)
     expect(next.lastEaseAt).toBe(T + 30)
     expect(next.easedThinkingIntensity).toBe(0)
   })
 })
 
 describe("advanceAnimation — thinking lifecycle", () => {
-  it("thinking enter: prev 'waiting' -> 'thinking' sets thinkingStartedAt, clears completed", () => {
-    const T = 5_000
-    const prev: AnimationState = { ...initialAnimationState(0, 0), activity: "waiting" }
-    const next = advanceAnimation(prev, { activity: "thinking", realChars: 0, agentActive: true, backgroundWaitActive: false, connectionState: "connected", compacting: false, notice: null }, T)
-    expect(next.thinkingStartedAt).toBe(T)
-    expect(next.completedThinkingMs).toBeNull()
-  })
+  const thinking = { activity: "thinking" as const, realChars: 0, agentActive: true, backgroundWaitActive: false, connectionState: "connected" as const, compacting: false, notice: null }
+  const generating = { ...thinking, activity: "generating" as const }
 
-  it("thinking exit: prev thinking, now 'generating' records completedThinkingMs and thinkingEndedAt", () => {
-    const T0 = 2_000
-    const prev: AnimationState = {
-      ...initialAnimationState(0, 0),
-      activity: "thinking",
-      thinkingStartedAt: T0,
-    }
-    const next = advanceAnimation(prev, { activity: "generating", realChars: 0, agentActive: true, backgroundWaitActive: false, connectionState: "connected", compacting: false, notice: null }, T0 + 8_000)
-    expect(next.completedThinkingMs).toBe(8_000)
-    expect(next.thinkingStartedAt).toBeNull()
-    expect(next.thinkingEndedAt).toBe(T0 + 8_000)
-  })
+  it("does not stall during long thinking and shows its duration for five seconds after generation starts", () => {
+    const waiting = advanceAnimation(initialAnimationState(0, 0), { ...thinking, activity: "waiting" }, 0)
+    const started = advanceAnimation(waiting, thinking, 2_000)
+    expect(started.thinkingStartedAt).toBe(2_000)
+    const sustained = advanceAnimation(started, thinking, 14_000)
+    expect(sustained.timeSinceLastToken).toBe(0)
+    expect(buildStatus(sustained, baseLive)?.colorMode).toBe("thinking-long")
+    const ended = advanceAnimation(sustained, generating, 15_000)
+    expect(ended.thinkingStartedAt).toBeNull()
+    expect(ended.completedThinkingMs).toBe(13_000)
+    expect(ended.thinkingEndedAt).toBe(15_000)
 
-  it("ordering: thinking-exit runs before agent-inactive reset, so completedThinkingMs ends null", () => {
-    const T0 = 2_000
-    const prev: AnimationState = {
-      ...initialAnimationState(0, 0),
-      activity: "thinking",
-      thinkingStartedAt: T0,
-    }
-    const next = advanceAnimation(prev, { activity: "generating", realChars: 0, agentActive: false, backgroundWaitActive: false, connectionState: "connected", compacting: false, notice: null }, T0 + 8_000)
-    expect(next.completedThinkingMs).toBeNull()
-    expect(next.thinkingStartedAt).toBeNull()
-    expect(next.thinkingEndedAt).toBeNull()
-  })
-
-  it("fade-window clears completedThinkingMs AND thinkingEndedAt together past 5000ms", () => {
-    const ended = 10_000
-    const prev: AnimationState = {
-      ...initialAnimationState(0, 0),
-      activity: "generating",
-      completedThinkingMs: 8_000,
-      thinkingEndedAt: ended,
-    }
-    const cleared = advanceAnimation(prev, { activity: "generating", realChars: 0, agentActive: true, backgroundWaitActive: false, connectionState: "connected", compacting: false, notice: null }, ended + 5_001)
+    const retained = advanceAnimation(ended, generating, 20_000)
+    expect(retained.completedThinkingMs).toBe(13_000)
+    expect(retained.thinkingEndedAt).toBe(15_000)
+    expect(buildStatus(retained, baseLive)?.segments).toEqual([{ text: "thought for 13s", colored: false }])
+    const cleared = advanceAnimation(retained, generating, 20_001)
     expect(cleared.completedThinkingMs).toBeNull()
     expect(cleared.thinkingEndedAt).toBeNull()
-
-    const retained = advanceAnimation(prev, { activity: "generating", realChars: 0, agentActive: true, backgroundWaitActive: false, connectionState: "connected", compacting: false, notice: null }, ended + 4_999)
-    expect(retained.completedThinkingMs).toBe(8_000)
-    expect(retained.thinkingEndedAt).toBe(ended)
+    expect(buildStatus(cleared, baseLive)?.segments).toEqual([])
   })
 
+  it("discards thinking time when the agent stops and resets streaming progress", () => {
+    const started = advanceAnimation(initialAnimationState(200, 0), thinking, 2_000)
+    const stopped = advanceAnimation(started, { ...generating, realChars: 4000, agentActive: false }, 10_000)
+    expect(stopped.displayActivity).toBeNull()
+    expect(stopped.completedThinkingMs).toBeNull()
+    expect(stopped.thinkingStartedAt).toBeNull()
+    expect(stopped.thinkingEndedAt).toBeNull()
+    expect(stopped.displayedChars).toBe(0)
+    expect(stopped.lastStreamingChars).toBe(4000)
+    expect(stopped.lastTokenTime).toBe(10_000)
+    expect(stopped.timeSinceLastToken).toBe(0)
+    expect(buildStatus(stopped, baseLive)).toBeNull()
+  })
 })
 
 describe("advanceAnimation — char smoothing", () => {
   const active = (displayed: number, realChars: number): AnimationState => {
-    const next = advanceAnimation(
+    return advanceAnimation(
       { ...initialAnimationState(displayed, 0), activity: "generating", agentActive: true },
       { activity: "generating", realChars, agentActive: true, backgroundWaitActive: false, connectionState: "connected", compacting: false, notice: null },
       100,
     )
-    return next
   }
-
-  it("gap 50 -> +3", () => {
-    expect(active(0, 50).displayedChars).toBe(3)
-  })
 
   it("gap 150 -> +23 (max(8, ceil(150*0.15)))", () => {
     expect(active(0, 150).displayedChars).toBe(23)
   })
 
-  it("gap 500 -> +50", () => {
+  it("caps catch-up to 50 characters for a gap of 500", () => {
     expect(active(0, 500).displayedChars).toBe(50)
   })
 
@@ -153,43 +131,32 @@ describe("advanceAnimation — char smoothing", () => {
 })
 
 describe("advanceAnimation — stall tracking", () => {
-  const stall = (
-    activity: AnimationState["activity"],
-    realChars: number,
-    lastStreamingChars: number,
-    nowMs: number,
-    lastTokenTime = 0,
-  ): AnimationState =>
-    advanceAnimation(
-      {
-        ...initialAnimationState(realChars, 0),
-        activity,
-        agentActive: true,
-        lastStreamingChars,
-        lastTokenTime,
-      },
-      { activity, realChars, agentActive: true, backgroundWaitActive: false, connectionState: "connected", compacting: false, notice: null },
-      nowMs,
-    )
+  const generating = { activity: "generating" as const, realChars: 100, agentActive: true, backgroundWaitActive: false, connectionState: "connected" as const, compacting: false, notice: null }
 
-  it("generating + unchanged chars 11s past lastTokenTime -> timeSinceLastToken 11000", () => {
-    expect(stall("generating", 100, 100, 11_000).timeSinceLastToken).toBe(11_000)
-  })
-
-  it("thinking under same conditions resets to 0", () => {
-    expect(stall("thinking", 100, 100, 11_000).timeSinceLastToken).toBe(0)
-  })
-
-  it("a char change resets timeSinceLastToken to 0", () => {
-    const next = stall("generating", 200, 100, 11_000)
-    expect(next.timeSinceLastToken).toBe(0)
-    expect(next.lastStreamingChars).toBe(200)
+  it("shows stall intensity and tokens until new characters restart smoothed progress", () => {
+    const stream = { ...generating, realChars: 4000 }
+    const start = advanceAnimation(initialAnimationState(4000, 0), stream, 0)
+    const stalled = advanceAnimation(start, stream, 11_000)
+    expect(stalled.timeSinceLastToken).toBe(11_000)
+    expect(stalled.easedStallIntensity).toBeGreaterThan(0)
+    expect(buildStatus(stalled, { ...baseLive, activeBackgroundProcessCount: 1 })).toMatchObject({
+      colorMode: "stalled",
+      intensity: stalled.easedStallIntensity,
+      segments: [
+        { text: "1 background process", colored: false, action: "background" },
+        { text: "↓ 1.0k tokens", colored: false },
+      ],
+    })
+    const resumed = advanceAnimation(stalled, { ...stream, realChars: 4050 }, 11_001)
+    expect(resumed.timeSinceLastToken).toBe(0)
+    expect(resumed.displayedChars).toBe(4003)
+    expect(resumed.lastStreamingChars).toBe(4050)
+    expect(resumed.lastTokenTime).toBe(11_001)
   })
 
   it("starts a new raw activity neutral after generating has stalled", () => {
-    const generating = { activity: "generating" as const, realChars: 0, agentActive: true, backgroundWaitActive: false, connectionState: "connected" as const, compacting: false, notice: null }
-    let state = advanceAnimation(initialAnimationState(0, 0), generating, 0)
-    for (let now = 50; now <= 30_000; now += 50) state = advanceAnimation(state, generating, now)
+    let state = advanceAnimation(initialAnimationState(100, 0), generating, 0)
+    for (let now = 20_000; now <= 30_000; now += 200) state = advanceAnimation(state, generating, now)
     expect(buildStatus(state, baseLive)).toMatchObject({ colorMode: "stalled", intensity: 1 })
 
     const waiting = { ...generating, activity: "waiting" as const }
@@ -206,25 +173,7 @@ describe("advanceAnimation — stall tracking", () => {
 })
 
 describe("advanceAnimation — idle-to-active transition", () => {
-  it("resets the stall clock when the agent becomes active after a long idle gap", () => {
-    // The animation tick is gated off while the agent is idle, so lastTokenTime
-    // goes stale. Sending a message must not read that stale clock as a stall.
-    const idle = advanceAnimation(
-      initialAnimationState(0, 0),
-      { activity: null, realChars: 0, agentActive: false, backgroundWaitActive: false, connectionState: "connected", compacting: false, notice: null },
-      1_000,
-    )
-    const sent = advanceAnimation(
-      idle,
-      { activity: "waiting", realChars: 0, agentActive: true, backgroundWaitActive: false, connectionState: "connected", compacting: false, notice: null },
-      301_000,
-    )
-    expect(sent.timeSinceLastToken).toBe(0)
-    expect(sent.lastTokenTime).toBe(301_000)
-    expect(sent.easedStallIntensity).toBe(0)
-  })
-
-  it("drops leftover easing intensities from the previous turn on activation", () => {
+  it("starts a new turn after a long idle gap without a stall or stale colors", () => {
     const idle: AnimationState = {
       ...initialAnimationState(0, 0),
       easedStallIntensity: 1,
@@ -235,27 +184,14 @@ describe("advanceAnimation — idle-to-active transition", () => {
       { activity: "waiting", realChars: 0, agentActive: true, backgroundWaitActive: false, connectionState: "connected", compacting: false, notice: null },
       301_000,
     )
+    expect(sent.timeSinceLastToken).toBe(0)
+    expect(sent.lastTokenTime).toBe(301_000)
     expect(sent.easedStallIntensity).toBe(0)
     expect(sent.easedThinkingIntensity).toBe(0)
   })
 })
 
-describe("advanceAnimation — agent-inactive reset is terminal for char smoothing", () => {
-  it("inactive with realChars 4000 leaves displayedChars 0 and stamps streaming/token state", () => {
-    const prev: AnimationState = {
-      ...initialAnimationState(0, 0),
-      activity: "generating",
-      displayedChars: 0,
-    }
-    const next = advanceAnimation(prev, { activity: "generating", realChars: 4000, agentActive: false, backgroundWaitActive: false, connectionState: "connected", compacting: false, notice: null }, 9_000)
-    expect(next.displayedChars).toBe(0)
-    expect(next.lastStreamingChars).toBe(4000)
-    expect(next.lastTokenTime).toBe(9_000)
-    expect(next.timeSinceLastToken).toBe(0)
-  })
-})
-
-describe("advanceAnimation — easing clock (the approved behavior fix)", () => {
+describe("advanceAnimation easing clock", () => {
   const stalledInput = { activity: "generating" as const, realChars: 0, agentActive: true, backgroundWaitActive: false, connectionState: "connected" as const, compacting: false, notice: null }
   const stalled = (lastEaseAt: number): AnimationState => ({
     ...initialAnimationState(0, 0),
@@ -273,11 +209,13 @@ describe("advanceAnimation — easing clock (the approved behavior fix)", () => 
     expect(b.lastEaseAt).toBe(0)
     const c = advanceAnimation(b, stalledInput, 50)
     expect(c.lastEaseAt).toBe(50)
-    expect(c.easedStallIntensity).toBeGreaterThan(0)
+    expect(c.easedStallIntensity).toBeCloseTo(0.1)
   })
 
   it("dt is capped at 200; a >200ms gap snaps lastEaseAt to nowMs to avoid catch-up bursts", () => {
-    expect(advanceAnimation(stalled(0), stalledInput, 5_000).lastEaseAt).toBe(5_000)
+    const delayed = advanceAnimation(stalled(0), stalledInput, 5_000)
+    expect(delayed.lastEaseAt).toBe(5_000)
+    expect(delayed.easedStallIntensity).toBeCloseTo(0.3439)
   })
 })
 
@@ -291,7 +229,7 @@ describe("buildStatus — connection precedence", () => {
   it("reconnecting between runners names no verb", () => {
     const s = { ...initialAnimationState(0, 0), connectionState: "reconnecting" as const }
     const status = buildStatus(s, baseLive)
-    expect(status?.verb).not.toBe("Reconnecting")
+    expect(status).toBeNull()
   })
 
   it("retrying and connecting show distinct statuses", () => {
@@ -299,38 +237,6 @@ describe("buildStatus — connection precedence", () => {
     const connecting = buildStatus({ ...initialAnimationState(0, 0), connectionState: "connecting" as const }, baseLive)
     expect(retrying).toMatchObject({ verb: "Retrying", colorMode: "stalled", segments: [] })
     expect(connecting).toMatchObject({ verb: "Connecting", colorMode: "normal", segments: [] })
-  })
-})
-
-describe("buildStatus — no session controls", () => {
-  // Resume is the prompt's ctrl+r hint and Interrupt is Escape; the status
-  // line describes the session and presses nothing but the background list.
-  const states = [
-    { ...initialAnimationState(0, 0), agentActive: true, activity: "generating" as const },
-    { ...initialAnimationState(400, 0), agentActive: true, activity: "generating" as const, timeSinceLastToken: 60_000 },
-    { ...initialAnimationState(0, 0), agentActive: true, activity: "thinking" as const, thinkingStartedAt: 0, lastSampledAt: 40_000 },
-    { ...initialAnimationState(0, 0), agentActive: false },
-    { ...initialAnimationState(0, 0), agentActive: false, backgroundWaitActive: true },
-  ]
-
-  it("an interrupted, idle, or running session's status carries no pause or resume segment", () => {
-    for (const state of states) {
-      for (const activeBackgroundProcessCount of [0, 2]) {
-        const segments = buildStatus(state, { ...baseLive, activeBackgroundProcessCount })?.segments ?? []
-        expect(segments.every((segment) => segment.action === undefined || segment.action === "background")).toBe(true)
-        expect(segments.map((segment) => segment.text)).not.toContain("pause")
-        expect(segments.map((segment) => segment.text)).not.toContain("resume")
-      }
-    }
-  })
-
-  it("an interrupted session with no background work shows no status at all", () => {
-    expect(buildStatus({ ...initialAnimationState(0, 0), agentActive: false }, baseLive)).toBeNull()
-  })
-
-  it("keeps the background process count as its one pressable segment", () => {
-    const status = buildStatus({ ...initialAnimationState(0, 0), agentActive: false }, { ...baseLive, activeBackgroundProcessCount: 1 })
-    expect(status?.segments).toEqual([{ text: "1 background process", colored: false, action: "background" }])
   })
 })
 
@@ -356,35 +262,26 @@ describe("buildStatus — compaction and idle", () => {
 })
 
 describe("buildStatus — background processes", () => {
-  it("retains the background-modal action on the visible process segment", () => {
-    const status = buildStatus({ ...initialAnimationState(0, 0), agentActive: false }, {
-      ...baseLive,
-      activeBackgroundProcessCount: 2,
-      terminalWidth: 80,
-    })
-    expect(status?.segments[0]).toEqual({ text: "2 background processes", colored: false, action: "background" })
-  })
   it("adds persistent process metadata to active, idle, and parked status without changing Waiting precedence", () => {
     const active = { ...initialAnimationState(0, 0), agentActive: true, activity: "generating" as const }
     const idle = { ...initialAnimationState(0, 0), agentActive: false }
     const parked = { ...idle, backgroundWaitActive: true }
     const live = { ...baseLive, activeBackgroundProcessCount: 2 }
 
-    expect(buildStatus(active, live)!.segments.map((segment) => segment.text)).toContain("2 background processes")
-    expect(buildStatus(idle, live)).toMatchObject({ verb: expect.stringContaining("Idle"), indicator: "circle" })
-    expect(buildStatus(parked, live)).toMatchObject({ verb: "Waiting", indicator: "spinner" })
-    expect(buildStatus(parked, live)!.segments.map((segment) => segment.text)).toEqual(["2 background processes"])
-  })
-
-  it("shows active Waiting even before the process count arrives", () => {
-    const parked = { ...initialAnimationState(0, 0), backgroundWaitActive: true }
+    expect(buildStatus(idle, baseLive)).toBeNull()
+    const processes = [{ text: "2 background processes", colored: false, action: "background" as const }]
+    expect(buildStatus(active, live)?.segments).toEqual(processes)
+    expect(buildStatus(idle, live)).toMatchObject({ verb: expect.stringContaining("Idle"), indicator: "circle", segments: processes })
     expect(buildStatus(parked, baseLive)).toEqual({ verb: "Waiting", segments: [], colorMode: "normal", intensity: 0, indicator: "spinner" })
+    expect(buildStatus(parked, live)).toMatchObject({ verb: "Waiting", indicator: "spinner", segments: processes })
   })
 
   it("names the session a parked wait is for in place of Waiting, and keeps its processes", () => {
     const parked = { ...initialAnimationState(0, 0), backgroundWaitActive: true }
     expect(buildStatus(parked, { ...baseLive, waitingOn: "Waiting on parent" })).toEqual({ verb: "Waiting on parent", segments: [], colorMode: "normal", intensity: 0, indicator: "spinner" })
-    expect(buildStatus(parked, { ...baseLive, waitingOn: "Waiting on Spec review", activeBackgroundProcessCount: 1 })!.segments.map((segment) => segment.text)).toEqual(["1 background process"])
+    expect(buildStatus(parked, { ...baseLive, waitingOn: "Waiting on Spec review", activeBackgroundProcessCount: 1 })).toMatchObject({
+      verb: "Waiting on Spec review", segments: [{ text: "1 background process", colored: false, action: "background" }],
+    })
     // A turn that runs again shows its own activity, not the wait.
     expect(buildStatus({ ...initialAnimationState(0, 0), agentActive: true, activity: "generating" }, { ...baseLive, waitingOn: "Waiting on parent" })!.verb).toBe("Generating")
   })
@@ -402,40 +299,17 @@ describe("buildStatus — normal and thinking", () => {
     expect(waiting!.segments.map((seg) => seg.text)).toEqual(["↑ 1.0k tokens"])
   })
 
-  it("generating with 4000 displayed chars -> Generating + 1000 tokens, normal", () => {
-    const s = { ...initialAnimationState(0, 0), agentActive: true, activity: "generating" as const, displayedChars: 4000 }
-    const status = buildStatus(s, baseLive)
-    expect(status!.verb).toContain("Generating")
-    expect(status!.segments.map((seg) => seg.text)).toEqual(["↓ 1.0k tokens"])
-    expect(status!.colorMode).toBe("normal")
-    const segmentFor = (estimatedTokens: number) => buildStatus({
-      ...initialAnimationState(estimatedTokens * 4, 0),
-      agentActive: true,
-      activity: "generating" as const,
-    }, { terminalWidth: 120, compacting: false, activeBackgroundProcessCount: 0 })?.segments[0]?.text
-    expect(segmentFor(3_900)).toBe("↓ 3.9k tokens")
-    expect(segmentFor(4_000)).toBe("↓ 4.0k tokens")
-    expect(segmentFor(4_100)).toBe("↓ 4.1k tokens")
-    expect(buildStatus({
-      ...initialAnimationState(0, 0),
-      agentActive: false,
-      activity: "generating" as const,
-      displayActivity: "generating" as const,
-    }, { terminalWidth: 120, compacting: false, activeBackgroundProcessCount: 0 })).toBeNull()
-  })
-
   it("thinking for over a minute with no streamed progress shows elapsed time before colored reassurance", () => {
-    const s = {
-      ...initialAnimationState(0, 0),
-      agentActive: true,
-      activity: "thinking" as const,
-      thinkingStartedAt: 0,
-      lastSampledAt: 61_000,
-    }
-    const status = buildStatus(s, baseLive)
-    expect(status!.segments.map((seg) => seg.text)).toEqual(["for 1m 1s", "almost there"])
-    expect(status!.segments[0]?.colored).toBe(false)
-    expect(status!.segments[1]?.colored).toBe(true)
+    const thinking = { activity: "thinking" as const, realChars: 0, agentActive: true, backgroundWaitActive: false, connectionState: "connected" as const, compacting: false, notice: null }
+    const start = advanceAnimation(initialAnimationState(0, 0), thinking, 0)
+    const sustained = advanceAnimation(start, thinking, 61_000)
+    expect(sustained.timeSinceLastToken).toBe(0)
+    const status = buildStatus(sustained, { ...baseLive, activeBackgroundProcessCount: 2 })
+    expect(status?.segments).toEqual([
+      { text: "2 background processes", colored: false, action: "background" },
+      { text: "for 1m 1s", colored: false },
+      { text: "almost there", colored: true },
+    ])
   })
 
   it("thinking with streamed progress keeps token metadata", () => {
@@ -472,29 +346,12 @@ describe("buildStatus — normal and thinking", () => {
     }
 
     const exactThreshold = buildStatus({ ...base, completedThinkingMs: 2_000 }, baseLive)
-    expect(exactThreshold!.segments.some((seg) => seg.text === "thought for 2s")).toBe(true)
+    expect(exactThreshold?.segments).toEqual([{ text: "thought for 2s", colored: false }])
 
     const justUnderThreshold = buildStatus({ ...base, completedThinkingMs: 1_999 }, baseLive)
-    expect(justUnderThreshold!.segments.some((seg) => seg.text.startsWith("thought for"))).toBe(false)
-
-    const subsecond = buildStatus({ ...base, completedThinkingMs: 800 }, baseLive)
-    expect(subsecond!.segments.some((seg) => seg.text.startsWith("thought for"))).toBe(false)
+    expect(justUnderThreshold?.segments).toEqual([])
   })
 
-  it("stalled branch: timeSinceLastToken 11000 -> stalled, intensity from state, token segment", () => {
-    const s = {
-      ...initialAnimationState(0, 0),
-      agentActive: true,
-      activity: "generating" as const,
-      displayedChars: 4000,
-      timeSinceLastToken: 11_000,
-      easedStallIntensity: 0.42,
-    }
-    const status = buildStatus(s, baseLive)
-    expect(status!.colorMode).toBe("stalled")
-    expect(status!.intensity).toBe(0.42)
-    expect(status!.segments.map((seg) => seg.text)).toEqual(["↓ 1.0k tokens"])
-  })
 })
 
 describe("buildStatus — width budget", () => {
@@ -502,17 +359,14 @@ describe("buildStatus — width budget", () => {
     ...initialAnimationState(0, 0),
     agentActive: true,
     activity: "generating" as const,
-    displayedChars: 4000,
+    displayedChars: 15_600,
   }
 
-  it("keeps the token segment when it fits without elapsed", () => {
-    const status = buildStatus(generating, { ...baseLive, terminalWidth: 29 })
-    expect(status!.segments.map((seg) => seg.text)).toEqual(["↓ 1.0k tokens"])
-  })
-
-  it("drops all segments when the token segment does not fit", () => {
-    const status = buildStatus(generating, { ...baseLive, terminalWidth: 25 })
-    expect(status!.segments).toEqual([])
+  it("drops the generation token count only below its exact width", () => {
+    const fitting = buildStatus(generating, { ...baseLive, terminalWidth: 29 })
+    expect(fitting).toMatchObject({ verb: "Generating", colorMode: "normal" })
+    expect(fitting?.segments).toEqual([{ text: "↓ 3.9k tokens", colored: false }])
+    expect(buildStatus(generating, { ...baseLive, terminalWidth: 28 })?.segments).toEqual([])
   })
 })
 

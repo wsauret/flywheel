@@ -5,7 +5,7 @@ import { blockIdentity } from "../../../../src/protocol/transcript/block-identit
 import type { OutputRangeRequest } from "../../../../src/protocol/transcript/transcript-protocol-types.js"
 import { outputSeamBlocks } from "../session-store/_output-session-fixtures.js"
 
-it("asserts every range anchor against one absolute sequence", async () => {
+it("resolves tail, block and entry anchors against one absolute sequence", async () => {
   const blocks = outputSeamBlocks()
   const consistencyToken = "sequence:v1"
 
@@ -21,8 +21,9 @@ it("asserts every range anchor against one absolute sequence", async () => {
     [{ anchor: { kind: "around", entryId: "tool-error" }, maxBlocks: 3, maxBytes: 4096 }, [4, 6], { kind: "around", entryId: "tool-error" }],
     [{ anchor: { kind: "around", entryId: "vanished" }, maxBlocks: 4, maxBytes: 4096 }, [7, 10], { kind: "tail" }],
   ]
+  const history = { ...indexOutputBlocks(blocks), consistencyToken }
   for (const [request, expected, served] of rangeCases) {
-    const actual = await hydrateDerivedOutputRange({ ...indexOutputBlocks(blocks), consistencyToken }, request)
+    const actual = await hydrateDerivedOutputRange(history, request)
     if (actual.kind !== "ok") throw new Error(`expected ${request.anchor.kind} range`)
     expect([actual.window.startBlockIndex, actual.window.endBlockIndex], request.anchor.kind).toEqual([...expected])
     expect(actual.consistencyToken).toBe(consistencyToken)

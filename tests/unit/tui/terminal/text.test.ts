@@ -100,15 +100,15 @@ describe("shareWidth", () => {
 
 describe("fitChunks", () => {
   const texts = (chunks: readonly { readonly text: string }[]) => chunks.map(({ text }) => text)
-  it("keeps whole chunks while they fit and ends the one that does not fit in an ellipsis", () => {
+  it("keeps whole chunks, truncates with an ellipsis, then drops a chunk when only the ellipsis would fit", () => {
     const chunks = [fg("#ffffff")("gates  "), fg("#888888")("claude-haiku-5.5 low")]
     expect(texts(fitChunks(chunks, 30))).toEqual(["gates  ", "claude-haiku-5.5 low"])
     expect(texts(fitChunks(chunks, 15))).toEqual(["gates  ", "claude-…"])
+    expect(texts(fitChunks(chunks, 8))).toEqual(["gates  "])
   })
 
-  it("drops a cut chunk that would keep no text before its ellipsis, so no column shows a lone ellipsis", () => {
+  it("drops a cut chunk when only whitespace would precede the ellipsis", () => {
     const chunks = [fg("#ffffff")("gates"), fg("#888888")("        "), fg("#888888")("3/3 done")]
     expect(texts(fitChunks(chunks, 9))).toEqual(["gates"])
-    expect(texts(fitChunks([fg("#ffffff")("gates"), fg("#888888")("3/3 done")], 6))).toEqual(["gates"])
   })
 })

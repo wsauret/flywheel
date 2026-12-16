@@ -30,10 +30,12 @@ function openStores() {
   const directory = mkdtempSync(join(tmpdir(), "flywheel-papercut-projection-"))
   directories.push(directory)
   const file = join(directory, "events.sqlite")
-  const primary = createSqliteEventStore(file)
-  const secondary = createSqliteEventStore(file)
-  stores.push(primary, secondary)
-  return { primary, secondary }
+  function connect() {
+    const store = createSqliteEventStore(file)
+    stores.push(store)
+    return store
+  }
+  return { primary: connect(), connect }
 }
 
 function recorded(sessionId: string, observation = "Only durable facts own this text"): EventStoreAppend {
@@ -182,36 +184,11 @@ describe("papercut count projection", () => {
     }
   })
 
-  test("a commit with no papercut fact reads nothing", async () => {
-    const { primary } = openStores()
-    primary.append(recorded("before"))
-    const readsAfter: number[] = []
-    const reader = {
-      ...primary,
-      read: (query?: Parameters<LocalSqliteEventStore["read"]>[0]) => {
-        readsAfter.push(query?.afterPosition ?? 0)
-        return primary.read(query)
-      },
-    }
-    const projection = countOver({ reader: asAsyncEventReadSurface(reader), onStored: primary.onStored, publish: sink().publish })
-    expect(await projection.snapshot()).toEqual({ undisposedCount: 1 })
-    readsAfter.length = 0
-
-    for (const index of [1, 2, 3, 4, 5]) primary.append({ ...recorded(`other-${index}`), type: "session.created", payload: {} })
-    // Every pushed fold settles in microtasks, and the timer runs after all of them.
-    await Bun.sleep(0)
-
-    expect(readsAfter).toEqual([])
-    expect(await projection.snapshot()).toEqual({ undisposedCount: 1 })
-    projection.dispose()
-  })
-
-  test("snapshot catches a second connection up without rescanning prior facts", async () => {
-    const { primary, secondary } = openStores()
+  test("snapshot reads only new external facts and unrelated local commits trigger no reads", async () => {
+    const { primary, connect } = openStores()
+    const secondary = connect()
     const output = sink()
-    const projection = countOver({ reader: asAsyncEventReadSurface(primary), onStored: primary.onStored, publish: output.publish })
-    const first = primary.append(recorded("first"))
-    await projection.snapshot()
+    primary.append(recorded("first"))
     const readsAfter: number[] = []
     const reader = {
       ...primary,
@@ -220,26 +197,32 @@ describe("papercut count projection", () => {
         return primary.read(query)
       },
     }
-    projection.dispose()
     const observed = countOver({ reader: asAsyncEventReadSurface(reader), onStored: primary.onStored, publish: output.publish })
     const external = secondary.append(recorded("external"))
 
     expect(await observed.snapshot()).toEqual({ undisposedCount: 2 })
     expect(readsAfter).toEqual([0])
     expect(output.patches.at(-1)?.payload).toEqual({ kind: "papercuts.changed", papercuts: { undisposedCount: 2 } })
-    expect(first.position).toBeLessThan(external.position)
 
     secondary.append(recorded("later"))
     expect(await observed.snapshot()).toEqual({ undisposedCount: 3 })
     // Catch-up resumes from the last folded position: prior facts are not rescanned.
-    expect(readsAfter.at(-1)).toBe(external.position)
+    expect(readsAfter).toEqual([0, external.position])
+
+    readsAfter.length = 0
+    for (const index of [1, 2, 3, 4, 5]) primary.append({ ...recorded(`other-${index}`), type: "session.created", payload: {} })
+    // Every pushed fold settles in microtasks, and the timer runs after all of them.
+    await Bun.sleep(0)
+    expect(readsAfter).toEqual([])
+    expect(await observed.snapshot()).toEqual({ undisposedCount: 3 })
     observed.dispose()
   })
 })
 
 describe("papercut app-service query", () => {
   test("the module's protocol runtime reconciles external commits before anchoring the papercut cursor", async () => {
-    const { primary, secondary } = openStores()
+    const { primary, connect } = openStores()
+    const secondary = connect()
     const bus = createRuntimeUiBus()
     const sessionStore = fakeSessionStore(new Map())
     const manager = fakeManager()

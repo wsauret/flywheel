@@ -177,13 +177,6 @@ describe("Remote service ownership", () => {
     await f.owner.dispose()
     await executor.dispose()
   })
-  test("hands the account's report of the module services it could not start to the remote access it creates", async () => {
-    const f = fixture()
-    await f.select(true)
-    expect(f.accessOptions.map((options) => options.accountModuleFaults)).toEqual([accountModuleFaults])
-    await f.owner.dispose()
-  })
-
   test("initial off constructs no service or listener; first live enable attaches once", async () => {
     const f = fixture()
     expect(f.service()).toBeUndefined()
@@ -191,6 +184,7 @@ describe("Remote service ownership", () => {
     await f.select(true)
     expect(await f.service()?.ready()).toBeDefined()
     expect(f.calls).toEqual(["create 1", "listen"])
+    expect(f.accessOptions.map((options) => options.accountModuleFaults)).toEqual([accountModuleFaults])
     await f.select(true)
     expect(f.created).toBe(1)
     await f.owner.dispose()

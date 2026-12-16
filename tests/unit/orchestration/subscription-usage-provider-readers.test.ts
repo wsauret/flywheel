@@ -116,7 +116,7 @@ describe("subscription usage provider readers", () => {
     expect(isFreePlan(definition("claude_agent_sdk"), { plan: "free", tier: "free" })).toBe(false);
   });
 
-  test("returns unsupported when Copilot exposes no readable meter", async () => {
+  test("reports a fetch failure when Copilot exposes no readable meter", async () => {
     const reader = createCopilotUsageReader(async () => new Response(JSON.stringify({ quota_snapshots: {} })));
 
     await expect(reader(context())).resolves.toEqual({ kind: "fetch-failure" });
@@ -183,8 +183,9 @@ describe("subscription usage provider readers", () => {
       const reader = createCopilotUsageReader(async () => new Response(JSON.stringify({ quota_snapshots: { premium_interactions: premium } })));
       const outcome = await reader(context());
       assertSuccess(outcome);
-      const aiCredits = outcome.report.metrics.find(({ metricKey }) => metricKey === "ai_credits");
-      expect(aiCredits?.allowanceMode ?? "unclassified").toBe("unclassified");
+      expect(outcome.report.metrics).toEqual([expect.objectContaining(premium.token_based_billing
+        ? { metricKey: "ai_credits", allowanceMode: "unclassified" }
+        : { metricKey: "premium_interactions" })]);
     }
   });
 
@@ -218,17 +219,6 @@ describe("subscription usage provider readers", () => {
     await expect(reader(context())).resolves.toEqual({ kind: "fetch-failure" });
   });
 
-  test("treats explicit Copilot overage refusal as disabled automatic billing", async () => {
-    const reader = createCopilotUsageReader(async () => new Response(JSON.stringify({
-      quota_snapshots: { premium_interactions: { unlimited: false, remaining: 37, entitlement: 50, overage_permitted: false } },
-    })));
-
-    const outcome = await reader(context());
-    assertSuccess(outcome);
-
-    expect(outcome.report.spendSources).toEqual([{ kind: "automatic-billing", enablement: "disabled" }]);
-  });
-
   test("rejects missing Copilot identity or GitHub credential before making a request", async () => {
     let requests = 0;
     const reader = createCopilotUsageReader(async () => { requests += 1; return new Response("{}"); });
@@ -238,12 +228,12 @@ describe("subscription usage provider readers", () => {
     expect(requests).toBe(0);
   });
 
-  test("reads Copilot quota with the captured GitHub credential when the Copilot access token is expired", async () => {
+  test("reads Copilot overage refusal with the GitHub credential when the access token is expired", async () => {
     let request: { url: string; headers: Headers } | undefined;
     const reader = createCopilotUsageReader(async (input, init) => {
       request = { url: String(input), headers: new Headers(init?.headers) };
       return new Response(JSON.stringify({
-        quota_snapshots: { premium_interactions: { unlimited: false, remaining: 37, entitlement: 50 } },
+        quota_snapshots: { premium_interactions: { unlimited: false, remaining: 37, entitlement: 50, overage_permitted: false } },
       }));
     });
 
@@ -254,7 +244,8 @@ describe("subscription usage provider readers", () => {
       },
     }));
 
-    expect(outcome.kind).toBe("success");
+    assertSuccess(outcome);
+    expect(outcome.report.spendSources).toEqual([{ kind: "automatic-billing", enablement: "disabled" }]);
     expect(request?.url).toBe("https://api.github.com/copilot_internal/user");
     expect(request?.headers.get("authorization")).toBe("Bearer captured-github-token");
   });
@@ -333,10 +324,17 @@ describe("subscription usage provider readers", () => {
   });
 
   test("posts one exact selected reset and parses the provider consume code", async () => {
-    const bodies: unknown[] = [];
-    const consumer = createChatGPTResetConsumer(fetchAdapter(async (_input, init) => { bodies.push(JSON.parse(String(init?.body))); return new Response(JSON.stringify({ code: "already_redeemed", windows_reset: [] })); }));
+    const requests: unknown[] = [];
+    const consumer = createChatGPTResetConsumer(fetchAdapter(async (input, init) => {
+      requests.push({ url: String(input), method: init?.method, body: JSON.parse(String(init?.body)) });
+      return Response.json({ code: "already_redeemed", windows_reset: [] });
+    }));
     await expect(consumer({ accessToken: Redacted.make("secret"), accountId: "account", providerKey: "attempt", creditId: "soon", signal: new AbortController().signal })).resolves.toEqual({ kind: "alreadyRedeemed" });
-    expect(bodies).toEqual([{ redeem_request_id: "attempt", credit_id: "soon" }]);
+    expect(requests).toEqual([{
+      url: "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume",
+      method: "POST",
+      body: { redeem_request_id: "attempt", credit_id: "soon" },
+    }]);
   });
 
   test("reads ChatGPT prepaid credits and spend control as separate opaque-credit sources", async () => {
@@ -412,7 +410,7 @@ describe("subscription usage provider readers", () => {
     expect(outcome.report.spendSources).toEqual([{ kind: "prepaid", availability: "empty" }]);
   });
 
-  test("classifies only proven permanent refresh failures as expired auth", async () => {
+  test("does not classify offline refresh failures as expired auth", async () => {
     const chatContext = context({ providerId: "chatgpt" });
     const xaiContext = context({ providerId: "supergrok" });
     const rejected = async (): Promise<StoredTokens> => { throw new Error("offline"); };
@@ -420,7 +418,7 @@ describe("subscription usage provider readers", () => {
     await expect(createSuperGrokUsageReader(fetch, rejected)(xaiContext)).resolves.toEqual({ kind: "fetch-failure" });
   });
 
-  test("reads all OpenCode Go windows and rejects partial responses", async () => {
+  test("reads all OpenCode Go windows and rejects oversized, partial or malformed responses", async () => {
     let headers = new Headers();
     const usage = {
       rolling: { status: "ok", percent: 12, resetsAt: "2026-08-12T15:09:04.847Z" },
@@ -442,6 +440,9 @@ describe("subscription usage provider readers", () => {
       expect(outcome.report.metrics.every((metric) => metric.used === undefined && metric.limit === undefined && metric.remaining === undefined)).toBe(true);
       expect(outcome.report.spendSources).toEqual([{ kind: "prepaid", availability: "balance-unavailable" }]);
     }
+    // Valid JSON apart from its size: a parse failure must not mask a missing byte limit.
+    const oversized = createOpenCodeGoUsageReader(async () => new Response(JSON.stringify({ usage }).padEnd(256 * 1024 + 1)));
+    await expect(oversized(context({ providerId: "opencode_go", account }))).resolves.toEqual({ kind: "fetch-failure" });
     const partial = createOpenCodeGoUsageReader(async () => new Response(JSON.stringify({ usage: { rolling: usage.rolling } })));
     await expect(partial(context({ providerId: "opencode_go", account }))).resolves.toEqual({ kind: "fetch-failure" });
     const malformed = createOpenCodeGoUsageReader(async () => new Response(JSON.stringify({ usage: { ...usage, rolling: { ...usage.rolling, percent: "12" } } })));
@@ -503,6 +504,7 @@ describe("subscription usage provider readers", () => {
     expect(outcome.kind).toBe("success");
     if (outcome.kind === "success") {
       expect(outcome.report.metrics.some((metric) => metric.metricKey === "prepaid_balance" || metric.metricKey === "on_demand")).toBe(false);
+      expect(outcome.report.metrics.find((metric) => metric.metricKey === "product:GrokBuild")).toMatchObject({ usedFraction: 0.09 });
       expect(outcome.report.metrics.find((metric) => metric.metricKey === "monthly")).toMatchObject({ used: { value: 25 }, limit: { value: 100 }, timing: { kind: "unavailable", resetId: "2026-09-01T00:00:00Z" } });
       expect(outcome.report.metrics.find((metric) => metric.metricKey === "credits")?.timing).toEqual({ kind: "exact", startMs: Date.parse("2026-08-01T00:00:00Z"), endMs: Date.parse("2026-08-08T00:00:00Z") });
       expect(outcome.report.spendSources).toEqual([
@@ -526,7 +528,6 @@ describe("subscription usage provider readers", () => {
       return new Response(JSON.stringify({ config: {
         currentPeriod: { type: "USAGE_PERIOD_TYPE_WEEKLY", start, end },
         isUnifiedBillingUser: true,
-        prepaidBalance: { val: 1250 },
         onDemandUsed: { val: 200 },
         onDemandCap: { val: 5000 },
       } }));
@@ -548,7 +549,6 @@ describe("subscription usage provider readers", () => {
       timing: { kind: "exact", startMs: Date.parse(start), endMs: Date.parse(end) },
     }]);
     expect(outcome.report.spendSources).toEqual([
-      { kind: "prepaid", availability: "funded", remaining: { kind: "money", value: 12.5, currency: "USD", provenance: "provider", precision: "exact" } },
       { kind: "automatic-billing", enablement: "enabled", used: { kind: "money", value: 2, currency: "USD", provenance: "provider", precision: "exact" }, limit: { kind: "money", value: 50, currency: "USD", provenance: "provider", precision: "exact" } },
     ]);
   });
@@ -596,19 +596,7 @@ describe("subscription usage provider readers", () => {
     }
   });
 
-  test("reports provider-disabled SuperGrok automatic billing without inventing spend values", async () => {
-    const fresh = async (): Promise<StoredTokens> => ({ accessToken: Redacted.make("xai-secret"), refreshToken: undefined, expiresAtMs: Date.now() + 60_000 });
-    const reader = createSuperGrokUsageReader(async (input) => String(input).endsWith("/v1/settings")
-      ? new Response(JSON.stringify({ on_demand_enabled: false }))
-      : new Response(JSON.stringify({ config: { creditUsagePercent: 0, currentPeriod: { end: "2026-08-08T00:00:00Z" } } })), fresh);
-    const outcome = await reader(context({ providerId: "supergrok" }));
-    expect(outcome.kind).toBe("success");
-    if (outcome.kind === "success") {
-      expect(outcome.report.spendSources).toEqual([{ kind: "automatic-billing", enablement: "disabled" }]);
-    }
-  });
-
-  test("classifies exact zero SuperGrok prepaid balance as empty", async () => {
+  test("reports an empty SuperGrok balance and disabled billing without inventing spend values", async () => {
     const fresh = async (): Promise<StoredTokens> => ({ accessToken: Redacted.make("xai-secret"), refreshToken: undefined, expiresAtMs: Date.now() + 60_000 });
     const reader = createSuperGrokUsageReader(async (input) => String(input).endsWith("/v1/settings")
       ? new Response(JSON.stringify({ on_demand_enabled: false }))
@@ -637,10 +625,7 @@ describe("subscription usage provider readers", () => {
     await expect(createOpenCodeGoUsageReader(async () => new Response(JSON.stringify({ usage: "invalid" })))(context({ providerId: "opencode_go", account }))).resolves.toEqual({ kind: "fetch-failure" });
   });
 
-  test("rejects oversized bodies and normalizes provider-controlled display text", async () => {
-    const account = { ...context().account, credential: { type: "api_key", key: Redacted.make("secret") } as const };
-    const oversized = createOpenCodeGoUsageReader(async () => new Response("x".repeat(256 * 1024 + 1)));
-    await expect(oversized(context({ providerId: "opencode_go", account }))).resolves.toEqual({ kind: "fetch-failure" });
+  test("normalizes provider-controlled display text", async () => {
     const normalized = await createChatGPTUsageReader(async () => new Response(JSON.stringify({
       plan_type: `pro\u0000${"x".repeat(300)}`,
       rate_limit: { primary_window: { used_percent: 10, limit_window_seconds: 1, reset_after_seconds: 1, reset_at: 1 }, secondary_window: null },

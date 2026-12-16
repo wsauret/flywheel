@@ -1,7 +1,4 @@
 import { describe, expect, jest, spyOn, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { Redacted } from "effect";
 import { createChatGPTClient } from "../../../../../../../src/orchestration/agent-runtime/llm/adapters/openai/chatgpt-client.js";
 import { createChatGPTTokenAccessor, getConnectionChatGPTTokenAccessor } from "../../../../../../../src/orchestration/agent-runtime/llm/adapters/openai/openai-chatgpt.js";
@@ -28,24 +25,14 @@ function jwtAccessToken(accountId: string): string {
 }
 
 describe("ChatGPT account affinity", () => {
-  test("one captured connection owns one ChatGPT token accessor", () => {
+  test("a memory-only connection reuses one accessor and exchanges its captured token once without saving", async () => {
     const connection = captureProviderConnection({
       authDir: "/profile-must-not-be-read",
       auth: { providers: authProviders({ oauth: ["chatgpt"] }), credentialLineages: {}, droppedCredentials: [] },
-      subscriptionCredentials: new Map([["chatgpt", [{ instanceId: "account-a", credential: { type: "oauth", access: Redacted.make("access"), refresh: Redacted.make("refresh"), expires: Date.now() + 3_600_000, accountId: "account-a" } }]]]),
+      subscriptionCredentials: new Map([["chatgpt", [{ instanceId: "account-a", credential: { type: "oauth", access: Redacted.make("captured-access"), refresh: Redacted.make("captured-refresh"), expires: 1, accountId: "account-a" } }]]]),
       oauthPersistence: "memory-only",
     });
 
-    const compareAndSet = async () => true;
-    expect(getConnectionChatGPTTokenAccessor(connection, "account-a", compareAndSet)).toBe(getConnectionChatGPTTokenAccessor(connection, "account-a", compareAndSet));
-  });
-
-  test("memory-only refresh never reads a profile credential", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "flywheel-chatgpt-memory-only-"));
-    await writeFile(join(directory, "auth.json"), JSON.stringify({
-      chatgpt: { type: "oauth", access: "stored-access", refresh: "stored-refresh", expires: Date.now() + 3_600_000, accountId: "account-a" },
-    }), { mode: 0o600 });
-    const expiredSeed = { accessToken: Redacted.make("captured-access"), refreshToken: Redacted.make("captured-refresh"), expiresAtMs: 1, accountId: "account-a" };
     const originalFetch = globalThis.fetch;
     let refreshBody = "";
     let refreshCalls = 0;
@@ -57,15 +44,19 @@ describe("ChatGPT account affinity", () => {
     globalThis.fetch = refreshFetch;
 
     try {
-      const accessor = createChatGPTTokenAccessor({ seed: expiredSeed, persistence: "memory-only" });
+      let saves = 0;
+      const compareAndSet = async () => { saves++; return true; };
+      const accessor = getConnectionChatGPTTokenAccessor(connection, "account-a", compareAndSet);
       await accessor.fresh();
-      await accessor.fresh();
+      const next = getConnectionChatGPTTokenAccessor(connection, "account-a", compareAndSet);
+      expect(next).toBe(accessor);
+      const reused = await next.fresh();
+      expect(Redacted.value(reused.refreshToken!)).toBe("refreshed-refresh");
+      expect(saves).toBe(0);
       expect(refreshCalls).toBe(1);
-      expect(refreshBody).toContain("captured-refresh");
-      expect(refreshBody).not.toContain("stored-refresh");
+      expect(new URLSearchParams(refreshBody).get("refresh_token")).toBe("captured-refresh");
     } finally {
       globalThis.fetch = originalFetch;
-      await rm(directory, { recursive: true, force: true });
     }
   });
 
@@ -88,11 +79,7 @@ describe("ChatGPT account affinity", () => {
     }
   });
 
-  test("access-only delegation never reads or rotates a profile credential", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "flywheel-chatgpt-access-only-"));
-    await writeFile(join(directory, "auth.json"), JSON.stringify({
-      chatgpt: { type: "oauth", access: "stored-access", refresh: "stored-refresh", expires: Date.now() + 3_600_000, accountId: "account-a" },
-    }), { mode: 0o600 });
+  test("an expired access-only delegation cannot exchange or save a credential", async () => {
     const expiredSeed = { accessToken: Redacted.make("delegated-access"), refreshToken: Redacted.make("delegated-refresh"), expiresAtMs: 1, accountId: "account-a" };
     const originalFetch = globalThis.fetch;
     let refreshCalls = 0;
@@ -102,45 +89,13 @@ describe("ChatGPT account affinity", () => {
     }, { preconnect: () => {} });
 
     try {
-      const accessor = createChatGPTTokenAccessor({ seed: expiredSeed, persistence: "access-only" });
+      let saves = 0;
+      const accessor = createChatGPTTokenAccessor({ seed: expiredSeed, persistence: "access-only", compareAndSet: async () => { saves++; return true; } });
       await expect(accessor.fresh()).rejects.toThrow("delegated ChatGPT access token expired");
       expect(refreshCalls).toBe(0);
-      const stored = JSON.parse(await readFile(join(directory, "auth.json"), "utf8"));
-      expect(stored.chatgpt.access).toBe("stored-access");
-      expect(stored.chatgpt.refresh).toBe("stored-refresh");
+      expect(saves).toBe(0);
     } finally {
       globalThis.fetch = originalFetch;
-      await rm(directory, { recursive: true, force: true });
-    }
-  });
-
-  test("profile refresh persists the accessor credential", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "flywheel-chatgpt-profile-"));
-    await writeFile(join(directory, "auth.json"), JSON.stringify({
-      chatgpt: { type: "oauth", access: "captured-access", refresh: "captured-refresh", expires: 1, accountId: "account-a" },
-    }), { mode: 0o600 });
-    const seed = { accessToken: Redacted.make("captured-access"), refreshToken: Redacted.make("captured-refresh"), expiresAtMs: 1, accountId: "account-a" };
-    const originalFetch = globalThis.fetch;
-    const refreshFetch: typeof globalThis.fetch = Object.assign(async () =>
-      new Response(JSON.stringify({ access_token: jwtAccessToken("account-a"), refresh_token: "profile-refreshed-refresh", expires_in: 3_600, token_type: "bearer" }), { status: 200, headers: { "content-type": "application/json" } }), { preconnect: () => {} });
-    globalThis.fetch = refreshFetch;
-
-    try {
-      const accessor = createChatGPTTokenAccessor({
-        seed,
-        persistence: "profile",
-        compareAndSet: async (_expected, next) => {
-          await writeFile(join(directory, "auth.json"), JSON.stringify({ chatgpt: { type: "oauth", access: Redacted.value(next.accessToken), refresh: Redacted.value(next.refreshToken!), expires: next.expiresAtMs, accountId: next.accountId } }));
-          return true;
-        },
-      });
-      await accessor.fresh();
-      const stored = JSON.parse(await readFile(join(directory, "auth.json"), "utf8"));
-      expect(stored.chatgpt.access).toBe(jwtAccessToken("account-a"));
-      expect(stored.chatgpt.refresh).toBe("profile-refreshed-refresh");
-    } finally {
-      globalThis.fetch = originalFetch;
-      await rm(directory, { recursive: true, force: true });
     }
   });
 
@@ -173,14 +128,14 @@ describe("ChatGPT account affinity", () => {
       return Response.json({ access_token: jwtAccessToken("account-a"), refresh_token: "rotated-refresh", expires_in: 3_600, token_type: "bearer" });
     }, { preconnect: () => {} });
     let saved = "stopped-refresh";
-    const written = Promise.withResolvers<void>();
+    const written = Promise.withResolvers<string>();
     const accessor = createChatGPTTokenAccessor({
       seed,
       persistence: "profile",
       compareAndSet: async (expected, next) => {
         if (Redacted.value(expected.refreshToken!) !== saved) return false;
         saved = Redacted.value(next.refreshToken!);
-        written.resolve();
+        written.resolve(Redacted.value(next.accessToken));
         return true;
       },
     });
@@ -191,7 +146,7 @@ describe("ChatGPT account affinity", () => {
       stop.abort(reason);
       await expect(stopped).rejects.toBe(reason);
       answer.resolve();
-      await Promise.race([written.promise, Bun.sleep(25)]);
+      expect(await written.promise).toBe(jwtAccessToken("account-a"));
       expect(saved).toBe("rotated-refresh");
       const next = await accessor.fresh({ caller: "model request" });
       expect(Redacted.value(next.refreshToken!)).toBe("rotated-refresh");
@@ -295,10 +250,9 @@ describe("ChatGPT account affinity", () => {
   });
 
   test("uses a tolerant access-token account fallback for SSE headers", async () => {
-    const payload = Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "token-account" } })).toString("base64url");
     const calls: RequestInit[] = [];
     const client = createChatGPTClient({
-      auth: { kind: "chatgpt", ...tokens(undefined), accessToken: Redacted.make(`header.${payload}.signature`) },
+      auth: { kind: "chatgpt", ...tokens(), accessToken: Redacted.make(jwtAccessToken("token-account")) },
       oauthPersistence: "profile",
       transportFetch: async (_url, init) => {
         calls.push(init ?? {});
@@ -309,7 +263,7 @@ describe("ChatGPT account affinity", () => {
     expect(new Headers(calls[0]?.headers).get("chatgpt-account-id")).toBe("token-account");
   });
 
-  test("compresses one eligible ChatGPT SSE dispatch with bounded zstd", async () => {
+  test("compresses one eligible SSE request with zstd and removes the stale content length", async () => {
     const bodies: Array<BodyInit | null | undefined> = [];
     const headers: Headers[] = [];
     const client = createChatGPTClient({
@@ -322,9 +276,10 @@ describe("ChatGPT account affinity", () => {
       },
     });
     const input = "x".repeat(CHATGPT_SSE_ZSTD_MIN_BYTES);
-    await client.responses.create({ model: "gpt-test", input, stream: true });
+    await client.responses.create({ model: "gpt-test", input, stream: true }, { headers: { "content-length": "9999" } });
     expect(bodies).toHaveLength(1);
     expect(headers[0]?.get("content-encoding")).toBe("zstd");
+    expect(headers[0]?.has("content-length")).toBe(false);
     expect(bodies[0]).toBeInstanceOf(Uint8Array);
     const body = bodies[0];
     if (!(body instanceof Uint8Array)) throw new Error("expected compressed body");
@@ -361,21 +316,6 @@ describe("ChatGPT account affinity", () => {
     expect(bodies[0]).toContain(input);
   });
 
-  test("removes content-length from a compressed request", async () => {
-    const headers: Headers[] = [];
-    const client = createChatGPTClient({
-      auth: { kind: "chatgpt", ...tokens("account-a") },
-      oauthPersistence: "profile",
-      transportFetch: async (_url, init) => {
-        headers.push(new Headers(init?.headers));
-        return new Response("data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
-      },
-    });
-    await client.responses.create({ model: "gpt-test", input: "x".repeat(CHATGPT_SSE_ZSTD_MIN_BYTES), stream: true }, { headers: { "content-length": "9999" } });
-    expect(headers[0]?.get("content-encoding")).toBe("zstd");
-    expect(headers[0]?.has("content-length")).toBe(false);
-  });
-
   test("uses the exact original body once when compression throws", async () => {
     const compress = spyOn(Bun, "zstdCompressSync").mockImplementation(() => { throw new Error("unavailable"); });
     const bodies: Array<BodyInit | null | undefined> = [];
@@ -393,14 +333,22 @@ describe("ChatGPT account affinity", () => {
   });
 
   test("does not resend plain text when the compressed fetch rejects", async () => {
-    let calls = 0;
+    const encodings: Array<string | null> = [];
+    const rejected = new Error("network rejected");
     const client = createChatGPTClient({
       auth: { kind: "chatgpt", ...tokens("account-a") }, oauthPersistence: "profile",
-      transportFetch: async () => { calls++; throw new Error("network rejected"); },
+      transportFetch: async (_url, init) => {
+        encodings.push(new Headers(init?.headers).get("content-encoding"));
+        throw rejected;
+      },
     });
+    let failure: unknown;
     try {
       await client.responses.create({ model: "gpt-test", input: "x".repeat(CHATGPT_SSE_ZSTD_MIN_BYTES), stream: true });
-    } catch { /* The SDK wraps the fetch rejection. */ }
-    expect(calls).toBe(1);
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toMatchObject({ cause: rejected });
+    expect(encodings).toEqual(["zstd"]);
   });
 });

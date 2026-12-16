@@ -5,9 +5,8 @@ import type { ConversationMessage } from "../../../../../src/infra/providers/llm
 import { toOpenAIResponsesRequestInput } from "../../../../../src/orchestration/agent-runtime/llm/conversions/openai-responses.js";
 import { toAnthropicMessagesRequest } from "../../../../../src/orchestration/agent-runtime/llm/conversions/anthropic-messages.js";
 import { toGoogleGenerativeAiRequest } from "../../../../../src/orchestration/agent-runtime/llm/conversions/google-generative-ai.js";
-import { toChatCompletionsMessages } from "../../../../../src/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions-messages.js";
+import { chatCompletionsTarget, toChatCompletionsMessages } from "../../../../../src/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions-messages.js";
 import { ProviderIdConversionError } from "../../../../../src/orchestration/agent-runtime/llm/conversions/provider-id.js";
-import { openAIResponsesTarget } from "../../../../../src/orchestration/agent-runtime/llm/adapters/openai/openai-adapter-helpers.js";
 
 const openai = { sharedHost: false, accessProvider: "openai_api" as const, provider: "openai" as const, api: "openai-responses" as const, model: "o4" };
 const anthropic = { sharedHost: false, accessProvider: "anthropic_api" as const, provider: "anthropic" as const, api: "anthropic-messages" as const, model: "claude-sonnet-5-5" };
@@ -29,7 +28,7 @@ describe("canonical shell replay", () => {
     const correlated: ConversationMessage[] = [{ kind: "user", content: "hello", origin: "human", submissionIds: ["client-only-1"] }];
     expect(toAnthropicMessagesRequest(anthropic, correlated)).toEqual(toAnthropicMessagesRequest(anthropic, plain));
     expect(toOpenAIResponsesRequestInput(openai, correlated).input).toEqual(toOpenAIResponsesRequestInput(openai, plain).input);
-    expect(toChatCompletionsMessages(correlated, true, openAIResponsesTarget("openrouter", "test-model"))).toEqual(toChatCompletionsMessages(plain, true, openAIResponsesTarget("openrouter", "test-model")));
+    expect(toChatCompletionsMessages(correlated, true, chatCompletionsTarget("openrouter", "test-model"))).toEqual(toChatCompletionsMessages(plain, true, chatCompletionsTarget("openrouter", "test-model")));
     expect(toGoogleGenerativeAiRequest(google, correlated)).toEqual(toGoogleGenerativeAiRequest(google, plain));
   });
 
@@ -51,7 +50,7 @@ describe("canonical shell replay", () => {
     const plain: ConversationMessage[] = [{ kind: "user", content: expected }];
     expect(toAnthropicMessagesRequest(anthropic, enveloped)).toEqual(toAnthropicMessagesRequest(anthropic, plain));
     expect(toOpenAIResponsesRequestInput(openai, enveloped).input).toEqual(toOpenAIResponsesRequestInput(openai, plain).input);
-    expect(toChatCompletionsMessages(enveloped, true, openAIResponsesTarget("openrouter", "test-model"))).toEqual(toChatCompletionsMessages(plain, true, openAIResponsesTarget("openrouter", "test-model")));
+    expect(toChatCompletionsMessages(enveloped, true, chatCompletionsTarget("openrouter", "test-model"))).toEqual(toChatCompletionsMessages(plain, true, chatCompletionsTarget("openrouter", "test-model")));
     expect(toGoogleGenerativeAiRequest(google, enveloped)).toEqual(toGoogleGenerativeAiRequest(google, plain));
     // The closing line follows the relation of the sender and its wait, so
     // a stored message still lowers to the same bytes in every request.
@@ -87,7 +86,7 @@ describe("canonical shell replay", () => {
     const plain: ConversationMessage[] = [{ kind: "user", content: "Inspect the parser" }];
     expect(toAnthropicMessagesRequest(anthropic, launched)).toEqual(toAnthropicMessagesRequest(anthropic, plain));
     expect(toOpenAIResponsesRequestInput(openai, launched).input).toEqual(toOpenAIResponsesRequestInput(openai, plain).input);
-    expect(toChatCompletionsMessages(launched, true, openAIResponsesTarget("openrouter", "test-model"))).toEqual(toChatCompletionsMessages(plain, true, openAIResponsesTarget("openrouter", "test-model")));
+    expect(toChatCompletionsMessages(launched, true, chatCompletionsTarget("openrouter", "test-model"))).toEqual(toChatCompletionsMessages(plain, true, chatCompletionsTarget("openrouter", "test-model")));
     expect(toGoogleGenerativeAiRequest(google, launched)).toEqual(toGoogleGenerativeAiRequest(google, plain));
   });
 
@@ -105,7 +104,7 @@ describe("canonical shell replay", () => {
 
     const anthropicWire = JSON.stringify(toAnthropicMessagesRequest({ ...anthropic, model: targetModel }, history));
     const responsesWire = toOpenAIResponsesRequestInput({ ...openai, model: targetModel }, history).input;
-    const chatWire = toChatCompletionsMessages(history, true, openAIResponsesTarget("openrouter", "test-model"));
+    const chatWire = toChatCompletionsMessages(history, true, chatCompletionsTarget("openrouter", "test-model"));
     const googleWire = JSON.stringify(toGoogleGenerativeAiRequest({ ...google, model: targetModel }, history));
 
     expect(anthropicWire).toContain('"name":"bash"');
@@ -125,7 +124,7 @@ describe("canonical shell replay", () => {
       toAnthropicMessagesRequest({ ...anthropic, model: "other-claude" }, history),
       toAnthropicMessagesRequest({ ...anthropic, accessProvider: "github_copilot" }, history),
       toOpenAIResponsesRequestInput(openai, history).input,
-      toChatCompletionsMessages(history, true, openAIResponsesTarget("openrouter", "test-model")),
+      toChatCompletionsMessages(history, true, chatCompletionsTarget("openrouter", "test-model")),
       toGoogleGenerativeAiRequest(google, history),
     ];
     for (const wire of wires) {
@@ -192,8 +191,8 @@ describe("OpenAI Responses converter", () => {
   });
 
   test("malformed text signature throws (writer drift, not tolerated)", () => {
-    const history: ConversationMessage[] = [assistant([{ type: "text", text: "hello", signature: "sig" }])];
-    expect(() => toOpenAIResponsesRequestInput(openai, history).input).toThrow();
+    const history: ConversationMessage[] = [assistant([{ type: "text", text: "hello", signature: '{"v":1}' }])];
+    expect(() => toOpenAIResponsesRequestInput(openai, history)).toThrow("malformed openai text signature");
   });
 
   test("reasoning encrypted content replays only for same model", () => {
@@ -204,8 +203,12 @@ describe("OpenAI Responses converter", () => {
       { type: "reasoning", id: "rs", encrypted_content: "enc", summary: [{ type: "summary_text", text: "summary" }] },
       { type: "text", text: "answer" },
     ])];
-    expect(toOpenAIResponsesRequestInput(openai, history).input[0]).toMatchObject({ type: "reasoning", encrypted_content: "enc" });
-    expect(JSON.stringify(toOpenAIResponsesRequestInput({ ...openai, model: "other" }, history).input)).not.toContain("enc");
+    const native = toOpenAIResponsesRequestInput(openai, history).input;
+    expect(native[0]).toMatchObject({ type: "reasoning", encrypted_content: "enc" });
+    expect(native[1]).toMatchObject({ type: "message", id: expect.stringMatching(/^msg_.{1,60}$/) });
+    expect(toOpenAIResponsesRequestInput({ ...openai, model: "other" }, history).input).toEqual([
+      expect.objectContaining({ type: "message", content: [{ type: "output_text", text: "answer", annotations: [] }] }),
+    ]);
   });
 
   test("assistant message without provider metadata never replays encrypted reasoning", () => {
@@ -234,28 +237,7 @@ describe("OpenAI Responses converter", () => {
     expect(converted.some((i) => i.type === "function_call_output" && i.call_id === "call_1")).toBe(true);
   });
 
-  test("wire call_id uses providerCallId for a canonically-keyed tool result", () => {
-    const history: ConversationMessage[] = [
-      assistant([{ type: "tool_use", id: "internal", providerCallId: "call_real", providerItemId: "item_123", name: "x", input: {} }]),
-      textResult("internal", "done"),
-    ];
-    const output = toOpenAIResponsesRequestInput(openai, history).input.find((item) => item.type === "function_call_output");
-    if (output?.type !== "function_call_output" && output?.type !== "custom_tool_call_output") throw new Error("expected tool call output");
-    expect(output.call_id).toBe("call_real");
-    expect(output.output).toBe("done");
-  });
-
-  test("orphan function_call/function_call_output pairs are healed", () => {
-    const history: ConversationMessage[] = [
-      assistant([{ type: "tool_use", id: "call_missing", name: "x", input: {} }]),
-      textResult("orphan", "bad"),
-    ];
-    const converted = toOpenAIResponsesRequestInput(openai, history).input;
-    expect(converted.some((i) => i.type === "function_call_output" && i.call_id === "orphan")).toBe(false);
-    expect(converted.some((i) => i.type === "function_call_output" && i.call_id === "call_missing" && i.output === "No result provided")).toBe(true);
-  });
-
-  test("multiple image parts produce a single follow-up user message with multiple input_image entries", () => {
+  test("multiple tool images stay in the same function output, each after its id label", () => {
     const history: ConversationMessage[] = [
       assistant([{ type: "tool_use", id: "call_img", name: "read", input: {} }]),
       {
@@ -310,8 +292,7 @@ describe("OpenAI Responses converter", () => {
       { kind: "user", content: [{ type: "text", text: "fresh prompt" }] },
     ];
     const converted = toOpenAIResponsesRequestInput(openai, history).input;
-    expect(converted.some((i) => i.type === "function_call_output")).toBe(false);
-    expect(converted.some((i) => i.type === "message" && i.role === "user")).toBe(false);
+    expect(converted).toEqual([{ role: "user", content: [{ type: "input_text", text: "fresh prompt" }] }]);
   });
 });
 
@@ -328,16 +309,12 @@ describe("OpenAI Responses canonical identities", () => {
     ];
     const converted = toOpenAIResponsesRequestInput(openai, history).input;
     const calls = converted.filter((item) => item.type === "function_call");
+    expect(calls).toHaveLength(2);
     expect(calls[0]?.call_id).not.toBe(calls[1]?.call_id);
     expect(calls.every((item) => item.id?.startsWith("fc_") && item.id.length <= 64)).toBe(true);
     const imageOutput = converted.find((item) => item.type === "function_call_output");
     if (imageOutput?.type !== "function_call_output") throw new Error("expected function output");
     expect(imageOutput.output).toEqual([{ type: "input_text", text: "[image id img-709e80c88487]" }, { type: "input_image", image_url: "data:image/png;base64,AAAA", detail: "auto" }]);
-  });
-
-  test("assistant text without a replay signature gets a deterministic bounded message ID", () => {
-    const converted = toOpenAIResponsesRequestInput(openai, [assistant([{ type: "text", text: "hello" }])]).input;
-    expect(converted[0]).toMatchObject({ type: "message", id: expect.stringMatching(/^msg_/) });
   });
 
   test("duplicate native provider item IDs fail before replay", () => {
@@ -363,21 +340,14 @@ describe("OpenAI Responses canonical identities", () => {
     expect(outputIds).toEqual(callIds);
   });
 
-  test("native item IDs preserve their recorded wire kind across tool presentation changes", () => {
-    const customHistory: ConversationMessage[] = [
-      assistant([{ type: "tool_use", id: "custom", providerCallId: "call_custom", providerItemId: "ctc_custom", name: "was_custom", input: { input: "raw" } }]),
-      textResult("custom", "custom result"),
-    ];
+  test("native function ids and result pairing survive a switch to custom presentation", () => {
     const functionHistory: ConversationMessage[] = [
       assistant([{ type: "tool_use", id: "function", providerCallId: "call_function", providerItemId: "fc_function", name: "now_custom", input: { value: true } }]),
       textResult("function", "function result"),
     ];
 
-    const recordedCustom = toOpenAIResponsesRequestInput(openai, customHistory).input;
     const recordedFunction = toOpenAIResponsesRequestInput({ ...openai, customToolNames: new Set(["now_custom"]) }, functionHistory).input;
 
-    expect(recordedCustom).toContainEqual({ type: "custom_tool_call", id: "ctc_custom", call_id: "call_custom", name: "was_custom", input: "raw" });
-    expect(recordedCustom).toContainEqual({ type: "custom_tool_call_output", call_id: "call_custom", output: "custom result" });
     expect(recordedFunction).toContainEqual({ type: "function_call", id: "fc_function", call_id: "call_function", name: "now_custom", arguments: JSON.stringify({ value: true }) });
     expect(recordedFunction).toContainEqual({ type: "function_call_output", call_id: "call_function", output: "function result" });
   });
@@ -447,22 +417,11 @@ describe("Google Generative AI converter", () => {
     expect(signatures({ model: "gemini-2.5-pro" }).slice(2)).toEqual([[null, null], [null, null]]);
   });
 
-  test("orphan functionResponse is dropped, matched one keeps its tool name", () => {
-    const history: ConversationMessage[] = [
-      { kind: "assistant", content: [{ type: "tool_use", id: "call_a", name: "read", input: {} }], provider: "google", api: "google-generative-ai", model: "gemini-2.0", timestamp: 1 },
-      { kind: "toolResult", toolUseId: "call_a", content: [{ type: "text", text: "ok" }] },
-      { kind: "toolResult", toolUseId: "ghost", content: [{ type: "text", text: "stale" }] },
-    ];
-    const converted = toGoogleGenerativeAiRequest(google, history);
-    const parts = converted.find((c) => c.role === "user")?.parts ?? [];
-    expect(parts.map((p) => p.functionResponse?.name)).toEqual(["read"]);
-  });
-
-  test("coalescing preserves multiple inlineData siblings", () => {
+  test("coalescing keeps matched tool names and their images but drops orphan results", () => {
     const history: ConversationMessage[] = [
       { kind: "assistant", content: [
         { type: "tool_use", id: "call_a", name: "read", input: {} },
-        { type: "tool_use", id: "call_b", name: "read", input: {} },
+        { type: "tool_use", id: "call_b", name: "screenshot", input: {} },
       ], provider: "google", api: "google-generative-ai", model: "gemini-2.0", timestamp: 1 },
       {
         kind: "toolResult",
@@ -474,6 +433,7 @@ describe("Google Generative AI converter", () => {
         toolUseId: "call_b",
         content: [{ type: "image", mediaType: "image/jpeg", data: "BBBB" }],
       },
+      textResult("ghost", "stale"),
     ];
     const converted = toGoogleGenerativeAiRequest(google, history);
     const userContents = converted.filter((c) => c.role === "user");
@@ -482,7 +442,7 @@ describe("Google Generative AI converter", () => {
     // `google-shared.ts:188-231`).
     expect(userContents).toHaveLength(2);
     const responseParts = userContents[0]?.parts ?? [];
-    expect(responseParts.filter((p) => p.functionResponse)).toHaveLength(2);
+    expect(responseParts.map((part) => part.functionResponse?.name)).toEqual(["read", "screenshot"]);
     expect(responseParts.some((p) => p.inlineData)).toBe(false);
     const imageParts = (userContents[1]?.parts ?? []).filter((p) => p.inlineData);
     expect(imageParts).toHaveLength(2);
@@ -530,7 +490,7 @@ describe("provider history after a model switch", () => {
   const foreign = {
     "another Anthropic model": () => JSON.stringify(toAnthropicMessagesRequest({ ...anthropic, model: "other" }, history)),
     "OpenAI Responses": () => JSON.stringify(toOpenAIResponsesRequestInput(openai, history).input),
-    "chat completions": () => JSON.stringify(toChatCompletionsMessages(history, true, openAIResponsesTarget("openrouter", "test-model"))),
+    "chat completions": () => JSON.stringify(toChatCompletionsMessages(history, true, chatCompletionsTarget("openrouter", "test-model"))),
     Google: () => JSON.stringify(toGoogleGenerativeAiRequest(google, history)),
   };
 
@@ -585,5 +545,7 @@ describe("image id labels", () => {
   test("an image that a model cannot read gets no label", () => {
     const blocks = toAnthropicMessagesRequest({ ...anthropic, cacheRetention: "none", supportsImages: false }, attachment).messages[0]?.content;
     expect(JSON.stringify(blocks)).not.toContain("image id");
+    expect(JSON.stringify(blocks)).not.toContain("base64");
+    expect(JSON.stringify(blocks)).toContain("omitted");
   });
 });

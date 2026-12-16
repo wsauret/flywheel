@@ -48,9 +48,12 @@ const page = (origin: string, path = "/session/abc", site?: string) =>
   fetch(`${origin}${path}`, { headers: { Accept: "text/html", ...(site === undefined ? {} : { "Sec-Fetch-Site": site }) } })
 
 describe("a known project's address while the project is not open", () => {
-  test("a bookmark of an asleep project starts it and keeps reloading in the theme", async () => {
+  test("an asleep project rejects a cross-site visit but starts and reloads for a bookmark", async () => {
     const project = harness()
     const origin = await project.origin()
+    expect((await page(origin, "/", "cross-site")).status).toBe(403)
+    expect(project.wakes).toEqual([])
+
     const response = await page(origin)
     const body = await response.text()
     expect(response.status).toBe(503)
@@ -68,13 +71,6 @@ describe("a known project's address while the project is not open", () => {
     expect(project.wakes).toEqual([])
     expect((await fetch(`${origin}/socket`, { method: "POST", headers: { Origin: origin } })).status).toBe(503)
     expect(project.wakes).toEqual([ROOT])
-  })
-
-  test("another site cannot start a project by pointing at its address", async () => {
-    const project = harness()
-    const origin = await project.origin()
-    expect((await page(origin, "/", "cross-site")).status).toBe(403)
-    expect(project.wakes).toEqual([])
   })
 
   test("a project that failed to open says why and links to the list, without starting again", async () => {

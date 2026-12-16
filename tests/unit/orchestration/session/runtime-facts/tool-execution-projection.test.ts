@@ -182,7 +182,7 @@ describe("tool execution projection", () => {
     store.close()
   })
 
-  it("rebuilds a tool timeline with causation and result content policy", async () => {
+  it("preserves the recorded result and excludes durable output text from the tool timeline", async () => {
     const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
     const sessionId = "tool-execution-1"
 
@@ -221,6 +221,12 @@ describe("tool execution projection", () => {
         byteOutputTruncated: false,
         modelRequestId: "request-1",
       },
+    })
+    appendFact(store, sessionId, {
+      type: "tool.execution_output.recorded",
+      version: 1,
+      actor: "flywheel",
+      payload: { toolUseId: "tool-1", output: "durable tail\n" },
     })
     appendFact(store, sessionId, {
       type: "tool.result.acknowledged",
@@ -264,77 +270,20 @@ describe("tool execution projection", () => {
       status: "completed",
       modelRequestId: "request-1",
       contentBytes: 13,
+      contentSha256: "content-hash",
+      contentPreview: "file contents",
       originalContentBytes: 60_000,
       fullContentPath: "/scratch/full-output.txt",
       semanticOutputTruncated: true,
       byteOutputTruncated: false,
     })
+    expect(JSON.stringify(state.tools["tool-1"])).not.toContain("durable tail")
     expect(state.tools["tool-2"]).toMatchObject({
       toolUseId: "tool-2",
       toolName: "write",
       status: "validation_failed",
       modelRequestId: "request-2",
       validationReason: "write blocked",
-    })
-  })
-
-  it("validates durable execution output without duplicating it into projection state", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
-    const sessionId = "tool-execution-output"
-    appendFact(store, sessionId, {
-      type: "tool.input.completed",
-      version: 1,
-      actor: "agent",
-      payload: {
-        toolUseId: "tool-1",
-        toolName: "bash",
-        input: { command: "echo done" },
-        inputBytes: 23,
-        inputSha256: "input-hash",
-        inputPreview: "{\"command\":\"echo done\"}",
-        executionMode: "foreground",
-        traceKind: "tool",
-        childHasOwnViewport: false,
-      },
-    })
-    appendFact(store, sessionId, {
-      type: "tool.result.recorded",
-      version: 1,
-      actor: "flywheel",
-      payload: {
-        toolUseId: "tool-1",
-        outcome: "ok",
-        contentBytes: 4,
-        contentSha256: "result-hash",
-        contentPreview: "done",
-      },
-    })
-    appendFact(store, sessionId, {
-      type: "tool.execution_output.recorded",
-      version: 1,
-      actor: "flywheel",
-      payload: { toolUseId: "tool-1", output: "durable tail\n" },
-    })
-
-    const state = await createToolExecutionProjection(store, sessionId).replay()
-    store.close()
-
-    expect({
-      toolCount: state.toolCount,
-      completedCount: state.completedCount,
-      failedCount: state.failedCount,
-      status: state.tools["tool-1"]?.status,
-      contentBytes: state.tools["tool-1"]?.contentBytes,
-      contentSha256: state.tools["tool-1"]?.contentSha256,
-      contentPreview: state.tools["tool-1"]?.contentPreview,
-    }).toEqual({
-      toolCount: 1,
-      completedCount: 1,
-      failedCount: 0,
-      status: "completed",
-      contentBytes: 4,
-      contentSha256: "result-hash",
-      contentPreview: "done",
     })
   })
 
@@ -439,7 +388,11 @@ describe("tool execution projection", () => {
     }
   })
 
-  it("still throws when the result fact asserts a different modelRequestId", async () => {
+  // A terminal fact that omits modelRequestId asserts nothing and is
+  // tolerated (see the identity-projection tests): durable ledgers exist with
+  // identity-less follow-up facts, and a reader that throws on them loses the
+  // session. Only conflicting asserted identity fails closed.
+  it("rejects a result that asserts a different modelRequestId", async () => {
     const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
     const sessionId = "tool-parity-mismatch"
     appendFact(store, sessionId, {
@@ -578,7 +531,7 @@ describe("tool execution projection", () => {
 
 describe("tool execution projection scale", () => {
   it("keeps the tools index stable while folding a large provider call history", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(makeTmpDir()))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
     const sessionId = "provider-alias-scale"
     store.transaction(() => {
       for (let index = 0; index < 2_000; index += 1) {

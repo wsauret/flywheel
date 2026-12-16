@@ -63,18 +63,15 @@ describe("RuntimeNotice", () => {
     expect(spans.find((span) => span.text.includes("stopped answering"))?.fg.equals(theme.error)).toBe(true)
   })
 
-  it("renders a failed recovery as a fault, the way a lost runtime is", async () => {
-    const { spans } = await renderNotice({ kind: "recovery_failed", cause: "some commands it started did not stop" })
-    expect(spans.find((span) => span.text.includes("could not restore"))?.fg.equals(theme.error)).toBe(true)
-  })
-
-  it.each(["crash_loop", "restarting", "recovery_failed"] as const)("shows the account receipt for %s", async (kind) => {
-    const { frame } = await renderNotice({ kind, cause: "failed", since: 1, report: { kind: "sent", reportId: "FW-1234" } })
+  it("shows the automatic report receipt without a Copy action", async () => {
+    const { frame } = await renderNotice({ kind: "crash_loop", cause: "failed", report: { kind: "sent", reportId: "FW-1234" } })
     expect(frame).toContain("Report sent automatically (FW-1234). To stop automatic reports, turn off Automatic crash reports in Settings.")
+    expect(frame).not.toContain("Copy report")
   })
 
   it.each(["crash_loop", "recovery_failed"] as const)("offers Copy of the account report after a %s report fails", async (kind) => {
-    const { frame, copied, queries } = await renderNotice({ kind, cause: "failed", report: { kind: "failed" } }, true)
+    const { frame, spans, copied, queries } = await renderNotice({ kind, cause: "failed", report: { kind: "failed" } }, true)
+    if (kind === "recovery_failed") expect(spans.find((span) => span.text.includes("could not restore"))?.fg.equals(theme.error)).toBe(true)
     expect(frame).toContain("Could not send bug report.")
     expect(frame).not.toContain("Report sent")
     expect(copied).toEqual(["account-assembled report"])

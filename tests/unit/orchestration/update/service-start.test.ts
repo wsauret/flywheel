@@ -97,7 +97,7 @@ beforeEach(async () => {
 });
 
 describe("an activated build whose account service stops before it listens", () => {
-  test("three failed starts roll the account back to the last proved build, once", async () => {
+  test("three failed starts roll back only the unproved build, even if an older engine reactivates it", async () => {
     expect([await start(), await start(), await start()]).toEqual(["serve", "serve", "serve"]);
     expect(currentBuild()).toBe(`versions/${FAILED.version}/${FAILED.buildId}`);
 
@@ -113,11 +113,7 @@ describe("an activated build whose account service stops before it listens", () 
     // never move `current` again.
     for (let attempt = 0; attempt < 5; attempt += 1) expect(await start(previousExecutable)).toBe("serve");
     expect(currentBuild()).toBe(`versions/${PREVIOUS.version}/${PREVIOUS.buildId}`);
-  });
 
-  test("rolls back again when an engine that predates the refusal activates the failed build again", async () => {
-    for (let attempt = 0; attempt < 3; attempt += 1) await start();
-    expect(await start()).toBe("rolled-back");
     // The service manager starts the build it returned to, which listens.
     expect(await start(previousExecutable)).toBe("serve");
     listen();

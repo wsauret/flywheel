@@ -40,7 +40,7 @@ describe("reconcileWorkflowAgentInput", () => {
       store: asAsyncEventReadSurface(ctx.store),
       projectionReader: asAsyncEventReadSurface(ctx.store),
       writer: asAsyncEventWriter(ctx.store),
-      conversationIds: [ctx.conversationId],
+      conversationIds: ["conv-missing", ctx.conversationId],
     })
     const outcome = await run()
     await run()
@@ -75,16 +75,5 @@ describe("reconcileWorkflowAgentInput", () => {
     expect(results).toHaveLength(1)
     const cancelled = ctx.store.read({ aggregateId: `session:${ctx.sessionId}` }).filter((event) => event.type === "agent_input.cancelled")
     expect(cancelled).toHaveLength(0)
-  })
-
-  test("a missing conversation tree is tolerated", async () => {
-    const outcome = await reconcileWorkflowAgentInput({
-      sessionId: ctx.sessionId,
-      store: asAsyncEventReadSurface(ctx.store),
-      projectionReader: asAsyncEventReadSurface(ctx.store),
-      writer: asAsyncEventWriter(ctx.store),
-      conversationIds: ["conv-missing"],
-    })
-    expect(outcome.protectedToolUseIds.size).toBe(0)
   })
 })

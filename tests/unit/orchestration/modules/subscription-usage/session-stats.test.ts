@@ -138,11 +138,7 @@ describe("session statistics", () => {
 
   test.each(["terminal", "process restart", "stream completion"] as const)("matches summary totals for historical subagent usage: %s", async (scenario) => {
     const f = fixture()
-    f.append("child", "session.created", 4, "flywheel", {
-      kind: "subagent", command: "subagent", conversationId: "child", label: "child",
-      createdAt: "2025-01-01", lastUpdated: "2025-01-01", lifecycleState: "active",
-      executionCwd: "/scratch", launchedFrom: { parentSessionId: "root", toolUseId: "launch-child" },
-    })
+    f.child("child", "root")
     if (scenario === "terminal") {
       f.append("child", "model.turn.completed", 1, "provider", {
         isError: false, totalCostUsd: 5, billedCostUsd: 5, usage: { input_tokens: 50, output_tokens: 5 },
@@ -321,8 +317,9 @@ describe("session statistics", () => {
       inputTokensDelta: 5, outputTokensDelta: 2, cacheReadTokensDelta: 1, cacheCreateTokensDelta: 2,
       reasoningTokensDelta: 1, budgetStreamId: "runner",
     })
-    expect(await f.stats("empty")).toMatchObject({ partial: true, totals: { attempts: 1, estimatedBilledUsd: 1, includedValueUsd: 2 }, models: [] })
-    expect((await f.stats("empty")).generation).toMatchObject({
+    const historical = await f.stats("empty")
+    expect(historical).toMatchObject({ partial: true, totals: { attempts: 1, estimatedBilledUsd: 1, includedValueUsd: 2 }, models: [] })
+    expect(historical.generation).toMatchObject({
       coverageComplete: false, totals: { averageTokensPerSecond: null, measuredRequests: 0, unmeasuredRequests: 0 },
     })
   })

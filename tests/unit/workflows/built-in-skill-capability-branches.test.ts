@@ -15,20 +15,16 @@ describe("capability branches of bundled skill packages", () => {
     const inlineOnly = bodyFor(design, ["subagent", "workflow"]);
     expect(inlineOnly).toContain("select exactly one implementation route:\n   - inline;\n\n   Use the lightest route");
     expect(inlineOnly).not.toContain("workflow file");
+    expect(inlineOnly).not.toContain("Advisor");
     expect(bodyFor(design, ["workflow"])).toContain(`   - inline;\n${subagentRoute}\n\n`);
   });
 
   it("keeps each capability-specific method branch for the agents that hold it", () => {
     const branches = [
       { id: "code-review", term: "workflow", text: "Dispatch them as subagents and never launch a workflow for the review", kept: "Dispatch every selected reviewer in parallel.\nUse self-contained prompts" },
-      { id: "research", term: "workflow", text: "When you can launch a workflow file, run two or more facets as one workflow", kept: "This skill owns the research explorer dispatch" },
-      { id: "research", term: "subagent", text: "This skill owns the research explorer dispatch", kept: "Prefer empirical evidence over static reasoning" },
-      { id: "research", term: "subagent", text: "Dispatch one `explorer` per facet in its enumerative mode, all in one turn.", kept: "Research each facet this way: enumerate first" },
       { id: "worktree-lifecycle", term: "persona:ship", text: "dispatch `ship` once without forked history", kept: "publish the selected files yourself from the existing worktree" },
-      { id: "research", term: "subagent", text: "Combine explorer findings into one picture", kept: "Combine the facet findings into one picture" },
       { id: "design", term: "subagent", text: "Also offer `Advisor review first`; on it, ask the Advisor whether the design and route need a material change.", kept: "ask the person to choose `Approve and continue` or `Revise design`, where `Revise design` takes their text.\nA text answer that rejects the approach" },
       { id: "implementation-planning", term: "bash", text: "Bound a slow command with the bash tool's timeout parameter.", kept: "never prefix the `timeout` shell utility, which is absent on macOS." },
-      { id: "workflow-authoring", term: "subagent", text: "| `subagents` | Beside `brief`: the personas that the agent may dispatch as subagents, which composing a skill never grants", kept: "| `writes` |" },
     ];
     for (const branch of branches) {
       const skill = bundled.get(branch.id);
@@ -40,19 +36,23 @@ describe("capability branches of bundled skill packages", () => {
     }
   });
 
-  it("names no explorer or Advisor to an agent that cannot call the subagent tool", () => {
-    expect(bodyFor(bundled.get("research"), ["subagent", "workflow"])).not.toMatch(/explorer/i);
-    expect(bodyFor(bundled.get("research"), ["subagent"])).not.toMatch(/explorer|subagent/i);
-    expect(bodyFor(bundled.get("design"), ["subagent", "workflow"])).not.toContain("Advisor");
-  });
-
   it("offers research facets through exactly the delegation routes the agent holds", () => {
     const research = bundled.get("research");
-    const explorers = "Dispatch one `explorer` per facet";
+    const explorers = "Dispatch one `explorer` per facet in its enumerative mode, all in one turn.";
     const workflow = "run two or more facets as one workflow instead of any other dispatch for them";
     const sequential = "Research the facets one at a time.";
     const routes = (off: readonly string[]) => {
       const body = bodyFor(research, off);
+      expect(body).not.toMatch(/\{\{(?:if:|else\}|end\})/);
+      if (off.includes("subagent")) {
+        expect(body).not.toMatch(/explorer|subagent/i);
+        expect(body).toContain("Prefer empirical evidence over static reasoning");
+        expect(body).toContain("Research each facet this way: enumerate first");
+        expect(body).toContain("Combine the facet findings into one picture");
+      } else {
+        expect(body).toContain("This skill owns the research explorer dispatch");
+        expect(body).toContain("Combine explorer findings into one picture");
+      }
       return [explorers, workflow, sequential].filter((route) => body.includes(route));
     };
     // With both routes, the workflow paragraph takes precedence over the per-facet dispatch.
@@ -65,9 +65,12 @@ describe("capability branches of bundled skill packages", () => {
   it("tells only an agent that can dispatch how workflow-authoring grants personas", () => {
     const skill = bundled.get("workflow-authoring");
     if (skill?.source.kind !== "filesystem") throw new Error("workflow-authoring loads from its bundle directory");
-    const grant = "which composing a skill never grants and the skeletons under `references/` omit.";
+    const grant = "| `subagents` | Beside `brief`: the personas that the agent may dispatch as subagents, which composing a skill never grants and the skeletons under `references/` omit.";
     expect(bodyFor(skill)).toContain(grant);
-    expect(bodyFor(skill, ["subagent"])).not.toMatch(/subagent/i);
+    const off = bodyFor(skill, ["subagent"]);
+    expect(off).not.toMatch(/subagent/i);
+    expect(off).not.toMatch(/\{\{(?:if:|else\}|end\})/);
+    expect(off).toContain("| `writes` |");
     // References name the personas a phase may use and leave the key to the
     // conditioned body.
     const { canonicalDir } = skill.source;

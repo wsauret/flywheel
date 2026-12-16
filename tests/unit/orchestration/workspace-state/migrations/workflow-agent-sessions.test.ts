@@ -109,18 +109,20 @@ test("workspace conversion publishes generation sessions, preserves history, and
     expect(members).toHaveLength(2)
     expect(members.map(({ membership }) => membership.kind)).toEqual(["historical-generation", "attempt"])
     for (const member of members) {
-      expect(recoverSessionMetadata(store, member.sessionId)).toMatchObject({
+      const metadata = recoverSessionMetadata(store, member.sessionId)
+      expect(metadata).toMatchObject({
         kind: "workflow-agent", lifecycleState: "inactive", launchedFrom: { parentSessionId: "parent" },
         importedResources: { workflowId: "old", conversationId: member.conversationId },
       })
       // The run owns the profile its agents run on; the agents hold no copy.
-      expect(recoverSessionMetadata(store, member.sessionId)?.authProfileId).toBeUndefined()
+      expect(metadata?.authProfileId).toBeUndefined()
     }
     const moved = store.read({ aggregateId: "conversation:generation-one" })
     expect(moved.map(({ sessionId: _owner, ...fact }) => fact)).toEqual(original.map(({ sessionId: _owner, ...fact }) => fact))
     expect(moved[0]?.sessionId).toBe(members[0]?.sessionId)
-    expect(await createWorkflowRunReader(reader).read("old")).toMatchObject({ label: "Renamed", userNamed: true, authProfileId: "Personal" })
-    expect(await createWorkflowRunReader(reader).readCreationRequest("old")).toBe("Original request")
+    const runs = createWorkflowRunReader(reader)
+    expect(await runs.read("old")).toMatchObject({ label: "Renamed", userNamed: true, authProfileId: "Personal" })
+    expect(await runs.readCreationRequest("old")).toBe("Original request")
     expect(recoverSessionMetadata(store, "parent")?.childSessionIds).toEqual(members.map(({ sessionId }) => sessionId))
   } finally { store.close() }
   const second = prepareWorkspaceState(testDirectories(root))

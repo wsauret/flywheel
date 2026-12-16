@@ -118,17 +118,23 @@ async function recordFirstOfTurnRequestInDebugLog(sessionId: string, conversatio
   return requestId
 }
 
-describe("events:search --reconstruct", () => {
-  test("reconstructs a first-of-turn request and verifies its sha256", async () => {
+describe("events search --reconstruct", () => {
+  test("verifies a first-of-turn request by id and refuses a different id in that session", async () => {
     const sessionId = "cli-recon-1"
     const requestId = await recordFirstOfTurnRequest(sessionId, "conv-cli-recon-1")
 
-    expect(JSON.parse((await reconstruct(sessionId, requestId, "--json")).out)).toMatchObject({ kind: "reconstructed", verified: true, systemPrompt: "be helpful", tools })
+    expect(JSON.parse((await reconstruct(sessionId, requestId, "--json")).out)).toMatchObject({ requestId, kind: "reconstructed", verified: true, systemPrompt: "be helpful", tools })
 
     const text = (await reconstruct(sessionId, requestId)).out
     expect(text).toContain("verified=true")
     expect(text).toContain("be helpful")
     expect(text).not.toContain("mid-turn")
+
+    expect(await reconstruct(sessionId, "no-such-request")).toEqual({
+      out: "",
+      err: `no provider request no-such-request in session ${sessionId}`,
+    })
+    expect(process.exitCode).toBe(1)
   })
 
   test("reconstructs a workflow member's request from its workflow aggregate", async () => {
@@ -142,20 +148,11 @@ describe("events:search --reconstruct", () => {
     const sessionId = "cli-recon-log"
     const requestId = await recordFirstOfTurnRequestInDebugLog(sessionId, "conv-cli-recon-log")
 
-    expect((await reconstruct(sessionId, requestId)).err).toContain(`no provider request ${requestId}`)
-    expect(process.exitCode).toBe(1)
-  })
-
-  test("emits JSON when --json is set", async () => {
-    const sessionId = "cli-recon-json"
-    const requestId = await recordFirstOfTurnRequest(sessionId, "conv-cli-recon-json")
-
-    expect(JSON.parse((await reconstruct(sessionId, requestId, "--json")).out)).toMatchObject({
-      requestId,
-      kind: "reconstructed",
-      verified: true,
-      systemPrompt: "be helpful",
+    expect(await reconstruct(sessionId, requestId)).toEqual({
+      out: "",
+      err: `no provider request ${requestId} in session ${sessionId}`,
     })
+    expect(process.exitCode).toBe(1)
   })
 
   test("explains the mid-turn caveat when verification fails", () => {
@@ -187,13 +184,5 @@ describe("events:search --reconstruct", () => {
     expect(text).toContain("assembled subagent system prompt")
     expect(text).toContain("(not durably recorded)")
     expect(text).not.toContain("verified=")
-  })
-
-  test("errors clearly when the requestId is not in the session audit", async () => {
-    const sessionId = "cli-recon-missing"
-    await recordFirstOfTurnRequest(sessionId, "conv-cli-recon-missing")
-
-    expect((await reconstruct(sessionId, "no-such-request")).err).toMatch(/no provider request no-such-request/)
-    expect(process.exitCode).toBe(1)
   })
 })

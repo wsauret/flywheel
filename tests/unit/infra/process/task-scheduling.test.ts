@@ -30,22 +30,6 @@ function nextTimerTurn(): Promise<void> {
 }
 
 describe("runInTaskSlices", () => {
-  it("shares one slice budget between runners that start in the same task", async () => {
-    // A pending slice from earlier work ends before this test starts its own task.
-    await nextTimerTurn()
-    const unitMs = SLOW_UNIT_BUDGET_MS + 1
-    const first = { done: 0 }
-    const second = { done: 0 }
-    const firstRun = runInTaskSlices("test:runner", units(first, 2, unitMs))
-    const secondRun = runInTaskSlices("test:runner", units(second, 2, unitMs))
-    // The first runner spent the budget of this task with one unit, so the
-    // second waits for a later task. A budget for each runner would let it run.
-    expect(first.done).toBe(1)
-    expect(second.done).toBe(0)
-    await Promise.all([firstRun, secondRun])
-    expect([first.done, second.done]).toEqual([2, 2])
-  })
-
   it("gives a runner that starts later a turn before a long runner finishes", async () => {
     await nextTimerTurn()
     const longUnits = 8 * SLOW_UNIT_BUDGET_MS
@@ -61,7 +45,7 @@ describe("runInTaskSlices", () => {
     expect(longDoneWhenShortFinished).toBeLessThanOrEqual(5 * SLOW_UNIT_BUDGET_MS)
   })
 
-  it("gives waiting runners turns in arrival order, also after a runner finishes with the slice spent", async () => {
+  it("shares one slice between runners and serves waiters in arrival order after a runner finishes", async () => {
     await nextTimerTurn()
     const unitMs = SLOW_UNIT_BUDGET_MS + 1
     const order: number[] = []
@@ -75,7 +59,9 @@ describe("runInTaskSlices", () => {
     // Each unit spends the slice. Runner 0 finishes with the slice spent, and
     // the waiting runners still get their turns in arrival order. A runner that
     // spends a slice goes behind the runners that wait.
-    await Promise.all([0, 1, 2].map((runner) => runInTaskSlices("test:runner", logged(runner))))
+    const runs = [0, 1, 2].map((runner) => runInTaskSlices("test:runner", logged(runner)))
+    expect(order).toEqual([0])
+    await Promise.all(runs)
     expect(order).toEqual([0, 0, 1, 2, 1, 2])
   })
 
@@ -147,10 +133,8 @@ describe("runInTaskSlices", () => {
   it("gives an injected clock and yield a slice of its own that restarts after each injected yield", async () => {
     let clock = 0
     const order: string[] = []
-    const progress = { done: 0 }
     const work = (function* () {
       for (let index = 0; index < 3; index += 1) {
-        progress.done += 1
         order.push(`unit ${index}`)
         if (index < 2) yield
       }

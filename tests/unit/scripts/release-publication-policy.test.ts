@@ -34,18 +34,10 @@ describe("the publishable asset set", () => {
 });
 
 describe("the authority that moves latest", () => {
-  test("moves forward only", () => {
-    expect(movesLatestForward("v0.0.3", "v0.0.2")).toBe(true);
-    expect(movesLatestForward("v0.1.0", "v0.0.9")).toBe(true);
-    expect(movesLatestForward("v1.0.0", "v0.9.9")).toBe(true);
-  });
-
-  test("refuses an equal version", () => {
-    expect(movesLatestForward("v0.0.2", "v0.0.2")).toBe(false);
-  });
-
-  test("refuses an older version", () => {
-    expect(movesLatestForward("v0.0.1", "v0.0.2")).toBe(false);
+  test("only moves latest to a strictly newer release", () => {
+    expect(movesLatestForward("v0.0.10", "v0.0.9")).toBe(true);
+    expect(movesLatestForward("v0.0.9", "v0.0.9")).toBe(false);
+    expect(movesLatestForward("v0.0.8", "v0.0.9")).toBe(false);
   });
 
   test("refuses versions that are not strict semver", () => {
@@ -55,13 +47,6 @@ describe("the authority that moves latest", () => {
 });
 
 describe("the report endpoint a release build compiles in", () => {
-  test("comes only from the release machine's environment", () => {
-    expect(releaseReportEndpoint({})).toBeUndefined();
-    expect(releaseReportEndpoint({ FLYWHEEL_RELEASE_REPORT_ENDPOINT: " " })).toBeUndefined();
-    expect(releaseReportEndpoint({ FLYWHEEL_REPORT_ENDPOINT: "https://reports.example/reports" })).toBeUndefined();
-    expect(releaseReportEndpoint({ FLYWHEEL_RELEASE_REPORT_ENDPOINT: "https://reports.example/reports" })).toBe("https://reports.example/reports");
-  });
-
   test("refuses a value that is not an https URL", () => {
     expect(() => releaseReportEndpoint({ FLYWHEEL_RELEASE_REPORT_ENDPOINT: "http://reports.example/reports" })).toThrow("must be an https URL");
     expect(() => releaseReportEndpoint({ FLYWHEEL_RELEASE_REPORT_ENDPOINT: "relay.flywl.sh/reports" })).toThrow("must be an https URL");
@@ -74,8 +59,8 @@ describe("the publisher inputs a release build compiles in", () => {
   test("an official release updates from the official repository and must carry the report endpoint", () => {
     expect(releaseBuildInputs({ FLYWHEEL_RELEASE_REPORT_ENDPOINT: endpoint })).toEqual({ updateRepository: OFFICIAL_RELEASE_REPOSITORY, reportEndpoint: endpoint });
     expect(officialReleaseRefusal({ FLYWHEEL_RELEASE_REPORT_ENDPOINT: endpoint })).toBeUndefined();
-    expect(officialReleaseRefusal({})).toContain("FLYWHEEL_RELEASE_REPORT_ENDPOINT");
-    expect(officialReleaseRefusal({ PUBLIC_REPO: " " })).toContain("FLYWHEEL_RELEASE_REPORT_ENDPOINT");
+    expect(officialReleaseRefusal({ FLYWHEEL_REPORT_ENDPOINT: endpoint })).toContain("FLYWHEEL_RELEASE_REPORT_ENDPOINT");
+    expect(officialReleaseRefusal({ PUBLIC_REPO: " ", FLYWHEEL_RELEASE_REPORT_ENDPOINT: " " })).toContain("FLYWHEEL_RELEASE_REPORT_ENDPOINT");
   });
 
   test("a fork's release updates from its own repository and needs no report endpoint", () => {

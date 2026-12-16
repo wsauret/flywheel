@@ -55,10 +55,9 @@ describe("runtime background Worker lane", () => {
       createClient: () => backgroundClient({ sessionDetail: async ({ sessionId }) => { calls.push(sessionId); return { view: null } } }),
     })
     try {
-      await lane.sessionDetail({ sessionId: "s1" })
       await serveRuntimeBackgroundQuery(lane, { type: "sessionDetail", sessionId: "s1" }, 0)
       await serveRuntimeBackgroundQuery(lane, { type: "statusSnapshot", sessionIds: ["s1"] }, 0)
-      expect(calls).toEqual(["s1", "s1", "s1"])
+      expect(calls).toEqual(["s1", "s1"])
     } finally {
       await lane.dispose()
     }
@@ -141,7 +140,7 @@ describe("runtime background Worker lane", () => {
     }
   })
 
-  test("recall RPC strictly roundtrips every mode, bound, and result field", () => {
+  test("recall accepts bounded expansion and rejects unknown fields and invalid bounds", () => {
     const rpc = RuntimeBackgroundRpc.requests.get("RuntimeBackgroundRecall")!
     const payload = {
       projectRoot: "/project",
@@ -198,6 +197,7 @@ describe("runtime background Worker lane", () => {
     releaseFailure(original)
     await expect(heldFailure).rejects.toBe(original)
     expect(timerCalls).toBe(0)
+    await lane.dispose()
   })
 
   test("transcript and chat search use the bounded Worker lane and preserve failures", async () => {
@@ -226,6 +226,7 @@ describe("runtime background Worker lane", () => {
     await expect(lane.transcriptSearch({ query: "error", page: 1 })).rejects.toBe(original)
     expect(await lane.findChats({ query: "needle", exclude: ["t"] })).toEqual(found)
     await expect(lane.findChats({ query: "error", exclude: [] })).rejects.toBe(original)
+    await lane.dispose()
   })
 
   test("chat search RPC strictly roundtrips its public request and result", () => {
@@ -248,8 +249,8 @@ describe("runtime background Worker lane", () => {
       pageSize: 20,
     }
 
-    expect(Schema.decodeUnknownSync(rpc.payloadSchema)(payload)).toEqual(payload)
-    expect(Schema.decodeUnknownSync(rpc.successSchema)(result)).toEqual(result)
+    expect(Schema.decodeUnknownSync(rpc.payloadSchema, served(rpc))(payload)).toEqual(payload)
+    expect(Schema.decodeUnknownSync(rpc.successSchema, served(rpc))(result)).toEqual(result)
   })
 
   test("summary RPCs strictly roundtrip requested rows, scoped errors, and loading state", () => {
@@ -289,79 +290,63 @@ describe("runtime background Worker lane", () => {
     expect(timerCalls).toBe(1)
     held.resolve({ rows: [], errors: [], totalsLoading: false, generationSpeeds: {} })
     await expect(waiting).resolves.toEqual({ rows: [], errors: [], totalsLoading: false, generationSpeeds: {} })
+    await lane.dispose()
   })
 
-  test("lazily acquires one persistent client shared by concurrent calls", async () => {
-    let clients = 0
-    const lane = createRuntimeBackgroundLane("/cwd", {
-      createClient: () => {
-        clients += 1
-        return backgroundClient()
-      },
-    })
-
-    expect(clients).toBe(0)
-    await Promise.all([lane.snapshot(), lane.snapshot(), lane.snapshot()])
-    expect(clients).toBe(1)
-  })
-
-  test("shares one lease across concurrent history and recall and releases it once", async () => {
+  test("concurrent history and recall share one lazy client and shutdown closes it once", async () => {
     let clients = 0
     let closes = 0
     const lane = createRuntimeBackgroundLane("/cwd", {
       createClient: () => {
         clients++
         return backgroundClient({
-          snapshot: async () => ({ rows: [], errors: [], totalsLoading: false, generationSpeeds: {} }),
           recall: async () => ({ hits: [] }),
           close: async () => { closes++ },
         })
       },
     })
 
-    await Promise.all([lane.snapshot(), lane.recall("conversation", { scope: "all" })])
+    expect(clients).toBe(0)
+    await Promise.all([lane.snapshot(), lane.snapshot(), lane.recall("conversation", { scope: "all" })])
     await Promise.all([lane.dispose(), lane.dispose()])
+    await lane.dispose()
 
     expect(clients).toBe(1)
     expect(closes).toBe(1)
+    // A read after disposal is the owner's own shutdown refusing it.
+    const refusal: unknown = await lane.snapshot().then(() => undefined, (error: unknown) => error)
+    expect(isAbortError(refusal)).toBe(true)
+    expect(refusal).toMatchObject({ message: "Runtime background lane is disposed" })
   })
 
-  test("start warms the client without duplicating ownership", async () => {
+  test("a failed warm allows a retry and a snapshot on the same client", async () => {
     let clients = 0
     let warms = 0
     const lane = createRuntimeBackgroundLane("/cwd", {
       createClient: () => {
         clients += 1
-        return backgroundClient({ warm: async () => { warms += 1 } })
+        return backgroundClient({ warm: async () => {
+          if (++warms === 1) throw new Error("boot lost")
+        } })
       },
     })
 
     lane.start()
+    expect((await lane.snapshot()).rows).toEqual([])
     lane.start()
-    await lane.snapshot()
-
     expect(clients).toBe(1)
     expect(warms).toBe(2)
+    await lane.dispose()
   })
 
-  test("a failed warm does not poison the lane", async () => {
-    const lane = createRuntimeBackgroundLane("/cwd", {
-      createClient: () => backgroundClient({ warm: async () => { throw new Error("boot lost") } }),
-    })
-
-    lane.start()
-    const result = await lane.snapshot()
-
-    expect(result.rows).toEqual([])
-  })
-
-  test("rejects with RuntimeCallTimeout when a dispatch never completes", async () => {
+  test("rejects with RuntimeCallTimeout when a snapshot never completes", async () => {
     const lane = createRuntimeBackgroundLane("/cwd", {
       createClient: () => backgroundClient({ snapshot: () => new Promise(() => {}) }),
       setTimer: macrotaskTimer,
     })
 
     await expect(lane.snapshot()).rejects.toBeInstanceOf(RuntimeCallTimeout)
+    await lane.dispose()
   })
 
   test("a repeating call failure records its first error in full, then one count keyed by its first line, at the read's level", async () => {
@@ -389,23 +374,6 @@ describe("runtime background Worker lane", () => {
     }
   })
 
-  test("awaits exactly one client disposal", async () => {
-    let closes = 0
-    const lane = createRuntimeBackgroundLane("/cwd", {
-      createClient: () => backgroundClient({ close: async () => { closes += 1 } }),
-    })
-    await lane.snapshot()
-
-    await lane.dispose()
-    await lane.dispose()
-
-    expect(closes).toBe(1)
-    // A read after disposal is the owner's own shutdown refusing it.
-    const refusal: unknown = await lane.snapshot().then(() => undefined, (error: unknown) => error)
-    expect(isAbortError(refusal)).toBe(true)
-    expect(refusal).toMatchObject({ message: "Runtime background lane is disposed" })
-  })
-
   test("acquires the client only when the first module snapshot asks and forwards the domain and session", async () => {
     let clients = 0
     const asked: string[] = []
@@ -425,6 +393,7 @@ describe("runtime background Worker lane", () => {
     expect(await lane.moduleSnapshot("experiment_view", "old-chat")).toEqual({ experimentView: null })
     expect(clients).toBe(1)
     expect(asked).toEqual(["experiment_view:old-chat"])
+    await lane.dispose()
   })
 
   test("records a failed foreground read at ERROR, a failed summary read at WARN, and an interrupted read at DEBUG only", async () => {

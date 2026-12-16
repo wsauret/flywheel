@@ -6,7 +6,7 @@ import { createModelsClient } from "../../../../../../src/infra/providers/llm/mo
 import bundledModelsJson from "../../../../../../src/infra/providers/llm/models/models-bundled.txt";
 import { admitCurrentModelsDocument } from "../../../../../../src/infra/providers/llm/models/models-document.js";
 import { normalizeResolvedCatalogRows } from "../../../../../../src/infra/providers/llm/catalog/model-catalog-resolution.js";
-import { combinedModelsDevJson, combinedModelsDevProviders, modelsDevDocument, modelsDevJson } from "../../../../../helpers/model-catalog-fixtures.js";
+import { combinedModelsDevDocument, combinedModelsDevJson, combinedModelsDevProviders, modelsDevDocument, modelsDevJson } from "../../../../../helpers/model-catalog-fixtures.js";
 
 const ANTHROPIC_JSON = combinedModelsDevJson({ cost: { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75, reasoning: 15 } });
 const CATALOG_ROW_LIMIT = 100;
@@ -41,7 +41,8 @@ describe("createModelsClient fetch path", () => {
   }
 
   function makeClient() {
-    return createModelsClient(snapshotFile);
+    // The byte round trip, large document and malformed response exercise the real Worker.
+    return createModelsClient(snapshotFile, async (bytes) => admitCurrentModelsDocument(bytes));
   }
 
   function heldAdmission() {
@@ -61,7 +62,7 @@ describe("createModelsClient fetch path", () => {
     };
   }
 
-  it("loads the archive without network and publishes an explicit refresh", async () => {
+  it("serves the archive until a shared refresh publishes, even when one waiter aborts", async () => {
     const archive = modelsDevJson({ cost: { input: 1, output: 2 } });
     fs.writeFileSync(snapshotFile, archive);
     mockFetch(() => new Response(ANTHROPIC_JSON, { status: 200 }));
@@ -69,6 +70,8 @@ describe("createModelsClient fetch path", () => {
     const client = createModelsClient(snapshotFile, admission.run);
 
     const first = (client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT))[0];
+    expect(client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT)[0]).toBe(first);
+    expect(first?.metadata.pricing).toMatchObject({ status: "available", provenance: { source: "models.dev", catalog: "last-known-good" } });
     expect(first).toEqual(expect.objectContaining({
       providerId: "anthropic",
       wireModelId: "claude-3-5-sonnet",
@@ -77,14 +80,27 @@ describe("createModelsClient fetch path", () => {
     }));
     expect(fetchCalls).toBe(0);
 
+    const controller = new AbortController();
+    const withdrawn = client.refresh(controller.signal).catch((error: unknown) => error);
     const refreshing = client.refresh(new AbortController().signal);
-    expect(await Promise.race([admission.entered.then(() => true), refreshing.then(() => false)])).toBe(true);
-    expect(client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT)[0]).toEqual(first);
-    expect(fs.readFileSync(snapshotFile, "utf8")).toBe(archive);
-    admission.release();
-    await refreshing;
+    try {
+      expect(await Promise.race([admission.entered.then(() => true), refreshing.then(() => false)])).toBe(true);
+      const ownerSignal = await admission.entered;
+      controller.abort(new DOMException("view closed", "AbortError"));
+      expect(await withdrawn).toMatchObject({ name: "AbortError" });
+      expect(ownerSignal.aborted).toBe(false);
+      expect(fetchCalls).toBe(1);
+      expect(admission.calls()).toBe(1);
+      expect(client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT)[0]).toBe(first);
+      expect(first?.metadata.cost.input).toBe(1);
+      expect(fs.readFileSync(snapshotFile, "utf8")).toBe(archive);
+    } finally {
+      admission.release();
+      await refreshing;
+    }
     const second = (client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT))[0];
 
+    expect(second).not.toBe(first);
     expect(second?.metadata.cost.input).toBe(3);
     expect(fetchCalls).toBe(1);
     expect(admission.calls()).toBe(1);
@@ -168,16 +184,22 @@ describe("createModelsClient fetch path", () => {
       provenance: "last-known-good",
       canonical: { providerId: "anthropic", modelId: "claude-3.5-sonnet" },
     }));
+    expect(archived?.metadata).toMatchObject({
+      cost: { input: 3 },
+      pricing: { status: "available", provenance: { source: "models.dev", catalog: "last-known-good" } },
+    });
+    expect(fetchCalls).toBe(1);
     expect(fs.readFileSync(snapshotFile)).toEqual(refreshedBytes);
   });
 
-  it("serves the bundled snapshot without a request when no archive exists, then archives an explicit refresh", async () => {
+  it("serves the bundle without a request, then archives the exact non-ASCII refresh bytes", async () => {
+    const bytes = new TextEncoder().encode(combinedModelsDevJson({ name: "Claude é漢字", cost: { input: 3, output: 15 } }));
     mockFetch((input, init) => {
       expect(String(input)).toBe("https://models.dev/catalog.json");
       expect(new Headers(init?.headers).get("Accept")).toBe("application/json");
-      return new Response(ANTHROPIC_JSON, { status: 200 });
+      return new Response(bytes, { status: 200 });
     });
-    const client = makeClient();
+    const client = createModelsClient(snapshotFile);
 
     expect(client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT)[0]?.provenance).toBe("bundled");
     expect(fetchCalls).toBe(0);
@@ -185,34 +207,11 @@ describe("createModelsClient fetch path", () => {
 
     await client.refresh(new AbortController().signal);
 
-    expect(fs.readFileSync(snapshotFile, "utf8")).toBe(ANTHROPIC_JSON);
+    expect(fs.readFileSync(snapshotFile)).toEqual(Buffer.from(bytes));
     const live = client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT)[0];
     expect(live?.provenance).toBe("live");
     expect(live?.metadata.cost.input).toBe(3);
-    expect(fetchCalls).toBe(1);
-  });
-
-  it("rejects an extended combined envelope without replacing the archive", async () => {
-    fs.writeFileSync(snapshotFile, ANTHROPIC_JSON);
-    const extended = JSON.stringify({ ...JSON.parse(ANTHROPIC_JSON), revision: 2 });
-    mockFetch(() => new Response(extended, { status: 200 }));
-    const client = makeClient();
-
-    await client.refresh(new AbortController().signal);
-
-    expect(fs.readFileSync(snapshotFile, "utf8")).toBe(ANTHROPIC_JSON);
-    expect((client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT))[0]?.metadata.cost.input).toBe(3);
-  });
-
-  it("keeps serving the bundled snapshot after a failed refresh", async () => {
-    mockFetch(() => new Response("unavailable", { status: 503 }));
-    const client = makeClient();
-
-    await client.refresh(new AbortController().signal);
-
-    const row = client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT).find((candidate) => candidate.wireModelId === BUNDLED_ANTHROPIC_MODEL);
-    expect(row?.metadata.provider).toBe("anthropic");
-    expect(row?.provenance).toBe("bundled");
+    expect(client.getProviderCatalog(["provider-1"], CATALOG_ROW_LIMIT)).toHaveLength(1);
     expect(fetchCalls).toBe(1);
   });
 
@@ -262,29 +261,6 @@ describe("createModelsClient fetch path", () => {
     expect(await rejected).toMatchObject({ name: "AbortError" });
     expect(fs.readFileSync(snapshotFile, "utf8")).toBe(archive);
     expect(admittingClient.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT)[0]?.metadata.cost.input).toBe(1);
-  });
-
-  it("coalesces admission and lets one waiter abort without withdrawing another", async () => {
-    fs.writeFileSync(snapshotFile, modelsDevJson({ cost: { input: 1, output: 2 } }));
-    mockFetch(() => new Response(ANTHROPIC_JSON, { status: 200 }));
-    const admission = heldAdmission();
-    const client = createModelsClient(snapshotFile, admission.run);
-    const controller = new AbortController();
-    const first = client.refresh(controller.signal);
-    const second = client.refresh(new AbortController().signal);
-    expect(await Promise.race([admission.entered.then(() => true), second.then(() => false)])).toBe(true);
-    const rejected = first.catch((error: unknown) => error);
-    const ownerSignal = await admission.entered;
-    controller.abort(new DOMException("view closed", "AbortError"));
-    expect(await rejected).toMatchObject({ name: "AbortError" });
-    expect(ownerSignal.aborted).toBe(false);
-    expect(fetchCalls).toBe(1);
-    expect(admission.calls()).toBe(1);
-    expect(client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT)[0]?.metadata.cost.input).toBe(1);
-    admission.release();
-    await second;
-    expect(client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT)[0]?.metadata.cost.input).toBe(3);
-    expect(fs.readFileSync(snapshotFile, "utf8")).toBe(ANTHROPIC_JSON);
   });
 
   it("batches exact provider pricing without substituting another provider", async () => {
@@ -376,16 +352,16 @@ describe("createModelsClient fetch path", () => {
   });
 
   it("falls back to the bundled snapshot on a misshapen document instead of publishing it", async () => {
-    // Valid JSON, invalid shape: a provider entry whose `models` is not a
-    // record of model structs. decodeRawApi rejects it (external boundary).
-    mockFetch(() => new Response(JSON.stringify({ anthropic: { name: "Anthropic", models: "not-a-record" } }), { status: 200 }));
+    const { models, providers } = combinedModelsDevDocument();
+    const malformed = { models, providers: { ...providers, anthropic: { name: "Anthropic", models: "not-a-record" } } };
+    mockFetch(() => new Response(JSON.stringify(malformed), { status: 200 }));
 
-    const client = makeClient();
+    const client = createModelsClient(snapshotFile);
     await client.refresh(new AbortController().signal);
 
     const rows = client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT);
-    expect(rows.some((row) => row.wireModelId === "claude-definitely-missing-9.9")).toBe(false);
-    expect(rows.find((row) => row.wireModelId === BUNDLED_ANTHROPIC_MODEL)?.metadata.provider).toBe("anthropic");
+    expect(rows.find((row) => row.wireModelId === BUNDLED_ANTHROPIC_MODEL)?.provenance).toBe("bundled");
+    expect(fs.existsSync(snapshotFile)).toBe(false);
   });
 
   it("serves the bundled snapshot when the fetch fails with no archive, and memoizes it", async () => {
@@ -394,6 +370,7 @@ describe("createModelsClient fetch path", () => {
     await client.refresh(new AbortController().signal);
 
     const bundled = (client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT)).find((row) => row.wireModelId === BUNDLED_ANTHROPIC_MODEL);
+    expect(bundled?.provenance).toBe("bundled");
     expect(bundled?.metadata.provider).toBe("anthropic");
     expect(bundled?.metadata.cost.input).toBeGreaterThan(0);
     expect(bundled?.metadata.pricing.status === "available"
@@ -405,28 +382,14 @@ describe("createModelsClient fetch path", () => {
     expect(fetchCalls).toBe(1);
   });
 
-  it("normalizes reasoning_options into reasoningEfforts at the boundary", async () => {
-    const doc = modelsDevDocument({
-      cost: { input: 10, output: 50 },
+  it("normalizes reasoning options and deep-freezes cached model metadata", async () => {
+    mockFetch(() => new Response(combinedModelsDevJson({
+      cost: { input: 1, output: 2, context_over_200k: { input: 3, output: 4 } },
+      modalities: { input: ["text", "image"], output: ["text"] },
       reasoning_options: [
         { type: "toggle" },
         { type: "effort", values: ["none", "minimal", null, "low", "medium", "high", "xhigh", "max"] },
       ],
-    });
-    mockFetch(() => new Response(JSON.stringify(combinedModelsDevProviders(doc)), { status: 200 }));
-    const client = createModelsClient(snapshotFile);
-    await client.refresh(new AbortController().signal);
-
-    const model = (client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT))[0]?.metadata;
-
-    expect(model?.reasoningEfforts).toEqual(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
-  });
-
-  it("deep-freezes cached model metadata", async () => {
-    mockFetch(() => new Response(combinedModelsDevJson({
-      cost: { input: 1, output: 2, context_over_200k: { input: 3, output: 4 } },
-      modalities: { input: ["text", "image"], output: ["text"] },
-      reasoning_options: [{ type: "effort", values: ["low", "high"] }],
     }), { status: 200 }));
     const client = makeClient();
     await client.refresh(new AbortController().signal);
@@ -443,112 +406,48 @@ describe("createModelsClient fetch path", () => {
     expect(later.cost.input).toBe(1);
     expect(later.cost.highContext?.input).toBe(3);
     expect(later.modalities.input).toEqual(["text", "image"]);
-    expect(later.reasoningEfforts).toEqual(["low", "high"]);
+    expect(later.reasoningEfforts).toEqual(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
   });
 
-  it("archives admitted response bytes without re-encoding non-ASCII JSON", async () => {
-    const bytes = new TextEncoder().encode(combinedModelsDevJson({ name: "Claude é漢字" }));
-    mockFetch(() => new Response(bytes, { status: 200 }));
+  it("keeps prompt and total context limits separate and caps only oversized outputs", async () => {
+    const document = modelsDevDocument();
+    document.anthropic = { name: "Anthropic", models: {
+      both: { id: "both", limit: { input: 105_245, context: 1_048_576, output: 943_718 } },
+      context: { id: "context", limit: { context: 1_048_576, output: 128_000 } },
+      input: { id: "input", limit: { input: 105_245, output: Number.MAX_SAFE_INTEGER } },
+    } };
+    mockFetch(() => new Response(JSON.stringify(combinedModelsDevProviders(document))));
     const client = makeClient();
     await client.refresh(new AbortController().signal);
-    expect(fs.readFileSync(snapshotFile)).toEqual(Buffer.from(bytes));
+    const rows = client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT);
+    expect(rows.map(({ metadata: { id, contextLimit, totalContextLimit, outputLimit } }) =>
+      ({ id, contextLimit, totalContextLimit, outputLimit }))).toEqual([
+      { id: "both", contextLimit: 105_245, totalContextLimit: 1_048_576, outputLimit: 943_718 },
+      { id: "context", contextLimit: 1_048_576, totalContextLimit: 1_048_576, outputLimit: 128_000 },
+      { id: "input", contextLimit: 105_245, totalContextLimit: undefined, outputLimit: 2_000_000 },
+    ]);
   });
 
-  it("keeps prompt and total context limits as separate catalog facts", async () => {
-    const limits = [
-      { limit: { input: 105_245, context: 1_048_576, output: 943_718 }, contextLimit: 105_245, totalContextLimit: 1_048_576 },
-      { limit: { context: 1_048_576, output: 943_718 }, contextLimit: 1_048_576, totalContextLimit: 1_048_576 },
-      { limit: { input: 105_245, output: 943_718 }, contextLimit: 105_245, totalContextLimit: undefined },
-    ] as const;
-
-    for (const expected of limits) {
-      fs.rmSync(snapshotFile, { force: true });
-      mockFetch(() => new Response(combinedModelsDevJson({ cost: { input: 1, output: 1 }, limit: expected.limit }), { status: 200 }));
+  it("keeps the archive and serves its prices when the refresh document fails admission", async () => {
+    fs.writeFileSync(snapshotFile, ANTHROPIC_JSON);
+    const failures = {
+      empty: "",
+      legacy: modelsDevJson({ cost: { input: 9, output: 9 } }),
+      extended: JSON.stringify({ ...JSON.parse(ANTHROPIC_JSON), revision: 2 }),
+      emptyProvider: JSON.stringify({ anthropic: { name: "Anthropic", models: {} } }),
+      invalidProvider: JSON.stringify({ anthropic: { name: "Anthropic", models: "invalid" } }),
+      emptyModels: JSON.stringify({ models: {}, providers: modelsDevDocument() }),
+      invalidModels: JSON.stringify({ models: "invalid", providers: modelsDevDocument() }),
+      mismatchedId: JSON.stringify({ models: { "openai/example": { id: "openai/other" } }, providers: modelsDevDocument() }),
+    };
+    for (const [reason, body] of Object.entries(failures)) {
+      mockFetch(() => new Response(body, { status: 200 }));
       const client = makeClient();
       await client.refresh(new AbortController().signal);
-      const model = (client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT))[0]?.metadata;
-      expect(model?.contextLimit).toBe(expected.contextLimit);
-      expect(model?.totalContextLimit).toBe(expected.totalContextLimit);
-    }
-  });
-
-  it("caps admitted output limits at the largest supported provider maximum", async () => {
-    mockFetch(() => new Response(combinedModelsDevJson({ limit: { output: Number.MAX_SAFE_INTEGER } }), { status: 200 }));
-    const oversized = makeClient();
-    await oversized.refresh(new AbortController().signal);
-    expect((oversized.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT))[0]?.metadata.outputLimit).toBe(2_000_000);
-
-    fs.rmSync(snapshotFile, { force: true });
-    mockFetch(() => new Response(combinedModelsDevJson({ limit: { output: 128_000 } }), { status: 200 }));
-    const bounded = makeClient();
-    await bounded.refresh(new AbortController().signal);
-    expect((bounded.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT))[0]?.metadata.outputLimit).toBe(128_000);
-  });
-
-  it("builds provider catalog rows lazily while reusing the admitted document", async () => {
-    mockFetch(() => new Response(ANTHROPIC_JSON, { status: 200 }));
-    const client = makeClient();
-    await client.refresh(new AbortController().signal);
-
-    expect((client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT)).map((row) => row.providerId)).toEqual(["anthropic"]);
-    expect(client.getProviderCatalog(["provider-1"], CATALOG_ROW_LIMIT)).toHaveLength(1);
-    expect(fetchCalls).toBe(1);
-  });
-
-  it("rebuilds memoized provider catalog rows after refresh", async () => {
-    fs.writeFileSync(snapshotFile, modelsDevJson({ cost: { input: 1, output: 2 } }));
-    mockFetch(() => new Response(ANTHROPIC_JSON, { status: 200 }));
-    const client = makeClient();
-
-    const archived = client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT);
-    const archivedAgain = client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT);
-    expect(archivedAgain[0]).toBe(archived[0]);
-
-    await client.refresh(new AbortController().signal);
-    const fresh = client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT);
-    expect(fresh[0]).not.toBe(archived[0]);
-    expect(fresh[0]?.metadata.cost.input).toBe(3);
-  });
-
-  it("archives a good fetch and serves the archive only when a later fetch fails", async () => {
-    mockFetch(() => new Response(ANTHROPIC_JSON, { status: 200 }));
-    const onlineClient = makeClient();
-    await onlineClient.refresh(new AbortController().signal);
-    expect(fs.existsSync(snapshotFile)).toBe(true);
-
-    mockFetch(() => new Response("unavailable", { status: 503 }));
-    const offlineClient = makeClient();
-    const offline = (offlineClient.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT))[0];
-    expect(offline?.metadata.cost.input).toBe(3);
-    expect(offline?.metadata.pricing.status === "available"
-      && offline.metadata.pricing.provenance.source === "models.dev"
-      && offline.metadata.pricing.provenance.catalog).toBe("last-known-good");
-
-    // The archived document is memoized for the client lifetime: no refetch.
-    const callsAfterFallback = fetchCalls;
-    const again = (offlineClient.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT))[0];
-    expect(again?.metadata.cost.input).toBe(3);
-    expect(fetchCalls).toBe(callsAfterFallback);
-  });
-
-  it("preserves archive bytes when refresh documents fail admission", async () => {
-    fs.writeFileSync(snapshotFile, ANTHROPIC_JSON);
-    const failures = [
-      "",
-      "{not json",
-      modelsDevJson({ cost: { input: 9, output: 9 } }),
-      JSON.stringify({ anthropic: { name: "Anthropic", models: {} } }),
-      JSON.stringify({ anthropic: { name: "Anthropic", models: "invalid" } }),
-      JSON.stringify({ models: {}, providers: modelsDevDocument() }),
-      JSON.stringify({ models: "invalid", providers: modelsDevDocument() }),
-      JSON.stringify({ models: { "openai/example": { id: "openai/other" } }, providers: modelsDevDocument() }),
-      JSON.stringify({ padding: "x".repeat(8 * 1024 * 1024) }),
-    ];
-
-    for (const body of failures) {
-      mockFetch(() => new Response(body, { status: 200 }));
-      await makeClient().refresh(new AbortController().signal);
-      expect(fs.readFileSync(snapshotFile, "utf8")).toBe(ANTHROPIC_JSON);
+      expect(fs.readFileSync(snapshotFile, "utf8"), reason).toBe(ANTHROPIC_JSON);
+      expect(client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT)[0], reason).toMatchObject({
+        provenance: "last-known-good", metadata: { cost: { input: 3 } },
+      });
     }
   });
 
@@ -556,18 +455,18 @@ describe("createModelsClient fetch path", () => {
     const json = combinedModelsDevJson({ description: "x".repeat(Math.floor((4.8 * 1024 * 1024) / 20)) });
     mockFetch(() => new Response(json, { status: 200 }));
 
-    const client = makeClient();
+    const client = createModelsClient(snapshotFile);
     await client.refresh(new AbortController().signal);
     expect((client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT))[0]?.metadata.provider).toBe("anthropic");
     expect(fs.readFileSync(snapshotFile, "utf8")).toBe(json);
   });
 
-  it("ignores a corrupt archive and serves the bundled snapshot", async () => {
+  it("ignores a corrupt archive and serves the bundled snapshot without a fetch", () => {
     fs.writeFileSync(snapshotFile, "{not json");
     mockFetch(() => new Response("unavailable", { status: 503 }));
     const rows = makeClient().getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT);
-    expect(rows.some((row) => row.wireModelId === "claude-definitely-missing-9.9")).toBe(false);
-    expect(rows.find((row) => row.wireModelId === BUNDLED_ANTHROPIC_MODEL)?.metadata.provider).toBe("anthropic");
+    expect(rows.find((row) => row.wireModelId === BUNDLED_ANTHROPIC_MODEL)?.provenance).toBe("bundled");
+    expect(fetchCalls).toBe(0);
   });
 
   it("reports provider-catalog provenance through malformed and oversized fallback", async () => {
@@ -575,11 +474,13 @@ describe("createModelsClient fetch path", () => {
     archived.anthropic = { id: "anthropic", name: "Anthropic", npm: "@ai-sdk/anthropic", models: {
       archived: { id: "archived" },
     } };
-    fs.writeFileSync(snapshotFile, JSON.stringify(archived));
+    const archive = JSON.stringify(archived);
+    fs.writeFileSync(snapshotFile, archive);
     for (const body of ["{malformed", JSON.stringify({ padding: "x".repeat(8 * 1024 * 1024) })]) {
       mockFetch(() => new Response(body, { status: 200 }));
       const client = makeClient();
       await client.refresh(new AbortController().signal);
+      expect(fs.readFileSync(snapshotFile, "utf8")).toBe(archive);
       const rows = client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT);
       expect(rows[0]).toEqual(expect.objectContaining({ wireModelId: "archived", provenance: "last-known-good" }));
     }

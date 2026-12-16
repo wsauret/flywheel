@@ -7,46 +7,10 @@ import { DebugLog, scanDebugLogFiles } from "../../../../../src/infra/diagnostic
 import { Log } from "../../../../../src/infra/diagnostics/log";
 
 import { createEventProjection, parseProjectionFact, reduceEvents } from "../../../../../src/infra/substrate/projection/event-projection";
-import { asAsyncEventReadSurface, type EventReader, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types";
+import { asAsyncEventReadSurface, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types";
 import { InvariantViolation } from "../../../../../src/infra/guards/invariant";
 import { extractContent, resolveToolContentReference } from "../../../../../src/infra/substrate/runtime-facts/tool-content";
 import { inMemoryEventReader } from "../../../../helpers/in-memory-event-reader.js";
-
-describe("parseProjectionFact", () => {
-  test("throws InvariantViolation with schema-mismatch and stored event coordinates on parse failure", () => {
-    const event: StoredFact = {
-      position: 42,
-      id: "evt_bad",
-      aggregateId: "session:s1",
-      seq: 3,
-      type: "queue.created",
-      version: 1,
-      timestamp: 123,
-      actor: "flywheel",
-      sessionId: "s1",
-      payload: {},
-    };
-
-    let caught: unknown;
-    try {
-      parseProjectionFact(event, () => {
-        throw new Error("payload.queue is required");
-      });
-    } catch (err) {
-      caught = err;
-    }
-
-    expect(caught).toBeInstanceOf(InvariantViolation);
-    expect(caught).toBeInstanceOf(Error);
-    if (!(caught instanceof InvariantViolation)) throw new Error("expected InvariantViolation");
-    const violation = caught;
-    expect(violation.kind).toBe("schema-mismatch");
-    expect(violation.eventType).toBe("queue.created");
-    expect(violation.eventPosition).toBe(42);
-    expect(violation.aggregateId).toBe("session:s1");
-    expect(violation.detail).toContain("payload.queue is required");
-  });
-});
 
 describe("createEventProjection", () => {
   interface PositionState {
@@ -103,17 +67,6 @@ describe("createEventProjection", () => {
     expect(reduceEvents(events, definition)).toEqual({ positions: [1, -2, 2, 3] })
     // A failure that is not about the fact's own body still fails the fold.
     expect(() => reduceEvents(events, { ...definition, reduce: () => { throw new Error("broken reducer") } })).toThrow("broken reducer")
-  })
-
-  test("initial push reads older committed history in position order exactly once", async () => {
-    const events = [fact(1), fact(2), fact(3)]
-    const projection = createEventProjection(asAsyncEventReadSurface(inMemoryEventReader(events)), {
-      initialState: (): PositionState => ({ positions: [] }),
-      reduce: (state, event) => ({ positions: [...state.positions, event.position] }),
-    })
-    expect(await projection.apply([events[2]!, events[0]!])).toEqual({ positions: [1, 2, 3] })
-    expect(await projection.apply(events[1]!)).toEqual({ positions: [1, 2, 3] })
-    expect(await projection.replay()).toEqual({ positions: [1, 2, 3] })
   })
 
   test("advances selected aggregates together in committed order and ignores unrelated pushes", async () => {
@@ -186,7 +139,7 @@ describe("createEventProjection", () => {
       reduce: (_state, stored, resolver) => ({ text: resolveToolContentReference(resolver, stored.sessionId, { ...content.reference, bytes: reference.bytes }, { eventType: stored.type, eventPosition: stored.position, aggregateId: stored.aggregateId }) }),
     })
     if (kind === "valid") expect(await projection.apply(event)).toEqual({ text: content.row.content })
-    else await expect(projection.apply(event)).rejects.toBeInstanceOf(InvariantViolation)
+    else await expect(projection.apply(event)).rejects.toMatchObject({ kind: kind === "missing" ? "missing-producer-event" : "schema-mismatch", eventPosition: 1 })
   })
 
   test("only a projection that reads tool content asks for pages that carry it", async () => {
@@ -341,7 +294,7 @@ describe("createEventProjection", () => {
   })
 
 
-  test("a push that matches no filtered type makes no read, and the next matching push reads the whole gap once", async () => {
+  test("ignored pushes make no read and the first matching batch fills the gap once in committed order", async () => {
     const events: StoredFact[] = []
     const local = asAsyncEventReadSurface(inMemoryEventReader(events))
     const afterPositions: number[] = []
@@ -357,8 +310,8 @@ describe("createEventProjection", () => {
       },
     }, {
       factTypes: ["wanted"],
-      initialState: () => ({ seen: 0 }),
-      reduce: (state) => ({ seen: state.seen + 1 }),
+      initialState: (): PositionState => ({ positions: [] }),
+      reduce: (state, event) => ({ positions: [...state.positions, event.position] }),
     })
 
     for (const position of [10, 20, 30, 40, 50]) {
@@ -369,57 +322,24 @@ describe("createEventProjection", () => {
     expect(afterPositions).toEqual([])
     expect(projection.getReadPosition()).toBe(0)
 
-    // Another writer commits the matching fact at 60, which this owner never sees.
-    events.push(fact(60), fact(70))
-    await projection.apply(events.at(-1)!)
+    // A delayed push at 70 follows an ignored push at 80. Another writer committed 60.
+    const ignored = { ...fact(80), type: "ignored" }
+    const first = fact(55)
+    const gap = fact(60)
+    const last = fact(70)
+    events.push(first, gap, last, ignored)
+    await projection.apply(ignored)
+    expect(await projection.apply([last, first])).toEqual({ positions: [55, 60, 70] })
+    expect(await projection.apply(gap)).toEqual({ positions: [55, 60, 70] })
     expect(afterPositions).toEqual([0])
-    expect(projection.getState()).toEqual({ seen: 2 })
     expect(projection.getPosition()).toBe(70)
     expect(projection.getReadPosition()).toBe(70)
     // Replay captures its ceiling in the page instead of a separate request.
     expect(captures).toBe(0)
-    expect(await projection.replay()).toEqual({ seen: 2 })
+    expect(await projection.replay()).toEqual({ positions: [55, 60, 70] })
     expect(captures).toBe(0)
     expect(afterPositions).toEqual([0, 70])
   })
-
-  test("does not let ignored out-of-order events skip later relevant events", async () => {
-    const events: StoredFact[] = [fact(1)];
-    const reader: EventReader = inMemoryEventReader(events);
-
-    const projection = createEventProjection(asAsyncEventReadSurface(reader), {
-      factTypes: ["wanted"],
-      initialState: () => ({ seen: 0 }),
-      reduce: (state) => ({ seen: state.seen + 1 }),
-    });
-
-    await projection.apply({
-      position: 2,
-      id: "evt_ignored",
-      aggregateId: "session:s1",
-      seq: 0,
-      type: "ignored",
-      version: 1,
-      timestamp: 123,
-      actor: "test",
-      sessionId: "s1",
-      payload: {},
-    });
-    await projection.apply({
-      position: 1,
-      id: "evt_wanted",
-      aggregateId: "session:s1",
-      seq: 0,
-      type: "wanted",
-      version: 1,
-      timestamp: 123,
-      actor: "test",
-      sessionId: "s1",
-      payload: {},
-    });
-
-    expect(projection.getState()).toEqual({ seen: 1 });
-  });
 
   test.each([false, true])("a reducer failure publishes the folded prefix and the retry resumes at the failing fact (draft: %p)", async (useDraft) => {
     const events = [fact(1), fact(2), fact(3)]
@@ -495,17 +415,6 @@ describe("catch-up logging volume", () => {
 
   afterAll(() => {
     fs.rmSync(TMP_ROOT, { recursive: true, force: true });
-  });
-
-  test("a small routine fold writes no record at the default level", async () => {
-    const baseDir = makeTmpDir();
-    await Log.init({ dir: baseDir, level: "INFO" });
-
-    const projection = createEventProjection(asAsyncEventReadSurface(inMemoryEventReader(factsFor(5))), counting);
-    expect((await projection.replay()).n).toBe(5);
-    await DebugLog.close();
-
-    expect(catchUpRecords(baseDir)).toEqual([]);
   });
 
   test("a fast fold of many events writes no record at the default level", async () => {

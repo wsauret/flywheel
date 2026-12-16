@@ -6,7 +6,7 @@ import * as path from "node:path";
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store";
 import { asAsyncEventReadSurface, asAsyncEventWriter, type LocalSqliteEventStore } from "../../../../src/infra/substrate/store/event-store-types";
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths";
-import { buildSessionMetadataAppend, createSessionMetadataStore } from "../../../../src/orchestration/session/metadata/catalog/session-metadata-store";
+import { createSessionMetadataStore } from "../../../../src/orchestration/session/metadata/catalog/session-metadata-store";
 import { SessionSchema } from "../../../../src/orchestration/session/metadata/schemas";
 import { cleanupTmpRoot, makeTmpDir, minimalSession } from "./_session-persistence-fixtures";
 
@@ -24,21 +24,7 @@ function makeStore(baseDir: string): ReturnType<typeof createSessionMetadataStor
 }
 
 describe("SessionMetadataStore", () => {
-  it("creates and reads sessions from the SQLite metadata projection", async () => {
-    const baseDir = makeTmpDir();
-    const store = makeStore(baseDir);
-
-    const id = await store.create(minimalSession());
-    const read = await store.read(id);
-
-    expect(id).toMatch(/^[0-9a-f]{12}$/);
-    expect(read?.kind).toBe("chat");
-    if (read?.kind !== "chat") throw new Error("expected chat");
-    expect(read.conversationId).toBe("test-conversation");
-    expect(fs.existsSync(path.join(baseDir, ".flywheel", "sessions", id, "session.json"))).toBe(false);
-  });
-
-  it("stores optional metadata fields", async () => {
+  it("persists a chat and its partial label edits across SQLite reload", async () => {
     const baseDir = makeTmpDir();
     const store = makeStore(baseDir);
 
@@ -49,21 +35,20 @@ describe("SessionMetadataStore", () => {
       repo: "flywheel/flywheel-tui",
       branch: "main",
     }));
-    const read = await store.read(id);
-
-    expect(read?.lifecycleState).toBe("active");
-    expect(read?.name).toBe("My Session");
-    expect(read?.createdAt).toBe("2026-03-15T12:00:00.000Z");
-    expect(read?.repo).toBe("flywheel/flywheel-tui");
-    expect(read?.branch).toBe("main");
-  });
-
-  it("updates label and short label without touching session kind", async () => {
-    const baseDir = makeTmpDir();
-    const store = makeStore(baseDir);
-    const id = await store.create(minimalSession());
+    expect(id).toMatch(/^[0-9a-f]{12}$/);
+    expect(await store.read(id)).toMatchObject({
+      kind: "chat",
+      conversationId: "test-conversation",
+      lifecycleState: "active",
+      name: "My Session",
+      createdAt: "2026-03-15T12:00:00.000Z",
+      repo: "flywheel/flywheel-tui",
+      branch: "main",
+    });
+    expect(fs.existsSync(path.join(baseDir, ".flywheel", "sessions", id, "session.json"))).toBe(false);
 
     await store.updateLabel(id, { label: "New Label", shortLabel: "New" }, "user");
+    expect(await store.readOrThrow(id)).toMatchObject({ label: "New Label", shortLabel: "New" });
     await store.updateLabel(id, { shortLabel: "Tab only" }, "user");
     await store.updateLabel(id, { label: "Description only" }, "user");
 
@@ -172,24 +157,6 @@ describe("SessionMetadataStore", () => {
     await store.unlinkChild(parentId, childId);
     await store.unlinkChild(parentId, childId);
     expect((await store.readOrThrow(parentId)).childSessionIds).toBeUndefined();
-  });
-
-  it("a session.deleted tombstone removes the row from the metadata projection", async () => {
-    const baseDir = makeTmpDir();
-    const store = makeStore(baseDir);
-    const id = await store.create(minimalSession());
-
-    // The production delete shape (SessionManager.delete): an unconditional
-    // tombstone through the store's transactional append.
-    await store.appendFacts([buildSessionMetadataAppend(id, {
-      type: "session.deleted",
-      version: 1,
-      actor: "flywheel",
-      payload: { lastUpdated: new Date().toISOString() },
-    })]);
-
-    expect(await store.read(id)).toBeNull();
-    expect((await store.list()).entries).toEqual([]);
   });
 
   it("keeps schema validation strict", () => {

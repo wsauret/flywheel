@@ -72,7 +72,8 @@ test("the completed host's strict control status is read-only after later module
 })
 
 test("invalid control and run-only aggregates remain unknown", async () => {
-  const store = createMemoryStore(initialFacts())
+  const initial = initialFacts()
+  const store = createMemoryStore(initial)
   const reader = asAsyncEventReadSurface(store)
   const status = async () => (await readWorkflowControlStatuses(reader, ["session", "historical"])).get("session")
   expect(await status()).toBe("ready")
@@ -93,9 +94,9 @@ test("invalid control and run-only aggregates remain unknown", async () => {
 
   // A warm advancing fold that meets an unknown workflow fact leaves only its
   // own workflow unknown, beside a healthy one in the same request.
-  const started = createMemoryStore(initialFacts())
+  const started = createMemoryStore(initial)
   await recordProposal(started, { type: "START" })
-  for (const fact of initialFacts()) await started.append({ ...fact, aggregateId: "workflow:healthy", sessionId: "healthy" })
+  for (const fact of initial) await started.append({ ...fact, aggregateId: "workflow:healthy", sessionId: "healthy" })
   const startedReader = asAsyncEventReadSurface(started)
   const statuses = () => readWorkflowControlStatuses(startedReader, ["session", "healthy"])
   expect([...(await statuses()).values()]).toEqual(["ready", "ready"])
@@ -153,7 +154,8 @@ test("raw corruption is isolated to its workflow and remains unreadable across r
   const db = new Database(":memory:")
   try {
     const inserter = createSqliteEventInserter(db)
-    inserter.insertEventRows(initialFacts().map((fact, index) => ({ ...fact, id: `initial-${index}` })))
+    const initial = initialFacts()
+    inserter.insertEventRows(initial.map((fact, index) => ({ ...fact, id: `initial-${index}` })))
     const control = replayWorkflowControl(createSqliteEventReadSurface(db).read({ aggregateId: "workflow:session" }))
     const seq = control.aggregateSeq
     const root = buildWorkflowControlRecoveredFact({
@@ -164,7 +166,7 @@ test("raw corruption is isolated to its workflow and remains unreadable across r
     })
     inserter.insertEventRows([
       { ...root, aggregateId: "workflow:session", sessionId: "session", timestamp: 10, id: "replacement" },
-      ...initialFacts().map((fact, index) => ({ ...fact, aggregateId: "workflow:healthy", sessionId: "healthy", id: `healthy-${index}` })),
+      ...initial.map((fact, index) => ({ ...fact, aggregateId: "workflow:healthy", sessionId: "healthy", id: `healthy-${index}` })),
       { aggregateId: "session:outside", sessionId: "outside", timestamp: 10, id: "outside", type: "skill.loaded", version: 1, actor: "agent", payload: {} },
     ])
     db.run("update event set payload = '{{bad' where id in ('initial-1', 'outside')")
@@ -232,11 +234,12 @@ test.each([20, 70])("warm status reads of %i workflows cost one page read per ca
 })
 
 test.each([2, 20])("the first status read pays for the named workflow only, beside %i unrelated workflows", async (others) => {
-  const store = createMemoryStore(initialFacts())
+  const initial = initialFacts()
+  const store = createMemoryStore(initial)
   for (let index = 0; index < others; index++) {
-    for (const fact of initialFacts()) await store.append({ ...fact, aggregateId: `workflow:other-${index}`, sessionId: `other-${index}` })
+    for (const fact of initial) await store.append({ ...fact, aggregateId: `workflow:other-${index}`, sessionId: `other-${index}` })
   }
   const counter = countStateRequests(asAsyncEventReadSurface(store))
   expect((await readWorkflowControlStatuses(counter.reader, ["session"])).get("session")).toBe("ready")
-  expect(factsRead(counter.take())).toBe(initialFacts().length)
+  expect(factsRead(counter.take())).toBe(initial.length)
 })

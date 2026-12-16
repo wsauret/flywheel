@@ -21,17 +21,6 @@ async function appendAll(validator: StreamingEditValidator, parts: readonly stri
 }
 
 describe("StreamingEditValidator", () => {
-  it("reports a sealed patch mismatch before the JSON object completes", async () => {
-    const rawPatch = "*** Begin Patch\n*** Update File: a.txt\n@@\n-missing\n+replacement\n*** Update File: b.txt\n";
-    const json = JSON.stringify({ input: rawPatch, ignored: "still growing" });
-    const boundary = json.indexOf("*** Update File: b.txt") + "*** Update File: b.txt\\n".length;
-    const validator = new StreamingEditValidator("apply_patch", async path => path === "a.txt" ? { path, content: "present\n" } : { path });
-
-    const result = await validator.append(json.slice(0, boundary));
-
-    expect(result).toEqual({ status: "advisory", message: "Failed to find expected lines in a.txt:" });
-  });
-
   it("keeps incomplete string input clear and matches once when path and old_string close", async () => {
     let reads = 0;
     const reader: StreamingEditSnapshotReader = async path => {
@@ -76,7 +65,6 @@ describe("StreamingEditValidator", () => {
 
   it.each([
     ["a binary file", "a\0b", { path: "a", edits: [{ old_string: "zzz", new_string: "y" }] }, "binary content cannot be edited"],
-    ["a one-entry list", "alpha\n", { path: "a", edits: [{ old_string: "zzz", new_string: "y" }] }, "edits[0]: string edit refused: no match after escape-normalized tier; nearest lines: none"],
     ["the single-edit shape", "alpha\n", { path: "a", old_string: "zzz", new_string: "y" }, "edits[0]: string edit refused: no match after escape-normalized tier; nearest lines: none"],
     ["an empty old_string", "alpha\n", { path: "a", edits: [{ old_string: "", new_string: "y" }] }, "edits[0]: old_string must not be empty"],
   ])("gives early advice for %s in the words of the planner", async (_, content, input, message) => {
@@ -87,7 +75,7 @@ describe("StreamingEditValidator", () => {
     expect(await validator.append(json.slice(0, oldSealed))).toEqual({ status: "advisory", message });
   });
 
-  it("decides uniqueness and overlap of edits entries once the call completes", async () => {
+  it("decides overlap of edits entries once the call completes", async () => {
     const validator = new StreamingEditValidator("edit", async path => ({ path, content: "alpha beta\n" }));
     const json = JSON.stringify({ path: "a", edits: [{ old_string: "alpha beta", new_string: "A" }, { old_string: "beta", new_string: "B" }] });
 
@@ -127,17 +115,21 @@ describe("StreamingEditValidator", () => {
     const operations = Array.from({ length: 100 }, (_, index) => `*** Add File: ${index}.txt\n+x`).join("\n");
     const validator = new StreamingEditValidator("apply_patch", async path => ({ path }));
 
-    expect(await appendAll(validator, fragments({ input: `*** Begin Patch\n${operations}\n*** End Patch` }, 32))).toEqual({ status: "clear" });
-    expect(append).toHaveBeenCalledTimes(100);
-    append.mockRestore();
+    try {
+      expect(await appendAll(validator, fragments({ input: `*** Begin Patch\n${operations}\n*** End Patch` }, 32))).toEqual({ status: "clear" });
+      expect(append).toHaveBeenCalledTimes(100);
+    } finally {
+      append.mockRestore();
+    }
   });
 
-  it("keeps only the diagnostic line for a large context miss", async () => {
+  it("reports only the diagnostic line for a large sealed patch miss before JSON completes", async () => {
     const missing = Array.from({ length: 101 }, (_, index) => `missing ${index}`).join("\n-");
     const patch = `*** Begin Patch\n*** Update File: long.txt\n@@\n-${missing}\n+replacement\n*** Delete File: boundary\n`;
     const validator = new StreamingEditValidator("apply_patch", async path => ({ path, content: path === "long.txt" ? "present\n" : undefined }));
 
-    expect(await appendAll(validator, fragments({ input: patch }, 32))).toEqual({
+    const json = JSON.stringify({ input: patch });
+    expect(await validator.append(json.slice(0, -2))).toEqual({
       status: "advisory",
       message: "Failed to find expected lines in long.txt:",
     });

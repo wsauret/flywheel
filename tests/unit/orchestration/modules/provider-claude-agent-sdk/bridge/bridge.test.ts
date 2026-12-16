@@ -21,38 +21,45 @@ const temporaryDirectory = temporaryDirectories();
 const GATE_UNREACHABLE = turnResult({ is_error: true, api_error_status: null, terminal_reason: "completed", result: "[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=null" });
 
 describe("the bridge request machine", () => {
-  test("a first request starts a fresh query, pushes one user message, and ends at the first stop reason", () => withBridge(async ({ ops, queries }) => {
+  test("a fresh query parks at the first stop reason, takes tool results and accepts a new message before the prior turn result", () => withBridge(async ({ ops, queries, log }) => {
     // The shared adapter merges the user's extra-body fields, which the SDK's request type does not declare.
-    const first = await send(ops, Object.assign(request([U1]), { top_k: 5 }));
+    const sendHistory = (messages: MessageParam[]) => send(ops, Object.assign(request(messages), { top_k: 5 }));
+    const first = await sendHistory([U1]);
     const query = queries[0];
-    expect(query?.launch).toMatchObject({
+    if (query === undefined) throw new Error("no query started");
+    expect(query.launch).toMatchObject({
       systemPrompt: ["Flywheel system prompt"], cwd: "/work", session: { kind: "fresh" }, wireModelId: "claude-sonnet-5-5", effort: "medium", promptCaching: false,
       tools: [{ name: "read", description: "Reads a file." }], thinking: { type: "adaptive" }, extraBody: { top_k: 5, max_tokens: 32_000 }, eagerInputStreaming: true,
     });
-    await until(() => query?.pushed.length === 1);
-    expect(query?.pushed).toEqual([{ type: "user", uuid: expect.any(String), message: { role: "user", content: [{ type: "text", text: "Read a." }] }, parent_tool_use_id: null }]);
+    await until(() => query.pushed.length === 1);
+    expect(query.pushed).toEqual([{ type: "user", uuid: expect.any(String), message: { role: "user", content: [{ type: "text", text: "Read a." }] }, parent_tool_use_id: null }]);
 
     // No SDK message_stop yet: the stop reason alone ends the request, and pings never reach the adapter.
-    query?.emit(init, ...admittedStart(), ping, ...text(0, "Reading."), ...toolUse(1, "toolu_1"), ping, stopReason("tool_use"));
+    query.emit(init, ...admittedStart(), ping, ...text(0, "Reading."), ...toolUse(1, "toolu_1"), ping, stopReason("tool_use"));
     expect(await first.read).toEqual(["message_start", "content_block_start", "content_block_delta", "content_block_stop",
       "content_block_start", "content_block_delta", "content_block_stop", "message_delta", "message_stop"]);
-    query?.emit(messageStop);
+    query.emit(messageStop);
     await settle();
     expect(queries).toHaveLength(1);
-  }));
 
-  test("a parked query takes the tool results through its waiting handler and serves the next request", () => withBridge(async (harness) => {
-    const { query } = await parked(harness);
     const handler = callHandler(query, "toolu_1");
     await settle();
 
-    const second = await send(harness.ops, request([U1, A1, R1]));
+    const second = await sendHistory([U1, A1, R1]);
     expect(await handler).toEqual({ content: [{ type: "text", text: "file a" }] });
     query.emit(...answers("Done."));
     expect(await second.read).toContain("message_stop");
-    expect(harness.queries).toHaveLength(1);
-    expect(harness.log).toEqual(["push"]);
+    expect(queries).toHaveLength(1);
+    expect(log).toEqual(["push"]);
     expect(query.steps).toEqual([true, true]);
+
+    const third = await sendHistory([U1, A1, R1, A2, U2]);
+    query.emit(turnDone, ...answers("Next done."));
+    expect(await third.error).toBeUndefined();
+    expect(log).toEqual(["push", "push"]);
+    expect(query.pushed.at(-1)?.message.content).toEqual([{ type: "text", text: "Next." }]);
+    expect(queries).toHaveLength(1);
+    expect(payloads("provider.claude_sdk.debug_output.silent")).toEqual([]);
   }));
 
   test("a call by a declared tool's bare name parks the query, which the CLI routes by alias, and the next request rotates from canonical history", () => withBridge(async (harness) => {
@@ -77,26 +84,13 @@ describe("the bridge request machine", () => {
     expect(records.filter(({ type }) => type === "provider.claude_sdk.request.hidden")).toEqual([]);
   }));
 
-  test("an idle query takes the next user message by a push, and its owed turn result is no failure", () => withBridge(async (harness) => {
-    const { query } = await parked(harness);
-    const second = await send(harness.ops, request([U1, A1, R1]));
-    query.emit(...answers("Done."));
-    await second.read;
-
-    const third = await send(harness.ops, request([U1, A1, R1, A2, U2]));
-    query.emit(turnDone, ...answers("Next done."));
-    expect(await third.error).toBeUndefined();
-    expect(harness.log).toEqual(["push", "push"]);
-    expect(query.pushed.at(-1)?.message.content).toEqual([{ type: "text", text: "Next." }]);
-    expect(harness.queries).toHaveLength(1);
-  }));
-
   test("a request cancelled before the bridge admits it takes no reservation and launches no engine, and the next request takes the reservation", () => withBridge(async ({ ops, queries }) => {
     expect(await ops.anticipate?.(request([U1]), { origins: originsOf(request([U1])), sharedHost: false })).toBeDefined();
     const caller = new AbortController();
     const cancelled = ops.createStream(request([U1]), { origins: originsOf(request([U1])), sharedHost: true, signal: caller.signal, headers: {} });
-    caller.abort(new Error("the person stopped the turn"));
-    await expect(cancelled).rejects.toThrow("the person stopped the turn");
+    const stopped = new Error("the person stopped the turn");
+    caller.abort(stopped);
+    await expect(cancelled).rejects.toBe(stopped);
     await settle();
     expect(queries).toHaveLength(1);
     expect(queries[0]?.pushed).toEqual([]);
@@ -378,17 +372,6 @@ describe("the bridge request machine", () => {
       expect(payloads("provider.claude_sdk.debug_output.silent")).toHaveLength(1);
     }, { silentCliVersions: silent });
   });
-
-  test("a query whose debug output announces its admitted requests marks no version", () => withBridge(async ({ ops, queries, log }) => {
-    const first = await send(ops, request([U1]));
-    queries[0]?.emit(init, ...answers("Done."));
-    await first.read;
-    const second = await send(ops, request([U1, A2, U2]));
-    queries[0]?.emit(...answers("Next."));
-    expect(await second.read).toContain("message_stop");
-    expect(log).toEqual(["push", "push"]);
-    expect(payloads("provider.claude_sdk.debug_output.silent")).toEqual([]);
-  }));
 
   test("a cut inside a tool call's input fails the request without the block stop that the CLI adds, so the adapter commits no broken call", () => withBridge(async ({ ops, queries, advance }) => {
     const first = await send(ops, request([U1]));
@@ -693,7 +676,7 @@ describe("the bridge request machine", () => {
     expect(queries).toHaveLength(0);
   }));
 
-  test("a rate limit event that is not allowed reaches the diagnostics", () => withBridge(async ({ ops, queries }) => {
+  test("an allowed rate limit warning records the reported utilization", () => withBridge(async ({ ops, queries }) => {
     const first = await send(ops, request([U1]));
     queries[0]?.emit(init, rateLimitReport({ status: "allowed_warning", rateLimitType: "five_hour", utilization: 0.85, resetsAt: 1 }), ...answers("Done."));
     await first.read;

@@ -257,29 +257,6 @@ describe("eager guardian start", () => {
 })
 
 describe("owned subprocess crash containment", () => {
-  test("a host crash kills a payload tree that ignores SIGTERM", async () => {
-    const scratch = fixture("owned-crash")
-    const marker = scratch.file("payload-ran")
-    const hostSource = [
-      `import { createProcessSupervisor, guardianCommand } from ${JSON.stringify(SUPERVISOR_MODULE)}`,
-      `const supervisor = createProcessSupervisor({ guardianCommand: guardianCommand() })`,
-      `await supervisor.spawnOwned([${JSON.stringify(process.execPath)}, ${JSON.stringify(TARGET)}, ${JSON.stringify(marker)}, "--stubborn", "--grandchild"])`,
-      `await new Promise(() => {})`,
-    ].join("\n")
-
-    const host = Bun.spawn([process.execPath, "-e", hostSource], { stdout: "ignore", stderr: "pipe", windowsHide: true })
-    const payloadPid = scratch.guard(Number(await scratch.waitForFile(marker, 15_000)))
-    const grandchildPid = scratch.guard(Number(await scratch.waitForFile(`${marker}.grandchild`, 15_000)))
-
-    host.kill("SIGKILL")
-    await host.exited
-    await scratch.waitForGone(payloadPid, 15_000)
-    await scratch.waitForGone(grandchildPid, 15_000)
-
-    expect(processAlive(payloadPid)).toBe(false)
-    expect(processAlive(grandchildPid)).toBe(false)
-  }, 30_000)
-
   test("disposal sweeps what is still running and leaves settled containers alone", async () => {
     const scratch = fixture("owned-dispose")
     const supervisor = createProcessSupervisor({ guardianCommand: guardianCommand() })
@@ -298,14 +275,15 @@ describe("owned subprocess crash containment", () => {
     expect(processAlive(running.pid)).toBe(false)
   }, 30_000)
 
-  test("a guardian that dies after acknowledging ownership takes the container with it", async () => {
+  test("guardian death after adoption ends the payload tree and settles ownership", async () => {
     const scratch = fixture("owned-guardian-crash")
     const marker = scratch.file("payload-ran")
     const supervisor = createProcessSupervisor({ killGraceMs: 200, acknowledgeTimeoutMs: 4_000, guardianCommand: [process.execPath, "-e", DYING_GUARDIAN] })
     const events: unknown[] = []
 
     try {
-      const guardianPid = await supervisor.guardian.pid()
+      const generation = await supervisor.guardian.openGeneration()
+      const guardianPid = await generation.pid()
       const owned = await supervisor.spawnOwned([process.execPath, TARGET, marker, "--stubborn", "--grandchild"], { onGuardianLost: (loss) => { events.push(loss) } })
       void owned.exited.then(() => { events.push("container exited") })
       scratch.guard(owned.pid)
@@ -316,7 +294,8 @@ describe("owned subprocess crash containment", () => {
       // it was the backstop for, payload and descendant alike.
       await scratch.waitForGone(payloadPid, 20_000)
       await scratch.waitForGone(grandchildPid, 20_000)
-      await owned.exited
+      expect((await owned.exited).ownership).toBe("surrendered")
+      expect(await generation.close()).toEqual({ settled: true })
 
       expect(processAlive(payloadPid)).toBe(false)
       expect(processAlive(grandchildPid)).toBe(false)
@@ -324,26 +303,6 @@ describe("owned subprocess crash containment", () => {
       // the guardian's exit, before its container ends. The stub's channel
       // closes as it exits, so whether that failure came first is timing.
       expect(events).toEqual([expect.objectContaining({ guardianPid, code: 1 }), "container exited"])
-    } finally {
-      await supervisor.dispose()
-    }
-  }, 30_000)
-
-  test("a guardian that dies ends its leases, so what it held settles without its answer", async () => {
-    const scratch = fixture("owned-guardian-ended-leases")
-    const marker = scratch.file("payload-ran")
-    const supervisor = createProcessSupervisor({ killGraceMs: 200, acknowledgeTimeoutMs: 4_000, guardianCommand: [process.execPath, "-e", DYING_GUARDIAN] })
-
-    try {
-      const generation = await supervisor.guardian.openGeneration()
-      const owned = await supervisor.spawnOwned([process.execPath, TARGET, marker, "--stubborn"])
-      scratch.guard(owned.pid)
-
-      // The container ends itself when the guardian dies. Nothing is left on
-      // a kill list that died with the guardian, so the container's ownership
-      // and the guardian's generation are both settled.
-      expect((await owned.exited).ownership).toBe("surrendered")
-      expect(await generation.close()).toEqual({ settled: true })
     } finally {
       await supervisor.dispose()
     }
@@ -618,7 +577,7 @@ describe("owned subprocess acquisition barriers", () => {
     expect(await Bun.file(marker).exists()).toBe(false)
   }, 60_000)
 
-  test("a host killed after the payload is running leaves no container or descendant behind", async () => {
+  test("a host killed after admission leaves no container, TERM-resistant payload or descendant behind", async () => {
     const scratch = fixture("owned-barrier-running")
     const marker = scratch.file("payload-ran")
     const { host, identities } = await stallAt("target-running", scratch, marker)

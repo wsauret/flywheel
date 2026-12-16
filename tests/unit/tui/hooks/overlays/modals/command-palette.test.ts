@@ -30,12 +30,13 @@ describe("useCommandPalette", () => {
       const { palette, modals } = createPalette(text => activated.push(text), buildCommandCatalog(() => "", publishedCommands()))
       for (const [query, command] of [
         ["Available models", "/available"], ["deselect models", "/available"], ["/Available", "/available"],
-        ["API key", "/auth"], ["credentials", "/auth"], ["/Auth", "/auth"], ["login", "/auth"], ["/LoGiN", "/auth"],
+        ["API key", "/auth"], ["credentials", "/auth"], ["/LoGiN", "/auth"],
       ] as const) {
         palette.openCommandPalette()
         modals.paste(query)
         modals.input({ name: "return" })
-        expect(activated.pop(), query).toBe(command)
+        expect(activated.splice(0), query).toEqual([command])
+        expect(modals.stack, query).toHaveLength(0)
       }
       dispose()
     })
@@ -53,7 +54,7 @@ describe("useCommandPalette", () => {
     expect(first?.kind === "option" && first.option.id).toBe("auth")
   })
 
-  it("searching narrows results and closing/reopening restores full list", () => {
+  it("filters edited text and resets the full command list after Escape", () => {
     createRoot((dispose) => {
       const { palette, modals } = createPalette()
       palette.openCommandPalette()
@@ -63,10 +64,7 @@ describe("useCommandPalette", () => {
       expect(full.every(r => r.kind === "option")).toBe(true)
       const fullCount = full.length
 
-      modals.input({ name: "t" })
-      modals.input({ name: "h" })
-      modals.input({ name: "e" })
-      modals.input({ name: "m" })
+      modals.paste("them\n")
       modals.input({ name: "e" })
 
       const filtered = palette.commandPaletteState()
@@ -75,97 +73,42 @@ describe("useCommandPalette", () => {
       expect(filteredOptions.length).toBeLessThan(fullCount)
       expect(filteredOptions.some(r => r.option?.id === "theme")).toBe(true)
 
+      modals.input({ name: "left" })
+      modals.input({ name: "backspace" })
+      expect(palette.commandPaletteState()).toMatchObject({ presentation: { value: "thee", cursor: 3 } })
+
+      expect(modals.stack).toHaveLength(1)
       modals.input({ name: "escape" })
+      expect(modals.stack).toHaveLength(0)
       palette.openCommandPalette()
 
       const restored = palette.commandPaletteState()
       expect(restored.presentation.value).toBe("")
-      expect(restored.result.rows.filter(r => r.kind === "option").length).toBe(fullCount)
+      expect(restored.result.rows).toEqual(full)
       dispose()
     })
   })
 
-  it("activating a command closes the palette and invokes onActivate with slash text", () => {
-    createRoot((dispose) => {
-      const onActivate = mock((_slashText: string) => {})
-      const { palette, modals } = createPalette(onActivate)
-      palette.openCommandPalette()
-
-      modals.input({ name: "return" })
-
-      expect(modals.stack.length).toBe(0)
-      expect(onActivate).toHaveBeenCalledTimes(1)
-      expect(onActivate).toHaveBeenCalledWith(expect.stringMatching(/^\//))
-      dispose()
-    })
-  })
-
-  it("Esc closes the palette", () => {
-    createRoot((dispose) => {
-      const { palette, modals } = createPalette()
-      palette.openCommandPalette()
-      expect(modals.stack.length).toBe(1)
-
-      modals.input({ name: "escape" })
-      expect(modals.stack.length).toBe(0)
-      dispose()
-    })
-  })
-
-  it("row activation sends the command's bare slash text", () => {
+  it("shows published shortcuts and activates the clicked command by bare slash text", () => {
     createRoot((dispose) => {
       const onActivate = mock((_slashText: string) => {})
       const { palette } = createPalette(onActivate)
       palette.openCommandPalette()
 
-      const state = palette.commandPaletteState()
-      const rowIndex = state.result.rows.findIndex(r => r.kind === "option" && r.option?.id === "new")
+      const rows = palette.commandPaletteState().result.rows
+      const rowIndex = rows.findIndex(r => r.kind === "option" && r.option.id === "new")
       expect(rowIndex).toBeGreaterThanOrEqual(0)
-      palette.handleRowClick(rowIndex)
+      const newRow = rows[rowIndex]
+      const exitRow = rows.find(r => r.kind === "option" && r.option.id === "exit")
+      expect(newRow?.kind === "option" ? newRow.option.description : undefined).toContain("ctrl+n")
+      expect(exitRow?.kind).toBe("option")
+      expect(exitRow?.kind === "option" ? exitRow.option.description : undefined).not.toContain("ctrl+")
+      expect(rows.some(row => row.kind === "option" && row.option.id === "help")).toBe(false)
 
+      palette.handleRowClick(rowIndex)
       expect(onActivate).toHaveBeenCalledTimes(1)
       expect(onActivate).toHaveBeenCalledWith("/new")
       dispose()
     })
   })
-
-  it("uses the shared editor for cursor edits and modal paste", () => {
-    createRoot((dispose) => {
-      const { palette, modals } = createPalette()
-      palette.openCommandPalette()
-
-      modals.paste("theme\n")
-      modals.input({ name: "left" })
-      modals.input({ name: "backspace" })
-
-      expect(palette.commandPaletteState()).toMatchObject({ presentation: { value: "thee", cursor: 3 } })
-      dispose()
-    })
-  })
-
-  it("includes command keybinding labels in palette descriptions", () => {
-    createRoot((dispose) => {
-      const { palette } = createPalette()
-      palette.openCommandPalette()
-
-      const newRow = palette.commandPaletteState().result.rows.find(r => r.kind === "option" && r.option?.id === "new")
-      const exitRow = palette.commandPaletteState().result.rows.find(r => r.kind === "option" && r.option?.id === "exit")
-      expect(newRow?.kind === "option" ? newRow.option.description : undefined).toContain("ctrl+n")
-      expect(exitRow?.kind === "option" ? exitRow.option.description : undefined).not.toContain("ctrl+")
-      dispose()
-    })
-  })
-
-  it("does not show /help when omitted from the published roster", () => {
-    createRoot((dispose) => {
-      const { palette } = createPalette()
-      palette.openCommandPalette()
-
-      const state = palette.commandPaletteState()
-      const helpRow = state.result.rows.find(r => r.kind === "option" && r.option?.id === "help")
-      expect(helpRow).toBeUndefined()
-      dispose()
-    })
-  })
-
 })

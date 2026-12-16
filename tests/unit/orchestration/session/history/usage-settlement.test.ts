@@ -274,29 +274,22 @@ describe("usage settlement", () => {
   test("does not retain a draft when checkpoint persistence fails", async () => {
     const failure = new Error("checkpoint failed")
     const { settlement, calls } = harness({ checkpointError: failure })
-    expect(settlement.checkpoint(draft)).rejects.toBe(failure)
+    await expect(settlement.checkpoint(draft)).rejects.toBe(failure)
     await settlement.settle(entry.attemptId, { served: true })
     expect(calls).toEqual(["checkpoint"])
-  })
-
-  test("continues publication after a duplicate append", async () => {
-    const { settlement, calls } = harness({ append: () => ({ kind: "duplicate" }) })
-    await settlement.checkpoint(draft)
-    await settlement.settle(entry.attemptId, { served: true })
-    expect(calls).toEqual(["checkpoint", "open", "append", "publish", "dispose"])
   })
 
   test("disposes the authority and stops publication on conflict", async () => {
     const conflict = new UsageEntryConflictError(entry.attemptId)
     const { settlement, calls } = harness({ append: () => { throw conflict } })
     await settlement.checkpoint(draft)
-    expect(settlement.settle(entry.attemptId, { served: true })).rejects.toBe(conflict)
+    await expect(settlement.settle(entry.attemptId, { served: true })).rejects.toBe(conflict)
     expect(calls).toEqual(["checkpoint", "open", "append", "dispose"])
   })
 
-  test("retains the checkpoint on publication failure", async () => {
+  test("attempts publication after a duplicate append and retains the checkpoint if publication fails", async () => {
     const failure = new Error("publish failed")
-    const { settlement, calls, cells, facts } = harness({ publishError: failure })
+    const { settlement, calls, cells, facts } = harness({ append: () => ({ kind: "duplicate" }), publishError: failure })
     await settlement.checkpoint(draft)
     await expect(settlement.settle(entry.attemptId, { served: true })).rejects.toBe(failure)
     expect(calls).toEqual(["checkpoint", "open", "append", "publish", "dispose"])
@@ -306,8 +299,8 @@ describe("usage settlement", () => {
 
   test("rejects invalid durable payload before opening an authority", async () => {
     const { settlement, calls } = harness()
-    expect(settlement.recover({ ...draft, unexpected: true })).rejects.toThrow()
-    expect(settlement.recover({ ...draft, turn: 0 })).rejects.toThrow()
+    await expect(settlement.recover({ ...draft, unexpected: true })).rejects.toThrow()
+    await expect(settlement.recover({ ...draft, turn: 0 })).rejects.toThrow()
     expect(calls).toEqual([])
   })
 

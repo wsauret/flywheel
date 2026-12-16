@@ -61,7 +61,7 @@ describe("runtime chat kernel readiness", () => {
     }
   })
 
-  test("the real actor commits before lazy runner capabilities and delivers after they resolve", async () => {
+  test("the real actor commits before lazy runner capabilities and drains both sends once in order after readiness", async () => {
     const paths = directories("deferred-supervisor")
     const ownership = createRuntimeOwnership(() => {})
     const kernel = await createRuntimeChatKernel(paths, ownership, fakeProjections().backgroundLane)
@@ -87,11 +87,18 @@ describe("runtime chat kernel readiness", () => {
     })
     try {
       const sessionId = await supervisor.openSessionRuntime()
-      await expect(supervisor.sendChat(sessionId, "before broad readiness")).resolves.toEqual({ ok: true })
+      await expect(Promise.all([
+        supervisor.sendChat(sessionId, "first"),
+        supervisor.sendChat(sessionId, "second"),
+      ])).resolves.toEqual([{ ok: true }, { ok: true }])
+      let drained = false
+      const settlement = supervisor.awaitAcceptedWork([sessionId]).then(() => { drained = true })
       const metadata = await kernel.manager.read(sessionId)
       expect(metadata?.kind).toBe("chat")
       if (!metadata || metadata.kind !== "chat") throw new Error("chat metadata was not materialized")
       expect(await durableBranchHasUserMessage({ conversationId: metadata.conversationId, sessionId, store: kernel.eventReader })).toBe(true)
+      expect(delivered).toEqual([])
+      expect(drained).toBe(false)
       capabilities.resolve({
         runnerLoader: createChatRunnerLoader({
           authAdmission,
@@ -107,7 +114,8 @@ describe("runtime chat kernel readiness", () => {
         childSessions: unusedChildSessionControl(),
       })
       await supervisor.ensureChatRunner(sessionId)
-      expect(delivered).toEqual(["before broad readiness"])
+      await settlement
+      expect(delivered).toEqual(["first", "second"])
     } finally {
       await supervisor.disposeAll()
       await ownership.releaseAcquired()

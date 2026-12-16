@@ -39,7 +39,7 @@ function countingReader(events: StoredFact[]) {
 }
 
 describe("projection registry", () => {
-  test("a second ask reuses the first projection instead of refolding", async () => {
+  test("a reused projection folds new facts without rereading history", async () => {
     const events = facts(5)
     const { reader, foldsFromZero } = countingReader(events)
     const build = () => heldProjection(reader, "counting:s1", () => createEventProjection(reader, counting))
@@ -48,52 +48,12 @@ describe("projection registry", () => {
     expect(foldsFromZero()).toBe(0)
     await first.replay()
     expect(first.getState().n).toBe(5)
-    const afterFirst = foldsFromZero()
+    expect(foldsFromZero()).toBe(1)
+    events.push(...facts(2, 5))
 
     for (let i = 0; i < 10; i += 1) expect(build()).toBe(first)
-    expect(foldsFromZero()).toBe(afterFirst)
-  })
-
-  test("a reused projection still folds facts committed since it was built", async () => {
-    const events = facts(3)
-    const { reader } = countingReader(events)
-    const build = () => heldProjection(reader, "counting:s1", () => createEventProjection(reader, counting))
-
-    expect((await build().replay()).n).toBe(3)
-    events.push(...facts(2, 3))
-    // replay, not getState: the registry owns lifetime, so asking for current
-    // state is what folds the suffix.
-    expect((await build().replay()).n).toBe(5)
-  })
-
-  test("different keys never share a projection", () => {
-    const { reader } = countingReader(facts(2))
-    const a = heldProjection(reader, "counting:a", () => createEventProjection(reader, counting))
-    const b = heldProjection(reader, "counting:b", () => createEventProjection(reader, counting))
-    expect(a).not.toBe(b)
-  })
-
-  test("different readers never share a projection", () => {
-    const one = countingReader(facts(2))
-    const two = countingReader(facts(2))
-    const a = heldProjection(one.reader, "counting:s1", () => createEventProjection(one.reader, counting))
-    const b = heldProjection(two.reader, "counting:s1", () => createEventProjection(two.reader, counting))
-    expect(a).not.toBe(b)
-  })
-
-  test("eviction under pressure is safe: a dropped entry rebuilds correctly", async () => {
-    const events = facts(4)
-    const { reader } = countingReader(events)
-    const build = (key: string) => heldProjection(reader, key, () => createEventProjection(reader, counting))
-
-    const first = build("counting:keep")
-    // Push well past the hold limit so the first entry is evicted.
-    for (let i = 0; i < 100; i += 1) build(`counting:filler-${i}`)
-    const rebuilt = build("counting:keep")
-
-    expect(rebuilt).not.toBe(first)
-    // Never wrong, only slower: the rebuild folds the same history.
-    expect((await rebuilt.replay()).n).toBe(4)
+    expect((await build().replay()).n).toBe(7)
+    expect(foldsFromZero()).toBe(1)
   })
 
   test("a pinned key survives churn past its family's bound until its last pin is released", () => {
@@ -163,41 +123,40 @@ describe("projection registry", () => {
     expect(build("conversation-tree:p4")).not.toBe(built[4]?.projection)
   })
 
-  test("a heavy family is held to a tighter bound than a light one", () => {
+  test("a light family survives heavy churn and rebuilds from history after its own eviction", async () => {
     // Measured on a real workspace: a budget projection is 10 KB and a
     // conversation tree 5 MB, so one count across both is either wasteful or
     // hundreds of megabytes. The key's family is what carries that difference.
     const { reader } = countingReader(facts(2))
     const build = (key: string) => heldProjection(reader, key, () => createEventProjection(reader, counting))
 
+    const firstLight = build("budget:s0")
     const firstHeavy = build("conversation-tree:c0")
     for (let i = 1; i <= 12; i += 1) build(`conversation-tree:c${i}`)
     // Past the heavy bound of eight, so the first one is gone.
     expect(build("conversation-tree:c0")).not.toBe(firstHeavy)
 
-    const firstLight = build("budget:s0")
+    expect(build("budget:s0")).toBe(firstLight)
     for (let i = 1; i <= 12; i += 1) build(`budget:s${i}`)
     // Well inside the default bound, so the same projection comes back.
     expect(build("budget:s0")).toBe(firstLight)
+    for (let i = 13; i <= 100; i += 1) build(`budget:s${i}`)
+    const rebuilt = build("budget:s0")
+    expect(rebuilt).not.toBe(firstLight)
+    expect((await rebuilt.replay()).n).toBe(2)
   })
 
   test("counts the projections it holds per family across readers, and only what it still holds", () => {
     const first = countingReader(facts(2)).reader
-    for (const reader of [first, countingReader(facts(2)).reader]) {
-      for (let i = 0; i < 3; i += 1) heldProjection(reader, `held-count:s${i}`, () => createEventProjection(reader, counting))
-    }
+    const second = countingReader(facts(2)).reader
+    const build = (reader: typeof first, key: string) => heldProjection(reader, key, () => createEventProjection(reader, counting))
+    const original = build(first, "held-count:s0")
+    expect(build(first, "held-count:s1")).not.toBe(original)
+    expect(build(second, "held-count:s0")).not.toBe(original)
+    expect(heldProjectionCounts().get("held-count")).toBe(3)
     releaseHeldProjection(first, "held-count:s0")
-    expect(heldProjectionCounts().get("held-count")).toBe(5)
+    expect(heldProjectionCounts().get("held-count")).toBe(2)
     expect(heldProjectionCounts().has("absent-family")).toBe(false)
   })
 
-  test("families never evict each other", () => {
-    const { reader } = countingReader(facts(2))
-    const build = (key: string) => heldProjection(reader, key, () => createEventProjection(reader, counting))
-
-    const budget = build("budget:s1")
-    // Churn a heavy family well past its bound; a different family is untouched.
-    for (let i = 0; i < 40; i += 1) build(`conversation-tree:c${i}`)
-    expect(build("budget:s1")).toBe(budget)
-  })
 })

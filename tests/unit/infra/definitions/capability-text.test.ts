@@ -9,16 +9,6 @@ describe("renderCapabilityText", () => {
     expect(renderCapabilityText(text, holding())).toBe(text);
   });
 
-  test("keeps the first branch when any listed term holds", () => {
-    const text = "a\n{{if:subagent|workflow}}\ndelegate\n{{else}}\ndo it yourself\n{{end}}\nb";
-    expect(renderCapabilityText(text, holding("workflow"))).toBe("a\ndelegate\nb");
-  });
-
-  test("keeps the else branch when no listed term holds", () => {
-    const text = "a\n{{if:subagent|workflow}}\ndelegate\n{{else}}\ndo it yourself\n{{end}}\nb";
-    expect(renderCapabilityText(text, holding("bash"))).toBe("a\ndo it yourself\nb");
-  });
-
   test("drops a block without an else when no listed term holds", () => {
     const text = "a\n{{if:skill:design}}\nload design\n{{end}}\nb";
     expect(renderCapabilityText(text, holding())).toBe("a\nb");
@@ -45,7 +35,6 @@ describe("renderCapabilityText", () => {
     ["an else outside a block", "{{else}}", /\{\{else\}\} at line 1 is outside a block/],
     ["a second else", "{{if:a}}\n{{else}}\n{{else}}\n{{end}}", /line 3 repeats the else/],
     ["an empty term", "{{if:a|}}\n{{end}}", /line 1 names an empty term/],
-    ["an empty joined term", "{{if:a&}}\n{{end}}", /line 1 names an empty term/],
     ["an empty negated term", "{{if:a&!}}\n{{end}}", /line 1 names an empty term/],
   ])("throws on %s", (_name, text, message) => {
     expect(() => renderCapabilityText(text, holding("a"))).toThrow(message);

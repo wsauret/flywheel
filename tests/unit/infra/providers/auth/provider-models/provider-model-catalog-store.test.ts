@@ -55,28 +55,20 @@ afterEach(() => {
 });
 
 describe("provider model catalog store", () => {
-  test("round-trips canonical account, lineage, wire identity, data use, and provider metadata", async () => {
-    const access = await profile();
-    expect(await writeProviderModelCatalog(catalog(access), { account, lineage }, [row], TEST_CATALOG_LIMITS)).toBe(true);
-    expect(readProviderModelCatalog(access, { account, lineage }, TEST_CATALOG_LIMITS)).toEqual([{
-      modelId: "gpt-5.5",
-      offerings: [{ wireModelId: "gpt-5.5-contributor", metadata: { wire: "exact" }, dataUse: "contributor", transport: "openai-responses", resolvedMetadata: row.offerings[0]?.resolvedMetadata }],
-    }]);
-    expect(readProviderModelCatalog(access, { account, lineage: "other" }, TEST_CATALOG_LIMITS)).toBeUndefined();
-    const encoded = access.readFile("provider-model-catalogs.json", 4096)?.toString("utf8") ?? "";
-    expect(encoded).not.toContain("credential");
-    expect(encoded).not.toContain("secret");
-    expect(encoded).toContain("resolvedMetadata");
-    access.close();
-  });
-
-  test("fences generation writes and deletes", async () => {
+  test("round-trips catalog rows and fences reads, writes and deletes by credential lineage", async () => {
     const access = await profile();
     expect(await writeProviderModelCatalog(catalog(access), { account, lineage: newerLineage }, [row], TEST_CATALOG_LIMITS)).toBe(false);
     expect(await writeProviderModelCatalog(catalog(access), { account, lineage }, [row], TEST_CATALOG_LIMITS)).toBe(true);
+    expect(readProviderModelCatalog(access, { account, lineage }, TEST_CATALOG_LIMITS)).toEqual([row]);
+    expect(readProviderModelCatalog(access, { account, lineage: newerLineage }, TEST_CATALOG_LIMITS)).toBeUndefined();
+    const encoded = access.readFile("provider-model-catalogs.json", 4096)!.toString("utf8");
+    expect(encoded).not.toContain("credential");
+    expect(encoded).not.toContain("test-key");
+    expect(encoded).not.toContain("test-token");
+
     access.writeFile("auth.json", JSON.stringify({ openai_api: { lineageId: newerLineage, credential: { type: "api_key", key: "test-key" } } }));
     expect(await deleteProviderModelCatalog(catalog(access), { account, lineage }, TEST_CATALOG_LIMITS)).toBe(false);
-    expect(readProviderModelCatalog(access, { account, lineage }, TEST_CATALOG_LIMITS)).toBeDefined();
+    expect(readProviderModelCatalog(access, { account, lineage }, TEST_CATALOG_LIMITS)).toEqual([row]);
     access.writeFile("auth.json", JSON.stringify({ openai_api: { lineageId: lineage, credential: { type: "api_key", key: "test-key" } } }));
     expect(await deleteProviderModelCatalog(catalog(access), { account, lineage }, TEST_CATALOG_LIMITS)).toBe(true);
     expect(readProviderModelCatalog(access, { account, lineage }, TEST_CATALOG_LIMITS)).toBeUndefined();
@@ -282,11 +274,11 @@ describe("provider model catalog store", () => {
     expect(Object.keys(readSavedProviderModels(access, { account, lineage }, TEST_CATALOG_LIMITS)?.refusals ?? {}).toSorted()).toEqual(["refused-wire", "served-wire"]);
 
     expect(await recordProviderModelAccess(catalog(access), { account, lineage }, 1, "refused-model", "refused-wire", "completed", TEST_CATALOG_LIMITS)).toBe(true);
-    expect(readSavedProviderModels(access, { account, lineage }, TEST_CATALOG_LIMITS)).toMatchObject({
+    const recovered = readSavedProviderModels(access, { account, lineage }, TEST_CATALOG_LIMITS);
+    expect(recovered).toMatchObject({
       audit: { dueIds: [], outcomes: { "refused-model": "completed", "served-model": "completed" } },
-      refusals: { "served-wire": { kind: "model", at } },
     });
-    expect(readSavedProviderModels(access, { account, lineage }, TEST_CATALOG_LIMITS)?.refusals).not.toHaveProperty("refused-wire");
+    expect(recovered?.refusals).toEqual({ "served-wire": { kind: "model", at } });
 
     // A refused extended window of the wire model ends the same way.
     const window = { kind: "extended-context", contextLimit: 200_000, at } as const;

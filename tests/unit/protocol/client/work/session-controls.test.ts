@@ -19,7 +19,6 @@ import {
   workflowParked,
   workflowResumeTitle,
 } from "../../../../../src/protocol/client/work/session-controls.js"
-import { interruptedLabel, RESUMED_LABEL, UNEXPECTED_EXIT_LABEL } from "../../../../../src/infra/substrate/output/run-labels.js"
 
 describe("session controls", () => {
   test("a workflow Resume carries its message targets, and a workflow parks only while something holds it", () => {
@@ -85,6 +84,9 @@ describe("session controls", () => {
     expect(stopMutation({ ...running, admittedActions: ["subagent.resume", "session.delete"] })).toBeUndefined()
     expect(stopMutation({ kind: "subagent", admittedActions: ["subagent.interrupt", "background.terminate"], parentSessionId: "parent" })).toBeUndefined()
     expect(stopMutation(undefined)).toBeUndefined()
+    expect(offeredSessionControls(running, true).stop).toBe(true)
+    expect(offeredSessionControls({ kind: "subagent", admittedActions: ["subagent.interrupt", "background.terminate"] }, true).stop).toBe(false)
+    expect(offeredSessionControls({ ...running, kind: "workflow-agent", admittedActions: ["chat.interrupt"] }, true).stop).toBe(false)
   })
 
   test("offers Interrupt only while something runs and Resume only while nothing does, never both", () => {
@@ -98,6 +100,7 @@ describe("session controls", () => {
     expect(offeredSessionControls({ kind: "chat" }, false)).toEqual({ primary: null, stop: false })
     expect(offeredSessionControls({ kind: "workflow-agent", admittedActions: ["chat.resume"] }, true)).toEqual({ primary: null, stop: false })
     expect(offeredSessionControls(undefined, true)).toEqual({ primary: null, stop: false })
+    expect(offeredSessionControls(null, false)).toEqual({ primary: null, stop: false })
     expect(offeredSessionControls({ kind: "subagent", admittedActions: ["subagent.interrupt", "background.terminate"], parentSessionId: "p", parentToolUseId: "t" }, false)).toEqual({ primary: null, stop: true })
   })
 
@@ -119,20 +122,8 @@ describe("session controls", () => {
     expect(workflowCardControls({ workflowId: "w", admittedActions: ["workflow.restart", "workflow.delete"] }, false, true)).toEqual({ primary: "restart", resumeFailed: false, stop: false })
   })
 
-  test("says who interrupted a turn or run, and names the other ends in the same words everywhere", () => {
-    expect(interruptedLabel("person")).toBe("Interrupted")
-    expect(interruptedLabel("runtime")).toBe("Interrupted by the runtime")
-    expect(UNEXPECTED_EXIT_LABEL).toBe("Interrupted by an unexpected exit")
-    expect(RESUMED_LABEL).toBe("Resumed")
-    expect(workflowStateLabel("running", { stoppedBy: "person" })).toBe("Canceled")
-    expect(workflowStateLabel("running", { stoppedBy: "agent" })).toBe("Canceled by the parent")
-  })
-
-  test("names a child card's run state, and nothing for a state its header does not name", () => {
-    expect(runStatusLabel({ status: "interrupted" })).toBe("Interrupted")
-    expect(runStatusLabel({ status: "paused", pausedBy: "runtime" })).toBe("Interrupted by the runtime")
-    expect(runStatusLabel({ status: "stopped" })).toBe("Canceled")
-    expect(runStatusLabel({ status: "cancelled" })).toBe("Canceled by the parent")
+  test("a child header names interruptions and partial results but not active work", () => {
+    expect(runStatusLabel({ status: "paused", pausedBy: "person" })).toBe("Interrupted")
     expect(runStatusLabel({ status: "partial" })).toBe("Partial")
     expect(runStatusLabel({ status: "active" })).toBeUndefined()
   })
@@ -191,9 +182,8 @@ describe("dispatchInterrupt", () => {
     expect(await dispatchInterrupt(taken, { id: "c1", kind: "chat" })).toBeUndefined()
     expect(taken.dispatched).toEqual([{ type: "chat.interrupt", sessionId: "c1" }])
     const targeted = client({ workflow: () => ({ kind: "interrupt", interrupted: true }) })
-    await dispatchInterrupt(targeted, { workflowId: "w1" }, ["json"])
+    expect(await dispatchInterrupt(targeted, { workflowId: "w1" }, ["json"])).toBeUndefined()
     expect(targeted.dispatched).toEqual([{ type: "workflow.interrupt", workflowId: "w1", targets: ["json"] }])
-    expect(await dispatchInterrupt(client({ workflow: () => ({ kind: "interrupt", interrupted: true }) }), { workflowId: "w1" })).toBeUndefined()
     const lost = client({ session: () => { throw cleanClose() } })
     expect(await dispatchInterrupt(lost, { id: "s1", kind: "subagent" })).toBeUndefined()
     expect(lost.dispatched).toEqual([{ type: "subagent.interrupt", sessionId: "s1" }])

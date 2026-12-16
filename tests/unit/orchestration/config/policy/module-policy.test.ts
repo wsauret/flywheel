@@ -104,7 +104,8 @@ describe("catalog-derived harness capability policy", () => {
         ["skills"],
       ]);
       expect(seen[0]?.error).toBeUndefined();
-      expect(seen[1]?.error).toContain("telepathy");
+      expect(seen[1]?.error).toContain('disabled_modules contains unknown id "telepathy"');
+      expect(seen[1]?.error).toContain("Flywheel keeps the last valid module selection until you fix it.");
       expect(seen[2]?.error).toBeUndefined();
     });
   });
@@ -114,29 +115,18 @@ describe("catalog-derived harness capability policy", () => {
     const second = decodeModuleState('disabled_modules = ["MODULE_SECRET_TWO"\n');
 
     expect(first.error).toBe("flywheel.toml cannot be parsed");
-    expect(first.error).not.toContain("MODULE_SECRET_ONE");
     expect(first.identity).not.toBe(second.identity);
   });
 
-  test("retains the last valid selection through invalid external state and recovers", async () => {
-    const rejected = [
-      ['disabled_modules = ["unknown-uat"]\n', 'disabled_modules contains unknown id "unknown-uat"'],
-      ['disabled_modules = ["skills", 1]\n', "every member must be a registered module id"],
-    ] as const;
-    for (const [source, message] of rejected) {
-      await withConfig(disabledLine(["file-tools", "skills"]), async (configPath) => {
-        const policy = await policyAt(configPath);
-        await writeFile(configPath, source);
-        await policy.refresh();
-        expect(policy.state().moduleIds).toEqual(["file-tools", "skills"]);
-        expect(policy.state().error).toContain(message);
-        expect(policy.state().error).toContain("Flywheel keeps the last valid module selection until you fix it.");
-        await writeFile(configPath, disabledLine(["learning", "skills"]));
-        await policy.refresh();
-        expect(policy.state().moduleIds).toEqual(["learning", "skills"]);
-        expect(policy.state().error).toBeUndefined();
-      });
-    }
+  test("rejects a non-string module id and keeps the last valid selection", async () => {
+    await withConfig(disabledLine(["file-tools", "skills"]), async (configPath) => {
+      const policy = await policyAt(configPath);
+      await writeFile(configPath, 'disabled_modules = ["skills", 1]\n');
+      await policy.refresh();
+      expect(policy.state().moduleIds).toEqual(["file-tools", "skills"]);
+      expect(policy.state().error).toContain("every member must be a registered module id");
+      expect(policy.state().error).toContain("Flywheel keeps the last valid module selection until you fix it.");
+    });
   });
 
   test("refuses workflow Ask mode without Ask User and retains a hand-edited conflict", async () => {

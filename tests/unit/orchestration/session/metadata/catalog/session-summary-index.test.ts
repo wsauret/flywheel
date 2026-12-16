@@ -15,12 +15,13 @@ interface SummaryIndexRef {
 }
 
 describe("session summary index", () => {
-  test("finishes warm reads only after ready data and remains bounded", async () => {
+  test("warm reads finish startup once and detect an independent write on the next head probe", async () => {
     const file = dbFile()
-    const source = sourceFor([usageV4Fact(1, "a", "one")]).source
-    await readyBudget(file, [usageV4Fact(1, "a", "one")], "a")
+    const facts = [usageV4Fact(1, "a", "one")]
+    const history = sourceFor(facts)
+    await readyBudget(file, facts, "a")
     const log = spyOn(DebugLog, "record").mockImplementation(() => {})
-    const index = acquireSessionSummaryIndex(file, source)
+    const index = acquireSessionSummaryIndex(file, history.source)
     try {
       expect((await index.readImmediate(["a"])).status).toBe("ready")
       expect(log.mock.calls.map(([record]) => record.type)).toEqual(["startup.started", "startup.finished"])
@@ -28,13 +29,19 @@ describe("session summary index", () => {
       await index.readImmediate(["a"])
       await index.replay()
       expect(log).toHaveBeenCalledTimes(2)
+
+      expect((await index.readImmediate(["a"])).summaries.get("a")?.budget?.totalCost).toBe(2)
+      history.append(usageV4Fact(2, "a", "two", 3))
+      expect((await index.readImmediate(["a"])).status).toBe("loading")
+      await index.replay()
+      expect((await index.readImmediate(["a"])).summaries.get("a")?.budget?.totalCost).toBe(5)
     } finally {
       await index.dispose()
       log.mockRestore()
     }
   })
 
-  test("does not finish at a fresh watermark when the ready read must rebuild", async () => {
+  test("waits for malformed budget data to rebuild before reporting startup ready", async () => {
     const file = dbFile()
     const facts = [usageV4Fact(1, "a", "one")]
     await readyBudget(file, facts, "a")
@@ -46,7 +53,9 @@ describe("session summary index", () => {
     try {
       expect((await index.readImmediate(["a"])).status).toBe("loading")
       expect(log.mock.calls.filter(([record]) => record.type === "startup.finished")).toHaveLength(0)
-      expect((await index.waitForTotals(["a"])).status).toBe("ready")
+      const rebuilt = await index.waitForTotals(["a"])
+      expect(rebuilt.status).toBe("ready")
+      expect(rebuilt.summaries.get("a")?.budget?.totalCost).toBe(2)
       expect(log.mock.calls.find(([record]) => record.type === "startup.finished")?.[0].payload).toMatchObject({ outcome: "ready", stages: { readyRead: { status: "failed", count: 2 } } })
     } finally {
       await index.dispose()
@@ -218,21 +227,6 @@ describe("session summary index", () => {
       expect(result.summaries.get("a")?.budget?.totalCost).toBe(6)
     } finally {
       await Promise.all([index.dispose(), other.dispose()])
-    }
-  })
-
-  test("observes an independent relevant write on the next head probe", async () => {
-    const history = sourceFor([usageV4Fact(1, "a", "one")])
-    const index = acquireSessionSummaryIndex(dbFile(), history.source)
-    try {
-      await index.replay()
-      expect((await index.readImmediate(["a"])).summaries.get("a")?.budget?.totalCost).toBe(2)
-      history.append(usageV4Fact(2, "a", "two", 3))
-      expect((await index.readImmediate(["a"])).status).toBe("loading")
-      await index.replay()
-      expect((await index.readImmediate(["a"])).summaries.get("a")?.budget?.totalCost).toBe(5)
-    } finally {
-      await index.dispose()
     }
   })
 
@@ -420,23 +414,6 @@ describe("session summary index", () => {
       const { summaries } = await index.replay().then(() => index.readImmediate(["a", "b"]))
       expect(summaries.get("a")?.budget).toMatchObject({ contextPromptTokens: 100, contextPercent: 10, compactionTriggerTokens: 850 })
       expect(summaries.get("b")?.budget).not.toHaveProperty("compactionTriggerTokens")
-    } finally {
-      await index.dispose()
-    }
-  })
-
-  test("rebuilds malformed stored budget state in place", async () => {
-    const file = dbFile()
-    const history = sourceFor([usageV4Fact(1, "a", "one")])
-    const index = acquireSessionSummaryIndex(file, history.source)
-    try {
-      await index.replay()
-      const tamper = new Database(file)
-      tamper.query("update session_summary_local set budget_json = '{' where session_id = 'a'").run()
-      tamper.close()
-      expect((await index.readImmediate(["a"])).status).toBe("loading")
-      await index.replay()
-      expect((await index.readImmediate(["a"])).summaries.get("a")?.budget?.totalCost).toBe(2)
     } finally {
       await index.dispose()
     }

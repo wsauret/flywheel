@@ -78,30 +78,24 @@ const refusingAccountPorts: Omit<Parameters<typeof createAccountModuleServiceOwn
 const episode: NotificationEpisodeInput = { type: "raise", occurrence: { sourceId: "probe:condition", title: "Probe", message: "A condition", severity: "warning", action: { kind: "open-settings" } } }
 
 describe("a synthetic module under the service contract", () => {
-  it("builds one service per enabled module in dependency order and delivers a kernel-raised episode through the seam", async () => {
+  it("builds the probe after its dependency and delivers episodes only once enabled", async () => {
     constructions.length = 0
-    const composition = composeModules(catalog)
+    let composition = composeModules(catalog, { disabledModuleIds: ["probe"] })
     const services = composeModuleProcessServices(catalog, () => composition.enabledModuleIds, kernel)
+    const notify = createNotifySeam(() => composeRealmModuleSnapshot({ moduleIds: composition.enabledModuleIds }, catalog), () => services.services)
+    services.reconcile()
+    expect(constructions).toEqual(["greeter"])
+    expect(services.services.get(probeService)).toBeUndefined()
+    await expect(notify(episode)).resolves.toBeUndefined()
+
+    composition = composeModules(catalog)
     services.reconcile()
     expect(constructions).toEqual(["greeter", "probe"])
     expect(services.instances.map(([id]) => id)).toEqual(["greeter", "probe"])
     expect(services.services.get(probeService)?.dependencyGreeting).toBe("hello")
 
-    const notify = createNotifySeam(() => composeRealmModuleSnapshot({ moduleIds: composition.enabledModuleIds }, catalog), () => services.services)
     await notify(episode)
     expect(services.services.get(probeService)?.received).toEqual([episode])
-  })
-
-  it("never constructs the service of a disabled module, and a raise while it is off settles at once", async () => {
-    constructions.length = 0
-    const composition = composeModules(catalog, { disabledModuleIds: ["probe"] })
-    const services = composeModuleProcessServices(catalog, () => composition.enabledModuleIds, kernel)
-    services.reconcile()
-    expect(constructions).toEqual(["greeter"])
-    expect(services.services.get(probeService)).toBeUndefined()
-
-    const notify = createNotifySeam(() => composeRealmModuleSnapshot({ moduleIds: composition.enabledModuleIds }, catalog), () => services.services)
-    await expect(notify(episode)).resolves.toBeUndefined()
   })
 
   it("builds only the portable services over the portable kernel, and settles their startup with every notice a person must act on", async () => {

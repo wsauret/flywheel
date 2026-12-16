@@ -11,13 +11,14 @@ interface Runtime {
 const deferred = <T>() => Promise.withResolvers<T>()
 
 describe("AccountService", () => {
-  test("an open requested before admission opens publishes no slot and claims and opens nothing until admission opens", async () => {
+  test("waits for admission before publishing a slot or claiming a project and keeps the hub until disposal", async () => {
     const events: string[] = []
     const service = createAccountService<Runtime>({
       canonicalizeProjectRoot: (root) => root,
       claimProject: async (root) => { events.push(`claim ${root}`); return () => {} },
       openProject: async (root) => { events.push(`open ${root}`); return { root, dispose: async () => {} } },
       recordTrustedAttach: async () => {},
+      startHub: () => ({ stop: () => { events.push("stop hub") } }),
     })
 
     const opened = service.open("/project")
@@ -31,6 +32,7 @@ describe("AccountService", () => {
     expect((await opened).root).toBe("/project")
     expect(events).toEqual(["claim /project", "open /project"])
     await service.dispose()
+    expect(events).toEqual(["claim /project", "open /project", "stop hub"])
   })
 
   test("closing admission refuses every open that waits for it, and the disposal settles", async () => {
@@ -90,44 +92,36 @@ describe("AccountService", () => {
     await service.dispose()
   })
 
-  test("reserves a closing root until disposal settles", async () => {
-    const closing = deferred<void>()
-    let opens = 0
-    const service = createAccountService<Runtime>({
-      canonicalizeProjectRoot: (root) => root,
-      openProject: async (root) => ({ root, dispose: async () => { await closing.promise } }),
-      recordTrustedAttach: async () => { opens += 1 },
-    })
-    service.openAdmission()
-
-    await service.open("/project")
-    const close = service.close("/project")
-    const reopened = service.open("/project")
-    await Promise.resolve()
-    expect(opens).toBe(1)
-    closing.resolve()
-    await close
-    await reopened
-    expect(opens).toBe(2)
-  })
-
-  test("runs work after a close while the claim holds and every open waits on its step, then releases the root and the claim", async () => {
+  test("a reopen waits for disposal and storage reclaim before taking the project claim", async () => {
     const events: string[] = []
+    const disposing = deferred<void>()
+    const disposed = deferred<void>()
+    const reclaiming = deferred<void>()
     const work = deferred<string>()
     const service = createAccountService<Runtime>({
       canonicalizeProjectRoot: (root) => root,
       claimProject: async () => { events.push("claim"); return () => { events.push("release") } },
-      openProject: async (root) => ({ root, dispose: async () => { events.push("dispose") } }),
+      openProject: async (root) => ({ root, dispose: async () => {
+        events.push("dispose")
+        disposing.resolve()
+        await disposed.promise
+      } }),
       recordTrustedAttach: async () => { events.push("open") },
     })
     service.openAdmission()
     await service.open("/project")
 
-    const answer = service.closeFor("/project", "storage reclaim", { step: "storage-reclaim" }, () => { events.push("work"); return work.promise })
-    for (let turn = 0; turn < 10; turn += 1) await Promise.resolve()
+    const answer = service.closeFor("/project", "storage reclaim", { step: "storage-reclaim" }, () => {
+      events.push("work")
+      reclaiming.resolve()
+      return work.promise
+    })
+    await disposing.promise
     const steps: StartupReached[] = []
     const reopened = service.open("/project", "client attach", (reached) => { steps.push(reached) })
-    await Bun.sleep(1)
+    expect(events).toEqual(["claim", "open", "dispose"])
+    disposed.resolve()
+    await reclaiming.promise
     expect(events).toEqual(["claim", "open", "dispose", "work"])
     expect(steps).toEqual([{ step: "storage-reclaim" }])
     expect(service.state("/project")).toBe("closing")
@@ -197,20 +191,5 @@ describe("AccountService", () => {
     await service.close("/project")
     expect(disposals).toBe(2)
     expect(service.state("/project")).toBeUndefined()
-  })
-
-  test("owns the fixed hub for the account-service lifetime", async () => {
-    let stopped = 0
-    const service = createAccountService<Runtime>({
-      canonicalizeProjectRoot: (root) => root,
-      openProject: async (root) => ({ root, dispose: async () => {} }),
-      recordTrustedAttach: async () => {},
-      startHub: () => ({ stop: () => { stopped += 1 } }),
-    })
-    service.openAdmission()
-
-    expect(stopped).toBe(0)
-    await service.dispose()
-    expect(stopped).toBe(1)
   })
 })

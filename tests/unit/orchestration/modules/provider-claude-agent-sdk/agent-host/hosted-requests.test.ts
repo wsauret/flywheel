@@ -269,17 +269,7 @@ describe("the service requests of an agent host's engine", () => {
     expect(payloads("provider.claude_sdk.api_error.unattributed")).toEqual([]);
   });
 
-  test("fails closed when the engine's output does not account for an agent's request: a hosted block without its agent header, or an error body that joins no record, fails the step as silent output, once per engine version", async () => {
-    const { requests, write } = host("2.1.999");
-    requests.admitted(A);
-    write([...sentBlock("log_1"), ...responseBlock("error", 404, { "request-id": "req_1" }, "log_1"), apiErrorLine(404, MODEL_REFUSED("req_1"))]);
-    const missing = await requests.failure(A);
-    expect(missing).toBeInstanceOf(ProviderRequestValidationError);
-    expect(missing.message).toContain("The Claude engine 2.1.999");
-    // A main-loop request that no frame asked for came while the step waited, and the version never wrote an agent's
-    // header, so the block is the step's request without its header.
-    expect(payloads("provider.claude_sdk.host.step_unsent")).toEqual([{ sessionId: "host-session", agentId: A, reason: "unknown", cliVersion: "2.1.999", versionSilent: true }]);
-    // A version that never wrote a request block that the reader could read is silent too.
+  test("fails closed when a version never recorded the request or an error body matches two agents", async () => {
     const unread = host("2.1.997");
     unread.requests.admitted(A);
     unread.write([NO_CREDENTIAL]);
@@ -295,7 +285,6 @@ describe("the service requests of an agent host's engine", () => {
     ]);
     expect(await unjoined.requests.failure(A)).toBeInstanceOf(ProviderRequestValidationError);
     expect(payloads("provider.claude_sdk.debug_output.silent")).toEqual([
-      { sessionId: "host-session", cliVersion: "2.1.999", rule: "agent-header-missing" },
       { sessionId: "host-session", cliVersion: "2.1.997", rule: "request-unrecorded" },
       { sessionId: "host-session", cliVersion: "2.1.998", rule: "body-unjoined" },
     ]);

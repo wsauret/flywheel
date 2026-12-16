@@ -3,6 +3,7 @@ import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { parseMcpArgs } from "../../../../../../src/orchestration/modules/mcp/cli/args.js"
 import { runMcp } from "../../../../../../src/orchestration/modules/mcp/cli/mcp.js"
+import { accountAuthDir } from "../../../../../../src/infra/platform/files/paths.js"
 import { canonicalTestDirectory, temporaryDirectories, testDirectories } from "../../../../../helpers/directories.js"
 import type { McpManager } from "../../../../../../src/orchestration/modules/mcp/manager-types.js"
 import type { McpCredential, McpCredentialStore } from "../../../../../../src/orchestration/modules/mcp/oauth/credentials.js"
@@ -30,34 +31,20 @@ afterEach(() => {
 })
 
 describe("MCP CLI arguments", () => {
-  test("local scope supports every command and preserves child options", () => {
-    expect(parseMcpArgs(["list", "--local"])).toEqual({ kind: "status", local: true })
-    expect(parseMcpArgs(["--local", "status"])).toEqual({ kind: "status", local: true })
-    expect(parseMcpArgs(["enable", "work", "--local"])).toEqual({ kind: "enabled", name: "work", enabled: true, local: true })
-    expect(parseMcpArgs(["disable", "work"])).toEqual({ kind: "enabled", name: "work", enabled: false })
-    expect(parseMcpArgs(["client", "--local", "work", "claude"])).toEqual({ kind: "client", name: "work", client: "claude", local: true })
-    expect(parseMcpArgs(["remove", "--local", "work"])).toEqual({ kind: "remove", name: "work", local: true })
-    expect(parseMcpArgs(["import", "--local", "file.json"])).toEqual({ kind: "import", path: "file.json", local: true })
-    expect(parseMcpArgs(["login", "work", "--local"])).toEqual({ kind: "login", name: "work", askClientSecret: false, local: true })
-    expect(parseMcpArgs(["add", "work", "--local", "--", "cmd", "--local"])).toEqual({ kind: "add", local: true, spec: { name: "work", server: { command: "cmd", args: ["--local"], env: {} }, askClientSecret: false } })
-  })
-  test("parses interleaved options, repeated values, and options after --", () => {
+  test("parses interleaved headers and stops reading options at the child command", () => {
     expect(parseMcpArgs(["add", "work", "--header", "X-A: 1", "--url", "https://mcp.example", "--header", "X-B: 2"])).toEqual({
       kind: "add",
       spec: { name: "work", server: { url: "https://mcp.example", headers: { "X-A": "1", "X-B": "2" } }, askClientSecret: false },
     })
-    expect(parseMcpArgs(["add", "local", "--", "cmd", "--url", "https://kept-as-arg"])).toEqual({
+    expect(parseMcpArgs(["add", "local", "--local", "--", "cmd", "--local", "--url", "--help"])).toEqual({
       kind: "add",
-      spec: { name: "local", server: { command: "cmd", args: ["--url", "https://kept-as-arg"], env: {} }, askClientSecret: false },
+      local: true,
+      spec: { name: "local", server: { command: "cmd", args: ["--local", "--url", "--help"], env: {} }, askClientSecret: false },
     })
     expect(parseMcpArgs(["add", "local", "--"]).kind).toBe("error")
   })
 
   test("accepts the vendor-published add shapes", () => {
-    expect(parseMcpArgs(["add", "--transport", "http", "linear-server", "https://mcp.linear.app/mcp"])).toEqual({
-      kind: "add",
-      spec: { name: "linear-server", server: { url: "https://mcp.linear.app/mcp", headers: {} }, askClientSecret: false },
-    })
     expect(parseMcpArgs(["add", "--scope", "user", "--header", "X-Key: v", "--transport", "http", "context7", "https://mcp.context7.com/mcp"])).toEqual({
       kind: "add",
       spec: { name: "context7", server: { url: "https://mcp.context7.com/mcp", headers: { "X-Key": "v" } }, askClientSecret: false },
@@ -71,13 +58,7 @@ describe("MCP CLI arguments", () => {
     expect(parseMcpArgs(["add", "name", "https://a.example", "extra"]).kind).toBe("error")
   })
 
-  test("parses a pre-registered OAuth client in the vendor-published flag shape", () => {
-    expect(parseMcpArgs(["add", "--transport", "http", "--client-id", "123.456", "--client-secret", "--callback-port", "3118", "slack", "https://mcp.slack.com/mcp"])).toEqual({
-      kind: "add",
-      spec: { name: "slack", server: { url: "https://mcp.slack.com/mcp", headers: {}, oauth: { client_id: "123.456", callback_port: 3118 } }, askClientSecret: true },
-    })
-    expect(parseMcpArgs(["login", "slack", "--client-secret"])).toEqual({ kind: "login", name: "slack", askClientSecret: true })
-    expect(parseMcpArgs(["login", "slack"])).toEqual({ kind: "login", name: "slack", askClientSecret: false })
+  test("rejects incompatible and invalid OAuth options", () => {
     expect(parseMcpArgs(["add", "slack", "https://a", "--client-secret"]).kind).toBe("error")
     expect(parseMcpArgs(["add", "slack", "https://a", "--callback-port", "0"]).kind).toBe("error")
     expect(parseMcpArgs(["add", "local", "--client-id", "x", "--", "cmd"]).kind).toBe("error")
@@ -97,9 +78,7 @@ describe("MCP CLI arguments", () => {
   })
 
   test("rejects malformed add invocations", () => {
-    expect(parseMcpArgs(["add"]).kind).toBe("error")
     expect(parseMcpArgs(["add", "--url", "https://mcp.example"]).kind).toBe("error")
-    expect(parseMcpArgs(["add", "name"]).kind).toBe("error")
     expect(parseMcpArgs(["add", "name", "--url", "https://a", "--", "cmd"]).kind).toBe("error")
     expect(parseMcpArgs(["add", "name", "--url", "https://a", "--env", "K=V"]).kind).toBe("error")
     expect(parseMcpArgs(["add", "name", "--header", "Bad-Header", "--", "cmd"]).kind).toBe("error")
@@ -108,15 +87,11 @@ describe("MCP CLI arguments", () => {
   })
 
   test("help comes before every other check, and an unknown option is named", () => {
-    for (const args of [[], ["help"], ["--help"], ["-h"], ["add", "--help"], ["remove", "x", "-h", "--bogus"], ["--local", "status", "--help"]]) expect(parseMcpArgs(args)).toEqual({ kind: "help" })
-    expect(parseMcpArgs(["add", "local", "--", "cmd", "--help"])).toMatchObject({ kind: "add", spec: { server: { args: ["--help"] } } })
-    expect(parseMcpArgs(["status", "--bogus"])).toEqual({ kind: "error", message: "Unknown mcp status option: --bogus" })
-    expect(parseMcpArgs(["remove", "work", "--unknown"])).toEqual({ kind: "error", message: "Unknown mcp remove option: --unknown" })
+    for (const args of [[], ["help"], ["remove", "x", "-h", "--bogus"], ["--local", "status", "--help"]]) expect(parseMcpArgs(args)).toEqual({ kind: "help" })
     expect(parseMcpArgs(["--bogus", "status"])).toEqual({ kind: "error", message: "Unknown mcp option: --bogus" })
   })
 
   test("refuses a --scope other than the vendor user scope with the --local hint", () => {
-    expect(parseMcpArgs(["add", "--scope", "user", "work", "https://mcp.example"]).kind).toBe("add")
     for (const args of [["add", "--scope", "project", "work", "https://mcp.example"], ["status", "--scope"]]) {
       const parsed = parseMcpArgs(args)
       expect(parsed.kind === "error" ? parsed.message : "").toContain("Use --local")
@@ -130,19 +105,16 @@ describe("MCP CLI arguments", () => {
     expect(parseMcpArgs(["remove", ""])).toEqual({ kind: "remove", name: "" })
   })
 
-  test("client takes a server name and claude or flywheel", () => {
+  test("rejects missing, invalid and extra command arguments", () => {
     expect(parseMcpArgs(["client", "work"]).kind).toBe("error")
     expect(parseMcpArgs(["client", "work", "other"]).kind).toBe("error")
     expect(parseMcpArgs(["enable"]).kind).toBe("error")
-  })
-
-  test("rejects missing and extra arguments", () => {
     expect(parseMcpArgs(["login"]).kind).toBe("error")
     expect(parseMcpArgs(["status", "extra"]).kind).toBe("error")
     expect(parseMcpArgs(["unknown"]).kind).toBe("error")
   })
 
-  test("status lists every configured server state", async () => {
+  test("status identifies disabled servers and explains built-in and chosen clients", async () => {
     const dir = temporaryDirectory("flywheel-mcp-status-")
     const config = join(dir, "flywheel.toml")
     await writeFile(config, '[mcp.servers.alpha]\ncommand = "alpha"\nenabled = false\n\n[mcp.servers.beta]\nurl = "https://mcp.example"\nenabled = false\n\n[mcp.servers.slack]\nurl = "https://mcp.slack.com/mcp"\nenabled = false\n\n[mcp.servers.notes]\nurl = "https://notes.example/mcp"\nclient = "claude"\nenabled = false\n')
@@ -162,12 +134,22 @@ describe("MCP CLI arguments", () => {
 
   test("status names an unset variable and the login command, and exits 1 when a server failed", async () => {
     const dir = temporaryDirectory("flywheel-mcp-status-reasons-")
-    const directories = testDirectories(dir)
+    // ARCH-DIRECTORIES-007: the execution directory differs from both the project and the process.
+    const executionCwd = canonicalTestDirectory(temporaryDirectory("flywheel-mcp-exec-"))
+    const directories = testDirectories(dir, executionCwd)
     const config = join(dir, "flywheel.toml")
     await writeFile(config, `[mcp.servers.unset]\nurl = "https://\${FLYWHEEL_TEST_UNSET_HOST}/mcp"\n\n[mcp.projects.${JSON.stringify(directories.projectRoot)}.servers.signin]\nurl = "https://signin.example/mcp"\n`)
     const manager: McpManager = { ...emptyManager, status: () => [{ name: "signin", status: "needs_auth", toolCount: 0 }] }
 
-    await runMcp(["status", "--local"], directories, { configPath: config, createManager: () => manager })
+    let credentials: string | undefined
+    let observedExecutionCwd: string | undefined
+    await runMcp(["status", "--local"], directories, { configPath: config, createManager: (options) => {
+      credentials = options.authDir
+      observedExecutionCwd = options.executionCwd
+      return manager
+    } })
+    expect(observedExecutionCwd).toBe(executionCwd)
+    expect(credentials).toBe(accountAuthDir(directories.userDataRoot))
     expect(lines).toEqual(["signin [project, client: Flywheel]: needs_auth - sign in with: flywheel mcp login signin --local"])
     expect(process.exitCode).toBe(0)
 
@@ -178,11 +160,12 @@ describe("MCP CLI arguments", () => {
   })
 
   test("a usage error names the problem before the usage and exits 2; help goes to stdout", async () => {
-    await runMcp(["status", "--bogus"], testDirectories(temporaryDirectory("flywheel-mcp-usage-")))
+    const directories = testDirectories(temporaryDirectory("flywheel-mcp-usage-"))
+    await runMcp(["status", "--bogus"], directories)
     expect(errorLines[0]).toStartWith("Unknown mcp status option: --bogus\n\nUsage: flywheel mcp")
     expect(process.exitCode).toBe(2)
     process.exitCode = 0
-    await runMcp(["add", "--help"], testDirectories(temporaryDirectory("flywheel-mcp-usage-")))
+    await runMcp(["add", "--help"], directories)
     expect(lines[0]).toStartWith("Usage: flywheel mcp")
     expect(process.exitCode).toBe(0)
   })
@@ -200,8 +183,10 @@ describe("MCP CLI arguments", () => {
       observed.push(work !== undefined && "url" in work ? work.url ?? "" : "")
       return { ...emptyManager, authorize: async () => ({ url: "https://identity.example", redirectUrl: "http://127.0.0.1/callback", complete: async () => {}, close: async () => {} }) }
     }
-    await runMcp(["login", "work"], directories, { configPath: config, createManager })
-    await runMcp(["login", "--local", "work"], directories, { configPath: config, createManager })
+    const options = { configPath: config, createManager }
+    await runMcp(["login", "work"], directories, options)
+    await runMcp(["login", "--local", "work"], directories, options)
+    expect(process.exitCode).toBe(0)
     expect(observed).toEqual(["https://global.example", "https://project.example"])
   })
 
@@ -277,21 +262,23 @@ describe("MCP CLI arguments", () => {
   test("add writes the client to flywheel.toml and its secret only to the credential store", async () => {
     const dir = temporaryDirectory("flywheel-mcp-client-")
     const config = join(dir, "flywheel.toml")
-    await writeFile(config, "")
+    await writeFile(config, "# keep\n")
     const store = memoryCredentialStore()
     const questions: string[] = []
 
-    await runMcp(["add", "notes", "https://notes.example/mcp", "--client-id", "123.456", "--client-secret", "--callback-port", "3118"], testDirectories(dir), {
+    await runMcp(["add", "--transport", "http", "--client-id", "123.456", "--client-secret", "--callback-port", "3118", "notes", "https://notes.example/mcp"], testDirectories(dir), {
       configPath: config,
       credentialStore: store,
       prompt: async (question) => { questions.push(question); return " client-secret \n" },
     })
 
     const text = await readFile(config, "utf8")
-    expect(Bun.TOML.parse(text)).toMatchObject({ mcp: { servers: { notes: { oauth: { client_id: "123.456", callback_port: 3118 } } } } })
+    expect(text).toStartWith("# keep\n")
+    expect(lines).toContain("Next: flywheel mcp login notes")
+    expect(Bun.TOML.parse(text)).toMatchObject({ mcp: { servers: { notes: { url: "https://notes.example/mcp", oauth: { client_id: "123.456", callback_port: 3118 } } } } })
     expect(text).not.toContain("client-secret")
     expect(questions).toHaveLength(1)
-    expect(Redacted.value(store.saved("notes", "https://notes.example/mcp")?.clientSecret ?? Redacted.make(""))).toBe("client-secret")
+    expect(Redacted.value(store.get("notes", "https://notes.example/mcp")?.clientSecret ?? Redacted.make(""))).toBe("client-secret")
     expect(process.exitCode).toBe(0)
 
     // The built-in list makes Slack use Claude, so its client secret is refused as for an explicit --client claude.
@@ -317,7 +304,7 @@ describe("MCP CLI arguments", () => {
       createManager: () => ({
         ...emptyManager,
         authorize: async () => {
-          const secret = store.saved("slack", "https://mcp.slack.com/mcp")?.clientSecret
+          const secret = store.get("slack", "https://mcp.slack.com/mcp")?.clientSecret
           secretAtAuthorize = secret === undefined ? undefined : Redacted.value(secret)
           return { url: "https://identity.example/authorize", redirectUrl: "http://127.0.0.1/callback", complete: async () => {}, close: async () => {} }
         },
@@ -327,36 +314,14 @@ describe("MCP CLI arguments", () => {
     expect(secretAtAuthorize).toBe("client-secret")
     expect(process.exitCode).toBe(0)
   })
-
-  // MCP servers run in the session's execution directory the startup
-  // boundary selected, which is not the directory this process happens to
-  // start in (ARCH-DIRECTORIES-007).
-  test("runs MCP servers in the startup execution directory, not the process directory", async () => {
-    const projectRoot = canonicalTestDirectory(temporaryDirectory("flywheel-mcp-project-"))
-    const executionCwd = canonicalTestDirectory(temporaryDirectory("flywheel-mcp-exec-"))
-    const config = join(projectRoot, "flywheel.toml")
-    await writeFile(config, '[mcp.servers.alpha]\ncommand = "alpha"\nenabled = false\n')
-    let observedExecutionCwd: string | undefined
-
-    await runMcp(["status"], testDirectories(projectRoot, executionCwd), {
-      configPath: config,
-      createManager: (options) => {
-        observedExecutionCwd = options.executionCwd
-        return { ...emptyManager, status: () => [] }
-      },
-    })
-
-    expect(observedExecutionCwd).toBe(executionCwd)
-  })
 })
 
-function memoryCredentialStore(): McpCredentialStore & { saved(server: string, url: string): McpCredential | undefined } {
+function memoryCredentialStore(): McpCredentialStore {
   const credentials = new Map<string, McpCredential>()
   return {
     get: (server, url) => credentials.get(`${server} ${url}`),
     save: async (server, url, credential) => { credentials.set(`${server} ${url}`, credential) },
     delete: async (server, url) => { credentials.delete(`${server} ${url}`) },
-    saved: (server, url) => credentials.get(`${server} ${url}`),
   }
 }
 

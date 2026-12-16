@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, mock, spyOn } from "bun:test"
+import { describe, expect, it, mock, spyOn } from "bun:test"
 import { heapStats } from "bun:jsc"
 import { DebugLog } from "../../../../../src/infra/diagnostics/debug-log.js"
 import { EventBus, createEmit } from "../../../../../src/infra/substrate/events/event-bus.js"
@@ -27,42 +27,27 @@ function agentRunStartedEvent(sessionId: string): FlywheelEvent {
 }
 
 describe("EventBus", () => {
-  let bus: EventBus
-
-  beforeEach(() => {
-    bus = new EventBus()
-  })
-
-  it("typed and wildcard subscribers receive emitted events after drain", async () => {
+  it("unsubscribe stops typed delivery while the wildcard still receives both events", async () => {
+    const bus = new EventBus()
     const typed: FlywheelEvent[] = []
     const wildcard: FlywheelEvent[] = []
     bus.subscribe((event) => wildcard.push(event))
-    bus.subscribeToType("workflow.run.initialized", (event) => typed.push(event), { deliveryClass: "ui", label: "typed-test" })
-
-    const event = makeEvent()
-    bus.emit(event)
+    const unsubscribe = bus.subscribeToType("workflow.run.initialized", (event) => typed.push(event), { deliveryClass: "ui", label: "typed-test" })
+    const first = makeEvent("first")
+    const second = makeEvent("second")
+    bus.emit(first)
     await bus.drain()
-
-    expect(typed).toEqual([event])
-    expect(wildcard).toEqual([event])
-  })
-
-  it("drain waits for async subscriber completion", async () => {
-    const completed: string[] = []
-    bus.subscribeToType("workflow.run.initialized", async (event) => {
-      await Promise.resolve()
-      completed.push(event.sessionId)
-    }, { deliveryClass: "durable", label: "async-test" })
-
-    bus.emit(makeEvent("async"))
-    const result = await bus.drain()
-
-    expect(result).toEqual({ kind: "drained" })
-    expect(completed).toEqual(["async"])
+    unsubscribe()
+    bus.emit(second)
+    await bus.drain()
+    expect(typed).toEqual([first])
+    expect(wildcard).toEqual([first, second])
   })
 
   it("subscribeToTypes preserves cross-type order for async listeners", async () => {
+    const bus = new EventBus()
     const started: string[] = []
+    const completed: string[] = []
     let releaseFirst: () => void = () => {}
     const firstReleased = new Promise<void>((resolve) => { releaseFirst = resolve })
 
@@ -71,22 +56,26 @@ describe("EventBus", () => {
       if (event.sessionId === "first") {
         await firstReleased
       }
+      completed.push(event.sessionId)
     }, { deliveryClass: "durable", label: "ordered-types-test" })
 
     bus.emit(makeEvent("first"))
     bus.emit(agentRunStartedEvent("second"))
-    const blocked = await bus.drain({ classes: ["durable"], timeoutMs: 10 })
-    expect(blocked.kind).toBe("timed_out")
-
-    expect(started).toEqual(["workflow.run.initialized:first"])
-
-    releaseFirst()
-    await bus.drain()
+    try {
+      const blocked = await bus.drain({ classes: ["durable"], timeoutMs: 10 })
+      expect(blocked.kind).toBe("timed_out")
+      expect(started).toEqual(["workflow.run.initialized:first"])
+    } finally {
+      releaseFirst()
+    }
+    expect(await bus.drain()).toEqual({ kind: "drained" })
 
     expect(started).toEqual(["workflow.run.initialized:first", "agent.run.started:second"])
+    expect(completed).toEqual(["first", "second"])
   })
 
   it("type groups do not retain unrelated events behind a blocked listener", async () => {
+    const bus = new EventBus()
     let release!: () => void
     const blocked = new Promise<void>((resolve) => { release = resolve })
     bus.subscribeToTypes(["workflow.run.initialized"], () => blocked, { deliveryClass: "durable" })
@@ -218,19 +207,8 @@ describe("EventBus", () => {
     expect(constrained.waitForCapacity()).toBeUndefined()
   })
 
-  it("unsubscribe stops later delivery", async () => {
-    const received: FlywheelEvent[] = []
-    const unsub = bus.subscribeToType("workflow.run.initialized", (event) => received.push(event), { deliveryClass: "ui", label: "typed-test" })
-    bus.emit(makeEvent("first"))
-    await bus.drain()
-    unsub()
-    bus.emit(makeEvent("second"))
-    await bus.drain()
-
-    expect(received.map((event) => event.sessionId)).toEqual(["first"])
-  })
-
   it("subscriber failures are isolated and the throwing subscriber stays alive", async () => {
+    const bus = new EventBus()
     const throwing: string[] = []
     const other: string[] = []
     let fail = true
@@ -252,6 +230,7 @@ describe("EventBus", () => {
   })
 
   it("direct critical subscribers run in the emit tick", () => {
+    const bus = new EventBus()
     const received: string[] = []
     bus.subscribeToType("workflow.run.initialized", (event) => received.push(event.sessionId), { delivery: "direct", deliveryClass: "critical", label: "direct" })
 
@@ -284,6 +263,7 @@ describe("EventBus", () => {
   })
 
   it("createEmit builds the internal event envelope", async () => {
+    const bus = new EventBus()
     const emit = createEmit(bus)
     const received: FlywheelEvent[] = []
     bus.subscribeToType("agent.run.started", (event) => received.push(event), { deliveryClass: "ui", label: "agent-started-test" })

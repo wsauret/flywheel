@@ -22,7 +22,7 @@ const GiB = 1024 ** 3
 const preview = { storeBytes: 5 * GiB, reclaimableBytes: 2 * GiB, freeBytes: 16 * GiB, neededBytes: 3 * GiB }
 const refused = { kind: "refused" as const, reason: "busy" as const, message: "A reclaim already runs." }
 
-test("the preview shows the store, and a confirmed run sends one reclaim and keeps its nodes as the last run changes", async () => {
+test("a confirmed reclaim runs once and updates the last run and preview in place", async () => {
   const mounted = mountReclaimStorage({ preview, view: { usage: null, lastReclaim: { outcome: refused, at: 1 } } })
   try {
     await mounted.settle()
@@ -34,9 +34,8 @@ test("the preview shows the store, and a confirmed run sends one reclaim and kee
     const last = mounted.row("Last run")
     const confirm = mounted.button("Reclaim storage")
     assert.ok(last && confirm)
-    mounted.publish({ usage: null, lastReclaim: { outcome: { kind: "reclaimed", beforeBytes: 4 * GiB, afterBytes: GiB, rowsDeleted: 9 }, at: 2 } })
-    assert.equal(mounted.row("Last run"), last)
-    assert.match(mounted.text(), /Last runReclaimed 3\.0 GiB: 4\.0 GiB to 1\.0 GiBreclaimed 3\.0 GiB/)
+    const store = mounted.row("Store")
+    assert.ok(store)
     mounted.click("Reclaim storage")
     mounted.click("Reclaim storage")
     await mounted.settle()
@@ -44,22 +43,13 @@ test("the preview shows the store, and a confirmed run sends one reclaim and kee
     assert.equal(mounted.button("Reclaim storage"), confirm)
     assert.equal(confirm.properties.disabled, true)
     assert.match(mounted.text(), /Reclaiming storage\. The project opens again when it is done\./)
-  } finally { mounted.dispose() }
-})
 
-test("when the run's outcome lands, the preview reads again and the sizes and confirmation patch in place", async () => {
-  const mounted = mountReclaimStorage({ preview })
-  try {
-    await mounted.settle()
-    mounted.click("Reclaim storage")
-    await mounted.settle()
-    const confirm = mounted.button("Reclaim storage")
-    const store = mounted.row("Store")
-    assert.equal(confirm?.properties.disabled, true)
     mounted.measure({ ...preview, storeBytes: 3 * GiB, reclaimableBytes: 0 })
     const after = { usage: { storeBytes: 3 * GiB, reclaimableBytes: 0 }, lastReclaim: { outcome: { kind: "reclaimed" as const, beforeBytes: 5 * GiB, afterBytes: 3 * GiB, rowsDeleted: 4 }, at: 2 } }
     mounted.publish(after)
     await mounted.settle()
+    assert.equal(mounted.row("Last run"), last)
+    assert.match(mounted.text(), /Last runReclaimed 2\.0 GiB: 5\.0 GiB to 3\.0 GiBreclaimed 2\.0 GiB/)
     assert.match(mounted.text(), /Store3\.0 GiB/)
     assert.match(mounted.text(), /Reclaimable0 B/)
     assert.doesNotMatch(mounted.text(), /Reclaiming storage\./)

@@ -2,7 +2,7 @@ import { buildMutationDiff, type MutationDiff } from "../../../../src/infra/subs
 import { parseSchema, safeParse } from "../../../helpers/schema-assertions.js";
 import { temporaryDirectories } from "../../../helpers/directories.js";
 import { describe, expect, it } from "bun:test";
-import type { ContentBlock } from "../../../../src/infra/providers/llm/conversation/conversation-message";
+import type { ContentBlock, ConversationMessage } from "../../../../src/infra/providers/llm/conversation/conversation-message";
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types";
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths";
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store";
@@ -31,8 +31,10 @@ const DIFF: MutationDiff = JSON.parse(JSON.stringify(buildMutationDiff([
 ])));
 
 describe("ConversationEntrySchema", () => {
-  it("requires every entry to carry id, parentId, timestamp, and kind", () => {
+  it("rejects a message without an entry id", () => {
     const result = safeParse(ConversationEntrySchema, {
+      parentId: null,
+      timestamp: baseFields.timestamp,
       kind: "message",
       message: { kind: "user", content: "hi" },
     });
@@ -43,16 +45,6 @@ describe("ConversationEntrySchema", () => {
     const result = safeParse(ConversationEntrySchema, {
       ...baseFields,
       kind: "not_a_real_kind",
-    });
-    expect(result.success).toBe(false);
-  });
-
-  it("rejects malformed entries even when they have the right kind", () => {
-    const result = safeParse(ConversationEntrySchema, {
-      ...baseFields,
-      kind: "label",
-      label: "ok",
-      // missing targetId
     });
     expect(result.success).toBe(false);
   });
@@ -104,7 +96,7 @@ describe("MessageEntrySchema", () => {
       message: {
         kind: "user",
         content: [{
-          type: "tool.result.recorded",
+          type: "tool_result",
           tool_use_id: "toolu_1",
           content: [{ type: "text", text: "out" }],
         }],
@@ -153,28 +145,23 @@ describe("MessageEntrySchema", () => {
     expect(result.success).toBe(false);
   });
 
-  it("persists thinking content blocks verbatim for provider replay", () => {
-    const entry = parseSchema(MessageEntrySchema, {
-      ...baseFields,
-      kind: "message",
-      message: { kind: "assistant", content: [{ type: "thinking", thinking: "chain", signature: "sig-1" }, { type: "text", text: "done" }] },
-    });
-    expect(entry.message.content).toEqual([{ type: "thinking", thinking: "chain", signature: "sig-1" }, { type: "text", text: "done" }]);
-  });
-
-  it("persists reasoning content blocks verbatim for provider replay", () => {
+  it("preserves encrypted reasoning and its serving attribution for replay", () => {
     const block: ContentBlock = {
       type: "reasoning",
       id: "rs_1",
       encrypted_content: "ciphertext",
       summary: [{ type: "summary_text", text: "plan" }],
     };
-    const entry = parseSchema(MessageEntrySchema, {
-      ...baseFields,
-      kind: "message",
-      message: { kind: "assistant", content: [block, { type: "text", text: "done" }] },
-    });
-    expect(entry.message.content).toEqual([block, { type: "text", text: "done" }]);
+    const message: ConversationMessage = {
+      kind: "assistant",
+      content: [block, { type: "text", text: "done" }],
+      accessProvider: "github_copilot",
+      provider: "openai",
+      api: "openai-responses",
+      model: "gpt-5-mini",
+    };
+    const entry = parseSchema(MessageEntrySchema, { ...baseFields, kind: "message", message });
+    expect(entry.message).toEqual(message);
   });
 
   it("drops the rawItem that builds before 2026-10-06 stored on a reasoning block", () => {
@@ -186,27 +173,10 @@ describe("MessageEntrySchema", () => {
     });
     expect(entry.message.content).toEqual([{ type: "reasoning", id: "rs_1", encrypted_content: "ciphertext" }]);
   });
-
-  it("persists assistant serving attribution for the replay gates", () => {
-    const entry = parseSchema(MessageEntrySchema, {
-      ...baseFields,
-      kind: "message",
-      message: {
-        kind: "assistant",
-        content: "done",
-        accessProvider: "github_copilot",
-        provider: "openai",
-        api: "openai-responses",
-        model: "gpt-5-mini",
-      },
-    });
-    expect(entry.message).toMatchObject({ accessProvider: "github_copilot", provider: "openai", api: "openai-responses", model: "gpt-5-mini" });
-  });
-
 });
 
 describe("review notice mutations on a system message", () => {
-  it("keeps every reported write, including a repeated action on one skill", () => {
+  it("keeps ordered writes to one skill and a creation without a mutation artifact", () => {
     const entry = parseSchema(MessageEntrySchema, {
       ...baseFields,
       kind: "message",
@@ -216,6 +186,7 @@ describe("review notice mutations on a system message", () => {
         reviewMutations: [
           { name: "provider-quirks", action: "patched", reach: "project", mutation: DIFF },
           { name: "provider-quirks", action: "support_file", reach: "project", mutation: DIFF },
+          { name: "new-package", action: "created", reach: "global" },
         ],
       },
     });
@@ -224,22 +195,8 @@ describe("review notice mutations on a system message", () => {
     expect(entry.message.reviewMutations).toEqual([
       { name: "provider-quirks", action: "patched", reach: "project", mutation: DIFF },
       { name: "provider-quirks", action: "support_file", reach: "project", mutation: DIFF },
+      { name: "new-package", action: "created", reach: "global" },
     ]);
-  });
-
-  it("accepts a write that published no artifact", () => {
-    const entry = parseSchema(MessageEntrySchema, {
-      ...baseFields,
-      kind: "message",
-      message: {
-        kind: "system",
-        content: "Created skill: `new-package`.",
-        reviewMutations: [{ name: "new-package", action: "created", reach: "global" }],
-      },
-    });
-
-    if (entry.message.kind !== "system" || "contentRepair" in entry.message) throw new Error("expected system notice message");
-    expect(entry.message.reviewMutations?.[0]?.mutation).toBeUndefined();
   });
 
   it("reads a legacy system message with no review mutations", () => {
@@ -287,32 +244,10 @@ describe("review notice mutations on a system message", () => {
 });
 
 describe("CompactionEntrySchema", () => {
-  it("captures summary, retainedMessages, sourceLeafId, and token counts", () => {
-    const entry = parseSchema(CompactionEntrySchema, {
-      ...baseFields,
-      kind: "compaction",
-      summary: "earlier work",
-      retainedMessages: [{ kind: "user", content: "keep this" }],
-      sourceLeafId: "deadbeef",
-      tokensBefore: 1234,
-      tokensAfter: 210,
-    });
-    if (entry.mode === "reset") throw new Error("expected summary");
-    expect(entry.retainedMessages).toEqual([{ kind: "user", content: "keep this" }]);
-    expect(entry.sourceLeafId).toBe("deadbeef");
-    expect(entry.tokensBefore).toBe(1234);
-    expect(entry.tokensAfter).toBe(210);
-  });
-
-  it("requires retainedMessages and sourceLeafId", () => {
-    const result = safeParse(CompactionEntrySchema, {
-      ...baseFields,
-      kind: "compaction",
-      summary: "earlier work",
-      tokensBefore: 1234,
-      tokensAfter: 210,
-    });
-    expect(result.success).toBe(false);
+  it("requires retained messages and a source leaf for a summary", () => {
+    const base = { ...baseFields, kind: "compaction", summary: "earlier work", tokensBefore: 1234, tokensAfter: 210 };
+    expect(safeParse(CompactionEntrySchema, { ...base, sourceLeafId: "deadbeef" }).success).toBe(false);
+    expect(safeParse(CompactionEntrySchema, { ...base, retainedMessages: [] }).success).toBe(false);
   });
 
   it("persists only non-empty user text retained messages", () => {
@@ -420,12 +355,9 @@ describe("entry shapes that no current build writes", () => {
 });
 
 describe("LeafEntrySchema", () => {
-  it("accepts a null target so the tree can move back to the root", () => {
-    const entry = parseSchema(LeafEntrySchema, {
-      ...baseFields,
-      kind: "leaf",
-      targetId: null,
-    });
-    expect(entry.targetId).toBeNull();
+  it("requires a target but accepts null for the root", () => {
+    const leaf = { ...baseFields, kind: "leaf" };
+    expect(safeParse(ConversationEntrySchema, leaf).success).toBe(false);
+    expect(parseSchema(LeafEntrySchema, { ...leaf, targetId: null }).targetId).toBeNull();
   });
 });

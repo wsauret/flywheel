@@ -36,13 +36,18 @@ function repositoryOf(projectRoot: string): string | undefined {
 }
 
 describe("the repository that contains a project", () => {
-  test("a repository root is the repository of every directory under it", () => {
+  test("absolute, relative and nested paths resolve to the nearest repository root", () => {
     const root = repository()
-    const nested = join(root, "packages", "cli", "src")
+    const inner = join(root, "packages", "cli")
+    const nested = join(inner, "src")
     mkdirSync(nested, { recursive: true })
 
     expect(repositoryOf(nested)).toBe(root)
     expect(repositoryOf(root)).toBe(root)
+    expect(repositoryOf(relative(process.cwd(), root))).toBe(root)
+
+    mkdirSync(join(inner, ".git"))
+    expect(repositoryOf(nested)).toBe(inner)
   })
 
   test("a `.git` file marks the root, so a worktree or submodule resolves like a repository", () => {
@@ -54,26 +59,11 @@ describe("the repository that contains a project", () => {
     expect(repositoryOf(nested)).toBe(root)
   })
 
-  test("the nearest repository wins over an outer one", () => {
-    const outer = repository()
-    const inner = join(outer, "vendor", "inner")
-    mkdirSync(join(inner, "src"), { recursive: true })
-    mkdirSync(join(inner, ".git"))
-
-    expect(repositoryOf(join(inner, "src"))).toBe(inner)
-  })
-
   test("a directory with no repository above it has none", () => {
     const nested = join(tempDir(), "a", "b")
     mkdirSync(nested, { recursive: true })
 
     expect(repositoryOf(nested)).toBeUndefined()
-  })
-
-  test("a relative directory resolves to an absolute repository root", () => {
-    const root = repository()
-
-    expect(repositoryOf(relative(process.cwd(), root))).toBe(root)
   })
 })
 
@@ -123,28 +113,29 @@ describe("selectStartupDirectories", () => {
     expect(selectStartupDirectories({ env: {}, cwd: start, home: SOME_HOME }).projectRoot).toBe(start)
   })
 
-  test("the option wins over the environment value", () => {
+  test("the environment overrides repository discovery and the option overrides both without changing the execution directory", () => {
     const root = repository()
-    const chosen = join(root, "chosen")
-    const ignored = join(root, "ignored")
-    mkdirSync(chosen)
-    mkdirSync(ignored)
+    const chosen = join(root, "Projects (2026)", "my app & tools")
+    const selected = join(root, "selected")
+    mkdirSync(chosen, { recursive: true })
+    mkdirSync(selected)
+    const env = { FLYWHEEL_PROJECT_ROOT: selected }
+    expect(selectStartupDirectories({ env, cwd: root }).projectRoot).toBe(selected)
 
     const directories = selectStartupDirectories({
       projectRootOption: chosen,
-      env: { FLYWHEEL_PROJECT_ROOT: ignored },
+      env,
       cwd: root,
+      home: SOME_HOME,
     })
 
-    expect(directories.projectRoot).toBe(chosen)
-  })
-
-  test("the environment value wins over repository discovery", () => {
-    const root = repository()
-    const selected = join(root, "selected")
-    mkdirSync(selected)
-
-    expect(selectStartupDirectories({ env: { FLYWHEEL_PROJECT_ROOT: selected }, cwd: root }).projectRoot).toBe(selected)
+    expect(directories).toEqual({
+      userDataRoot: join(SOME_HOME, ".flywheel"),
+      accountHome: SOME_HOME,
+      projectRoot: chosen,
+      executionCwd: root,
+      canonicalRepositoryRoot: root,
+    })
   })
 
   test("an empty environment value selects nothing", () => {
@@ -163,20 +154,6 @@ describe("selectStartupDirectories", () => {
     expect(selectStartupDirectories({ projectRootOption: sandbox, env: {}, cwd: sandbox }).projectRoot).toBe(sandbox)
   })
 
-  test("an explicit project root never replaces the execution directory", () => {
-    const outer = repository()
-    const sandbox = join(outer, "sandbox")
-    mkdirSync(sandbox)
-
-    expect(selectStartupDirectories({ projectRootOption: sandbox, env: {}, cwd: outer, home: SOME_HOME })).toEqual({
-      userDataRoot: join(SOME_HOME, ".flywheel"),
-      accountHome: SOME_HOME,
-      projectRoot: sandbox,
-      executionCwd: outer,
-      canonicalRepositoryRoot: outer,
-    })
-  })
-
   test("both selections are canonicalized through symlinks", () => {
     const root = tempDir()
     const real = join(root, "real")
@@ -188,14 +165,6 @@ describe("selectStartupDirectories", () => {
       projectRoot: real,
       executionCwd: real,
     })
-  })
-
-  test("a project root whose name holds spaces and shell metacharacters is an ordinary path", () => {
-    const root = tempDir()
-    const project = join(root, "Projects (2026)", "my app & tools")
-    mkdirSync(project, { recursive: true })
-
-    expect(selectStartupDirectories({ projectRootOption: project, env: {}, cwd: root }).projectRoot).toBe(project)
   })
 
   test("a project root that does not exist is rejected", () => {
@@ -215,24 +184,16 @@ describe("selectStartupDirectories", () => {
 })
 
 describe("monorepo-aware startup directory selection", () => {
-  test("the nearest .flywheel directory between cwd and the Git root owns project state", () => {
+  test("the nearest .flywheel directory owns project state even when cwd has a file of that name", () => {
     const root = repository()
     const subproject = join(root, "packages", "app")
     const nested = join(subproject, "src", "features")
     mkdirSync(join(root, ".flywheel"))
     mkdirSync(join(subproject, ".flywheel"), { recursive: true })
     mkdirSync(nested, { recursive: true })
-
-    expect(selectStartupDirectories({ env: {}, cwd: nested }).projectRoot).toBe(subproject)
-  })
-
-  test("a non-directory .flywheel marker is ignored", () => {
-    const root = repository()
-    const nested = join(root, "packages", "app")
-    mkdirSync(nested, { recursive: true })
     writeFileSync(join(nested, ".flywheel"), "not a directory")
 
-    expect(selectStartupDirectories({ env: {}, cwd: nested }).projectRoot).toBe(root)
+    expect(selectStartupDirectories({ env: {}, cwd: nested }).projectRoot).toBe(subproject)
   })
 
   test("discovery does not inspect sibling projects or ancestors above the nearest Git root", () => {
@@ -268,26 +229,21 @@ describe("monorepo-aware startup directory selection", () => {
     expect(directories.projectRoot).toBe(real)
   })
 
-  test("interactive selection can choose the Git root and propagates chooser rejection", async () => {
+  test("interactive selection propagates chooser rejection", async () => {
     const root = repository()
     const nested = join(root, "packages", "app")
     mkdirSync(nested, { recursive: true })
 
-    expect((await selectInteractiveStartupDirectories({ env: {}, cwd: nested }, async () => "git-root")).projectRoot).toBe(root)
-    expect(selectInteractiveStartupDirectories({ env: {}, cwd: nested }, async () => { throw new Error("cancelled") }))
+    await expect(selectInteractiveStartupDirectories({ env: {}, cwd: nested }, async () => { throw new Error("cancelled") }))
       .rejects.toThrow("cancelled")
   })
 
-  test("explicit and established projects bypass the chooser", async () => {
+  test("an explicit project bypasses the chooser even with distinct fallback candidates", async () => {
     const root = repository()
-    const established = join(root, "packages", "app")
-    mkdirSync(join(established, ".flywheel"), { recursive: true })
-    let calls = 0
-    const chooser = async (): Promise<"git-root"> => { calls += 1; return "git-root" }
-
-    expect((await selectInteractiveStartupDirectories({ projectRootOption: established, env: {}, cwd: root }, chooser)).projectRoot).toBe(established)
-    expect((await selectInteractiveStartupDirectories({ env: {}, cwd: established }, chooser)).projectRoot).toBe(established)
-    expect(calls).toBe(0)
+    const nested = join(root, "packages", "app")
+    mkdirSync(nested, { recursive: true })
+    const directories = await selectInteractiveStartupDirectories({ projectRootOption: nested, env: {}, cwd: nested }, async () => { throw new Error("unexpected choice") })
+    expect(directories.projectRoot).toBe(nested)
   })
 
   test("collapsed fallback candidates select silently", async () => {
@@ -311,7 +267,13 @@ describe("monorepo-aware startup directory selection", () => {
     expect((await selectInteractiveStartupDirectories({ env: {}, cwd: project }, async () => { throw new Error("not called") })).projectRoot).toBe(project)
 
     rmSync(marker, { recursive: true })
-    expect((await selectInteractiveStartupDirectories({ env: {}, cwd: project }, async () => "starting-directory")).projectRoot).toBe(project)
+    let asked = false
+    const selected = await selectInteractiveStartupDirectories({ env: {}, cwd: project }, async () => {
+      asked = true
+      return "git-root"
+    })
+    expect(asked).toBe(true)
+    expect(selected.projectRoot).toBe(root)
   })
 })
 
@@ -324,16 +286,8 @@ describe("the global --project-root option", () => {
     })
   })
 
-  test("the equals form is accepted", async () => {
-    expect(await rootCliAction(["--project-root=/scratch/project"])).toEqual({
-      kind: "run",
-      args: [],
-      projectRootOption: "/scratch/project",
-    })
-  })
-
-  test("it is accepted anywhere before a literal --", async () => {
-    expect(await rootCliAction(["memory", "show", "--json", "--project-root", "/scratch/project"])).toEqual({
+  test("the equals form can follow subcommand arguments", async () => {
+    expect(await rootCliAction(["memory", "show", "--json", "--project-root=/scratch/project"])).toEqual({
       kind: "run",
       args: ["memory", "show", "--json"],
       projectRootOption: "/scratch/project",

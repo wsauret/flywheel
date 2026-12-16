@@ -19,24 +19,24 @@ afterEach(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true })
 })
 
-function appendFact(type: string, payload: { [key: string]: unknown } = {}) {
-  return store.append({
+function fact(type: string) {
+  return {
     aggregateId: "session:txn",
     type,
     version: 1,
-    timestamp: Date.now(),
+    timestamp: 1,
     actor: "flywheel",
     sessionId: "txn",
-    payload,
-  })
+    payload: {},
+  }
 }
 
 describe("EventStore.transaction", () => {
-  test("rolls back all appends when callback throws", () => {
+  test("rolls back single and batch appends when callback throws", () => {
     expect(() =>
       store.transaction(() => {
-        appendFact("a.one")
-        appendFact("a.two")
+        store.append(fact("a.one"))
+        store.appendBatch([fact("a.two"), fact("a.three")])
         throw new Error("boom")
       }),
     ).toThrow("boom")
@@ -44,45 +44,15 @@ describe("EventStore.transaction", () => {
     expect(store.read({ aggregateId: "session:txn" })).toEqual([])
   })
 
-  test("rolls back batch appends with the surrounding transaction", () => {
+  test("rejects nested transactions and rolls back the outer append", () => {
     expect(() =>
       store.transaction(() => {
-        store.appendBatch([
-          {
-            aggregateId: "session:txn",
-            type: "a.one",
-            version: 1,
-            timestamp: Date.now(),
-            actor: "flywheel",
-            sessionId: "txn",
-            payload: {},
-          },
-          {
-            aggregateId: "session:txn",
-            type: "a.two",
-            version: 1,
-            timestamp: Date.now(),
-            actor: "flywheel",
-            sessionId: "txn",
-            payload: {},
-          },
-        ])
-        throw new Error("boom")
-      }),
-    ).toThrow("boom")
-
-    expect(store.read({ aggregateId: "session:txn" })).toEqual([])
-  })
-
-  test("nested transaction calls throw (bun:sqlite does not nest BEGIN IMMEDIATE)", () => {
-    expect(() =>
-      store.transaction(() => {
-        appendFact("a.one")
+        store.append(fact("a.one"))
         store.transaction(() => {
-          appendFact("a.two")
+          store.append(fact("a.two"))
         })
       }),
-    ).toThrow()
+    ).toThrow("EventStore.transaction does not support nesting")
 
     expect(store.read({ aggregateId: "session:txn" })).toEqual([])
   })

@@ -65,17 +65,10 @@ describe("writeOwnerPid", () => {
 });
 
 describe("isSessionOwnerGone", () => {
-  it("is gone when no owner.pid exists", () => {
+  it("tracks ownership from a missing record through a live owner to removal", () => {
     expect(isSessionOwnerGone(sessionId, baseDir)).toBe(true);
-  });
-
-  it("is not gone while this process owns the session", () => {
     writeOwnerPid(sessionId, baseDir);
     expect(isSessionOwnerGone(sessionId, baseDir)).toBe(false);
-  });
-
-  it("is gone after the record is removed", () => {
-    writeOwnerPid(sessionId, baseDir);
     removeOwnerPid(sessionId, baseDir);
     expect(isSessionOwnerGone(sessionId, baseDir)).toBe(true);
   });

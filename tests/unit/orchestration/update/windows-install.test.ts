@@ -171,7 +171,7 @@ function refuseLauncherRenames(target: Account, failing: readonly number[]): voi
 }
 
 describe("a Windows installation", () => {
-  test("places the build in the versions tree, points current at it, and puts its launcher on PATH", async () => {
+  test("places the build and launcher on first install, then moves current without replacing an identical launcher", async () => {
     const target = account();
     const build = payload(target, "a", { version: "0.0.10" });
 
@@ -189,6 +189,12 @@ describe("a Windows installation", () => {
     // account service is registered through the launcher.
     expect(target.commands[0]?.[1]).toBe("--version");
     expect(target.commands.at(-1)).toEqual([path.join(target.wrapperDir, "flywheel.exe"), "serve", "install"]);
+
+    const before = fs.statSync(path.join(target.wrapperDir, "flywheel.exe")).ino;
+    const second = payload(target, "b", { version: "0.0.11" });
+    await install(target, second.dir);
+    expect(pointer(target)).toBe(`versions\\0.0.11\\${second.buildId}`);
+    expect(fs.statSync(path.join(target.wrapperDir, "flywheel.exe")).ino).toBe(before);
   });
 
   test("adds the service launcher to an installation 0.0.11 wrote and keeps the record that build reads", async () => {
@@ -213,18 +219,6 @@ describe("a Windows installation", () => {
     await install(target, payload(target, "a", { version: "0.0.10" }).dir);
 
     expect(privateRoots).toContain(path.join(fs.realpathSync(path.dirname(target.userDataRoot)), ".flywheel"));
-  });
-
-  test("a second build moves the pointer and leaves a launcher that is the same in place", async () => {
-    const target = account();
-    await install(target, payload(target, "a", { version: "0.0.10" }).dir);
-    const before = fs.statSync(path.join(target.wrapperDir, "flywheel.exe")).ino;
-    const second = payload(target, "b", { version: "0.0.11" });
-
-    await install(target, second.dir);
-
-    expect(pointer(target)).toBe(`versions\\0.0.11\\${second.buildId}`);
-    expect(fs.statSync(path.join(target.wrapperDir, "flywheel.exe")).ino).toBe(before);
   });
 
   test("a build whose launcher differs replaces the one in place, which goes once nothing runs it", async () => {

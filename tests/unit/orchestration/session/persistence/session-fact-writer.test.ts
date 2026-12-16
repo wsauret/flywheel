@@ -75,93 +75,86 @@ beforeEach(() => {
 })
 
 describe("SessionFactWriter", () => {
-  describe.each(["record", "recordGuarded", "recordBatch", "transaction", "enqueue"] as const)("%s publication", (method) => {
-    describe.each([false, true])("%s rejection", (rejects) => {
-      it(`${method} waits for publication ${rejects ? "failure" : "completion"} after commit`, async () => {
-        const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
-        const lane = createEventStoreWriterLane(store)
-        const started = Promise.withResolvers<void>()
-        const publication = Promise.withResolvers<void>()
-        const writer = createSessionFactWriter({
-          sessionId: "s1",
-          writer: asAsyncEventWriter(store),
-          ...(method === "enqueue" ? { lane: lane.lease({ kind: "session", sessionId: "s1" }) } : {}),
-          onStored: async (fact) => {
-            expect(store.read({ aggregateId: "session:s1" })).toContainEqual(fact)
-            started.resolve()
-            await publication.promise
-          },
-        })
-        try {
-          let operation: Promise<unknown>
-          if (method === "transaction") operation = writer.transaction(() => { void writer.record(assistantFact()) })
-          else if (method === "recordBatch") operation = writer.recordBatch([assistantFact(), assistantFact("second")])
-          else if (method === "recordGuarded") operation = writer.recordGuarded(assistantFact(), 0)
-          else if (method === "enqueue") {
-            const result = writer.enqueue?.(assistantFact())
-            if (result?.kind !== "accepted") throw new Error("expected acceptance")
-            expect(result.ticket.commit).toBe(result.commit)
-            operation = result.commit
-          } else operation = writer.record(assistantFact())
-          let settled = false
-          const observed = operation.then(() => { settled = true }, (error: unknown) => { settled = true; return error })
-          await started.promise
-          await Promise.resolve()
-          expect(settled).toBe(false)
-          const failure = new Error("publication failed")
-          if (rejects) publication.reject(failure)
-          else publication.resolve()
-          expect(await observed).toBe(rejects ? failure : undefined)
-        } finally {
-          writer.dispose()
-          await lane.dispose()
-          store.close()
-        }
-      })
+  it.each(["record", "recordGuarded", "recordBatch", "transaction", "enqueue"] as const)("%s waits for publication after commit and propagates failure", async (method) => {
+    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const lane = createEventStoreWriterLane(store)
+    const started = Promise.withResolvers<{ fact: StoredFact; committed: readonly StoredFact[] }>()
+    const publication = Promise.withResolvers<void>()
+    const writer = createSessionFactWriter({
+      sessionId: "s1",
+      writer: asAsyncEventWriter(store),
+      ...(method === "enqueue" ? { lane: lane.lease({ kind: "session", sessionId: "s1" }) } : {}),
+      onStored: async (fact) => {
+        started.resolve({ fact, committed: store.read({ aggregateId: "session:s1" }) })
+        await publication.promise
+      },
     })
+    try {
+      let operation: Promise<unknown>
+      if (method === "transaction") operation = writer.transaction(() => { void writer.record(assistantFact()) })
+      else if (method === "recordBatch") operation = writer.recordBatch([assistantFact(), assistantFact("second")])
+      else if (method === "recordGuarded") operation = writer.recordGuarded(assistantFact(), 0)
+      else if (method === "enqueue") {
+        const result = writer.enqueue?.(assistantFact())
+        if (result?.kind !== "accepted") throw new Error("expected acceptance")
+        expect(result.ticket.commit).toBe(result.commit)
+        operation = result.commit
+      } else operation = writer.record(assistantFact())
+      const { fact, committed } = await Promise.race([
+        started.promise,
+        operation.then(() => { throw new Error(`${method} completed before publication`) }),
+      ])
+      expect(committed).toContainEqual(fact)
+      expect(Bun.peek.status(operation)).toBe("pending")
+      const failure = new Error("publication failed")
+      publication.reject(failure)
+      await expect(operation).rejects.toBe(failure)
+    } finally {
+      publication.resolve()
+      writer.dispose()
+      await lane.dispose()
+      store.close()
+    }
   })
 
-  describe.each(["drain", "flush"] as const)("%s barrier", (barrier) => {
-    describe.each(["record", "recordGuarded", "enqueue"] as const)("%s publication", (method) => {
-      describe.each([false, true])("%s rejection", (rejects) => {
-        it(`${barrier} joins ${method} publication ${rejects ? "failure" : "completion"}`, async () => {
-          const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
-          const lane = createEventStoreWriterLane(store)
-          const started = Promise.withResolvers<void>()
-          const publication = Promise.withResolvers<void>()
-          const writer = createSessionFactWriter({
-            sessionId: "s1", writer: asAsyncEventWriter(store), lane: lane.lease({ kind: "session", sessionId: "s1" }),
-            onStored: async () => { started.resolve(); await publication.promise },
-          })
-          try {
-            // Enqueue's acknowledgement is deliberately abandoned: the barrier owns it.
-            const operation = method === "enqueue"
-              ? (writer.enqueue?.(assistantFact()), Promise.resolve())
-              : method === "record" ? writer.record(assistantFact()) : writer.recordGuarded(assistantFact(), 0)
-            const observed = operation.catch((error: unknown) => error)
-            await started.promise
-            let settled = false
-            const drained = writer[barrier]?.().then(
-              (result) => { settled = true; return result },
-              (error: unknown) => { settled = true; return error },
-            )
-            await Promise.resolve()
-            expect(settled).toBe(false)
-            const failure = new Error("publication failed")
-            if (rejects) publication.reject(failure)
-            else publication.resolve()
-            const result = await drained
-            if (rejects) expect(result).toBe(failure)
-            else expect(result).toMatchObject({ kind: "drained" })
-            await observed
-          } finally {
-            writer.dispose()
-            await lane.dispose()
-            store.close()
-          }
-        })
-      })
+  // Both barriers join the same publication set. Cover each way a write enters
+  // it, including an enqueue whose caller abandons its acknowledgement.
+  it.each([
+    ["drain", "record"],
+    ["flush", "recordGuarded"],
+    ["drain", "enqueue"],
+  ] as const)("%s joins %s publication and propagates failure", async (barrier, method) => {
+    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const lane = createEventStoreWriterLane(store)
+    const started = Promise.withResolvers<void>()
+    const publication = Promise.withResolvers<void>()
+    const writer = createSessionFactWriter({
+      sessionId: "s1", writer: asAsyncEventWriter(store), lane: lane.lease({ kind: "session", sessionId: "s1" }),
+      onStored: async () => { started.resolve(); await publication.promise },
     })
+    try {
+      // Enqueue's acknowledgement is deliberately abandoned: the barrier owns it.
+      const operation = method === "enqueue"
+        ? (writer.enqueue?.(assistantFact()), Promise.resolve())
+        : method === "record" ? writer.record(assistantFact()) : writer.recordGuarded(assistantFact(), 0)
+      const observed = operation.catch((error: unknown) => error)
+      await started.promise
+      let settled = false
+      const drained = writer[barrier]?.().then(
+        (result) => { settled = true; return result },
+        (error: unknown) => { settled = true; return error },
+      )
+      await Promise.resolve()
+      expect(settled).toBe(false)
+      const failure = new Error("publication failed")
+      publication.reject(failure)
+      expect(await drained).toBe(failure)
+      if (method !== "enqueue") expect(await observed).toBe(failure)
+    } finally {
+      writer.dispose()
+      await lane.dispose()
+      store.close()
+    }
   })
 
   it("flush releases settled publications but leaves publications accepted during the barrier for the next barrier", async () => {
@@ -230,11 +223,13 @@ describe("SessionFactWriter", () => {
         void writer.record(assistantFact("rolled back"))
         throw new Error("abort batch")
       })).rejects.toThrow("abort batch")
+      await writer.recordBatch([assistantFact("first"), assistantFact("second")])
+      expect(projected.map((fact) => fact.seq)).toEqual([0, 1, 2, 3, 4])
       const queued = writer.enqueue?.(assistantFact("enqueue"))
       expect(queued?.kind).toBe("accepted")
-      await writer.drain?.()
+      await expect(writer.drain?.()).resolves.toMatchObject({ kind: "drained" })
       if (queued?.kind === "accepted") await queued.commit
-      expect(projected.map((fact) => fact.seq)).toEqual([0, 1, 2, 3])
+      expect(projected.map((fact) => fact.seq)).toEqual([0, 1, 2, 3, 4, 5])
     } finally {
       writer.dispose()
       await lane.dispose()
@@ -242,41 +237,25 @@ describe("SessionFactWriter", () => {
     }
   })
 
-  it("writes typed facts with monotonic sequence numbers", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
-    try {
-      const writer = createSessionFactWriter({ sessionId: "s1", writer: asAsyncEventWriter(store) })
-      expect(writer.enqueue).toBeUndefined()
-      expect(writer.drain).toBeUndefined()
-      await writer.record(assistantFact("one"))
-      await writer.record(assistantFact("two"))
-      writer.dispose()
-
-      const events = store.read({ aggregateId: "session:s1" })
-      expect(events).toHaveLength(2)
-      expect(events[0]?.seq).toBe(0)
-      expect(events[1]?.seq).toBe(1)
-      expect(events[0]?.type).toBe("model.assistant_message.recorded")
-      expect(events[0]?.payload).toEqual({ content: [{ type: "text", text: "one" }] })
-    } finally {
-      store.close()
-    }
-  })
-
-  it("keeps independent aggregate sequences per session", async () => {
+  it("keeps independent session sequences and leaves the borrowed store open after disposal", async () => {
     const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
     try {
       const writerA = createSessionFactWriter({ sessionId: "a", writer: asAsyncEventWriter(store) })
       const writerB = createSessionFactWriter({ sessionId: "b", writer: asAsyncEventWriter(store) })
+      expect(writerA.enqueue).toBeUndefined()
+      expect(writerA.drain).toBeUndefined()
       await writerA.record(assistantFact("a1"))
       await writerB.record(assistantFact("b1"))
       await writerA.record(assistantFact("a2"))
       writerA.dispose()
       writerB.dispose()
 
+      expect(store.currentPosition()).toBeGreaterThan(0)
+      expect(await writerB.record(assistantFact("after"))).toBeNull()
       const aEvents = store.read({ aggregateId: "session:a" })
       const bEvents = store.read({ aggregateId: "session:b" })
       expect(aEvents.map((event) => event.seq)).toEqual([0, 1])
+      expect(aEvents[0]).toMatchObject({ type: "model.assistant_message.recorded", payload: { content: [{ type: "text", text: "a1" }] } })
       expect(bEvents.map((event) => event.seq)).toEqual([0])
     } finally {
       store.close()
@@ -320,23 +299,6 @@ describe("SessionFactWriter", () => {
         await close()
       }
     })
-  })
-
-  it("dispose marks the writer disposed without closing the borrowed store", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
-    try {
-      const writer = createSessionFactWriter({ sessionId: "s1", writer: asAsyncEventWriter(store) })
-      await writer.record(assistantFact())
-
-      writer.dispose()
-      expect(store.currentPosition()).toBeGreaterThan(0)
-      expect(await writer.record(assistantFact("after"))).toBeNull()
-
-      const events = store.read({ aggregateId: "session:s1" })
-      expect(events).toHaveLength(1)
-    } finally {
-      store.close()
-    }
   })
 
   it("batches transactions and rejects async callbacks", async () => {
@@ -434,90 +396,27 @@ describe("SessionFactWriter", () => {
     }
   })
 
-  it("can enqueue through a supplied lane and drain accepted facts to durability", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
-    const lane = createEventStoreWriterLane(store)
-    try {
-      const writer = createSessionFactWriter({ sessionId: "s1", writer: asAsyncEventWriter(store), lane: lane.lease({ kind: "session", sessionId: "s1" }) })
-      const result = writer.enqueue?.(assistantFact("queued"))
-
-      expect(result?.kind).toBe("accepted")
-      expect(store.read({ aggregateId: "session:s1" })).toHaveLength(0)
-
-      const drained = await writer.drain?.()
-      expect(drained?.kind).toBe("drained")
-      expect(store.read({ aggregateId: "session:s1" })).toHaveLength(1)
-      expect(store.read({ aggregateId: "session:s1" })[0]?.payload).toEqual({ content: [{ type: "text", text: "queued" }] })
-      writer.dispose()
-    } finally {
-      await lane.dispose()
-      store.close()
-    }
-  })
-
-  it("does not retry an enqueue accepted on the first attempt", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+  it("retries only the pressured record after the lane delay without reordering writes", async () => {
     const delays: number[] = []
-    let enqueues = 0
-    const writer = createSessionFactWriter({
-      sessionId: "s1",
-      writer: asAsyncEventWriter(store),
-      lane: fakeLease((event) => {
-        enqueues += 1
-        return accepted(event)
-      }),
-      sleep: async (ms) => { delays.push(ms) },
-    })
-    try {
-      expect(await writer.record(assistantFact())).toMatchObject({ type: "model.assistant_message.recorded" })
-      expect(enqueues).toBe(1)
-      expect(delays).toEqual([])
-    } finally {
-      writer.dispose()
-      store.close()
-    }
-  })
-
-  it("waits for the lane retry delay after pressure and then succeeds", async () => {
     const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
-    const delays: number[] = []
+    const acceptedPayloads: EventStoreAppend["payload"][] = []
     let enqueues = 0
     const writer = createSessionFactWriter({
       sessionId: "s1",
       writer: asAsyncEventWriter(store),
       lane: fakeLease((event) => {
         enqueues += 1
-        return enqueues === 1 ? pressure(17) : accepted(event)
-      }),
-      sleep: async (ms) => { delays.push(ms) },
-    })
-    try {
-      expect(await writer.record(assistantFact())).toMatchObject({ type: "model.assistant_message.recorded" })
-      expect(enqueues).toBe(2)
-      expect(delays).toEqual([17])
-    } finally {
-      writer.dispose()
-      store.close()
-    }
-  })
-
-  it("preserves record order while an earlier fact is retrying", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
-    const acceptedPayloads: unknown[] = []
-    let enqueues = 0
-    const writer = createSessionFactWriter({
-      sessionId: "s1",
-      writer: asAsyncEventWriter(store),
-      lane: fakeLease((event) => {
-        enqueues += 1
-        if (enqueues === 1) return pressure(5)
+        if (enqueues === 1) return pressure(17)
         acceptedPayloads.push(event.payload)
         return accepted(event)
       }),
-      sleep: async () => {},
+      sleep: async (ms) => { delays.push(ms) },
     })
     try {
-      await Promise.all([writer.record(assistantFact("one")), writer.record(assistantFact("two"))])
+      const stored = await Promise.all([writer.record(assistantFact("one")), writer.record(assistantFact("two"))])
+      expect(stored.map((fact) => fact?.payload)).toEqual(acceptedPayloads)
+      expect(enqueues).toBe(3)
+      expect(delays).toEqual([17])
       expect(acceptedPayloads).toEqual([
         { content: [{ type: "text", text: "one" }] },
         { content: [{ type: "text", text: "two" }] },
@@ -577,7 +476,8 @@ describe("SessionFactWriter", () => {
       const flushed = await writer.flush?.()
       expect(flushed?.kind).toBe("drained")
       expect(writer.enqueue?.(assistantFact("after-flush")).kind).toBe("accepted")
-      await writer.drain?.()
+      expect(store.read({ aggregateId: "session:s1" })).toHaveLength(1)
+      await expect(writer.drain?.()).resolves.toMatchObject({ kind: "drained" })
 
       expect(store.read({ aggregateId: "session:s1" }).map((event) => event.payload)).toEqual([
         { content: [{ type: "text", text: "queued" }] },

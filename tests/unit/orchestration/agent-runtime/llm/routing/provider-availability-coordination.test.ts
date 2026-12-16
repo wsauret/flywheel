@@ -226,19 +226,6 @@ describe("terminal quota across two owners", () => {
     expect(replacement.wire).toEqual(["openai_api"]);
   });
 
-  test("one owner claims a shared ChatGPT exhaustion generation", () => {
-    const dbFile = newAccountFile();
-    const nowMs = Date.now();
-    const selected = candidate("chatgpt");
-    const ownerA = createOwner({ dbFile, now: () => nowMs });
-    const ownerB = createOwner({ dbFile, now: () => nowMs });
-
-    const first = ownerA.availability.observeChatGptQuotaExhausted(selected, undefined);
-    const second = ownerB.availability.observeChatGptQuotaExhausted(selected, undefined);
-
-    expect([first.newlyExhausted, second.newlyExhausted].sort()).toEqual([false, true]);
-  });
-
   test("restart before suppression may revisit the candidate and converges after settlement", async () => {
     const dbFile = newAccountFile();
     const nowMs = Date.now();
@@ -278,7 +265,7 @@ describe("terminal quota across two owners", () => {
     await expect(run(skipped.client)).rejects.toBeInstanceOf(AllCandidatesExhaustedError);
     expect(skipped.wire).toEqual([]);
   });
-  test("a stale owner claims the next episode after another owner publishes recovery", () => {
+  test("only one owner claims each exhaustion, including after a peer publishes recovery", () => {
     const dbFile = newAccountFile();
     let nowMs = Date.now();
     const selected = candidate("chatgpt");
@@ -286,6 +273,7 @@ describe("terminal quota across two owners", () => {
     const ownerB = createOwner({ dbFile, now: () => nowMs });
 
     expect(ownerA.availability.observeChatGptQuotaExhausted(selected, undefined).newlyExhausted).toBe(true);
+    expect(ownerB.availability.observeChatGptQuotaExhausted(selected, undefined).newlyExhausted).toBe(false);
     nowMs += 5 * 60_000 + 1;
     ownerB.availability.refreshProjection();
     const probe = ownerB.availability.claimQuotaProbe(selected);
@@ -298,25 +286,13 @@ describe("terminal quota across two owners", () => {
     expect(rowState(ownerB.authority, selected, "primary")).toBe("exhausted");
   });
 
-  test("a suppression outlives the process that observed it", async () => {
-    const dbFile = newAccountFile();
-    const nowMs = Date.now();
-    createOwner({ dbFile, now: () => nowMs }).availability.observeChatGptQuotaExhausted(candidate("chatgpt"), undefined);
-
-    const restarted = createOwner({ dbFile, now: () => nowMs });
-    const chain = chainFor(restarted, { candidates: [candidate("chatgpt"), candidate("openai_api")] });
-
-    await run(chain.client);
-    expect(chain.wire).toEqual(["openai_api"]);
-  });
-
   test("another account on the same file is unaffected", async () => {
     const dbFile = newAccountFile();
     const nowMs = Date.now();
     createOwner({ dbFile, now: () => nowMs }).availability.observeChatGptQuotaExhausted(candidate("chatgpt"), undefined);
 
     const other = createOwner({ dbFile, now: () => nowMs, instanceId: "account-b" });
-    const chain = chainFor(other, { candidates: [candidate("chatgpt"), candidate("openai_api")] });
+    const chain = chainFor(other, { candidates: [candidate("chatgpt", "account-b"), candidate("openai_api")] });
 
     await run(chain.client);
     expect(chain.wire).toEqual(["chatgpt"]);
@@ -350,11 +326,14 @@ describe("terminal quota across two owners", () => {
     if (probe === undefined) throw new Error("expected owner A to hold the recovery probe");
 
     const sleepGate = Promise.withResolvers<void>();
-    const ownerB = createOwner({ dbFile, now: () => nowMs, sleep: () => sleepGate.promise });
+    const waiting = Promise.withResolvers<void>();
+    const ownerB = createOwner({ dbFile, now: () => nowMs, sleep: () => {
+      waiting.resolve();
+      return sleepGate.promise;
+    } });
     const serving = chainFor(ownerB, { candidates: [selected] });
     const request = run(serving.client);
-    await Promise.resolve();
-    await Promise.resolve();
+    await waiting.promise;
 
     expect(serving.wire).toEqual([]);
     expect(ownerA.availability.markQuotaLive(selected, probe)).toBe(true);

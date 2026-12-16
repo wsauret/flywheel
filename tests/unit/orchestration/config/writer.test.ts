@@ -18,25 +18,17 @@ async function withConfig(source: string, run: (configPath: string, dir: string)
   }
 }
 
-async function preservesUnknownBytes(source: string): Promise<void> {
-  await withConfig(source, async (configPath, dir) => {
-    const result = updateDefinedSetting("showThinking", false, { configPath, userDataRoot: dir });
-    expect(result.ok).toBe(true);
-    const written = await readFile(configPath, "utf8");
-    expect(written).toContain("show_thinking = false");
-    for (const line of source.trim().split("\n")) expect(written).toContain(line);
-  });
-}
-
-// Unknown keys are tolerated at the load boundary, so a settings write must
-// succeed while leaving the unrecognized bytes untouched in the file.
-describe("config writer with unrecognized keys", () => {
-  test("preserves undeclared root keys", () => preservesUnknownBytes("unknown_root = true\n"));
-
-  test("preserves undeclared nested keys", () => preservesUnknownBytes("[notifications]\ndesktop = true\nunknown_nested = true\n"));
-});
-
 describe("updateDefinedSetting", () => {
+  test("preserves unrecognized root and nested keys in their original tables", async () => {
+    const source = "unknown_root = true\n[notifications]\ndesktop = true\nunknown_nested = true\n";
+    await withConfig(source, async (configPath, dir) => {
+      expect(updateDefinedSetting("showThinking", false, { configPath, userDataRoot: dir })).toEqual({ ok: true });
+      const written = await readFile(configPath, "utf8");
+      expect(Bun.TOML.parse(written)).toEqual({ unknown_root: true, notifications: { desktop: true, unknown_nested: true }, show_thinking: false });
+      expect(written).toContain("unknown_root = true");
+      expect(written).toContain("[notifications]\ndesktop = true\nunknown_nested = true");
+    });
+  });
   // Each of these settings had its own writer before the generic one replaced it.
   test.each([
     ["theme", "aura", 'theme = "aura"\n'],
@@ -61,24 +53,19 @@ describe("compare-and-swap model assignment and project binding writes", () => {
   const saveChat = (configPath: string, dir: string, expected: { readonly kind: "value"; readonly value: { readonly model: string; readonly effort: "low" | "medium" } }) =>
     updateModelAssignments({ mutations: [{ slot: roleSlot("chat"), patch: { model: "gpt-5-mini", effort: "high" }, expected }] }, { configPath, userDataRoot: dir, authProfileId: () => "work" });
 
-  test("A model assignment save whose expected value matches writes and publishes one revision", async () => {
+  test("a stale effort leaves the file untouched and a corrected save publishes one revision", async () => {
     await withConfig(saved, async (configPath, dir) => {
       const owner = await createRuntimeConfigOwner({ configPath, userDataRoot: dir, watch: false });
       try {
         const before = owner.snapshot().revision;
+        expect(() => saveChat(configPath, dir, { kind: "value", value: { model: "gpt-5.5", effort: "medium" } })).toThrow(ConfigStaleWriteError);
+        expect(await readFile(configPath, "utf8")).toBe(saved);
         saveChat(configPath, dir, { kind: "value", value: { model: "gpt-5.5", effort: "low" } });
         expect(Bun.TOML.parse(await readFile(configPath, "utf8"))).toEqual({ profiles: { work: { roles: { chat: { model: "gpt-5-mini", effort: "high" } } } } });
         expect((await owner.refresh()).revision).toBe(before + 1);
       } finally {
         await owner.dispose();
       }
-    });
-  });
-
-  test("A save whose expected value is stale writes nothing", async () => {
-    await withConfig(saved, async (configPath, dir) => {
-      expect(() => saveChat(configPath, dir, { kind: "value", value: { model: "gpt-5.5", effort: "medium" } })).toThrow(ConfigStaleWriteError);
-      expect(await readFile(configPath, "utf8")).toBe(saved);
     });
   });
 
@@ -100,8 +87,7 @@ describe("compare-and-swap model assignment and project binding writes", () => {
 
 describe("project setting writes", () => {
   test.each([
-    ["a commented header of another project", '[projects."/scratch/a"]\nshow_build = true\n\n[projects."/scratch/b"] # kept\nauto_delete_session_days = 90\n'],
-    ["a commented header of the project", '[projects."/scratch/a"] # mine\nshow_build = true\n\n[projects."/scratch/b"]\nauto_delete_session_days = 90\n'],
+    ["commented headers for both projects", '[projects."/scratch/a"] # mine\nshow_build = true\n\n[projects."/scratch/b"] # kept\nauto_delete_session_days = 90\n'],
     ["an inline projects table", 'projects = { "/scratch/a" = { show_build = true }, "/scratch/b" = { auto_delete_session_days = 90 } }\n'],
     ["dotted project keys", '[projects]\n"/scratch/a".show_build = true\n"/scratch/b".auto_delete_session_days = 90\n'],
   ])("writes into that project only, with %s", (_authoredAs, text) => {

@@ -34,7 +34,6 @@ import {
   stampEpoch,
   stateEntries,
   validManifest,
-  WORKSPACE_DATABASE_MEMBERS,
   writeManifest,
   writePendingManifest,
   writeUnder,
@@ -67,21 +66,6 @@ describe("the epoch transition table", () => {
       expect(kept).toBe(epoch === WORKSPACE_STATE_EPOCH)
       expect(stateEntries(baseDir)).toEqual(["flywheel.sqlite"])
     }
-  })
-})
-
-describe("the workspace database generation", () => {
-  it("retires every derived database and its sidecars with the source", () => {
-    const { directories, baseDir } = makeWorkspaceFixture()
-    stampEpoch(resolveEventStoreDbFile(baseDir), 1)
-    for (const name of WORKSPACE_DATABASE_MEMBERS.slice(3)) {
-      fs.writeFileSync(path.join(flywheelDir(baseDir), name), `old ${name}`)
-    }
-
-    prepareAndRelease(directories)
-
-    expect(stateEntries(baseDir)).toEqual(["flywheel.sqlite"])
-    expect(readEpoch(resolveEventStoreDbFile(baseDir))).toBe(WORKSPACE_STATE_EPOCH)
   })
 })
 

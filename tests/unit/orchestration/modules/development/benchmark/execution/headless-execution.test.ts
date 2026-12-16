@@ -484,10 +484,9 @@ test("refuses a result when execution ownership remains unsettled", async () => 
 
 test.each([
   { name: "input_required", script: { forms: [designQuestion("design")] } },
-  { name: "incomplete", script: { updates: [] } },
   { name: "incomplete", script: { stopReason: "cancelled" } },
   { name: "failed", script: { promptFailure: "api_error" } },
-])("retains observed usage for $name without answering a question", async ({ name, script }) => {
+])("retains observed usage for $name without a handoff", async ({ name, script }) => {
   const fixture = subject(script);
   const result = await executeHeadlessBenchmark(fixture.input);
   expect(result.outcome).toBe(name);
@@ -530,18 +529,28 @@ test.each(['{"jsonrpc":"1.0","id":1,"result":{}}\n', "not-json\n"])("terminates 
   expect(fixture.methods()).not.toContain("session/prompt");
 });
 
-test.each([{ updateSessionId: "other" }, { exitCode: 2 }, { stopReason: "refusal" }])("does not accept an unproven completion", async (options) => {
+test.each([
+  { options: { updateSessionId: "other" }, outcome: "incomplete", reason: undefined },
+  { options: { exitCode: 2 }, outcome: "failed", reason: "subject exit code disagrees with its prompt answer" },
+  { options: { stopReason: "refusal" }, outcome: "failed", reason: "subject stopped the turn (refusal)" },
+])("does not accept an unproven completion: $options", async ({ options, outcome, reason }) => {
   const fixture = subject(options);
   const result = await executeHeadlessBenchmark(fixture.input);
-  expect(result.outcome).not.toBe("complete");
+  expect(result.outcome).toBe(outcome);
+  expect(result.reason).toBe(reason);
+  expect(result.totalAccounting.tokens).toEqual({ kind: "observed", value: 30 });
   expect(result.handoff).toBeUndefined();
   expect(result.evidence.kind).toBe("observed");
 });
 
-test.each([
-  { ...evidence, descendantDiscovery: "incomplete", metadataGaps: [{ sessionId: "missing-child", kind: "missing", scope: "descendant" }] },
-  { ...evidence, descendantDiscovery: "incomplete", metadataGaps: [{ sessionId: "corrupt-session", kind: "corrupt", scope: "workspace" }] },
-])("incomplete descendant discovery preserves parent usage but not tree totals or counts", async (partial) => {
+test("incomplete descendant discovery preserves parent usage but not tree totals or counts", async () => {
+  const partial = {
+    ...evidence, descendantDiscovery: "incomplete",
+    metadataGaps: [
+      { sessionId: "corrupt-session", kind: "corrupt", scope: "workspace" },
+      { sessionId: "missing-child", kind: "missing", scope: "descendant" },
+    ],
+  };
   const fixture = subject({ evidence: partial });
   const result = await executeHeadlessBenchmark(fixture.input);
   expect(result.outcome).toBe("complete");

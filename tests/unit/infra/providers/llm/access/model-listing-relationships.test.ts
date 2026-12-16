@@ -139,12 +139,14 @@ test("combined model-map relationships enrich known routes without hiding stable
   }
 });
 
-test("aggregates unknown fresh wires across accounts and logs only changed observations", async () => {
+test("logs changed unknown wires across accounts without treating standard and contributor routes as collisions", async () => {
   const record = spyOn(DebugLog, "record").mockImplementation(() => {});
   let round = 1;
   const definition = provider(async ({ credential, instance }) => ({
     discovery: { kind: "rows", rows: [
       { id: `route-${instance?.instanceId ?? "singleton"}` },
+      { id: "route-standard" },
+      { id: "route-contributor" },
       { id: `unknown-${round}-${instance?.instanceId ?? "singleton"}` },
     ] },
     credential,
@@ -160,6 +162,8 @@ test("aggregates unknown fresh wires across accounts and logs only changed obser
       getProviderCatalog: () => [
         baselineRow("route-a", "shared"),
         baselineRow("route-b", "shared"),
+        baselineRow("route-standard", "gpt"),
+        { ...baselineRow("route-contributor", "gpt"), dataUse: "contributor" as const },
       ],
     },
     captureSubscriptions: () => new Map([["delayed", [
@@ -168,24 +172,28 @@ test("aggregates unknown fresh wires across accounts and logs only changed obser
     ]]]),
   });
 
-  const first = await client.getModelCatalogs(AUTH_NONE, { mode: "fresh" });
-  expect(first.providers.get("delayed")).toEqual(new Set(["shared", "unknown-1-a", "unknown-1-b"]));
-  expect([...first.candidates.values()].map((candidate) => candidate.visibleModels?.keys().toArray())).toEqual([
-    ["shared", "unknown-1-a"],
-    ["shared", "unknown-1-b"],
-  ]);
-  await client.getModelCatalogs(AUTH_NONE, { mode: "fresh" });
-  expect(record.mock.calls.filter(([entry]) => entry.type === "model.catalog.relationship_unresolved")).toHaveLength(1);
-  expect(record.mock.calls.filter(([entry]) => entry.type === "model.catalog.canonical_collision")).toHaveLength(0);
+  try {
+    const first = await client.getModelCatalogs(AUTH_NONE, { mode: "fresh" });
+    expect(first.providers.get("delayed")).toEqual(new Set(["shared", "gpt", "unknown-1-a", "unknown-1-b"]));
+    expect([...first.candidates.values()].map((candidate) => new Set(candidate.visibleModels?.keys()))).toEqual([
+      new Set(["shared", "gpt", "unknown-1-a"]),
+      new Set(["shared", "gpt", "unknown-1-b"]),
+    ]);
+    for (const candidate of first.candidates.values()) {
+      expect(candidate.models?.get("gpt")?.map(({ dataUse }) => dataUse).sort()).toEqual(["contributor", "standard"]);
+    }
+    await client.getModelCatalogs(AUTH_NONE, { mode: "fresh" });
+    expect(record.mock.calls.filter(([entry]) => entry.type === "model.catalog.relationship_unresolved")).toHaveLength(1);
 
-  round = 2;
-  await client.getModelCatalogs(AUTH_NONE, { mode: "fresh" });
-  const diagnostics = record.mock.calls.filter(([entry]) => entry.type === "model.catalog.relationship_unresolved");
-  expect(diagnostics).toHaveLength(2);
-  expect(record.mock.calls.filter(([entry]) => entry.type === "model.catalog.canonical_collision")).toHaveLength(0);
-  expect(diagnostics[0]?.[0]).toMatchObject({ payload: { providerId: "delayed", total: 2 } });
-  expect(diagnostics[1]?.[0]).toMatchObject({ payload: { providerId: "delayed", total: 2 } });
-  record.mockRestore();
+    round = 2;
+    await client.getModelCatalogs(AUTH_NONE, { mode: "fresh" });
+    expect(record.mock.calls.map(([entry]) => entry)).toMatchObject([
+      { type: "model.catalog.relationship_unresolved", payload: { providerId: "delayed", total: 2 } },
+      { type: "model.catalog.relationship_unresolved", payload: { providerId: "delayed", total: 2 } },
+    ]);
+  } finally {
+    record.mockRestore();
+  }
 });
 
 test("diagnostic identity covers complete observations and ignores source ordering", async () => {
@@ -400,38 +408,4 @@ test("shares semantically identical baselines across distinct provider contribut
 
   expect(calls).toHaveLength(3);
   expect(calls.filter((call) => call.includes("\"openai\"") && call.endsWith(`${TEST_CATALOG_LIMITS.canonicalRows}]`))).toHaveLength(1);
-});
-
-test("does not diagnose standard and contributor offerings as collisions across accounts", async () => {
-  const record = spyOn(DebugLog, "record").mockImplementation(() => {});
-  const definition = provider(async ({ credential }) => ({
-    discovery: { kind: "rows", rows: [{ id: "route-standard" }, { id: "route-contributor" }] },
-    credential,
-  }));
-  const client = createModelListingClient({
-    classifySlot: () => "metered",
-    authDir: "/unused",
-    oauthPersistence: "access-only",
-    providers: createAccessProviderSelection([definition]),
-    modelsClient: {
-      refresh: async () => {},
-      getTokenizerIdentity: () => undefined,
-      getProviderCatalog: () => [
-        baselineRow("route-standard", "gpt"),
-        { ...baselineRow("route-contributor", "gpt"), dataUse: "contributor" as const },
-      ],
-    },
-    captureSubscriptions: () => new Map([["delayed", [
-      { instanceId: "a", credential: { type: "api_key", key: Redacted.make("a") } },
-      { instanceId: "b", credential: { type: "api_key", key: Redacted.make("b") } },
-    ]]]),
-  });
-
-  try {
-    await client.getModelCatalogs(AUTH_NONE, { mode: "fresh" });
-    await client.getModelCatalogs(AUTH_NONE, { mode: "fresh" });
-    expect(record.mock.calls.map(([entry]) => entry.type)).toEqual([]);
-  } finally {
-    record.mockRestore();
-  }
 });

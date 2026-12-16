@@ -177,7 +177,8 @@ describe("ConversationTree.appendMessage", () => {
         { type: "tool_use", id: "tool_b", name: "read", input: {} },
       ],
     });
-    await tree.appendMessage({ kind: "system", content: "returned words", displayOnly: true });
+    const notice = await tree.appendMessage({ kind: "system", content: "returned words", displayOnly: true });
+    expect(await tree.getEntry(notice)).toMatchObject({ displayOnly: true, message: { content: "returned words" } });
     await tree.appendMessage({ kind: "toolResult", toolUseId: "tool_a", content: [{ type: "text", text: "first" }] });
     // A display-only notice can land while the exchange is open, such as a
     // subagent's returned input; the result after it still answers its call.
@@ -228,27 +229,9 @@ describe("ConversationTree.appendMessage", () => {
 });
 
 describe("buildSessionContext", () => {
-  it("walks only the active branch", async () => {
-    const tree = await openTree();
-    const m1 = await tree.appendMessage({ kind: "user", content: "first" });
-    const m2 = await tree.appendMessage({ kind: "assistant", content: "second" });
-    await tree.appendMessage({ kind: "user", content: "third" });
-
-    // Move the leaf back to m1, then add an alternate branch.
-    await tree.moveTo(m1);
-    await tree.appendMessage({ kind: "user", content: "alt-branch" });
-
-    const context = await tree.buildContext();
-    const texts = context.messages.map((m) => (typeof m.content === "string" ? m.content : ""));
-    expect(texts).toContain("first");
-    expect(texts).toContain("alt-branch");
-    expect(texts).not.toContain("second");
-    expect(texts).not.toContain("third");
-    // ensure m2 still lives on disk despite being abandoned
-    expect(await tree.getEntry(m2)).toBeDefined();
-  });
-
-  it("reconstructs retained messages, summary, source suffix, and post-compaction entries in order", () => {
+  it("buildContext preserves compacted context when walking from the source boundary", async () => {
+    const storage = await openStorage();
+    const tree = new ConversationTree(storage);
     const old = message(null, "11111111", "user", "old dropped");
     const call: ConversationEntry = {
       kind: "message", id: "22222222", parentId: "11111111", timestamp: nextTimestamp(),
@@ -258,41 +241,19 @@ describe("buildSessionContext", () => {
       kind: "message", id: "33333333", parentId: "22222222", timestamp: nextTimestamp(),
       message: { kind: "toolResult", toolUseId: "tool_a", content: [{ type: "text", text: "model.turn.completed" }] },
     };
-    const suffix = message("33333333", "44444444", "user", "source suffix");
-    const compacted = compaction("44444444", "55555555", "33333333", [
-      { kind: "user", content: "retained one" },
-      { kind: "user", content: "retained two" },
-    ]);
-    const after = message("55555555", "66666666", "user", "after compaction");
-
-    const ctx = buildSessionContext([old, call, source, suffix, compacted, after]);
-    expect(ctx.messages.map((m) => (typeof m.content === "string" ? m.content : ""))).toEqual([
-      "retained one",
-      "retained two",
-      "compressed earlier turns",
-      "source suffix",
-      "after compaction",
-    ]);
-  });
-
-  it("buildContext preserves compacted context when walking from the source boundary", async () => {
-    const storage = await openStorage();
-    const tree = new ConversationTree(storage);
-    const old = message(null, "11111111", "user", "old dropped");
-    const older = message("11111111", "22222222", "user", "older dropped");
-    const source = message("22222222", "33333333", "user", "source summarized");
     const suffixOne = message("33333333", "44444444", "user", "source suffix one");
     const suffixTwo = message("44444444", "55555555", "user", "source suffix two");
     const compacted = compaction("55555555", "66666666", "33333333", [{ kind: "user", content: "retained one" }, { kind: "user", content: "retained two" }]);
     const afterOne = message("66666666", "77777777", "user", "after compaction one");
     const afterTwo = message("77777777", "88888888", "user", "after compaction two");
-    const fullBranch = [old, older, source, suffixOne, suffixTwo, compacted, afterOne, afterTwo];
+    const fullBranch = [old, call, source, suffixOne, suffixTwo, compacted, afterOne, afterTwo];
 
     await storage.appendEntries(fullBranch);
     expect((await storage.getContextPathToRoot("88888888")).map((entry) => entry.id)).toEqual(["33333333", "44444444", "55555555", "66666666", "77777777", "88888888"]);
-    const messages = (await tree.buildContext()).messages;
-    expect(messages).toEqual(buildSessionContext(fullBranch).messages);
-    expect(messages.map((m) => (typeof m.content === "string" ? m.content : ""))).toEqual(["retained one", "retained two", "compressed earlier turns", "source suffix one", "source suffix two", "after compaction one", "after compaction two"]);
+    const expected = ["retained one", "retained two", "compressed earlier turns", "source suffix one", "source suffix two", "after compaction one", "after compaction two"];
+    expect((await tree.buildContext()).messages.map((m) => m.content)).toEqual(expected);
+    expect(buildSessionContext(fullBranch).messages.map((m) => m.content)).toEqual(expected);
+    await tree.dispose();
   });
 
   it("omits the source suffix when sourceLeafId is the compaction parent", () => {
@@ -304,28 +265,6 @@ describe("buildSessionContext", () => {
     expect(ctx.messages.map((m) => (typeof m.content === "string" ? m.content : ""))).toEqual(["retained user", "compressed earlier turns", "after compaction"]);
   });
 
-  it("includes branch summaries that are on the active branch", () => {
-    const m1 = message(null, "11111111", "user", "main-1");
-    const branchSummary: ConversationEntry = {
-      kind: "branch_summary",
-      id: "22222222",
-      parentId: "11111111",
-      timestamp: nextTimestamp(),
-      fromId: "abandoned",
-      summary: "explored approach A",
-    };
-    const m2 = message("22222222", "33333333", "user", "main-2");
-    const ctx = buildSessionContext([m1, branchSummary, m2]);
-    const allText = ctx.messages.map((m) => (typeof m.content === "string" ? m.content : "")).join("\n");
-    expect(allText).toContain("main-1");
-    expect(allText).toContain("explored approach A");
-    expect(ctx.messages[1]).toMatchObject({ kind: "user", origin: "system" });
-    expect(allText).toContain("main-2");
-  });
-
-  it("returns no messages for an empty branch", () => {
-    expect(buildSessionContext([])).toEqual({ messages: [] });
-  });
 });
 
 describe("unreadable history gaps", () => {
@@ -390,53 +329,36 @@ describe("write gate", () => {
 });
 
 describe("ConversationTree.moveTo and branch summary", () => {
-  it("persists the moved leaf across storage reopen", async () => {
+  it("drops the branch summary on rewind and keeps the abandoned branch readable after reopen and append", async () => {
     const tree = await openTree();
-    const m1 = await tree.appendMessage({ kind: "user", content: "alpha" });
-    await tree.appendMessage({ kind: "user", content: "beta" });
-    await tree.moveTo(m1);
+    const root = await tree.appendMessage({ kind: "user", content: "first" });
+    const answer = await tree.appendMessage({ kind: "assistant", content: "second" });
+    const abandoned = await tree.appendMessage({ kind: "user", content: "third" });
+    await tree.moveTo(root, { summary: "lessons from the first answer" });
+    await tree.appendMessage({ kind: "user", content: "follow-up" });
+    expect((await tree.buildContext()).messages).toEqual([
+      { kind: "user", content: "first" },
+      { kind: "user", origin: "system", content: `<branchSummary fromId="${root}">lessons from the first answer</branchSummary>` },
+      { kind: "user", content: "follow-up" },
+    ]);
+    await tree.moveTo(root);
+    expect(await tree.getLeafId()).toBe(root);
+    expect((await tree.buildContext()).messages).toEqual([{ kind: "user", content: "first" }]);
     await tree.dispose();
 
-    const reopened = new ConversationTree(await ConversationTreeStorage.open({ conversationId, sessionId, store: asAsyncEventReadSurface(store) }));
-    const ctx = await reopened.buildContext();
-    const texts = ctx.messages.map((m) => (typeof m.content === "string" ? m.content : ""));
-    expect(texts).toEqual(["alpha"]);
-    await reopened.dispose();
+    const reopened = new ConversationTree(await ConversationTreeStorage.open({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) }));
+    try {
+      expect(await reopened.getLeafId()).toBe(root);
+      expect((await reopened.buildContext()).messages.map((m) => m.content)).toEqual(["first"]);
+      await reopened.appendMessage({ kind: "user", content: "alt-branch" });
+      expect((await reopened.buildContext()).messages.map((m) => m.content)).toEqual(["first", "alt-branch"]);
+      expect((await reopened.getBranch(abandoned)).map((entry) => entry.id)).toEqual([root, answer, abandoned]);
+      expect(await reopened.getEntry(answer)).toMatchObject({ message: { content: "second" } });
+    } finally {
+      await reopened.dispose();
+    }
   });
 
-  it("keeps abandoned entries readable and reachable as branch siblings", async () => {
-    const tree = await openTree();
-    const m1 = await tree.appendMessage({ kind: "user", content: "alpha" });
-    const abandoned = await tree.appendMessage({ kind: "user", content: "beta" });
-    await tree.moveTo(m1);
-    await tree.appendMessage({ kind: "user", content: "gamma" });
-
-    // Abandoned branch entries are still indexed and resolvable.
-    const branchFromAbandoned = await tree.getBranch(abandoned);
-    const ids = branchFromAbandoned.map((e) => e.id);
-    expect(ids).toEqual([m1, abandoned]);
-  });
-
-
-  it("omits the branch summary once the leaf moves off that branch", async () => {
-    const tree = await openTree();
-    const m1 = await tree.appendMessage({ kind: "user", content: "alpha" });
-    await tree.appendMessage({ kind: "user", content: "beta" });
-    await tree.moveTo(m1, { summary: "lessons from beta" });
-
-    const onBranch = await tree.buildContext();
-    const onBranchText = onBranch.messages
-      .map((m) => (typeof m.content === "string" ? m.content : ""))
-      .join("\n");
-    expect(onBranchText).toContain("lessons from beta");
-
-    await tree.moveTo(m1);
-    const offBranch = await tree.buildContext();
-    const offBranchText = offBranch.messages
-      .map((m) => (typeof m.content === "string" ? m.content : ""))
-      .join("\n");
-    expect(offBranchText).not.toContain("lessons from beta");
-  });
 });
 
 describe("context cache", () => {
@@ -487,8 +409,10 @@ describe("context cache", () => {
 
   it("reuses a cached active-branch context until a mutation invalidates it", async () => {
     const tree = await openTree();
+    expect(await tree.buildContext()).toEqual({ messages: [] });
     await tree.appendMessage({ kind: "user", content: "alpha" });
     const first = await tree.buildContext();
+    expect(first.messages).toEqual([{ kind: "user", content: "alpha" }]);
     const cached = await tree.buildContext();
     expect(cached).toBe(first);
 
@@ -505,28 +429,6 @@ describe("context cache", () => {
     expect(recovered.messages.at(-1)?.content).toContain('provenance="degraded"');
   });
 
-});
-
-describe("display-only entries", () => {
-  it("persists display-only entries but excludes them from model-visible context", () => {
-    const m1 = message(null, "11111111", "user", "ask");
-    const diagnostic: ConversationEntry = {
-      kind: "message",
-      id: "22222222",
-      parentId: "11111111",
-      timestamp: nextTimestamp(),
-      message: { kind: "system", content: "internal error: provider timeout" },
-      displayOnly: true,
-    };
-    const m3 = message("22222222", "33333333", "assistant", "reply");
-    const m4 = message("33333333", "44444444", "user", "next");
-
-    const ctx = buildSessionContext([m1, diagnostic, m3, m4]);
-    const texts = ctx.messages.map((m) => (typeof m.content === "string" ? m.content : ""));
-    expect(texts).toContain("ask");
-    expect(texts).toContain("reply");
-    expect(texts).not.toContain("internal error: provider timeout");
-  });
 });
 
 describe("review notice entries", () => {

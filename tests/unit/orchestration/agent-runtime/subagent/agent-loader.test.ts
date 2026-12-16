@@ -1,60 +1,44 @@
 import { describe, expect, it } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { loadStandalonePersonaRegistry } from "../../../../../src/workflows/agents/registry.js";
 import { repoDefinitions } from "../../../../helpers/project-definitions.js";
-import { fileTemporaryDirectory } from "../../../../helpers/directories.js";
+import { temporaryDirectories } from "../../../../helpers/directories.js";
 
-const ROOT = fileTemporaryDirectory("flywheel-agent-loader-test-");
+const temporary = temporaryDirectories();
 
-function writePersona(name: string, frontmatter: string, body: string): void {
-  mkdirSync(ROOT, { recursive: true });
-  writeFileSync(join(ROOT, `${name}.md`), `---\n${frontmatter}\n---\n${body}`);
+function writePersona(root: string, name: string, skills = ""): void {
+  writeFileSync(join(root, `${name}.md`), `---
+name: ${name}
+description: Audits code.
+role: reviewer
+tools: ["read"]
+${skills}
+---
+Role body.`);
 }
-
-async function loadPersona(name: string, frontmatter: string, body: string) {
-  rmSync(ROOT, { recursive: true, force: true });
-  writePersona(name, frontmatter, body);
-  const registry = loadStandalonePersonaRegistry(ROOT, repoDefinitions().skills());
-  rmSync(ROOT, { recursive: true, force: true });
-  return registry.get(name);
-}
-
-const BASE = 'name: auditor\ndescription: Audits code.\nrole: reviewer\ntools: ["read"]';
 
 describe("loadStandalonePersonaRegistry", () => {
-  // Ids the live registry actually installs: a persona that names an
-  // uninstalled package no longer loads at all (see below).
-  it("carries a persona's declared requiredSkills into its definition", async () => {
-    const agent = await loadPersona("auditor", `${BASE}\nrequiredSkills: ["implementation-planning", "code-review"]`, "Role body.");
+  it("preserves declared and absent skills while skipping only the malformed persona", () => {
+    const root = temporary("flywheel-agent-loader-");
+    writePersona(root, "auditor", 'requiredSkills: ["implementation-planning", "code-review"]');
+    writePersona(root, "reader");
+    writePersona(root, "invalid", 'requiredSkills: "auditing"');
 
-    if (agent?.kind !== "persona") throw new Error(`expected a persona definition, got ${agent?.kind}`);
-    expect(agent.requiredSkills).toEqual(["implementation-planning", "code-review"]);
+    const registry = loadStandalonePersonaRegistry(root, repoDefinitions().skills());
+    expect(registry.get("auditor")).toMatchObject({ kind: "persona", requiredSkills: ["implementation-planning", "code-review"] });
+    const reader = registry.get("reader");
+    expect(reader?.kind).toBe("persona");
+    expect(reader).not.toHaveProperty("requiredSkills");
+    expect(registry.has("invalid")).toBe(false);
   });
 
-  it("fails the load when a persona requires an uninstalled skill", async () => {
-    rmSync(ROOT, { recursive: true, force: true });
-    writePersona("auditor", `${BASE}\nrequiredSkills: ["implementation-planning", "not-installed"]`, "Role body.");
-
-    // The composition runs with no model in the loop, so the miss is a load
-    // error, not a dispatch-time surprise.
-    expect(() => loadStandalonePersonaRegistry(ROOT, repoDefinitions().skills())).toThrow(
+  it("fails the load when a persona requires an uninstalled skill", () => {
+    const root = temporary("flywheel-agent-loader-");
+    writePersona(root, "auditor", 'requiredSkills: ["implementation-planning", "not-installed"]');
+    expect(() => loadStandalonePersonaRegistry(root, repoDefinitions().skills())).toThrow(
       'Persona "auditor" requires uninstalled skill(s): not-installed',
     );
-    rmSync(ROOT, { recursive: true, force: true });
-  });
-
-  it("leaves requiredSkills absent when the persona declares none", async () => {
-    const agent = await loadPersona("auditor", BASE, "Role body.");
-
-    expect(agent).toBeDefined();
-    expect(agent && "requiredSkills" in agent).toBe(false);
-  });
-
-  it("skips a persona whose requiredSkills is not a list of ids", async () => {
-    const agent = await loadPersona("auditor", `${BASE}\nrequiredSkills: "auditing"`, "Role body.");
-
-    expect(agent).toBeUndefined();
   });
 });

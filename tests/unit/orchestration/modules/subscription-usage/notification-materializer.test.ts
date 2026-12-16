@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { SubscriptionUsageAlert } from "../../../../../src/infra/providers/llm/usage/subscription-usage-store-codec.js";
 import { createSubscriptionUsageNotificationMaterializer } from "../../../../../src/orchestration/modules/subscription-usage/notification-materializer.js";
-import type { NotificationEpisodeInput, NotificationOccurrence } from "../../../../../src/infra/substrate/events/notification-episode.js";
+import type { NotificationOccurrence } from "../../../../../src/infra/substrate/events/notification-episode.js";
 
 const alert: SubscriptionUsageAlert = {
   id: "alert-1",
@@ -26,31 +26,44 @@ const alert: SubscriptionUsageAlert = {
 const quietLog = { debug() {}, info() {}, warn() {}, error() {} };
 
 describe("subscription usage notification materializer", () => {
-  test("states the episode before completing the claimed alert with its fence", async () => {
-    let fence = 0;
+  test("shutdown waits for the notification append before completing the claimed alert with its fence", async () => {
+    const append = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const raised: NotificationOccurrence[] = [];
     const completions: number[] = [];
-    const raised = new Map<string, NotificationOccurrence>();
     const usageStore = {
       profileId: "profile-authority-a",
-      pendingAlerts: () => [alert],
-      claimAlert: () => ({ kind: "won" as const, alert: { ...alert, fence: ++fence } }),
-      completeAlert: (input: { readonly fence: number }) => {
-        completions.push(input.fence);
-        return input.fence === fence;
+      pendingAlerts: () => [],
+      claimAlert: () => ({ kind: "won" as const, alert: { ...alert, fence: 7 } }),
+      completeAlert: ({ fence }: { readonly fence: number }) => { completions.push(fence); return true; },
+    };
+    const materializer = createSubscriptionUsageNotificationMaterializer({
+      notify: async (episode) => {
+        if (episode.type !== "raise") throw new Error(`unexpected ${episode.type}`);
+        raised.push(episode.occurrence);
+        started.resolve();
+        await append.promise;
       },
-    };
-    const notify = async (episode: NotificationEpisodeInput): Promise<void> => {
-      if (episode.type !== "raise") throw new Error(`unexpected ${episode.type}`);
-      expect(completions).toEqual([]);
-      if (!raised.has(episode.occurrence.sourceId)) raised.set(episode.occurrence.sourceId, episode.occurrence);
-    };
-    const materializer = createSubscriptionUsageNotificationMaterializer({ usageStore, notify, projectRoot: "/project-a", owner: "materializer", providerName: () => "Copilot", now: () => alert.observedAtMs + 86_400_000, log: quietLog });
+      projectRoot: "/project-a",
+      owner: "materializer",
+      providerName: () => "Copilot",
+      now: () => alert.observedAtMs + 86_400_000,
+      log: quietLog,
+    });
 
-    expect(await materializer.materialize(alert.id)).toBe(true);
-    expect(completions).toEqual([1]);
-    expect(raised.size).toBe(1);
-    const notification = [...raised.values()][0];
-    if (!notification) throw new Error("expected a raised notification");
+    const pending = materializer.materialize(usageStore, alert.id);
+    materializer.closeAdmission();
+    let shutdownSettled = false;
+    const settled = materializer.settled().then(() => { shutdownSettled = true; });
+    await started.promise;
+    expect(shutdownSettled).toBe(false);
+    expect(completions).toEqual([]);
+    append.resolve();
+    await settled;
+    expect(completions).toEqual([7]);
+    expect(await pending).toBe(true);
+    expect(raised).toHaveLength(1);
+    const notification = raised[0]!;
     expect(notification).toMatchObject({
       title: "Copilot usage",
       message: "Your Copilot subscription (Work) hit 70% usage, 1 day until reset.",
@@ -137,39 +150,5 @@ describe("subscription usage notification materializer", () => {
       "Your ChatGPT subscription hit 70% usage for Primary window, 1 day until reset.",
       "Your ChatGPT subscription hit 87% usage for Secondary window.",
     ]);
-  });
-
-  test("shutdown settlement waits for a pending notification append", async () => {
-    const append = Promise.withResolvers<void>();
-    let completed = false;
-    const usageStore = {
-      profileId: "profile-authority-a",
-      pendingAlerts: () => [],
-      claimAlert: () => ({ kind: "won" as const, alert }),
-      completeAlert: () => { completed = true; return true; },
-    };
-    const materializer = createSubscriptionUsageNotificationMaterializer({
-      notify: async (episode) => {
-        if (episode.type !== "raise") throw new Error(`unexpected ${episode.type}`);
-        await append.promise;
-      },
-      projectRoot: "/project-a",
-      owner: "materializer",
-      providerName: () => "Copilot",
-      now: () => alert.observedAtMs,
-      log: quietLog,
-    });
-
-    void materializer.materialize(usageStore, alert.id);
-    materializer.closeAdmission();
-    const settled = materializer.settled();
-    let shutdownSettled = false;
-    void settled.then(() => { shutdownSettled = true; });
-    await Promise.resolve();
-    expect(shutdownSettled).toBe(false);
-    expect(completed).toBe(false);
-    append.resolve();
-    await settled;
-    expect(completed).toBe(true);
   });
 });

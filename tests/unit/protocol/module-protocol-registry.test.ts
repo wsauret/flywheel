@@ -129,7 +129,6 @@ type _QueryRequest = Assert<Equal<ProtocolQueryRequest<SyntheticQuery>, { readon
 type _QueryResult = Assert<Equal<ProtocolQueryResult<SyntheticQuery>, { readonly totals: readonly number[] }>>
 type _MutationRequest = Assert<Equal<ProtocolMutationRequest<SyntheticMutation>, { readonly type: "tally.reset" } & { readonly reason: string }>>
 type _MutationResult = Assert<Equal<ProtocolMutationResult<SyntheticMutation>, { readonly ok: true; readonly total: number }>>
-const derived: [_Queries, _LedgerQuery, _TallyQuery, _Snapshots, _Patches, _Views, _SessionNames, _Reads, _QueryRequest, _QueryResult, _MutationRequest, _MutationResult] = [true, true, true, true, true, true, true, true, true, true, true, true]
 
 // The shipped routes accept only the registry's request unions, which cannot
 // name a synthetic module. A decoded client request reaches them by
@@ -146,8 +145,6 @@ function syntheticMutate(routes: ModuleProtocolRoutes, mutation: ProtocolMutatio
 
 describe("protocol module registry composition", () => {
   test("a synthetic module composes into the query, result, patch, cursor, delivery, deadline, background, and coverage tables with no table edit", () => {
-    expect(derived).toEqual([true, true, true, true, true, true, true, true, true, true, true, true])
-
     const QuerySchema = Schema.Union(reads.map((read) => protocolReadSchema<unknown>(read)))
     expect(Schema.decodeUnknownSync(QuerySchema)({ type: "tallySnapshot" })).toEqual({ type: "tallySnapshot" })
     expect(Schema.decodeUnknownSync(QuerySchema)({ type: "ledgerSnapshot", sessionId: "s1", limit: 3 })).toEqual({ type: "ledgerSnapshot", sessionId: "s1", limit: 3 })
@@ -247,10 +244,8 @@ describe("protocol module registry composition", () => {
   })
 
   test("the shipped registry reaches every table", () => {
-    type ModuleIntake = Assert<Equal<Pick<RuntimeDomainIntakeBindings, "experiment_view" | "papercuts">, { readonly experiment_view: object; readonly papercuts: object }>>
-    type ExperimentResult = Assert<Equal<RuntimeQueryResult<{ readonly type: "experimentViewSnapshot"; readonly sessionId: string }>, { readonly snapshotPosition: number; readonly experimentView: FrontendExperimentView | null }>>
-    const shipped: [ModuleIntake, ExperimentResult] = [true, true]
-    expect(shipped).toEqual([true, true])
+    type _ModuleIntake = Assert<Equal<Pick<RuntimeDomainIntakeBindings, "experiment_view" | "papercuts">, { readonly experiment_view: object; readonly papercuts: object }>>
+    type _ExperimentResult = Assert<Equal<RuntimeQueryResult<{ readonly type: "experimentViewSnapshot"; readonly sessionId: string }>, { readonly snapshotPosition: number; readonly experimentView: FrontendExperimentView | null }>>
 
     const query = RuntimeProtocolRpc.requests.get("RuntimeQuery")
     if (query === undefined) throw new Error("RuntimeQuery is missing")

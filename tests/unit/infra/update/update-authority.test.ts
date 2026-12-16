@@ -34,17 +34,16 @@ function force(dbFile: string, columns: string): void {
 }
 
 describe("check freshness", () => {
-  test("a check inside the freshness window suppresses every later claimant", () => {
-    const authority = authorityFor(newDbFile());
-    const fence = winFence(authority, 1_000);
-    expect(authority.commitCheck({ fence, checkedAtMs: 1_000 })).toBe(true);
+  test("only a recorded check suppresses claims until the freshness window expires", () => {
+    const dbFile = newDbFile();
+    const authority = authorityFor(dbFile);
+    const claim = claimAt(authority, 1_000, { freshForMs: Number.MAX_SAFE_INTEGER });
+    if (claim.kind !== "won") throw new Error(`expected a first claim, got ${claim.kind}`);
+    expect(authority.commitCheck({ fence: claim.fence, checkedAtMs: 1_000 })).toBe(true);
+    expect(storedAuthorityState(dbFile)).toMatchObject({ checkedAtMs: 1_000, leaseExpiresAtMs: 0 });
 
     expect(claimAt(authority, 1_000 + HOUR_MS - 1)).toEqual({ kind: "fresh", checkedAtMs: 1_000 });
     expect(claimAt(authority, 1_000 + HOUR_MS).kind).toBe("won");
-  });
-
-  test("an authority that has never recorded a check is not fresh", () => {
-    expect(claimAt(authorityFor(newDbFile()), 1_000, { freshForMs: Number.MAX_SAFE_INTEGER }).kind).toBe("won");
   });
 
   test("a check stamped in the future is stale, not fresh forever", () => {
@@ -58,44 +57,15 @@ describe("check freshness", () => {
 });
 
 describe("fenced lease", () => {
-  test("one claimant wins and every other claimant is told who holds it", () => {
-    const dbFile = newDbFile();
-    const winner = authorityFor(dbFile);
-    const loser = authorityFor(dbFile);
-
-    expect(claimAt(winner, 1_000)).toEqual({ kind: "won", fence: 1, leaseExpiresAtMs: 1_000 + MINUTE_MS });
-    expect(claimAt(loser, 2_000)).toEqual({ kind: "busy", leaseExpiresAtMs: 1_000 + MINUTE_MS });
-  });
-
-  test("a renewal holds the lease while the work makes progress", () => {
+  test("a contending handle sees the original lease deadline and its renewal", () => {
     const dbFile = newDbFile();
     const winner = authorityFor(dbFile);
     const other = authorityFor(dbFile);
-    const fence = winFence(winner, 1_000);
-
+    expect(claimAt(winner, 1_000)).toEqual({ kind: "won", fence: 1, leaseExpiresAtMs: 1_000 + MINUTE_MS });
+    expect(claimAt(other, 2_000)).toEqual({ kind: "busy", leaseExpiresAtMs: 1_000 + MINUTE_MS });
+    const fence = 1;
     expect(winner.renew({ fence, nowMs: 1_000 + MINUTE_MS, leaseMs: MINUTE_MS })).toBe("held");
     expect(claimAt(other, 1_000 + MINUTE_MS + 1)).toEqual({ kind: "busy", leaseExpiresAtMs: 1_000 + 2 * MINUTE_MS });
-  });
-
-  test("an activation another handle committed under the fence concludes the lease rather than superseding it", () => {
-    const dbFile = newDbFile();
-    const coordinator = authorityFor(dbFile);
-    const installer = authorityFor(dbFile);
-    const fence = winFence(coordinator, 1_000);
-
-    expect(installer.commitActivation({ fence, checkedAtMs: 2_000, activate: () => {} })).toBe(true);
-    // The work the lease was won for is done under this fence, and nobody took
-    // it over, so the coordinator has nothing to renew and nothing to abandon.
-    expect(coordinator.renew({ fence, nowMs: 2_100, leaseMs: MINUTE_MS })).toBe("concluded");
-  });
-
-  test("a lease nobody renews expires and the next claimant advances the fence", () => {
-    const dbFile = newDbFile();
-    const crashed = authorityFor(dbFile);
-    const next = authorityFor(dbFile);
-    expect(winFence(crashed, 1_000)).toBe(1);
-
-    expect(claimAt(next, 1_000 + MINUTE_MS)).toEqual({ kind: "won", fence: 2, leaseExpiresAtMs: 1_000 + 2 * MINUTE_MS });
   });
 
   test("a lease handed back is available at once and cannot be renewed back", () => {
@@ -115,12 +85,13 @@ describe("fenced lease", () => {
     expect(claimAt(second, 1_100)).toEqual({ kind: "won", fence: 2, leaseExpiresAtMs: 1_100 + MINUTE_MS });
   });
 
-  test("a superseded claimant can neither renew, commit a check, nor activate", () => {
+  test("expiry advances the fence and prevents the old claimant from renewing, committing or activating", () => {
     const dbFile = newDbFile();
     const stale = authorityFor(dbFile);
     const winner = authorityFor(dbFile);
     const staleFence = winFence(stale, 1_000);
-    winFence(winner, 1_000 + MINUTE_MS);
+    expect(staleFence).toBe(1);
+    expect(claimAt(winner, 1_000 + MINUTE_MS)).toEqual({ kind: "won", fence: 2, leaseExpiresAtMs: 1_000 + 2 * MINUTE_MS });
 
     let renamed = false;
     expect(stale.renew({ fence: staleFence, nowMs: 1_000 + MINUTE_MS, leaseMs: MINUTE_MS })).toBe("superseded");
@@ -132,18 +103,20 @@ describe("fenced lease", () => {
 });
 
 describe("activation commit", () => {
-  test("activation runs under the fence and commits the check with it", () => {
+  test("the installer activates once, commits the check and concludes the coordinator's lease", () => {
     const dbFile = newDbFile();
-    const authority = authorityFor(dbFile);
-    const fence = winFence(authority, 1_000);
+    const coordinator = authorityFor(dbFile);
+    const installer = authorityFor(dbFile);
+    const fence = winFence(coordinator, 1_000);
 
     const order: string[] = [];
-    expect(authority.commitActivation({ fence, checkedAtMs: 5_000, activate: () => order.push("renamed") })).toBe(true);
-    expect(authority.commitActivation({ fence, checkedAtMs: 6_000, activate: () => order.push("renamed-again") })).toBe(false);
+    expect(installer.commitActivation({ fence, checkedAtMs: 5_000, activate: () => order.push("renamed") })).toBe(true);
+    expect(installer.commitActivation({ fence, checkedAtMs: 6_000, activate: () => order.push("renamed-again") })).toBe(false);
     order.push("committed");
 
     expect(order).toEqual(["renamed", "committed"]);
     expect(storedAuthorityState(dbFile)).toEqual({ checkedAtMs: 5_000, fence: 1, leaseExpiresAtMs: 0 });
+    expect(coordinator.renew({ fence, nowMs: 6_100, leaseMs: MINUTE_MS })).toBe("concluded");
   });
 
   test("a failed rename commits nothing, so the next claimant still sees no check", () => {
@@ -159,15 +132,6 @@ describe("activation commit", () => {
 
     expect(storedAuthorityState(dbFile).checkedAtMs).toBe(0);
     expect(claimAt(authority, 1_100).kind).toBe("busy");
-  });
-
-  test("a crash between the rename and the commit is repaired by a check commit alone", () => {
-    const dbFile = newDbFile();
-    const repairing = authorityFor(dbFile);
-    const fence = winFence(repairing, 1_000 + MINUTE_MS);
-
-    expect(repairing.commitCheck({ fence, checkedAtMs: 9_000 })).toBe(true);
-    expect(storedAuthorityState(dbFile)).toMatchObject({ checkedAtMs: 9_000, leaseExpiresAtMs: 0 });
   });
 });
 

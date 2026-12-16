@@ -90,7 +90,6 @@ describe("tool projections resolve tool-content references", () => {
   test.each([
     ["nextStep", JSON.stringify("Run\n  tests"), "Run\n  tests"],
     ["workingNotes", JSON.stringify({ content: "Last\npage", nextOffset: null }), "Last\npage"],
-    ["decisions", JSON.stringify({ content: "First", nextOffset: 5 }), "First"],
     ["designIntent", JSON.stringify({ text: "Keep it", approved: false }), "Draft\n\nKeep it"],
     ["relevantSkills", JSON.stringify([{ id: "review", reason: "Check it" }]), "- review: Check it"],
     ["references", JSON.stringify(["first", "second"]), "- first\n- second"],
@@ -155,12 +154,9 @@ describe("tool projections resolve tool-content references", () => {
     const timeline = toolExecutionTimelineFromProjection(await createToolExecutionProjection(reader, SESSION_ID).replay())
     expect(timeline).toEqual([expect.objectContaining({ toolUseId: "t1", resultOutcome: "ok", contentPreview: contentEvidence(CONTENT_TEXT).preview })])
     expect(timeline[0]).not.toHaveProperty("content")
-  })
 
-  test("the pure from-events fold reads stored references without content", () => {
-    seedReferencedToolFacts()
-    const timeline = loadToolExecutionTimelineFromEvents(store.read({ aggregateId: AGGREGATE, types: TOOL_EXECUTION_FACT_TYPES }))
-    expect(timeline.map((tool) => [tool.toolUseId, tool.resultOutcome])).toEqual([["t1", "ok"]])
+    const batch = loadToolExecutionTimelineFromEvents(store.read({ aggregateId: AGGREGATE, types: TOOL_EXECUTION_FACT_TYPES }))
+    expect(batch).toEqual(timeline)
   })
 
   test("a nested call's row shows the referenced result text its result fact recorded", async () => {

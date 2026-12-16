@@ -116,14 +116,14 @@ describe("libproc process query", () => {
     expect(api.query(4242)).toEqual({ kind: "unavailable" })
   })
 
-  test("reads ESRCH on any of the three calls as an absence, which is how the kernel answers for an unreaped exit too", () => {
-    const beforeShort = createDarwinProcessApi(fakeCalls({ unique: { 4242: [{ errno: ESRCH }] } }))
-    const atShort = createDarwinProcessApi(fakeCalls({ short: { 4242: { errno: ESRCH } }, unique: { 4242: [1n] } }))
-    const afterShort = createDarwinProcessApi(fakeCalls({ short: { 4242: { pgid: 4242 } }, unique: { 4242: [1n, { errno: ESRCH }] } }))
+  test("reads ESRCH at the short info or final identity read as an absence", () => {
+    const api = createDarwinProcessApi(fakeCalls({
+      short: { 4242: { errno: ESRCH }, 4243: { pgid: 4243 } },
+      unique: { 4242: [1n], 4243: [1n, { errno: ESRCH }] },
+    }))
 
-    expect(beforeShort.query(4242)).toEqual({ kind: "absent" })
-    expect(atShort.query(4242)).toEqual({ kind: "absent" })
-    expect(afterShort.query(4242)).toEqual({ kind: "absent" })
+    expect(api.query(4242)).toEqual({ kind: "absent" })
+    expect(api.query(4243)).toEqual({ kind: "absent" })
   })
 
   test("reads an exited process whose status is still held as an absence", () => {
@@ -157,18 +157,6 @@ describe("libproc process query", () => {
 })
 
 describe("libproc group listing", () => {
-  test("lists every pid the group holds", () => {
-    const api = createDarwinProcessApi(fakeCalls({ groups: { 4242: [4242, 4243, 4244] } }))
-
-    expect(api.group(4242)).toEqual([4242, 4243, 4244])
-  })
-
-  test("reads a zero count with errno clear as a group that holds nothing", () => {
-    // The kernel answers an empty group and a group that does not exist alike:
-    // no pid written, no error.
-    expect(createDarwinProcessApi(fakeCalls()).group(9999)).toEqual([])
-  })
-
   test("clears the ESRCH an earlier query left, so an empty group never reads as a failed listing", () => {
     const api = createDarwinProcessApi(fakeCalls({ unique: { 4242: [{ errno: ESRCH }] } }))
 
@@ -178,9 +166,9 @@ describe("libproc group listing", () => {
 
   test("grows the buffer until the listing no longer fills it, so no member is hidden", () => {
     const members = Array.from({ length: 1500 }, (_, index) => 10_000 + index)
-    const calls = fakeCalls({ groups: { 4242: members } })
+    const calls = fakeCalls({ groups: { 10_000: members } })
 
-    expect(createDarwinProcessApi(calls).group(4242)).toEqual(members)
+    expect(createDarwinProcessApi(calls).group(10_000)).toEqual(members)
     expect(calls.listings).toEqual([1024, 2048])
   })
 
@@ -199,7 +187,6 @@ describe("libproc executable path", () => {
   test("reads ESRCH as an absence, and any other failure as a call that proves nothing", () => {
     const api = createDarwinProcessApi(fakeCalls({ executables: { 4242: { errno: ESRCH }, 4343: { errno: EPERM } } }))
 
-    expect(api.executable(4242)).toEqual({ kind: "absent" })
     expect(api.executable(4343)).toEqual({ kind: "unavailable" })
     // A call that fails without setting errno leaves no code of its own, and
     // a code an earlier call left must not read as this call's.

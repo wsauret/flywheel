@@ -4,28 +4,16 @@ import * as fs from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { appendFileEnsuringDir, fsyncDirectory, writeFileAtomic } from "../../../../../src/infra/platform/files/atomic-write.js"
+import { temporaryDirectories } from "../../../../helpers/directories.js"
 
-describe("appendFileEnsuringDir", () => {
-  const testDir = fs.mkdtempSync(join(tmpdir(), "atomic-write-test-"))
+const temporary = temporaryDirectories()
 
-  afterEach(() => {
-    fs.rmSync(testDir, { recursive: true, force: true })
-  })
+test("appendFileEnsuringDir creates missing parents and keeps earlier lines", () => {
+  const filePath = join(temporary("atomic-write-test-"), "nested", "log.jsonl")
+  appendFileEnsuringDir(filePath, "first\n")
+  appendFileEnsuringDir(filePath, "second\n")
 
-  test("creates the parent directory on first write", async () => {
-    const filePath = join(testDir, "nested", "log.jsonl")
-    appendFileEnsuringDir(filePath, "first\n")
-
-    expect(await Bun.file(filePath).text()).toBe("first\n")
-  })
-
-  test("appends without truncating existing content", async () => {
-    const filePath = join(testDir, "log.jsonl")
-    writeFileAtomic(filePath, "first\n")
-    appendFileEnsuringDir(filePath, "second\n")
-
-    expect(await Bun.file(filePath).text()).toBe("first\nsecond\n")
-  })
+  expect(fs.readFileSync(filePath, "utf8")).toBe("first\nsecond\n")
 })
 
 describe("fsyncDirectory", () => {

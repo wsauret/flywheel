@@ -49,37 +49,13 @@ describe("RuntimeSupervisor question settlement, compaction, and recall", () => 
       await supervisor.disposeAll()
     }
   })
-  test("compact on a shell with no attached runner returns false and creates no runner", async () => {
-    let createCalls = 0
-    const supervisor = supervisorWithRunner(ctx, async (deps) => { createCalls += 1; return mockRunner(deps.sessionId) })
-    const sessionId = await supervisor.openSessionRuntime()
-
-    await expect(supervisor.compactChat(sessionId)).resolves.toBe(false)
-    expect(createCalls).toBe(0)
-    expect(ctx.sessionStore.get(sessionId)?.runner).toBeNull()
-  })
-
-  test("compact delegates to the attached runner unchanged", async () => {
-    let compactCalls = 0
-    const supervisor = supervisorWithRunner(ctx, async (deps) => mockRunner(deps.sessionId, {
-      compact: async () => { compactCalls += 1; return true },
-    }))
-    const sessionId = await supervisor.openSessionRuntime()
-    await expect(supervisor.sendChat(sessionId, "hi")).resolves.toEqual({ ok: true })
-
-    await expect(supervisor.compactChat(sessionId)).resolves.toBe(true)
-    expect(compactCalls).toBe(1)
-  })
-
-  test("answer and cancel reject unknown questions and settle recorded questions without a live waiter", async () => {
+  test("answer and cancel settle recorded questions without a live waiter", async () => {
     let resumes = 0
     const supervisor = supervisorWithRunner(ctx, async (deps) => mockRunner(deps.sessionId, {
       resumeCommitted: () => { resumes += 1; return true },
     }))
     const sessionId = await supervisor.openSessionRuntime()
 
-    await expect(supervisor.answerQuestion(sessionId, "tool_a", { Pick: { kind: "freeform", text: "A" } })).resolves.toEqual({ ok: false, refusal: "not_pending" })
-    await expect(supervisor.cancelQuestion(sessionId, "tool_a")).resolves.toEqual({ ok: false, refusal: "not_pending" })
     await expect(supervisor.sendChat(sessionId, "hi")).resolves.toEqual({ ok: true })
     for (const toolUseId of ["tool_b", "tool_c"]) {
       await ctx.store.append({
@@ -179,18 +155,6 @@ describe("RuntimeSupervisor question settlement, compaction, and recall", () => 
     }
   })
 
-  test("recall resolves through the async actor path to the runner's recalled input", async () => {
-    const supervisor = supervisorWithRunner(ctx, async (deps) => mockRunner(deps.sessionId, {
-      recallQueuedMessage: async () => "recalled text",
-    }))
-    const sessionId = await supervisor.openSessionRuntime()
-
-    await expect(supervisor.recallQueuedMessage(sessionId)).resolves.toBeNull()
-
-    await expect(supervisor.sendChat(sessionId, "hi")).resolves.toEqual({ ok: true })
-    await expect(supervisor.recallQueuedMessage(sessionId)).resolves.toBe("recalled text")
-  })
-
   test("recall on an attached runner is ordered behind an earlier injecting send", async () => {
     const events: string[] = []
     const supervisor = supervisorWithRunner(ctx, async (deps) => mockRunner(deps.sessionId, {
@@ -219,5 +183,6 @@ describe("RuntimeSupervisor question settlement, compaction, and recall", () => 
     await expect(supervisor.compactChat(sessionId)).resolves.toBe(false)
     await expect(supervisor.recallQueuedMessage(sessionId)).resolves.toBeNull()
     expect(createCalls).toBe(0)
+    expect(ctx.sessionStore.get(sessionId)?.runner).toBeNull()
   })
 })

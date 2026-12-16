@@ -25,7 +25,7 @@ describe("RuntimeEventProjector — agent lifecycle", () => {
   });
 
   describe("agent lifecycle", () => {
-    it("unrelated assistant tools do NOT close an active agent", () => {
+    it("unrelated assistant tools leave a pending agent alone", () => {
       const spawnEvent = makeAssistantEvent([
         { type: "tool_use", id: "tool_1", name: "subagent", input: { description: "exploring" } },
       ]);
@@ -84,37 +84,20 @@ describe("RuntimeEventProjector — agent lifecycle", () => {
   });
 
   describe("reset", () => {
-    it("clears tracked subagents so subsequent tool_results are ignored", () => {
-      const spawnEvent = makeAssistantEvent([
-        { type: "tool_use", id: "tool_reset", name: "subagent", input: { description: "test" } },
+    it("ignores late agent and tool results after reset", () => {
+      parser.dispatch(makeAssistantEvent([
+        { type: "tool_use", id: "agent", name: "subagent", input: { description: "test" } },
+        { type: "tool_use", id: "tool", name: "Bash", input: { command: "ls" } },
+      ]), 1000);
+      const before = structuredClone(projector.getBlocks());
+      expect(before).toMatchObject([
+        { kind: "agentGroup", status: "pending" },
+        { kind: "tool", name: "bash", status: "pending" },
       ]);
-      parser.dispatch(spawnEvent, 1000);
       parser.reset();
-
-      // tool_result after reset should not find the agent
-      const resultEvent = makeToolResultEvent("tool_reset");
-      parser.dispatch(resultEvent, 1000);
-
-      // Agent should still be running (not completed) since reset cleared tracking
-      const blocks = projector.getBlocks();
-      const agent = agentGroup(blocks[0]);
-      expect(agent.status).toBe("pending");
-    });
-
-    it("clears row location tracking so subsequent tool_results no-op", () => {
-      const event = makeAssistantEvent([
-        { type: "tool_use", id: "tool_row", name: "Bash", input: { command: "ls" } },
-      ]);
-      parser.dispatch(event, 1000);
-
-      expect(projector.getBlocks()[0]).toMatchObject({ kind: "tool", name: "bash", status: "pending" });
-
-      parser.reset();
-      parser.dispatch(makeUserToolResultEvent([{ tool_use_id: "tool_row" }]), 2000);
-
-      // Without its location in the map, the tool_result can't update the row;
-      // it remains pending.
-      expect(projector.getBlocks()[0]).toMatchObject({ kind: "tool", name: "bash", status: "pending" });
+      parser.dispatch(makeToolResultEvent("agent"), 2000);
+      parser.dispatch(makeUserToolResultEvent([{ tool_use_id: "tool" }]), 2001);
+      expect(projector.getBlocks()).toEqual(before);
     });
   });
 

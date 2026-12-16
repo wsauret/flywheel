@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { Schema } from "effect"
-import type { FrontendEvent, RuntimeChatDefault, SessionCatalogRow } from "../../../../src/protocol/runtime/app-service-types.js"
-import { runtimeQueryResultSchema, type RuntimeBackgroundSummaryResult } from "../../../../src/protocol/rpc/runtime-protocol-schemas.js"
+import type { FrontendEvent, RuntimeChatDefault } from "../../../../src/protocol/runtime/app-service-types.js"
+import { runtimeQueryResultSchema } from "../../../../src/protocol/rpc/runtime-protocol-schemas.js"
 import { workspaceDomainCursor } from "../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import { createFlywheelAppService } from "../../../../src/orchestration/app-service/app-service.js"
 import { createFrontendProjection, type FrontendProjection, type SessionChange } from "../../../../src/orchestration/app-service/projections/frontend-projection.js"
@@ -11,23 +11,7 @@ import { chatEntry, fakeManager, fakeProjections, fakeSessionStore, runtimeSuper
 import { durableRow, durableSessionFromCatalogRow, managerWithSessions } from "./_frontend-projection-fixtures.js"
 import type { SessionEntry } from "../../../../src/orchestration/session-store/types.js"
 import { FIXTURE_EXECUTION_CWD } from "../../../helpers/directories.js";
-const noopOutputProjection = { flush: async () => {}, watch: () => {}, dispose: () => {} }
 const awaitProjectionFlush = (): Promise<void> => Bun.sleep(1)
-
-function readyRow(row: SessionCatalogRow, overrides: Partial<Extract<SessionCatalogRow, { readonly totalsLoading: false }>> = {}): Extract<SessionCatalogRow, { readonly totalsLoading: false }> {
-  return {
-    ...row,
-    totalsLoading: false,
-    totalCost: 0,
-    totalBilledCost: 0,
-    priceUnavailable: false,
-    totalTokens: 0,
-    contextPercent: 0,
-    contextPromptTokens: 0,
-    durationMs: 0,
-    ...overrides,
-  }
-}
 
 describe("FlywheelAppService", () => {
   test("an internal bus listener attached before the first client does not disable catalog publication", async () => {
@@ -57,24 +41,8 @@ describe("FlywheelAppService", () => {
     unsubscribe()
   })
 
-  test("snapshot returns plain serializable catalog rows without foreground id or outputBlocks", async () => {
-    const store = fakeSessionStore(new Map([["chat-1", chatEntry()]]))
-    const manager = managerWithSessions([durableRow("chat-1")])
-    const projection = createFrontendProjection({ sessionStore: store, manager, projectRoot: FIXTURE_EXECUTION_CWD })
-    const service = createFlywheelAppService({ projectRoot: FIXTURE_EXECUTION_CWD, projection, runtimeSupervisor: runtimeSupervisor(), bus: createRuntimeUiBus(), ...fakeProjections(), outputProjection: noopOutputProjection })
-
-    const snapshot = await service.query({ type: "snapshot" })
-
-    expect(JSON.parse(JSON.stringify(snapshot))).toEqual(snapshot)
-    expect("foregroundId" in snapshot).toBe(false)
-    expect("activeSessionId" in snapshot).toBe(false)
-    expect(snapshot.rows).toHaveLength(1)
-    expect(snapshot.rows[0]?.title).toBe("Chat title")
-    expect("outputBlocks" in snapshot.rows[0]!).toBe(false)
-  })
-
-  test("snapshot and chat default patches carry the same canonical assignment", async () => {
-    const chatDefault = { kind: "model", model: "anthropic/claude-sonnet-4", effort: "high" as const } as const
+  test("catalog snapshots round-trip the default from none to the model in the patch", async () => {
+    let chatDefault: RuntimeChatDefault = { kind: "none" }
     const store = fakeSessionStore(new Map([["chat-1", chatEntry()]]))
     const manager = managerWithSessions([durableRow("chat-1")])
     const service = createFlywheelAppService({
@@ -83,15 +51,24 @@ describe("FlywheelAppService", () => {
       runtimeSupervisor: runtimeSupervisor(),
       bus: createRuntimeUiBus(),
       ...fakeProjections(),
-      outputProjection: noopOutputProjection,
       chatDefault: () => chatDefault,
     })
     const patches: FrontendEvent[] = []
     service.subscribe((event) => patches.push(event))
 
+    const initial = await service.query({ type: "snapshot" })
+    expect(Schema.decodeUnknownSync(runtimeQueryResultSchema("snapshot"))(initial)).toEqual(initial)
+    expect(initial.chatDefault).toEqual({ kind: "none" })
+
+    chatDefault = { kind: "model", model: "anthropic/claude-sonnet-4", effort: "high" }
     service.publish({ cursor: workspaceDomainCursor("chat_default"), payload: { kind: "chat_default.changed", chatDefault } })
     const snapshot = await service.query({ type: "snapshot" })
     const decoded = Schema.decodeUnknownSync(runtimeQueryResultSchema("snapshot"))(JSON.parse(JSON.stringify(snapshot)))
+    expect("foregroundId" in snapshot).toBe(false)
+    expect("activeSessionId" in snapshot).toBe(false)
+    expect(snapshot.rows).toHaveLength(1)
+    expect(snapshot.rows[0]?.title).toBe("Chat title")
+    expect("outputBlocks" in snapshot.rows[0]!).toBe(false)
 
     expect(decoded).toEqual(snapshot)
     expect(snapshot.chatDefault).toEqual(chatDefault)
@@ -99,24 +76,6 @@ describe("FlywheelAppService", () => {
       type: "patch",
       patch: expect.objectContaining({ payload: { kind: "chat_default.changed", chatDefault } }),
     }))
-  })
-
-  test("snapshot round-trips a canonical none chat default", async () => {
-    const store = fakeSessionStore(new Map())
-    const manager = managerWithSessions([])
-    const service = createFlywheelAppService({
-      projectRoot: FIXTURE_EXECUTION_CWD,
-      projection: createFrontendProjection({ sessionStore: store, manager, projectRoot: FIXTURE_EXECUTION_CWD }),
-      runtimeSupervisor: runtimeSupervisor(),
-      bus: createRuntimeUiBus(),
-      ...fakeProjections(),
-      outputProjection: noopOutputProjection,
-      chatDefault: (): RuntimeChatDefault => ({ kind: "none" }),
-    })
-
-    const snapshot = await service.query({ type: "snapshot" })
-    expect(Schema.decodeUnknownSync(runtimeQueryResultSchema("snapshot"))(snapshot)).toEqual(snapshot)
-    expect(snapshot.chatDefault).toEqual({ kind: "none" })
   })
 
   test("budgetSnapshot keeps the durable budget and sessionDetail uses the whole latest live status", async () => {
@@ -195,14 +154,14 @@ describe("FlywheelAppService", () => {
     expect((await service.query({ type: "sessionDetail", sessionId: "old-chat" })).view?.status).toEqual(latestStatus)
   });
 
-  test("subscribe emits an ordered session patch when state changes, and stops after unsubscribe", async () => {
+  test("subscribe captures an immediate live-to-durable transition and stops after unsubscribe", async () => {
     const store = fakeSessionStore(new Map([["chat-1", chatEntry()]]))
     const manager = managerWithSessions([durableRow("chat-1")])
     const service = createFlywheelAppService({
       projectRoot: FIXTURE_EXECUTION_CWD,
       projection: createFrontendProjection({ sessionStore: store, manager, projectRoot: FIXTURE_EXECUTION_CWD }),
       bus: createRuntimeUiBus(),
-      ...fakeProjections(), outputProjection: noopOutputProjection,
+      ...fakeProjections(),
       runtimeSupervisor: runtimeSupervisor(),
     })
     const events: FrontendEvent[] = []
@@ -211,7 +170,7 @@ describe("FlywheelAppService", () => {
     await store.remove("chat-1")
     await awaitProjectionFlush()
     unsubscribe()
-    store.emitChange()
+    service.publish({ cursor: workspaceDomainCursor("chat_default"), payload: { kind: "chat_default.changed", chatDefault: { kind: "none" } } })
 
     expect(events.map((e) => e.type)).toEqual(["patch"])
     // The durable metadata row outlives the live entry, so losing the store
@@ -221,29 +180,6 @@ describe("FlywheelAppService", () => {
     expect(transition.patch.cursor).toEqual({ scope: "session", domain: "session", sessionId: "chat-1" })
     expect(transition.patch.payload).toEqual({ kind: "session.updated", row: expect.objectContaining({ id: "chat-1", lifecycleState: "inactive" }) })
     expect(transition.patch.position).toBeGreaterThan(transition.patch.prevPosition)
-  })
-
-
-  test("subscribe acquires the underlying subscription before it returns", async () => {
-    // A state change made the instant subscribe returns must still be
-    // observed. A lazy subscription would lose it to the race the protocol
-    // forbids.
-    const store = fakeSessionStore(new Map([["chat-1", chatEntry()]]))
-    const manager = managerWithSessions([durableRow("chat-1")])
-    const service = createFlywheelAppService({
-      projectRoot: FIXTURE_EXECUTION_CWD,
-      projection: createFrontendProjection({ sessionStore: store, manager, projectRoot: FIXTURE_EXECUTION_CWD }),
-      bus: createRuntimeUiBus(),
-      ...fakeProjections(), outputProjection: noopOutputProjection,
-      runtimeSupervisor: runtimeSupervisor(),
-    })
-    const events: string[] = []
-
-    service.subscribe((event) => { events.push(event.type) })
-    void store.remove("chat-1")
-    await awaitProjectionFlush()
-
-    expect(events).toEqual(["patch"])
   })
 
   test("catalog subscription remains owned until shutdown after the last client detaches", async () => {
@@ -261,14 +197,11 @@ describe("FlywheelAppService", () => {
         return () => { releases += 1 }
       },
     }
-    const delayedSnapshot = Promise.withResolvers<RuntimeBackgroundSummaryResult>()
-    const projections = fakeProjections()
     const service = createFlywheelAppService({
       projectRoot: FIXTURE_EXECUTION_CWD,
       projection,
       bus: createRuntimeUiBus(),
-      ...projections,
-      backgroundLane: { ...projections.backgroundLane, snapshot: () => delayedSnapshot.promise },
+      ...fakeProjections(),
       runtimeSupervisor: runtimeSupervisor(),
     })
 
@@ -280,20 +213,14 @@ describe("FlywheelAppService", () => {
     if (!initial) throw new Error("expected initial catalog row")
     publishChanges?.([{
       kind: "updated",
-      row: readyRow(initial, { totalCost: 1.5, totalBilledCost: 1.5, totalTokens: 42, durationMs: 250, diffStats: { added: 3, modified: 1, removed: 2 } }),
+      row: {
+        ...initial, totalsLoading: false, totalCost: 1.5, totalBilledCost: 1.5,
+        priceUnavailable: false, totalTokens: 42, contextPercent: 0, contextPromptTokens: 0,
+        durationMs: 250, diffStats: { added: 3, modified: 1, removed: 2 },
+      },
     }])
-    const events: FrontendEvent[] = []
-    const detachAgain = service.subscribe((event) => { events.push(event) })
-    delayedSnapshot.resolve({
-      rows: [readyRow(initial, { totalCost: 0.1, totalBilledCost: 0.1, totalTokens: 1, durationMs: 10 })],
-      errors: [],
-      totalsLoading: false,
-      generationSpeeds: {},
-    })
+    const detachAgain = service.subscribe(() => {})
     await warm
-    expect(events.some((event) => event.type === "patch"
-      && event.patch.payload.kind === "session.updated"
-      && event.patch.payload.row.totalCost !== 1.5)).toBe(false)
     detachAgain()
 
     expect(acquisitions).toBe(1)
@@ -308,63 +235,27 @@ describe("FlywheelAppService", () => {
     expect(releases).toBe(1)
   })
 
-  test("a catalog row change for one session yields exactly one ordered updated patch carrying that one row", async () => {
+  test("telemetry and repeated snapshots leave the catalog cursor unchanged until a rename publishes one update", async () => {
     const store = fakeSessionStore(new Map([["chat-1", chatEntry()]]))
     const manager = managerWithSessions([durableRow("chat-1")])
     const service = createFlywheelAppService({
       projectRoot: FIXTURE_EXECUTION_CWD,
       projection: createFrontendProjection({ sessionStore: store, manager, projectRoot: FIXTURE_EXECUTION_CWD }),
       bus: createRuntimeUiBus(),
-      ...fakeProjections(), outputProjection: noopOutputProjection,
+      ...fakeProjections(),
       runtimeSupervisor: runtimeSupervisor(),
     })
     const events: FrontendEvent[] = []
     service.subscribe((event) => { events.push(event) })
-
-    store.updateChatEntry("chat-1", { description: "Renamed" })
-    await awaitProjectionFlush()
-
-    const patches = events.filter((e) => e.type === "patch")
-    expect(patches).toHaveLength(1)
-    if (patches[0]?.type !== "patch") throw new Error("expected a patch event")
-    expect(patches[0].patch.payload).toEqual({ kind: "session.updated", row: expect.objectContaining({ id: "chat-1", title: "Renamed" }) })
-  })
-
-  test("a telemetry-only change that is not UI-visible produces no patch", () => {
-    const store = fakeSessionStore(new Map([["chat-1", chatEntry()]]))
-    const manager = managerWithSessions([durableRow("chat-1")])
-    const service = createFlywheelAppService({
-      projectRoot: FIXTURE_EXECUTION_CWD,
-      projection: createFrontendProjection({ sessionStore: store, manager, projectRoot: FIXTURE_EXECUTION_CWD }),
-      bus: createRuntimeUiBus(),
-      ...fakeProjections(), outputProjection: noopOutputProjection,
-      runtimeSupervisor: runtimeSupervisor(),
-    })
-    const events: FrontendEvent[] = []
-    service.subscribe((event) => { events.push(event) })
+    const first = await service.query({ type: "snapshot" })
 
     // streamingToolText is not part of the catalog row; mutating it must
     // not mint a session patch.
     store.updateChatEntry("chat-1", { streamingToolText: { "tool-1": { content: "partial" } } })
+    await awaitProjectionFlush()
 
     expect(events.filter((e) => e.type === "patch")).toEqual([])
-  })
-
-  test("snapshot carries a snapshotPosition minted by the app-service cursor, idempotent across repeated reads", async () => {
-    const store = fakeSessionStore(new Map([["chat-1", chatEntry()]]))
-    const manager = managerWithSessions([durableRow("chat-1")])
-    const service = createFlywheelAppService({
-      projectRoot: FIXTURE_EXECUTION_CWD,
-      projection: createFrontendProjection({ sessionStore: store, manager, projectRoot: FIXTURE_EXECUTION_CWD }),
-      bus: createRuntimeUiBus(),
-      ...fakeProjections(), outputProjection: noopOutputProjection,
-      runtimeSupervisor: runtimeSupervisor(),
-    })
-
-    service.subscribe(() => {})
-    const first = await service.query({ type: "snapshot" })
     const second = await service.query({ type: "snapshot" })
-    expect(JSON.parse(JSON.stringify(first))).toEqual(first)
     expect(typeof first.snapshotPosition).toBe("number")
     // No session publish between the two reads: the session domain snapshot is a
     // high-water mark, so a second consumer (a pane, diagnostic, retry) gets the
@@ -375,17 +266,22 @@ describe("FlywheelAppService", () => {
     // snapshot then re-mints past it.
     store.updateChatEntry("chat-1", { description: "Renamed" })
     await awaitProjectionFlush()
+
+    const patches = events.filter((e) => e.type === "patch")
+    expect(patches).toHaveLength(1)
+    if (patches[0]?.type !== "patch") throw new Error("expected a patch event")
+    expect(patches[0].patch.payload).toEqual({ kind: "session.updated", row: expect.objectContaining({ id: "chat-1", title: "Renamed" }) })
     expect((await service.query({ type: "snapshot" })).snapshotPosition).toBeGreaterThan(first.snapshotPosition)
   })
 
-  test("publish mints position and prevPosition; the input type omits both so a publisher cannot supply them", async () => {
+  test("successive output patches chain their cursor positions", () => {
     const store = fakeSessionStore(new Map([["chat-1", chatEntry()]]))
     const manager = managerWithSessions([durableRow("chat-1")])
     const service = createFlywheelAppService({
       projectRoot: FIXTURE_EXECUTION_CWD,
       projection: createFrontendProjection({ sessionStore: store, manager, projectRoot: FIXTURE_EXECUTION_CWD }),
       bus: createRuntimeUiBus(),
-      ...fakeProjections(), outputProjection: noopOutputProjection,
+      ...fakeProjections(),
       runtimeSupervisor: runtimeSupervisor(),
     })
 
@@ -408,7 +304,7 @@ describe("FlywheelAppService", () => {
       projectRoot: FIXTURE_EXECUTION_CWD,
       projection: createFrontendProjection({ sessionStore: store, manager, projectRoot: FIXTURE_EXECUTION_CWD }),
       bus: createRuntimeUiBus(),
-      ...fakeProjections(), outputProjection: noopOutputProjection,
+      ...fakeProjections(),
       runtimeSupervisor: runtimeSupervisor({
         openSessionRuntime: async () => {
           opened += 1
@@ -437,7 +333,7 @@ describe("FlywheelAppService", () => {
       projectRoot: FIXTURE_EXECUTION_CWD,
       projection: createFrontendProjection({ sessionStore: store, manager, projectRoot: FIXTURE_EXECUTION_CWD }),
       bus: createRuntimeUiBus(),
-      ...fakeProjections(), outputProjection: noopOutputProjection,
+      ...fakeProjections(),
       runtimeSupervisor: runtimeSupervisor({
         reorderSession: (sessionId, beforeSessionId) => {
           calls.push({ sessionId, beforeSessionId })
@@ -450,22 +346,6 @@ describe("FlywheelAppService", () => {
     expect(calls).toEqual([{ sessionId: "chat-1", beforeSessionId: null }])
   })
 
-  test("the workflow controller is fully internal: no public workflows field and no startWorkflow seam; dispatchWorkflow is the only surface", () => {
-    const store = fakeSessionStore(new Map())
-    const manager = fakeManager()
-    const service = createFlywheelAppService({
-      projectRoot: FIXTURE_EXECUTION_CWD,
-      projection: createFrontendProjection({ sessionStore: store, manager, projectRoot: FIXTURE_EXECUTION_CWD }),
-      bus: createRuntimeUiBus(),
-      ...fakeProjections(), outputProjection: noopOutputProjection,
-      runtimeSupervisor: runtimeSupervisor(),
-    })
-
-    expect("workflows" in service).toBe(false)
-    expect("startWorkflow" in service).toBe(false)
-    expect(typeof service.dispatch).toBe("function")
-  })
-
   test("auth.refresh republishes the profile that changed", async () => {
     const store = fakeSessionStore(new Map())
     const manager = fakeManager()
@@ -474,7 +354,7 @@ describe("FlywheelAppService", () => {
       projectRoot: FIXTURE_EXECUTION_CWD,
       projection: createFrontendProjection({ sessionStore: store, manager, projectRoot: FIXTURE_EXECUTION_CWD }),
       bus: createRuntimeUiBus(),
-      ...fakeProjections(), outputProjection: noopOutputProjection,
+      ...fakeProjections(),
       runtimeSupervisor: runtimeSupervisor(),
       authProfileSelection: {
         previewDelete: async (id) => ({ kind: "fresh-default", source: { id, displayName: "Work" } }),

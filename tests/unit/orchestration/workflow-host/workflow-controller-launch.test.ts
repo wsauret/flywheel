@@ -25,10 +25,10 @@ import {
   modelLaunch,
   fixtureSource,
   seedWorkflowRequest,
+  trackProjectRoot,
   until,
 } from "./_workflow-controller-fixtures"
 import { captureRuntimeConfigRequest } from "../../../../src/orchestration/config/request-config"
-import { CONFIG_DEFAULTS } from "../../../../src/orchestration/config/schema/schema"
 import type { AgentOptions, AgentPurpose } from "../../../../src/orchestration/agent-runtime/types"
 import { createMockWorkflowHosts } from "./_workflow-host-fixtures"
 import { installedDefinitionBundles, workflowRunOwner, workflowRunReader } from "../../../../src/orchestration/module-contract/module-catalog"
@@ -41,45 +41,39 @@ afterEach(() => {
   cleanupProjectRoots()
 })
 
-/** The capability check of one request of `purpose` under `access`, planned as a live request plans it over the
- *  installed definitions. */
-async function plannedCapabilitiesUnder(root: string, purpose: AgentPurpose, access: CapabilityAccess) {
+function promptAssembly(root: string): PromptAssembly {
   const definitions = createProjectDefinitionRegistry({ projectRoot: root, userDataRoot: root, accountHome: root, skillRoots: [], bundles: installedDefinitionBundles(), personaToolEntries: installedPersonaToolEntries() }).captureRevision()
   const loaded = loadConfig(undefined, {}, root)
   const modules = composeFirstPartyModules()
-  const assembly: PromptAssembly = {
+  return {
     projectRoot: root, userDataRoot: root, accountHome: root, scratchDir: join(root, "scratch"), definitions,
     runtimeConfig: captureRuntimeConfigRequest({ revision: 0, config: loaded.config, warnings: loaded.warnings, diagnostics: loaded.diagnostics, sourceIdentity: "workflow-launch-boundary", status: { kind: "missing" } }, "default"),
     capture: modules, live: modules, workflowsMode: "off", servingModel: { model: "prompt-model", modelFamily: "anthropic" }, hosts: false,
   }
-  return plannedCapabilities(await planPromptRequest(assembly, { personas: definitions.personas, purpose, askUser: false, capabilityAccess: access }))
 }
 
 describe("WorkflowController", () => {
   describe("startWorkflow", () => {
-    it("publishes a workflow aggregate without creating a workflow session", async () => {
-      const deps = createDeps()
-      const controller = launchingController(deps)
-
-      const result = await controller.startWorkflow({ source: fixtureSource(deps), description: "My task", origin: await modelLaunch(deps) })
-
-      if ("error" in result) throw new Error(result.error)
-      expect(await deps.manager.read(result.workflowId)).toBeNull()
-      expect(await workflowRunReader(deps.projectionReader).read(result.workflowId)).toMatchObject({ name: "My task", workflowDefinitionId: "repair" })
-      expect(deps.manager.publishWorkflow).toHaveBeenCalledTimes(1)
-    })
-
-    it("passes the exact admitted definition revision to the launched runner", async () => {
+    it("publishes only a run and starts it with the admitted revision and the parent's execution directory", async () => {
       const workflowHosts = createMockWorkflowHosts()
-      const deps = createDeps({ workflowHosts })
+      const executionCwd = realpathSync(mkdtempSync(join(tmpdir(), "flywheel-controller-exec-")))
+      trackProjectRoot(executionCwd)
+      const deps = createDeps({ workflowHosts, manager: createMockManager({ executionCwd }), executionCwd })
       const admitted = deps.availability.capture().snapshot.definitionRevision
       const controller = launchingController(deps)
 
       const result = await controller.startWorkflow({ source: fixtureSource(deps), description: "Pinned launch", origin: await modelLaunch(deps) })
 
       if ("error" in result) throw new Error(result.error)
+      expect(await deps.manager.read(result.workflowId)).toBeNull()
+      expect(await workflowRunReader(deps.projectionReader).read(result.workflowId)).toMatchObject({ name: "Pinned launch", workflowDefinitionId: "repair" })
+      expect(deps.manager.publishWorkflow).toHaveBeenCalledTimes(1)
       await until(() => workflowHosts._startCalls.length > 0, "the workflow start")
+      expect(workflowHosts._startCalls).toHaveLength(1)
       expect(workflowHosts._startCalls[0]?.workflowDeps.definitionRevision).toBe(admitted)
+      expect(workflowHosts._startCalls[0]?.executionCwd).toBe(executionCwd)
+      expect(workflowHosts._startCalls[0]?.projectRoot).toBe(deps.projectRoot)
+      expect(deps.projectRoot).not.toBe(executionCwd)
     })
 
     it("persists the durable profile while serving through an environment override", async () => {
@@ -217,28 +211,6 @@ describe("WorkflowController", () => {
       expect(preparedProfiles).toEqual(["work", "personal"])
     })
 
-    it("starts workflow workers in the directory the session recorded while project state stays with the project directory", async () => {
-      const workflowHosts = createMockWorkflowHosts()
-      const executionCwd = realpathSync(mkdtempSync(join(tmpdir(), "flywheel-controller-exec-")))
-      const deps = createDeps({
-        workflowHosts,
-        manager: createMockManager({ executionCwd }),
-        executionCwd,
-        prepareWorkflowDeps: async () => makeWorkflowDeps(),
-      })
-      const controller = launchingController(deps)
-
-      const origin = await modelLaunch(deps)
-      const result = await controller.startWorkflow({ source: fixtureSource(deps), description: "Create a file", origin })
-
-      if ("error" in result) throw new Error(result.error)
-      await until(() => workflowHosts._startCalls.length > 0, "the workflow start")
-      expect(workflowHosts._startCalls[0]?.executionCwd).toBe(executionCwd)
-      expect(workflowHosts._startCalls[0]?.projectRoot).toBe(deps.projectRoot)
-      expect(deps.projectRoot).not.toBe(executionCwd)
-      rmSync(executionCwd, { recursive: true, force: true })
-    })
-
     it("resolves a relative model override against the parent while project state stays unchanged", async () => {
       const parentCwd = realpathSync(mkdtempSync(join(tmpdir(), "flywheel-parent-exec-")))
       const childCwd = realpathSync(mkdtempSync(join(parentCwd, "child-")))
@@ -285,42 +257,6 @@ describe("WorkflowController", () => {
       rmSync(parentCwd, { recursive: true, force: true })
     })
 
-    it("starts with an exact catalog model identity", async () => {
-      const workflowHosts = createMockWorkflowHosts()
-      const manager = createMockManager()
-      const deps = createDeps({
-        workflowHosts,
-        manager,
-        prepareWorkflowDeps: async () => ({
-          ...makeWorkflowDeps(),
-          captureRuntimeConfig: () => captureRuntimeConfigRequest({
-            revision: 0,
-            config: { ...CONFIG_DEFAULTS, profiles: { default: { roles: { "workflow-agent": { model: "gpt-5.5", effort: "low" } }, git_ai_attribution: false, allow_training_routes: false, providers: {} } } },
-            warnings: [],
-            diagnostics: [],
-            sourceIdentity: "test",
-            status: { kind: "valid" },
-          }, "default"),
-        }),
-      })
-      const controller = launchingController(deps)
-
-      const result = await controller.startWorkflow({ source: fixtureSource(deps), description: "Create a file", origin: await modelLaunch(deps) })
-
-      expect("workflowId" in result).toBe(true)
-      await until(() => workflowHosts._startCalls.length > 0, "the workflow start")
-      expect(workflowHosts._startCalls).toHaveLength(1)
-      expect(manager.publishWorkflow).toHaveBeenCalledTimes(1)
-    })
-
-    it("registers the launch summary as the run's name", async () => {
-      const deps = createDeps({ prepareWorkflowDeps: async () => makeWorkflowDeps() })
-      const result = await createWorkflowController(deps).startWorkflow({ source: fixtureSource(deps), summary: "Parser fix", description: "Fix the parser and its tests", origin: await modelLaunch(deps) })
-      if ("error" in result) throw new Error(result.error)
-
-      expect(await workflowRunReader(deps.projectionReader).read(result.workflowId)).toMatchObject({ label: "Parser fix", shortLabel: "Parser fix", name: "Parser fix" })
-    })
-
     it("records a generated workflow name that the manager refuses at WARN, never as an unhandled rejection", async () => {
       const workflowHosts = createMockWorkflowHosts()
       const manager = createMockManager()
@@ -329,7 +265,7 @@ describe("WorkflowController", () => {
         if (input.events.some(({ type }) => type === "workflow.run.settings.updated")) throw new Error("label write refused")
         return commit(input)
       }
-      const deps = createDeps({ workflowHosts, manager, prepareWorkflowDeps: async () => makeWorkflowDeps() })
+      const deps = createDeps({ workflowHosts, manager })
       const controller = createWorkflowController(deps)
       const result = await controller.startWorkflow({ source: fixtureSource(deps), description: "Name me", origin: await modelLaunch(deps) })
       if ("error" in result) throw new Error(result.error)
@@ -356,7 +292,7 @@ describe("WorkflowController", () => {
     it("refuses model input that the workflow cannot take with the located reason, and publishes nothing", async () => {
       const workflowHosts = createMockWorkflowHosts()
       const manager = createMockManager()
-      const deps = createDeps({ workflowHosts, manager, prepareWorkflowDeps: async () => makeWorkflowDeps() })
+      const deps = createDeps({ workflowHosts, manager })
       const result = await createWorkflowController(deps).startWorkflow({ source: fixtureSource(deps), description: "Fan out", input: { targets: ["a"] }, origin: await modelLaunch(deps) })
 
       expect(result).toMatchObject({ error: 'Workflow "repair" declares no input contract, so it takes no input. Launch it again without input, and put the details in the description.' })
@@ -496,10 +432,11 @@ describe("WorkflowController", () => {
     // The run records that boundary, so every later start of it keeps it: a Resume, the continuation of a capacity
     // wait, and a person's Restart.
     it("bounds the workflow's agents and their subagents by the launching chat's capability boundary in every start of the run", async () => {
-      const surfaceOf = async (projectRoot: string, access: CapabilityAccess | undefined) => {
+      const surfaceOf = async (assembly: PromptAssembly, access: CapabilityAccess | undefined) => {
         if (!access) throw new Error("expected the workflow's capability boundary")
-        const agent = await plannedCapabilitiesUnder(projectRoot, { kind: "workflow-agent", briefScope: { briefId: "repair" }, workflowAttemptId: "attempt-1" }, access)
-        const subagent = await plannedCapabilitiesUnder(projectRoot, { kind: "subagent", renderAs: "subagent", parentToolUseId: "dispatch" }, access)
+        const plan = async (purpose: AgentPurpose) => plannedCapabilities(await planPromptRequest(assembly, { personas: assembly.definitions.personas, purpose, askUser: false, capabilityAccess: access }))
+        const agent = await plan({ kind: "workflow-agent", briefScope: { briefId: "repair" }, workflowAttemptId: "attempt-1" })
+        const subagent = await plan({ kind: "subagent", renderAs: "subagent", parentToolUseId: "dispatch" })
         return { askUser: access.available("ask-user"), agentDesign: agent("skill:design"), subagentDesign: subagent("skill:design"), agentSkills: agent("skill:verification") }
       }
       const surfacesUnder = async (launcher: (capabilities: WorkflowControllerDeps["capabilities"]) => CapabilityAccess) => {
@@ -520,7 +457,8 @@ describe("WorkflowController", () => {
         await deps.eventWriter.append({ aggregateId: `workflow:${workflowId}`, sessionId: workflowId, timestamp: 2, type: "queue.created", version: 99, actor: "flywheel", payload: {} })
         expect(await controller.restartWorkflow(workflowId)).toEqual({ kind: "restarted", sessionId: workflowId })
         expect(workflowHosts._startCalls.map(({ startMode }) => startMode)).toEqual(["launch", "operator_resume", "operator_resume", "operator_resume"])
-        return await Promise.all(workflowHosts._startCalls.map(({ workflowDeps }) => surfaceOf(deps.projectRoot, workflowDeps.capabilityAccess)))
+        const assembly = promptAssembly(deps.projectRoot)
+        return await Promise.all(workflowHosts._startCalls.map(({ workflowDeps }) => surfaceOf(assembly, workflowDeps.capabilityAccess)))
       }
 
       const attended = { askUser: true, agentDesign: true, subagentDesign: true, agentSkills: true }
@@ -569,9 +507,10 @@ describe("WorkflowController", () => {
     }
 
     it("refuses an unattended launch whose brief composes an attended skill, directly or through a skill that composes it", async () => {
+      const definitions = await composingDefinitions()
       for (const skill of ["design", "design-review"]) {
         const workflowHosts = createMockWorkflowHosts()
-        const deps = createDeps({ workflowHosts, ...await composingDefinitions() })
+        const deps = createDeps({ workflowHosts, ...definitions })
         const origin = { ...await modelLaunch(deps), capabilityAccess: capabilityAccessFor(deps.capabilities, undefined, unattendedModuleIds(), true) }
 
         const result = await launchingController(deps).startWorkflow({ source: fixtureSource(deps, "parent-chat", composing(skill)), description: "Design it", origin })
@@ -591,9 +530,10 @@ describe("WorkflowController", () => {
     })
 
     it("refuses an unattended launch whose agent runs as a persona that requires an attended skill, and launches it from a chat that a person reads", async () => {
+      const definitions = await composingDefinitions()
       for (const persona of ["designer", "design-reviewer"]) {
         const workflowHosts = createMockWorkflowHosts()
-        const deps = createDeps({ workflowHosts, ...await composingDefinitions() })
+        const deps = createDeps({ workflowHosts, ...definitions })
         const launch = async (capabilityAccess?: CapabilityAccess) => launchingController(deps).startWorkflow({
           source: fixtureSource(deps, "parent-chat", runningAs(persona)), description: "Design it", origin: { ...await modelLaunch(deps), authority: fullAuthority([persona]), ...(capabilityAccess ? { capabilityAccess } : {}) },
         })

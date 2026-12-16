@@ -19,37 +19,27 @@ async function check(source: string, extension = ".ts"): Promise<{ kind: string;
 }
 
 describe("check-safety-comments", () => {
-  it("flags every disallowed assertion form", async () => {
+  it("flags only unguarded assertions, respecting leading and trailing SAFETY comments", async () => {
     expect(await check([
       "const a = value as Value;",
       "const b = value!;",
       "const c = <Value>value;",
+      "const allowedA = value as const;",
+      "const allowedB = value satisfies Value;",
+      "const allowedC = !value;",
+      "const allowedD = value != other;",
+      "// SAFETY: boundary validation proves the shape.",
+      "const guarded = value as Value;",
+      "",
+      "const checked = value!; // SAFETY: collection length was checked.",
+      "",
+      "// SAFETY: discriminant narrows the nested expression.",
+      "const nested = wrap(value as Value);",
     ].join("\n"))).toEqual([
       { kind: "as", line: 1 },
       { kind: "non-null", line: 2 },
       { kind: "angle-cast", line: 3 },
     ]);
-  });
-
-  it("ignores allowed syntax that resembles assertions", async () => {
-    expect(await check([
-      "const a = value as const;",
-      "const b = value satisfies Value;",
-      "const c = !value;",
-      "const d = value != other;",
-    ].join("\n"))).toEqual([]);
-  });
-
-  it("honors leading and trailing SAFETY comments on nodes and statements", async () => {
-    expect(await check([
-      "// SAFETY: boundary validation proves the shape.",
-      "const a = value as Value;",
-      "",
-      "const b = value!; // SAFETY: collection length was checked.",
-      "",
-      "// SAFETY: discriminant narrows the nested expression.",
-      "const c = wrap(value as Value);",
-    ].join("\n"))).toEqual([]);
   });
 
   it("parses assertions inside TSX without confusing JSX", async () => {

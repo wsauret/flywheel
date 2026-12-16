@@ -23,11 +23,13 @@ function agentGroup(children: FrontendToolEntry[], totalToolCount: number, statu
     : { ...base, status }
 }
 
-describe("applyOutputDelta agent-group upsert merge", () => {
-  it("merges a bounded tail into the resident group instead of replacing its children", () => {
-    const resident = agentGroup([child("c0"), child("c1", "pending")], 2)
-    const view: MutableOutputView = { blocks: [resident], streamingToolText: {} }
+describe("applyOutputDelta block placement", () => {
+  it("merges an active tail without settling older children, then settles them when the group ends", () => {
+    const resident = agentGroup([child("c0", "pending"), child("c1", "pending")], 2)
+    const view: MutableOutputView = { blocks: [agentGroup([], 0)], streamingToolText: {} }
     const blockIndex = buildBlockIndex(view.blocks)
+    expect(applyOutputDelta(view, { blocks: [{ kind: "upsert", index: 0, blockId: "tool:agent-1", block: resident }] }, blockIndex)).toBe(true)
+    expect(view.blocks).toEqual([resident])
 
     const incoming = agentGroup([child("c1", "completed"), child("c2")], 3)
     const ok = applyOutputDelta(view, { blocks: [{ kind: "upsert", index: 0, blockId: "tool:agent-1", block: incoming }] }, blockIndex)
@@ -36,21 +38,15 @@ describe("applyOutputDelta agent-group upsert merge", () => {
     const merged = view.blocks[0]
     if (merged?.kind !== "agentGroup") throw new Error("expected agent group")
     expect(merged.children.map((item) => item.id)).toEqual(["c0", "c1", "c2"])
-    expect(merged.children[1]?.status).toBe("completed")
+    expect(merged.children.map(item => item.status)).toEqual(["pending", "completed", "completed"])
     expect(merged.totalToolCount).toBe(3)
+
+    const completed = agentGroup([child("c2")], 3, "completed")
+    expect(applyOutputDelta(view, { blocks: [{ kind: "upsert", index: 0, blockId: "tool:agent-1", block: completed }] }, blockIndex)).toBe(true)
+    expect(view.blocks[0]).toMatchObject({ children: [child("c0"), child("c1"), child("c2")] })
   })
 
-  it("takes the incoming tail as-is when the resident group holds no children", () => {
-    const view: MutableOutputView = { blocks: [agentGroup([], 0)], streamingToolText: {} }
-    const ok = applyOutputDelta(view, { blocks: [{ kind: "upsert", index: 0, blockId: "tool:agent-1", block: agentGroup([child("c0")], 1) }] }, buildBlockIndex(view.blocks))
-
-    expect(ok).toBe(true)
-    const merged = view.blocks[0]
-    if (merged?.kind !== "agentGroup") throw new Error("expected agent group")
-    expect(merged.children.map((item) => item.id)).toEqual(["c0"])
-  })
-
-  it("splices a mid-list insert and re-homes displaced identities", () => {
+  it("re-homes displaced identities and refreshes a redelivered insert in place", () => {
     // The interrupting user-message shape: a block lands mid-list and every
     // later block shifts up one slot. The wire ships ONE insert; the splice
     // re-homes the displaced identities in the index map.
@@ -63,25 +59,11 @@ describe("applyOutputDelta agent-group upsert merge", () => {
     ] }, blockIndex)
     expect(ok).toBe(true)
     expect(view.blocks.map((block) => "id" in block ? block.id : "")).toEqual(["t2", "m1"])
-    // The index map must keep the re-homed identity: a later append-content
-    // addressed to it must still resolve.
-    expect(blockIndex.get("userMessage:m1")).toBe(1)
-    expect(blockIndex.get("text:t2")).toBe(0)
-  })
-
-  it("degrades a redelivered insert to an in-place refresh", () => {
-    // Recovery-seam replay: the seed already contains the inserted block, so
-    // the replayed insert must not splice a duplicate. Identity, not index,
-    // is the idempotency key.
-    const resident: MutableOutputView["blocks"][number] = { kind: "text", id: "t2", content: "tool output", timestamp: 2 }
-    const tail: MutableOutputView["blocks"][number] = { kind: "userMessage", id: "m1", content: "steer", timestamp: 1, pending: true, injected: false }
-    const view: MutableOutputView = { blocks: [resident, tail], streamingToolText: {} }
-    const blockIndex = buildBlockIndex(view.blocks)
-    const ok = applyOutputDelta(view, { blocks: [
-      { kind: "insert", index: 0, blockId: "text:t2", block: resident },
-    ] }, blockIndex)
-    expect(ok).toBe(true)
-    expect(view.blocks).toHaveLength(2)
+    const refreshed = { ...inserted, content: "refreshed" }
+    expect(applyOutputDelta(view, { blocks: [
+      { kind: "insert", index: 0, blockId: "text:t2", block: refreshed },
+    ] }, blockIndex)).toBe(true)
+    expect(view.blocks).toEqual([refreshed, shifted])
     expect(blockIndex.get("text:t2")).toBe(0)
     expect(blockIndex.get("userMessage:m1")).toBe(1)
   })
@@ -96,17 +78,14 @@ describe("applyOutputDelta agent-group upsert merge", () => {
     expect(applyOutputDelta(view, { blocks: [{ kind: "insert", index: 13, blockId: "text:t2", block: inserted }] }, blockIndex, 10)).toBe(false)
   })
 
-  it("fails a bare upsert that overwrites a different resident identity (coordinate drift)", () => {
-    // A rebased shell publishes upserts whose absolute indexes land inside a
-    // stale resident window. Identity-destroying writes only arrive as
-    // inserts or truncate repaves, so the delta must fail and route to
-    // bounded recovery instead of silently corrupting the window.
+  it("rejects an identity rewrite unless a structural truncate clears the resident block", () => {
     const view: MutableOutputView = { blocks: [{ kind: "text", id: "t1", content: "x", timestamp: 1 }], streamingToolText: {} }
     const blockIndex = buildBlockIndex(view.blocks)
-    const drifted = applyOutputDelta(view, { blocks: [
-      { kind: "upsert", index: 0, blockId: "text:t2", block: { kind: "text", id: "t2", content: "y", timestamp: 2 } },
-    ] }, blockIndex)
-    expect(drifted).toBe(false)
+    const replacement = { kind: "text" as const, id: "t2", content: "y", timestamp: 2 }
+    const blocks = [{ kind: "upsert" as const, index: 0, blockId: "text:t2", block: replacement }]
+    expect(applyOutputDelta(view, { blocks }, blockIndex)).toBe(false)
+    expect(applyOutputDelta(view, { truncateTo: 0, blocks }, blockIndex)).toBe(true)
+    expect(view.blocks).toEqual([replacement])
   })
 
   it("applies the question that replaces a streaming ask_user row as an in-place upsert", () => {
@@ -124,27 +103,16 @@ describe("applyOutputDelta agent-group upsert merge", () => {
     expect(blockIndex.size).toBe(2)
   })
 
-  it("allows identity rewrites under a structural truncate", () => {
-    const view: MutableOutputView = { blocks: [{ kind: "text", id: "t1", content: "x", timestamp: 1 }], streamingToolText: {} }
-    const blockIndex = buildBlockIndex(view.blocks)
-    const ok = applyOutputDelta(view, { truncateTo: 0, blocks: [
-      { kind: "upsert", index: 0, blockId: "text:t2", block: { kind: "text", id: "t2", content: "y", timestamp: 2 } },
-    ] }, blockIndex)
-    expect(ok).toBe(true)
-    expect(view.blocks.map((block) => "id" in block ? block.id : "")).toEqual(["t2"])
-  })
 })
 
 describe("applyOutputDelta block edits", () => {
   const streamingBash = (detail: string): FrontendToolEntry => ({ kind: "tool", id: "call-1", name: "bash", presentation: { name: "Bash", detail }, status: "streaming", timestamp: 1 })
 
-  it("an edit gives the block that an upsert of the edited copy would give", () => {
+  it("appends to a tool detail and reports the replacement", () => {
     const edited: MutableOutputView = { blocks: [streamingBash("cat <<EOF")], streamingToolText: {} }
-    const upserted: MutableOutputView = { blocks: [streamingBash("cat <<EOF")], streamingToolText: {} }
     const replaced: string[] = []
     expect(applyOutputDelta(edited, { blocks: [{ kind: "edit", index: 0, blockId: "tool:call-1", edits: [{ kind: "append", path: ["presentation", "detail"], offset: 9, text: "\nhello" }] }] }, buildBlockIndex(edited.blocks), 0, (localIndex, _prior, _next, appended) => { replaced.push(`${localIndex}:${appended}`) })).toBe(true)
-    expect(applyOutputDelta(upserted, { blocks: [{ kind: "upsert", index: 0, blockId: "tool:call-1", block: streamingBash("cat <<EOF\nhello") }] }, buildBlockIndex(upserted.blocks))).toBe(true)
-    expect(edited.blocks).toEqual(upserted.blocks)
+    expect(edited.blocks).toEqual([streamingBash("cat <<EOF\nhello")])
     expect(replaced).toEqual(["0:"])
   })
 
@@ -181,59 +149,22 @@ describe("applyOutputDelta block edits", () => {
   })
 })
 
-describe("foldAgentGroupBlock straggler settlement", () => {
-  it("settles resident children older than the wire tail when the group completes", () => {
-    // c0 settled while already outside the 8-child tail: its settle patch
-    // never shipped. The terminal upsert must resolve it client-side.
-    const resident = agentGroup([child("c0", "pending"), child("c1", "pending")], 2)
-    const view: MutableOutputView = { blocks: [resident], streamingToolText: {} }
-    const blockIndex = buildBlockIndex(view.blocks)
-
-    const incoming = agentGroup([child("c1", "completed"), child("c2")], 3, "completed")
-    expect(applyOutputDelta(view, { blocks: [{ kind: "upsert", index: 0, blockId: "tool:agent-1", block: incoming }] }, blockIndex)).toBe(true)
-
-    const merged = view.blocks[0]
-    if (merged?.kind !== "agentGroup") throw new Error("expected agent group")
-    expect(merged.children.map((item) => item.status)).toEqual(["completed", "completed", "completed"])
-  })
-
-  it("leaves in-flight children pending while the group is still active", () => {
-    const resident = agentGroup([child("c0", "pending")], 1)
-    const view: MutableOutputView = { blocks: [resident], streamingToolText: {} }
-    const blockIndex = buildBlockIndex(view.blocks)
-
-    const incoming = agentGroup([child("c1", "pending")], 2)
-    expect(applyOutputDelta(view, { blocks: [{ kind: "upsert", index: 0, blockId: "tool:agent-1", block: incoming }] }, blockIndex)).toBe(true)
-
-    const merged = view.blocks[0]
-    if (merged?.kind !== "agentGroup") throw new Error("expected agent group")
-    expect(merged.children.map((item) => item.status)).toEqual(["pending", "pending"])
-  })
-})
-
 describe("proposed file body deltas", () => {
   it("extends a resident entry by an append edit and keeps untouched entries by identity", () => {
     const other = { content: "other" }
     const view: MutableOutputView = { blocks: [], streamingToolText: { w: { content: "ab", filetype: "ts" }, o: other } }
     const before = view.streamingToolText
-    expect(applyOutputDelta(view, { blocks: [], streamingToolTextOps: [{ toolUseId: "w", kind: "edit" as const, edits: [{ kind: "append" as const, path: ["content"], offset: 2, text: "cd" }] }] }, new Map())).toBe(true)
+    const delta = { blocks: [], streamingToolTextOps: [{ toolUseId: "w", kind: "edit" as const, edits: [{ kind: "append" as const, path: ["content"], offset: 2, text: "cd" }] }] }
+    expect(applyOutputDelta(view, delta, new Map())).toBe(true)
     expect(view.streamingToolText).not.toBe(before)
     expect(view.streamingToolText.w).toEqual({ content: "abcd", filetype: "ts" })
     expect(view.streamingToolText.o).toBe(other)
+    const applied = view.streamingToolText
+    expect(applyOutputDelta(view, delta, new Map())).toBe(true)
+    expect(view.streamingToolText).toBe(applied)
   })
 
-  it("treats a redelivered append as idempotent and leaves the map identity alone", () => {
-    const view: MutableOutputView = { blocks: [], streamingToolText: { w: { content: "abcd" } } }
-    const before = view.streamingToolText
-    expect(applyOutputDelta(view, { blocks: [], streamingToolTextOps: [{ toolUseId: "w", kind: "edit" as const, edits: [{ kind: "append" as const, path: ["content"], offset: 2, text: "cd" }] }] }, new Map())).toBe(true)
-    expect(view.streamingToolText).toBe(before)
-  })
-
-  it("fails an append past the resident end, to an entry the client does not hold, or to a value that is not text", () => {
-    const gap: MutableOutputView = { blocks: [], streamingToolText: { w: { content: "ab" } } }
-    expect(applyOutputDelta(gap, { blocks: [], streamingToolTextOps: [{ toolUseId: "w", kind: "edit" as const, edits: [{ kind: "append" as const, path: ["content"], offset: 5, text: "x" }] }] }, new Map())).toBe(false)
-    const absent: MutableOutputView = { blocks: [], streamingToolText: {} }
-    expect(applyOutputDelta(absent, { blocks: [], streamingToolTextOps: [{ toolUseId: "w", kind: "edit" as const, edits: [{ kind: "append" as const, path: ["content"], offset: 0, text: "x" }] }] }, new Map())).toBe(false)
+  it("rejects a text append to a proposal", () => {
     const proposal: MutableOutputView = { blocks: [], streamingToolText: { w: { proposedDiff: { files: [], unavailable: "malformed" } } } }
     expect(applyOutputDelta(proposal, { blocks: [], streamingToolTextOps: [{ toolUseId: "w", kind: "edit" as const, edits: [{ kind: "append" as const, path: ["content"], offset: 0, text: "x" }] }] }, new Map())).toBe(false)
   })

@@ -84,19 +84,12 @@ describe("the definition assets of a compiled binary", () => {
     for (const key of Object.keys(embedded)) Reflect.deleteProperty(workflowAssets, key);
   });
 
-  it("lists only the core files of the definition file types", () => {
+  it("lists and reads only embedded definition types, without falling back to disk", () => {
     expect(reader.listCoreFiles()).toEqual(["contracts/result.json", "contracts/targets.json", "solo.yaml"]);
-  });
-
-  it("refuses a core file that the build did not embed, and never falls back to the disk", () => {
-    expect(() => reader.read({ root: { kind: "core" }, path: "debug.yaml" })).toThrow("bundled:debug.yaml is not in this build");
+    expect(() => reader.read({ root: { kind: "core" }, path: "notes.txt" })).toThrow("bundled:notes.txt is not in this build");
     // The source tree holds this file, but the build did not embed it.
     expect(definitionAssets.listCoreFiles()).toContain("contracts/implementation-plan.json");
     expect(() => reader.read({ root: { kind: "core" }, path: "contracts/implementation-plan.json" })).toThrow("bundled:contracts/implementation-plan.json is not in this build");
-  });
-
-  it("refuses a core file of a type that the build does not embed", () => {
-    expect(() => reader.read({ root: { kind: "core" }, path: "notes.txt" })).toThrow("bundled:notes.txt is not in this build");
   });
 
   it("loads a workflow with its inline brief and contract files from the manifest", () => {

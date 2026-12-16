@@ -80,7 +80,7 @@ describe("workflowBudgetRefusal", () => {
       .toBe("Budget exhausted: Attempt limit reached (1/1). The workflow paused before its next attempt.");
   });
 
-  test("reads no workflow token usage when no token limit is set", async () => {
+  test("admits work inside the wall-clock limit without reading tokens when the token limit is off", async () => {
     const reads: string[] = [];
     expect((await workflowBudgetRefusal({
       budget,
@@ -90,16 +90,6 @@ describe("workflowBudgetRefusal", () => {
       nowMs: launchedAt + 30_000,
     })).refusal).toBeNull();
     expect(reads).toEqual([]);
-  });
-
-  test("admits an attempt inside the wall-clock limit", async () => {
-    expect((await workflowBudgetRefusal({
-      budget,
-      usage,
-      reader: launchedWorkflow(launchedAt),
-      sessionId: "wf-1",
-      nowMs: launchedAt + 30_000,
-    })).refusal).toBeNull();
   });
 
   test("admits the first attempt of a launch that has no committed root yet", async () => {

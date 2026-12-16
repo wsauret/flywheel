@@ -48,26 +48,7 @@ describe("flywheel headless snapshot-auth", () => {
     }
   })
 
-  test("writes the snapshot under the profile id that --as-profile names and prints that id", async () => {
-    const root = temporary("flywheel-snapshot-cli-as-profile-")
-    // A user data root of its own: the account home of the test process is shared with other files, which count its profiles.
-    const directories = { ...testDirectories(root), userDataRoot: join(root, "user-data") }
-    const access = await new AuthProfileStore(directories.userDataRoot).create("cli-real-profile", "CLI Real Profile")
-    access.writeFile("auth.json", JSON.stringify({ openai_api: { type: "api_key", key: "host-key", lineageId: crypto.randomUUID() } }))
-    access.close()
-    const output = privateOutput(root)
-    const printed = spyOn(process.stdout, "write").mockImplementation(() => true)
-    try {
-      await runHeadlessSnapshotAuth(["--auth-profile", "CLI Real Profile", "--output", output, "--as-profile", "benchmark", "--min-valid-seconds", "3600"], directories, async () => Redacted.make("resolved-key"), PROVIDERS)
-      expect(printed.mock.calls.map(([text]) => String(text))).toEqual(["benchmark\n"])
-    } finally {
-      printed.mockRestore()
-    }
-    expect(process.exitCode).not.toBe(2)
-    expect(JSON.parse(readFileSync(output, "utf8")).profile).toBe("benchmark")
-  })
-
-  test("keeps only the providers that repeated --provider flags name", async () => {
+  test("exports only the requested providers under the printed --as-profile id", async () => {
     const root = temporary("flywheel-snapshot-cli-provider-")
     const directories = { ...testDirectories(root), userDataRoot: join(root, "user-data") }
     const access = await new AuthProfileStore(directories.userDataRoot).create("cli-filter-profile", "CLI Filter Profile")
@@ -77,12 +58,18 @@ describe("flywheel headless snapshot-auth", () => {
     const output = privateOutput(root)
     const printed = spyOn(process.stdout, "write").mockImplementation(() => true)
     try {
-      await runHeadlessSnapshotAuth(["--auth-profile", "cli-filter-profile", "--provider", "openai_api", "--output", output, "--provider", "deepseek"], directories, async (key) => Redacted.make(`resolved-${key}`), PROVIDERS)
+      await runHeadlessSnapshotAuth([
+        "--auth-profile", "CLI Filter Profile", "--output", output, "--as-profile", "benchmark",
+        "--provider", "openai_api", "--provider", "deepseek", "--min-valid-seconds", "3600",
+      ], directories, async (key) => Redacted.make(`resolved-${key}`), PROVIDERS)
+      expect(printed.mock.calls.map(([text]) => String(text))).toEqual(["benchmark\n"])
     } finally {
       printed.mockRestore()
     }
-    expect(process.exitCode).not.toBe(2)
-    expect(JSON.parse(readFileSync(output, "utf8")).credentials).toEqual({
+    expect(process.exitCode ?? 0).toBe(0)
+    const snapshot = JSON.parse(readFileSync(output, "utf8"))
+    expect(snapshot.profile).toBe("benchmark")
+    expect(snapshot.credentials).toEqual({
       openai_api: { type: "api_key", key: "resolved-openai_api-key", lineageId: lineages.openai_api },
       deepseek: { type: "api_key", key: "resolved-deepseek-key", lineageId: lineages.deepseek },
     })

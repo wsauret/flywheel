@@ -45,24 +45,19 @@ const requests = [
 ] as const
 
 describe("Remote protocol registration", () => {
-  test("routes all actions and leaves only browser push outside the editor", async () => {
-    const f = fixture()
-    expect(await f.routes.serve({ type: "remoteSnapshot" })).toEqual({ remote: f.view, snapshotPosition: 37 })
-    for (const request of requests) expect(await f.routes.mutate(request)).toEqual({ kind: "committed" })
-    expect(f.calls).toEqual([["pair"], ["cancel"], ["revoke", "phone"], ["rename", "phone", "New name"], ["push", "phone", subscription], ["push", "phone", undefined], ["forget", "placement"], ["initiation", true]])
-    expect(remoteProtocol.mutations.map(({ type }) => type)).toEqual(requests.map(({ type }) => type))
-    expect(requests.filter(({ type }) => mutationTypeExposure(type) === "omitted").map(({ type }) => type)).toEqual(["remote.push.subscribe", "remote.push.unsubscribe"])
-    f.routes.dispose()
-  })
-
-  test("disabled selection hides retained state and refuses every action before a later enable", async () => {
+  test("hides state and refuses all actions until enabled, then routes them with only browser push outside the editor", async () => {
     const f = fixture()
     f.select(false)
     expect(await f.routes.serve({ type: "remoteSnapshot" })).toEqual({ remote: EMPTY_REMOTE_VIEW, snapshotPosition: 37 })
     for (const request of requests) expect(await f.routes.mutate(request)).toEqual({ kind: "rejected", message: "Remote access is off" })
     expect(f.calls).toEqual([])
+
     f.select(true)
-    expect(await f.routes.mutate({ type: "remote.pair.open" })).toEqual({ kind: "committed" })
+    expect(await f.routes.serve({ type: "remoteSnapshot" })).toEqual({ remote: f.view, snapshotPosition: 37 })
+    for (const request of requests) expect(await f.routes.mutate(request)).toEqual({ kind: "committed" })
+    expect(f.calls).toEqual([["pair"], ["cancel"], ["revoke", "phone"], ["rename", "phone", "New name"], ["push", "phone", subscription], ["push", "phone", undefined], ["forget", "placement"], ["initiation", true]])
+    expect(remoteProtocol.mutations.map(({ type }) => type)).toEqual(requests.map(({ type }) => type))
+    expect(requests.filter(({ type }) => mutationTypeExposure(type) === "omitted").map(({ type }) => type)).toEqual(["remote.push.subscribe", "remote.push.unsubscribe"])
     f.routes.dispose()
   })
 

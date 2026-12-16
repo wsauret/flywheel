@@ -84,14 +84,6 @@ describe("skill core corpus cleanup authority", () => {
     expect(forced).toMatchObject({ kind: "claimed", changedPackageIds: ["alpha"], removedPackageIds: [] });
   });
 
-  it("fences concurrent owners and recovers an expired claim", async () => {
-    const claim = await owner("first").claim(CORPUS, MANIFEST);
-    expect(claim.kind).toBe("claimed");
-    expect((await owner("second").claim(CORPUS, MANIFEST)).kind).toBe("leased");
-    now += SKILL_CORPUS_CLEANUP_LEASE_MS + 1;
-    expect((await owner("second").claim(CORPUS, MANIFEST)).kind).toBe("claimed");
-  });
-
   it("writes no fact per lease transition, only per completion", async () => {
     // The regression this shape exists to prevent: leases renewed on a ~100s
     // timer once accumulated one durable row per renewal, forever, on an
@@ -121,27 +113,20 @@ describe("skill core corpus cleanup authority", () => {
     expect(await first.renew(CORPUS, claim.token)).toBe(true);
     now += 1;
     expect(await first.complete(NEXT_CORPUS, NEXT_MANIFEST, claim.token)).toBe(false);
+    expect(await first.complete(CORPUS, NEXT_MANIFEST, claim.token)).toBe(false);
+    expect((await first.projection()).lease?.coreManifest).toEqual(MANIFEST);
   });
 
-  it("settles a raced lease transition for exactly one owner", async () => {
+  it("fences a second owner until expiry and rejects the first owner after takeover", async () => {
     const first = owner("first");
     const claim = await first.claim(CORPUS, MANIFEST);
     if (claim.kind !== "claimed") throw new Error("claim failed");
+    expect((await owner("second").claim(CORPUS, MANIFEST)).kind).toBe("leased");
     now += SKILL_CORPUS_CLEANUP_LEASE_MS + 1;
-    // The lease expired; a second owner takes it over between the first
-    // owner's read and write. The compare-and-swap settles the race.
     const takeover = await owner("second").claim(CORPUS, MANIFEST);
     expect(takeover.kind).toBe("claimed");
     expect(await first.renew(CORPUS, claim.token)).toBe(false);
     expect(await first.complete(CORPUS, MANIFEST, claim.token)).toBe(false);
-  });
-
-  it("refuses completion with a manifest that differs from the active claim", async () => {
-    const state = owner("first");
-    const claim = await state.claim(CORPUS, MANIFEST);
-    if (claim.kind !== "claimed") throw new Error("claim failed");
-    expect(await state.complete(CORPUS, NEXT_MANIFEST, claim.token)).toBe(false);
-    expect((await state.projection()).lease?.coreManifest).toEqual(MANIFEST);
   });
 
   it("defers only an active exact claim and keeps completion", async () => {
@@ -157,16 +142,7 @@ describe("skill core corpus cleanup authority", () => {
     expect((await owner("retry").claim(NEXT_CORPUS, NEXT_MANIFEST)).kind).toBe("claimed");
   });
 
-  it("settles an interrupted claim without a cooldown", async () => {
-    const interrupted = owner("interrupted");
-    const claim = await interrupted.claim(CORPUS, MANIFEST);
-    if (claim.kind !== "claimed") throw new Error("claim failed");
-
-    expect(await interrupted.cancel(CORPUS, claim.token, "runtime shutdown")).toBe(true);
-    expect((await owner("retry").claim(CORPUS, MANIFEST)).kind).toBe("claimed");
-  });
-
-  it("samples cancellation time once before validating the lease", async () => {
+  it("cancels immediately before expiry and permits retry without cooldown", async () => {
     const initial = owner("owner");
     const claim = await initial.claim(CORPUS, MANIFEST);
     if (claim.kind !== "claimed") throw new Error("claim failed");
@@ -180,6 +156,8 @@ describe("skill core corpus cleanup authority", () => {
 
     expect(await boundary.cancel(CORPUS, claim.token, "runtime shutdown")).toBe(true);
     expect((await boundary.projection()).lease).toBeUndefined();
+    now = claim.expiresAt - 1;
+    expect((await owner("retry").claim(CORPUS, MANIFEST)).kind).toBe("claimed");
   });
 
   it("rejects backward-clock transitions without committing them", async () => {
@@ -251,7 +229,7 @@ describe("skill core corpus cleanup authority", () => {
     expect((await owner("after").claim(CORPUS, MANIFEST)).kind).toBe("claimed");
   });
 
-  it("respects a historical fact cooldown until it lapses", async () => {
+  it("respects a historical fact cooldown unless the user forces a claim", async () => {
     append("skill.cleanup.claimed", { coreIdentity: CORPUS, coreManifest: MANIFEST, ownerId: "old", token: "old", forced: false, claimedAt: now, expiresAt: now + SKILL_CORPUS_CLEANUP_LEASE_MS }, now, 4);
     now += 1;
     append("skill.cleanup.deferred", { coreIdentity: CORPUS, ownerId: "old", token: "old", deferredAt: now, cooldownUntil: now + COOLDOWN_MS, reason: "provider unavailable" }, now, 4);

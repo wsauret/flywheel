@@ -88,40 +88,6 @@ describe("SessionTranscriptProjection", () => {
     }
   })
 
-  it("keeps an unmaterialized request slot at its captured conversation revision", async () => {
-    const { sessionId, conversationId } = await createChat()
-    const tree = await openExistingTree({ conversationId, sessionId, store })
-    await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "read", name: "read", input: { path: "file" } }] })
-    const projection = new SessionTranscriptProjection({ conversationId, sessionId, store: asAsyncEventReadSurface(store), executionCwd: baseDir })
-    const before = await projection.read()
-    await tree.appendMessage({ kind: "toolResult", toolUseId: "read", content: [{ type: "text", text: "done" }] })
-    const after = await projection.read()
-    expect(await before?.readBlock(0)).toMatchObject({ status: "interrupted" })
-    expect(await after?.readBlock(0)).toMatchObject({ status: "completed", content: "done" })
-    await projection.dispose()
-    tree.dispose()
-  })
-
-  it("replays once, append-folds new branch entries, and preserves blocks on an unchanged read", async () => {
-    const { sessionId, conversationId } = await createChat()
-    const writer = await openExistingTree({ conversationId, sessionId, store })
-    await writer.appendMessage({ kind: "user", content: "hello" })
-    const projection = new SessionTranscriptProjection({ conversationId, sessionId, store: asAsyncEventReadSurface(store), executionCwd: baseDir })
-
-    const first = await projection.read()
-    await writer.appendMessage({ kind: "assistant", content: "world" })
-    const appended = await projection.read()
-    const unchanged = await projection.read()
-
-    expect((await blocks(first)).map((block) => block.kind)).toEqual(["userMessage"])
-    expect((await blocks(appended)).map((block) => block.kind)).toEqual(["userMessage", "text"])
-    expect(appended?.consistencyToken).not.toBe(first?.consistencyToken)
-    expect(unchanged).toBe(appended)
-    await projection.dispose()
-    await projection.dispose()
-    writer.dispose()
-  })
-
   it("keeps degraded blocks in incremental reads and fresh opens", async () => {
     const { sessionId, conversationId } = await createChat()
     const writer = await openExistingTree({ conversationId, sessionId, store })
@@ -153,10 +119,11 @@ describe("SessionTranscriptProjection", () => {
     const reopened = await fresh.read()
 
     expect(await blocks(preview)).toEqual([expect.objectContaining({ kind: "userMessage", content: "readable" })])
-    expect(await blocks(opened)).toEqual(await blocks(reopened))
+    const degraded = await blocks(opened)
+    expect(degraded).toEqual(await blocks(reopened))
     expect(reread).toBe(opened)
-    expect((await blocks(opened)).at(-1)).toMatchObject({ kind: "degraded", notice: "Part of this transcript could not be displayed." })
-    expect(JSON.stringify(await blocks(opened))).not.toContain("RAW_SENTINEL")
+    expect(degraded.at(-1)).toMatchObject({ kind: "degraded", notice: "Part of this transcript could not be displayed." })
+    expect(JSON.stringify(degraded)).not.toContain("RAW_SENTINEL")
     await fresh.dispose()
     await projection.dispose()
     writer.dispose()
@@ -211,13 +178,18 @@ describe("SessionTranscriptProjection", () => {
     await projection.dispose()
   })
 
-  it("re-folds a moved branch to the same result as a fresh batch fold", async () => {
+  it("preserves an unchanged append and re-folds a moved branch like a fresh batch", async () => {
     const { sessionId, conversationId } = await createChat()
     const writer = await openExistingTree({ conversationId, sessionId, store })
     const root = await writer.appendMessage({ kind: "user", content: "root" })
-    await writer.appendMessage({ kind: "assistant", content: "old branch" })
     const projection = new SessionTranscriptProjection({ conversationId, sessionId, store: asAsyncEventReadSurface(store), executionCwd: baseDir })
-    await projection.read()
+    const first = await projection.read()
+    await writer.appendMessage({ kind: "assistant", content: "old branch" })
+    const appended = await projection.read()
+    expect(await blocks(first)).toMatchObject([{ kind: "userMessage", content: "root" }])
+    expect(await blocks(appended)).toMatchObject([{ kind: "userMessage", content: "root" }, { kind: "text", content: "old branch" }])
+    expect(appended?.consistencyToken).not.toBe(first?.consistencyToken)
+    expect(await projection.read()).toBe(appended)
 
     await writer.moveTo(root)
     const tip = await writer.appendMessage({ kind: "assistant", content: "new branch" })
@@ -225,6 +197,7 @@ describe("SessionTranscriptProjection", () => {
 
     expect(await blocks(actual)).toEqual(branchBlocks(await writer.getBranch(), { executionCwd: baseDir }))
     expect(actual?.tipEntryId).toBe(tip)
+    await projection.dispose()
     await projection.dispose()
     writer.dispose()
   })
@@ -488,7 +461,7 @@ describe("SessionTranscriptProjection", () => {
     const fresh = new SessionTranscriptProjection({ conversationId, sessionId, store: surface, executionCwd: baseDir })
     try {
       const history = await projection.read()
-      expect(Promise.resolve(history?.readBlock(0))).rejects.toThrow("state read refused")
+      await expect(Promise.resolve(history?.readBlock(0))).rejects.toThrow("state read refused")
       expect(await history?.readBlock(0)).toEqual(await (await fresh.read())?.readBlock(0))
     } finally {
       await projection.dispose()
@@ -592,7 +565,7 @@ describe("SessionTranscriptProjection", () => {
     await projection.dispose()
   })
 
-  it("keeps dangling tool history read-only across repeated transcript reads", async () => {
+  it("leaves a dangling tool read-only and keeps its unmaterialized slot interrupted after the result arrives", async () => {
     const { sessionId, conversationId } = await createChat()
     const tree = await openExistingTree({ conversationId, sessionId, store, writer: immediateWriter() })
     await tree.appendMessages([
@@ -603,15 +576,20 @@ describe("SessionTranscriptProjection", () => {
     const factCount = store.read({ aggregateId: `conversation:${conversationId}` }).length
     const projection = new SessionTranscriptProjection({ conversationId, sessionId, store: asAsyncEventReadSurface(store), executionCwd: baseDir })
 
-    const first = await projection.read()
-    const second = await projection.read()
+    try {
+      const before = await projection.read()
+      expect(await projection.read()).toBe(before)
+      expect(store.read({ aggregateId: `conversation:${conversationId}` })).toHaveLength(factCount)
+      expect((await tree.getBranch()).some((entry) => entry.kind === "message" && entry.message.kind === "toolResult")).toBe(false)
 
-    expect((await blocks(first)).at(-1)).toMatchObject({ kind: "tool", status: "interrupted" })
-    expect(second).toBe(first)
-    expect(store.read({ aggregateId: `conversation:${conversationId}` })).toHaveLength(factCount)
-    expect((await tree.getBranch()).some((entry) => entry.kind === "message" && entry.message.kind === "toolResult")).toBe(false)
-    await projection.dispose()
-    tree.dispose()
+      await tree.appendMessage({ kind: "toolResult", toolUseId: "dangling", content: [{ type: "text", text: "done" }] })
+      const after = await projection.read()
+      expect(await before?.readBlock(1)).toMatchObject({ kind: "tool", status: "interrupted" })
+      expect(await after?.readBlock(1)).toMatchObject({ kind: "tool", status: "completed", content: "done" })
+    } finally {
+      await projection.dispose()
+      tree.dispose()
+    }
   })
 
   it("preserves a durable pending ask_user gap during transcript reads", async () => {
@@ -640,8 +618,9 @@ describe("SessionTranscriptProjection", () => {
 
     const history = await projection.read()
 
-    expect((await blocks(history)).filter((block) => block.kind === "tool")).toHaveLength(1)
-    expect((await blocks(history)).filter((block) => block.kind === "question")).toHaveLength(1)
+    const projected = await blocks(history)
+    expect(projected.filter((block) => block.kind === "tool")).toHaveLength(1)
+    expect(projected.filter((block) => block.kind === "question")).toHaveLength(1)
     expect(store.read({ aggregateId: `conversation:${conversationId}` })).toHaveLength(factCount)
     expect((await tree.getBranch()).some((entry) => entry.kind === "message" && entry.message.kind === "toolResult")).toBe(false)
     await projection.dispose()

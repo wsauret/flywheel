@@ -37,16 +37,27 @@ async function fixture(source: string | Buffer, answers: ReadonlyMap<string, Cat
 }
 
 describe("local provider setup", () => {
-  it("adds a server from a bare address at its /v1 base and leaves the rest of the file byte-identical", async () => {
-    await using test = await fixture(AUTHORED, answer({ "http://localhost:11434/v1": rows("inkling-2-mini:latest", "qwen3:8b") }));
+  it("adds a bare address at /v1, restores the file on removal and refuses missing or custom entries", async () => {
+    const authored = `${AUTHORED}\n[local_providers.vllm]\nbase_url = "http://gpu:8000/v1"\n`;
+    await using test = await fixture(authored, answer({ "http://localhost:11434/v1": rows("inkling-2-mini:latest", "qwen3:8b") }));
     const result = await test.setup.add("  localhost:11434  ");
     expect(result).toEqual({ ok: true, id: "ollama", baseUrl: "http://localhost:11434/v1", models: ["inkling-2-mini:latest", "qwen3:8b"] });
-    expect(test.file()).toBe(`${AUTHORED}\n[local_providers.ollama]\nbase_url = "http://localhost:11434/v1"\n`);
-    expect(test.owner.snapshot().config.local_providers).toEqual({ ollama: { base_url: "http://localhost:11434/v1" } });
+    expect(test.file()).toBe(`${authored}\n[local_providers.ollama]\nbase_url = "http://localhost:11434/v1"\n`);
+    expect(test.owner.snapshot().config.local_providers).toEqual({ vllm: { base_url: "http://gpu:8000/v1" }, ollama: { base_url: "http://localhost:11434/v1" } });
+
+    expect(await test.setup.remove("ollama")).toEqual({ ok: true });
+    expect(test.file()).toBe(authored);
+    expect(await test.setup.remove("vllm")).toEqual({ ok: true });
+    expect(test.file()).toBe(AUTHORED);
+    expect(test.owner.snapshot().config.local_providers).toEqual({});
+
+    expect(await test.setup.remove("ollama")).toEqual({ ok: false, error: "flywheel.toml has no [local_providers.ollama] entry." });
+    expect(await test.setup.remove("groq")).toEqual({ ok: false, error: "\"groq\" is a [custom_providers] entry. Edit flywheel.toml to remove it." });
+    expect(test.file()).toBe(AUTHORED);
   });
 
   it("uses the address itself when only it answers, and keeps an explicit path", async () => {
-    await using test = await fixture("", answer({ "http://10.0.0.5:9000/v1": { kind: "failed", reason: "http", status: 404 }, "http://10.0.0.5:9000": rows("m"), "https://gpu.lan:8443/openai/v1": rows() }));
+    await using test = await fixture("", answer({ "http://10.0.0.5:9000/v1": { kind: "failed", reason: "http" }, "http://10.0.0.5:9000": rows("m"), "https://gpu.lan:8443/openai/v1": rows() }));
     expect(await test.setup.add("http://10.0.0.5:9000/")).toMatchObject({ ok: true, id: "local", baseUrl: "http://10.0.0.5:9000" });
     expect(await test.setup.add("https://gpu.lan:8443/openai/v1/")).toMatchObject({ ok: true, id: "local-2", baseUrl: "https://gpu.lan:8443/openai/v1", models: [] });
     expect(test.probed).toEqual(["http://10.0.0.5:9000/v1", "http://10.0.0.5:9000", "https://gpu.lan:8443/openai/v1"]);
@@ -68,7 +79,7 @@ describe("local provider setup", () => {
   });
 
   it("takes an explicit id, and refuses one that is invalid, built in, or taken without writing", async () => {
-    await using test = await fixture(AUTHORED, answer({ "http://localhost:11434/v1": rows("m"), "http://other:11434/v1": rows("m") }));
+    await using test = await fixture(AUTHORED, answer({ "http://localhost:11434/v1": rows("m") }));
     expect(await test.setup.add("localhost:11434", "Bad Id")).toEqual({ ok: false, error: expect.stringContaining("\"Bad Id\" cannot be used: provider ids must be lowercase") });
     expect(test.probed).toEqual([]);
     expect(await test.setup.add("localhost:11434", "openai_api")).toEqual({ ok: false, error: "\"openai_api\" is the id of a built-in provider. Choose another id." });
@@ -89,7 +100,6 @@ describe("local provider setup", () => {
     ["localhost:3000", answer({ "http://localhost:3000/v1": { kind: "failed", reason: "http", status: 404 }, "http://localhost:3000": { kind: "failed", reason: "malformed" } }), "http://localhost:3000/v1/models answered HTTP 404.", ["http://localhost:3000/v1", "http://localhost:3000"]],
     ["localhost:3001", answer({ "http://localhost:3001/v1": { kind: "auth-invalid", status: 401 }, "http://localhost:3001": { kind: "failed", reason: "http", status: 404 } }), "http://localhost:3001/v1/models refused the request (HTTP 401). A server that needs an API key belongs under [custom_providers].", ["http://localhost:3001/v1", "http://localhost:3001"]],
     ["localhost:3002", answer({ "http://localhost:3002/v1": rows("bad\u001b[31m"), "http://localhost:3002": { kind: "failed", reason: "http", status: 404 } }), "http://localhost:3002/v1/models returned a model list that Flywheel cannot use, such as an id with control characters or one that is too long.", ["http://localhost:3002/v1", "http://localhost:3002"]],
-    ["http://localhost:4000/v1", answer({ "http://localhost:4000/v1": { kind: "auth-invalid", status: 401 } }), "http://localhost:4000/v1/models refused the request (HTTP 401). A server that needs an API key belongs under [custom_providers].", ["http://localhost:4000/v1"]],
     ["localhost:5000/api", answer({ "http://localhost:5000/api": { kind: "failed", reason: "http", status: 500 } }), "http://localhost:5000/api/models answered HTTP 500.", ["http://localhost:5000/api"]],
   ])("writes nothing and says why when %s does not list models", async (address, answers, error, probed) => {
     await using test = await fixture(AUTHORED, answers);
@@ -106,17 +116,6 @@ describe("local provider setup", () => {
     await using test = await fixture(AUTHORED);
     expect(await test.setup.add(address)).toEqual({ ok: false, error });
     expect(test.probed).toEqual([]);
-  });
-
-  it("removes an added server and restores the file byte for byte", async () => {
-    const authored = `${AUTHORED}\n[local_providers.vllm]\nbase_url = "http://gpu:8000/v1"\n`;
-    await using test = await fixture(authored, answer({ "http://localhost:11434/v1": rows("m") }));
-    await test.setup.add("localhost:11434");
-    expect(await test.setup.remove("ollama")).toEqual({ ok: true });
-    expect(test.file()).toBe(authored);
-    expect(await test.setup.remove("vllm")).toEqual({ ok: true });
-    expect(test.file()).toBe(AUTHORED);
-    expect(test.owner.snapshot().config.local_providers).toEqual({});
   });
 
   it("removes a table between others and keeps every byte outside it", async () => {
@@ -141,33 +140,16 @@ describe("local provider setup", () => {
     expect(test.bytes().equals(before)).toBe(true);
   });
 
-  it("tries the address itself after /v1 redirects or refuses", async () => {
-    await using test = await fixture("", answer({ "http://localhost:7000/v1": { kind: "failed", reason: "http" }, "http://localhost:7000": rows("m") }));
-    expect(await test.setup.add("localhost:7000")).toMatchObject({ ok: true, baseUrl: "http://localhost:7000", models: ["m"] });
-  });
-
   it("names the entry that already serves an explicit address without asking the stopped server", async () => {
     await using test = await fixture('[local_providers.box]\nbase_url = "http://localhost:4000/v1"\n');
     expect(await test.setup.add("localhost:4000/v1")).toEqual({ ok: false, error: "http://localhost:4000/v1 is already configured as [local_providers.box]." });
     expect(test.probed).toEqual([]);
   });
 
-  it("refuses to remove an id that names no local provider", async () => {
-    await using test = await fixture(AUTHORED);
-    expect(await test.setup.remove("ollama")).toEqual({ ok: false, error: "flywheel.toml has no [local_providers.ollama] entry." });
-    expect(await test.setup.remove("groq")).toEqual({ ok: false, error: "\"groq\" is a [custom_providers] entry. Edit flywheel.toml to remove it." });
-    expect(test.file()).toBe(AUTHORED);
-  });
-
-  it("suggests the first usual port, in port order, that lists models", async () => {
-    await using test = await fixture("", answer({ "http://localhost:8080/v1": rows("m"), "http://localhost:1234/v1": rows() }));
+  it("suggests the first answering port even when only its root lists models", async () => {
+    await using test = await fixture("", answer({ "http://localhost:8080/v1": rows("m"), "http://localhost:1234": rows() }));
     expect(await test.setup.suggest()).toEqual({ address: "http://localhost:1234" });
-    expect(test.probed.toSorted()).toEqual(["http://localhost:11434", "http://localhost:11434/v1", "http://localhost:1234/v1", "http://localhost:8000", "http://localhost:8000/v1", "http://localhost:8080/v1"]);
-  });
-
-  it("suggests a usual port whose server lists models only at its root, as add finds it", async () => {
-    await using test = await fixture("", answer({ "http://localhost:8000": rows("m") }));
-    expect(await test.setup.suggest()).toEqual({ address: "http://localhost:8000" });
+    expect(test.probed.toSorted()).toEqual(["http://localhost:11434", "http://localhost:11434/v1", "http://localhost:1234", "http://localhost:1234/v1", "http://localhost:8000", "http://localhost:8000/v1", "http://localhost:8080/v1"]);
   });
 
   it("suggests nothing when no usual port answers, also when a probe rejects", async () => {

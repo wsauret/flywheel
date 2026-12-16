@@ -10,7 +10,6 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import type OpenAI from "openai";
 import { wireClient } from "../../_wire-fixtures.js";
 import type { ModelInfo } from "../../../../../../../src/infra/providers/llm/models/models.js";
 import { createChatCompletionsAdapter } from "../../../../../../../src/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions.js";
@@ -49,16 +48,12 @@ function toolCallChunks(detailPosition: "before" | "after"): Array<UnknownRecord
   return detailPosition === "before" ? [detailChunk, toolChunk, finish] : [toolChunk, detailChunk, finish];
 }
 
-function clientWithChunks(chunks: Array<UnknownRecord>): OpenAI {
-  return wireClient(chunks);
-}
-
 describe("OpenRouter reasoning_details capture", () => {
   test.each(["before", "after"] as const)(
     "binds an encrypted detail arriving %s the tool-call delta as thoughtSignature",
     async (position) => {
       const adapter = await createChatCompletionsAdapter(
-        clientWithChunks(toolCallChunks(position)),
+        wireClient(toolCallChunks(position)),
         "claude-opus-4-8",
         MODEL_INFO,
         { accessProvider: "openrouter" },
@@ -82,10 +77,10 @@ describe("OpenRouter reasoning_details capture", () => {
     const chunks = toolCallChunks("after");
     chunks.splice(1, 1, {
       id: "chatcmpl_1",
-      choices: [{ index: 0, delta: { reasoning_details: [{ type: "reasoning.text", text: "visible" }, "junk", null] }, finish_reason: null }],
+      choices: [{ index: 0, delta: { reasoning_details: [{ ...ENCRYPTED_DETAIL, data: "" }, { ...ENCRYPTED_DETAIL, type: "reasoning.text" }, "junk", null] }, finish_reason: null }],
     });
     const adapter = await createChatCompletionsAdapter(
-      clientWithChunks(chunks),
+      wireClient(chunks),
       "claude-opus-4-8",
       MODEL_INFO,
       { accessProvider: "openrouter" },
@@ -95,7 +90,8 @@ describe("OpenRouter reasoning_details capture", () => {
       events.push(event);
     }
     const toolUse = events.find((event) => event.kind === "tool_use");
-    expect(toolUse?.kind === "tool_use" && toolUse.toolCall.thoughtSignature).toBeFalsy();
+    expect(toolUse).toMatchObject({ toolCall: { providerCallId: "call_abc" } });
+    expect(toolUse?.toolCall.thoughtSignature).toBeUndefined();
   });
 });
 

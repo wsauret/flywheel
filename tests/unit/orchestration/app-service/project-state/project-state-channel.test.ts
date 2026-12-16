@@ -271,7 +271,6 @@ describe("project state channel", () => {
       localWriter.dispose()
       await client.close()
       await dispose()
-      await closeFixtures()
     }
   })
   test("preserves large responses and owns exact-size frames after encoder growth", () => {
@@ -349,29 +348,30 @@ describe("project state channel", () => {
       await dispose()
     }
   })
-  test("orders notifications before acknowledgements and joins without owning account state", async () => {
+  test("orders split broadcasts before acknowledgement and joins without owning account state", async () => {
     const [ownerEndpoint, executorEndpoint] = endpointPair()
     const account = stateHarness()
     const dispose = serveProjectStateChannel(account.state, ownerEndpoint, { kind: "executor", projectId: "p", generation: 1 })
     const client = connectProjectStateChannel(executorEndpoint, { kind: "executor", projectId: "p", generation: 1 })
-    const observed: string[] = []
-    client.onStored(() => observed.push("stored"))
+    const observed: (string | number[])[] = []
+    client.onStored((events) => observed.push(events.map((event) => event.position)))
     const sessionChanged = Promise.withResolvers<void>()
     client.sessions.subscribe((change) => {
       observed.push(`session:${change.kind}`)
       sessionChanged.resolve()
     })
 
+    account.emitStored([1, 2, 3].map((position) => ({ ...account.storedFact, position, payload: { text: "x".repeat(3 * 1024 * 1024) } })))
     const position = client.capturePosition().then((value) => {
       observed.push("ack")
       return value
     })
     await expect(position).resolves.toBe(1)
-    expect(observed).toEqual(["stored", "ack"])
+    expect(observed).toEqual([[1, 2], [3], [1], "ack"])
 
     account.emitSession({ kind: "changed", sessionIds: ["s"] })
     await sessionChanged.promise
-    expect(observed).toEqual(["stored", "ack", "session:changed"])
+    expect(observed).toEqual([[1, 2], [3], [1], "ack", "session:changed"])
 
     // This code now runs inside the client port's message dispatch. Bun's
     // `expect(promise).resolves` waits in a nested event loop, which cannot
@@ -388,22 +388,6 @@ describe("project state channel", () => {
     await dispose()
     expect(account.closeCalls).toBe(0)
     expect(account.subscriptions).toBe(0)
-  })
-
-  test("a commit larger than one message reaches the executor as ordered broadcasts", async () => {
-    const [ownerEndpoint, executorEndpoint] = endpointPair()
-    const account = stateHarness()
-    const peer = { kind: "executor", projectId: "p", generation: 1 } as const
-    const dispose = serveProjectStateChannel(account.state, ownerEndpoint, peer)
-    const client = connectProjectStateChannel(executorEndpoint, peer)
-    const heard: number[][] = []
-    client.onStored((events) => heard.push(events.map((event) => event.position)))
-    account.emitStored([1, 2, 3].map((position) => ({ ...account.storedFact, position, payload: { text: "x".repeat(3 * 1024 * 1024) } })))
-    // A capture's acknowledgement follows every broadcast before it, and the harness broadcasts its own fact first.
-    await client.capturePosition()
-    expect(heard).toEqual([[1, 2], [3], [1]])
-    await client.close()
-    await dispose()
   })
 
   test("a maintenance peer writes on the account's control lane, hears no broadcast, and admits no generation", async () => {

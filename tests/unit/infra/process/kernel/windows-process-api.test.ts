@@ -129,22 +129,18 @@ function fakeKernel32(script: {
 }
 
 describe("windows process api", () => {
-  test("reads a creation time as the process identity", () => {
-    const { api, closed } = fakeKernel32({ handle: 42, created: 134320076628883394n })
-
-    expect(api.query(1234)).toEqual({ kind: "process", createdFileTime: 134320076628883394n })
-    // A handle is a leak if it is not closed, and this runs per probe.
-    expect(closed).toEqual([42])
-  })
-
-  test("reads an exited process as absent, however openable its handle still is", () => {
+  test("identifies a running process and reports it absent after exit even while openable", () => {
     // Windows keeps a process openable until its last handle closes, so a
     // container asking whether it is empty would otherwise be told its own
     // terminated members are alive.
-    const { api, closed } = fakeKernel32({ handle: 42, created: 134320076628883394n, exited: 134320076700000000n })
+    const script = { handle: 42, created: 134320076628883394n, exited: 0n }
+    const { api, closed } = fakeKernel32(script)
+    expect(api.query(1234)).toEqual({ kind: "process", createdFileTime: 134320076628883394n })
+    expect(closed).toEqual([42])
+    script.exited = 134320076700000000n
 
     expect(api.query(1234)).toEqual({ kind: "absent" })
-    expect(closed).toEqual([42])
+    expect(closed).toEqual([42, 42])
   })
 
   test("proves an absence only for the error that means no such pid", () => {

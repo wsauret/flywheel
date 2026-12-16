@@ -40,13 +40,13 @@ describe("MCP OAuth", () => {
     expect(store.saves()).toBe(0);
   });
 
-  it("persists every SDK credential operation and keeps secrets redacted", async () => {
+  it("persists each SDK credential operation and exposes plaintext only to the SDK", async () => {
     const store = memoryCredentialStore();
     const oauth = createSilentMcpOAuth("test", "https://example.test/mcp", store, undefined, undefined);
 
-    await oauth.provider.saveClientInformation?.({ client_id: "client", client_secret: "client-secret" });
+    await oauth.provider.saveClientInformation?.({ client_id: "client", client_secret: "client-secret", issuer: "https://auth.example" });
     await oauth.provider.saveCodeVerifier("verifier-secret");
-    await oauth.provider.saveTokens({ access_token: "access-secret", refresh_token: "refresh-secret", token_type: "Bearer" });
+    await oauth.provider.saveTokens({ access_token: "access-secret", refresh_token: "refresh-secret", token_type: "Bearer", expires_in: 60, scope: "tools", issuer: "https://auth.example" });
 
     expect(store.saves()).toBe(3);
     expect(oauth.secrets.map(Redacted.value)).toEqual([
@@ -55,19 +55,10 @@ describe("MCP OAuth", () => {
       "access-secret",
       "refresh-secret",
     ]);
-  });
-
-  it("converts only at the SDK boundary", async () => {
-    const store = memoryCredentialStore();
-    const oauth = createSilentMcpOAuth("test", "https://example.test/mcp", store, undefined, undefined);
-
-    await oauth.provider.saveTokens({ access_token: "access", refresh_token: "refresh", token_type: "Bearer", expires_in: 60, scope: "tools", issuer: "https://auth.example" });
-    await oauth.provider.saveClientInformation?.({ client_id: "client", client_secret: "secret", issuer: "https://auth.example" });
-
     const tokens = await oauth.provider.tokens();
-    expect(tokens?.access_token).toBe("access");
+    expect(tokens?.access_token).toBe("access-secret");
     expect(tokens?.issuer).toBe("https://auth.example");
-    expect(await oauth.provider.clientInformation()).toEqual({ client_id: "client", client_secret: "secret", issuer: "https://auth.example" });
+    expect(await oauth.provider.clientInformation()).toEqual({ client_id: "client", client_secret: "client-secret", issuer: "https://auth.example" });
     const stored = store.get("test", "https://example.test/mcp");
     expect(String(stored?.tokens?.accessToken)).not.toContain("access");
     expect(String(stored?.clientInformation?.clientSecret)).not.toContain("secret");

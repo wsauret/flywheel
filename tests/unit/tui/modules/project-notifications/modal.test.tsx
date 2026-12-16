@@ -26,7 +26,6 @@ const row: ProjectNotificationEpisode = {
   createdAt: 10,
   expiresAt: Number.MAX_SAFE_INTEGER,
 }
-const rows = [row]
 
 async function frame(notifications: readonly ProjectNotificationEpisode[] | undefined, cursor = 0): Promise<string> {
   const read = moduleDomainReader((domain) => (domain.domain === "project_notifications" ? notifications : undefined))
@@ -84,7 +83,9 @@ describe("NotificationsModal", () => {
     } finally { rendered.renderer.destroy() }
   })
   it("renders curated content and separate primary and dismiss actions", async () => {
-    const rendered = await frame(rows)
+    const createdAt = new Date(new Date().getFullYear(), 8, 6, 17, 21).getTime()
+    const rendered = await frame([{ ...row, createdAt }])
+    expect(rendered).toContain("Sep 6, 17:21")
     expect(rendered).toContain("Notifications")
     expect(rendered).toContain("ALERT")
     expect(rendered).toContain("Authentication required")
@@ -98,16 +99,10 @@ describe("NotificationsModal", () => {
     expect(notice).not.toContain("Open Auth")
   })
 
-  it("labels provider-only authentication actions", async () => {
-    const rendered = await frame([{ ...row, action: { kind: "open-auth-provider", providerId: "anthropic_api" } }])
-    expect(rendered).toContain("Open Auth")
-    expect(rendered).not.toContain("Open Authentication")
-  })
-
   it("keeps wrapped cards and following actions inside the list", async () => {
     const rendered = await frame([
       { ...row, message: "This warning has enough curated detail to wrap across several terminal lines without hiding the action that follows it. The full message remains readable even when another notification follows and the lower card is selected." },
-      { ...row, id: "episode-2", sourceId: "provider:chatgpt", title: "Second notification", message: "Reconnect ChatGPT to continue." },
+      { ...row, id: "episode-2", sourceId: "provider:chatgpt", title: "Second notification", message: "Reconnect ChatGPT to continue.", action: { kind: "open-auth-provider", providerId: "chatgpt" } },
     ], 1)
     const lines = rendered.split("\n")
     const firstAction = lines.findIndex((line) => line.includes("Open Auth"))
@@ -117,13 +112,9 @@ describe("NotificationsModal", () => {
     expect(firstAction).toBeGreaterThanOrEqual(0)
     expect(secondTitle).toBeGreaterThan(firstAction)
     expect(secondAction).toBeGreaterThan(secondTitle)
+    expect(rendered).not.toContain("Open Authentication")
+    expect(footer).toBeGreaterThan(secondAction)
     expect(footer - secondAction).toBeLessThanOrEqual(3)
-  })
-
-  it("shows when each notification was raised, as a date and 24-hour time", async () => {
-    const raisedAt = new Date(2026, 8, 6, 17, 21).getTime()
-    const rendered = await frame([{ ...row, createdAt: raisedAt }])
-    expect(rendered).toContain("Sep 6, 17:21")
   })
 
   it("hides dismissed and expired episodes", async () => {

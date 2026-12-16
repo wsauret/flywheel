@@ -476,13 +476,10 @@ describe("win32 native directory authority over scripted libraries", () => {
     expect(stale).toEqual({ status: "not_applied", error: "the publication target no longer matches its admitted snapshot" });
     expect(files.get("a.txt")?.content.toString()).toBe("new bytes");
 
-    const created = directory.publishFileBytes(".pending3", "fresh.txt", Buffer.from("fresh"));
-    expect(created).toEqual({ status: "published" });
-    const collision = directory.publishFileBytes(".pending4", "fresh.txt", Buffer.from("fresh"));
-    expect(collision).toEqual({ status: "not_applied", error: "the publication target no longer matches its admitted snapshot" });
+    directory.close();
   });
 
-  it("publishes nonempty bytes without reading the write-only stage and verifies through a fresh read cursor", () => {
+  it("creates a file, verifies through a fresh read cursor and refuses a second creation", () => {
     const { api, ioCalls, files, handles } = fakeLibraries(new Map(), { maxTransferBytes: 3 });
     const directory = api.open("C:\\", [], false);
     expect(directory.publishFileBytes(".pending", "a.txt", Buffer.from("new bytes"))).toEqual({ status: "published" });
@@ -502,6 +499,8 @@ describe("win32 native directory authority over scripted libraries", () => {
     expect(new Set(writes.map(({ handle }) => handle)).size).toBe(1);
     expect(new Set(reads.map(({ handle }) => handle)).size).toBe(1);
     expect(reads[0]?.handle).not.toBe(writes[0]?.handle);
+    const collision = directory.publishFileBytes(".pending2", "a.txt", Buffer.from("new bytes"));
+    expect(collision).toEqual({ status: "not_applied", error: "the publication target no longer matches its admitted snapshot" });
     directory.close();
     expect(handles.size).toBe(0);
   });
@@ -534,10 +533,8 @@ describe("win32 native directory authority over scripted libraries", () => {
     const renameDirectory = renameFails.api.open("C:\\", [], false);
     expect(renameDirectory.publishFileBytes(".pending", "a.txt", Buffer.from("new"), snapshotOf(target))).toEqual({ status: "not_applied", error: "NtSetInformationFile(rename) failed with NTSTATUS 0xc0000043" });
 
-    const installFails = fakeLibraries(new Map([["installed-fails", { ...target }]]), { failInstalledOpen: true });
+    const installFails = fakeLibraries(new Map(), { failInstalledOpen: true });
     const installDirectory = installFails.api.open("C:\\", [], false);
-    const files = installFails.files;
-    files.delete("installed-fails");
     const result = installDirectory.publishFileBytes(".pending", "installed-fails", Buffer.from("new"));
     expect(result).toEqual({ status: "indeterminate", error: "NtCreateFile failed with NTSTATUS 0xc0000022" });
   });

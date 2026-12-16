@@ -18,13 +18,13 @@ function entry(message: MessageEntry["message"], overrides: Partial<MessageEntry
 }
 
 describe("subagent conversation block reconstruction", () => {
-  it.each(["completed", "partial"] as const)("replays a %s dispatch's selected handoff summary", (status) => {
+  it("replays a partial dispatch's selected handoff summary", () => {
     const assistant = entry({ kind: "assistant", content: [{ type: "tool_use", id: "dispatch", name: "subagent", input: { persona: "explorer", description: "Trace" } }] })
     const result = entry({ kind: "toolResult", toolUseId: "dispatch", content: [{ type: "text", text: JSON.stringify({ summary: "**Fixed** the issue. Tests pass." }) }] })
     const [block] = branchBlocks([assistant, result], { executionCwd: CWD, toolSummaries: summaryHistory([["dispatch", {
-      toolUseId: "dispatch", status, ownsSettlement: true, totalToolCount: 1, summary: "Fixed the issue",
+      toolUseId: "dispatch", status: "partial", ownsSettlement: true, totalToolCount: 1, summary: "Fixed the issue",
     }]]) })
-    expect(block).toMatchObject({ kind: "agentGroup", status, summary: "Fixed the issue" })
+    expect(block).toMatchObject({ kind: "agentGroup", status: "partial", summary: "Fixed the issue" })
   })
 
   it("reconstructs a control row with the target run goal", () => {
@@ -235,12 +235,13 @@ describe("subagent conversation block reconstruction", () => {
         input: { persona: "reviewer-elegance", description: "Locate runtime UI command seam" },
       }],
     })
-    const result = entry({ kind: "toolResult", toolUseId: "toolu_subagent", content: [{ type: "text", text: "done" }] })
+    const result = entry({ kind: "toolResult", toolUseId: "toolu_subagent", content: [{ type: "text", text: '{"summary":"**Fixed** the issue. Tests pass."}' }] })
     const blocks = branchBlocks([assistant, result], {
       executionCwd: CWD,
       toolSummaries: summaryHistory([["toolu_subagent", {
         toolUseId: "toolu_subagent",
         status: "completed",
+        summary: "Fixed the issue",
         ownsSettlement: true,
         linkUri: "flywheel://session/child-session",
         model: "gpt-6-luna medium",
@@ -256,6 +257,7 @@ describe("subagent conversation block reconstruction", () => {
       id: "toolu_subagent",
       toolUseId: "toolu_subagent",
       label: "Reviewer Elegance",
+      summary: "Fixed the issue",
       description: "Locate runtime UI command seam",
       agentType: "reviewer-elegance",
       status: "completed",

@@ -84,29 +84,30 @@ describe("local browser token authorization", () => {
     }
   })
 
-  test("a project's token is created once, owner-only, and reused on every later start", async () => {
-    const file = join(temporaryDirectory("fw-web-token-"), "p.web-token")
+  test("creates a private token directory, reuses the token and repairs only this project's files", async () => {
+    const directory = join(temporaryDirectory("fw-web-token-"), "serve")
+    const file = join(directory, "p.web-token")
 
     const first = await loadOrCreateToken(file)
     expect(first).toMatch(/^[0-9a-f]{48}$/)
     expect(readFileSync(file, "utf8")).toBe(`${first}\n`)
-    if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600)
+    if (process.platform !== "win32") {
+      expect(statSync(directory).mode & 0o777).toBe(0o700)
+      expect(statSync(file).mode & 0o777).toBe(0o600)
+    }
     expect(await loadOrCreateToken(file)).toBe(first)
 
     // A file that does not hold a token is replaced, not trusted.
     writeFileSync(file, "not a token\n")
+    writeFileSync(`${file}.${crypto.randomUUID()}.tmp`, `${"3".repeat(48)}\n`)
+    const otherStaging = `q.web-token.${crypto.randomUUID()}.tmp`
+    writeFileSync(join(directory, otherStaging), `${"4".repeat(48)}\n`)
     const replaced = await loadOrCreateToken(file)
     expect(replaced).toMatch(/^[0-9a-f]{48}$/)
     expect(replaced).not.toBe(first)
+    expect(readFileSync(file, "utf8")).toBe(`${replaced}\n`)
+    expect(readdirSync(directory).sort()).toEqual(["p.web-token", otherStaging])
     expect(await loadOrCreateToken(file)).toBe(replaced)
-  })
-
-  test("a token another start published first is adopted, and no staging file is left", async () => {
-    const file = join(temporaryDirectory("fw-web-token-"), "p.web-token")
-    const other = "2".repeat(48)
-    writeFileSync(file, `${other}\n`)
-    expect(await loadOrCreateToken(file)).toBe(other)
-    expect(readdirSync(dirname(file))).toEqual(["p.web-token"])
   })
 
   test("two starts that repair a file holding no token at once agree on one token, and leave no staging file", async () => {
@@ -135,32 +136,10 @@ describe("local browser token authorization", () => {
       firstRead.resolve("not a token\n")
       expect(await pending).toBe(other)
       expect(readFileSync(file, "utf8")).toBe(`${other}\n`)
+      expect(readdirSync(dirname(file))).toEqual(["p.web-token"])
     } finally {
       firstRead.resolve("not a token\n")
       read.mockRestore()
     }
-  })
-
-  test("a repair removes the staging files a start that ended mid-write left, and no other project's", async () => {
-    const directory = temporaryDirectory("fw-web-token-")
-    const file = join(directory, "p.web-token")
-    writeFileSync(file, "not a token\n")
-    writeFileSync(`${file}.${crypto.randomUUID()}.tmp`, `${"3".repeat(48)}\n`)
-    const otherStaging = `q.web-token.${crypto.randomUUID()}.tmp`
-    writeFileSync(join(directory, otherStaging), `${"4".repeat(48)}\n`)
-    const token = await loadOrCreateToken(file)
-    expect(readFileSync(file, "utf8")).toBe(`${token}\n`)
-    expect(readdirSync(directory).sort()).toEqual(["p.web-token", otherStaging])
-  })
-
-  test("the first token for a project creates its owner-only directory", async () => {
-    // The dev lane's serve creates only its own rendezvous directory, while
-    // the project's token lives in the installed lane's; the writer owns the
-    // directory it writes into.
-    const directory = join(temporaryDirectory("fw-web-token-"), "serve")
-    const file = join(directory, "p.web-token")
-    const token = await loadOrCreateToken(file)
-    expect(readFileSync(file, "utf8")).toBe(`${token}\n`)
-    if (process.platform !== "win32") expect(statSync(directory).mode & 0o777).toBe(0o700)
   })
 })

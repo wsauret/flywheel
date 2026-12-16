@@ -56,31 +56,20 @@ function serveHub(requested: string[]): void {
 }
 
 describe("board fetch", () => {
-  it("identifies a named adapter by its bundle's first line and keeps a pinned public adapter id as the registry records it", async () => {
+  it("names the missing cache, then loads adapter identities, locks and releases from the fetched board", async () => {
+    const cache = tempDir("harbor-board-");
+    await expect(loadBoard(BENCHMARK, cache)).rejects.toThrow(`board fetch --benchmark ${BENCHMARK.id} --cache ${JSON.stringify(cache)}`);
     const requested: string[] = [];
     serveHub(requested);
-    const cache = tempDir("harbor-board-");
     await fetchBoard(BENCHMARK, cache);
     const { config } = await loadBoard(BENCHMARK, cache);
     expect(requested.filter((url) => url.endsWith(".cjs"))).toEqual([`${SPACE_FILES}/bridge.cjs`]);
     expect(config.adapterIds).toEqual({ bridge: `bridge@${createHash("sha256").update(BRIDGE_FIRST_LINE).digest("hex").slice(0, 12)}` });
     expect(config.harnesses.pinned?.publicAdapter).toBe("bridge@7011f496679d");
-  });
-
-  it("records a lock as runs record it and reads the staged releases against the published board's version", async () => {
-    serveHub([]);
-    const cache = tempDir("harbor-board-");
-    await fetchBoard(BENCHMARK, cache);
-    const { config } = await loadBoard(BENCHMARK, cache);
     // The pinned package's own copy of a dependency wins, and an exact version is no range an install could move.
     expect(config.lockRecords).toEqual({ tool: { sha256: createHash("sha256").update(PACKAGE_LOCK).digest("hex").slice(0, 12), packages: { "lib-a": "1.3.0", "lib-c": "2.0.4" } } });
     expect(config.harnesses.locked).toMatchObject({ lock: "tool", publicLock: null });
     expect(config.stagedReleases).toEqual({ "release-a": null, "release-b": "0.1.3" });
     expect(config.boardVersion).toBe("0.1.5");
-  });
-
-  it("names the cache it read in the fetch command that replaces missing board data", async () => {
-    const cache = tempDir("harbor-board-");
-    await expect(loadBoard(BENCHMARK, cache)).rejects.toThrow(`board fetch --benchmark ${BENCHMARK.id} --cache ${JSON.stringify(cache)}`);
   });
 });

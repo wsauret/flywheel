@@ -15,15 +15,6 @@ import { controlBeforePhases } from "../../../../helpers/control-before-phases.j
 import { buildContextAccumulatedFact, buildContextInputAddedFact, buildContextInputSeededFact } from "../../../../../src/workflows/context-bundle/context-facts.js"
 
 describe("complete workflow bootstrap", () => {
-  it("recovers the input seed that ordinary initialization publishes before its root", () => {
-    const facts = storedWorkflowFacts(initializedWorkflowFacts("Original request"))
-    expect(recoverWorkflowContext(facts)).toEqual({
-      seed: { fact: buildContextInputSeededFact("workflow", "Original request"), timestamp: 1 },
-      records: [],
-      reasons: [],
-    })
-  })
-
   it.each(["malformed JSON", "malformed payload", "unsupported version"])(
     "fences predecessor context at a newest initialized root with %s",
     (damage) => {
@@ -210,7 +201,13 @@ describe("complete workflow bootstrap", () => {
     expect(JSON.stringify(facts)).toBe(original)
   })
 
-  it("retains request addenda and handoff entries in one recorded order with their timestamps and reports an unreadable addendum", () => {
+  it("recovers the pre-root seed, ordered addenda and handoffs, and reports an unreadable addendum", () => {
+    const launch = storedWorkflowFacts(initializedWorkflowFacts("Original request"))
+    expect(recoverWorkflowContext(launch)).toEqual({
+      seed: { fact: buildContextInputSeededFact("workflow", "Original request"), timestamp: 1 },
+      records: [],
+      reasons: [],
+    })
     const readBy = { attemptId: "work-1", agentName: "Work", conversationId: "conversation-1" }
     const first = buildContextInputAddedFact({ key: "msg:parent:tool-1", source: { kind: "parent", name: "Chat" }, text: "Use SQLite.", readBy })
     const second = buildContextInputAddedFact({ key: "msg:parent:tool-2", source: { kind: "parent", name: "Chat" }, text: "Skip the CLI.", readBy })
@@ -222,7 +219,6 @@ describe("complete workflow bootstrap", () => {
       recipientAttemptId: null, timestamp: 2, writes: [{ id: "per-item", lifetime: "transient" }], handoff: { total: 0, completed: 0, failed: 0, items: [] },
     })
     if (join.type !== "context.accumulated") throw new Error("Expected an accumulated entry")
-    const launch = storedWorkflowFacts(initializedWorkflowFacts("Original request"))
     const added = storedWorkflowFacts([first, { ...first, payload: { ...first.payload, key: "" } }, join, second], launch.length)
     const facts = [...launch, ...added]
     const original = JSON.stringify(facts)

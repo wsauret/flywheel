@@ -22,8 +22,8 @@ const listIssues: ToolSignature = {
 // An Effect Schema signature whose field annotations must flow through the emitted JSON Schema.
 const lookupOrder: ToolSignature = {
   input: Schema.Struct({
-    id: Schema.String.annotate({ description: "Order identifier" }),
-    verbose: Schema.optionalKey(Schema.Boolean),
+    "order-id": Schema.String.annotate({ description: "Order identifier" }),
+    quantity: Schema.optionalKey(Schema.Number),
   }),
   output: Schema.Struct({
     status: Schema.String.annotate({ description: "Current order status" }),
@@ -31,7 +31,7 @@ const lookupOrder: ToolSignature = {
 }
 
 describe("pretty signature rendering", () => {
-  test("described fields get JSDoc comments; undescribed and untagged fields get none", () => {
+  test("only pretty signatures annotate described fields and constraints", () => {
     expect(inputTypeScript(listIssues, true)).toBe(
       [
         "{",
@@ -54,14 +54,9 @@ describe("pretty signature rendering", () => {
         "}",
       ].join("\n"),
     )
-  })
-
-  test("compact mode output is unchanged by the pretty machinery", () => {
     expect(inputTypeScript(listIssues)).toBe(
       '{ owner: string; after?: string; perPage?: number; labels?: Array<string>; state?: "open" | "closed" }',
     )
-    expect(inputTypeScript(lookupOrder)).toBe("{ id: string; verbose?: boolean }")
-    expect(outputTypeScript(lookupOrder)).toBe("{ status: string }")
   })
 
   test("nested objects recurse with increasing indent and their own JSDoc", () => {
@@ -91,9 +86,11 @@ describe("pretty signature rendering", () => {
     )
   })
 
-  test("Effect Schema annotations become JSDoc on input and output fields", () => {
+  test("Effect Schema preserves quoted keys and annotates pretty input and output fields", () => {
+    expect(inputTypeScript(lookupOrder)).toBe('{ "order-id": string; quantity?: number }')
+    expect(outputTypeScript(lookupOrder)).toBe("{ status: string }")
     expect(inputTypeScript(lookupOrder, true)).toBe(
-      ["{", "  /** Order identifier */", "  id: string,", "  verbose?: boolean,", "}"].join("\n"),
+      ["{", "  /** Order identifier */", '  "order-id": string,', "  quantity?: number,", "}"].join("\n"),
     )
     expect(outputTypeScript(lookupOrder, true)).toBe(
       ["{", "  /** Current order status */", "  status: string,", "}"].join("\n"),
@@ -107,6 +104,7 @@ describe("pretty signature rendering", () => {
         properties: {
           legacy: { type: "string", deprecated: true },
           homepage: { type: "string", format: "uri" },
+          size: { type: "number", default: 1n },
           tags: { type: "array", items: { type: "string" }, minItems: 2, maxItems: 5, default: ["a", "b"] },
         },
       },
@@ -114,6 +112,7 @@ describe("pretty signature rendering", () => {
     )
     expect(pretty).toContain("  /** @deprecated */\n  legacy?: string")
     expect(pretty).toContain("  /** @format uri */\n  homepage?: string")
+    expect(pretty).toContain("  homepage?: string,\n  size?: number,")
     expect(pretty).toContain(
       [
         "  /**",
@@ -126,33 +125,16 @@ describe("pretty signature rendering", () => {
     )
   })
 
-  test("skips an unserializable default rather than emitting a broken tag", () => {
-    const pretty = jsonSchemaToTypeScript(
-      { type: "object", properties: { size: { type: "number", default: 1n } } },
-      true,
-    )
-    expect(pretty).toBe(["{", "  size?: number,", "}"].join("\n"))
-  })
-
-  test("neutralizes */ inside descriptions so nothing closes the comment early", () => {
-    const pretty = jsonSchemaToTypeScript(
-      { type: "object", properties: { note: { type: "string", description: "Ends */ early" } } },
-      true,
-    )
-    expect(pretty).toContain("  /** Ends * / early */")
-    expect(pretty).not.toContain("Ends */")
-  })
-
-  test("multiline descriptions become *-prefixed blocks with blank edges trimmed", () => {
+  test("trims multiline descriptions and escapes embedded comment terminators", () => {
     const pretty = jsonSchemaToTypeScript(
       {
         type: "object",
-        properties: { query: { type: "string", description: "\nFirst line\n\nSecond line\n" } },
+        properties: { query: { type: "string", description: "\nFirst line\n\nEnds */ early\n" } },
       },
       true,
     )
     expect(pretty).toBe(
-      ["{", "  /**", "   * First line", "   *", "   * Second line", "   */", "  query?: string,", "}"].join("\n"),
+      ["{", "  /**", "   * First line", "   *", "   * Ends * / early", "   */", "  query?: string,", "}"].join("\n"),
     )
   })
 
@@ -227,13 +209,10 @@ describe("non-identifier property names render as quoted keys", () => {
     required: ["@type"],
   } as const
 
-  test("compact rendering quotes non-identifier keys and leaves identifiers bare", () => {
+  test("quotes non-identifiers in both modes and keeps their JSDoc in pretty mode", () => {
     expect(jsonSchemaToTypeScript(rawSchema)).toBe(
       '{ "123"?: number; "foo-bar"?: string; "@type": string; "x.y"?: number; plain?: boolean }',
     )
-  })
-
-  test("pretty rendering quotes non-identifier keys and keeps their JSDoc", () => {
     expect(jsonSchemaToTypeScript(rawSchema, true)).toBe(
       [
         "{",
@@ -247,26 +226,10 @@ describe("non-identifier property names render as quoted keys", () => {
       ].join("\n"),
     )
   })
-
-  test("Effect Schema structs with non-identifier field names quote too", () => {
-    const tool: ToolSignature = {
-      input: Schema.Struct({ "foo-bar": Schema.String, plain: Schema.optionalKey(Schema.Number) }),
-    }
-    expect(inputTypeScript(tool)).toBe('{ "foo-bar": string; plain?: number }')
-    expect(inputTypeScript(tool, true)).toBe(["{", '  "foo-bar": string,', "  plain?: number,", "}"].join("\n"))
-  })
 })
 
 describe("union schemas render every alternative", () => {
-  test("nullable numeric unions keep null", () => {
-    const schema = {
-      oneOf: [{ type: "number" }, { type: "null" }],
-    } as const
-    expect(jsonSchemaToTypeScript(schema)).toBe("number | null")
-    expect(jsonSchemaToTypeScript(schema, true)).toBe("number | null")
-  })
-
-  test("tool input and output signatures preserve numeric unions", () => {
+  test("input and output signatures preserve numeric unions and null", () => {
     const tool: ToolSignature = {
       input: {
         type: "object",
@@ -274,10 +237,11 @@ describe("union schemas render every alternative", () => {
           value: { anyOf: [{ type: "string" }, { type: "number" }] },
         },
       } as const,
-      output: { anyOf: [{ type: "number" }, { type: "boolean" }] } as const,
+      output: { oneOf: [{ type: "number" }, { type: "boolean" }, { type: "null" }] } as const,
     }
     expect(inputTypeScript(tool)).toBe("{ value?: string | number }")
-    expect(outputTypeScript(tool)).toBe("number | boolean")
+    expect(outputTypeScript(tool)).toBe("number | boolean | null")
+    expect(outputTypeScript(tool, true)).toBe("number | boolean | null")
   })
 
   test("allOf renders intersections with parenthesized union members", () => {

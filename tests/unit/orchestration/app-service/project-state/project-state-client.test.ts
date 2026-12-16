@@ -8,7 +8,7 @@ import {
   ProjectStateRefusedError,
   type ProjectStateClientTransport,
 } from "../../../../../src/orchestration/app-service/project-state/project-state-client.js"
-import { decodeProjectStateRequest, encodeProjectStateRequest, encodeProjectStateResponseFrame, type ProjectStateRequest, type ProjectStateResponse, type ProjectStateResponseFrame } from "../../../../../src/orchestration/app-service/project-state/project-state-protocol.js"
+import { decodeProjectStateRequest, encodeProjectStateResponseFrame, type ProjectStateRequest, type ProjectStateResponse, type ProjectStateResponseFrame } from "../../../../../src/orchestration/app-service/project-state/project-state-protocol.js"
 import { CorruptEventRowError, type EventStoreAppend, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { contentEvidence } from "../../../../../src/infra/substrate/runtime-facts/content-evidence.js"
 import type { SessionMetadataChange } from "../../../../../src/orchestration/session/manager.js"
@@ -78,23 +78,31 @@ describe("project state client", () => {
     expect(harness.sent).toHaveLength(0)
     await client.close()
   })
-  test("admits the complete request at the limit and refuses one byte above without sending", async () => {
-    const operation = { kind: "generation.admit", projectId: "p", generation: 1 } as const
+  test("enforces the full execution frame limit without spending the control byte budget", async () => {
+    const operation = { kind: "generation.admit", projectId: "pp", generation: 1 } as const
     const bytes = pack({ id: 1, lane: "execution", operation }).byteLength
-    for (const offset of [-1, 0, 1]) {
-      const harness = transportHarness()
-      const client = createProjectStateClient(harness.transport, { maxQueuedBytes: bytes + offset })
-      const result = client.execution(operation)
-      if (offset < 0) {
-        expect(harness.sent).toHaveLength(0)
-        await expect(result).rejects.toMatchObject({ name: "PersistenceWriteRefused", refusal: { encodedBytes: bytes, limitBytes: bytes - 1 } })
-      } else {
-        expect(harness.sent).toHaveLength(1)
-        harness.respond({ id: 1, result: { kind: "ok" } })
-        await expect(result).resolves.toEqual({ kind: "ok" })
-      }
-      await client.close()
-    }
+    const harness = transportHarness()
+    const client = createProjectStateClient(harness.transport, { maxQueuedBytes: bytes })
+    await expect(client.execution({ ...operation, projectId: "ppp" })).rejects.toMatchObject({
+      name: "PersistenceWriteRefused", refusal: { encodedBytes: bytes + 1, limitBytes: bytes },
+    })
+    expect(harness.sent).toHaveLength(0)
+
+    const execution = client.execution(operation)
+    expect(harness.sent).toHaveLength(1)
+    await expect(client.execution({ ...operation, kind: "generation.close" })).resolves.toEqual({ kind: "refused", reason: "pressure" })
+    const control = client.capturePosition()
+    expect(harness.sent.map((request) => request.lane)).toEqual(["execution", "control"])
+    harness.respond({ id: 2, result: { kind: "position", position: 7 } })
+    harness.respond({ id: 1, result: { kind: "ok" } })
+    await expect(control).resolves.toBe(7)
+    await expect(execution).resolves.toEqual({ kind: "ok" })
+
+    const below = client.execution({ ...operation, projectId: "p" })
+    expect(harness.sent).toHaveLength(3)
+    harness.respond({ id: 3, result: { kind: "ok" } })
+    await expect(below).resolves.toEqual({ kind: "ok" })
+    await client.close()
   })
 
   test("sends one payload representation and restores exact JSON and swap tokens", async () => {
@@ -123,24 +131,11 @@ describe("project state client", () => {
   })
   test("execution saturation leaves independent control admission", async () => {
     const harness = transportHarness()
-    const client = createProjectStateClient(harness.transport, { maxQueuedItems: 1, maxQueuedBytes: 128 })
+    const client = createProjectStateClient(harness.transport, { maxQueuedItems: 1 })
     const execution = client.execution({ kind: "generation.admit", projectId: "p", generation: 1 })
     await expect(client.execution({ kind: "generation.close", projectId: "p", generation: 1 })).resolves.toEqual({ kind: "refused", reason: "pressure" })
     const control = client.capturePosition()
     expect(harness.sent.map((request) => request.lane)).toEqual(["execution", "control"])
-    harness.respond({ id: 2, result: { kind: "position", position: 7 } })
-    harness.respond({ id: 1, result: { kind: "ok" } })
-    await expect(control).resolves.toBe(7)
-    await execution
-    await client.close()
-  })
-
-  test("execution byte pressure cannot spend the control byte budget", async () => {
-    const harness = transportHarness()
-    const client = createProjectStateClient(harness.transport, { maxQueuedBytes: encodeProjectStateRequest({ id: 1, lane: "execution", operation: { kind: "generation.admit", projectId: "p", generation: 1 } }).byteLength })
-    const execution = client.execution({ kind: "generation.admit", projectId: "p", generation: 1 })
-    await expect(client.execution({ kind: "generation.close", projectId: "p", generation: 1 })).resolves.toEqual({ kind: "refused", reason: "pressure" })
-    const control = client.capturePosition()
     harness.respond({ id: 2, result: { kind: "position", position: 7 } })
     harness.respond({ id: 1, result: { kind: "ok" } })
     await expect(control).resolves.toBe(7)
@@ -154,6 +149,7 @@ describe("project state client", () => {
     const page = client.readPage({}, 3, 0)
     harness.respond({ id: 1, result: { kind: "refused", reason: "oversize" } })
     await expect(page).rejects.toBeInstanceOf(ProjectStateRefusedError)
+    await expect(page).rejects.toMatchObject({ reason: "oversize" })
     expect(harness.sent).toHaveLength(1)
     await client.close()
   })
@@ -221,32 +217,6 @@ describe("project state client", () => {
       harness.respond({ id: request.id, result: entry.result })
       expect(await pending).toEqual(entry.expected)
     }
-    await client.close()
-  })
-
-  test("preserves an exact fact slice query and hydrates its referenced content", async () => {
-    const harness = transportHarness()
-    const client = createProjectStateClient(harness.transport)
-    const query = { aggregateId: "a", order: "desc" as const, limit: 1 }
-    const pending = client.readSlice(query)
-    const request = harness.sent[0]!
-    expect(request.operation).toEqual({
-      kind: "facts.slice", query, tolerant: false,
-      maxRows: 256, maxBytes: 8 * 1024 * 1024,
-    })
-    harness.respond({
-      id: request.id,
-      result: {
-        kind: "fact-slice",
-        contentRows: [],
-        facts: [{
-          aggregateId: "a", type: "one", version: 1, timestamp: 1, actor: "test",
-          sessionId: "s", payload: {}, position: 2, id: "e", seq: 0,
-        }],
-        encodedBytes: 1,
-      },
-    })
-    await expect(pending).resolves.toMatchObject({ facts: [{ position: 2 }] })
     await client.close()
   })
 
@@ -319,28 +289,19 @@ describe("project state client", () => {
     expect(client.close()).toBe(closed)
   })
 
-  test("session proxy forwards commands and releases change subscription on close", async () => {
-    let receive: ((frame: ProjectStateResponseFrame) => boolean) | undefined
+  test("session proxy releases its change subscription on close", async () => {
     let change: ((change: SessionMetadataChange) => void) | undefined
     let unsubscribed = 0
     const client = createProjectStateClient({
-      send(request) {
-        expect(request.operation).toEqual({ kind: "session.control", command: { kind: "session.read-batch", reads: [{ kind: "session.read", id: "s" }] } })
-        receive?.(encodeProjectStateResponseFrame({ id: request.id, result: { kind: "session-result", result: { kind: "session.read-batch.result", outcomes: [{ kind: "read", result: { kind: "session.read.result", value: null } }] } } }))
-      },
-      onResponse(listener) { receive = listener },
-      onClose() {},
-      onStored() { return () => {} },
+      ...transportHarness().transport,
       onSessionChange(listener) {
         change = listener
         return () => { unsubscribed += 1; change = undefined }
       },
-      close() {},
     })
     const changes: SessionMetadataChange[] = []
     client.sessions.subscribe((value) => changes.push(value))
 
-    expect(await client.sessions.read("s")).toBeNull()
     change?.({ kind: "changed", sessionIds: ["s"] })
     await client.close()
     change?.({ kind: "deleted", sessionId: "s" })
@@ -362,25 +323,6 @@ describe("project state client", () => {
     await client.close()
   })
 
-  test("keeps an append batch indivisible and settles it from one response", async () => {
-    const harness = transportHarness()
-    const client = createProjectStateClient(harness.transport)
-    const item = {
-      sessionId: "s1",
-      events: [
-        { aggregateId: "session:s1", type: "one", version: 1, timestamp: 1, actor: "test", sessionId: "s1", payload: {} },
-        { aggregateId: "session:s1", type: "two", version: 1, timestamp: 2, actor: "test", sessionId: "s1", payload: {} },
-      ],
-    } as const
-
-    const pending = client.control({ kind: "append.batch", items: [item] })
-    expect(harness.sent).toHaveLength(1)
-    expect(harness.sent[0]?.operation).toEqual({ kind: "append.batch", items: [item] })
-    harness.respond({ id: harness.sent[0]!.id, result: { kind: "stored", settlements: [{ kind: "stored", receipts: [] }] } })
-
-    await expect(pending).resolves.toEqual({ kind: "stored", settlements: [{ kind: "stored", receipts: [] }] })
-  })
-
   test("writer maps append, atomic cross-session batch, and maintenance operations", async () => {
     const harness = transportHarness()
     const client = createProjectStateClient(harness.transport)
@@ -393,6 +335,7 @@ describe("project state client", () => {
     await expect(append).resolves.toEqual({ ...first, id: "1", position: 1, seq: 0 })
 
     const batch = client.writer.appendBatch([first, second])
+    expect(harness.sent).toHaveLength(2)
     expect(harness.sent[1]?.operation).toEqual({ kind: "append.batch", items: [{ sessionId: "s1", events: [first, second] }] })
     harness.respond({ id: harness.sent[1]!.id, result: { kind: "stored", settlements: [{ kind: "stored", receipts: [{ id: "2", position: 2, seq: 1 }, { id: "3", position: 3, seq: 0 }] }] } })
     await expect(batch).resolves.toEqual([{ ...first, id: "2", position: 2, seq: 1 }, { ...second, id: "3", position: 3, seq: 0 }])
@@ -468,15 +411,19 @@ describe("project state client", () => {
     const [result] = session.facts
     if (!result || result instanceof CorruptEventRowError) throw new Error("missing tool result")
     expect(hydrateToolContentFact(result, session.toolContent).payload.content).toBe(extracted.row.content)
-    for (const read of [
-      () => client.readSlice({ aggregateId: "session:s", limit: 1, order: "desc" }),
-      () => client.readPage({ aggregateId: "session:s" }, store.currentPosition(), 0),
-    ]) {
-      enqueue.mockClear()
-      const page = await read()
-      expect(enqueue.mock.calls).toHaveLength(1)
-      expect(page.toolContent.resolve("s", extracted.reference.sha256)).toBe(extracted.row.content)
-    }
+    enqueue.mockClear()
+    const query = { aggregateId: "session:s", limit: 1, order: "desc" as const }
+    const slice = await client.readSlice(query)
+    expect(enqueue.mock.calls.map(([, operation]) => operation)).toEqual([{
+      kind: "facts.slice", query, tolerant: false, maxRows: 256, maxBytes: 8 * 1024 * 1024,
+    }])
+    expect(slice.facts).toEqual([result])
+    expect(slice.toolContent.resolve("s", extracted.reference.sha256)).toBe(extracted.row.content)
+
+    enqueue.mockClear()
+    const page = await client.readPage({ aggregateId: "session:s" }, store.currentPosition(), 0)
+    expect(enqueue.mock.calls).toHaveLength(1)
+    expect(page.toolContent.resolve("s", extracted.reference.sha256)).toBe(extracted.row.content)
   })
 
   test("a deferred page that asks for fold evidence carries the evidence of its scope and no content", async () => {

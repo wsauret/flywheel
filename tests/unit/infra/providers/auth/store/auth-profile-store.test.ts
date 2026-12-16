@@ -50,13 +50,14 @@ describe("AuthProfileStore", () => {
     await store.delete("a");
     expect(existsSync(authDir(root, "c"))).toBe(true);
   });
-  test("creates stable profile ids with display metadata and reads legacy profiles lazily", async () => {
+  test("keeps profile ids and credentials stable across a display rename alongside legacy profiles", async () => {
     const root = temporaryDirectory("auth-profile-store-");
     const store = new AuthProfileStore(root);
 
     const profile = await store.create("work", "Work Account");
     profile.writeFile("openai.json", "secret");
     profile.close();
+    writeFileSync(join(root, "auth", "profiles", ".DS_Store"), "finder metadata");
     mkdirSync(authDir(root, "legacy"), { recursive: true });
     mkdirSync(authDir(root, "default"), { recursive: true });
     writeFileSync(join(authDir(root, "legacy"), "profile.json"), JSON.stringify({ displayName: "bad\nname" }));
@@ -67,29 +68,16 @@ describe("AuthProfileStore", () => {
       { id: "work", displayName: "Work Account" },
     ]);
     expect(JSON.parse(readFileSync(join(authDir(root, "work"), "profile.json"), "utf8"))).toEqual({ displayName: "Work Account" });
-    expect(readFileSync(join(authDir(root, "work"), "openai.json"), "utf8")).toBe("secret");
-  });
-
-  test("ignores non-directory entries beside auth profiles", async () => {
-    const root = temporaryDirectory("auth-profile-store-entries-");
-    const store = new AuthProfileStore(root);
-    (await store.create("work", "Work Account")).close();
-    writeFileSync(join(root, "auth", "profiles", ".DS_Store"), "finder metadata");
-
-    expect(await store.list()).toEqual([{ id: "work", displayName: "Work Account" }]);
-  });
-
-  test("renames only the display name through an atomic descriptor-backed write", async () => {
-    const root = temporaryDirectory("auth-profile-store-rename-");
-    const store = new AuthProfileStore(root);
-    const access = await store.create("work", "Work");
-    access.close();
 
     await store.rename("work", "Personal Work");
 
-    expect(await store.list()).toEqual([{ id: "work", displayName: "Personal Work" }]);
-    expect(existsSync(authDir(root, "work"))).toBe(true);
-    expect(readdirSync(authDir(root, "work")).sort()).toEqual(["profile.json"]);
+    expect(await store.list()).toEqual([
+      { id: "default", displayName: "Default" },
+      { id: "legacy", displayName: "legacy" },
+      { id: "work", displayName: "Personal Work" },
+    ]);
+    expect(readdirSync(authDir(root, "work")).sort()).toEqual(["openai.json", "profile.json"]);
+    expect(readFileSync(join(authDir(root, "work"), "openai.json"), "utf8")).toBe("secret");
   });
 
   test("deletes the complete profile tree and rejects missing profiles", async () => {

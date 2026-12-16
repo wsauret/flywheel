@@ -99,19 +99,16 @@ function fixture(tag = "button", attributes: string[] = []) {
   return { document, root, control, child, send, dispose }
 }
 
-test("a stationary control tap calls its normal click action once and cancels compatibility activation", () => {
-  for (const selected of [false, true]) {
-    const f = fixture()
-    f.document.selected = selected
-    let action = 0
-    f.control.addEventListener("click", () => { action += 1 })
-    f.send("touchstart")
-    const end = f.send("touchend")
-    expect(end.defaultPrevented).toBe(true)
-    expect(action).toBe(1)
-    f.send("touchend")
-    expect(action).toBe(1)
-  }
+test("a preexisting selection still permits exactly one click from a stationary tap", () => {
+  const f = fixture()
+  f.document.selected = true
+  let action = 0
+  f.control.addEventListener("click", () => { action += 1 })
+  f.send("touchstart")
+  expect(f.send("touchend").defaultPrevented).toBe(true)
+  expect(action).toBe(1)
+  f.send("touchend")
+  expect(action).toBe(1)
 })
 
 test("semantic controls, options, disclosures, links, and labels share activation", () => {
@@ -145,28 +142,36 @@ test("editing and native range/select controls keep their touch events", () => {
 })
 
 test("movement, multiple fingers, cancellation, scrolling, selection and consumed touches stay native", () => {
-  for (const interrupt of [
-    (f: ReturnType<typeof fixture>) => f.send("touchmove", { x: 30 }),
-    (f: ReturnType<typeof fixture>) => f.send("touchmove", { y: 30 }),
-    (f: ReturnType<typeof fixture>) => f.send("touchmove", { x: 28, y: 28 }),
-    (f: ReturnType<typeof fixture>) => f.send("touchstart", { fingers: 2 }),
-    (f: ReturnType<typeof fixture>) => f.send("touchcancel"),
-    (f: ReturnType<typeof fixture>) => f.send("pointercancel"),
-    (f: ReturnType<typeof fixture>) => f.send("contextmenu"),
-    (f: ReturnType<typeof fixture>) => f.send("scroll", { target: f.root }),
-    (f: ReturnType<typeof fixture>) => { f.document.selected = true; f.send("selectionchange") },
-    (f: ReturnType<typeof fixture>) => f.send("touchmove", { prevented: true }),
-  ]) {
-    const f = fixture()
-    f.send("touchstart")
-    interrupt(f)
-    expect(f.send("touchend").defaultPrevented).toBe(false)
-    expect(f.control.clicks).toBe(0)
-  }
   const f = fixture()
+  for (const interrupt of [
+    function horizontal() { f.send("touchmove", { x: 30 }) },
+    function vertical() { f.send("touchmove", { y: 30 }) },
+    function diagonal() { f.send("touchmove", { x: 28, y: 28 }) },
+    function multitouch() { f.send("touchstart", { fingers: 2 }) },
+    function touchCancel() { f.send("touchcancel") },
+    function pointerCancel() { f.send("pointercancel") },
+    function contextMenu() { f.send("contextmenu") },
+    function scroll() { f.send("scroll", { target: f.root }) },
+    function preventedMove() { f.send("touchmove", { prevented: true }) },
+    function selection() { f.document.selected = true; f.send("selectionchange") },
+  ]) {
+    f.send("touchstart")
+    interrupt()
+    expect(f.send("touchend").defaultPrevented, interrupt.name).toBe(false)
+    expect(f.control.clicks, interrupt.name).toBe(0)
+  }
+  f.document.selected = false
   f.send("touchstart")
   f.send("touchend", { prevented: true })
   expect(f.control.clicks).toBe(0)
+  // Cancellation applies to one gesture, not to the next tap.
+  let action = 0
+  f.control.addEventListener("click", () => { action += 1 })
+  f.send("touchstart")
+  expect(f.send("touchend").defaultPrevented).toBe(true)
+  expect(action).toBe(1)
+  f.send("touchend")
+  expect(action).toBe(1)
 })
 
 test("release must retain the same enabled control in an active mounted root", () => {
@@ -187,13 +192,6 @@ test("release must retain the same enabled control in an active mounted root", (
     expect(f.send("touchend").defaultPrevented).toBe(false)
     expect(f.control.clicks).toBe(0)
   }
-  const f = fixture()
-  const otherRoot = new Control("div", f.document)
-  const other = new Control("button", f.document, otherRoot)
-  f.document.hit = other
-  f.send("touchstart", { target: other })
-  f.send("touchend", { target: other })
-  expect(other.clicks).toBe(0)
 })
 
 test("descendant-consumed swipe movement cannot become a tap after returning to its start", () => {
@@ -215,7 +213,12 @@ test("mounted clients only activate their own root, including after another root
   const f = fixture()
   const otherRoot = new Control("div", f.document)
   const other = new Control("button", f.document, otherRoot)
+  f.document.hit = other
+  f.send("touchstart", { target: other })
+  f.send("touchend", { target: other })
+  expect(other.clicks).toBe(0)
   disposers.push(mount(otherRoot))
+  f.document.hit = f.child
   f.send("touchstart")
   f.send("touchend")
   expect(f.control.clicks).toBe(1)

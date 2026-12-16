@@ -50,12 +50,13 @@ describe("workflow VM launch atomicity", () => {
       captureRuntimeConfig: () => ({ ...baseDeps.captureRuntimeConfig(), workflow: { max_attempts: 73 } }),
     }
 
+    const definitionRevision = deps.definitions.captureRevision()
     const prepared = await prepareWorkflowLaunch({
       authProfileId: "default",
-      workflow: workflowIn(deps.definitions.captureRevision(), FIXTURE_WORKFLOW_ID),
+      workflow: workflowIn(definitionRevision, FIXTURE_WORKFLOW_ID),
       description: "atomic launch",
       deps,
-      definitionRevision: deps.definitions.captureRevision(),
+      definitionRevision,
       projectRoot: root,
     })
     const sessionId = manager.allocateId()
@@ -109,7 +110,7 @@ describe("workflow VM launch atomicity", () => {
       "context.input.seeded",
       "queue.created",
     ]))
-    expect(store.read({ aggregateId: `workflow:${sessionId}` }).map(({ type }) => type)).toEqual(["workflow.run.registered", ...prepared.workflowFacts.map(({ type }) => type)])
+    expect(workflowEvents.map(({ type }) => type)).toEqual(["workflow.run.registered", ...prepared.workflowFacts.map(({ type }) => type)])
     expect(await manager.read(sessionId)).toBeNull()
     store.close()
   })
@@ -199,7 +200,8 @@ describe("workflow VM launch atomicity", () => {
     roots.push(root)
     const store = createSqliteEventStore(resolveEventStoreDbFile(root))
     const deps = makeWorkflowDeps()
-    const prepared = await prepareWorkflowLaunch({ workflow: workflowIn(deps.definitions.captureRevision(), FIXTURE_WORKFLOW_ID), description: "conflict", deps, authProfileId: "default", projectRoot: root, definitionRevision: deps.definitions.captureRevision() })
+    const definitionRevision = deps.definitions.captureRevision()
+    const prepared = await prepareWorkflowLaunch({ workflow: workflowIn(definitionRevision, FIXTURE_WORKFLOW_ID), description: "conflict", deps, authProfileId: "default", projectRoot: root, definitionRevision })
     const sessionId = "workflow-conflict"
     const base = asAsyncEventWriter(store)
     const writer: AsyncEventWriter = {

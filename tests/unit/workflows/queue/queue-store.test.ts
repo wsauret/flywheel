@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { factDescriptors } from "../../../../src/infra/substrate/facts/event-registry.js"
-import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventStateReadSurface } from "../../../../src/infra/substrate/store/event-store-types.js"
+import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types.js"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { WorkflowQueueFactSchemas } from "../../../../src/workflows/view/view-facts.js"
 import { createWorkflowViewStore, loadQueueSnapshotFromReader } from "../../../../src/workflows/vm/recovery/workflow-view.js"
@@ -74,7 +74,7 @@ function transitioned(queue: WorkflowView, id: string, status: AttemptRow["statu
   return {
     ...queue,
     attempts: queue.attempts.map((row) => row.id === id ? { ...row, status } : row),
-    mutationLog: [...queue.mutationLog, { timestamp: Date.now(), action: "status-change", attemptIds: [id], ...provenance }],
+    mutationLog: [...queue.mutationLog, { timestamp: 2, action: "status-change", attemptIds: [id], ...provenance }],
   }
 }
 
@@ -139,41 +139,36 @@ describe("queueFactsForState", () => {
 
     expect(queueFactsForState(base, reordered)).toEqual([])
   })
-
-  it("emits workflow-owned facts for a real status change", () => {
-    const current = createQueue([attempt("s1")])
-    const target = transitioned(createQueue([attempt("s1")]), "s1", "running", { actor: "flywheel", reason: "starting" })
-
-    const facts = queueFactsForState(current, target)
-    expect(facts.map((fact) => fact.type)).toEqual([
-      "queue.mutated",
-      "step.status.changed",
-    ])
-    expect(facts.every((fact) => fact.actor === "flywheel")).toBe(true)
-    expect(facts[0]).toMatchObject({ type: "queue.mutated", version: queueFactVersion("queue.mutated") })
-  })
 })
 
 describe("WorkflowViewStore", () => {
-  it("replays queue creation and attempt status facts from the workflow aggregate", async () => {
+  it("replays queue creation and attempt status once and reuses the decoded queue on unchanged reads", async () => {
     const baseDir = makeTmpDir()
     const sessionId = "queue-replay"
     const current = createQueue([attempt("s1")])
-    const target = transitioned(createQueue([attempt("s1")]), "s1", "running", { actor: "flywheel", reason: "starting" })
-    expect(queueFactsForState(null, current)[0]).toMatchObject({ type: "queue.created", version: queueFactVersion("queue.created") })
+    const target = transitioned(current, "s1", "running", { actor: "flywheel", reason: "starting" })
+    const changes = queueFactsForState(current, target)
+    expect(changes).toMatchObject([
+      { type: "queue.mutated", actor: "flywheel", version: queueFactVersion("queue.mutated") },
+      { type: "step.status.changed", actor: "flywheel" },
+    ])
 
     const stores = makeQueueStores(baseDir, sessionId)
-    appendWorkflowFacts(stores.store, sessionId, [
-      ...queueFactsForState(null, current),
-      ...queueFactsForState(current, target),
-    ])
-    const projection = createWorkflowViewStore({ sessionId, reader: asAsyncEventReadSurface(stores.store) })
-    const loaded = await projection.loadQueue()
-    projection.dispose()
-    stores.writer.dispose()
-    stores.store.close()
+    const counter = countStateRequests(asAsyncEventReadSurface(stores.store))
+    const projection = createWorkflowViewStore({ sessionId, reader: counter.reader })
+    try {
+      appendWorkflowFacts(stores.store, sessionId, [...queueFactsForState(null, current), ...changes])
+      const loaded = await projection.loadQueue()
+      expect(loaded?.attempts.map((item) => item.status)).toEqual(["running"])
+      counter.take()
+      expect(await projection.loadQueue()).toBe(loaded)
+      expect(counter.take()).toEqual([])
+    } finally {
+      projection.dispose()
+      stores.writer.dispose()
+      stores.store.close()
+    }
 
-    expect(loaded?.attempts.map((item) => item.status)).toEqual(["running"])
     const eventStore = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
     try {
       expect(eventStore.read({ aggregateId: `workflow:${sessionId}` }).map((event) => event.type)).toEqual([
@@ -186,33 +181,6 @@ describe("WorkflowViewStore", () => {
     } finally {
       eventStore.close()
     }
-  })
-
-  it("memoizes the decoded queue across unchanged reads", async () => {
-    const baseDir = makeTmpDir()
-    const sessionId = "queue-live"
-    const stores = makeQueueStores(baseDir, sessionId)
-    appendWorkflowFacts(stores.store, sessionId, queueFactsForState(null, createQueue([attempt("s1")])))
-    let queueHistoryReads = 0
-    const direct = asAsyncEventReadSurface(stores.store)
-    const reader: AsyncEventStateReadSurface = {
-      ...direct,
-      readPage: async (...args) => {
-        queueHistoryReads += 1
-        return direct.readPage(...args)
-      },
-    }
-    const projection = createWorkflowViewStore({ sessionId, reader })
-    const first = await projection.loadQueue()
-    const readsAfterSeed = queueHistoryReads
-
-    const second = await projection.loadQueue()
-
-    projection.dispose()
-    stores.writer.dispose()
-    stores.store.close()
-    expect(second).toBe(first)
-    expect(queueHistoryReads).toBe(readsAfterSeed)
   })
 
   // A Resume that reruns an item agent and a later phase inserts rows after
@@ -493,6 +461,9 @@ describe("pruneSupersededWorkflowViewFacts", () => {
     const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
     try {
       const sessionId = "prunable"
+      const projectionReader = asAsyncEventReadSurface(store)
+      const writer = asAsyncEventWriter(store)
+      expect(await pruneSupersededWorkflowViewFacts(projectionReader, writer, sessionId)).toBe(0)
       const q0 = createQueue([attempt("s1"), attempt("s2")])
       appendWorkflowFacts(store, sessionId, queueFactsForState(null, q0))
       const revisions: WorkflowView[] = []
@@ -524,11 +495,10 @@ describe("pruneSupersededWorkflowViewFacts", () => {
       expect(store.read({ aggregateId: `workflow:${sessionId}`, types: ["queue.tree.changed"] })).toHaveLength(2)
       expect(store.read({ aggregateId: `workflow:${sessionId}`, types: ["queue.tree.node.changed"] })).toHaveLength(2)
 
-      const projectionReader = asAsyncEventReadSurface(store)
       const before = await loadQueueSnapshotFromReader(projectionReader, sessionId)
       const resumeStateRows = store.read({ aggregateId: `workflow:${sessionId}`, types: ["step.resume_state.recorded"] }).length
 
-      const pruned = await pruneSupersededWorkflowViewFacts(projectionReader, asAsyncEventWriter(store), sessionId)
+      const pruned = await pruneSupersededWorkflowViewFacts(projectionReader, writer, sessionId)
 
       // Four queue.state.changed revisions keep one, two follow-up revisions
       // keep one, two plan revisions keep one, two tree revisions keep one,
@@ -549,17 +519,7 @@ describe("pruneSupersededWorkflowViewFacts", () => {
 
       expect(await loadQueueSnapshotFromReader(projectionReader, sessionId)).toEqual(before)
       // Idempotent: a second sweep finds nothing.
-      expect(await pruneSupersededWorkflowViewFacts(projectionReader, asAsyncEventWriter(store), sessionId)).toBe(0)
-    } finally {
-      store.close()
-    }
-  })
-
-  it("is a no-op for a session with no workflow aggregate", async () => {
-    const baseDir = makeTmpDir()
-    const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
-    try {
-      expect(await pruneSupersededWorkflowViewFacts(asAsyncEventReadSurface(store), asAsyncEventWriter(store), "plain-chat")).toBe(0)
+      expect(await pruneSupersededWorkflowViewFacts(projectionReader, writer, sessionId)).toBe(0)
     } finally {
       store.close()
     }

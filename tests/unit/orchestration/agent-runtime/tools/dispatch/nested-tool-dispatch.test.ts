@@ -10,6 +10,7 @@ import { PersistenceWriteRefused, type EventPayload, type StoredFact } from "../
 import { RequestToolMap, requestAdmission } from "../../../../../helpers/request-tool-surface.js";
 import { SLOW_UNIT_BUDGET_MS } from "../../../../../../src/infra/diagnostics/event-loop-lag.js";
 import { Log } from "../../../../../../src/infra/diagnostics/log.js";
+import { SECRET_REPLACEMENT } from "../../../../../../src/infra/redact-secrets.js";
 import { createHandoffTracker } from "../../../../../../src/orchestration/agent-runtime/loop/closure/agent-loop-handoff.js";
 import { eventPublisher, factRecordingWriter, largeSecretResult, nestedContext, nestedTool, resultRecordingWriter } from "./_nested-tool-dispatch-fixtures.js";
 import { discardingSessionFactWriter } from "../../../../../helpers/event-writer-doubles.js";
@@ -42,11 +43,13 @@ describe("nested tool dispatch batch", () => {
     if (when === "with malformed input") expect(events).toEqual(["result:outer#1:blocked"]);
   });
 
-  it("commits input before execution and assigns monotonic parented ids", async () => {
+  it("assigns distinct parented ids to concurrent calls and their live output", async () => {
     const events: string[] = [];
-    const calls: string[] = [];
+    const identities: unknown[] = [];
+    const inputs: unknown[] = [];
     const read = nestedTool("read", async (_input, ctx): Promise<ToolResult> => {
-      calls.push(ctx.toolUseId ?? "missing");
+      identities.push({ toolUseId: ctx.toolUseId, ...toolCallIdentity(ctx) });
+      ctx.onExecutionOutput?.("half");
       return { content: "ok", outcome: "ok" };
     });
     const batch = createNestedToolDispatchBatch({
@@ -56,7 +59,7 @@ describe("nested tool dispatch batch", () => {
       gate: createToolConcurrencyGate(10),
       parentToolUseId: "outer",
       modelRequestId: "request",
-      publisher: eventPublisher(events),
+      publisher: { ...eventPublisher(events), input: (call, _tool, meta) => { inputs.push({ toolUseId: call.id, ...meta }); } },
     });
 
     const results = await Effect.runPromise(Effect.all([
@@ -66,9 +69,15 @@ describe("nested tool dispatch batch", () => {
     await Effect.runPromise(batch.close());
 
     expect(results.map(({ result }) => result.outcome)).toEqual(["ok", "ok"]);
-    expect(calls.sort()).toEqual(["outer#1", "outer#2"]);
-    expect(events.indexOf("input:outer#1")).toBeLessThan(events.indexOf("result:outer#1:ok"));
-    expect(events.filter((event) => event.startsWith("result:"))).toHaveLength(2);
+    const expected = [
+      { toolUseId: "outer#1", parentToolUseId: "outer", modelRequestId: "request" },
+      { toolUseId: "outer#2", parentToolUseId: "outer", modelRequestId: "request" },
+    ];
+    expect(inputs).toHaveLength(2);
+    expect(inputs).toEqual(expect.arrayContaining(expected));
+    expect(identities).toHaveLength(2);
+    expect(identities).toEqual(expect.arrayContaining(expected));
+    expect(events.sort()).toEqual(["output:outer#1:half", "output:outer#2:half", "result:outer#1:ok", "result:outer#2:ok"]);
   });
 
   it("emits one redacted parent breadcrumb after input publication and before execution", async () => {
@@ -88,12 +97,12 @@ describe("nested tool dispatch batch", () => {
     await Effect.runPromise(batch.execute(nested.name, { nested: { token: secret } }));
     await Effect.runPromise(batch.close());
 
-    expect(events.slice(0, 3)).toEqual([
+    expect(events).toEqual([
       "input:outer#1",
       'breadcrumb:-> tools.context7["resolve-library-id"] {"nested":{"token":"[redacted secret]"}}',
       "execute",
+      "result:outer#1:ok",
     ]);
-    expect(events.filter((event) => event.startsWith("output:"))).toHaveLength(0);
   });
 
   it("uses validation as the sole terminal evidence for invalid and unknown calls", async () => {
@@ -111,6 +120,7 @@ describe("nested tool dispatch batch", () => {
       gate: createToolConcurrencyGate(10),
       parentToolUseId: "outer",
       publisher: eventPublisher(events),
+      onNestedStart: (line) => { events.push(`breadcrumb:${line}`); },
     });
 
     const invalid = await Effect.runPromise(batch.execute("strict", {}));
@@ -172,20 +182,6 @@ describe("nested tool dispatch batch", () => {
     await Effect.runPromise(batch.close());
     expect(result).toEqual({ result: { content: "Note: tool 'Bash' was read as 'bash'.\nran", outcome: "ok" }, tool: bash });
     expect(received).toEqual([{ command: "pwd" }]);
-  });
-
-  it("does not emit a breadcrumb when validation fails", async () => {
-    const events: string[] = [];
-    const strict = nestedTool("strict", async (): Promise<ToolResult> => ({ content: "ran", outcome: "ok" }));
-    strict.inputSchema = { type: "object", properties: { value: { type: "string" } }, required: ["value"] };
-    const batch = createNestedToolDispatchBatch({
-      executionAdmission: () => ({ ok: true }),
-      tools: new RequestToolMap([[strict.name, strict]]), context: nestedContext(), gate: createToolConcurrencyGate(10),
-      parentToolUseId: "outer", publisher: eventPublisher(events), onNestedStart: (line) => { events.push(`breadcrumb:${line}`); },
-    });
-    await Effect.runPromise(batch.execute("strict", {}));
-    await Effect.runPromise(batch.close());
-    expect(events).toEqual(["validation:outer#1"]);
   });
 
   it("does not emit a breadcrumb when input publication fails", async () => {
@@ -288,27 +284,6 @@ describe("nested tool dispatch batch", () => {
     }
   });
 
-  it("records live output with the child identity", async () => {
-    const events: string[] = [];
-    const noisy = nestedTool("noisy", async (_input, ctx): Promise<ToolResult> => {
-      ctx.onExecutionOutput?.("half");
-      return { content: "done", outcome: "ok" };
-    });
-    const batch = createNestedToolDispatchBatch({
-      executionAdmission: () => ({ ok: true }),
-      tools: new RequestToolMap([[noisy.name, noisy]]),
-      context: nestedContext(),
-      gate: createToolConcurrencyGate(10),
-      parentToolUseId: "outer",
-      publisher: eventPublisher(events),
-    });
-
-    await Effect.runPromise(batch.execute("noisy", {}));
-    await Effect.runPromise(batch.close());
-
-    expect(events).toContain("output:outer#1:half");
-  });
-
   it("publishes causal metadata and post-validation policy rejection as one result", async () => {
     const facts: Array<{ kind: string; parent: string; request?: string }> = [];
     let executed = false;
@@ -336,25 +311,6 @@ describe("nested tool dispatch batch", () => {
       { kind: "input", parent: "outer", request: "request" },
       { kind: "result", parent: "outer", request: "request" },
     ]);
-  });
-
-  it("gives a nested call the identity of its input fact, which the facts that it writes itself echo", async () => {
-    const identities: unknown[] = [];
-    const inputs: unknown[] = [];
-    const shell = nestedTool("bash", async (_input, ctx): Promise<ToolResult> => {
-      identities.push({ toolUseId: ctx.toolUseId, ...toolCallIdentity(ctx) });
-      return { content: "ran", outcome: "ok" };
-    });
-    const batch = createNestedToolDispatchBatch({
-      executionAdmission: () => ({ ok: true }),
-      tools: new RequestToolMap([[shell.name, shell]]), context: nestedContext(), gate: createToolConcurrencyGate(10),
-      parentToolUseId: "outer", modelRequestId: "request",
-      publisher: { ...eventPublisher([]), input: (call, _tool, meta) => { inputs.push({ toolUseId: call.id, ...meta }); } },
-    });
-    await Effect.runPromise(batch.execute("bash", {}));
-    await Effect.runPromise(batch.close());
-    expect(identities).toEqual([{ toolUseId: "outer#1", parentToolUseId: "outer", modelRequestId: "request" }]);
-    expect(identities).toEqual(inputs);
   });
 
   it("records one terminal fact when result publication fails before close", async () => {
@@ -561,22 +517,34 @@ describe("nested tool dispatch batch", () => {
   it("redacts durable leaves and coalesces a synchronous progress burst", async () => {
     const facts: Array<{ readonly type: string; readonly payload: EventPayload }> = [];
     const projected: StoredFact[] = [];
-    const durableContext = { ...nestedContext(), sessionEventWriter: factRecordingWriter(facts), applyNestedStoredFact: (event: StoredFact) => { projected.push(event); } };
+    const writer = factRecordingWriter(facts);
+    const records = spyOn(writer, "record");
+    const durableContext = { ...nestedContext(), sessionEventWriter: writer, applyNestedStoredFact: (event: StoredFact) => { projected.push(event); } };
     const secret = ["Bearer", "fixturevalue123"].join(" ");
     const noisy = nestedTool("noisy", async (_input, ctx): Promise<ToolResult> => {
       for (let index = 0; index < 1_000; index += 1) ctx.onExecutionOutput?.(`line-${index}\n${secret}`);
       return { content: `result\n${secret}`, outcome: "ok", details: { token: secret } };
     });
+    noisy.inputSchema = { type: "object", properties: { nested: { type: "object" } }, required: ["nested"] };
     const batch = createNestedToolDispatchBatch({
       executionAdmission: () => ({ ok: true }),
       tools: new RequestToolMap([[noisy.name, noisy]]), context: durableContext, gate: createToolConcurrencyGate(10),
       parentToolUseId: "outer", modelRequestId: "request", publisher: createNestedToolFactPublisher(durableContext),
     });
-    await Effect.runPromise(batch.execute("noisy", { nested: { token: secret } }));
+    const input = { nested: { token: secret } };
+    const rejected = await Effect.runPromise(batch.execute("missing", input));
+    const { result } = await Effect.runPromise(batch.execute("noisy", input));
     await Effect.runPromise(batch.close());
 
-    expect(facts.filter((fact) => fact.type === "tool.execution_output.recorded").length).toBeLessThan(10);
-    expect(JSON.stringify(facts)).not.toContain(secret);
+    expect(rejected.result.outcome).toBe("error");
+    expect(result.outcome).toBe("ok");
+    expect(facts.map((fact) => fact.type)).toEqual([
+      "tool.validation.failed", "tool.input.completed", "tool.execution_output.recorded", "tool.result.recorded",
+    ]);
+    const output = records.mock.calls[2]?.[1]?.[0]?.content;
+    expect(output).toStartWith(`line-0\n${SECRET_REPLACEMENT}`);
+    expect(output).toEndWith(`line-999\n${SECRET_REPLACEMENT}`);
+    expect(JSON.stringify(records.mock.calls)).not.toContain(secret);
     expect(projected.map((event) => event.id)).toEqual(facts.map((_fact, index) => `event-${index + 1}`));
   });
 });

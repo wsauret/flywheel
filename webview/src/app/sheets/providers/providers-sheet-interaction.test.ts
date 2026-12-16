@@ -405,22 +405,7 @@ test("the shared Authentication sheet offers the complete provider link and wait
   }
 })
 
-test("the shared Authentication sheet keeps the code and Copy code when a device code is supplied", async () => {
-  const mounted = mountProviderBrowserLogin({ userCode: "ABCD-1234" })
-  try {
-    await mounted.ready()
-    assert.match(mounted.text(), /Enter this code on the ChatGPT page/)
-    assert.match(mounted.text(), /ABCD-1234/)
-    assert.match(mounted.text(), /Waiting for ChatGPT/)
-    assert.deepEqual(mounted.buttonLabels().filter((label) => label === "Open the page" || label === "Copy code"), ["Copy code", "Open the page"])
-    mounted.clickButton("Open the page")
-    assert.deepEqual(mounted.opened(), ["https://accounts.x.ai/oauth2/device?user_code=ABCD-1234"])
-  } finally {
-    mounted.dispose()
-  }
-})
-
-test("the shared Authentication sheet asks a flow's pre-flight question and continues with the step the answer gets", async () => {
+test("the shared Authentication sheet continues from the pre-flight question to the device code and provider link", async () => {
   const prompt = { message: "GitHub Enterprise URL/domain (blank for github.com)", placeholder: "company.ghe.com", allowEmpty: true }
   const mounted = mountProviderBrowserLogin({ userCode: "ABCD-1234" }, undefined, undefined, prompt)
   try {
@@ -431,7 +416,12 @@ test("the shared Authentication sheet asks a flow's pre-flight question and cont
     mounted.submit()
     await mounted.ready()
     assert.deepEqual(mounted.mutations().at(-1), { type: "auth.login.answer", providerId: "chatgpt", operationId: "device-operation", answer: "company.ghe.com" })
+    assert.match(mounted.text(), /Enter this code on the ChatGPT page/)
     assert.match(mounted.text(), /ABCD-1234/)
+    assert.match(mounted.text(), /Waiting for ChatGPT/)
+    assert.deepEqual(mounted.buttonLabels().filter((label) => label === "Open the page" || label === "Copy code"), ["Copy code", "Open the page"])
+    mounted.clickButton("Open the page")
+    assert.deepEqual(mounted.opened(), ["https://accounts.x.ai/oauth2/device?user_code=ABCD-1234"])
     mounted.clickButton("Cancel")
     assert.deepEqual(mounted.mutations().at(-1), { type: "auth.login.cancel", operationId: "device-operation" })
   } finally {

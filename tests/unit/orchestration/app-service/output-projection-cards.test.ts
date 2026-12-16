@@ -88,7 +88,7 @@ describe("output projection of subagent cards and live ranges", () => {
     }
   })
 
-  test("a subagent card follows its child's clock and tokens, and a child that finishes updates its card once", async () => {
+  test("a subagent card follows tokens at its new index and refreshes once when the child finishes", async () => {
     const store = createSessionStore(runtime, runtime.runSync(EventReaderService))
     const s = sink()
     let cardProjections = 0
@@ -97,7 +97,7 @@ describe("output projection of subagent cards and live ranges", () => {
       projector: (sessionId) => async (block) => {
         if (sessionId !== "parent" || block.kind !== "tool") return block
         cardProjections += 1
-        return { kind: "agentGroup", containerKind: "subagent", id: block.id, toolUseId: block.id, label: block.id, description: "", children: [], totalToolCount: 0, status: "active", timestamp: 1, linkUri: "flywheel://session/child" }
+        return { kind: "agentGroup", containerKind: "subagent", id: block.id, toolUseId: block.id, label: block.id, description: "", children: [], totalToolCount: 0, status: "active", timestamp: 1, linkUri: "flywheel://session/child", totalTokens: store.get("child")?.tokens ?? 0 }
       },
     })
     const changeChild = async (patch: Parameters<SessionStore["updateChatEntry"]>[1]): Promise<void> => {
@@ -112,53 +112,28 @@ describe("output projection of subagent cards and live ranges", () => {
       store.openSessionRuntime({ sessionId: "parent", conversationId: "conv-parent" })
       store.openSessionRuntime({ kind: "subagent", sessionId: "child", conversationId: "conv-child" })
       const card: AnyBlock = { kind: "tool", id: "card", name: "subagent", presentation: { name: "Agent", detail: "card" }, status: "pending", timestamp: 1 }
-      store.updateChatEntry("parent", { outputBlocks: [textBlock("before"), card], visibleMessageCountSuffix: 1, outputChanges: batch([upsertChange(0, textBlock("before")), upsertChange(1, card)]) })
+      store.updateChatEntry("parent", { outputBlocks: [card], visibleMessageCountSuffix: 0, outputChanges: batch([upsertChange(0, card)]) })
       await projection.flush("parent")
       await changeChild({ runnerState: "streaming", streamingStartedAt: 100 })
       cardProjections = 0
 
       await streamOutput(3)
       expect(cardProjections).toBe(0)
-      await changeChild({ tokens: 500 })
+
+      store.updateChatEntry("parent", { outputBlocks: [textBlock("context"), card], visibleMessageCountSuffix: 1, outputChanges: batch([insertChange(0, textBlock("context"))]) })
+      await projection.flush("parent")
+      s.patches.length = 0
+
+      await changeChild({ tokens: 900 })
       expect(cardProjections).toBe(1)
+      expect(deltas(s.patches, "parent").flatMap((delta) => delta.blocks)).toMatchObject([
+        { kind: "upsert", index: 1, blockId: "tool:card", block: { totalTokens: 900 } },
+      ])
 
       cardProjections = 0
       await changeChild({ runnerState: "idle", streamingStartedAt: null })
       await streamOutput(3)
       expect(cardProjections).toBe(1)
-    } finally {
-      projection.dispose()
-    }
-  })
-
-  test("a card refresh finds its card after a block was inserted before it", async () => {
-    const store = createSessionStore(runtime, runtime.runSync(EventReaderService))
-    const s = sink()
-    let tokens = 0
-    const projection = createOutputProjection({ ...quietOutputCollaborators(),
-      sessionStore: store, shipped: s.shipped,
-      projector: (sessionId) => async (block) => {
-        if (sessionId !== "parent" || block.kind !== "tool") return block
-        return { kind: "agentGroup", containerKind: "subagent", id: block.id, toolUseId: block.id, label: block.id, description: "", children: [], totalToolCount: 0, status: "active", timestamp: 1, linkUri: "flywheel://session/child", totalTokens: tokens }
-      },
-    })
-    try {
-      store.openSessionRuntime({ sessionId: "parent", conversationId: "conv-parent" })
-      store.openSessionRuntime({ kind: "subagent", sessionId: "child", conversationId: "conv-child" })
-      const card: AnyBlock = { kind: "tool", id: "card", name: "subagent", presentation: { name: "Agent", detail: "card" }, status: "pending", timestamp: 1 }
-      store.updateChatEntry("parent", { outputBlocks: [card], visibleMessageCountSuffix: 0, outputChanges: batch([upsertChange(0, card)]) })
-      await projection.flush("parent")
-      store.updateChatEntry("parent", { outputBlocks: [textBlock("context"), card], visibleMessageCountSuffix: 1, outputChanges: batch([insertChange(0, textBlock("context"))]) })
-      await projection.flush("parent")
-      s.patches.length = 0
-
-      tokens = 900
-      store.updateChatEntry("child", { tokens })
-      await projection.flush("child")
-      await projection.flush("parent")
-      expect(deltas(s.patches, "parent").flatMap((delta) => delta.blocks)).toMatchObject([
-        { kind: "upsert", index: 1, blockId: "tool:card", block: { totalTokens: 900 } },
-      ])
     } finally {
       projection.dispose()
     }

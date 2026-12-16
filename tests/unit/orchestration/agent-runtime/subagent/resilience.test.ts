@@ -6,16 +6,13 @@
 
 import { describe, expect, it, spyOn } from "bun:test";
 import * as abort from "../../../../../src/infra/timing/abort.js";
-import * as os from "node:os";
-import * as path from "node:path";
-import { rmSync } from "node:fs";
 
 import { createSubagentDispatch } from "../../../../../src/orchestration/modules/subagents/execution/tool.js";
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js";
 import { createRuntimeEvent } from "../../../../../src/infra/substrate/runtime-facts/runtime-event-factory.js";
 import { createChildSlotRegistry } from "../../../../../src/orchestration/agent-runtime/request/module-services/child-slot-registry.js";
 import type { AgentRunResult, AgentRunTerminal, Agent, AgentOptions } from "../../../../../src/orchestration/agent-runtime/types.js";
-import { childTask, makeContext, makeDeps, TEST_RATIONALE } from "./_fixtures.js";
+import { childTask, createNotificationCapture, makeContext, makeDeps, TEST_RATIONALE } from "./_fixtures.js";
 
 interface AttemptRecord {
   options: AgentOptions;
@@ -52,21 +49,6 @@ function makeFlakyRunnerFactory(script: AgentRunTerminal[], finalText: string) {
   return { factory, attempts };
 }
 
-function makeResilienceDeps(
-  factory: (options: AgentOptions) => Agent,
-  onNotification: (text: string) => void,
-  sessionDir: string,
-) {
-  return makeDeps({
-    sessionDir,
-    createRunner: factory,
-    backgroundTasks: createBackgroundWorkRegistry({
-      kind: "workflow",
-      enqueueNotification: onNotification,
-    }),
-  });
-}
-
 /** Ends each recovery pause at once and records its length. */
 function instantRecoveryPauses() {
   const realSleep = abort.abortableSleep;
@@ -79,29 +61,17 @@ function instantRecoveryPauses() {
   return { pauses, [Symbol.dispose]: () => { sleep.mockRestore(); } };
 }
 
-/** Waits for the async recovery loop to publish the observed outcome. A fixed
- *  sleep races the loop on a loaded machine, so settlement polls the caller's
- *  condition with a bounded deadline. */
-async function settle(done: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 500; attempt++) {
-    await new Promise((r) => setTimeout(r, 10));
-    if (done()) return;
-  }
-}
-
 describe("subagent runner recovery", () => {
   it("completes the child in one runner with its durable conversation", async () => {
     const { factory, attempts } = makeFlakyRunnerFactory(
       [],
       "recovered and finished",
     );
-    const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}-${Math.random()}`);
-    let notification = "";
-    const deps = makeResilienceDeps(factory, (text) => { notification = text; }, sessionDir);
-    const tool = createSubagentDispatch(deps);
+    const completion = createNotificationCapture();
+    const tool = createSubagentDispatch(makeDeps({ createRunner: factory, backgroundTasks: completion.backgroundTasks }));
 
     await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "find stuff" }, makeContext({ toolUseId: "tc_recover" }));
-    await settle(() => notification !== "");
+    const notification = await completion.next;
 
     expect(attempts.length).toBe(1);
     const first = attempts[0];
@@ -113,24 +83,20 @@ describe("subagent runner recovery", () => {
     expect(first.sent).toBe("find stuff");
     expect(notification).toContain("<status>completed</status>");
     expect(notification).toContain("recovered and finished");
-
-    rmSync(sessionDir, { recursive: true, force: true });
   });
 
   it("a persistent overload ends the dispatch after six fresh attempts with doubling pauses", async () => {
     using recovery = instantRecoveryPauses();
-    const alwaysOverloaded = Array.from({ length: 20 }, (): AgentRunTerminal => ({
+    const alwaysOverloaded = Array.from({ length: 7 }, (): AgentRunTerminal => ({
       kind: "api_overloaded",
       message: '{"type":"overloaded_error","message":"Overloaded"}',
     }));
     const { factory, attempts } = makeFlakyRunnerFactory(alwaysOverloaded, "unreachable");
-    const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}-${Math.random()}`);
-    let notification = "";
-    const deps = makeResilienceDeps(factory, (text) => { notification = text; }, sessionDir);
-    const tool = createSubagentDispatch(deps);
+    const completion = createNotificationCapture();
+    const tool = createSubagentDispatch(makeDeps({ createRunner: factory, backgroundTasks: completion.backgroundTasks }));
 
     await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "find stuff" }, makeContext({ toolUseId: "tc_exhaust" }));
-    await settle(() => notification !== "");
+    const notification = await completion.next;
 
     expect(attempts.length).toBe(7);
     expect(recovery.pauses).toEqual([5_000, 10_000, 20_000, 40_000, 80_000, 160_000]);
@@ -140,8 +106,6 @@ describe("subagent runner recovery", () => {
     expect(notification).toContain("Overloaded");
     expect(notification).not.toContain("re-dispatch");
     expect(notification).not.toContain("'general' subagent");
-
-    rmSync(sessionDir, { recursive: true, force: true });
   });
 
   it("non-retryable failures do not trigger recovery attempts", async () => {
@@ -149,50 +113,41 @@ describe("subagent runner recovery", () => {
       [{ kind: "api_error", message: "401 invalid api key", recovery: { kind: "none" } }],
       "unreachable",
     );
-    const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}-${Math.random()}`);
-    let notification = "";
-    const deps = makeResilienceDeps(factory, (text) => { notification = text; }, sessionDir);
-    const tool = createSubagentDispatch(deps);
+    const completion = createNotificationCapture();
+    const tool = createSubagentDispatch(makeDeps({ createRunner: factory, backgroundTasks: completion.backgroundTasks }));
 
     await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "find stuff" }, makeContext({ toolUseId: "tc_fatal" }));
-    await settle(() => notification !== "");
+    const notification = await completion.next;
 
     expect(attempts.length).toBe(1);
     expect(notification).toContain("<status>failed</status>");
-
-    rmSync(sessionDir, { recursive: true, force: true });
   });
 });
 
 describe("subagent recovery edge paths", () => {
   it("persistent disconnects retain their cause without redispatch advice", async () => {
     using _recovery = instantRecoveryPauses();
-    const alwaysDropping = Array.from({ length: 20 }, (): AgentRunTerminal => ({
+    const alwaysDropping = Array.from({ length: 7 }, (): AgentRunTerminal => ({
       kind: "transient_disconnect",
       message: "socket hang up",
     }));
     const { factory } = makeFlakyRunnerFactory(alwaysDropping, "unreachable");
-    const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}-${Math.random()}`);
-    let notification = "";
-    const deps = makeResilienceDeps(factory, (text) => { notification = text; }, sessionDir);
-    const tool = createSubagentDispatch(deps);
+    const completion = createNotificationCapture();
+    const tool = createSubagentDispatch(makeDeps({ createRunner: factory, backgroundTasks: completion.backgroundTasks }));
 
     await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "find stuff" }, makeContext({ toolUseId: "tc_disconnect" }));
-    await settle(() => notification !== "");
+    const notification = await completion.next;
 
     expect(notification).toContain("<status>failed</status>");
     expect(notification).toContain("socket hang up");
     expect(notification).not.toContain("re-dispatch");
     expect(notification).not.toContain("'general' subagent");
-
-    rmSync(sessionDir, { recursive: true, force: true });
   });
 
   it("a person stopping a queued dispatch settles it as stopped, not a mid-run failure", async () => {
     // Runs until aborted; abort settles the runner as aborted so the
     // notification batch (which waits for every active subagent) can fire.
-    const neverFinishing = (options: AgentOptions): Agent => {
-      void options;
+    const neverFinishing = (): Agent => {
       const { promise, resolve } = Promise.withResolvers<AgentRunResult>();
       return {
         send(): void {},
@@ -200,14 +155,12 @@ describe("subagent recovery edge paths", () => {
         done: promise,
       };
     };
-    const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}-${Math.random()}`);
-    const notifications: string[] = [];
+    const queuedNotification = Promise.withResolvers<string>();
     const backgroundTasks = createBackgroundWorkRegistry({
       kind: "workflow",
-      enqueueNotification: (text) => { notifications.push(text); },
+      enqueueNotification: (text) => { if (text.includes("wait in line")) queuedNotification.resolve(text); },
     });
     const deps = makeDeps({
-      sessionDir,
       createRunner: neverFinishing,
       backgroundTasks,
       childSlots: createChildSlotRegistry(1),
@@ -221,12 +174,8 @@ describe("subagent recovery edge paths", () => {
 
     backgroundTasks.terminate("tc_queued");
     backgroundTasks.terminate("tc_hold");
-    await settle(() => notifications.some((text) => text.includes("wait in line")));
-
-    const cancelled = notifications.find((text) => text.includes("wait in line")) ?? notifications.join("\n");
+    const cancelled = await queuedNotification.promise;
     expect(cancelled).toContain("was canceled by the person");
     expect(cancelled).not.toContain("failed mid-run");
-
-    rmSync(sessionDir, { recursive: true, force: true });
   });
 });

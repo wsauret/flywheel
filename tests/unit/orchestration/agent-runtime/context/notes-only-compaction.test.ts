@@ -42,11 +42,21 @@ test("notes-only system guidance does not promise a retained summary", () => {
   expect(prompt).toContain("recall");
 });
 
-for (const trigger of ["manual", "automatic", "overflow", "idle"] as const) {
-  for (const checkpointState of trigger === "idle" ? ["present"] as const : ["present", "absent", "legacy-oversized"] as const) test(`${trigger} reset, checkpoint ${checkpointState}, is durable`, async () => {
+// All triggers use the same opening renderer. Cover a saved update, a bounded
+// save round with no write, a migrated checkpoint, and a reset without a save round.
+for (const [trigger, checkpointState] of [
+  ["manual", "complete"],
+  ["automatic", "present"],
+  ["overflow", "absent"],
+  ["automatic", "legacy-oversized"],
+  ["overflow", "present"],
+  ["idle", "present"],
+] as const) {
+  test(`${trigger} reset, checkpoint ${checkpointState}, is durable`, async () => {
     const projectRoot = mkdtempSync(join(tmpdir(), "notes-reset-"));
     const store = createSqliteEventStore(join(projectRoot, "events.sqlite"));
     const writer = createConversationTreeWriterController({ conversationId: "conversation", sessionId: "session", projectRoot, store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) });
+    let tree: Awaited<ReturnType<typeof tryOpenConversationTree>> = null;
     try {
       await writer.commitUserTurn("old task");
       writer.beginTurn();
@@ -73,6 +83,8 @@ for (const trigger of ["manual", "automatic", "overflow", "idle"] as const) {
         writeFileSync(join(notes, "checkpoint.md"), "legacy working notes ".repeat(2_000));
         await importLegacyCheckpointNotes(asAsyncEventReadSurface(store), factWriter, { kind: "session", sessionId: "session" }, "conversation", notes);
       } else if (checkpointState === "present") {
+        await checkpoint.replace("nextStep", "Next\n");
+      } else if (checkpointState === "complete") {
         const context = makeContext({ executionCwd: projectRoot, capabilities: promptCapabilities([{ name: "recall" }]) });
         for (const [name, input] of [
           ["checkpoint_replace", { section: "designIntent", value: { text: "Keep the exact approved intent.", approved: true } }],
@@ -92,14 +104,14 @@ for (const trigger of ["manual", "automatic", "overflow", "idle"] as const) {
           id: "outside", name: "checkpoint_replace", input: { section: "nextStep", value: "no", conversationId: "outside" },
         }, noteTools, admitEveryTool), context)).outcome).toBe("error");
       }
-      const beforeCompaction = await checkpoint.read();
+      const beforeCompaction = checkpointState === "legacy-oversized" ? await checkpoint.read() : undefined;
       const client = asModelClient({
         accessProvider: "anthropic_api", modelFamily: "anthropic", model: "test-model", contextLimit: trigger === "automatic" ? 10_000 : 100_000,
         outputLimit: 8000, supportsReasoning: false, toolPresentation: FUNCTION_TOOL_PRESENTATION,
         async *streamWithTools(request) {
           requests.push({ ...request, messages: [...request.messages] });
           if (trigger === "overflow" && requests.length === 1) throw normalizeProviderAttemptFailure(new ContextLengthExceededError());
-          if (checkpointState === "present" && trigger !== "overflow" && requests.length === (trigger === "idle" ? 2 : 1)) {
+          if (trigger !== "overflow" && checkpointState !== "legacy-oversized" && requests.length === (trigger === "idle" ? 2 : 1)) {
             yield { kind: "tool_use", toolCall: { id: "latest", name: "checkpoint_replace", input: { section: "nextStep", value: "Saved immediately before compaction." } } } as const;
             yield { kind: "done", stopReason: "tool_use" } as const;
             return;
@@ -127,25 +139,27 @@ for (const trigger of ["manual", "automatic", "overflow", "idle"] as const) {
         },
       });
       await writer.flushSavePoint();
-      const tree = await tryOpenConversationTree({ conversationId: "conversation", sessionId: "session", store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) });
+      tree = await tryOpenConversationTree({ conversationId: "conversation", sessionId: "session", store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) });
       if (!tree) throw new Error("missing tree");
-      const stored = (await tree.getBranch()).find((entry) => entry.kind === "compaction");
+      const branch = await tree.getBranch();
+      const stored = branch.find((entry) => entry.kind === "compaction");
       expect(stored).toMatchObject({ kind: "compaction", mode: "reset" });
       expect(stored && "summary" in stored).toBe(false);
       const replay = (await tree.buildContext({ allowAssistantTail: true })).messages;
-      expect(JSON.stringify(replay)).not.toContain("old task");
-      expect(JSON.stringify(replay)).not.toContain("old answer");
-      expect(JSON.stringify(replay)).toContain("fresh context window");
+      expect(JSON.stringify(replay)).not.toMatch(/old task|old answer/);
       const opening = replay[0];
       expect(opening).toMatchObject({ kind: "user", origin: "system" });
       if (opening?.kind !== "user" || typeof opening.content !== "string") throw new Error("missing checkpoint opening");
+      expect(opening.content).toContain("fresh context window");
       expect(visibleMessages).not.toContain(opening.content);
-      const blocks = branchBlocks(await tree.getBranch(), { executionCwd: projectRoot });
+      const blocks = branchBlocks(branch, { executionCwd: projectRoot });
       expect(blocks.filter((block) => block.kind === "system" && block.message === opening.content)).toHaveLength(0);
-      if (checkpointState === "present") {
-        expect(opening.content).toStartWith("# Design intent (approved)\n\nKeep the exact approved intent.");
-        for (const content of ["# Decisions", "2026-10-21", "Use the user's exact words.", "Replaces: Use a summary.", "# Current state\n\nGoal\n", "# Open questions\n\nWhich boundary remains?", "# Relevant skills\n\n- verification: Check the real boundary.", "# References\n\n- durable-request-id", "# Working notes\n\nExact working notes.\r\n"]) {
-          expect(opening.content).toContain(content);
+      if (checkpointState === "present" || checkpointState === "complete") {
+        if (checkpointState === "complete") {
+          expect(opening.content).toStartWith("# Design intent (approved)\n\nKeep the exact approved intent.");
+          for (const content of ["# Decisions", "2026-10-21", "Use the user's exact words.", "Replaces: Use a summary.", "# Current state\n\nGoal\n", "# Open questions\n\nWhich boundary remains?", "# Relevant skills\n\n- verification: Check the real boundary.", "# References\n\n- durable-request-id", "# Working notes\n\nExact working notes.\r\n"]) {
+            expect(opening.content).toContain(content);
+          }
         }
         expect(opening.content).toContain(trigger === "overflow" ? "# Next step\n\nNext\n" : "# Next step\n\nSaved immediately before compaction.");
         expect(opening.content).not.toContain("checkpoint_read");
@@ -169,19 +183,22 @@ for (const trigger of ["manual", "automatic", "overflow", "idle"] as const) {
       expect(requests.every((request) => renderSystemPrompt(request.systemPrompt) === "normal system")).toBe(true);
       // A save round that never writes asks until its bound of four requests before it resets unsaved.
       const checkpointRequests = requests.filter((request) => JSON.stringify(request.messages).includes("Save the checkpoint now:"));
-      expect(checkpointRequests.length).toBe(trigger === "overflow" ? 0 : checkpointState === "present" ? 1 : 4);
+      expect(checkpointRequests.length).toBe(trigger === "overflow" ? 0 : checkpointState === "legacy-oversized" ? 4 : 1);
       if (trigger === "idle") expect(requests).toHaveLength(2);
       else if (trigger !== "manual") {
         expect(JSON.stringify(requests.at(-1)?.messages)).not.toContain("old task");
-        expect(JSON.stringify(requests.at(-1)?.messages)).toContain("fresh context window");
         expect(requests.at(-1)?.messages[0]).toEqual(opening);
       }
-      if (trigger === "manual" && checkpointState === "present") {
+      if (trigger === "manual") {
         await checkpoint.replace("currentState", "Changed after reset.");
         expect((await tree.buildContext({ allowAssistantTail: true })).messages[0]).toEqual(opening);
       }
-      await tree.dispose();
-    } finally { await writer.dispose(); store.close(); rmSync(projectRoot, { recursive: true, force: true }); }
+    } finally {
+      tree?.dispose();
+      await writer.dispose();
+      store.close();
+      rmSync(projectRoot, { recursive: true, force: true });
+    }
   });
 }
 

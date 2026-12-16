@@ -304,32 +304,11 @@ describe("account socket router", () => {
     expect(received).toEqual([]);
   });
 
-  it("answers a client attach with the host's directory under the client root and opens no project", async () => {
-    const credential = newAccountAttachCredential();
-    const responses: string[] = [];
-    let opens = 0;
-    const router = createAccountSocketRouter({
-      credential: Redacted.make(credential),
-      answerCutover: remainBusy,
-      answerRestart: remainBusy,
-      moduleRequest: noModules,
-      client,
-      canonicalizeProjectRoot: (root) => root,
-      send: (_connection, bytes) => { responses.push(new TextDecoder().decode(bytes)); },
-      openProject: async () => {
-        opens += 1;
-        return { receive: async () => {}, release: () => {} };
-      },
-    });
-
-    expect(await router.receive("client", encoder.encode(encodeAccountAttach({ intent: "client", host: "editor", credential })))).toBe("accepted");
-    expect(opens).toBe(0);
-    expect(responses).toEqual([`${JSON.stringify({ flywheel: "account.client", dir: join(clientRoot, "editor"), identity })}\n`]);
-  });
-
-  it("admits every accepted attach before working on its request, and no partial or refused one", async () => {
+  it("admits client and runtime attaches before work, serves the editor without opening a project, and excludes partial or refused attaches", async () => {
     const credential = newAccountAttachCredential();
     const admitted: string[] = [];
+    const responses: string[] = [];
+    const openedRoots: string[] = [];
     const build = Promise.withResolvers<void>();
     const opening = Promise.withResolvers<void>();
     const router = createAccountSocketRouter({
@@ -343,7 +322,11 @@ describe("account socket router", () => {
       },
       canonicalizeProjectRoot: (root) => root,
       admitted: (connection) => { admitted.push(String(connection)); },
-      openProject: async () => {
+      send: (connection, bytes) => {
+        if (connection === "client") responses.push(new TextDecoder().decode(bytes));
+      },
+      openProject: async (root) => {
+        openedRoots.push(root);
         await opening.promise;
         return { receive: async () => {}, release: () => {} };
       },
@@ -360,6 +343,8 @@ describe("account socket router", () => {
     expect(await answered).toBe("accepted");
     expect(await opened).toBe("accepted");
     expect(admitted).toEqual(["client", "runtime"]);
+    expect(openedRoots).toEqual(["/one"]);
+    expect(responses).toEqual([`${JSON.stringify({ flywheel: "account.client", dir: join(clientRoot, "editor"), identity })}\n`]);
   });
 
   it("rejects a client attach followed by protocol bytes", async () => {

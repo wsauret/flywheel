@@ -13,7 +13,8 @@ describe("git AI attribution projection", () => {
     const projection = createGitAiAttributionProjection({ service, publish: (patch) => patches.push(patch) })
 
     expect(projection.view()).toEqual({ kind: "checking" })
-    await projection.check()
+    await expect(projection.check()).resolves.toEqual({ kind: "available" })
+    expect(projection.view()).toEqual({ kind: "available" })
     expect(patches).toEqual([
       { cursor: { scope: "workspace", domain: "gitAiAttribution" }, payload: { kind: "gitAiAttribution.changed", status: { kind: "available" } } },
     ])
@@ -21,7 +22,7 @@ describe("git AI attribution projection", () => {
     await service.dispose()
   })
 
-  test("publishes an explicit unavailable status outside a repository", async () => {
+  test("reports no repository without publishing a change", async () => {
     const patches: unknown[] = []
     const projection = createGitAiAttributionProjection({ publish: (patch) => patches.push(patch) })
 

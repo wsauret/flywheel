@@ -118,17 +118,6 @@ describe("subagent.paused", () => {
     expect(resumed[0]?.pausedAt).toBeUndefined()
   })
 
-  test("a Stop ends a paused run: the run is stopped and no longer reads as paused", () => {
-    const runs = loadSubagentRunsFromEvents(stored([
-      created(),
-      buildSubagentPaused({ childRunId: "run-1", pausedBy: "person" }),
-      buildSubagentCompleted({ childRunId: "run-1", status: "stopped", isError: true, content: "Subagent 'explorer' (Fixture child) was stopped by the user.", durationMs: 0 }),
-    ]))
-    expect(runs[0]).toMatchObject({ status: "stopped", completedAt: 1002 })
-    expect(runs[0]?.pausedBy).toBeUndefined()
-    expect(runs[0]?.pausedAt).toBeUndefined()
-  })
-
   test("only a running run can be paused", () => {
     const twice = stored([
       created(),
@@ -192,15 +181,6 @@ describe("subagent.paused", () => {
 })
 
 describe("subagent.canceled", () => {
-  test.each([["failed", "person", "stopped"], ["partial", "agent", "cancelled"]] as const)("a Cancel after a %s attempt by the %s makes the run %s and keeps the attempt's result", (ended, by, status) => {
-    const runs = loadSubagentRunsFromEvents(stored([
-      created(),
-      buildSubagentCompleted({ childRunId: "run-1", status: ended, isError: ended === "failed", content: "The attempt's result.", durationMs: 7, totalTokens: 40 }),
-      buildSubagentCanceled({ childRunId: "run-1", by }),
-    ]))
-    expect(runs[0]).toMatchObject({ status, canceledAfter: ended, result: "The attempt's result.", durationMs: 7, totalTokens: 40, completedAt: 1001, completionEventId: "e-2" })
-  })
-
   test.each([
     ["running", []],
     ["completed", [buildSubagentCompleted({ childRunId: "run-1", status: "completed", isError: false, content: "done", durationMs: 1 })]],

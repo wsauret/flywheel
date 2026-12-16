@@ -66,15 +66,16 @@ describe("model catalog publication check", () => {
     expect(issues).toEqual([]);
   });
 
-  it("reports terminal contributor rows that remain standard", () => {
-    const issues = checkModelCatalog(admitted(document({ muse: { id: "meta/muse-1-contributor", name: "Muse" } })));
-    expect(issues.some((issue) => issue.kind === "unclassified-terminal-contributor")).toBe(false);
-    const malformed = checkModelCatalog(admitted(document({ muse: { id: "meta/muse-1-contributor-free", name: "Muse" } })));
-    expect(malformed).toContainEqual({
+  it("flags the malformed contributor suffix but accepts a terminal contributor marker", () => {
+    const issues = checkModelCatalog(admitted(document({
+      contributor: { id: "meta/muse-1-contributor", name: "Muse" },
+      malformed: { id: "meta/muse-1-contributor-free", name: "Muse Free" },
+    })));
+    expect(issues).toEqual([{
       kind: "unclassified-terminal-contributor",
       providerId: "openrouter",
       wireModelId: "meta/muse-1-contributor-free",
-    });
+    }]);
   });
 
   it("reports duplicate display labels that select distinct canonical models", () => {

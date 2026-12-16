@@ -242,16 +242,17 @@ for (const end of ["start", "end"] as const) {
 }
 
 test("selection grips choose the nearer endpoint when short-selection targets overlap", () => {
-  for (const [x, y, anchor] of [[105, 102, 5], [120, 116, 0]] as const) {
-    const document = new GripDocument()
-    const dispose = document.bind()
-    try {
-      const pad = document.grips()[1]
-      assert.ok(pad)
-      pointer(pad, "pointerdown", x, y)
-      assert.equal(document.selection.anchorOffset, anchor)
-    } finally { dispose() }
-  }
+  const document = new GripDocument()
+  const dispose = document.bind()
+  try {
+    const pad = document.grips()[1]
+    assert.ok(pad)
+    pointer(pad, "pointerdown", 105, 102)
+    assert.equal(document.selection.anchorOffset, 5, "near the start, anchor the end")
+    pointer(pad, "pointerup", 105, 102)
+    pointer(pad, "pointerdown", 120, 116)
+    assert.equal(document.selection.anchorOffset, 0, "near the end, anchor the start")
+  } finally { dispose() }
 })
 
 test("selection grips ignore unrelated pointers and caret hits outside transcript text or in controls", () => {

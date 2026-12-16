@@ -56,8 +56,11 @@ function compileDry(options: DryOptions = {}, files: readonly { readonly path: s
 }
 
 describe("repeat over a list compilation", () => {
-  it("compiles the repeat, round 1 of its list with a dedupe@2 join, and no later round", () => {
+  it("compiles only round 1 with a dedupe@2 join but budgets every round and the report", () => {
     const control = compileDry();
+    expect(queuedAttempts(control)).toBe(3 * 2 + 1);
+    expect(worstCaseAttempts(control)).toBe(3 * 2 + 1);
+    expect(control.guardrails.maxAttempts).toBe(3 * 2 + 1);
     expect(control.graph.nodes.filter(({ kind }) => kind !== "item" && kind !== "agent").map(({ id, kind }) => [id, kind])).toEqual([[DRY_LOOP, "repeat"], [dryRound(1), "list"]]);
     expect(control.graph.nodes.find(({ id }) => id === DRY_LOOP)).toMatchObject({ loop: { _tag: "while", evaluator: dryRound(1), field: "kept", max: 3, stuck: false }, ownership: { _tag: "workflow" } });
     expect(control.graph.nodes.find(({ id }) => id === dryRound(1))).toMatchObject({
@@ -79,13 +82,7 @@ describe("repeat over a list compilation", () => {
     expect(() => Schema.decodeUnknownSync(WorkflowDefinitionSchema, { onExcessProperty: "error" })(dryDefinition({ loop: { then: "report" } }))).toThrow("Expected no excess property");
   });
 
-  it("counts every round in the worst case, and a file's launch takes it as its attempt limit", () => {
-    // Two files of one phase each: 2 attempts in round 1, 2 more in each of
-    // the 2 later rounds, and the report.
-    const control = compileDry();
-    expect(queuedAttempts(control)).toBe(3 * 2 + 1);
-    expect(worstCaseAttempts(control)).toBe(3 * 2 + 1);
-    expect(control.guardrails.maxAttempts).toBe(worstCaseAttempts(control));
+  it("scales the attempt budget with the round limit and each phase's retries", () => {
     expect(compileDry({ maxIterations: 1 }).guardrails.maxAttempts).toBe(2 + 1);
     // Each retry of a phase counts in every round.
     const retried = compileDry({ map: { retry: { max: 4 } } });
@@ -117,7 +114,7 @@ describe("loop until dry through the production host", () => {
     // later round moved its counted attempts into its own group, so the
     // queued count stayed what the launch admitted.
     const control = vm.freshViews().control;
-    expect(queuedAttempts(control)).toBe(queuedAttempts(compileDry()));
+    expect(queuedAttempts(control)).toBe(3 * 2 + 1);
     expect(control.graph.nodes.filter(({ kind }) => kind === "list").map(({ id }) => id)).toEqual([dryRound(1), dryRound(2), dryRound(3)]);
     expect(control.graph.nodes.find(({ id }) => id === DRY_LOOP)?.state).toEqual({ _tag: "completed" });
 
@@ -138,6 +135,7 @@ describe("loop until dry through the production host", () => {
 
     // The report reads the loop's output: every round, round 1 first.
     const report = seen.get(attemptOf("dry:node:2"))?.priorHandoff;
+    expect(seen.get(attemptOf("dry:node:2"))?.earlierRounds).toEqual([]);
     expect(report?.entryId).toBe(`${DRY_LOOP}:join`);
     expect<unknown>(report?.handoff).toEqual({
       kept: [kept("F1", "a.ts"), kept("F2", "a.ts"), kept("F3", "b.ts")],
@@ -147,10 +145,11 @@ describe("loop until dry through the production host", () => {
 
     // Strict replay derives the same control and the same tree again. The
     // tree shows the loop, each round, and how each round ended.
-    const events = vm.events();
-    expect(replayWorkflowControl(events)).toEqual(control);
-    const tree = vm.queue()?.tree;
-    expect(tree).toEqual(workflowTree(replayWorkflowControl(events), (id) => vm.queue()!.attempts.find(({ definitionId }) => definitionId === id)!.name));
+    const replayed = replayWorkflowControl(vm.events());
+    expect(replayed).toEqual(control);
+    const queue = vm.queue()!;
+    const tree = queue.tree;
+    expect(tree).toEqual(workflowTree(replayed, (id) => queue.attempts.find(({ definitionId }) => definitionId === id)!.name));
     const loop = tree?.nodes.find(({ id }) => id === DRY_LOOP);
     expect(loop).toMatchObject({ kind: "repeat", label: "Hunt", disposition: "completed", parentId: null });
     expect(tree?.nodes.flatMap((node) => node.kind === "phase" && node.round !== undefined ? [{ label: node.label, parentId: node.parentId, round: node.round }] : [])).toEqual([
@@ -158,18 +157,6 @@ describe("loop until dry through the production host", () => {
       { label: "Hunt", parentId: DRY_LOOP, round: { number: 2, outcome: "next" } },
       { label: "Hunt", parentId: DRY_LOOP, round: { number: 3, outcome: "dry" } },
     ]);
-  });
-
-  it("shows each lane of a later round what every earlier round kept and dropped, and round 1 nothing", async () => {
-    const { seen } = await runDry(3);
-    const lane = (round: number, ordinal: number) => seen.get(attemptOf(dryStage(round, ordinal)))?.earlierRounds;
-    const round1 = { round: 1, kept: [dryFinding("F1"), dryFinding("F2")], dropped: [{ key: "F1", reason: "duplicate of a.ts" }], omitted: 0 };
-    const round2 = { round: 2, kept: [dryFinding("F3")], dropped: [{ key: "F2", reason: "seen in round 1" }, { key: "F1", reason: "seen in round 1" }], omitted: 0 };
-    expect([lane(1, 1), lane(1, 2)]).toEqual([[], []]);
-    expect([lane(2, 1), lane(2, 2)]).toEqual([[round1], [round1]]);
-    expect([lane(3, 1), lane(3, 2)]).toEqual([[round1, round2], [round1, round2]]);
-    // The step after the loop reads the loop's output, not earlier rounds.
-    expect(seen.get(attemptOf("dry:node:2"))?.earlierRounds).toEqual([]);
   });
 
   it("stops at max while a round still keeps items", async () => {
@@ -206,9 +193,15 @@ describe("loop until dry through the production host", () => {
     expect(roundOf(bounded.vm.queue()?.tree, 2)).toEqual({ number: 2, outcome: "bound" });
   });
 
-  it("runs a phase after the repeat over the kept items of every round", async () => {
-    const { vm, verified, result } = await runDry(3, true);
+  it("shows earlier rounds to later lanes and verifies the kept items from all rounds", async () => {
+    const { vm, seen, verified, result } = await runDry(3, true);
     expect(result.kind).toBe("completed");
+    const lane = (round: number, ordinal: number) => seen.get(attemptOf(dryStage(round, ordinal)))?.earlierRounds;
+    const round1 = { round: 1, kept: [dryFinding("F1"), dryFinding("F2")], dropped: [{ key: "F1", reason: "duplicate of a.ts" }], omitted: 0 };
+    const round2 = { round: 2, kept: [dryFinding("F3")], dropped: [{ key: "F2", reason: "seen in round 1" }, { key: "F1", reason: "seen in round 1" }], omitted: 0 };
+    expect([lane(1, 1), lane(1, 2)]).toEqual([[], []]);
+    expect([lane(2, 1), lane(2, 2)]).toEqual([[round1], [round1]]);
+    expect([lane(3, 1), lane(3, 2)]).toEqual([[round1, round2], [round1, round2]]);
     expect(verified).toEqual([kept("F1", "a.ts"), kept("F2", "a.ts"), kept("F3", "b.ts")]);
     expect(replayWorkflowControl(vm.events())).toEqual(vm.freshViews().control);
   });

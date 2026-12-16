@@ -77,7 +77,6 @@ describe("bounded output history content deferral", () => {
       appendSubagentHistory(store)
 
       const range = await projection.outputRange("session-1", { anchor: { kind: "tail" }, maxBlocks: 3, maxBytes: 1024 * 1024 })
-      expect(range.kind).toBe("ok")
       if (range.kind !== "ok") throw new Error("expected hydrated range")
       const group = range.blocks.find((block) => block.kind === "agentGroup")
       if (group?.kind !== "agentGroup") throw new Error("expected subagent group")
@@ -123,11 +122,9 @@ describe("bounded output history content deferral", () => {
       { kind: "toolResult", toolUseId: "call-2", isError: true, content: [{ type: "text", text: "failure\n\u001b[31mdetails\u001b[0m" }] },
     ], async (projection) => {
       const shown = await projection.outputRange("session-1", { anchor: { kind: "tail" }, maxBlocks: 3, maxBytes: 1024 * 1024 })
-      expect(shown.kind).toBe("ok")
       if (shown.kind !== "ok") throw new Error("expected hydrated range")
       expect(shown.blocks.map((block) => block.kind)).toEqual(["userMessage", "tool", "tool"])
       const visibleTool = shown.blocks.find((block) => block.kind === "tool")
-      expect(visibleTool?.kind).toBe("tool")
       if (visibleTool?.kind !== "tool") throw new Error("expected tool block")
       expect(visibleTool.presentation.detail).toBe("src/app.ts")
       expect(visibleTool.content).toBeUndefined()
@@ -140,7 +137,7 @@ describe("bounded output history content deferral", () => {
     })
   })
 
-  it("keeps the actual file-write diff without the input body", async () => {
+  it("keeps file-write evidence without shipping the input body or proposed diff", async () => {
     const mutation: MutationDiff = {
       version: 1,
       files: [{ path: "src/app.ts", change: "added", unifiedDiff: "@@ -0,0 +1 @@\n+export const ok = true\n" }],
@@ -157,15 +154,14 @@ describe("bounded output history content deferral", () => {
         payload: { toolUseId: "call-1", outcome: "ok", details: { mutation } },
       })
       const range = await projection.outputRange("session-1", { anchor: { kind: "tail" }, maxBlocks: 3, maxBytes: 1024 * 1024 })
-      expect(range.kind).toBe("ok")
       if (range.kind !== "ok") throw new Error("expected hydrated range")
       const tool = range.blocks.find((block) => block.kind === "tool")
-      expect(tool?.kind).toBe("tool")
       if (tool?.kind !== "tool") throw new Error("expected tool block")
       expect(tool.name).toBe("write")
       expect(tool.mutationEvidence).toMatchObject({ applied: 1, retainedFiles: 1, added: 1 })
       expect(Object.hasOwn(tool, "mutation")).toBe(false)
       expect(tool.content).toBeUndefined()
+      expect(tool.invocationBody).toBeUndefined()
       expect(tool.proposedDiff).toBeUndefined()
     })
   })
@@ -192,10 +188,8 @@ describe("bounded output history content deferral", () => {
       })
 
       const range = await projection.outputRange("session-1", { anchor: { kind: "tail" }, maxBlocks: 3, maxBytes: 1024 * 1024 })
-      expect(range.kind).toBe("ok")
       if (range.kind !== "ok") throw new Error("expected hydrated range")
       const tool = range.blocks.find((block) => block.kind === "tool")
-      expect(tool?.kind).toBe("tool")
       if (tool?.kind !== "tool") throw new Error("expected tool block")
       expect(tool.diff).toBe([header, ...hunkLines.slice(0, 20)].join("\n"))
       expect(tool.diffOmission).toEqual({ kind: "aggregate", omittedLines: 10 })
@@ -366,10 +360,14 @@ describe("bounded output history content deferral", () => {
         projectRoot: FIXTURE_EXECUTION_CWD, sessionStore: { get: () => undefined },
         manager: { read: async () => durableSession() }, reader: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store),
       })
-      expect(await recreated.outputBlockBody("session-1", { blockId: "tool:bash-tail" })).toEqual({
-        blockId: "tool:bash-tail",
-        content: "durable execution tail",
-      })
+      try {
+        expect(await recreated.outputBlockBody("session-1", { blockId: "tool:bash-tail" })).toEqual({
+          blockId: "tool:bash-tail",
+          content: "durable execution tail",
+        })
+      } finally {
+        await recreated.dispose()
+      }
     })
   })
 
@@ -512,8 +510,11 @@ async function withDerivedChatHistory(
       reader: recovered,
       projectionReader: recovered,
     })
-    await run(projection, store)
-    await projection.dispose()
+    try {
+      await run(projection, store)
+    } finally {
+      await projection.dispose()
+    }
   } finally {
     store.close()
     rmSync(tmpDir, { recursive: true, force: true })

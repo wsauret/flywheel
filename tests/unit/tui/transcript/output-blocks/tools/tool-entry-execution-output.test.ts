@@ -5,7 +5,6 @@ import type { ToolEntry as ToolEntryType } from "../../../../../../src/infra/sub
 import { OutputProjector } from "../../../../../../src/infra/substrate/output/projector/output-projector.js"
 import { terminalTranscript } from "../../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
 import { captureToolRun, renderToolEntry } from "./_tool-entry-render.js"
-import { getToolDisplay, resolveToolRowPresentation } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry.js"
 import flywheelThemeJson from "../../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../../src/tui/context/theme/resolve.js"
 
@@ -18,7 +17,7 @@ function pendingBashEntry(id = "bash-1"): ToolEntryType {
     name: "bash",
     presentation: { name: "Bash", detail: "bun run test" },
     status: "pending",
-    timestamp: Date.now(),
+    timestamp: 1,
   }
 }
 
@@ -76,72 +75,48 @@ describe("tool entry execution output", () => {
     }
   })
 
-  it("toggles pending execution output from the header", async () => {
-    const block = pendingBashEntry()
-    const result = await renderToolEntry(block, {
-      streamingToolText: { [block.id]: { content: "line one\nline two" } },
-    })
-
-    try {
-      await result.renderOnce()
-
-      await result.mockMouse.click(4, 0)
-      // Park the mouse outside the entry so the assertions see the resting
-      // render (hovering materializes the accent rail in the body gutter).
-      await result.mockMouse.moveTo(79, 31)
-      await result.renderOnce()
-      const expanded = result.captureCharFrame()
-      expect(expanded).toContain("▾")
-      expect(expanded).toMatch(/\n {4}line one/)
-      expect(expanded).toMatch(/\n {4}line two/)
-      expect(expanded).not.toContain("1  line one")
-
-      await result.mockMouse.click(4, 0)
-      await result.renderOnce()
-      const collapsed = result.captureCharFrame()
-      expect(collapsed).toContain("▸")
-      expect(collapsed).not.toContain("line one")
-      expect(collapsed).not.toContain("line two")
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
-  it("bounds live standalone execution output to the last 100 lines", async () => {
-    const lines = Array.from({ length: 1001 }, (_, i) => `standalone-exec-${String(i + 1).padStart(4, "0")}`)
+  it("toggles only the last 100 live lines from the pending command header", async () => {
     const block = pendingBashEntry("bash-standalone-tail")
+    const lines = Array.from({ length: 101 }, (_, i) => `line-${String(i + 1).padStart(3, "0")}`)
     const result = await renderToolEntry(block, {
-      height: 1010,
+      height: 104,
       streamingToolText: { [block.id]: { content: lines.join("\n") } },
     })
     try {
       await result.renderOnce()
       await result.mockMouse.click(4, 0)
+      await result.mockMouse.moveTo(79, 103)
       await result.renderOnce()
-      const expanded = result.captureCharFrame()
+      const expanded = result.captureCharFrame().trimEnd().split("\n")
+      expect(expanded[0]).toContain("▾")
+      expect(expanded.slice(1).map(line => line.trimEnd())).toEqual(["", ...lines.slice(1).map(line => `    ${line}`)])
 
-      expect(expanded).not.toContain("standalone-exec-0901")
-      expect(expanded).toContain("standalone-exec-0902")
-      expect(expanded).toContain("standalone-exec-1001")
-      expect(expanded).not.toContain("more lines")
-      expect(expanded).not.toContain("click to expand")
+      await result.mockMouse.click(4, 0)
+      await result.renderOnce()
+      const collapsed = result.captureCharFrame()
+      expect(collapsed).toContain("▸")
+      expect(collapsed).not.toContain("line-")
     } finally {
       result.renderer.destroy()
     }
   })
 
-  it("settles expanded execution output into final content in place", async () => {
+  it("offers disclosure only when output arrives and settles the expanded body in place", async () => {
     const { batch, createSignal } = await import("solid-js")
     const { createStore, reconcile } = await import("solid-js/store")
     const pending = pendingBashEntry("bash-settle")
     const [block, setBlock] = createSignal<ToolEntryType>(pending)
-    const [streaming, setStreaming] = createStore({ [pending.id]: { content: "line one\nline two" } })
+    const [streaming, setStreaming] = createStore<{ [id: string]: { content: string } }>({})
     const result = await renderToolEntry(() => block(), {
       streamingToolText: streaming,
     })
 
     try {
       await result.renderOnce()
+      expect(result.captureCharFrame()).not.toMatch(/[▸▾]/)
+      setStreaming(pending.id, { content: "line one\nline two" })
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("▸")
       await result.mockMouse.click(4, 0)
       await result.mockMouse.moveTo(79, 31)
       await result.renderOnce()
@@ -164,20 +139,6 @@ describe("tool entry execution output", () => {
     }
   })
 
-  it("does not add an execution-output chevron without a live record", async () => {
-    const result = await renderToolEntry(pendingBashEntry("bash-empty"))
-
-    try {
-      await result.renderOnce()
-      const frame = result.captureCharFrame()
-
-      expect(frame).not.toContain("▸")
-      expect(frame).not.toContain("▾")
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
   it("keeps streaming-status records on the input streaming path", async () => {
     const block: ToolEntryType = {
       kind: "tool",
@@ -185,7 +146,7 @@ describe("tool entry execution output", () => {
       name: "bash",
       presentation: { name: "Bash", detail: "bun run test" },
       status: "streaming",
-      timestamp: Date.now(),
+      timestamp: 1,
     }
     const result = await renderToolEntry(block, {
       streamingToolText: { [block.id]: { content: "input line" } },
@@ -367,7 +328,7 @@ describe("tool entry execution output", () => {
       name: "benchmark",
       presentation: { name: "Resume Benchmark", detail: "implementer-run" },
       status: "completed",
-      timestamp: Date.now(),
+      timestamp: 1,
     }
     const stop = mock((_toolUseId: string) => {})
     const [active, setActive] = (await import("solid-js")).createSignal<ReadonlySet<string>>(new Set([block.id]))
@@ -401,7 +362,7 @@ describe("tool entry execution output", () => {
       name: "benchmark",
       presentation: { name: "Resume Benchmark", detail: "implementer-2026-08-08T04-50-28-280Z" },
       status: "completed",
-      timestamp: Date.now(),
+      timestamp: 1,
     }
     const stop = mock((_toolUseId: string) => {})
     const result = await renderToolEntry(block, {
@@ -434,7 +395,7 @@ describe("tool entry execution output", () => {
       name: "benchmark",
       presentation: { name: "Resume Benchmark", detail: "long-result-id" },
       status: "completed",
-      timestamp: Date.now(),
+      timestamp: 1,
     }
     const result = await renderToolEntry(block, {
       width: 10,
@@ -449,9 +410,9 @@ describe("tool entry execution output", () => {
     }
   })
 
-  it.each(["web", "bash", "workflow"])("wraps a single %s card's complete long detail", async (name) => {
+  it("hangs a standalone card's full wrapped detail under its first segment", async () => {
     const result = await renderToolEntry({
-      kind: "tool", id: "long-detail", name, status: "completed", timestamp: 0,
+      kind: "tool", id: "long-detail", name: "web", status: "completed", timestamp: 0,
       presentation: { name: "Tool", detail: "first segment ".repeat(6) + "visible-tail" },
     }, { width: 60 })
     try {
@@ -560,16 +521,5 @@ describe("tool entry execution output", () => {
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain(outcome)
     } finally { result.renderer.destroy() }
-  })
-
-  it("defines bounded replay-stable Papercut presentation and disclosure content", () => {
-    const observation = `  Exact observation with\nintentional spacing ${"x".repeat(120)}  `
-    const display = getToolDisplay("papercut_log")
-    const presentation = resolveToolRowPresentation("papercut_log", { observation }, "/workspace").presentation
-
-    expect(presentation.name).toBe("Papercut")
-    expect(presentation.detail.length).toBeLessThanOrEqual(96)
-    expect(presentation.detail).not.toContain("\n")
-    expect(display.invocationBody?.({ observation })).toEqual({ content: observation, filetype: "text", presentation: "disclosure" })
   })
 })

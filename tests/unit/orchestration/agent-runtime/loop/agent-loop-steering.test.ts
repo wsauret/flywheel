@@ -4,39 +4,11 @@ import { tmpdir } from "node:os"
 import { FUNCTION_TOOL_PRESENTATION, type LLMClient, type ProviderStreamEvent, type StreamOptions } from "../../../../../src/orchestration/agent-runtime/llm/types.js"
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js"
 import { runAgentLoop } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop.js"
-import { createRequestToolSurface } from "../../../../../src/orchestration/agent-runtime/request/request-tool-surface.js"
 import type { RuntimeTool } from "../../../../../src/orchestration/agent-runtime/tools/types.js"
 import { WorkflowInjectionQueue } from "../../../../../src/orchestration/workflow-host/execution/injection-queue.js"
-import { RequestToolMap, testCapabilityModules, testKernelToolDeps, testRuntimeConfigCapture } from "../../../../helpers/request-tool-surface.js"
+import { fixedRequestToolSurface, RequestToolMap } from "../../../../helpers/request-tool-surface.js"
 import { asModelClient, ownHistoryTarget } from "../_model-client.js"
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js"
-
-function requestPlan(tool: RuntimeTool) {
-  const tools = new RequestToolMap([[tool.name, tool]])
-  return {
-    eligibleTools: tools,
-    tools,
-    omitted: [],
-    usable: new Set([tool.name]), turnedOff: [],
-    registrationIds: new Map([[tool.name, tool.name]]),
-    registrationIdentities: new Map([[tool.name, tool.name]]),
-    kernel: testKernelToolDeps(),
-  }
-}
-
-async function requestSurface(tool: RuntimeTool) {
-  const surface = await createRequestToolSurface(() => requestPlan(tool), testCapabilityModules, testRuntimeConfigCapture)
-  return {
-    async resolve() {
-      const resolved = await surface.resolve()
-      return { ...resolved, executionAdmission: (toolName: string) => resolved.tools.has(toolName) ? { ok: true as const } : resolved.executionAdmission(toolName) }
-    },
-    current() {
-      const current = surface.current()
-      return { ...current, executionAdmission: (toolName: string) => current.tools.has(toolName) ? { ok: true as const } : current.executionAdmission(toolName) }
-    },
-  }
-}
 
 test("delivers every queued steering message in receive order before the next request", async () => {
   const toolStarted = Promise.withResolvers<void>()
@@ -80,7 +52,7 @@ test("delivers every queued steering message in receive order before the next re
   const queue = new WorkflowInjectionQueue()
   const run = runAgentLoop({
     client: asModelClient(client),
-    tools: await requestSurface(waiter),
+    tools: await fixedRequestToolSurface(new RequestToolMap([[waiter.name, waiter]])),
     systemPrompt: () => stableSystemPrompt("test"),
     instruction: "work",
     executionCwd: tmpdir(),
@@ -105,6 +77,9 @@ test("delivers every queued steering message in receive order before the next re
   await run
 
   expect(messages).toHaveLength(2)
+  expect(messages[1]).toContainEqual(expect.objectContaining({
+    kind: "toolResult", toolUseId: "tool-1", content: [{ type: "text", text: "finished" }],
+  }))
   expect(messages[1]?.filter((message) => message.kind === "user").slice(-2)).toEqual([
     {
       kind: "user",

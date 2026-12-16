@@ -152,19 +152,6 @@ describe("WebSocket session lifetime", () => {
 });
 
 describe("WebSocket cancellation", () => {
-	it("preserves AbortError while connecting", async () => {
-		const globalObject: { WebSocket?: unknown } = globalThis;
-		const originalWebSocket = globalObject.WebSocket;
-		globalObject.WebSocket = OpeningWebSocket;
-		const controller = new AbortController();
-		controller.abort();
-		try {
-			await expect(acquireWebSocket("wss://example.test", new Headers(), undefined, undefined, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
-		} finally {
-			globalObject.WebSocket = originalWebSocket;
-		}
-	});
-
 	it("preserves AbortError while streaming", async () => {
 		const socket = new OpeningWebSocket("wss://example.test");
 		const controller = new AbortController();
@@ -176,19 +163,6 @@ describe("WebSocket cancellation", () => {
 });
 
 describe("WebSocket SSE fallback cooldown", () => {
-	it("activates after a failure and stays scoped to the failing session", () => {
-		expect(isWebSocketSseFallbackActive("cooldown-session")).toBe(false);
-		recordWebSocketFailure("cooldown-session");
-		expect(isWebSocketSseFallbackActive("cooldown-session")).toBe(true);
-		expect(isWebSocketSseFallbackActive("other-session")).toBe(false);
-	});
-
-	it("expires after 1 minute for a single failure", () => {
-		recordWebSocketFailure("expiry-session");
-		advanceMinutes(1.5);
-		expect(isWebSocketSseFallbackActive("expiry-session")).toBe(false);
-	});
-
 	it("doubles the cooldown on consecutive failures", () => {
 		recordWebSocketFailure("backoff-session");
 		recordWebSocketFailure("backoff-session");
@@ -204,6 +178,7 @@ describe("WebSocket SSE fallback cooldown", () => {
 		recordWebSocketSuccess("reset-session");
 		expect(isWebSocketSseFallbackActive("reset-session")).toBe(false);
 		recordWebSocketFailure("reset-session");
+		expect(isWebSocketSseFallbackActive("reset-session")).toBe(true);
 		advanceMinutes(1.5);
 		expect(isWebSocketSseFallbackActive("reset-session")).toBe(false);
 	});

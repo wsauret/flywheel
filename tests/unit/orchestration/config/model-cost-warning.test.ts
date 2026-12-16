@@ -3,7 +3,6 @@ import { describe, expect, test } from "bun:test";
 import { listModelOptionsForSlot } from "../../../../src/orchestration/config/models/model-assignments.js";
 import { installedConfigSchema } from "../../../../src/orchestration/config/schema/schema.js";
 import { fakeModelsClient } from "../../../helpers/model-tier-fixtures.js";
-import { fakeListingClient } from "../../../helpers/fake-listing-client.js";
 import { USER_DATA_ROOT, NO_CREDENTIALS } from "./_config-models-fixtures.js";
 import type { SelectedModelRoute } from "../../../../src/orchestration/config/models/model-assignment-types.js";
 import { composeFirstPartyModules } from "../../../../src/orchestration/module-contract/module-composition.js";
@@ -69,7 +68,6 @@ describe("model input costs", () => {
           transport: "openai-responses",
           offering: { candidate: { kind: "singleton", providerId: "openai_api", spendMode: "direct_api" }, wireModelId: model, dataUse: "standard" },
         }] as const)),
-        listingClient: fakeListingClient(new Map([["openai", new Set(["gpt-5.5", "gpt-5.5-pro"])]] as const)),
         modelsClient: fakeModelsClient,
         modelInfos: fakeModelsClient.modelInfos,
       },
@@ -88,7 +86,7 @@ describe("model input costs", () => {
     });
   });
 
-  test("derives grouped row metadata from the selected exact route once", async () => {
+  test("uses exact route prices instead of shared metadata without another catalog read", async () => {
     const config = parseSchema(installedConfigSchema(), {
       profiles: { default: { roles: { "chat": { model: "gpt-5.5", effort: "medium" } } } },
     });
@@ -107,20 +105,7 @@ describe("model input costs", () => {
       ...fakeModelsClient,
       getProviderCatalog(providerIds: readonly string[]) {
         reads.push(`batch:${providerIds.length}`);
-        const base = fakeModelsClient.modelInfos.get("gpt-5.5");
-        if (!base) throw new Error("model fixture is unavailable");
-        return providerIds.map((providerId) => {
-          const modelId = providerId === "gateway" ? "muse-1-free" : "muse-2";
-          return {
-            providerId,
-            providerName: providerId,
-            wireModelId: modelId,
-            metadata: { ...base, id: modelId, provider: providerId, cost: { input: modelId === "muse-1-free" ? 0.4 : 2, output: 2, cacheRead: 0.1 } },
-            provenance: "bundled" as const,
-            canonical: null,
-            transport: null,
-          };
-        });
+        return [];
       },
     };
 
@@ -153,10 +138,7 @@ describe("model input costs", () => {
       }]]),
       selectedModelRoutes,
       modelsClient,
-      modelInfos: new Map([
-        ["gpt-5.5", { ...fakeModelsClient.modelInfos.get("gpt-5.5")!, id: "muse-1-free", provider: "gateway", cost: { input: 0.4, output: 2, cacheRead: 0.1 } }],
-        ["gpt-5.5-pro", { ...fakeModelsClient.modelInfos.get("gpt-5.5")!, id: "muse-2", provider: "openrouter", cost: { input: 2, output: 2, cacheRead: 0.1 } }],
-      ]),
+      modelInfos: fakeModelsClient.modelInfos,
     });
 
     expect(rows).toHaveLength(2);

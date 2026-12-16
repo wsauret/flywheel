@@ -9,7 +9,7 @@ import { composeModuleRuntimes } from "../../../../../src/infra/definitions/modu
 import { papercutsModule } from "../../../../../src/orchestration/modules/papercuts.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { papercutDisposeDefinition, papercutLogDefinition } from "../../../../../src/orchestration/modules/papercuts/tools.js"
-import { createPapercutDispositionWriter, type PapercutDispositionWriter } from "../../../../../src/orchestration/modules/papercuts/disposition-writer.js"
+import { createPapercutDispositionWriter } from "../../../../../src/orchestration/modules/papercuts/disposition-writer.js"
 import type { PapercutRecordedFact } from "../../../../../src/orchestration/modules/papercuts/facts.js"
 import { dispatchedToolContext } from "../../../../helpers/dispatched-tool-context.js"
 
@@ -61,23 +61,23 @@ function storeFixture() {
   directories.push(directory)
   const store = createSqliteEventStore(join(directory, "events.sqlite"))
   openStores.push(store)
+  return store
+}
+
+function writerFixture() {
+  const store = storeFixture()
   return { store, writer: createPapercutDispositionWriter({ store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) }) }
 }
 
-/** The disposition tool's context when the module's runtime writer is `writer`. */
-function disposingContext(writer: PapercutDispositionWriter, overrides: ContextOverrides = {}) {
-  return context({ moduleRuntimes: composeModuleRuntimes([["papercuts", writer]]), ...overrides })
-}
-
-function appendRecorded(store: ReturnType<typeof createSqliteEventStore>, sessionId: string, observation = "A papercut") {
+function appendRecorded(store: ReturnType<typeof createSqliteEventStore>, sessionId: string) {
   return store.append({
     aggregateId: `session:${sessionId}`,
     type: "papercut.recorded",
     version: 1,
-    timestamp: Date.now(),
+    timestamp: 1_000,
     actor: "agent",
     sessionId,
-    payload: recordedFact(observation).payload,
+    payload: recordedFact().payload,
   })
 }
 
@@ -95,25 +95,24 @@ describe("papercut logging tool", () => {
   })
 
   it("records runtime-owned causation and waits for durable acknowledgement", async () => {
-    let acknowledged = false
+    const acknowledgement = Promise.withResolvers<null>()
     let captured: PapercutRecordedFact | undefined
-    const result = await papercutLogDefinition.execute(
+    const recording = papercutLogDefinition.execute(
       { observation: "The fixture cannot express a request-shaped tool call.", category: "missing-tooling" },
       context({
         sessionEventWriter: {
           record: async (fact: PapercutRecordedFact) => {
             captured = fact
-            await Promise.resolve()
-            acknowledged = true
-            return null
+            return acknowledgement.promise
           },
         },
       }),
     )
 
-    expect(acknowledged).toBe(true)
+    expect(Bun.peek.status(recording)).toBe("pending")
+    acknowledgement.resolve(null)
+    expect(await recording).toEqual({ content: "Papercut recorded.", outcome: "ok" })
     expect(captured).toEqual(recordedFact("The fixture cannot express a request-shaped tool call."))
-    expect(result).toEqual({ content: "Papercut recorded.", outcome: "ok" })
   })
 
   it("reports missing runtime ownership as a user-visible failure", async () => {
@@ -132,9 +131,15 @@ describe("papercut logging tool", () => {
 })
 
 describe("papercut disposition tool", () => {
-  it("offers only evidence-backed terminal outcomes", async () => {
-    const { store, writer } = storeFixture()
+  it("accepts only fixed and dismissed when closing another session's papercuts through the module runtime", async () => {
+    const store = storeFixture()
     const target = appendRecorded(store, "owner")
+    const service = papercutsModule.service.create({
+      projectionReader: asAsyncEventReadSurface(store),
+      eventWriter: asAsyncEventWriter(store),
+    })
+    const writer = papercutsModule.runtime.create({ modules: composeModuleServices([["papercuts", service]]) })
+    const runtime = context({ sessionId: "disposing-session", moduleRuntimes: composeModuleRuntimes([["papercuts", writer]]) })
 
     expect(papercutDisposeDefinition.inputSchema).toEqual({
       type: "object",
@@ -146,35 +151,36 @@ describe("papercut disposition tool", () => {
       additionalProperties: false,
     })
 
-    expect(await papercutDisposeDefinition.execute({ recorded_fact_id: target.id, disposition: "promoted" }, disposingContext(writer))).toEqual({
+    expect(await papercutDisposeDefinition.execute({ recorded_fact_id: target.id, disposition: "promoted" }, runtime)).toEqual({
       content: "Papercut disposition input was invalid. Tell the user that the runtime could not persist the papercut operation.",
       outcome: "error",
     })
     expect(store.read({ aggregateId: "project:papercuts", types: ["papercut.disposed"] })).toHaveLength(0)
-  })
-
-  it("uses the runtime event store through the ambient definition", async () => {
-    const { store } = storeFixture()
-    const target = appendRecorded(store, "owner")
-
-    const service = papercutsModule.service.create({
-      projectionReader: asAsyncEventReadSurface(store),
-      eventWriter: asAsyncEventWriter(store),
+    expect(await papercutDisposeDefinition.execute({ recorded_fact_id: target.id, disposition: "fixed" }, runtime)).toEqual({
+      content: "Papercut disposed.",
+      outcome: "ok",
     })
-    const runtime = papercutsModule.runtime.create({ modules: composeModuleServices([["papercuts", service]]) })
-    const result = await papercutDisposeDefinition.execute(
-      { recorded_fact_id: target.id, disposition: "fixed" },
-      context({ moduleRuntimes: composeModuleRuntimes([["papercuts", runtime]]) }),
-    )
 
-    expect(result.outcome).toBe("ok")
-    expect(store.read({ aggregateId: "project:papercuts", types: ["papercut.disposed"] })).toHaveLength(1)
+    const other = appendRecorded(store, "owner")
+    expect(await papercutDisposeDefinition.execute({ recorded_fact_id: other.id, disposition: "dismissed" }, runtime)).toEqual({
+      content: "Papercut disposed.",
+      outcome: "ok",
+    })
+    expect(store.read({ aggregateId: "project:papercuts", types: ["papercut.disposed"] }).map((fact) => fact.payload)).toEqual([{
+      recordedFactId: target.id,
+      disposition: "fixed",
+      disposingSessionId: "disposing-session",
+    }, {
+      recordedFactId: other.id,
+      disposition: "dismissed",
+      disposingSessionId: "disposing-session",
+    }])
   })
 })
 
 describe("papercut disposition writer", () => {
   it("makes same-target races atomic and returns already disposed to the loser", async () => {
-    const { store, writer } = storeFixture()
+    const { store, writer } = writerFixture()
     const target = appendRecorded(store, "owner")
     const results = await Promise.all([
       writer.dispose({ recordedFactId: target.id, disposition: "fixed", disposingSessionId: "fixer-1" }),
@@ -188,7 +194,7 @@ describe("papercut disposition writer", () => {
   })
 
   it("retries different-target races against the shared project aggregate", async () => {
-    const { store, writer } = storeFixture()
+    const { store, writer } = writerFixture()
     const first = appendRecorded(store, "owner-1")
     const second = appendRecorded(store, "owner-2")
 
@@ -199,19 +205,5 @@ describe("papercut disposition writer", () => {
 
     expect(results).toEqual([{ kind: "disposed" }, { kind: "disposed" }])
     expect(store.read({ aggregateId: "project:papercuts" })).toHaveLength(2)
-  })
-
-  it("dismisses a live papercut observed by another session", async () => {
-    const { store, writer } = storeFixture()
-    const target = appendRecorded(store, "other-session", "Harness friction outside this task")
-
-    const result = await papercutDisposeDefinition.execute({ recorded_fact_id: target.id, disposition: "dismissed" }, disposingContext(writer, { sessionId: "disposing-session" }))
-
-    expect(result.outcome).toBe("ok")
-    expect(store.read({ aggregateId: "project:papercuts" })[0]?.payload).toEqual({
-      recordedFactId: target.id,
-      disposition: "dismissed",
-      disposingSessionId: "disposing-session",
-    })
   })
 })

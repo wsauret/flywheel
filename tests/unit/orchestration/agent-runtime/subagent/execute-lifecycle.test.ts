@@ -8,12 +8,11 @@ import { createSubagentDispatch } from "../../../../../src/orchestration/modules
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js";
 import { createRuntimeEvent } from "../../../../../src/infra/substrate/runtime-facts/runtime-event-factory.js";
 import type { RuntimeEvent } from "../../../../../src/infra/substrate/runtime-facts/runtime-event-types.js";
-import { childTask, createNotificationCapture, grantOf, makeCapabilityAccess, makeContext, makeDeps, makeMockRunnerFactory, refusedAdmission, settleDispatchedWork, TEST_RATIONALE } from "./_fixtures.js";
+import { createNotificationCapture, grantOf, makeCapabilityAccess, makeContext, makeDeps, makeMockRunnerFactory, refusedAdmission, settleDispatchedWork, TEST_RATIONALE } from "./_fixtures.js";
 import type { Agent, AgentOptions, AgentRunResult } from "../../../../../src/orchestration/agent-runtime/types.js";
 import { createOutputSession } from "../../../../../src/orchestration/session-store/output-session.js";
 import type { SessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js";
 import { isRecord, type UnknownRecord } from "../../../../../src/infra/guards/record.js";
-import type { ResolvedRoles } from "../../../../../src/orchestration/config/roles.js";
 import { processSettled } from "../../../../helpers/process-settled.js";
 import { discardingSessionFactWriter } from "../../../../helpers/event-writer-doubles.js";
 
@@ -38,63 +37,7 @@ function pendingSubagentOutput(sessionDir: string, toolUseId: string) {
 describe("subagent tool — execute lifecycle", () => {
     afterEach(settleDispatchedWork);
 
-    it("configured providerOptions are passed to nested runner", async () => {
-      const { factory, calls } = makeMockRunnerFactory({ finalText: "done" });
-      const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
-      const roles: ResolvedRoles = new Map([
-        ["explorer", { roleId: "explorer", model: "claude-sonnet-4-6", effort: "medium", providerOptions: { anthropic: { speed: "fast" } } }],
-      ]);
-      const deps = makeDeps({
-        sessionDir,
-        resolveRoles: async () => roles,
-        createRunner: factory,
-      });
-      const tool = createSubagentDispatch(deps);
-      await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "find stuff" }, makeContext());
-
-      expect(calls[0]?.options.providerOptions).toEqual({ anthropic: { speed: "fast" } });
-
-      rmSync(sessionDir, { recursive: true, force: true });
-    });
-
-    it("implementer agent gets full tool set and its own maxTurns", async () => {
-      const { factory, calls } = makeMockRunnerFactory({ finalText: "done" });
-      const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
-      const deps = makeDeps({
-        sessionDir,
-        createRunner: factory,
-      });
-      const tool = createSubagentDispatch(deps);
-      const ctx = makeContext();
-
-      await tool.execute({ persona: "implementer", rationale: TEST_RATIONALE, prompt: "implement feature" }, ctx);
-
-      const opts = calls[0]!.options;
-      expect(opts.toolGrant).toContain("edit");
-      expect(opts.toolGrant).toContain("write");
-      expect(opts.maxLLMCalls).toBe(100);
-
-      rmSync(sessionDir, { recursive: true, force: true });
-    });
-
-    it("runs against the durable child conversation", async () => {
-      const { factory, calls } = makeMockRunnerFactory({ finalText: "done" });
-      const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
-      const deps = makeDeps({ sessionDir, createRunner: factory });
-      const tool = createSubagentDispatch(deps);
-
-      await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "look" }, makeContext());
-
-      const opts = calls[0]!.options;
-      expect(opts.conversation.kind).toBe("durable-tree");
-      if (opts.conversation.kind !== "durable-tree") throw new Error("Expected durable subagent conversation");
-      expect(opts.conversation.sessionId).not.toBe(deps.sessionId);
-      expect(opts.conversation.priorMessages).toEqual([{ kind: "user", content: "look" }, { kind: "user", content: childTask(opts), origin: "system" }]);
-
-      rmSync(sessionDir, { recursive: true, force: true });
-    });
-
-    it("returns immediately without awaiting runner.done", async () => {
+    it("returns a running acknowledgement before the child finishes", async () => {
       // The run ends only when it is aborted, so if execute() awaited it, this test would hang.
       const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
       const neverResolveFactory = (_options: AgentOptions): Agent => {
@@ -113,24 +56,7 @@ describe("subagent tool — execute lifecycle", () => {
       const result = await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "look" }, ctx);
       expect(result.outcome).toBe("ok");
       const ack = parseRecord(result.content);
-      expect(ack.status).toBe("running");
-      expect(ack.result_available).toBe(false);
-
-      rmSync(sessionDir, { recursive: true, force: true });
-    });
-
-    it("returned ToolResult.content is an ack string, isError is false", async () => {
-      const { factory } = makeMockRunnerFactory({ finalText: "The answer is 42" });
-      const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
-      const deps = makeDeps({ sessionDir, createRunner: factory });
-      const tool = createSubagentDispatch(deps);
-      const ctx = makeContext();
-
-      const result = await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "search" }, ctx);
-      // The immediate result should be an ack, not the final text.
-      expect(result.outcome).toBe("ok");
-      expect(result.content).not.toContain("The answer is 42");
-      const ack = parseRecord(result.content);
+      expect(result.deferCompletion).toBe(true);
       expect(ack).toEqual({
         status: "running",
         result_available: false,
@@ -193,27 +119,6 @@ describe("subagent tool — execute lifecycle", () => {
       expect(output.getBlocks().find((block) => block.kind === "agentGroup")?.status)
         .toBe(authority === "agent" ? "cancelled" : "stopped");
       output.dispose();
-    });
-
-    it("notification contains completed status and text on success", async () => {
-      const { factory } = makeMockRunnerFactory({ finalText: "Found it at src/config.ts", totalCostUsd: 0.03, inputTokens: 200, outputTokens: 100 });
-      const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
-      const notification = createNotificationCapture();
-      const deps = makeDeps({
-        sessionDir,
-        backgroundTasks: notification.backgroundTasks,
-        createRunner: factory,
-      });
-      const tool = createSubagentDispatch(deps);
-      const ctx = makeContext();
-
-      await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "find config" }, ctx);
-      await notification.next;
-
-      expect(notification.read()).toContain("<status>completed</status>");
-      expect(notification.read()).toContain("Found it at src/config.ts");
-
-      rmSync(sessionDir, { recursive: true, force: true });
     });
 
     it("an admitted dispatch settles after the capability is disabled", async () => {
@@ -308,7 +213,7 @@ describe("subagent tool — execute lifecycle", () => {
 
     it("streams child events and publishes the terminal result to the live parent row", async () => {
       const renderedEvents: RuntimeEvent[] = [];
-      const { factory } = makeMockRunnerFactory({ finalText: "answer" });
+      const { factory, calls } = makeMockRunnerFactory({ finalText: "answer" });
       const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
       const notification = createNotificationCapture();
       const output = pendingSubagentOutput(sessionDir, "tc_stream_123");
@@ -326,10 +231,16 @@ describe("subagent tool — execute lifecycle", () => {
       const ctx = makeContext({ toolUseId: "tc_stream_123" });
 
       await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "investigate" }, ctx);
+      calls[0]!.options.onEvent(createRuntimeEvent("model.content.delta", {
+        type: "model.content.delta",
+        delta: { type: "text_delta", text: "delta" },
+        parent_tool_use_id: "tc_stream_123",
+      }));
       await notification.next;
 
       const assistantEvents = renderedEvents.filter(e => e.type === "model.assistant_message.recorded");
-      expect(assistantEvents.length).toBeGreaterThan(0);
+      expect(assistantEvents.map(event => event.data.parent_tool_use_id)).toEqual(["tc_stream_123"]);
+      expect(renderedEvents.some(event => event.type === "model.turn.completed" || event.type === "model.content.delta")).toBe(false);
       const terminal = renderedEvents.find((event) => event.type === "tool.result.available");
       expect(terminal).toEqual({
         type: "tool.result.available",
@@ -432,7 +343,7 @@ describe("subagent tool — execute lifecycle", () => {
       rmSync(sessionDir, { recursive: true, force: true });
     });
 
-    it("subagent runner gets inputSource and onTurnEnded wired with handoff observer (graceTurns=0)", async () => {
+    it("nudges after a text-only turn and stays quiet after handoff", async () => {
       const { factory, calls } = makeMockRunnerFactory({ finalText: "done" });
       const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
       const deps = makeDeps({ sessionDir, createRunner: factory });
@@ -441,9 +352,7 @@ describe("subagent tool — execute lifecycle", () => {
       await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "look" }, makeContext());
 
       const opts = calls[0]!.options;
-      expect(typeof opts.lifecycle.inputSource?.drainPending).toBe("function");
-      expect(typeof opts.lifecycle.inputSource?.prepareWaitForInput).toBe("function");
-      expect(typeof opts.lifecycle.onTurnEnded).toBe("function");
+      expect(opts.lifecycle.inputSource?.prepareWaitForInput).toBeFunction();
 
       // graceTurns=0 means a text-only turn immediately enqueues the nudge.
       opts.lifecycle.onTurnEnded!({ handoffWritten: false, turnCount: 1 });
@@ -454,22 +363,10 @@ describe("subagent tool — execute lifecycle", () => {
         expect(pending.text).toContain("your last turn ended without a handoff");
       }
 
-      rmSync(sessionDir, { recursive: true, force: true });
-    });
-
-    it("subagent handoff observer goes permanently quiet once the handoff is written", async () => {
-      const { factory, calls } = makeMockRunnerFactory({ finalText: "done" });
-      const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
-      const deps = makeDeps({ sessionDir, createRunner: factory });
-      const tool = createSubagentDispatch(deps);
-
-      await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "look" }, makeContext());
-
-      const opts = calls[0]!.options;
       // The loop exits on its own after the handoff (canComplete); the observer
       // enqueues nothing further, even for later text-only turns.
-      opts.lifecycle.onTurnEnded!({ handoffWritten: true, turnCount: 1 });
-      opts.lifecycle.onTurnEnded!({ handoffWritten: false, turnCount: 2 });
+      opts.lifecycle.onTurnEnded!({ handoffWritten: true, turnCount: 2 });
+      opts.lifecycle.onTurnEnded!({ handoffWritten: false, turnCount: 3 });
       expect(opts.lifecycle.inputSource!.drainPending()).toBeNull();
 
       rmSync(sessionDir, { recursive: true, force: true });

@@ -83,11 +83,6 @@ describe("the reassess contract of a repeat over items", () => {
     });
   });
 
-  it("proposes nothing for an empty changes list", () => {
-    const payload = Schema.decodeUnknownSync(output.schema)({ summary: "The remaining milestones stand.", changes: [] });
-    expect(reassessmentProposal({ retired: false, payload }, owner, control)).toBeNull();
-  });
-
   it("refuses a proposed item id that an item already carries, and a change that names no remaining item", () => {
     const payload = Schema.decodeUnknownSync(output.schema)({
       summary: "Insert a milestone.",

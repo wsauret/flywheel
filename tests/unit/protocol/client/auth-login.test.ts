@@ -52,15 +52,18 @@ test("Available models lists connected model accounts and keeps identity separat
 
 describe("initialLoginStep", () => {
   test("a provider with no account adds one without asking", () => {
-    expect(initialLoginStep(provider(0))).toEqual({ kind: "working", provider: provider(0) })
+    const current = provider(0)
+    const step = initialLoginStep(current)
+    expect(step).toEqual({ kind: "working", provider: current })
+    expect(awaitsSettlement(step)).toBe(false)
+    expect(awaitsSettlement(undefined)).toBe(false)
   })
 
   test("a provider whose one account is signed out reconnects that account", () => {
     const one = provider(1)
     const lapsed = { ...one, accounts: one.accounts.map((account) => ({ ...account, expired: true })) }
     const step = initialLoginStep(lapsed)
-    expect(step.kind).toBe("working")
-    expect(step.kind === "working" ? step.instanceId : undefined).toBe("instance-0")
+    expect(step).toEqual({ kind: "working", provider: lapsed, instanceId: "instance-0" })
   })
 
   // "Add or reconnect" on a working account must reach the add path, or the
@@ -69,8 +72,10 @@ describe("initialLoginStep", () => {
     expect(initialLoginStep(provider(1)).kind).toBe("choose-account")
   })
 
-  test("a provider with several accounts asks which one", () => {
-    expect(initialLoginStep(provider(2)).kind).toBe("choose-account")
+  test("a provider with several accounts asks which one even if the first has expired", () => {
+    const current = provider(2)
+    const mixed = { ...current, accounts: current.accounts.map((account, index) => ({ ...account, expired: index === 0 })) }
+    expect(initialLoginStep(mixed)).toEqual({ kind: "choose-account", provider: mixed })
   })
 })
 
@@ -84,10 +89,8 @@ describe("loginOutcome", () => {
 
   test("a device-code provider shows the code and the page", () => {
     const outcome = loginOutcome({ kind: "device_code", operationId: "op-1", providerId: "copilot", userCode: "ABCD-1234", verificationUri: "https://example.test/device" }, current, undefined)
-    expect(outcome.kind).toBe("step")
-    if (outcome.kind !== "step") return
-    expect(outcome.step.kind).toBe("device-code")
-    expect(awaitsSettlement(outcome.step)).toBe(true)
+    expect(outcome).toEqual({ kind: "step", step: { kind: "device-code", provider: current, operationId: "op-1", userCode: "ABCD-1234", verificationUri: "https://example.test/device" } })
+    expect(outcome.kind === "step" && awaitsSettlement(outcome.step)).toBe(true)
   })
 
   test("a device-code provider whose link carries the code shows no code", () => {
@@ -104,7 +107,8 @@ describe("loginOutcome", () => {
 
   test("a browser provider hands over the page and waits", () => {
     const outcome = loginOutcome({ kind: "browser", operationId: "op-2", providerId: "copilot", authorizeUri: "https://example.test/auth" }, current, undefined)
-    expect(outcome.kind === "step" && outcome.step.kind === "browser" && outcome.step.authorizeUri).toBe("https://example.test/auth")
+    expect(outcome).toEqual({ kind: "step", step: { kind: "browser", provider: current, operationId: "op-2", authorizeUri: "https://example.test/auth" } })
+    expect(outcome.kind === "step" && awaitsSettlement(outcome.step)).toBe(true)
   })
 
   test("completed, unsupported, and failed end the flow with a verdict", () => {
@@ -135,10 +139,5 @@ describe("loginSettlement", () => {
     expect(awaitsSettlement(step)).toBe(true)
     expect(loginConfirmation({ ...auth, confirmation }, target, "op-2")).toBe(undefined)
     expect(loginConfirmation(auth, target, "op-1")).toBe(undefined)
-  })
-
-  test("only a step that left the client waits for a settlement", () => {
-    expect(awaitsSettlement({ kind: "working", provider: provider(0) })).toBe(false)
-    expect(awaitsSettlement(undefined)).toBe(false)
   })
 })

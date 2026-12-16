@@ -3,7 +3,6 @@ import { describe, expect, test } from "bun:test"
 import type { CommandMethod, CommandPrompt } from "../../../../../src/orchestration/app-service/definitions/commands/command-host.js"
 import type { CommandOutcome } from "../../../../../src/protocol/commands/command-catalog-protocol-types.js"
 import { executeExperimentCommand, type ExperimentCommandDeps } from "../../../../../src/orchestration/modules/experiments/experiment-command.js"
-import type { ExperimentFact } from "../../../../../src/orchestration/modules/experiments/state/facts.js"
 
 const charter = `# Experiment charter
 
@@ -45,10 +44,10 @@ Measure one change.
 const WORKTREE = { path: "/repo-experiment-make-it-fast", branch: "experiment-loop/make-it-fast", baseCommit: "c0ffee" }
 
 function harness(overrides: Partial<ExperimentCommandDeps> = {}) {
-  const facts: ExperimentFact[] = []
+  const activations: string[] = []
   const prompts: CommandPrompt[] = []
   const methods: CommandMethod[] = []
-  const stops: boolean[] = []
+  const stops: Array<{ workDir: string | null; discard: boolean }> = []
   let interrupted = false
   const worktrees: string[] = []
   const deps: ExperimentCommandDeps = {
@@ -64,11 +63,8 @@ function harness(overrides: Partial<ExperimentCommandDeps> = {}) {
     },
     recordWorktree: async (worktree) => { worktrees.push(`record:${worktree.path}`) },
     progress: async (message) => { worktrees.push(`progress:${message}`) },
-    activate: async (workDir: string) => { facts.push({ type: "experiment.mode.changed", version: 1, actor: "flywheel", payload: { active: true, workDir } }) },
-    stop: async (workDir: string | null, discard: boolean) => {
-      stops.push(discard)
-      facts.push({ type: "experiment.mode.changed", version: 1, actor: "flywheel", payload: { active: false, workDir } })
-    },
+    activate: async (workDir) => { activations.push(workDir) },
+    stop: async (workDir, discard) => { stops.push({ workDir, discard }) },
     prompt: async (input: CommandPrompt) => { prompts.push(input); return true },
     startMethod: async (input: CommandMethod): Promise<CommandOutcome> => { methods.push(input); return { kind: "none" } },
     interrupt: () => { interrupted = true },
@@ -76,14 +72,14 @@ function harness(overrides: Partial<ExperimentCommandDeps> = {}) {
     overrideAudit: (): ReturnType<ExperimentCommandDeps["overrideAudit"]> => undefined,
     ...overrides,
   }
-  return { deps, facts, prompts, methods, stops, worktrees, interrupted: () => interrupted }
+  return { deps, activations, prompts, methods, stops, worktrees, interrupted: () => interrupted }
 }
 
 describe("experiment command", () => {
   test("design creates the experiment's worktree, starts the charter method there with the goal as its argument, and records the worktree, without activation", async () => {
     const h = harness()
     expect(await executeExperimentCommand("design make it fast", h.deps)).toEqual({ kind: "none" })
-    expect(h.facts).toEqual([])
+    expect(h.activations).toEqual([])
     expect(h.prompts).toEqual([])
     expect(h.methods).toEqual([{ skill: "experiment-charter", label: "/experiment design", args: "make it fast", context: expect.stringContaining(`call change_directory with path ${WORKTREE.path}, alone in its message`) }])
     expect(h.worktrees).toEqual(["progress:Creating the experiment worktree...", "create:make it fast", `record:${WORKTREE.path}`])
@@ -114,11 +110,6 @@ describe("experiment command", () => {
   })
 
   test("finalize starts the finalize method with no argument, and names the experiment's worktree and the project root when it owns one", async () => {
-    const h = harness()
-    expect(await executeExperimentCommand("finalize", h.deps)).toEqual({ kind: "none" })
-    expect(h.methods).toEqual([{ skill: "experiment-finalize", label: "/experiment finalize" }])
-    expect(h.stops).toEqual([])
-
     const other = { ...WORKTREE, path: "/repo-experiment-other" }
     const owned = harness({ currentDirectory: WORKTREE.path, snapshot: async () => ({ mode: { active: false, workDir: null }, worktrees: [WORKTREE, other] }) })
     await executeExperimentCommand("finalize", owned.deps)
@@ -126,7 +117,8 @@ describe("experiment command", () => {
 
     // A worktree the chat is not in is not the experiment it finalizes.
     const elsewhere = harness({ snapshot: async () => ({ mode: { active: false, workDir: null }, worktrees: [WORKTREE] }) })
-    await executeExperimentCommand("finalize", elsewhere.deps)
+    expect(await executeExperimentCommand("finalize", elsewhere.deps)).toEqual({ kind: "none" })
+    expect(elsewhere.stops).toEqual([])
     expect(elsewhere.methods).toEqual([{ skill: "experiment-finalize", label: "/experiment finalize" }])
 
     const interrupted = harness({ interruption: async () => "Inspect the unresolved experiment operation." })
@@ -168,27 +160,32 @@ describe("experiment command", () => {
     expect(prompts[0]?.context).not.toContain("run the baseline")
   })
 
-  test("start refuses invalid state and off and clear preserve distinct workDir semantics", async () => {
+  test("start refuses a missing charter or an active experiment", async () => {
     const missing = harness({ readCharter: async () => null })
     expect(await executeExperimentCommand("start", missing.deps)).toEqual({ kind: "warning", message: "No committed .experiment/charter.md exists in this chat's current directory." })
 
     const active = harness({ snapshot: async () => ({ mode: { active: true, workDir: "/repo" }, worktrees: [] }) })
     expect(await executeExperimentCommand("start", active.deps)).toEqual({ kind: "warning", message: "Experiment mode is already active." })
-    expect(await executeExperimentCommand("off", active.deps)).toEqual({ kind: "none" })
-    expect(await executeExperimentCommand("clear", active.deps)).toEqual({ kind: "none" })
-    expect(active.facts.map((fact) => fact.payload)).toEqual([{ active: false, workDir: "/repo" }, { active: false, workDir: null }])
-    expect(active.stops).toEqual([false, false])
-    expect(active.interrupted()).toBe(true)
+    expect(active.activations).toEqual([])
+    expect(active.prompts).toEqual([])
   })
 
-  test("interrupted work blocks new activation, and plain clear names clear discard", async () => {
-    const h = harness({ interruption: async () => "Inspect the unresolved experiment operation." })
+  test("interrupted work blocks start and only clear discard authorizes discarding it", async () => {
+    const h = harness({
+      interruption: async () => "Inspect the unresolved experiment operation.",
+      snapshot: async () => ({ mode: { active: true, workDir: "/repo" }, worktrees: [] }),
+    })
     expect(await executeExperimentCommand("start", h.deps)).toEqual({ kind: "warning", message: "Inspect the unresolved experiment operation." })
     expect(await executeExperimentCommand("off", h.deps)).toEqual({ kind: "none" })
+    expect(h.interrupted()).toBe(true)
     const clear = await executeExperimentCommand("clear", h.deps)
     expect(clear.kind === "message" ? clear.message : "").toContain("/experiment clear discard")
     expect(await executeExperimentCommand("clear discard", h.deps)).toEqual({ kind: "none" })
-    expect(h.stops).toEqual([false, false, true])
+    expect(h.stops).toEqual([
+      { workDir: "/repo", discard: false },
+      { workDir: null, discard: false },
+      { workDir: null, discard: true },
+    ])
   })
 
   test("help, unknown syntax, and dashboard are deterministic", async () => {

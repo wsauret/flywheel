@@ -5,7 +5,7 @@ import { buildSubagentCompleted } from "../../../../../../src/orchestration/modu
 import { holdQueuedBackgroundNotification, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND, readWorkflowBackgroundNotifications, readConversationBackgroundNotifications } from "../../../../../../src/orchestration/session/conversation/queued-background-notifications"
 import { holdQueuedUserInput, QUEUED_USER_INPUT_IN_FLIGHT_KIND, readUnreadMessages } from "../../../../../../src/orchestration/session/conversation/queued-user-inputs"
 import { registerLiveSessionControl } from "../../../../../../src/orchestration/session/control/live-session-control"
-import { messageDisposition, type RecipientState, type DeliveryOutcome, type LiveRecipientState } from "../../../../../../src/orchestration/session/message-disposition"
+import { messageDisposition, type LiveRecipientState } from "../../../../../../src/orchestration/session/message-disposition"
 import { createSessionManager, type SessionManager } from "../../../../../../src/orchestration/session/manager"
 import { prepareSessionFactAppend } from "../../../../../../src/orchestration/session/persistence/session-fact-writer"
 import { deliverSessionInput, settleUnreadMessages } from "../../../../../../src/orchestration/session/control/messaging/session-input-delivery"
@@ -27,32 +27,12 @@ function fromSession(sessionId: string, hop = 0, toolUseId = "call-1"): SessionI
 }
 
 describe("messageDisposition", () => {
-  // One row of the D4 table each: [state, session outcome, person outcome].
-  const rows: readonly [RecipientState, DeliveryOutcome, DeliveryOutcome][] = [
-    ["running", { status: "delivered", startsTurn: false }, { status: "delivered", startsTurn: false }],
-    ["idle", { status: "delivered", startsTurn: true }, { status: "delivered", startsTurn: true }],
-    ["waiting_on_work", { status: "delivered", startsTurn: false }, { status: "delivered", startsTurn: false }],
-    ["planned_cut", { status: "delivered", startsTurn: false }, { status: "delivered", startsTurn: false }],
-    ["interrupted", { status: "held", reason: "interrupted" }, { status: "held", reason: "interrupted" }],
-    ["at_rest", { status: "held", reason: "no_reader" }, { status: "held", reason: "no_reader" }],
-    ["between_steps", { status: "delivered", startsTurn: false }, { status: "delivered", startsTurn: false }],
-    ["settled", { status: "refused", reason: "settled" }, { status: "refused", reason: "settled" }],
-    ["deleted", { status: "refused", reason: "deleted" }, { status: "refused", reason: "deleted" }],
-    ["not_found", { status: "refused", reason: "not_found" }, { status: "refused", reason: "not_found" }],
-  ]
-  for (const [state, session, person] of rows) {
-    test(`a recipient that is ${state}`, () => {
-      expect(messageDisposition({ state, origin: "session", hop: 0, self: false })).toEqual(session)
-      expect(messageDisposition({ state, origin: "human", hop: 0, self: false })).toEqual(person)
-    })
-  }
-
-  test("a session that messages itself is refused, and a person is never the sender", () => {
-    expect(messageDisposition({ state: "running", origin: "session", hop: 0, self: true })).toEqual({ status: "refused", reason: "self" })
-    expect(messageDisposition({ state: "running", origin: "human", hop: 0, self: true })).toEqual({ status: "delivered", startsTurn: false })
+  test("a planned continuation or a gap between steps accepts input without starting a turn", () => {
+    expect(messageDisposition({ state: "planned_cut", origin: "session", hop: 0, self: false })).toEqual({ status: "delivered", startsTurn: false })
+    expect(messageDisposition({ state: "between_steps", origin: "human", hop: 0, self: false })).toEqual({ status: "delivered", startsTurn: false })
   })
 
-  test("a session message at the hop limit to an idle recipient or one that waits on background work waits, unless it comes from the recipient's parent or its own child; one that a running turn reads is delivered", () => {
+  test("the wake limit holds peer messages only for idle and waiting recipients", () => {
     expect(messageDisposition({ state: "idle", origin: "session", hop: 4, self: false })).toEqual({ status: "delivered", startsTurn: true })
     for (const state of ["idle", "waiting_on_work"] as const) {
       expect(messageDisposition({ state, origin: "session", hop: 5, self: false, relation: "other" })).toEqual({ status: "held", reason: "wake_limit" })
@@ -62,8 +42,7 @@ describe("messageDisposition", () => {
       }
     }
     expect(messageDisposition({ state: "waiting_on_work", origin: "session", hop: 4, self: false, relation: "other" })).toEqual({ status: "delivered", startsTurn: false })
-    expect(messageDisposition({ state: "running", origin: "session", hop: 5, self: false })).toEqual({ status: "delivered", startsTurn: false })
-    expect(messageDisposition({ state: "idle", origin: "human", hop: 9, self: false })).toEqual({ status: "delivered", startsTurn: true })
+    expect(messageDisposition({ state: "idle", origin: "human", hop: 0, self: false })).toEqual({ status: "delivered", startsTurn: true })
   })
 })
 
@@ -163,7 +142,7 @@ describe("deliverSessionInput", () => {
     expect(cells(chat).map((row) => row.key)).toEqual(["msg:sender:call-1"])
   })
 
-  test("a live session decides from its own state and reads the message under its cell key", async () => {
+  test("live delivery refuses self before control and holds accepted messages under their dispatch keys", async () => {
     const { manager, reader, delivery, cells } = await project()
     const chat = await manager.createChat({ name: "Open" })
     const received: ChatInput[] = []
@@ -178,6 +157,9 @@ describe("deliverSessionInput", () => {
       notify: async () => false,
     })
     try {
+      expect(await deliverSessionInput(delivery, chat, { text: "to myself", producer: fromSession(chat) })).toEqual({ status: "refused", reason: "self" })
+      expect(received).toEqual([])
+      expect(cells(chat)).toEqual([])
       expect(await deliverSessionInput(delivery, chat, { text: "wake up", producer: fromSession("sender") })).toEqual({ status: "delivered", startsTurn: true })
       expect(await deliverSessionInput(delivery, chat, { text: "after the interrupt", producer: fromSession("sender", 0, "call-2") })).toEqual({ status: "held", reason: "interrupted" })
       expect(await deliverSessionInput(delivery, chat, { text: "chain", producer: fromSession("sender", 5, "call-3") })).toEqual({ status: "delivered", startsTurn: false })
@@ -186,28 +168,6 @@ describe("deliverSessionInput", () => {
     }
     expect(received.map((input) => input.dispatchIds)).toEqual([["msg:sender:call-1"], ["msg:sender:call-2"], ["msg:sender:call-3"]])
     expect(cells(chat).map((row) => row.key).sort()).toEqual(["msg:sender:call-1", "msg:sender:call-2", "msg:sender:call-3"])
-  })
-
-  test("a live session refuses a message from itself before anything is held or reaches its control", async () => {
-    const { manager, reader, delivery, cells } = await project()
-    const chat = await manager.createChat({ name: "Open" })
-    const received: ChatInput[] = []
-    const unregister = registerLiveSessionControl(reader, {
-      sessionId: chat,
-      state: async () => "idle",
-      deliver: async (input, decide) => {
-        received.push(input)
-        return decide("idle")
-      },
-      notify: async () => false,
-    })
-    try {
-      expect(await deliverSessionInput(delivery, chat, { text: "to myself", producer: fromSession(chat) })).toEqual({ status: "refused", reason: "self" })
-    } finally {
-      unregister()
-    }
-    expect(received).toEqual([])
-    expect(cells(chat)).toEqual([])
   })
 
   test("a live control that refuses takes the hold back", async () => {

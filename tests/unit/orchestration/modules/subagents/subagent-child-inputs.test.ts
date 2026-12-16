@@ -16,7 +16,7 @@ const COMPOSER_RETURN_KIND = "chat.composer_return"
 
 const createHarness = subagentChildHarnesses()
 describe("subagent private input at handoff", () => {
-  test.each(["drain", "wait"] as const)("handoff start holds every input through %s and returns unread human input to the parent's composer", async (mode) => {
+  test("handoff blocks draining and waiting and returns unread human input to the parent's composer", async () => {
     const runs = heldRunner()
     const harness = createHarness(runs.createAgent)
     try {
@@ -36,27 +36,27 @@ describe("subagent private input at handoff", () => {
       const source = options.lifecycle.inputSource!
       let woke = false
       const abort = new AbortController()
-      const waiting = mode === "wait" ? source.prepareWaitForInput!(abort.signal).commit().then((input) => { woke = true; return input }) : undefined
-      if (mode === "drain") expect(source.drainPending()).toBeNull()
-      else {
-        await new Promise<void>((resolve) => setImmediate(resolve))
-        expect(woke).toBe(false)
-      }
+      expect(source.drainPending()).toBeNull()
+      const waiting = source.prepareWaitForInput!(abort.signal).commit().then((input) => { woke = true; return input })
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(woke).toBe(false)
       expect(await liveSessionControl(harness.reader, child)!.notify({ text: "background task finished" })).toBe(false)
       expect(await deliverSessionInput(delivery, child, { text: "parent reply", producer: { kind: "session", sessionId: parent, conversationId: parentConversation, toolUseId: "reply", hop: 0 } })).toEqual({ status: "refused", reason: "handing_off" })
       source.enqueueRuntimeNotice?.("wait expired")
       abort.abort()
-      if (waiting) expect(await waiting).toBeNull()
+      expect(await waiting).toBeNull()
       expect(source.drainPending()).toBeNull()
       options.runtimeSurfaces!.handoff!.onContent({ summary: "done" })
       runs.results[0]!.resolve({ servedRequests: 0, terminal: { kind: "completed" }, durationMs: 1 })
       await Promise.all(harness.backgroundTasks.processRecords().map((process) => processSettled(harness.backgroundTasks, process.id)))
       const tree = await tryOpenConversationTree({ sessionId: parent, conversationId: parentConversation, store: harness.reader, writer: harness.writer })
-      expect(JSON.stringify(await tree!.getBranch())).toContain("keep my words")
-      expect(JSON.stringify(await tree!.buildContext())).not.toContain("keep my words")
+      if (!tree) throw new Error("Expected the parent conversation")
+      try {
+        expect(JSON.stringify(await tree.getBranch())).toContain("keep my words")
+        expect(JSON.stringify(await tree.buildContext())).not.toContain("keep my words")
+      } finally { tree.dispose() }
       expect(harness.store.readInFlight(parent, COMPOSER_RETURN_KIND)).toMatchObject([{ payload: { input: { text: "keep my words" } } }])
       expect(harness.store.readInFlight(child, QUEUED_USER_INPUT_IN_FLIGHT_KIND)).toEqual([])
-      tree!.dispose()
     } finally { for (const result of runs.results) result.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "aborted" } }); await harness.close() }
   })
   test("handoff close waits for a pending recall without also returning its input to the parent", async () => {

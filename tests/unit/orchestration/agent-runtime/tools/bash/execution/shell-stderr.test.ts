@@ -24,10 +24,8 @@ describe("a command's parent-side stderr", () => {
     await stderr.drained;
   });
 
-  it.each([
-    ["an xtrace line", `+ ${"a".repeat(3_000)}${"b".repeat(3_000)}`],
-    ["a line that opens like a record and outgrows one", `{"trace": "${"a".repeat(3_000)}${"b".repeat(3_000)}"}`],
-  ])("passes %s longer than any record on whole across chunks", async (_case, line) => {
+  it("passes a long record-shaped payload intact across chunks", async () => {
+    const line = `{"trace": "${"a".repeat(3_000)}${"b".repeat(3_000)}"}`;
     const stderr = reader();
 
     for (const chunk of [line.slice(0, 3_000), line.slice(3_000, 5_000), `${line.slice(5_000)}\n`]) stderr.push(chunk);

@@ -21,45 +21,23 @@ function makeStore(baseDir: string): ReturnType<typeof createSessionMetadataStor
   return createSessionMetadataStore({ reader: asAsyncEventReadSurface(eventStore), writer: asAsyncEventWriter(eventStore) });
 }
 
-// A directory authority decodes only when it is canonical for the running
-// platform: a POSIX literal resolves onto the current drive on Windows.
-
-
 describe("SessionMetadataStore.list", () => {
-  it("lists sessions with their ids and metadata", async () => {
+  it("lists each stored id with its own label and lifecycle state, ignoring orphan artifacts", async () => {
     const baseDir = makeTmpDir();
     const store = makeStore(baseDir);
 
     const id1 = await store.create(minimalSession({ label: "plan-A.md" }));
-    const id2 = await store.create(minimalSession({ label: "plan-B.md" }));
-
-    const result = await store.list();
-    expect(result.errors).toEqual([]);
-    expect(result.entries.map((s) => s.id)).toEqual(expect.arrayContaining([id1, id2]));
-    expect(result.entries.map((s) => s.data.label)).toEqual(expect.arrayContaining(["plan-A.md", "plan-B.md"]));
-  });
-
-  it("groups sessions by lifecycle state from projected facts", async () => {
-    const baseDir = makeTmpDir();
-    const store = makeStore(baseDir);
-
-    await store.create(minimalSession({ lifecycleState: "active" }));
-    await store.create(minimalSession({ lifecycleState: "inactive" }));
-    await store.create(minimalSession());
-
-    const result = await store.list();
-    expect(result.entries.filter((s) => s.data.lifecycleState === "active")).toHaveLength(2);
-    expect(result.entries.filter((s) => s.data.lifecycleState === "inactive")).toHaveLength(1);
-  });
-
-  it("ignores orphan artifact directories because metadata is SQLite-sourced", async () => {
-    const baseDir = makeTmpDir();
-    const store = makeStore(baseDir);
+    const id2 = await store.create(minimalSession({ label: "plan-B.md", lifecycleState: "inactive" }));
     const sessionsDir = path.join(baseDir, ".flywheel", "sessions");
     fs.mkdirSync(path.join(sessionsDir, "orphan", "handoffs"), { recursive: true });
     fs.writeFileSync(path.join(sessionsDir, "orphan", "session.log"), "orphan log");
 
-    expect((await store.list()).entries).toEqual([]);
+    const result = await store.list();
+    expect(result.errors).toEqual([]);
+    expect(result.entries.map(({ id, data }) => [id, data.label, data.lifecycleState]).sort()).toEqual([
+      [id1, "plan-A.md", "active"],
+      [id2, "plan-B.md", "inactive"],
+    ].sort());
     expect(fs.existsSync(path.join(sessionsDir, "orphan"))).toBe(true);
   });
 });

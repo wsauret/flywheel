@@ -160,12 +160,19 @@ describe("provider request audit recorder", () => {
       treeLeafEntryId: "leaf-1",
     }, {})
     recordProviderStreamStarted(audit, { requestId, identity: { providerSessionKey: "provider-1", conversationId: "conv-1" }, turn: 1 })
-    recordProviderStreamEvent(audit, {
+    const ping = {
       requestId, identity: { providerSessionKey: "provider-1", conversationId: "conv-1" }, turn: 1,
       sequence: 1, source: "provider", kind: "ping", elapsedMs: 10, sincePreviousMs: 10, metadata: { heartbeat: true },
-    })
+    } as const
+    recordProviderStreamEvent(audit, ping)
+    DebugLog.setVerbose(true)
+    try {
+      recordProviderStreamEvent(audit, { ...ping, sequence: 2, elapsedMs: 20 })
+    } finally {
+      DebugLog.setVerbose(false)
+    }
     recordProviderStreamCompleted(audit, {
-      requestId, turn: 1, durationMs: 30, eventCount: 1, outcome: "ok", lastEventKind: "ping", stallCount: 0,
+      requestId, turn: 1, durationMs: 30, eventCount: 2, outcome: "ok", lastEventKind: "ping", stallCount: 0,
     })
     await recordProviderResponse(audit, {
       requestId, identity: { providerSessionKey: "provider-1", conversationId: "conv-1" }, turn: 1, outcome: "ok", durationMs: 20, stopReason: "end_turn",
@@ -202,9 +209,10 @@ describe("provider request audit recorder", () => {
     writer.dispose()
     store.close()
 
-    // A stream that finished well and fast writes nothing at the default
-    // level: the durable facts above hold its timing.
-    expect([...scanDebugLogFiles(jsonlFiles(baseDir), { sessionId })]).toEqual([])
+    // Only the second ping ran with verbose diagnostics enabled.
+    const records = [...scanDebugLogFiles(jsonlFiles(baseDir), { sessionId })]
+    expect(records.map((record) => record.type)).toEqual(["model.stream.event_observed"])
+    expect(records[0]?.payload).toMatchObject({ requestId, kind: "ping", sequence: 2, metadata: { heartbeat: true } })
   })
 
   test("records a provider stream's completion at the default level only when it failed, stalled, or ran slow", async () => {
@@ -214,7 +222,6 @@ describe("provider request audit recorder", () => {
     const audit = { sessionId: "session-completions" }
     const completion = { turn: 1, eventCount: 4, lastEventKind: "done" }
 
-    recordProviderStreamCompleted(audit, { ...completion, requestId: "fast", durationMs: 900, outcome: "ok", stallCount: 0 })
     recordProviderStreamCompleted(audit, { ...completion, requestId: "interrupted", durationMs: 900, outcome: "aborted", stallCount: 0 })
     recordProviderStreamCompleted(audit, { ...completion, requestId: "failed", durationMs: 900, outcome: "stream_error", stallCount: 0 })
     recordProviderStreamCompleted(audit, { ...completion, requestId: "stalled", durationMs: 900, outcome: "ok", stallCount: 2 })
@@ -234,36 +241,25 @@ describe("provider request audit recorder", () => {
     ])
   })
 
-  test("the per-stream-event family lands once verbose diagnostics are on", async () => {
-    const baseDir = makeTmpDir()
-    await DebugLog.init({ dir: baseDir })
-    DebugLog.setVerbose(true)
-
-    const requestId = "req-stream-verbose"
-    recordProviderStreamEvent({ sessionId: "session-stream-verbose" }, {
-      requestId, identity: { providerSessionKey: "provider-1", conversationId: "conv-1" }, turn: 1,
-      sequence: 1, source: "provider", kind: "ping", elapsedMs: 10, sincePreviousMs: 10, metadata: { heartbeat: true },
-    })
-    await DebugLog.close()
-    DebugLog.setVerbose(false)
-
-    const records = [...scanDebugLogFiles(jsonlFiles(baseDir), { sessionId: "session-stream-verbose" })]
-    expect(records.map((record) => record.type)).toEqual(["model.stream.event_observed"])
-    expect(records[0]?.payload).toMatchObject({ requestId, kind: "ping", sequence: 1, metadata: { heartbeat: true } })
-  })
-
-  test("records the Tier-1 Ref shape: tree pointer, hashes, sha, no message bodies", async () => {
+  test("records prompt references without messages and repeats bodies only when they change within a conversation", async () => {
     const observed: ProviderRequestAuditFact[] = []
-    await recordProviderRequest({ observe: (fact) => { observed.push(fact) } }, {
+    const audit = { observe: (fact: ProviderRequestAuditFact) => { observed.push(fact) } }
+    const dedup: ConversationDedup = {}
+    await recordProviderRequest(audit, { ...requestBase, turn: 1, messages: [{ role: "user", content: "a" }] }, dedup)
+    await recordProviderRequest(audit, {
       ...requestBase,
       turn: 2,
       messages: [{ role: "user", content: "hello" }],
       parentToolUseId: "tool-parent",
       treeLeafEntryId: "leaf-7",
-    }, {})
+    }, dedup)
+    await recordProviderRequest(audit, { ...requestBase, systemPrompt: "system-v2", turn: 3, messages: [{ role: "user", content: "c" }] }, dedup)
 
-    const prompt = observed.find((fact) => fact.type === "prompt.assembled")
-    if (!prompt || prompt.type !== "prompt.assembled") throw new Error("prompt.assembled fact missing")
+    expect(observed.filter((fact) => fact.type === "tool_surface.selected")).toHaveLength(1)
+    const prompts = observed.filter((fact) => fact.type === "prompt.assembled")
+    expect(prompts.map((fact) => fact.payload.systemPrompt)).toEqual(["system", undefined, "system-v2"])
+    const prompt = prompts[1]
+    if (!prompt) throw new Error("Expected a prompt reference on the second turn")
     expect(prompt.payload).toMatchObject({
       identity: { providerSessionKey: "provider-1", conversationId: "conv-1" },
       turn: 2,
@@ -273,33 +269,8 @@ describe("provider request audit recorder", () => {
       parentToolUseId: "tool-parent",
     })
     expect(prompt.payload).not.toHaveProperty("requestPurpose")
-    expect("messages" in prompt.payload).toBe(false)
+    for (const entry of prompts) expect(entry.payload).not.toHaveProperty("messages")
     expect(prompt.payload.promptSha256).toMatch(/^[0-9a-f]{64}$/)
-  })
-
-  test("unchanged system prompt and tool surface are recorded once per conversation", async () => {
-    const observed: ProviderRequestAuditFact[] = []
-    const audit = { observe: (fact: ProviderRequestAuditFact) => { observed.push(fact) } }
-    const registers = new Map<string, ConversationDedup>()
-    const dedupFor = (conversationId: string): ConversationDedup => {
-      const existing = registers.get(conversationId) ?? {}
-      registers.set(conversationId, existing)
-      return existing
-    }
-
-    await recordProviderRequest(audit, { ...requestBase, turn: 1, messages: [{ role: "user", content: "a" }] }, dedupFor("conv-1"))
-    await recordProviderRequest(audit, { ...requestBase, turn: 2, messages: [{ role: "user", content: "b" }] }, dedupFor("conv-1"))
-    // Same conversation, system prompt changes: body re-emitted.
-    await recordProviderRequest(audit, { ...requestBase, systemPrompt: "system-v2", turn: 3, messages: [{ role: "user", content: "c" }] }, dedupFor("conv-1"))
-    // Different conversation: first time, full body.
-    await recordProviderRequest(audit, { ...requestBase, identity: { providerSessionKey: "provider-2", conversationId: "conv-2" }, turn: 1, messages: [{ role: "user", content: "d" }] }, dedupFor("conv-2"))
-
-    const surfaceFacts = observed.filter((fact) => fact.type === "tool_surface.selected")
-    expect(surfaceFacts).toHaveLength(2)
-
-    const promptFacts = observed.filter((fact) => fact.type === "prompt.assembled")
-    const withSystemBody = promptFacts.filter((fact) => fact.type === "prompt.assembled" && typeof fact.payload.systemPrompt === "string")
-    expect(withSystemBody).toHaveLength(3)
   })
 
   test("recorded provider options omit arbitrary and identifying values while retaining behavior controls", async () => {

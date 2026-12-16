@@ -18,7 +18,7 @@ const theme = resolveTheme(flywheelTheme, "dark")
  *  rendered card never depends on the developer's own account state. */
 const ACCOUNT_HOME = "/Users/test"
 
-interface RenderOptions { runtimeIdentity?: Accessor<RuntimeIdentity | undefined>; showBuild?: Accessor<boolean>; availableWidth?: number; frameWidth?: number; frameHeight?: number; projectRoot?: string; accountHome?: string; tabsHintDismissed?: boolean; onDismissTabsHint?: () => void; clickTabsHintDismiss?: boolean; fontTipDismissed?: Accessor<boolean>; moduleRows?: readonly ModuleRow[]; branchName?: Accessor<string | undefined>; modelLabel?: Accessor<string | undefined>; profileName?: Accessor<string | undefined>; noProviderReady?: boolean; afterFirstRender?: () => void; releaseNotice?: Accessor<UpdateStatusView["releaseNotice"]>; onDismissReleaseNotice?: () => void; clickReleaseNoticeDismiss?: boolean }
+interface RenderOptions { runtimeIdentity?: Accessor<RuntimeIdentity | undefined>; showBuild?: Accessor<boolean>; availableWidth?: number; frameWidth?: number; frameHeight?: number; projectRoot?: string; accountHome?: string; tabsHintDismissed?: Accessor<boolean>; onDismissTabsHint?: () => void; fontTipDismissed?: Accessor<boolean>; moduleRows?: readonly ModuleRow[]; branchName?: Accessor<string | undefined>; modelLabel?: Accessor<string | undefined>; profileName?: Accessor<string | undefined>; noProviderReady?: boolean; afterFirstRender?: (result: Awaited<ReturnType<typeof testRender>>) => void | Promise<void>; releaseNotice?: Accessor<UpdateStatusView["releaseNotice"]>; onDismissReleaseNotice?: () => void }
 
 interface RenderedSpan { readonly text: string; readonly fg: { equals(other: RGBA): boolean }; readonly attributes: number }
 
@@ -45,7 +45,7 @@ async function renderSessionIntroSpans(options: RenderOptions = {}): Promise<{ f
           availableWidth: () => options.availableWidth ?? 90,
           noProviderReady: () => options.noProviderReady ?? false,
           branchName: options.branchName ?? (() => "main"),
-          tabsHintDismissed: () => options.tabsHintDismissed ?? false,
+          tabsHintDismissed: options.tabsHintDismissed ?? (() => false),
           onDismissTabsHint: options.onDismissTabsHint ?? (() => {}),
           fontTipDismissed: options.fontTipDismissed ?? (() => false),
           releaseNotice: options.releaseNotice === undefined ? undefined : { notice: options.releaseNotice, dismiss: options.onDismissReleaseNotice ?? (() => {}) },
@@ -57,15 +57,10 @@ async function renderSessionIntroSpans(options: RenderOptions = {}): Promise<{ f
 
   try {
     await result.renderOnce()
-    options.afterFirstRender?.()
-    if (options.clickTabsHintDismiss) await clickTabsHintDismiss(result)
-    if (options.clickReleaseNoticeDismiss) {
-      const lines = result.captureCharFrame().split("\n")
-      const y = lines.findIndex((line) => line.includes("Updated to"))
-      if (y < 0) throw new Error("release notice is not rendered")
-      await result.mockMouse.click(lines[y]!.trimEnd().lastIndexOf("x"), y)
+    if (options.afterFirstRender) {
+      await options.afterFirstRender(result)
+      await result.renderOnce()
     }
-    await result.renderOnce()
     const descendants = (node: Renderable): Renderable[] => [node, ...node.getChildren().flatMap(descendants)]
     const links = descendants(result.renderer.root).flatMap((node) => node instanceof TextRenderable ? node.chunks.flatMap((chunk) => chunk.link ? [chunk.link.url] : []) : [])
     return { frame: result.captureCharFrame(), spans: result.captureSpans().lines.flatMap((line) => line.spans), links }
@@ -84,7 +79,12 @@ describe("SessionIntroBlock", () => {
     const notice = { version: "0.1.2", message: "Updated to v0.1.2. Got 1 feature and 2 fixes.", url: "https://github.com/wsauret/flywheel/releases" }
     const rendered = await renderSessionIntroSpans({
       releaseNotice: () => notice,
-      clickReleaseNoticeDismiss: true,
+      afterFirstRender: async (result) => {
+        const lines = result.captureCharFrame().split("\n")
+        const y = lines.findIndex((line) => line.includes("Updated to"))
+        if (y < 0) throw new Error("release notice is not rendered")
+        await result.mockMouse.click(lines[y]!.trimEnd().lastIndexOf("x"), y)
+      },
       onDismissReleaseNotice: () => { dismissals += 1 },
       frameHeight: 24,
     })
@@ -97,10 +97,12 @@ describe("SessionIntroBlock", () => {
     expect((rendered.spans.find((span) => span.text.includes(notice.url))?.attributes ?? 0) & UNDERLINE).toBe(UNDERLINE)
     expect(rendered.links).toContain(notice.url)
     expect(dismissals).toBe(1)
-    const narrow = await renderSessionIntroSpans({ releaseNotice: () => notice, availableWidth: 28, frameWidth: 40, frameHeight: 32, tabsHintDismissed: true, fontTipDismissed: () => true })
+    const narrow = await renderSessionIntroSpans({ releaseNotice: () => notice, availableWidth: 28, frameWidth: 40, frameHeight: 32, tabsHintDismissed: () => true, fontTipDismissed: () => true })
     const lines = narrow.frame.split("\n").map((line) => line.trimEnd())
     expect(narrow.links).toContain(notice.url)
-    for (const line of lines.slice(lines.findIndex((candidate) => candidate.includes("Updated to")))) expect(displayWidth(line.trimStart())).toBeLessThanOrEqual(28)
+    const start = lines.findIndex((line) => line.includes("Updated to"))
+    expect(start).toBeGreaterThanOrEqual(0)
+    for (const line of lines.slice(start)) expect(displayWidth(line.trimStart())).toBeLessThanOrEqual(28)
   })
 
   it("updates module counts and command affordances on the same renderable", async () => {
@@ -124,38 +126,25 @@ describe("SessionIntroBlock", () => {
       expect(result.captureCharFrame()).toContain("/review")
     } finally { result.renderer.destroy() }
   })
-  it("renders the Flywheel summary and the tabs hint", async () => {
-    const frame = await renderSessionIntro()
-
-    expect(frame).toContain(">_ Flywheel (v0.0.1)")
-    expect(frame).not.toContain("session:   chat")
-    expect(frame).toContain("model:     gpt-5.5 xhigh   /model to change")
-    expect(frame).toContain("project:   ~/Documents/…/example-project/flywheel-tui")
-    expect(frame).toContain("profile:   personal   /settings to change")
-    expect(frame).toContain("Each tab is one session")
-    expect(frame).not.toContain("ctrl+n new chat")
-    expect(frame).not.toContain("? help")
-  })
-
-  it("names the /auth remedy when no model provider is ready, whatever the reason", async () => {
-    const frame = await renderSessionIntro({ noProviderReady: true, frameHeight: 20 })
+  it("distinguishes pending account details from an unconfigured model and names the /auth remedy", async () => {
+    const [modelLabel, setModelLabel] = createSignal<string>()
+    const frame = await renderSessionIntro({
+      modelLabel, profileName: () => undefined, noProviderReady: true, frameHeight: 20,
+      afterFirstRender: (result) => {
+        expect(result.captureCharFrame()).not.toContain("model:")
+        setModelLabel("not configured")
+      },
+    })
+    expect(frame).not.toContain("profile:")
+    expect(frame).toContain("model:     not configured   /model to change")
     expect(frame.replace(/[│\s]+/g, " ")).toContain("No model provider is ready; run `/auth` to set one up.")
-  })
-
-  it("leaves the profile line out when the card names no profile", async () => {
-    expect(await renderSessionIntro({ profileName: () => undefined })).not.toContain("profile:")
-  })
-
-  it("distinguishes a pending model label from a resolved unconfigured default", async () => {
-    expect(await renderSessionIntro({ modelLabel: () => undefined })).not.toContain("model:")
-    expect(await renderSessionIntro({ modelLabel: () => "not configured" })).toContain("model:     not configured   /model to change")
   })
 
   it("updates the branch when Git HEAD changes", async () => {
     const [branchName, setBranchName] = createSignal<string | undefined>("main")
     const frame = await renderSessionIntro({
       branchName,
-      afterFirstRender: () => setBranchName("feature/reactive-branch"),
+      afterFirstRender: () => { setBranchName("feature/reactive-branch") },
     })
 
     expect(frame).toContain("branch:    feature/reactive-branch")
@@ -165,27 +154,24 @@ describe("SessionIntroBlock", () => {
   it("shows the live backend identity, the build only when enabled, and no version before identity arrives", async () => {
     const [identity, setIdentity] = createSignal<RuntimeIdentity | undefined>(undefined)
     const [showBuild, setShowBuild] = createSignal(false)
-    expect(await renderSessionIntro({ runtimeIdentity: identity, showBuild })).not.toContain("(v")
-    const swapped = await renderSessionIntro({
-      runtimeIdentity: identity,
-      showBuild,
-      afterFirstRender: () => { setIdentity({ version: "0.0.10", buildId: "3029f1abdeadbeef" }) },
-    })
-    expect(swapped).toContain(">_ Flywheel (v0.0.10)")
-    const built = await renderSessionIntro({
-      runtimeIdentity: identity,
-      showBuild,
-      afterFirstRender: () => { setShowBuild(true) },
-    })
-    expect(built).toContain(">_ Flywheel (v0.0.10 build 3029f1ab)")
-    const narrow = await renderSessionIntro({ runtimeIdentity: identity, showBuild, availableWidth: 28, frameWidth: 40, frameHeight: 24 })
-    expect(narrow).toContain("3029f1ab)")
+    const runtime = { version: "0.0.10", buildId: "3029f1abdeadbeef" }
     const unavailable = await renderSessionIntro({
       runtimeIdentity: identity,
       showBuild,
-      afterFirstRender: () => { setIdentity({ version: "0.0.10", buildId: null }) },
+      afterFirstRender: async (result) => {
+        expect(result.captureCharFrame()).not.toContain("(v")
+        setIdentity(runtime)
+        await result.renderOnce()
+        expect(result.captureCharFrame()).toContain(">_ Flywheel (v0.0.10)")
+        setShowBuild(true)
+        await result.renderOnce()
+        expect(result.captureCharFrame()).toContain(">_ Flywheel (v0.0.10 build 3029f1ab)")
+        setIdentity({ version: "0.0.10", buildId: null })
+      },
     })
     expect(unavailable).toContain(">_ Flywheel (v0.0.10 build unavailable)")
+    const narrow = await renderSessionIntro({ runtimeIdentity: () => runtime, showBuild, availableWidth: 28, frameWidth: 40, frameHeight: 24 })
+    expect(narrow).toContain("3029f1ab)")
   })
 
   it("collapses and abbreviates Windows home paths", async () => {
@@ -197,18 +183,32 @@ describe("SessionIntroBlock", () => {
     expect(frame).toContain("project:   ~\\Documents\\…\\example-project\\flywheel-tui")
   })
 
-  it("hides the tabs hint once it is dismissed", async () => {
-    const frame = await renderSessionIntro({ tabsHintDismissed: true })
-
+  it("shows the Flywheel summary and dismisses only the tabs hint on click", async () => {
+    const [dismissed, setDismissed] = createSignal(false)
+    let dismissals = 0
+    const frame = await renderSessionIntro({
+      tabsHintDismissed: dismissed,
+      afterFirstRender: async (result) => {
+        const initial = result.captureCharFrame()
+        expect(initial).toContain(">_ Flywheel (v0.0.1)")
+        expect(initial).not.toContain("session:   chat")
+        expect(initial).toContain("model:     gpt-5.5 xhigh   /model to change")
+        expect(initial).toContain("project:   ~/Documents/…/example-project/flywheel-tui")
+        expect(initial).toContain("profile:   personal   /settings to change")
+        expect(initial).toContain("Each tab is one session")
+        expect(initial).not.toContain("ctrl+n new chat")
+        expect(initial).not.toContain("? help")
+        const lines = initial.split("\n")
+        const y = lines.findIndex((line) => line.includes("Each tab is one session"))
+        const x = lines[y]?.trimEnd().lastIndexOf("x") ?? -1
+        if (x < 0) throw new Error("tabs hint dismiss button not rendered")
+        await result.mockMouse.click(x, y)
+      },
+      onDismissTabsHint: () => { dismissals += 1; setDismissed(true) },
+    })
+    expect(dismissals).toBe(1)
     expect(frame).toContain(">_ Flywheel (v0.0.1)")
     expect(frame).not.toContain("Each tab is one session")
-  })
-
-  it("dismisses the tabs hint from its x button", async () => {
-    let dismissals = 0
-    await renderSessionIntro({ clickTabsHintDismiss: true, onDismissTabsHint: () => { dismissals += 1 } })
-
-    expect(dismissals).toBe(1)
   })
 
   it("wraps the tabs hint and its x button to the welcome card width", async () => {
@@ -224,21 +224,17 @@ describe("SessionIntroBlock", () => {
     }
   })
 
-  it("renders a module command row in the kernel's command grammar with the command in the primary colour", async () => {
-    const { frame, spans } = await renderSessionIntroSpans({ moduleRows: [{ id: "papercuts", label: "papercuts", value: "10 logged", action: { kind: "command", id: "papercuts" } }] })
+  it("distinguishes module commands, values, hints and warnings by colour", async () => {
+    const { frame, spans } = await renderSessionIntroSpans({ moduleRows: [
+      { id: "papercuts", label: "papercuts", value: "10 logged", action: { kind: "command", id: "papercuts" } },
+      { id: "definition-overrides", label: "overrides", value: "2 with upstream updates", hint: "ask to review them" },
+      { id: "synthetic", label: "bench", value: "1 failing", tone: "warning" },
+    ] })
 
     expect(frame).toContain("papercuts: 10 logged   /papercuts")
     expect(frame.match(/papercuts:/g)).toHaveLength(1)
     expect(spans.find((span) => span.text.includes("/papercuts"))?.fg.equals(theme.primary)).toBe(true)
     expect(spans.find((span) => span.text.includes("10 logged"))?.fg.equals(theme.text)).toBe(true)
-  })
-
-  it("renders a hinted module row dim after the value and a warning tone in the warning colour", async () => {
-    const { frame, spans } = await renderSessionIntroSpans({ moduleRows: [
-      { id: "definition-overrides", label: "overrides", value: "2 with upstream updates", hint: "ask to review them" },
-      { id: "synthetic", label: "bench", value: "1 failing", tone: "warning" },
-    ] })
-
     expect(frame).toContain("overrides: 2 with upstream updates   ask to review them")
     expect(frame).toContain("bench:     1 failing")
     expect(spans.find((span) => span.text.includes("ask to review them"))?.fg.equals(theme.textMuted)).toBe(true)
@@ -254,12 +250,3 @@ describe("SessionIntroBlock", () => {
     expect(row).toContain("/papercuts")
   })
 })
-
-/** Clicks the "x" that ends the first line of the tabs hint. */
-async function clickTabsHintDismiss(result: Awaited<ReturnType<typeof testRender>>): Promise<void> {
-  const lines = result.captureCharFrame().split("\n")
-  const y = lines.findIndex((line) => line.includes("Each tab is one session"))
-  const x = lines[y]?.trimEnd().lastIndexOf("x") ?? -1
-  if (y < 0 || x < 0) throw new Error("tabs hint dismiss button not rendered")
-  await result.mockMouse.click(x, y)
-}

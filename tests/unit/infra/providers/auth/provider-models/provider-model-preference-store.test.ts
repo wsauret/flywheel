@@ -196,34 +196,38 @@ describe("provider model preference store", () => {
     const access = await new AuthProfileStore(root).create("work", "Work");
     const account = { kind: "singleton" as const, providerId: "openai_api" };
     const accounts = [account];
+    const key = accessProviderAccountKey(account);
+    const catalogs = new Map([[key, { account, effectiveModelIds: ["gpt-5"], catalogModelIds: ["gpt-5", "gpt-5-mini"] }]]);
 
     await setProviderAutoEnableNewModels(
       access,
       account.providerId,
       false,
-      new Map([[accessProviderAccountKey(account), { account, effectiveModelIds: ["gpt-5"], catalogModelIds: ["gpt-5", "gpt-5-mini"] }]]),
+      catalogs,
       accounts,
       { auth: authStoreRevision(access), preferences: providerModelPreferencesRevision(access) },
     );
-    expect(readProviderModelPreferences(access, new Map()).accounts.get(accessProviderAccountKey(account))).toMatchObject({
+    const manual = readProviderModelPreferences(access, new Map());
+    expect(manual.accounts.get(key)).toMatchObject({
       enabled: new Set(["gpt-5"]),
       disabled: new Set(["gpt-5-mini"]),
     });
-    expect(readProviderModelPreferences(access, new Map()).manualProviders).toEqual(new Set([account.providerId]));
+    expect(manual.manualProviders).toEqual(new Set([account.providerId]));
 
     await setProviderAutoEnableNewModels(
       access,
       account.providerId,
       true,
-      new Map([[accessProviderAccountKey(account), { account, effectiveModelIds: ["gpt-5"], catalogModelIds: ["gpt-5", "gpt-5-mini"] }]]),
+      catalogs,
       accounts,
       { auth: authStoreRevision(access), preferences: providerModelPreferencesRevision(access) },
     );
-    expect(readProviderModelPreferences(access, new Map()).accounts.get(accessProviderAccountKey(account))).toMatchObject({
+    const automatic = readProviderModelPreferences(access, new Map());
+    expect(automatic.accounts.get(key)).toMatchObject({
       enabled: new Set(),
       disabled: new Set(["gpt-5-mini"]),
     });
-    expect(readProviderModelPreferences(access, new Map()).manualProviders).toEqual(new Set());
+    expect(automatic.manualProviders).toEqual(new Set());
     access.close();
   });
 
@@ -231,10 +235,17 @@ describe("provider model preference store", () => {
     const root = temporaryDirectory("model-preferences-aliases-");
     const access = await new AuthProfileStore(root).create("work", "Work");
     const path = join(authDir(root, "work"), "model-preferences.json");
-    writeFileSync(path, '{"version":2,"accounts":[{"account":{"kind":"singleton","providerId":"anthropic_api"},"disabled":["claude-fable-5-1"]}]}');
-    expect(readProviderModelPreferences(access, new Map([[accessProviderAccountKey({ kind: "singleton", providerId: "anthropic_api" }), aliases]])).accounts.values().next().value?.disabled).toEqual(new Set(["claude-fable-5.1"]));
+    const bytes = '{"version":2,"accounts":[{"account":{"kind":"singleton","providerId":"anthropic_api"},"disabled":["claude-fable-5-1"]}]}';
+    writeFileSync(path, bytes);
     const account = { kind: "singleton" as const, providerId: "anthropic_api" };
-    const indexes = new Map([[accessProviderAccountKey(account), aliases]]);
+    const key = accessProviderAccountKey(account);
+    const indexes = new Map([[key, aliases]]);
+    expect(readProviderModelPreferences(access, indexes).accounts.get(key)?.disabled).toEqual(new Set(["claude-fable-5.1"]));
+    const preview = await loadAndMigrateProviderModelPreferences(access, "same", [account], () => "same", indexes, "read-only");
+    expect(preview?.accounts.get(key)?.disabled).toEqual(new Set(["claude-fable-5.1"]));
+    expect(readFileSync(path, "utf8")).toBe(bytes);
+    expect(access.readFile("model-preferences-v5.json", 4096)).toBeUndefined();
+
     await loadAndMigrateProviderModelPreferences(access, "same", [account], () => "same", indexes);
     expect(readFileSync(join(access.authDirectory, "model-preferences-v5.json"), "utf8")).toContain('"claude-fable-5.1"');
     expect(readFileSync(join(access.authDirectory, "model-preferences-v5.json"), "utf8")).not.toContain('"claude-fable-5-1"');
@@ -328,7 +339,7 @@ describe("provider model preference store", () => {
     '{"version":5,"manualProviders":["openrouter","openrouter"],"accounts":[]}',
     '{"version":5,"manualProviders":["bad id"],"accounts":[]}',
     '{"version":5,"manualProviders":[42],"accounts":[]}',
-    '{"version":5,"autoEnableNewModels":false,"accounts":[]}',
+    '{"version":5,"autoEnableNewModels":false,"manualProviders":[],"accounts":[]}',
     '{"version":5,"accounts":[]}',
   ])("rejects malformed state without changing its bytes: %s", async (malformed) => {
     const root = temporaryDirectory("model-preferences-malformed-");
@@ -377,34 +388,22 @@ describe("provider model preference store", () => {
     const root = temporaryDirectory("model-preferences-migrate-");
     const access = await new AuthProfileStore(root).create("work", "Work");
     const path = join(authDir(root, "work"), "model-preferences.json");
-    writeFileSync(path, '{"version":1,"providers":{"chatgpt":{"disabled":["gpt-5"]}}}');
+    const bytes = '{"version":1,"providers":{"chatgpt":{"disabled":["gpt-5"]}}}';
+    writeFileSync(path, bytes);
     const accounts = [
       { kind: "subscription" as const, providerId: "chatgpt", instanceId: "first" },
       { kind: "subscription" as const, providerId: "chatgpt", instanceId: "second" },
     ];
-    const migrated = await loadAndMigrateProviderModelPreferences(access, "same", accounts, () => "same", new Map());
-    expect([...migrated!.accounts.keys()]).toEqual(accounts.map(accessProviderAccountKey));
-    expect(readFileSync(join(access.authDirectory, "model-preferences-v5.json"), "utf8")).toContain('"version": 5');
-    access.close();
-  });
-
-  test.each([
-    ["legacy", '{"version":1,"providers":{"chatgpt":{"disabled":["gpt-5"]}}}'],
-    ["noncanonical", '{"version":2,"accounts":[{"account":{"kind":"singleton","providerId":"anthropic_api"},"disabled":["claude-fable-5-1"]}]}'],
-  ])("decodes %s preferences without changing access-only bytes", async (_name, bytes) => {
-    const root = temporaryDirectory("model-preferences-read-only-");
-    const access = await new AuthProfileStore(root).create("work", "Work");
-    const path = join(authDir(root, "work"), "model-preferences.json");
-    writeFileSync(path, bytes);
-    const account = bytes.includes("chatgpt")
-      ? { kind: "subscription" as const, providerId: "chatgpt", instanceId: "first" }
-      : { kind: "singleton" as const, providerId: "anthropic_api" };
-    const indexes = new Map([[accessProviderAccountKey(account), aliases]]);
-
-    const preferences = await loadAndMigrateProviderModelPreferences(access, "same", [account], () => "same", indexes, "read-only");
-
-    expect(preferences?.accounts.get(accessProviderAccountKey(account))?.disabled).toEqual(new Set([bytes.includes("chatgpt") ? "gpt-5" : "claude-fable-5.1"]));
+    const preview = await loadAndMigrateProviderModelPreferences(access, "same", accounts, () => "same", new Map(), "read-only");
+    expect([...preview!.accounts.keys()]).toEqual(accounts.map(accessProviderAccountKey));
+    for (const account of accounts) {
+      expect(preview?.accounts.get(accessProviderAccountKey(account))?.disabled).toEqual(new Set(["gpt-5"]));
+    }
     expect(readFileSync(path, "utf8")).toBe(bytes);
+    expect(access.readFile("model-preferences-v5.json", 4096)).toBeUndefined();
+    const migrated = await loadAndMigrateProviderModelPreferences(access, "same", accounts, () => "same", new Map());
+    expect(migrated).toEqual(preview);
+    expect(readFileSync(join(access.authDirectory, "model-preferences-v5.json"), "utf8")).toContain('"version": 5');
     access.close();
   });
 

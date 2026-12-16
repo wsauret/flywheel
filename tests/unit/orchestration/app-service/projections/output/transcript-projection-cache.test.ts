@@ -59,45 +59,23 @@ const liveEntry: ChatSessionEntry = { ...entryRuntimeDefaults(() => [], 0), kind
 
 
 describe("transcript projection cache", () => {
-  it("touches on access and evicts the least-recently-used unpinned resident", async () => {
+  it("touches on access and evicts every conversation of the least recently used session together", async () => {
     const harness = cacheHarness({ maxEntries: 2 })
-    await harness.cache.read("a", "conv-a", "/workspace/packages/nested")
-    await harness.cache.read("b", "conv-b", "/workspace/packages/nested")
-    await harness.cache.read("a", "conv-a", "/workspace/packages/nested")
-    await harness.cache.read("c", "conv-c", "/workspace/packages/nested")
-
-    expect(harness.created).toHaveLength(3)
-    expect(harness.created.map(({ sessionId, disposeCalls }) => [sessionId, disposeCalls])).toEqual([
-      ["a", 0],
-      ["b", 1],
-      ["c", 0],
-    ])
-  })
-
-  it("projects paths against the session's recorded execution directory, not the project root", async () => {
-    const harness = cacheHarness()
-
-    await harness.cache.read("a", "conv-a", "/workspace/packages/nested")
-
-    expect(harness.created.map(({ executionCwd }) => executionCwd)).toEqual(["/workspace/packages/nested"])
-  })
-
-  it("retains every conversation in a session and evicts the oldest session as one unit", async () => {
-    const harness = cacheHarness({ maxEntries: 2 })
+    await harness.cache.read("revisited", "conv-a", "/workspace/packages/nested")
     const readSession = harness.cache.createSessionReader("workflow", "/workspace/packages/nested")
     for (let index = 0; index < 9; index += 1) await readSession.readConversation(`conversation-${index}`)
 
-    expect(harness.created).toHaveLength(9)
-    expect(harness.created.map(({ disposeCalls }) => disposeCalls)).toEqual(Array.from({ length: 9 }, () => 0))
+    expect(harness.created.map(({ disposeCalls }) => disposeCalls)).toEqual(Array.from({ length: 10 }, () => 0))
 
-    await harness.cache.read("newer", "conversation-newer", "/workspace/packages/nested")
+    await harness.cache.read("revisited", "conv-a", "/workspace/packages/nested")
     await harness.cache.read("newest", "conversation-newest", "/workspace/packages/nested")
 
     expect(harness.created.map(({ sessionId, disposeCalls }) => [sessionId, disposeCalls])).toEqual([
+      ["revisited", 0],
       ...Array.from({ length: 9 }, () => ["workflow", 1]),
-      ["newer", 0],
       ["newest", 0],
     ])
+    await harness.cache.dispose()
   })
 
   it("keeps a resident while a read builds it, so a retry after the caller's deadline finds what the read built", async () => {

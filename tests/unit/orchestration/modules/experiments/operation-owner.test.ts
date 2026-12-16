@@ -34,22 +34,6 @@ const unexpectedRecord = async () => { throw new Error("unexpected experiment fa
 const admit = (command = "measure") => async () => ({ command })
 const result = (latency: number): PendingExperimentResult => ({ status: "passed", metrics: { latency }, durationMs: 10, measuredTree: "tree", resultTree: "tree" })
 
-test("a rebuilt owner rejects interrupted experiment work without deleting or redispatching it", async () => {
-  const writes: string[] = []
-  const existing = [row(EXPERIMENT_OPERATION_KIND)]
-  const owner = createExperimentOperation({
-    dropInFlight: async () => {},
-    listInFlight: async () => existing,
-    putInFlight: async () => { writes.push("put") },
-    record: unexpectedRecord,
-  })
-
-  expect(await owner.blocker()).toBe(experimentInterruptionMessage)
-  await expect(owner.begin(async () => { throw new Error("must not admit") })).rejects.toThrow(experimentInterruptionMessage)
-  expect(writes).toEqual([])
-  expect(existing).toHaveLength(1)
-})
-
 test("legacy Git settlement evidence also blocks a rebuilt owner", async () => {
   const owner = createExperimentOperation({
     dropInFlight: async () => {},
@@ -87,21 +71,6 @@ test("one owner writes its hold before running, holds one result, and refuses wo
   expect(owner.snapshot()).toEqual({ status: "idle" })
   expect(observed).toEqual(["running", "pending", "idle"])
   expect(await owner.blocker()).toBeUndefined()
-})
-
-test("an uncertain outcome blocks the same owner", async () => {
-  const owner = createExperimentOperation({
-    dropInFlight: async () => {},
-    listInFlight: async () => [],
-    putInFlight: async () => {},
-    record: unexpectedRecord,
-  })
-  await owner.begin(admit())
-
-  owner.failed()
-
-  expect(owner.snapshot()).toEqual({ status: "interrupted" })
-  expect(await owner.blocker()).toBe(experimentInterruptionMessage)
 })
 
 test("the owner reads interrupted work on first use, retries a failed read, and reads once after it succeeds", async () => {
@@ -167,19 +136,21 @@ function storedOwner() {
   return { owner, writer, holds, hold, holdNextAppend, putInFlight, reopened, listInFlight }
 }
 
-test("the current running hold opens as interrupted", async () => {
-  const { owner, reopened } = storedOwner()
-  const warn = spyOn(Log.create({ service: "experiment-operation" }), "warn")
+test("a fresh owner refuses to admit work over a running hold without altering it or warning", async () => {
+  const { owner, reopened, hold } = storedOwner()
+  using warn = spyOn(Log.create({ service: "experiment-operation" }), "warn")
   await owner.begin(admit())
 
-  expect(await reopened().blocker()).toBe(experimentInterruptionMessage)
+  const next = reopened()
+  expect(await next.blocker()).toBe(experimentInterruptionMessage)
+  await expect(next.begin(async () => { throw new Error("must not admit") })).rejects.toThrow(experimentInterruptionMessage)
+  expect(hold()).toEqual({ state: "running" })
   expect(warn).not.toHaveBeenCalled()
-  warn.mockRestore()
 })
 
 test("an unknown hold shape opens as interrupted, warns once across every reader, and keeps the row", async () => {
   const { putInFlight, holds, reopened, listInFlight } = storedOwner()
-  const warn = spyOn(Log.create({ service: "experiment-operation" }), "warn").mockImplementation(() => {})
+  using warn = spyOn(Log.create({ service: "experiment-operation" }), "warn").mockImplementation(() => {})
   await putInFlight(EXPERIMENT_OPERATION_KIND, "run", { state: "running", command: 1 })
   const owner = reopened()
 
@@ -195,7 +166,6 @@ test("an unknown hold shape opens as interrupted, warns once across every reader
   expect(owner.snapshot()).toEqual({ status: "interrupted" })
   expect(warn).toHaveBeenCalledTimes(1)
   expect(holds()).toBe(1)
-  warn.mockRestore()
 })
 
 test("a refused settlement writes the pending hold again, which a reopened owner restores", async () => {

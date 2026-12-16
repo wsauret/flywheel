@@ -1,20 +1,19 @@
-/** @jsxImportSource @opentui/solid */
+import { expect, it } from "bun:test"
+import flywheelTheme from "../../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
+import { resolveTheme } from "../../../../../../src/tui/context/theme/resolve.js"
+import { createDraftCache } from "../../../../../../src/tui/components/composer/create-draft-cache.js"
+import { mountPrompt } from "../prompt-area-fixture.js"
 
-import { describe, expect, it } from "bun:test"
-import { readFileSync } from "node:fs"
-import { join } from "node:path"
-
-const composerSource = readFileSync(join(import.meta.dir, "../../../../../../src/tui/components/composer/frame/composer-frame.tsx"), "utf8")
-
-describe("Composer text entry", () => {
-  it("configures the native textarea from the shared text-entry bindings", () => {
-    expect(composerSource).toContain("NATIVE_TEXT_ENTRY_KEY_BINDINGS")
-    expect(composerSource).toContain("keyBindings={NATIVE_TEXT_ENTRY_KEY_BINDINGS}")
-    expect(composerSource).not.toContain("promptEditActionForKey")
-  })
-
-  it("uses resolver-owned selection colors", () => {
-    expect(composerSource).toContain("selectionBg={props.theme.selectionBackground}")
-    expect(composerSource).toContain("selectionFg={props.theme.selectionForeground}")
-  })
+it("selects the whole draft with Ctrl+Shift+A in the theme's selection colors", async () => {
+  const theme = resolveTheme(flywheelTheme, "dark")
+  const prompt = await mountPrompt({ draftCache: createDraftCache(), foregroundId: () => "chat", kittyKeyboard: true })
+  try {
+    await prompt.renderOnce()
+    await prompt.mockInput.pasteBracketedText("hello")
+    prompt.mockInput.pressKey("a", { ctrl: true, shift: true })
+    await prompt.renderOnce()
+    const selected = prompt.captureSpans().lines.flatMap((line) => line.spans).filter((span) => span.bg.equals(theme.selectionBackground))
+    expect(selected.map((span) => span.text).join("")).toBe("hello")
+    expect(selected.every((span) => span.fg.equals(theme.selectionForeground))).toBe(true)
+  } finally { prompt.renderer.destroy() }
 })

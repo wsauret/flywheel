@@ -1,6 +1,8 @@
 /** @jsxImportSource @opentui/solid */
 
 import { describe, expect, it } from "bun:test"
+import { createSignal } from "solid-js"
+import type { AuthView } from "../../../../../src/tui/modals/auth/auth-modal-options.js"
 
 const [{ testRender }, { createComponent }, { ThemeProvider }, { AuthModal }] = await Promise.all([
   import("../../../../helpers/tui-render.js"),
@@ -61,30 +63,28 @@ describe("AuthModal device-code view", () => {
 describe("AuthModal browser login view", () => {
   it("shows the whole sign-in page link and a field for the code that the page shows", async () => {
     const url = "https://claude.com/cai/oauth/authorize?code=true&client_id=client-id&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&state=state-value"
-    const render = async (submitted: boolean) => {
-      const result = await testRender(() => createComponent(ThemeProvider, {
-        mode: "dark",
-        get children() {
-          return createComponent(AuthModal, { onAnswerLoginQuestion: () => {}, view: { kind: "browser-auth", providerId: "claude_agent_sdk", label: "Anthropic Subscription", url, ...(submitted ? { submitted: true as const } : {}) }, rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp })
-        },
-      }), { width: 60, height: 24 })
-      await result.renderOnce()
-      return result
-    }
-    const waiting = await render(false)
-    const checking = await render(true)
+    const login = { kind: "browser-auth", providerId: "claude_agent_sdk", label: "Anthropic Subscription", url } as const
+    const [view, setView] = createSignal<AuthView>(login)
+    const result = await testRender(() => createComponent(ThemeProvider, {
+      mode: "dark",
+      get children() {
+        return createComponent(AuthModal, { onAnswerLoginQuestion: noOp, get view() { return view() }, rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp })
+      },
+    }), { width: 60, height: 24 })
     try {
-      const frame = waiting.captureCharFrame()
+      await result.renderOnce()
+      const frame = result.captureCharFrame()
       expect(frame.replace(/[│\s]/g, "")).toContain(url)
       expect(frame.replace(/[│\s]+/g, " ")).toContain("If the page shows a code, paste it here.")
       expect(frame).toContain("Code or address")
       expect(frame).toContain("enter finish login")
-      const after = checking.captureCharFrame()
+      setView({ ...login, submitted: true })
+      await result.renderOnce()
+      const after = result.captureCharFrame()
       expect(after).toContain("Finishing login…")
       expect(after).not.toContain("Code or address")
     } finally {
-      waiting.renderer.destroy()
-      checking.renderer.destroy()
+      result.renderer.destroy()
     }
   })
 })

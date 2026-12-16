@@ -1,14 +1,10 @@
-import { describe, expect, it } from "bun:test";
-import type { ConversationMessage } from "../../../../src/infra/providers/llm/conversation/conversation-message.js";
+import { beforeEach, describe, expect, it } from "bun:test";
 import { buildSessionContext } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-context";
 import type { MessageEntry, ConversationEntry } from "../../../../src/orchestration/session/conversation/conversation-entry-types";
 
-let nowCounter = 0;
+import { nextTimestamp, resetTimestamps } from "./_conversation-tree-entries";
 
-function nextTimestamp(): string {
-  nowCounter += 1;
-  return new Date(2026, 4, 21, 0, 0, 0, nowCounter).toISOString();
-}
+beforeEach(resetTimestamps);
 
 function message(parentId: string | null, id: string, messageBody: MessageEntry["message"]): ConversationEntry {
   return { kind: "message", id, parentId, timestamp: nextTimestamp(), message: messageBody };
@@ -30,11 +26,6 @@ function toolResult(parentId: string | null, id: string, toolUseId: string, text
   return message(parentId, id, { kind: "toolResult", toolUseId, content: [{ type: "text", text }] });
 }
 
-function asToolResult(entry: ConversationMessage | undefined): Extract<ConversationMessage, { kind: "toolResult" }> {
-  if (entry?.kind !== "toolResult") throw new Error("expected toolResult message");
-  return entry;
-}
-
 describe("buildSessionContext tool adjacency", () => {
   it("accepts parallel tool_use blocks followed by a matching toolResult run", () => {
     const ask = userText(null, "11111111", "find both");
@@ -53,16 +44,15 @@ describe("buildSessionContext tool adjacency", () => {
 
     const context = buildSessionContext([ask, assistant, resultA, resultB, answer, followUp]);
     expect(context.messages.map((entry) => entry.kind)).toEqual(["user", "assistant", "toolResult", "toolResult", "assistant", "user"]);
-    const assistantContent = context.messages[1]?.content;
-    if (!Array.isArray(assistantContent)) throw new Error("expected assistant blocks");
-    expect(assistantContent.filter((block) => block.type === "tool_use").map((block) => block.id)).toEqual([
-      "tool_a",
-      "tool_b",
+    expect(context.messages[1]?.content).toEqual([
+      { type: "text", text: "Checking both." },
+      toolUse("tool_a", "alpha"),
+      toolUse("tool_b", "beta"),
     ]);
-    expect(asToolResult(context.messages[2]).toolUseId).toBe("tool_a");
-    expect(asToolResult(context.messages[3]).toolUseId).toBe("tool_b");
-    expect(asToolResult(context.messages[2]).interrupted).toBeUndefined();
-    expect(asToolResult(context.messages[3]).interrupted).toBeUndefined();
+    expect(context.messages.slice(2, 4)).toEqual([
+      { kind: "toolResult", toolUseId: "tool_a", content: [{ type: "text", text: "alpha result" }] },
+      { kind: "toolResult", toolUseId: "tool_b", content: [{ type: "text", text: "beta result" }] },
+    ]);
   });
 
   it("refuses to read fragmented tool exchanges instead of repairing them", () => {
@@ -104,6 +94,6 @@ describe("buildSessionContext tool adjacency", () => {
     const resultA = toolResult("22222222", "33333333", "tool_a", "alpha result");
 
     expect(buildSessionContext([ask, assistant, resultA], { allowAssistantTail: true }).messages.map((entry) => entry.kind)).toEqual(["user", "assistant", "toolResult"]);
-    expect(() => buildSessionContext([ask, assistant, resultA])).toThrow();
+    expect(() => buildSessionContext([ask, assistant, resultA])).toThrow("missing=[tool_b], unexpected=[]");
   });
 });

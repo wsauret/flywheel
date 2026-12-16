@@ -53,7 +53,7 @@ function openTabs(deps: { sessions: () => readonly SessionCatalogRow[]; openSess
 }
 
 describe("createTabState", () => {
-  it("phase15a pending tabs share tab order but never read runtime session state", () => {
+  it("pending tabs share tab order but never read runtime session state", () => {
     createRoot((dispose) => {
       const [foregroundTarget, setForegroundTarget] = createSignal<ForegroundTarget>()
       const reads: string[] = []
@@ -76,11 +76,12 @@ describe("createTabState", () => {
       dispose()
     })
   })
-  it("derives isBusy from status cache and the mark from the project's sets per session, in tab order", () => {
+  it("keeps busy state independent of chat marks when a question clears and background work starts", () => {
     createRoot((dispose) => {
       const [marks, setMarks] = createSignal<ReadonlyMap<string, ChatMark>>(new Map([["a", "unread"], ["b", "question"], ["c", "stopped"]]))
       const [statuses, setStatuses] = createStore<StatusesById>({})
       setStatuses("a", { activity: "generating", activeSubagentCount: 0, waitingOnBackgroundWork: false })
+      setStatuses("b", { activity: "awaiting_user", activeSubagentCount: 0, waitingOnBackgroundWork: false })
 
       const tabs = openTabs({
         sessions: () => [catalogRow({ id: "a" }), catalogRow({ id: "b" }), catalogRow({ id: "c" })],
@@ -95,47 +96,14 @@ describe("createTabState", () => {
         ["c", false, "stopped"],
       ])
       setMarks(new Map())
-      expect(tabs().map((t) => [t.id, t.mark])).toEqual([["a", undefined], ["b", undefined], ["c", undefined]])
-      dispose()
-    })
-  })
-
-  it("treats awaiting_user with an open question as blocked but not busy", () => {
-    createRoot((dispose) => {
-      const tabs = openTabs({
-        sessions: () => [catalogRow({ id: "a" })],
-        openSessionIds: ["a"],
-        signals: makeSignals(
-          () => "question",
-          () => ({ activity: "awaiting_user", activeSubagentCount: 0, waitingOnBackgroundWork: false }),
-        ),
-      })
-
-      expect(tabs().find((t) => t.id === "a")).toMatchObject({ isBusy: false, mark: "question" })
-      dispose()
-    })
-  })
-
-  it("marks busy for active subagents or background work and keeps absent questions unblocked", () => {
-    createRoot((dispose) => {
-      // An answered question leaves the waiting set at once, so "b" is absent
-      // from it rather than an answered block for the client to filter.
-      const tabs = openTabs({
-        sessions: () => [catalogRow({ id: "a" }), catalogRow({ id: "b" }), catalogRow({ id: "c" })],
-        openSessionIds: ["a", "b", "c"],
-        signals: makeSignals(
-          () => undefined,
-          (id) => {
-            if (id === "a") return { activity: "idle", activeSubagentCount: 1, waitingOnBackgroundWork: false }
-            if (id === "c") return { activity: "idle", activeSubagentCount: 0, waitingOnBackgroundWork: true }
-            return undefined
-          },
-        ),
-      })
-
-      expect(tabs().find((t) => t.id === "a")?.isBusy).toBe(true)
-      expect(tabs().find((t) => t.id === "c")?.isBusy).toBe(true)
-      expect(tabs().find((t) => t.id === "b")?.mark).toBeUndefined()
+      setStatuses("a", { activity: "idle", activeSubagentCount: 1, waitingOnBackgroundWork: false })
+      setStatuses("b", { activity: "idle", activeSubagentCount: 0, waitingOnBackgroundWork: false })
+      setStatuses("c", { activity: "idle", activeSubagentCount: 0, waitingOnBackgroundWork: true })
+      expect(tabs().map((t) => [t.id, t.isBusy, t.mark])).toEqual([
+        ["a", true, undefined],
+        ["b", false, undefined],
+        ["c", true, undefined],
+      ])
       dispose()
     })
   })

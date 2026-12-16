@@ -33,7 +33,7 @@ describe("agent loop input wait reservations", () => {
     const consumed: AgentLoopInput[] = []
     // The wait asked for 3600 seconds, and 200 of them passed before this park.
     let openWait = { expiry: { seconds: 3600, deadlineMs: Date.now() + 3_400_000 }, replyWaitIds: [] }
-    const parked = Promise.withResolvers<void>()
+    let parked = Promise.withResolvers<void>()
     const wait = waiter({
       state: () => ({ turnCount: 1, handoffWritten: false, wait: openWait }),
       prepareWaitForInput: (signal) => mailbox.prepareWaitForInput(signal),
@@ -57,19 +57,9 @@ describe("agent loop input wait reservations", () => {
     expect(timers).toHaveLength(1)
 
     openWait = { expiry: { seconds: 180, deadlineMs: Date.now() + 180_000 }, replyWaitIds: [] }
-    const secondPark = Promise.withResolvers<void>()
-    const second = waiter({
-      state: () => ({ turnCount: 2, handoffWritten: false, wait: openWait }),
-      prepareWaitForInput: (signal) => mailbox.prepareWaitForInput(signal),
-      consume: async (raw) => { consumed.push(raw); return "continue" },
-      scheduleWaitExpiry: (duration, expire) => {
-        const timer = { seconds: duration, expire, cleared: false }
-        timers.push(timer)
-        secondPark.resolve()
-        return () => { timer.cleared = true }
-      },
-    })(true, undefined)
-    await secondPark.promise
+    parked = Promise.withResolvers<void>()
+    const second = wait(true, undefined)
+    await parked.promise
     expect(timers[1]?.seconds).toBeCloseTo(180, 0)
     mailbox.enqueueNextTurn("a person's message")
     timers[1]!.expire()
@@ -85,23 +75,24 @@ describe("agent loop input wait reservations", () => {
     for (const mode of ["work", "idle", "interrupted"] as const) {
       const mailbox = new ChatTurnMailbox()
       const run = new AbortController()
-      const parked = Promise.withResolvers<void>()
+      const parked = Promise.withResolvers<{ park: string; activeBackgroundCount: number }>()
       let scheduled = 0
       let cleared = 0
       const wait = waiter({
         state: () => ({ turnCount: 1, handoffWritten: false, wait: { expiry: { seconds: 240, deadlineMs: Date.now() + 240_000 }, replyWaitIds: [] } }),
         runSignal: run.signal,
         prepareWaitForInput: (signal) => mailbox.prepareWaitForInput(signal),
-        onTurnParked: () => { parked.resolve() },
+        onTurnParked: (context) => { parked.resolve(context) },
         scheduleWaitExpiry: () => {
           scheduled++
           return () => { cleared++ }
         },
         ...(mode === "interrupted" ? { personWait: { turnEnd: "recorded" as const } } : {}),
       })(mode === "work", run.signal)
-      await parked.promise
+      const context = await parked.promise
       run.abort()
       await expect(wait).resolves.toBe("empty")
+      expect(context).toMatchObject({ park: mode === "work" ? "waiting_on_work" : mode, activeBackgroundCount: 0 })
       expect(mailbox.parked).toBe(false)
       expect(scheduled).toBe(mode === "work" ? 1 : 0)
       expect(cleared).toBe(scheduled)
@@ -154,30 +145,6 @@ describe("agent loop input wait reservations", () => {
     }
   })
 
-  it("reports every awaited background task, and a park that waits on background work, when the turn parks", async () => {
-    // Awaited tasks, or a turn that parked on its background work with no
-    // tracked task, each wait on work.
-    for (const [awaited, parkedOnBackgroundWork] of [[2, false], [0, true]] as const) {
-      let activeBackgroundCount: number | undefined
-      let park: string | undefined
-      const wait = waiter({
-        backgroundTasks: { awaitedTaskCount: () => awaited },
-        prepareWaitForInput: () => ({
-          commit: async () => null,
-          cancel: async () => {},
-        }),
-        onTurnParked: (context) => {
-          activeBackgroundCount = context.activeBackgroundCount
-          park = context.park
-        },
-      })
-
-      await expect(wait(parkedOnBackgroundWork, undefined)).resolves.toBe("empty")
-      expect(activeBackgroundCount).toBe(awaited)
-      expect(park).toBe("waiting_on_work")
-    }
-  })
-
   it("joins reservation cleanup before propagating a durable park failure", async () => {
     const parkError = new Error("durable park failed")
     const cleanup = Promise.withResolvers<void>()
@@ -221,29 +188,13 @@ describe("agent loop input wait reservations", () => {
     expect(mailbox.drainPending()).toEqual({ kind: "message", text: "kept for recovery", origin: "human" })
   })
 
-  it("a person's Resume authorizes a loop parked after an interrupt and starts a logical turn", async () => {
-    const mailbox = new ChatTurnMailbox()
-    const consumed: { kind: string; startLogicalTurn: boolean | undefined }[] = []
-    const wait = waiter({
-      prepareWaitForInput: (signal) => mailbox.prepareWaitForInput(signal),
-      consume: async (input, options) => {
-        consumed.push({ kind: input.kind, startLogicalTurn: options.startLogicalTurn })
-        return "continue"
-      },
-    })
-
-    const parked = wait(false, undefined, true)
-    mailbox.enqueueResume()
-
-    await expect(parked).resolves.toBe("continue")
-    expect(consumed).toEqual([{ kind: "resume", startLogicalTurn: true }])
-  })
-
   it("a background notification or a wake during an interrupted park folds into history, starts no turn, and the loop waits for the Resume", async () => {
     const mailbox = new ChatTurnMailbox()
     const consumed: { kind: string; startLogicalTurn: boolean | undefined }[] = []
+    const folded = Promise.withResolvers<void>()
     let resumed = 0
     const wait = waiter({
+      onTurnParked: () => { if (consumed.length === 2) folded.resolve() },
       prepareWaitForInput: (signal) => mailbox.prepareWaitForInput(signal),
       onTurnResumed: () => { resumed += 1 },
       consume: async (input, options) => {
@@ -254,10 +205,8 @@ describe("agent loop input wait reservations", () => {
 
     mailbox.enqueueSilentSystem("A background task finished.")
     mailbox.enqueueWake()
-    let settled = false
-    const parked = wait(false, undefined, true).then((result) => { settled = true; return result })
-    await Bun.sleep(1)
-    expect(settled).toBe(false)
+    const parked = wait(false, undefined, true)
+    await folded.promise
     expect(resumed).toBe(0)
     expect(consumed).toEqual([{ kind: "message", startLogicalTurn: false }, { kind: "wake", startLogicalTurn: false }])
 
@@ -267,44 +216,32 @@ describe("agent loop input wait reservations", () => {
     expect(consumed.at(-1)).toEqual({ kind: "resume", startLogicalTurn: true })
   })
 
-  it("after an interrupt, a message from a session and a message with no origin fold into history without a request, in both input sources", async () => {
+  it("folds peer messages and visible nudges after an interrupt without starting a turn", async () => {
     const fromParent = { text: "from the parent", producer: { kind: "session" as const, sessionId: "parent", conversationId: "parent-conversation", toolUseId: "call-1", hop: 0 } }
     const { WorkflowInjectionQueue } = await import("../../../../../src/orchestration/workflow-host/execution/injection-queue.js")
     const queue = new WorkflowInjectionQueue()
     const mailbox = new ChatTurnMailbox()
-    const sources: readonly { readonly name: string; readonly source: Pick<ChatTurnMailbox, "prepareWaitForInput">; readonly enqueue: () => void }[] = [
-      { name: "chat mailbox", source: mailbox, enqueue: () => { mailbox.enqueueNextTurn(fromParent) } },
-      { name: "injection queue", source: queue, enqueue: () => { queue.enqueueMessage(fromParent); queue.enqueue("a visible nudge") } },
-    ]
-    for (const { name, source, enqueue } of sources) {
-      const consumed: { kind: string; origin: string | undefined; startLogicalTurn: boolean | undefined }[] = []
+    mailbox.enqueueNextTurn(fromParent)
+    queue.enqueueMessage(fromParent)
+    queue.enqueue("a visible nudge")
+
+    for (const source of [mailbox, queue]) {
+      const consumed: { origin: string | undefined; startLogicalTurn: boolean | undefined }[] = []
       const wait = waiter({
         prepareWaitForInput: (signal) => source.prepareWaitForInput(signal),
         consume: async (input, options) => {
-          consumed.push({ kind: input.kind, origin: input.kind === "message" ? input.origin : undefined, startLogicalTurn: options.startLogicalTurn })
+          consumed.push({ origin: input.kind === "message" ? input.origin : input.kind, startLogicalTurn: options.startLogicalTurn })
           return "continue"
         },
       })
-      enqueue()
-      let settled = false
-      const parked = wait(false, undefined, true).then((result) => { settled = true; return result })
-      await Bun.sleep(1)
-      expect({ name, settled }).toEqual({ name, settled: false })
-      expect(consumed.every((input) => input.startLogicalTurn === false)).toBe(true)
-      expect(consumed.length).toBeGreaterThan(0)
-      ;(source === mailbox ? mailbox : queue).enqueueResume()
-      await expect(parked).resolves.toBe("continue")
+      source.enqueueResume()
+      await expect(wait(false, undefined, true)).resolves.toBe("continue")
+      expect(consumed).toEqual([
+        { origin: "session", startLogicalTurn: false },
+        ...(source === queue ? [{ origin: undefined, startLogicalTurn: false }] : []),
+        { origin: "resume", startLogicalTurn: true },
+      ])
     }
-
-    // A message that carries no origin at all is not a person's either.
-    const unmarkedInputs: (AgentLoopInput | null)[] = [{ kind: "message", text: "no origin" }, resumeInput()]
-    const unmarkedConsumed: (boolean | undefined)[] = []
-    const unmarked = waiter({
-      prepareWaitForInput: () => ({ commit: async () => unmarkedInputs.shift() ?? null, cancel: async () => {} }),
-      consume: async (_input, options) => { unmarkedConsumed.push(options.startLogicalTurn); return "continue" },
-    })
-    await expect(unmarked(false, undefined, true)).resolves.toBe("continue")
-    expect(unmarkedConsumed).toEqual([false, true])
   })
 
   it("a message from another session is visible, but it needs no reply and is never the person's turn, input, or recall", async () => {
@@ -344,8 +281,10 @@ describe("agent loop input wait reservations", () => {
       const producer = { kind: "session" as const, sessionId: "peer", conversationId: "peer-conversation", toolUseId: "call-5", hop: 5 }
       const mailbox = new ChatTurnMailbox()
       const consumed: { text: string; startLogicalTurn: boolean | undefined; startsTurn: boolean }[] = []
+      const folded = Promise.withResolvers<void>()
       let resumed = 0
       const wait = waiter({
+        onTurnParked: () => { if (consumed.length === 1) folded.resolve() },
         prepareWaitForInput: (signal) => mailbox.prepareWaitForInput(signal),
         onTurnResumed: () => { resumed += 1 },
         consume: async (input, options) => {
@@ -354,10 +293,8 @@ describe("agent loop input wait reservations", () => {
         },
       })
       mailbox.enqueueHeldMessage({ text: "held at the limit", producer })
-      let settled = false
-      const parked = wait(parkedOnBackgroundWork, undefined).then((result) => { settled = true; return result })
-      await Bun.sleep(1)
-      expect(settled).toBe(false)
+      const parked = wait(parkedOnBackgroundWork, undefined)
+      await folded.promise
       expect(resumed).toBe(0)
       expect(consumed).toEqual([{ text: "held at the limit", startLogicalTurn: false, startsTurn: false }])
 
@@ -369,26 +306,33 @@ describe("agent loop input wait reservations", () => {
     }
   })
 
-  it("an interrupt records a turn end only for a park that waits on background work", async () => {
-    for (const [activeTasks, expected, firstPark] of [[1, 1, "waiting_on_work"], [0, 0, "idle"]] as const) {
+  it("reports all awaited tasks and records an interrupted turn end only for a park on work", async () => {
+    for (const [activeTasks, expected, firstPark] of [[2, 1, "waiting_on_work"], [1, 1, "waiting_on_work"], [0, 0, "idle"]] as const) {
       const mailbox = new ChatTurnMailbox()
       const interrupt = new AbortController()
       let recorded = 0
       const parks: string[] = []
+      const first = Promise.withResolvers<number>()
+      const interrupted = Promise.withResolvers<void>()
       const wait = waiter({
         runSignal: new AbortController().signal,
         prepareWaitForInput: (signal) => mailbox.prepareWaitForInput(signal),
         backgroundTasks: { awaitedTaskCount: () => activeTasks },
         recordInterruption: async () => { recorded += 1 },
-        onTurnParked: ({ park }) => { parks.push(park) },
+        onTurnParked: ({ park, activeBackgroundCount }) => {
+          parks.push(park)
+          if (park === "interrupted") interrupted.resolve()
+          else first.resolve(activeBackgroundCount)
+        },
       })
       const parked = wait(false, interrupt.signal)
-      await Bun.sleep(0)
+      const reported = await first.promise
       interrupt.abort()
-      await Bun.sleep(0)
+      await interrupted.promise
       // A park whose turn already ended has nothing to record, but the
       // person still holds the turn it gave back, even while its background
       // work still runs.
+      expect(reported).toBe(activeTasks)
       expect(recorded).toBe(expected)
       expect(parks).toEqual([firstPark, "interrupted"])
       mailbox.enqueueResume()

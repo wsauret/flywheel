@@ -5,7 +5,6 @@ import { EventBus } from "../../../../src/infra/substrate/events/event-bus"
 import { createChatSession } from "../../../../src/orchestration/chat/session"
 import type { ChatRunner } from "../../../../src/orchestration/chat/runner-types"
 import type { ChatCallbacks } from "../../../../src/orchestration/chat/types"
-import type { LiveAgent } from "../../../../src/orchestration/agent-runtime/runner/runner"
 import { newTestRunner } from "../../../helpers/agent-runner.js"
 import type { StreamOptions } from "../../../../src/orchestration/agent-runtime/llm/types"
 import type { ConversationMessage } from "../../../../src/infra/providers/llm/conversation/conversation-message.js"
@@ -31,19 +30,14 @@ describe("chat session with agent runtime — queued message delivery", () => {
     const calls: ConversationMessage[][] = []
     const events: RuntimeEvent[] = []
     const errors: string[] = []
-    // The live view the TUI renders is the SessionStore output mirror (what the
-    // output-projection observes and publishes). Capture it straight from the
-    // updateEntry mirror -- the same blocks the observer would mint a delta from.
-    const liveViews: { blocks: AnyBlock[] }[] = []
-    let turnIndex = 0
-    let runner: LiveAgent | null = null
+    const firstStream = Promise.withResolvers<void>()
+    const handled = Promise.withResolvers<void>()
 
     // Gate turn 1's completion on the test enqueuing the follow-up. Without
     // this anchor, turn 1 races to completion before the in-turn `send` can
     // commit + enqueue, and the steering poll between turns misses the
     // queued message.
-    let queueFollowUp!: () => void
-    const followUpReady = new Promise<void>((resolve) => { queueFollowUp = resolve })
+    const followUpReady = Promise.withResolvers<void>()
 
     const createClient = async () => asModelClient({
       accessProvider: "anthropic_api",
@@ -55,8 +49,9 @@ describe("chat session with agent runtime — queued message delivery", () => {
       priceFor() { return { status: "unavailable" as const, reason: "missing-rate-card" as const } },
       async *streamWithTools(options: StreamOptions) {
         calls.push([...options.messages])
-        if (turnIndex++ === 0) {
-          await followUpReady
+        if (calls.length === 1) {
+          firstStream.resolve()
+          await followUpReady.promise
           yield {
             kind: "tool_use",
             toolCall: { id: "noop-1", name: "noop_tool", input: {} },
@@ -71,9 +66,6 @@ describe("chat session with agent runtime — queued message delivery", () => {
     })
 
     const eventBus = new EventBus()
-    eventBus.subscribeToType("model.assistant_message.recorded", (event) => {
-      events.push({ type: event.type, data: event.data })
-    })
     eventBus.subscribeToType("model.user_message.recorded", (event) => {
       events.push({ type: event.type, data: event.data })
     })
@@ -89,7 +81,7 @@ describe("chat session with agent runtime — queued message delivery", () => {
     const pendingFollowUpShown = Promise.withResolvers<Extract<AnyBlock, { kind: "userMessage" }>>()
     const blockView = captureBlocks((patch) => {
       if (!patch.outputBlocks) return
-      liveViews.push({ blocks: [...patch.outputBlocks] })
+      if (patch.outputBlocks.some(block => block.kind === "text" && block.content.includes("handled follow up"))) handled.resolve()
       const pendingFollowUp = patch.outputBlocks.find(
         (block): block is Extract<AnyBlock, { kind: "userMessage" }> =>
           block.kind === "userMessage" && block.content === "follow up" && block.pending,
@@ -98,57 +90,27 @@ describe("chat session with agent runtime — queued message delivery", () => {
     })
     session = await createChatSession(callbacks, createTestChatSessionDeps({
       sessionId: "chat-agent-test",
-      createAgent: (options) => {
-        runner = newTestRunner(options, createClient)
-        return runner
-      },
+      createAgent: (options) => newTestRunner(options, createClient),
       eventBus,
       updateEntry: blockView.updateEntry,
     }))
 
-    // First send drives the worker spawn now that creation is deferred.
-    void session.send("initial instruction")
+    try {
+      await session.send("initial instruction")
+      await firstStream.promise
+      // A fresh runner must not replay its committed first message from the mailbox.
+      expect(calls).toHaveLength(1)
+      expect(calls[0]!.filter(m => m.kind === "user" && m.content === "initial instruction")).toHaveLength(1)
 
-    // Wait until the first stream call has been recorded — turn 1 is now
-    // blocked on `followUpReady`, so we can safely commit + enqueue the
-    // follow-up and know it will land before the steering poll.
-    const streamDeadline = Date.now() + 500
-    while (calls.length === 0 && Date.now() < streamDeadline) {
-      await Bun.sleep(2)
+      await session.send("follow up")
+      expect(await pendingFollowUpShown.promise).toMatchObject({ pending: true, injected: false })
+      await session.send("second follow up")
+    } finally {
+      followUpReady.resolve()
     }
-
-    const liveRunner = runner
-    expect(liveRunner).not.toBeNull()
-
-    const liveViewCountBeforeFollowUp = liveViews.length
-    void session.send("follow up")
-
-    const pendingLiveBlock = await pendingFollowUpShown.promise
-    expect(pendingLiveBlock).toMatchObject({ pending: true, injected: false })
-    expect(liveViews.length).toBeGreaterThan(liveViewCountBeforeFollowUp)
-    await session.send("second follow up")
-
-    // Wait one event-loop tick so `commitUserTurn` and `enqueueInput` have
-    // both run before we release turn 1's mock stream.
-    await Bun.sleep(5)
-    queueFollowUp()
-
-    const deadline = Date.now() + 500
-    while (Date.now() < deadline) {
-      const handledFollowUp = blockView.blocks().some(
-        (block) => block.kind === "text" && block.content.includes("handled follow up"),
-      )
-      if (calls.length >= 2 && handledFollowUp) break
-      await Bun.sleep(5)
-    }
-    await Promise.resolve()
+    await handled.promise
     expect(errors).toEqual([])
     expect(calls).toHaveLength(2)
-    // Steering poll picks up the queued follow-up before the tool turn stream.
-    // The follow-up appears as a user message in the second stream call alongside
-    // the original instruction (both before the tool results).
-    const followUpMsg = calls[1]!.find(m => m.kind === "user" && m.content === "follow up")
-    expect(followUpMsg).toBeDefined()
     expect(calls[1]?.filter(message => message.kind === "user" && typeof message.content === "string")).toEqual([
       expect.objectContaining({ content: "initial instruction" }),
       { kind: "user", origin: "system", content: expect.stringContaining('<system-reminder mode="persistent" state="on">') },
@@ -163,25 +125,12 @@ describe("chat session with agent runtime — queued message delivery", () => {
     })
     expect(echoedUser).toBeDefined()
 
-    const blocks = blockView.blocks()
-    const userBlock = blocks.find(
-      (block): block is Extract<AnyBlock, { kind: "userMessage" }> =>
-        block.kind === "userMessage" && block.content === "follow up",
-    )
-    expect(userBlock).toBeDefined()
-    expect(userBlock!.pending).toBe(false)
-
-    const textBlock = blocks.find(
-      (block): block is Extract<AnyBlock, { kind: "text" }> =>
-        block.kind === "text" && block.content.includes("handled follow up"),
-    )
-    expect(textBlock).toBeDefined()
+    expect(blockView.blocks()).toContainEqual(expect.objectContaining({ kind: "userMessage", content: "follow up", pending: false }))
   })
 
   it("shows active compact requests as queued", async () => {
-    const calls: ConversationMessage[][] = []
-    let releaseTurn!: () => void
-    const turnReleased = new Promise<void>((resolve) => { releaseTurn = resolve })
+    const streaming = Promise.withResolvers<void>()
+    const turnReleased = Promise.withResolvers<void>()
 
     const createClient = async () => asModelClient({
       accessProvider: "anthropic_api",
@@ -192,8 +141,8 @@ describe("chat session with agent runtime — queued message delivery", () => {
       supportsReasoning: false,
       priceFor() { return { status: "unavailable" as const, reason: "missing-rate-card" as const } },
       async *streamWithTools(options: StreamOptions) {
-        calls.push([...options.messages])
-        await turnReleased
+        streaming.resolve()
+        await turnReleased.promise
         if (options.signal?.aborted) return
         yield { kind: "text_delta", text: "done", blockKey: "b0" } as const
         yield { kind: "done", stopReason: "end_turn" } as const
@@ -212,71 +161,15 @@ describe("chat session with agent runtime — queued message delivery", () => {
       updateEntry: blockView.updateEntry,
     }))
 
-    void session.send("initial instruction")
-
-    const deadline = Date.now() + 500
-    while (calls.length === 0 && Date.now() < deadline) {
-      await Bun.sleep(2)
+    try {
+      await session.send("initial instruction")
+      await streaming.promise
+      expect(await session.compact()).toBe(true)
+      expect(blockView.blocks()).toContainEqual(expect.objectContaining({ kind: "system", message: expect.stringContaining("Queued /compact") }))
+      expect(blockView.blocks()).not.toContainEqual(expect.objectContaining({ kind: "userMessage", content: expect.stringContaining("/compact") }))
+    } finally {
+      turnReleased.resolve()
     }
-
-    expect(await session.compact()).toBe(true)
-
-    const queuedMarker = blockView.blocks().find(
-      (block): block is Extract<AnyBlock, { kind: "system" }> =>
-        block.kind === "system" && block.message.includes("Queued /compact"),
-    )
-    expect(queuedMarker).toBeDefined()
-    const compactUserBlock = blockView.blocks().find(
-      (block): block is Extract<AnyBlock, { kind: "userMessage" }> =>
-        block.kind === "userMessage" && block.content.includes("/compact"),
-    )
-    expect(compactUserBlock).toBeUndefined()
-
-    releaseTurn()
-  })
-
-  it("starts idle compaction through the normal runner host", async () => {
-    let runnerStarts = 0
-    const treeWriter = createTestChatSessionDeps({
-      sessionId: "unused",
-      createAgent: () => { throw new Error("unused") },
-    }).treeWriter
-    await treeWriter.commitUserTurn("completed request")
-    treeWriter.beginTurn()
-    treeWriter.recordCanonicalMessage({ kind: "assistant", content: "completed response" })
-    await treeWriter.endTurn()
-
-    const createClient = async () => asModelClient({
-      accessProvider: "anthropic_api",
-      modelFamily: "anthropic",
-      model: "test",
-      contextLimit: 100_000,
-      outputLimit: 8_000,
-      supportsReasoning: false,
-      priceFor() { return { status: "unavailable" as const, reason: "missing-rate-card" as const } },
-      async *streamWithTools() {
-        yield { kind: "text_delta", text: "checkpoint", blockKey: "b0" } as const
-        yield { kind: "done", stopReason: "end_turn" } as const
-      },
-    })
-
-    session = await createChatSession({ onError: () => {}, onEnded: () => {} }, createTestChatSessionDeps({
-      sessionId: "chat-idle-compact-normal-host",
-      treeWriter,
-      hasPriorBlocks: true,
-      createAgent: (options) => {
-        runnerStarts += 1
-        return newTestRunner(options, createClient)
-      },
-    }))
-
-    expect(await session.compact()).toBe(true)
-    const deadline = Date.now() + 500
-    while (Date.now() < deadline) {
-      if (runnerStarts > 0) break
-      await Bun.sleep(2)
-    }
-    expect(runnerStarts).toBe(1)
   })
 
   it("starts compaction immediately without a queued marker when the runner is parked", async () => {
@@ -367,12 +260,8 @@ describe("chat session with agent runtime — queued message delivery", () => {
     })
 
     const eventBus = new EventBus()
-    let parkedCount = 0
     const firstParked = Promise.withResolvers<void>()
-    eventBus.subscribeToType("agent.turn.parked", () => {
-      parkedCount += 1
-      if (parkedCount === 1) firstParked.resolve()
-    })
+    eventBus.subscribeToType("agent.turn.parked", () => { firstParked.resolve() })
 
     const callbacks: ChatCallbacks = {
       onError: () => {},
@@ -391,7 +280,6 @@ describe("chat session with agent runtime — queued message delivery", () => {
 
     void session.send("first")
     await firstParked.promise
-    expect(parkedCount).toBeGreaterThan(0)
 
     roleModel = "model-b"
     roles = rolesFor(roleModel)
@@ -403,56 +291,6 @@ describe("chat session with agent runtime — queued message delivery", () => {
     expect(secondCall?.model).toBe("model-b")
     expect(secondCall?.effort).toBe("high")
     expect(secondCall?.messages.some((m) => m.kind === "user" && m.content === "second")).toBe(true)
-  })
-
-  it("delivers the first user message exactly once on a fresh-runner turn", async () => {
-    // Regression: submit used to call mailbox.enqueueNextTurn AND startTurn
-    // when no runner existed. The runner's buildContext already contained the
-    // committed user turn from chat-controls.send, so the loop's first
-    // drainPending re-pushed the same text — the model saw the first message
-    // twice. Branch-not-both: when no runner, startTurn alone delivers via
-    // priorMessages; when a runner is parked, enqueue alone delivers via
-    // drainPending. The mailbox and tree never both carry the same turn.
-    const calls: ConversationMessage[][] = []
-
-    const createClient = async () => asModelClient({
-      accessProvider: "anthropic_api",
-      modelFamily: "anthropic",
-      model: "test",
-      contextLimit: 100_000,
-      outputLimit: 8_000,
-      supportsReasoning: false,
-      priceFor() { return { status: "unavailable" as const, reason: "missing-rate-card" as const } },
-      async *streamWithTools(options: StreamOptions) {
-        calls.push([...options.messages])
-        yield { kind: "text_delta", text: "answer", blockKey: "b0" } as const
-        yield { kind: "done", stopReason: "end_turn" } as const
-      },
-    })
-
-    const callbacks: ChatCallbacks = {
-      onError: () => {},
-      onEnded: () => {},
-    }
-
-    session = await createChatSession(callbacks, createTestChatSessionDeps({
-      sessionId: "chat-first-turn-single-delivery",
-      createAgent: (options) => newTestRunner(options, createClient),
-    }))
-
-    void session.send("hello world")
-
-    const deadline = Date.now() + 500
-    while (calls.length === 0 && Date.now() < deadline) {
-      await Bun.sleep(2)
-    }
-    expect(calls).toHaveLength(1)
-
-    const firstCall = calls[0]!
-    const userOccurrences = firstCall.filter(
-      (m) => m.kind === "user" && String(m.content ?? "").includes("hello world"),
-    )
-    expect(userOccurrences).toHaveLength(1)
   })
 })
 

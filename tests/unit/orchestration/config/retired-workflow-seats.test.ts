@@ -52,11 +52,12 @@ function retiredFile(text = RETIRED): string {
   return configPath;
 }
 
-function expectEverySeat(text: string): void {
+function expectEverySeat(text: string) {
   const config = read(text);
   expect(config.profiles.Personal?.roles).toEqual(expect.objectContaining(CURRENT_PERSONAL));
   expect(config.profiles["Work"]?.roles).toEqual(expect.objectContaining(CURRENT_WORK));
   expect(config.workflow.max_attempts).toBe(80);
+  return config;
 }
 
 describe("workflow seats that a release before 2026-10-16 saved", () => {
@@ -192,8 +193,8 @@ effort = "high"
     updateModelAssignments({ mutations: [{ slot: roleSlot("brief.fly.spec-review"), patch: { model: "gpt-5.4", effort: "low" } }] }, { configPath, authProfileId: () => "Work" });
 
     const text = readFileSync(configPath, "utf8");
-    expectEverySeat(text);
-    expect(read(text).profiles["Work"]?.roles["brief.fly.spec-review"]).toEqual({ model: "gpt-5.4", effort: "low" });
+    const saved = expectEverySeat(text);
+    expect(saved.profiles["Work"]?.roles["brief.fly.spec-review"]).toEqual({ model: "gpt-5.4", effort: "low" });
     expect(text).not.toMatch(/step[.-]|max_steps/);
   });
 
@@ -218,8 +219,9 @@ effort = "high"
 
   it("yield to a seat that the file also holds under its current name", () => {
     const both = '[profiles.Personal.roles.step-agent]\nmodel = "gpt-5.4"\n\n[profiles.Personal.roles.workflow-agent]\nmodel = "gpt-5.5"\n\n[workflow]\nmax_steps = 80\nmax_attempts = 12\n';
-    expect(read(both).profiles.Personal?.roles).toEqual({ "workflow-agent": { model: "gpt-5.5" } });
-    expect(read(both).workflow.max_attempts).toBe(12);
+    const config = read(both);
+    expect(config.profiles.Personal?.roles).toEqual({ "workflow-agent": { model: "gpt-5.5" } });
+    expect(config.workflow.max_attempts).toBe(12);
 
     const configPath = retiredFile(both);
     migrateModelAssignments({ configPath });

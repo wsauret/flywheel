@@ -24,46 +24,9 @@ const PLAN = MINIMAL_IMPLEMENTATION_PLAN;
 const IMPLEMENT_TASKS_DIR = join(process.cwd(), "bench/tasks/implement");
 /** The run limit of an implementation task that states none. */
 const IMPLEMENTER_TIMEOUT_MS = 25 * 60 * 1_000;
-let captureAddCommand: readonly string[] | undefined;
-let captureResetCommand: readonly string[] | undefined;
-const commandEnvs: ({ [key: string]: string | undefined } | undefined)[] = [];
-const fakeCommandRunner: OwnedCommandRunner = async (command, options) => {
-  commandEnvs.push(options?.env);
-  if (command[0] === "git" && command[1] === "add" && options?.cwd) {
-    captureAddCommand = command;
-  }
-  if (command[0] === "git" && command[1] === "reset" && options?.cwd) {
-    captureResetCommand = command;
-  }
-  return syntheticCommands(command, options);
-};
 
 describe("shared implementation task loading", () => {
-  it("loads a commit-pinned implement task with timeout and setup commands", async () => {
-    const taskDir = join(temporaryDirectory("implement-task-"), "commit-task");
-    await mkdir(join(taskDir, "acceptance"), { recursive: true });
-    await Bun.write(join(taskDir, "task.json"), JSON.stringify({
-      id: "commit-task",
-      stratum: "production-scale",
-      timeoutMinutes: 45,
-      sandbox: { commit: "abc123", paths: ["src", "package.json"], patch: "pre-fix.patch", setup: [["bun", "install"]] },
-    }));
-    await Bun.write(join(taskDir, "plan.json"), JSON.stringify(PLAN));
-    await Bun.write(join(taskDir, "manifest.json"), JSON.stringify({ traps: [], judgment: [] }));
-    await Bun.write(join(taskDir, "pre-fix.patch"), "diff --git a/src/value.ts b/src/value.ts\n");
-    await Bun.write(join(taskDir, "checks.json"), JSON.stringify({ "acceptance/value.test.ts > works": "core" }));
-    const [task] = await loadImplementTasks(join(taskDir, ".."));
-    if (task?.kind === "native" || !task) throw new Error("expected plan task");
-    expect(task.timeoutMs).toBe(45 * 60_000);
-    expect(task.sandbox).toMatchObject({
-      commit: "abc123",
-      paths: ["src", "package.json"],
-      patch: "pre-fix.patch",
-      setup: [["bun", "install"]],
-    });
-  });
-
-  it("rejects malformed sandboxes", async () => {
+  it("rejects malformed sandboxes and absolute fixture paths", async () => {
     const taskDir = join(temporaryDirectory("implement-task-"), "bad-task");
     await mkdir(join(taskDir, "acceptance"), { recursive: true });
     await Bun.write(join(taskDir, "plan.json"), JSON.stringify(PLAN));
@@ -78,6 +41,7 @@ describe("shared implementation task loading", () => {
     await rejects({ commit: "HEAD", paths: ["src"] }, "commit must be a hexadecimal Git object ID");
     await rejects({ commit: "abc123", paths: ["src"], ptach: "pre-fix.patch" }, "sandbox.ptach is not a sandbox field");
     await rejects({ fixtureRepo: "project", paths: ["src"] }, "sandbox.paths is not a sandbox field");
+    await rejects({ fixtureRepo: taskDir }, "fixtureRepo must be relative to its task directory");
   });
 
   it("gives the direct persona benchmark the shared plan and native implement tasks", async () => {
@@ -92,17 +56,6 @@ describe("shared implementation task loading", () => {
       }
       expect(task.prompt).not.toContain("phase-level verification");
       expect(task.timeoutMs).toBe(IMPLEMENTER_TIMEOUT_MS);
-    }
-  });
-
-  it("rejects absolute task-configured source paths", async () => {
-    const tasksDir = await writeSyntheticTaskDir();
-    const taskJson = join(tasksDir, "synthetic", "task.json");
-    await Bun.write(taskJson, JSON.stringify({ id: "synthetic", stratum: "small", sandbox: { fixtureRepo: tasksDir } }));
-    try {
-      await expect(loadImplementTasks(tasksDir)).rejects.toThrow("fixtureRepo must be relative to its task directory");
-    } finally {
-      await rm(tasksDir, { recursive: true, force: true });
     }
   });
 
@@ -142,24 +95,28 @@ describe("shared implementation task loading", () => {
     }
   });
 
-  it("identifies the patch applied to a commit-backed implementation task", async () => {
+  it("loads a pinned task's timeout and setup, hashes its patch and applies it after initialization", async () => {
     const tasksDir = await writeSyntheticTaskDir();
     const taskDir = join(tasksDir, "synthetic");
     const taskPath = join(taskDir, "task.json");
     await Bun.write(taskPath, JSON.stringify({
       id: "synthetic",
       stratum: "small",
-      sandbox: {
-        commit: "0123456789abcdef0123456789abcdef01234567",
-        paths: ["src"],
-        patch: "pre-fix.patch",
-      },
+      timeoutMinutes: 45,
+      sandbox: { commit: "abc123", paths: ["src", "package.json"], patch: "pre-fix.patch", setup: [["bun", "install"]] },
     }));
     await Bun.write(join(taskDir, "pre-fix.patch"), "original patch\n");
 
     try {
       const [originalTask] = await loadImplementTasks(tasksDir);
-      if (!originalTask) throw new Error("expected one implementation task");
+      if (!originalTask || originalTask.kind === "native") throw new Error("expected a plan task");
+      expect(originalTask.timeoutMs).toBe(45 * 60_000);
+      expect(originalTask.sandbox).toMatchObject({
+        commit: "abc123",
+        paths: ["src", "package.json"],
+        patch: "pre-fix.patch",
+        setup: [["bun", "install"]],
+      });
       await Bun.write(join(taskDir, "pre-fix.patch"), "changed patch\n");
       const [changedTask] = await loadImplementTasks(tasksDir);
       expect(changedTask?.contentIdentity).not.toBe(originalTask.contentIdentity);
@@ -273,7 +230,7 @@ describe("implementation sandbox", () => {
           return { exitCode, timedOut, stdout: "999 pass", stderr: "adapter diagnostic", stdoutBytes: new Uint8Array(), stdoutTruncated: true };
         }
       }
-      return fakeCommandRunner(command, options);
+      return syntheticCommands(command, options);
     };
     let sandbox: string | undefined;
     try {
@@ -335,7 +292,7 @@ describe("implementation sandbox", () => {
     const tasksDir = await writeSyntheticTaskDir();
     const [task] = await loadImplementTasks(tasksDir);
     if (!task) throw new Error("expected one synthetic task");
-    const sandbox = await provisionTaskSandbox(process.cwd(), task, fakeCommandRunner);
+    const sandbox = await provisionTaskSandbox(process.cwd(), task, syntheticCommands);
     const credential = `sk-${"a".repeat(40)}`;
     const commands: string[][] = [];
     let capturedPatchPath = "";
@@ -368,10 +325,10 @@ describe("implementation sandbox", () => {
     const tasksDir = await writeSyntheticTaskDir();
     const [task] = await loadImplementTasks(tasksDir);
     if (!task) throw new Error("expected one synthetic task");
-    const sandbox = await provisionTaskSandbox(process.cwd(), task, fakeCommandRunner);
+    const sandbox = await provisionTaskSandbox(process.cwd(), task, syntheticCommands);
     const runner: OwnedCommandRunner = async (command, options) => {
       const isAcceptance = command[0] === "bun";
-      if (!isAcceptance) return fakeCommandRunner(command, options);
+      if (!isAcceptance) return syntheticCommands(command, options);
       return {
         exitCode: 0,
         timedOut: false,
@@ -394,11 +351,11 @@ describe("implementation sandbox", () => {
     await Bun.write(join(tasksDir, "synthetic", "checks.json"), JSON.stringify({ [SYNTHETIC_CHECK]: "core", "acceptance/value.test.ts > keeps zero": "serious", "acceptance/value.test.ts > rare input": "edge" }));
     const [task] = await loadImplementTasks(tasksDir);
     if (!task) throw new Error("expected one synthetic task");
-    const sandbox = await provisionTaskSandbox(process.cwd(), task, fakeCommandRunner);
+    const sandbox = await provisionTaskSandbox(process.cwd(), task, syntheticCommands);
     let report: string | undefined = junitReport([["value is two", true], ["keeps zero", false], ["rare input", true]]);
     const runner: OwnedCommandRunner = async (command, options) => {
       const outfile = command.find((argument) => argument.startsWith("--reporter-outfile="));
-      if (!outfile) return fakeCommandRunner(command, options);
+      if (!outfile) return syntheticCommands(command, options);
       if (report !== undefined) await Bun.write(outfile.slice("--reporter-outfile=".length), report);
       return { exitCode: 1, timedOut: false, stdoutBytes: new Uint8Array(), stdout: "", stderr: "" };
     };
@@ -426,7 +383,7 @@ describe("implementation sandbox", () => {
         const stdout = "target/CACHEDIR.TAG\0crate/build cache/CACHEDIR.TAG\0";
         return Promise.resolve({ exitCode: 0, timedOut: false, stdoutBytes: new TextEncoder().encode(stdout), stdout, stderr: "" });
       }
-      return fakeCommandRunner(command, options);
+      return syntheticCommands(command, options);
     };
     const sandbox = await provisionTaskSandbox(process.cwd(), task, runner);
     try {
@@ -443,10 +400,9 @@ describe("implementation sandbox", () => {
       await Bun.write(join(sandbox, ".flywheel", "events.jsonl"), "runtime state\n");
       await mkdir(join(sandbox, ".bench-home"), { recursive: true });
       await Bun.write(join(sandbox, ".bench-home", "credentials"), "sandbox home\n");
-      captureAddCommand = undefined;
-      captureResetCommand = undefined;
-      const captured = await captureImplementation(task, sandbox, runner);
       expect(commands).toContainEqual(["git", "update-ref", "refs/flywheel/benchmark-baseline", "HEAD"]);
+      commands.length = 0;
+      const captured = await captureImplementation(task, sandbox, runner);
       expect(commands).toContainEqual([
         "git", "diff", "--cached", "refs/flywheel/benchmark-baseline",
         expect.stringMatching(/^--output=/),
@@ -454,13 +410,12 @@ describe("implementation sandbox", () => {
         ":(exclude,glob)**/__pycache__/**", ":(exclude,literal)target", ":(exclude,literal)crate/build cache",
       ]);
       expect(captured.diff).toBe("diff --git a/value.ts b/value.ts\n");
-      expect<readonly string[] | undefined>(captureAddCommand).toEqual(["git", "add", "-A"]);
-      expect<readonly string[] | undefined>(captureResetCommand).toEqual([
+      expect(commands).toContainEqual(["git", "add", "-A"]);
+      expect(commands).toContainEqual([
         "git", "reset", "--quiet", "HEAD", "--",
         ":(glob).flywheel", ":(glob).bench-plan.json", ":(glob).bench-home", ":(glob)acceptance", ":(glob)**/__pycache__/**",
         ":(literal)target", ":(literal)crate/build cache",
       ]);
-      expect(captured.diff).not.toContain(PLAN_FILE);
       expect(captured.diffStats).toEqual({ linesAdded: 1, linesRemoved: 1, filesTouched: 1 });
       expect(captured.grade).toEqual({ essential: { passed: 1, total: 1 }, broken: 0, edge: { passed: 0, total: 0 } });
       expect(await Bun.file(join(sandbox, "acceptance", "candidate.test.ts")).exists()).toBe(false);
@@ -504,12 +459,16 @@ describe("implementation sandbox command environment", () => {
     const loginShellPath = `${process.env.PATH ?? "/usr/bin:/bin"}${delimiter}/scratch/login-shell-bin`;
     processLoginShellPath.adopt(loginShellPath);
     const tasksDir = await writeSyntheticTaskDir();
-    commandEnvs.length = 0;
+    const commandEnvs: ({ [key: string]: string | undefined } | undefined)[] = [];
+    const runner: OwnedCommandRunner = (command, options) => {
+      commandEnvs.push(options?.env);
+      return syntheticCommands(command, options);
+    };
     const [task] = await loadImplementTasks(tasksDir);
     if (!task) throw new Error("expected one synthetic task");
-    const sandbox = await provisionTaskSandbox(process.cwd(), task, fakeCommandRunner);
+    const sandbox = await provisionTaskSandbox(process.cwd(), task, runner);
     try {
-      await captureImplementation(task, sandbox, fakeCommandRunner);
+      await captureImplementation(task, sandbox, runner);
       expect(commandEnvs.length).toBeGreaterThan(0);
       for (const env of commandEnvs) {
         if (!env) throw new Error("a sandbox command inherited the process environment");

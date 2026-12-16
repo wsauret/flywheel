@@ -84,30 +84,23 @@ describe("agent_input.consumed projection", () => {
 })
 
 describe("SessionFactWriter.recordGuarded", () => {
-  test("refuses the claim when another fact took the expected sequence", async () => {
-    await ask("q4")
-    await answer("q4", "Approve")
-    const expectedSeq = nextSeq()
-    // An unrelated session fact wins the race.
-    await writer.record({ type: "agent_input.cancelled", version: 1, actor: "user", payload: { interactionId: "q4", reason: "superseded" } })
-
-    await expect(writer.recordGuarded(agentInputConsumedFact({ interactionId: "q4", claimId: "mutation-a" }), expectedSeq))
-      .resolves.toMatchObject({ kind: "conflict" })
-  })
-
-  test("lets exactly one of two concurrent claimants win the same sequence", async () => {
+  test("rejects a stale claim and lets only one claimant win the current sequence", async () => {
     await ask("q5")
     await answer("q5", "Approve")
+    const staleSeq = nextSeq()
+    await ask("other")
+    await expect(writer.recordGuarded(agentInputConsumedFact({ interactionId: "q5", claimId: "stale" }), staleSeq))
+      .resolves.toMatchObject({ kind: "conflict" })
+
     const expectedSeq = nextSeq()
 
-    const outcomes = await Promise.allSettled([
+    const outcomes = await Promise.all([
       writer.recordGuarded(agentInputConsumedFact({ interactionId: "q5", claimId: "mutation-a" }), expectedSeq),
       writer.recordGuarded(agentInputConsumedFact({ interactionId: "q5", claimId: "mutation-b" }), expectedSeq),
     ])
 
-    expect(outcomes.every((outcome) => outcome.status === "fulfilled")).toBe(true)
-    const values = outcomes.flatMap((outcome) => outcome.status === "fulfilled" && outcome.value ? [outcome.value.kind] : [])
-    expect(values.toSorted()).toEqual(["conflict", "stored"])
+    expect(outcomes.map((outcome) => outcome?.kind).toSorted()).toEqual(["conflict", "stored"])
+    expect(store.aggregateSeq(AGGREGATE)).toBe(expectedSeq)
   })
 
   test("never joins an unguarded transaction batch", async () => {

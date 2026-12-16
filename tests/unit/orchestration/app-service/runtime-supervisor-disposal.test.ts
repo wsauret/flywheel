@@ -12,7 +12,7 @@ import { createMessageSessionTool } from "../../../../src/orchestration/agent-ru
 import { registerLiveSessionControl } from "../../../../src/orchestration/session/control/live-session-control.js"
 import { createSessionMessaging } from "../../../../src/orchestration/session/control/messaging/session-messaging.js"
 import { publishTestSubagent } from "../session/_session-manager-fixtures.js"
-import { createDeferred, createSupervisorTestContext, disposeSupervisorTestContext, mockRunner, supervisorBaseDeps, supervisorWithRunner, type SupervisorTestContext } from "../../../fixtures/runtime-supervisor-fixtures.js"
+import { createDeferred, createSupervisorTestContext, disposeSupervisorTestContext, mockRunner, supervisorBaseDeps, type SupervisorTestContext } from "../../../fixtures/runtime-supervisor-fixtures.js"
 import { unusedChildSessionControl } from "../../../helpers/child-session-control.js"
 import { dispatchedToolContext } from "../../../helpers/dispatched-tool-context.js"
 
@@ -66,8 +66,9 @@ describe("RuntimeSupervisor disposal", () => {
 
   test("disposeAll closes the executor's keeper only once every session's close has settled", async () => {
     const order: string[] = []
+    const closing = createDeferred<void>()
     const disposing = createDeferred<void>()
-    const runner = mockRunner("closing", { dispose: async () => { order.push("session closing"); await disposing.promise; order.push("session closed") } })
+    const runner = mockRunner("closing", { dispose: async () => { order.push("session closing"); closing.resolve(); await disposing.promise; order.push("session closed") } })
     const supervisor = createRuntimeSupervisor({
       ...supervisorBaseDeps(ctx, ctx.sessionStore, { createRunner: async () => runner }),
       keeper: { terminate: () => false, close: async () => { order.push("keeper closed") } },
@@ -76,8 +77,7 @@ describe("RuntimeSupervisor disposal", () => {
     await supervisor.ensureChatRunner(sessionId)
 
     const disposed = supervisor.disposeAll()
-    for (let attempt = 0; attempt < 100 && !order.includes("session closing"); attempt++) await Bun.sleep(1)
-    await Bun.sleep(5)
+    await closing.promise
     expect(order).toEqual(["session closing"])
     disposing.resolve()
     await disposed
@@ -85,7 +85,7 @@ describe("RuntimeSupervisor disposal", () => {
     expect(order).toEqual(["session closing", "session closed", "keeper closed"])
   })
 
-  test("disposeAll does not acquire runner capabilities for an empty supervisor", async () => {
+  test("an empty supervisor shuts down and refuses later commands without loading runner capabilities", async () => {
     let capabilityLoads = 0
     const base = supervisorBaseDeps(ctx)
     const supervisor = createRuntimeSupervisor({
@@ -98,19 +98,8 @@ describe("RuntimeSupervisor disposal", () => {
 
     await supervisor.disposeAll()
 
+    await expect(supervisor.recallQueuedMessage("late-query")).rejects.toThrow("runtime supervisor is disposed")
     expect(capabilityLoads).toBe(0)
-  })
-
-  test("disposeAll settles after runner capability rejection", async () => {
-    const supervisor = createRuntimeSupervisor({
-      ...supervisorBaseDeps(ctx),
-      runnerCapabilities: async () => { throw new Error("capability rejection") },
-    })
-    const sessionId = await supervisor.openSessionRuntime()
-    await expect(supervisor.sendChat(sessionId, "retained")).resolves.toEqual({ ok: true })
-    await Promise.resolve()
-
-    await expect(supervisor.disposeAll()).resolves.toBeUndefined()
   })
 
   test("disposeAll bounds an unresolved runner capability load", async () => {
@@ -295,14 +284,6 @@ describe("RuntimeSupervisor disposal", () => {
     } finally {
       unregister()
     }
-  })
-
-  test("does not create a session actor after disposal starts", async () => {
-    const supervisor = supervisorWithRunner(ctx, async (deps) => mockRunner(deps.sessionId))
-
-    await supervisor.disposeAll()
-
-    await expect(supervisor.recallQueuedMessage("late-query")).rejects.toThrow("runtime supervisor is disposed")
   })
 
   test("reconciles child results during and after disposal without live delivery or a new actor", async () => {

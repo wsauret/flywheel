@@ -105,7 +105,7 @@ function parentNotifications(store: LocalSqliteEventStore, writer: AsyncEventWri
 }
 
 describe("a workflow Stop", () => {
-  test("records the parent's tool call as stopped, the one durable fact every reader of the child reads, also after a restart", async () => {
+  test("reads a durable Stop only from the parent's launching call, also after a restart", async () => {
     const { store, writer } = await setup()
     expect(await readChildStop(asAsyncEventReadSurface(store), LAUNCH)).toBeUndefined()
 
@@ -113,7 +113,17 @@ describe("a workflow Stop", () => {
 
     const [result] = store.read({ aggregateId: "session:parent", types: ["tool.result.recorded"] })
     expect(result?.payload).toMatchObject({ toolUseId: TOOL_USE_ID, outcome: "stopped" })
-    expect(await readChildStop(asAsyncEventReadSurface(store), LAUNCH)).toBe("person")
+    const queries: FactQuery[] = []
+    const reader = {
+      ...store,
+      read: (query: FactQuery = {}) => {
+        queries.push(query)
+        return store.read(query)
+      },
+    }
+    expect(await readChildStop(asAsyncEventReadSurface(reader), LAUNCH)).toBe("person")
+    expect(queries).toHaveLength(1)
+    expect(queries[0]).toMatchObject({ aggregateId: "session:parent", toolUseIds: [TOOL_USE_ID] })
     // A Stop never rewrites how a call ended.
     expect(await stop(store, writer, "agent")).toBe(false)
 
@@ -176,26 +186,6 @@ describe("a workflow Stop", () => {
     expect(await readChildStop(asAsyncEventReadSurface(store), LAUNCH)).toBe("agent")
   })
 
-  test("reads only the launching tool call from the parent", async () => {
-    const { store, writer } = await setup()
-    await stop(store, writer, "person")
-    const queries: FactQuery[] = []
-    const reader = {
-      ...store,
-      read: (query: FactQuery = {}) => {
-        queries.push(query)
-        return store.read(query)
-      },
-    }
-
-    expect(await readChildStop(asAsyncEventReadSurface(reader), LAUNCH)).toBe("person")
-    expect(queries).toHaveLength(1)
-    expect(queries[0]).toMatchObject({
-      aggregateId: "session:parent",
-      toolUseIds: [TOOL_USE_ID],
-    })
-  })
-
   test("reconciliation delivers the stop's notification, with the last handoff as a record, to the waiting parent once and holds no call open for it", async () => {
     const { store, writer } = await setup()
     // A step handed off before the Stop: the parent learns what finished,
@@ -247,15 +237,16 @@ describe("a workflow Stop", () => {
     expect(store.read({ aggregateId: "session:parent", types: ["tool.result.recorded"] }).map(({ payload }) => payload.outcome)).toEqual(["stopped"])
   })
 
-  test.each(["person", "agent"] as const)("cannot replace a completed parent result with a later %s Stop", async (stoppedBy) => {
+  test("neither a person nor the parent can replace a completed result with a Stop", async () => {
     const { store, writer } = await setup()
     await replaceWorkflowState(store, "child", "Implement the reviewed change", "completed")
     await reconcileChildSessionCompletions({
       parentSessionId: "parent", reader: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer,
     })
 
-    expect(await stop(store, writer, stoppedBy)).toBe(false)
-    expect(store.read({ aggregateId: "session:parent", types: ["tool.result.recorded"] })[0]?.payload).toMatchObject({ outcome: "ok" })
+    expect(await stop(store, writer, "person")).toBe(false)
+    expect(await stop(store, writer, "agent")).toBe(false)
+    expect(store.read({ aggregateId: "session:parent", types: ["tool.result.recorded", "workflow.tool_result.corrected"] }).map(({ payload }) => payload.outcome)).toEqual(["ok"])
   })
 
   test("records nothing when the workflow completes after the Cancel read its control and before the Cancel's append", async () => {

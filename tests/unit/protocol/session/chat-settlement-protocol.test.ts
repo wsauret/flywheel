@@ -3,6 +3,10 @@ import { Schema } from "effect"
 import { RuntimeQuerySchema, runtimeQueryResultSchema } from "../../../../src/protocol/rpc/runtime-protocol-schemas.js"
 
 describe("chat settlement query", () => {
+  const codec = runtimeQueryResultSchema("chatSettlement")
+  const decodeAnswer = Schema.decodeUnknownSync(codec)
+  const encodeAnswer = Schema.encodeUnknownSync(codec)
+
   test.each([
     { type: "chatSettlement", sessionId: "chat" },
     { type: "chatSettlement", sessionId: "chat", scope: "turn" },
@@ -21,14 +25,13 @@ describe("chat settlement query", () => {
     { state: "input_required" },
     { state: "incomplete" },
   ])("roundtrips the answer %j", (result) => {
-    const codec = runtimeQueryResultSchema("chatSettlement")
-    expect(Schema.decodeUnknownSync(codec)(Schema.encodeUnknownSync(codec)(result))).toEqual(result)
+    expect(decodeAnswer(encodeAnswer(result))).toEqual(result)
   })
 
   test.each([
     { state: "complete", turnEnding: { kind: "failed", failure: "aborted" } },
     { state: "done" },
   ])("rejects the answer %j", (result) => {
-    expect(() => Schema.decodeUnknownSync(runtimeQueryResultSchema("chatSettlement"))(result)).toThrow()
+    expect(() => decodeAnswer(result)).toThrow()
   })
 })

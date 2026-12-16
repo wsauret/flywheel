@@ -163,22 +163,6 @@ async function attemptContext(
 const EXAMPLES = readdirSync(EXAMPLES_DIR).filter((name) => name.endsWith(".workflow.yaml")).sort()
 
 describe("the workflow-authoring examples", () => {
-  it("ships the canonical example and each shape that the skill teaches", () => {
-    expect(EXAMPLES).toEqual([
-      "adversarial-quorum.workflow.yaml",
-      "build-review-loop.workflow.yaml",
-      "curated-variants.workflow.yaml",
-      "dedupe-before-verify.workflow.yaml",
-      "judge-panel.workflow.yaml",
-      "lens-review.workflow.yaml",
-      "loop-until-dry.workflow.yaml",
-      "map-loop.workflow.yaml",
-      "review-changes.workflow.yaml",
-      "scout-and-survey.workflow.yaml",
-    ])
-    for (const name of EXAMPLES) expect(read("SKILL.md")).toContain(`examples/${name}`)
-  })
-
   // Authors copy the skeleton of a conditional reference into their own file,
   // so a skeleton that the grammar no longer accepts teaches a refused launch.
   // A skeleton that shows only `phases` gets an id and a name to launch.
@@ -195,6 +179,22 @@ describe("the workflow-authoring examples", () => {
 
   // Full state-machine exploration belongs to the integration lane.
   const LAUNCH_TIMEOUT_MS = 15_000
+  it("locates the exploration warning at the phases when a staged workflow exceeds the state bound", async () => {
+    const launched = await launch("wide-review.workflow.yaml", `id: wide-review
+name: Wide review
+phases:
+  - phase: lenses
+    agents: [a1, a2, a3, a4, a5, a6, a7, a8]
+    brief: Review the change through your lens.
+  - phase: report
+    brief: Report the findings.
+`)
+    expect(launched.verification.result).toBe("partially_proved")
+    expect(launched.warnings).toEqual([
+      { file: "scratch/workflows/wide-review.workflow.yaml", keyPath: "phases", message: "bounded_graph_exploration: States beyond the 20000-state exploration bound were not proved." },
+    ])
+  }, LAUNCH_TIMEOUT_MS)
+
   // Authors copy the shipped examples, so an example that the launch must
   // repair or warn about teaches the repaired form.
   for (const name of EXAMPLES) {
@@ -289,8 +289,10 @@ describe("the workflow-authoring examples", () => {
     }
   })
 
-  it("names what each example's readers must see", () => {
+  it("ships and links every example with a reader contract", () => {
     expect(Object.keys(SEES)).toEqual(EXAMPLES)
+    const skill = read("SKILL.md")
+    for (const name of EXAMPLES) expect(skill).toContain(`examples/${name}`)
   })
 
   for (const [name, sees] of Object.entries(SEES)) {
@@ -336,9 +338,10 @@ describe("the workflow-authoring examples", () => {
       // Context is lean: each attempt receives exactly the outputs that its
       // record names, and an agent that names none, a sibling, or an item of
       // another phase receives none.
+      const records = agentRecords(workflow)
       for (const [definitionId, received] of contexts) {
         for (const context of received) {
-          expect({ definitionId, reads: context.reads.map(({ id }) => id) }).toEqual({ definitionId, reads: [...agentRecords(workflow).get(definitionId)?.keys.reads ?? []] })
+          expect({ definitionId, reads: context.reads.map(({ id }) => id) }).toEqual({ definitionId, reads: [...records.get(definitionId)?.keys.reads ?? []] })
         }
       }
     })

@@ -17,21 +17,13 @@ function write(root: string, relPath: string, content: string): void {
 }
 
 describe("check-terminal-io", () => {
-  it("flags inherited child process stdio anywhere in src", () => {
+  it("flags explicit and implicit stderr inheritance but permits a pipe", () => {
     const root = tmpRepo();
-    write(root, "src/orchestration/bad.ts", "Bun.spawn(['x'], { stdout: 'ignore', stderr: 'inherit' })\n");
-    expect(findTerminalIoViolations(root)).toEqual([
-      {
-        file: "src/orchestration/bad.ts",
-        line: 1,
-        rule: "no-inherited-stdio",
-        snippet: "Bun.spawn(['x'], { stdout: 'ignore', stderr: 'inherit' })",
-      },
-    ]);
-  });
-
-  it("flags inherited stdio arrays", () => {
-    const root = tmpRepo();
+    write(root, "src/orchestration/bad.ts", [
+      "Bun.spawn(['x'], { stdout: 'ignore', stderr: 'inherit' })",
+      "Bun.spawn(['x'], { stdout: 'ignore' })",
+      "Bun.spawn(['x'], { stdout: 'ignore', stderr: 'pipe' })",
+    ].join("\n"));
     write(root, "src/infra/bad.ts", "Bun.spawn(['x'], {\n  stdio: ['ignore', 'ignore', 'inherit'],\n})\n");
     expect(findTerminalIoViolations(root)).toEqual([
       {
@@ -40,32 +32,29 @@ describe("check-terminal-io", () => {
         rule: "no-inherited-stdio",
         snippet: "stdio: ['ignore', 'ignore', 'inherit'],",
       },
-    ]);
-  });
-
-  it("flags spawn calls without explicit stderr or stdio", () => {
-    const root = tmpRepo();
-    write(root, "src/orchestration/bad.ts", "Bun.spawn(['x'], { stdout: 'ignore' })\n");
-    expect(findTerminalIoViolations(root)).toEqual([
       {
         file: "src/orchestration/bad.ts",
         line: 1,
+        rule: "no-inherited-stdio",
+        snippet: "Bun.spawn(['x'], { stdout: 'ignore', stderr: 'inherit' })",
+      },
+      {
+        file: "src/orchestration/bad.ts",
+        line: 2,
         rule: "no-implicit-inherited-stderr",
         snippet: "Bun.spawn(['x'], { stdout: 'ignore' })",
       },
     ]);
   });
 
-  it("permits spawn calls with explicit stderr", () => {
-    const root = tmpRepo();
-    write(root, "src/orchestration/good.ts", "Bun.spawn(['x'], { stdout: 'ignore', stderr: 'pipe' })\n");
-    expect(findTerminalIoViolations(root)).toEqual([]);
-  });
-
-  it("flags direct terminal output outside CLI allowlisted files", () => {
+  it("flags terminal output outside CLI homes and known TUI control writes", () => {
     const root = tmpRepo();
     write(root, "src/orchestration/bad.ts", "console.error('boom')\n");
     write(root, "src/tui/bad.tsx", "process.stderr.write('boom')\n");
+    write(root, "src/cli/status.ts", "console.log('ok')\n");
+    write(root, "src/orchestration/modules/probe/cli/status.ts", "console.log('ok')\n");
+    write(root, "src/tui/components/error-boundary.tsx", "process.stdout.write('\\x1b[2J')\n");
+    write(root, "src/tui/terminal/clipboard.ts", "process.stdout.write('\\x1b]52;c;abc\\x07')\n");
     expect(findTerminalIoViolations(root)).toEqual([
       {
         file: "src/orchestration/bad.ts",
@@ -80,19 +69,5 @@ describe("check-terminal-io", () => {
         snippet: "process.stderr.write('boom')",
       },
     ]);
-  });
-
-  it("permits CLI terminal output, in the composition root and in a module's cli home", () => {
-    const root = tmpRepo();
-    write(root, "src/cli/status.ts", "console.log('ok')\n");
-    write(root, "src/orchestration/modules/probe/cli/status.ts", "console.log('ok')\n");
-    expect(findTerminalIoViolations(root)).toEqual([]);
-  });
-
-  it("permits known TUI stdout terminal-control writes", () => {
-    const root = tmpRepo();
-    write(root, "src/tui/components/error-boundary.tsx", "process.stdout.write('\\x1b[2J')\n");
-    write(root, "src/tui/terminal/clipboard.ts", "process.stdout.write('\\x1b]52;c;abc\\x07')\n");
-    expect(findTerminalIoViolations(root)).toEqual([]);
   });
 });
