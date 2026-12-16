@@ -452,6 +452,9 @@ describe("unattended recovery", () => {
     ] satisfies AgentFailureReason[]) {
       const stalled = await policy(fakeClock()).recover(failure, 0, signal)
       expect(stalled?.requestContext).toStartWith("Your previous response stalled")
+      expect(stalled?.requestContext).toMatch(/one small section now.*separate edit.*not overwrite/i)
+      expect(stalled?.requestContext).toMatch(/path only when the brief allows it/i)
+      expect(stalled?.requestContext).toMatch(/only handoff can run.*shorter.*all required fields/i)
     }
     expect(await policy(fakeClock()).recover({ ...stallExhausted, requestFault: "connection" }, 0, signal)).toEqual({})
     for (const failure of [
