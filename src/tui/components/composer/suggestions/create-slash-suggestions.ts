@@ -43,6 +43,8 @@ export interface SlashSuggestionsHook {
 export function createSlashSuggestions(opts: SlashSuggestionsOptions): SlashSuggestionsHook & {
   /** Whether the person dismissed the popup for the token being typed. */
   dismissedHere: () => boolean
+  /** The untyped part of the highlighted command name or alias, or no hint. */
+  ghostSuffix: () => string
 } {
   const query = createMemo(() => TOKEN_BEFORE_CURSOR.exec(opts.textBeforeCursor())?.[1])
   // Text edits invalidate the choice before deferred caret callbacks arrive.
@@ -114,6 +116,15 @@ export function createSlashSuggestions(opts: SlashSuggestionsOptions): SlashSugg
       select((selectedIndex() + delta + len) % len)
     },
     select,
+    ghostSuffix() {
+      const prefix = query()?.toLowerCase()
+      const selected = matches()[selectedIndex()]
+      if (!prefix || !selected) return ""
+      const name = [selected.id, ...(selected.aliases ?? [])].find(
+        candidate => candidate.length > prefix.length && candidate.toLowerCase().startsWith(prefix),
+      )
+      return name?.slice(prefix.length) ?? ""
+    },
     completedText() {
       const selected = matches()[selectedIndex()]
       if (!selected) return undefined

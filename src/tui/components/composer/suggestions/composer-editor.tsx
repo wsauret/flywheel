@@ -62,9 +62,17 @@ export function createComposerEditor(options: ComposerSuggestions & {
   const popup = () => suggestions.visible() ? suggestions : mentions.visible() ? mentions : undefined
   const historyPopup = createComposerHistoryPopup({ entries: options.history.entries })
   const rawGhostText = createGhostText(textBeforeCursor, rankedNames)
-  // A popup replaces the inline ghost hint while open. Escape cancels the
-  // completion too, so the hint stays hidden until the token changes.
-  const ghostText = createMemo(() => (popup() !== undefined || historyPopup.visible() || suggestions.dismissedHere() ? "" : rawGhostText()))
+  // The command hint follows the highlight. Other lists hide it, and Escape
+  // keeps it hidden until the token changes. The hint draws over the line, so
+  // it shows only where nothing follows the caret on that line.
+  const ghostText = createMemo(() => {
+    if (historyPopup.visible() || suggestions.dismissedHere()) return ""
+    const next = inputText()[cursorOffset()]
+    if (next !== undefined && next !== "\n") return ""
+    const active = popup()
+    if (active === suggestions) return suggestions.ghostSuffix()
+    return active ? "" : rawGhostText()
+  })
 
   const commandSpans = createMemo((): { start: number; end: number }[] => {
     const text = inputText()
@@ -158,6 +166,9 @@ export function createComposerEditor(options: ComposerSuggestions & {
         if (!suffix) return false
         prompt.insertText(suffix)
         options.edited()
+        // The caret callback arrives later; a second Right in the same burst
+        // must see the accepted hint, not insert it again.
+        setCursorOffset(prompt.cursorOffset)
       }
     }
     return true
