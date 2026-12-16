@@ -44,6 +44,10 @@ The account hub's reads never mutate project state; it wakes a project only thro
 
 Each relay control channel announces one placement and the identity of the web client that its process serves, and carries nothing else except, on request, that client's phone files for the same identity. It never answers for another identity or file, and nothing on the machine listens for remote access.
 
+## ARCH-PROTOCOL-079: The relay finishes a requested client file for later phones
+
+When a phone requests a client file that the relay lacks, the relay streams it from a machine serving that client identity. A transfer already underway continues if the phone leaves. The relay keeps only complete files within its limits and serves them only for the same identity. A cache write failure does not fail the transfer to the phone.
+
 ## ARCH-PROTOCOL-009: One sequencer is the sole ordering authority
 
 Every live patch carries its domain and cursor identity, a position minted by the one runtime sequencer from a global monotonic source, and its predecessor position on that cursor. Publishers supply payloads only, no read mints a position or resets a publish chain, and snapshot positions are observations. The data that a snapshot returns determines what it covers, and no workspace watermark substitutes for a transcript read. Replacing the executor never resets the account's sequencer.
@@ -225,6 +229,10 @@ A session's own average generation speed is a value of the derived session summa
 
 Because: Folding history per demanded session puts full replays on budget answers, and a client that shows many sessions turns them into an unbounded retry loop.
 
+## ARCH-PROTOCOL-078: The session catalog does not wait for totals
+
+The summary owner publishes available session readings first. When totals are still loading, it finishes them in the background and updates the held readings in place. A missing total is not a measured zero.
+
 ## ARCH-PROTOCOL-043: Update state is an account view in every workspace
 
 Update state is account-global: the account's one coordinator publishes it with the effective policy into every open project's workspace as one domain, it is never session state, and no update request reaches a project executor. That domain is every client's sole source for update notices, status, and the setting, and clients render what it publishes without deriving it from the policy or reading release notes themselves. Every client takes update status words from the shared client core.
@@ -306,6 +314,10 @@ A live tool result over the inline limit leaves its row with a line count. A col
 
 Before the shared store commits or trims a window, the client supplies whether the reader follows the live end and the identities of the visible blocks. Recovery for a reader away from the live end asks for that protected span. The runtime returns every surviving protected block in one contiguous interval at one snapshot position. Budgets and the resident bound trim surrounding rows, never the protected span. A page omission is not deletion evidence. An incomplete or failed response leaves the presentation non-current. Only authoritative absence retires a protected block.
 
+## ARCH-PROTOCOL-075: The terminal reads ahead through the transcript store
+
+After the first tail read, the terminal loads the remaining pages of a mounted chat that fits its resident window. For a larger chat it reads ahead in the direction of scrolling, farther for slow reads. Background and requested pages share the same store and pending reads.
+
 ## ARCH-PROTOCOL-061: Headless machine output is an ephemeral stream, not a projection
 
 A direct task's machine-output stream is an ephemeral, process-attached stream derived from selected runtime events and ending in exactly one terminal result. It has no replay, resume, or durable sequence authority and is never a projection; durable facts remain the authority for post-run inspection.
@@ -339,6 +351,14 @@ Every client reads each setting's label, section, order, and control kind from t
 
 Not: Per-client copies of setting labels kept in step by a drift test.
 
+## ARCH-PROTOCOL-076: Command menus use prepared workspace readings
+
+As the workspace attaches, clients start reading the command catalog and command use counts. The web client also reads workspace settings. Menu opening and filtering use the held readings without starting a fresh read for each keystroke.
+
+## ARCH-PROTOCOL-077: The composer prepares attachments as they arrive
+
+The composer starts preparing a file when the person attaches it. Sending uses the prepared bytes of the draft's attachments. An unfinished attachment cannot be sent as a path or an empty substitute.
+
 ## ARCH-PROTOCOL-067: Size limits are application limits that every transport carries
 
 Every limit on what one message can hold is an application limit, derived from what the receiver can use, and the sender refuses input past it with its reason before anything reaches a transport. Framing and reassembly carry every complete message up to those limits, and split it into frames when needed, so that each frame with its header stays within the frame and queue budgets. Only the reassembly ceiling lies above the largest message that those limits admit, so it fails only a runaway producer.
@@ -369,6 +389,10 @@ Not: A host that holds every project open to hear its questions.
 
 The account service holds, beside the set of sessions with a pending question, the project's stopped chats and each chat's unread state. It folds them from committed stop, start, receipt, and conversation facts as they are stored, with no read per change and none per listed session. It also holds the time of each chat's latest turn, from the same facts. It publishes them with the workspace snapshot and its patches. Clients derive every stopped and unread mark, count, and notification from it.
 Not: A client that compares its own transcript with a local read position.
+
+## ARCH-PROTOCOL-074: Opening the session list prepares message search
+
+When the session list appears, the shared client asks the search owner to bring the message index current. The list and title matches do not wait. Message searches use the same index and advance it only through changes that remain. A later query cancels the search it replaces.
 
 ## ARCH-PROTOCOL-073: One selector groups the session list for every client
 

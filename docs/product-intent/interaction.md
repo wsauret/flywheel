@@ -2,6 +2,10 @@
 
 This document states the current intended experience for text entry, keyboard controls, surface-specific input behavior, launch and project selection, command-line conventions, and settings and configuration files.
 
+## PI-INTERACTION-217: The person's next action takes priority
+
+The first useful result appears without waiting for work the person does not need yet. While the person reads or types, Flywheel gets ready for what they are likely to do next. If they act immediately, their action takes priority over background work. A faster start does not move the same wait to the next interaction.
+
 ## PI-INTERACTION-208: Show what matters first and let people expand for more
 
 On every surface, Flywheel shows only what helps a person understand what is happening, what changed, and whether they need to act. People can expand a summary to inspect the relevant details when they want them. Each expansion stays focused on the question the person is trying to answer.

@@ -40,7 +40,7 @@ The desktop app belongs to the installed release and needs no update of its own.
 
 ## PI-UPDATES-006: The editor extension installs and starts Flywheel
 
-Installing the editor extension on a machine with no Flywheel installs the current release without a prompt, and that installation updates the way a terminal installation does. When the editor starts Flywheel, it waits as long as the start takes; after fifteen seconds it says what the start waits for and how long it has waited. A start that fails shows its cause and remedy. When the editor finds a Flywheel older than it supports, it refuses it, says so with the remedy, and never installs over it.
+The extension starts Flywheel as the editor opens a workspace, without waiting for the person to open the panel. If Flywheel is absent, the extension installs the current release without a prompt. It updates like a terminal installation. The editor waits as long as startup takes. After fifteen seconds it says what the start waits for and how long it has waited. A failed start shows its cause and remedy. The editor refuses an unsupported older Flywheel, explains the remedy, and never installs over it.
 
 ## PI-UPDATES-007: The terminal installer reports progress plainly
 

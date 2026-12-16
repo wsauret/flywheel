@@ -27,7 +27,7 @@ import { refusingLauncher } from "../../../../helpers/launcher-fake.js";
 import { testRuntimeConfigCapture } from "../../../../helpers/request-tool-surface.js";
 
 const SOURCE_CATALOG = [...SHIPPED_MODULES, ...DEVELOPMENT_MODULES];
-const BUNDLE_SKILL_IDS = ["typescript-bun", "flywheel-uat"];
+const BUNDLE_SKILL_IDS = ["typescript-bun", "flywheel-uat", "flywheel-performance"];
 const PERSONA_DIR = fileURLToPath(new URL("../../../../../src/workflows/agents/personas", import.meta.url));
 
 function registry(bundles = installedDefinitionBundles(SOURCE_CATALOG)) {

@@ -6,6 +6,8 @@ A product-intent statement can describe behavior that the implementation does no
 
 The core rule for what Flywheel shows across all surfaces is progressive disclosure (PI-INTERACTION-208).
 
+The core rule for performance across all surfaces is to make the current action fast and prepare for the next one (PI-INTERACTION-217).
+
 ## Authority boundaries
 
 - Product intent states what experience the product must provide.

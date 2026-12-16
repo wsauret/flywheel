@@ -78,14 +78,27 @@ The account placement constructs and invokes no runners, providers, tools, or pr
 Auxiliary Workers, such as history, maintenance, update installation, edit copies, model documents, Code Mode, and hard-exit timing, are owned resources inside one process lifetime. They are never agent runtimes or detached services, and none shares the primary write connection. One reviewed Worker construction authority and one registry of per-role generation budgets bound every role, so no restart path can create unbounded native handles. Filesystem and interpreter work run on these Workers so they never block the executor event loop.
 Because: Each Worker retains a native resource for its lifetime on some platforms, so construction is a safety contract, not only retry policy.
 
+## ARCH-RUNTIME-087: The owner of an operation prepares for the next action
+
+Each foreground operation waits only for what its result requires. The owner of a likely next operation prepares reusable work in the background. A request takes priority over unrelated preparation and joins matching work in progress or reuses a result that is still current. The owner bounds contention, stops obsolete preparation, and lets a request proceed if preparation fails. Preparation grants no permission to act, spend, or skip a required check.
+Not: Deferring all work until first use, or starting every possible operation in advance.
+
 ## ARCH-RUNTIME-012: Startup protects two foreground milestones
 
 Startup has two foreground milestones, the first interactive frame and chat runner readiness, and work that neither requires stays off their path. Views load on demand, and noncritical initialization, preloading, warming, reference publication, and maintenance run only through owned deferred or background execution with contained failures.
 
 ## ARCH-RUNTIME-013: Warming uses the admission owner that serves real sessions
 
-Initial warming is shared per runtime, reuses its success, and permits retry after failure. Chat warming prepares the effective auth profile through the same admission owner that serves real sessions, and the first send reuses what it prepared. A provider engine pre-start prepares its request through the same request preparation that a send executes and hands it to the provider. The pre-start builds no turn, settles no usage, records nothing durable, and claims no recheck or routing state. Shutdown joins admitted warming and reference publication before it releases runtime projections.
+After the first terminal frame, the runtime prepares the chat runner, Bash parser, and background history service. Callers in one runtime share that work, reuse success, and can retry after failure. The first send reuses the effective auth profile prepared by ordinary session admission. A provider engine pre-start uses ordinary request preparation and hands the result to the provider. It builds no turn, settles no usage, records nothing durable, and claims no recheck or routing state. Shutdown joins admitted warming and reference publication before it releases runtime projections.
 Not: A warming-only profile selector or dependency cache.
+
+## ARCH-RUNTIME-088: The account service prepares the first project without opening it
+
+While the account service starts, one standby state Worker loads its code without opening a store. The first project takes that Worker if available. Once the service owns its address, it starts the process guardian without waiting for a launch. The first launch joins that start or starts a guardian if preparation failed. Neither preparation admits a project before service startup is confirmed.
+
+## ARCH-RUNTIME-089: Project startup overlaps loading with admission
+
+While the state Worker opens a project, its first executor loads its code. The executor cannot act for the project until the state Worker admits its generation. A failed open releases both.
 
 ## ARCH-RUNTIME-014: Startup status precedes the protocol and comes from one step catalog
 
@@ -268,6 +281,10 @@ A module can declare a process-scoped service that one owner constructs in depen
 A service whose factory reads only the portable kernel declares itself portable, and every composition that builds runners, interactive or headless, constructs it through the same activation walk. A headless run awaits each portable service's startup settlement before its first request; the interactive runtime never waits on a settlement.
 
 Because: Headless runs, their workflow agents, and their subagents must reach the same module services as interactive sessions.
+
+## ARCH-RUNTIME-090: The MCP service prepares enabled connections
+
+The MCP service starts connecting to enabled servers before the first tool call. The interactive client does not wait for those attempts. When connector discovery is enabled, it runs alongside configured connections and only its current result applies. A replacement registry prepares its connections before the old registry retires and becomes visible only after that retirement.
 
 ## ARCH-RUNTIME-050: Service placement comes from the one catalog
 
