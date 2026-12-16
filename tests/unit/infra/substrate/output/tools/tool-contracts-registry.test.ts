@@ -44,9 +44,9 @@ describe("base tool display names", () => {
 
 describe("workflow call headers", () => {
   it.each([
-    ["read", { path: "src/tui/workflow-card.tsx", offset: 27, limit: 423 }, "Read", "workflow-card.tsx:28-450"],
+    ["read", { path: "src/tui/workflow-card.tsx", offset: 27, limit: 423 }, "Read", "workflow-card.tsx"],
     ["edit", { path: "src/tui/workflow-card.tsx" }, "Edit", "workflow-card.tsx"],
-    ["apply_patch", { input: "*** Begin Patch\n*** Update File: src/a.ts\n@@\n-a\n+b\n*** Update File: src/b.ts\n@@\n-a\n+b\n*** End Patch" }, "Edit", ""],
+    ["apply_patch", { input: "*** Begin Patch\n*** Update File: src/a.ts\n@@\n-a\n+b\n*** Update File: src/b.ts\n@@\n-a\n+b\n*** End Patch" }, "Edit", "a.ts, b.ts"],
     ["write", { path: "notes/checkpoint.md" }, "Write", "checkpoint.md"],
     ["search", { pattern: "workflowSeatPair", path: "src/tui", limit: 5 }, "Search", '"workflowSeatPair" in src/tui | head -5'],
     ["list", { path: "src/tui", limit: 5 }, "List", "src/tui"],

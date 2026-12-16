@@ -44,10 +44,15 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
   const mutationCallbacks = new Map<() => void, Set<HostNode>>()
   type HostRange = ReturnType<HostNode["ownerDocument"]["createRange"]>
   const highlights = new Map<string, Set<HostRange>>()
+  const intersections = new Map<HostNode, (entries: { isIntersecting: boolean }[]) => void>()
   const shims = {
     getComputedStyle: () => ({ lineHeight: "20", scrollPaddingTop: "0px", scrollPaddingBottom: "80px" }),
     ResizeObserver: class { observe() {} disconnect() {} },
-    IntersectionObserver: class { observe() {} disconnect() {} },
+    IntersectionObserver: class {
+      constructor(private readonly notify: (entries: { isIntersecting: boolean }[]) => void) {}
+      observe(node: HostNode) { intersections.set(node, this.notify) }
+      disconnect() { for (const [node, notify] of intersections) if (notify === this.notify) intersections.delete(node) }
+    },
     MutationObserver: class {
       constructor(private readonly callback: () => void) {}
       observe(target: HostNode, options: MutationObserverInit) {
@@ -143,6 +148,7 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
       markBlock,
       highlights,
       hydrationRequests,
+      show(node: HostNode) { intersections.get(node)?.([{ isIntersecting: true }]) },
       memory: () => residents.memory(state().sessionId ?? ""),
       receiveWatch: (id: string, count: number, added: number) => deliveries.get(state().sessionId ?? "")?.(id, count, added),
       watchRequests: () => watchRequests,
@@ -477,6 +483,7 @@ export function mountAgentGroup(initial: Extract<FrontendOutputBlock, { kind: "a
     const selectedSessions: string[] = []
     const terminated: string[] = []
     const controls = agentGroupClient(admittedActions, failDetail)
+    const openedFiles: [string, string | undefined][] = []
     insert(root, () => createComponent(ClientContext.Provider, {
       value: controls.client,
       get children() { return createComponent(ClientExtensionsProvider, {
@@ -485,8 +492,8 @@ export function mountAgentGroup(initial: Extract<FrontendOutputBlock, { kind: "a
       get block() { return presentedBlock(block()) },
       sessionId: "render-ownership",
       disclosure: createBlockDisclosure(),
-      canOpenFiles: false,
-      onOpenFile() {},
+      canOpenFiles: true,
+      onOpenFile(path, cwd) { openedFiles.push([path, cwd]) },
       onHydrate() {},
       onTerminateBackground(_session, id) { terminated.push(id) },
       onDetachBash() {},
@@ -513,6 +520,7 @@ export function mountAgentGroup(initial: Extract<FrontendOutputBlock, { kind: "a
     }
     return {
       dispose() { dispose(); controls.dispose() },
+      openedFiles,
       text: () => textContent(root),
       elements: () => nodes(root).filter(node => node.tag !== undefined),
       hydrationRequests: () => hydrationRequests,

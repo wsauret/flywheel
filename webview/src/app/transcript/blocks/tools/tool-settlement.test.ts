@@ -97,7 +97,7 @@ test("added shell files use Write source and its palette while mixed rows keep E
     try {
       row.settle({ ...shellMutation, status: "completed", mutationEvidence: stored.evidence })
       row.open()
-      assert.match(row.text(), mixed ? /^▾Editsrc\/new\.ts, src\/a\.ts/ : /^▾Writesrc\/new\.ts/)
+      assert.match(row.text(), mixed ? /^▾Editnew\.ts, a\.ts/ : /^▾Writenew\.ts/)
       const [write] = row.files()
       assert.deepEqual(write!.classList, { "write-syntax": true })
       assert.match(JSON.stringify(write!.style), /--fw-write-syntax-keyword/)
@@ -123,7 +123,7 @@ test("a removed directory is one collapsed row that discloses the files it held"
   try {
     row.settle({ ...shellMutation, status: "completed", mutationEvidence: stored.evidence })
     row.open()
-    assert.match(row.text(), /^▾Editscratch\/dl\/ \(2 files\), src\/a\.ts/)
+    assert.match(row.text(), /^▾Editdl\/ \(2 files\), a\.ts/)
     assert.match(row.text(), /scratch\/dl\/ \(delete, 2 files, 2 KB\) ▸/)
     assert.doesNotMatch(row.text(), /held a\.txt/)
     assert.equal(row.files().length, 1)
@@ -144,7 +144,7 @@ test("a command that declares mutations is a running edit without its command wh
     assert.match(row.text(), /^Editbash command is running…$/)
     row.settle({ ...shellMutation, status: "completed", mutationEvidence: stored.evidence })
     row.open()
-    assert.match(row.text(), /^▾Editsrc\/a\.ts/)
+    assert.match(row.text(), /^▾Edita\.ts/)
     assert.match(row.text(), /const a = 2/)
     assert.doesNotMatch(row.text(), /reshape|command output line/)
   } finally {

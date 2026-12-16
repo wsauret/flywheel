@@ -14,6 +14,10 @@ describe("tool groups", () => {
     const reads = ["one", "two"].map(id => tool({ id, name: "read", action: "file_read", presentation: { name: "Read", detail: "src/file.ts" }, linkUri: "file:///repo/src/file.ts", status: "pending", fileChangeKind: undefined, content: undefined }))
     const mounted = mountToolGroup(reads, undefined, false, true)
     try {
+      const disclosure = mounted.elements().find(node => node.tag === "button" && node.textContent.includes("file.ts, file.ts"))
+      const toggle = disclosure?.properties.onClick
+      assert.ok(typeof toggle === "function")
+      toggle()
       const links = mounted.fileLinks()
       assert.equal(links.length, 2)
       assert.notEqual(links[0], links[1])
@@ -308,7 +312,7 @@ test("running stretches show every call, then hide all children once settled", (
   assert.match(textOf(empty), /interrupted/i)
 })
 
-test("live groups show consecutive reads separately and count every call", () => {
+test("live groups fold consecutive reads and count every call", () => {
   const batch = ["a", "b", "c", "d"].map(id => tool({
     id, name: "list", action: "list", presentation: { name: "List", detail: `folder-${id}` }, fileChangeKind: undefined, status: "completed",
   }))
@@ -316,8 +320,24 @@ test("live groups show consecutive reads separately and count every call", () =>
     id, name: "read", action: "file_read", presentation: { name: "Read", detail: id }, fileChangeKind: undefined,
   }))
   const live = renderGroup([...batch, ...reads])
-  assert.match(textOf(live), /Used 7 tools.*folder-a.*folder-b.*folder-c.*folder-d.*Readx\.ts.*Ready\.ts.*Readz\.ts/)
+  assert.match(textOf(live), /Used 7 tools.*folder-a.*folder-b.*folder-c.*folder-d.*Readx\.ts, y\.ts, z\.ts/)
+  assert.equal(textOf(live).match(/Read/g)?.length, 1)
   assert.doesNotMatch(live, /Show individual reads|Show compact reads/)
+})
+
+test("checkpoint reads share a heading and identify interruptions, errors and blocked results", () => {
+  const reads = ["", "Decisions", "References", "Next step"].map((detail, index) => tool({
+    id: `section-${index}`, name: "checkpoint_read", action: "ui_meta", presentation: { name: "Read Checkpoint", detail },
+    status: "completed", content: index ? undefined : "Overview result", fileChangeKind: undefined,
+  }))
+  const calls = [reads[0]!, { ...reads[1]!, status: "interrupted" as const },
+    { ...reads[2]!, status: "error" as const, errorMessage: "Missing section" },
+    { ...reads[3]!, status: "blocked" as const, statusMessage: "Please wait" }]
+  const closed = textOf(renderGroup(calls, { tailCanGrow: true }))
+  assert.match(closed, /Read CheckpointOverview, Decisions, References, Next step/)
+  assert.doesNotMatch(closed, /Overview result/)
+  const open = textOf(renderGroup(calls, { reopened: true }))
+  assert.match(open, /OverviewOverview result.*Decisions.*Interrupted.*References.*Missing section.*Next step.*Please wait/)
 })
 
 test("a linked watch keeps its command, output and outcome together, including a watched edit", () => {

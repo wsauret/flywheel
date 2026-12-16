@@ -326,8 +326,8 @@ describe("ToolRunBlock", () => {
       const lines = () => result.captureCharFrame().trimEnd().split("\n").map(line => line.trim())
       expect(lines()[0]).toContain("Ran 4 commands, used 2 tools ▾")
       expect(lines()[1]).toContain("Watch watch tests")
-      expect(lines().slice(2)).toEqual(["├ Bash echo one", "├ Read a.ts", "├ Read b.ts", "├ Bash echo two", "└ Bash echo three ▸"])
-      if (mode === "output") await click(8, 6)
+      expect(lines().slice(2)).toEqual(["├ Bash echo one", "├ Read a.ts, b.ts ▸", "├ Bash echo two", "└ Bash echo three ▸"])
+      if (mode === "output") await click(8, 5)
       if (mode === "reopened") {
         await click(8, 0)
         await click(8, 0)
@@ -352,7 +352,7 @@ describe("ToolRunBlock", () => {
       expect(settled[0]).toBe("• Ran 4 commands, used 2 tools ▾")
       expect(settled[1]).toContain("Watch watch tests")
       expect(settled.join(" ")).not.toMatch(/stop|Show all|Show preview/)
-      expect(settled).toHaveLength(mode === "output" ? 8 : 7)
+      expect(settled).toHaveLength(mode === "output" ? 7 : 6)
       if (mode === "output") expect(settled.at(-1)).toBe("third result")
       const count = spanContaining(result.captureSpans(), "Ran 4 commands")
       expect(count?.fg.equals(theme.textMuted)).toBe(true)
@@ -362,7 +362,7 @@ describe("ToolRunBlock", () => {
       await click(8, 0)
       expect(lines()).toEqual(["• Ran 4 commands, used 2 tools ▸"])
       await click(8, 0)
-      expect(lines()).toEqual(mode === "output" ? [...settled.slice(0, 6), "└ Bash echo three ▸"] : settled)
+      expect(lines()).toEqual(mode === "output" ? [...settled.slice(0, 5), "└ Bash echo three ▸"] : settled)
     } finally { result.renderer.destroy() }
   })
 
@@ -434,7 +434,7 @@ describe("ToolRunBlock", () => {
     expect(shown(await renderToolRun(block, 0))).toEqual(closed)
   })
 
-  it("renders each consecutive skill load under its canonical name", async () => {
+  it("renders consecutive skill loads under one canonical name", async () => {
     const frame = await renderToolRun(toolRun([
       loadSkill("implementation"),
       loadSkill("typescript-bun"),
@@ -442,9 +442,7 @@ describe("ToolRunBlock", () => {
     ], "completed"))
 
     expect(frame).toContain("Used 3 tools")
-    expect(frame).toContain("├ Load Skill implementation")
-    expect(frame).toContain("├ Load Skill typescript-bun")
-    expect(frame).toContain("└ Load Skill solid-reactivity")
+    expect(frame).toContain("└ Load Skill implementation, typescript-bun, solid-reactivity ▸")
   })
 
   it("keeps a failed skill load on its canonical name and appends the error", async () => {

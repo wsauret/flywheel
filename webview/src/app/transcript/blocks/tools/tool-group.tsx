@@ -5,8 +5,9 @@ import type { FrontendToolEntry } from "../../../../../../src/protocol/runtime/a
 import { blockIdentity } from "../../../../../../src/protocol/transcript/block-identity.js"
 import { messageDisclosureEntry } from "../../../../../../src/protocol/client/chat/message-sender.js"
 import { toolGroupView } from "../../../../../../src/protocol/client/chat/transcript/transcript-model.js"
+import { foldReadRuns } from "../../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
 import { rowBlockIdentities, toolGroupKeys, type ToolGroup, type PresentedWebBlock } from "../../../../client/session/residents/tool-runs.js"
-import { type BlockProps, type createToolPresentation, ToolRow } from "../blocks.js"
+import { type BlockProps, type createToolPresentation, type ToolProps, ToolRow } from "../blocks.js"
 import { Icon, ICONS } from "../../../controls/icons.js"
 import type { BlockDisclosure } from "../block-disclosure.js"
 import { BlockTime, RowTime } from "../../reading/row-time.js"
@@ -20,7 +21,7 @@ export function ToolGroupBlock(props: {
   disclosure: BlockDisclosure
   processStatus?: BlockProps["processStatus"]
   row: (child: Accessor<PresentedWebBlock>, inlineTime?: boolean) => JSX.Element
-  presentation: (entry: Accessor<FrontendToolEntry>, key: Accessor<string>) => ReturnType<typeof createToolPresentation>
+  presentation: (entry: Accessor<FrontendToolEntry>, key: Accessor<string>, run?: Accessor<ToolProps["readRun"]>) => ReturnType<typeof createToolPresentation>
 }) {
   // The key a group renders under changes when a window keys its stretch
   // afresh, so the person's choice is found under any key the group answers to.
@@ -39,6 +40,28 @@ export function ToolGroupBlock(props: {
     choice: choice(),
   }))
   const open = () => view().open
+  const rows = createMemo(() => view().rows)
+  // Folding changes the headings, never the keyed list. A previously opened
+  // call or a Find landing on any member opens the whole run.
+  const runs = createMemo(() => {
+    const byMember = new Map<string, NonNullable<ToolProps["readRun"]>>()
+    for (const row of foldReadRuns(rows())) {
+      if (row.kind !== "readRun") continue
+      const ids = row.members.map(blockIdentity)
+      const opened = createMemo(() => ids.some(id => props.disclosure.state(props.sessionId, id)().open))
+      const run = {
+        id: row.id, detail: row.presentation.detail, active: row.status === "active", open: opened,
+        toggle: () => batch(() => {
+          if (!opened()) return props.disclosure.setOpen(props.sessionId, row.id, true)
+          for (const id of ids) {
+            if (props.disclosure.state(props.sessionId, id)().open) props.disclosure.setOpen(props.sessionId, id, false)
+          }
+        }),
+      }
+      for (const id of ids) byMember.set(id, run)
+    }
+    return byMember
+  })
   const tally = createMemo(() => view().tally)
   const scriptInterrupted = () => props.group.status === "interrupted" && !tally().interrupted
   const collapsedCommand = () => {
@@ -75,7 +98,7 @@ export function ToolGroupBlock(props: {
         <Show when={collapsedCommand()}>{entry => props.presentation(entry, () => blockIdentity(entry())).actions}</Show>
       </div>
       <div class="group-body">
-        <Key each={view().rows} by={blockIdentity}>
+        <Key each={rows()} by={blockIdentity}>
           {row => {
             const call = createMemo((): FrontendToolEntry | undefined => {
               const current = row()
@@ -83,7 +106,8 @@ export function ToolGroupBlock(props: {
               return current.kind === "userMessage" ? messageDisclosureEntry(current, current.from) : undefined
             })
             return <Show when={call()} fallback={props.row(row, true)}>{entry => {
-              const item = props.presentation(entry, () => blockIdentity(row()))
+              const key = () => blockIdentity(row())
+              const item = props.presentation(entry, key, () => runs().get(key()))
               return <ToolRow entry={entry()} tool={item}
                 onOpenOutput={() => props.disclosure.setOpen(props.sessionId, choiceKey(), true)}
                 meta={<BlockTime block={row()} processStatus={props.processStatus} inline />} />

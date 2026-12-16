@@ -1,5 +1,44 @@
-import { createEffect, createMemo, createSignal, on, Show, type JSX } from "solid-js"
+import { type Accessor, createEffect, createMemo, createSignal, on, onCleanup, Show, type JSX } from "solid-js"
+import { sameToolBody } from "../../../../../../src/protocol/client/chat/transcript/transcript-store-paging.js"
+import type { FrontendToolEntry } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import { renderCode } from "./markdown.js"
+
+/** Observe the browser's clipped viewport, including the transcript's scroll region. */
+export function observeVisibility(element: Element, change: (visible: boolean) => void): void {
+  const observer = new IntersectionObserver(entries => change(entries.some(entry => entry.isIntersecting)))
+  observer.observe(element)
+  onCleanup(() => observer.disconnect())
+}
+
+/** Load one omitted body when opened. A shared read heading opens many results
+ *  at once, so wait for each to enter view unless Find needs that result. */
+export function createToolHydration(owner: Accessor<FrontendToolEntry | undefined>, defer: Accessor<boolean>, hydrate: (id: string) => void) {
+  const [visible, setVisible] = createSignal(false)
+  const [retryable, setRetryable] = createSignal(false)
+  const pending = createMemo(() => owner() && (visible() || !defer()) ? owner() : undefined, undefined, { equals: sameToolBody })
+  let retryTimer: ReturnType<typeof setTimeout> | undefined
+  const request = () => {
+    const entry = pending()
+    if (!entry) return
+    hydrate(entry.id)
+    setRetryable(false)
+    clearTimeout(retryTimer)
+    // Restore the existing manual retry only if the body has not arrived.
+    retryTimer = setTimeout(() => setRetryable(true), 4000)
+  }
+  createEffect(on(pending, entry => {
+    if (entry) request()
+    onCleanup(() => clearTimeout(retryTimer))
+  }))
+  const observe = (element: HTMLDivElement) => {
+    // A streaming read may first report its omitted body after the row opens.
+    createEffect(on(() => owner() !== undefined && defer() && !visible(), needed => {
+      if (needed) observeVisibility(element, setVisible)
+    }))
+    onCleanup(() => setVisible(false))
+  }
+  return { observe, request, retryable: () => pending() !== undefined && retryable() }
+}
 
 /** Give selectable output the button's action without intercepting selection or nested controls. */
 export function previewClick(canExpand: () => boolean, toggle: () => void): JSX.EventHandler<HTMLElement, MouseEvent> {

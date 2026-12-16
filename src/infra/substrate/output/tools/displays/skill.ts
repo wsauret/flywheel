@@ -1,4 +1,5 @@
 import { numField, strField, type ToolInput } from "../detail-helpers.js";
+import { SKILL_ROW_NAMES } from "../tool-row-header.js";
 import type { ToolDisplay, ToolPresentationResolution } from "../types.js";
 
 /** Positive integers only: a modifier is a real argument, and a zero, negative,
@@ -21,7 +22,7 @@ function skillPresentation(input: ToolInput): ToolPresentationResolution {
     case "list": {
       const query = strField(input, "query");
       return {
-        name: "List Skills",
+        name: SKILL_ROW_NAMES.list,
         detail: joinDetail([
           query ? `"${query}"` : null,
           countModifier(input, "limit", (limit) => `| head -${limit}`),
@@ -31,10 +32,10 @@ function skillPresentation(input: ToolInput): ToolPresentationResolution {
       };
     }
     case "load":
-      return { name: "Load Skill", detail: skillId ?? "" };
+      return { name: SKILL_ROW_NAMES.load, detail: skillId ?? "" };
     case "resource":
       return {
-        name: "Read Skill Resource",
+        name: SKILL_ROW_NAMES.resource,
         detail: joinDetail([
           skillId && path ? `${skillId}/${path}` : (path ?? skillId),
           countModifier(input, "offset", (offset) => `| offset ${offset}`),
@@ -50,7 +51,7 @@ function skillPresentation(input: ToolInput): ToolPresentationResolution {
 export const skillDisplay: ToolDisplay = {
   name: "skill",
   action: "file_read",
-  displayName: "Read Skill",
+  displayName: SKILL_ROW_NAMES.family,
   isOptimistic: false,
   getPresentation: skillPresentation,
 };

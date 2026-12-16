@@ -396,7 +396,10 @@ describe("running work reads as running", () => {
 
 describe("compact read rows", () => {
   test("an unmerged read names its file by basename, as the merged row and the terminal do", () => {
-    const html = renderCompactRow(tool({ id: "read-1", name: "read", action: "file_read", presentation: { name: "Read", detail: "../backend/Services/PropertyRecord/Api.cs" }, linkUri: "file:///repo/backend/Services/PropertyRecord/Api.cs", status: "completed", fileChangeKind: undefined }))
+    const entry = tool({ id: "read-1", name: "read", action: "file_read", runCategoryOverride: "execute", presentation: { name: "Read", detail: "../backend/Services/PropertyRecord/Api.cs" }, linkUri: "file:///repo/backend/Services/PropertyRecord/Api.cs", status: "completed", fileChangeKind: undefined })
+    const html = renderCompactRow(entry)
+    assert.doesNotMatch(html, /execute-summary/)
+    assert.doesNotMatch(renderBlock(entry), /execute-summary/)
     assert.match(html, /class="tool-detail\s*">Api\.cs</)
     assert.doesNotMatch(html, /PropertyRecord\/Api/)
   })
@@ -410,17 +413,16 @@ describe("compact read rows", () => {
 
   test("an opened read offers its file's path as the way into the editor when the host opens files", () => {
     const read = tool({ id: "read-2", name: "read", action: "file_read", presentation: { name: "Read", detail: "docs/README.md" }, linkUri: "file:///repo/docs/README.md", content: "hello", status: "completed", fileChangeKind: undefined })
-    assert.match(renderBlock(read, { canOpenFiles: true }), /<button[^>]+class="tool-file-path"[^>]*>docs\/README\.md</)
-    assert.doesNotMatch(renderBlock(read), /tool-file-path/)
+    assert.match(renderBlock(read, { canOpenFiles: true }), /<button[^>]+class="tool-file-path"[^>]*>README\.md</)
+    assert.match(renderBlock(read), /<span class="tool-file-path">README\.md</)
   })
 
   test("a merged read run links each file it names when the host opens files", () => {
     const read = (id: string, path: string) => tool({ id, name: "read", action: "file_read", presentation: { name: "Read", detail: path }, linkUri: `file://${path}`, status: "completed", fileChangeKind: undefined })
-    const skill = tool({ id: "skill-3", name: "read", action: "file_read", presentation: { name: "Read", detail: "ship/SKILL.md" }, status: "completed", fileChangeKind: undefined })
-    const [run] = foldReadRuns([read("read-3", "/repo/a.ts"), skill, read("read-4", "/repo/src/b.ts")])
+    const [run] = foldReadRuns([read("read-3", "/repo/a.ts:1-5"), read("read-4", "/repo/src/b.ts")])
     if (run === undefined) throw new Error("expected one read run")
     const html = renderCompactRow(run, () => {})
-    assert.match(html, /<button[^>]+class="tool-file-link"[^>]*>a\.ts<\/button>, (?:<!--[^>]*-->)?ship\/SKILL\.md, <button[^>]+class="tool-file-link"[^>]*>b\.ts</)
+    assert.match(html, /<button[^>]+class="tool-file-link"[^>]*>a\.ts<\/button>, <button[^>]+class="tool-file-link"[^>]*>b\.ts</)
     assert.doesNotMatch(html, /tabindex="0"/)
     assert.match(renderCompactRow(run), /tabindex="0"/)
     assert.doesNotMatch(renderCompactRow(run), /tool-file-link/)

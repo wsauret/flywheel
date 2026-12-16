@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import type { ToolAction } from "../../../../../../src/infra/definitions/workflow/workflow-types.js"
-import { foldReadRuns, toolGroupSummaryParts, toolRunCategoryFor } from "../../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
+import { foldReadRuns, readRowLabel, toolGroupSummaryParts, toolRunCategoryFor } from "../../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
 import { closesToolStretch, foldTranscript, toolActivity, toolGroupView, waitsForProcessor, type TranscriptModel } from "../../../../../../src/protocol/client/chat/transcript/transcript-model.js"
 import { rowHeadline, rowPresentation } from "../../../../../../src/protocol/client/chat/transcript/file-change-body.js"
 import { OutputProjector } from "../../../../../../src/infra/substrate/output/projector/output-projector.js"
@@ -366,13 +366,14 @@ describe("toolGroupView", () => {
 
 describe("foldReadRuns", () => {
   it("merges two or more consecutive reads by one tool into a row naming each file by its basename", () => {
-    const rows = foldReadRuns([read("r1", 100, "/p/a.ts"), read("r2", 110, "/p/b.ts"), search("s1", 120), read("r3", 130, "/p/c.ts")])
+    const rows = foldReadRuns([read("r1", 100, "/p/a.ts:1-8"), read("r2", 110, "C:\\src\\b.ts:15+"), search("s1", 120), read("r3", 130, "/p/c.ts")])
     expect(rows.map((row) => row.kind)).toEqual(["readRun", "tool", "tool"])
     const merged = rows[0]
     if (merged?.kind !== "readRun") throw new Error("expected a merged read run")
     expect(merged.presentation).toEqual({ name: "read", detail: "a.ts, b.ts" })
     expect(merged.status).toBe("completed")
     expect(merged.members.map((member) => member.id)).toEqual(["r1", "r2"])
+    expect(merged.members.map(readRowLabel)).toEqual(["a.ts:1-8", "b.ts:15+"])
     expect(merged.id).toBe("tool:r1")
   })
   it("keeps a resource read whole, merges only reads that name something, and never merges across tools", () => {

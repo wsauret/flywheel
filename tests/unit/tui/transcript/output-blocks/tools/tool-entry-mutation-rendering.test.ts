@@ -513,7 +513,7 @@ describe("tool entry mutation rendering", () => {
       for (let frame = 0; frame < 3; frame++) { await result.renderOnce(); await fixture.settle() }
       const collapsed = await restingFrameLines(result)
       expect(collapsed[0]).toBe("• Edit first.ts ▾")
-      expect(collapsed.some((line) => line.trim() === "src/first.ts")).toBe(false)
+      expect(collapsed.some((line) => line.includes("src/first.ts (update)"))).toBe(true)
       expect(collapsed.join("\n")).toContain("+6 lines")
       expect(hydrate).not.toHaveBeenCalled()
 

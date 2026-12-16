@@ -263,24 +263,42 @@ test("detail replacements remove stale Resume and completed cards release detail
 test("An agent card lists its compact tool rows in order, with read runs folded", () => {
   const read = (id: string, file: string, timestamp: number): FrontendToolEntry => ({
     kind: "tool", id, name: "read", action: "file_read",
-    presentation: { name: "Read", detail: file }, timestamp, status: "completed",
+    presentation: { name: "Read", detail: `src/${file}:1-2` }, timestamp, status: "completed",
+    linkUri: `file:///repo/src/${file}`, executionCwd: "/repo",
   })
   const command: FrontendToolEntry = {
     kind: "tool", id: "list", name: "bash", action: "shell_exec",
     presentation: { name: "Bash", detail: "ls src" }, timestamp: 3, status: "completed", exitCode: 0,
   }
+  const first = read("a", "a.ts", 1)
   const mounted = mountAgentGroup({
     kind: "agentGroup", id: "folded-agent-group", toolUseId: "folded-subagent-call", containerKind: "subagent",
     label: "Explorer", description: "Inspect three files", status: "completed",
-    children: [read("a", "a.ts", 1), read("b", "b.ts", 2), command, read("c", "c.ts", 4)], totalToolCount: 4, timestamp: 0,
+    children: [first], totalToolCount: 1, timestamp: 0,
   })
   try {
     mounted.open()
+    const links = () => mounted.elements().filter(node => node.properties.class === "tool-file-link")
+    const link = links()[0]
+    assert.ok(link)
+    const checkpoint: FrontendToolEntry = { ...command, id: "overview", name: "checkpoint_read", action: "ui_meta",
+      presentation: { name: "Read Checkpoint", detail: "" } }
+    mounted.setChildren({ children: [{ ...first }, read("b", "b.ts", 2), command, read("c", "c.ts", 4),
+      { ...checkpoint, status: "interrupted" }, { ...checkpoint, id: "next", presentation: { name: "Read Checkpoint", detail: "Next step" },
+        status: "blocked", statusMessage: "Waiting for the runner" }], total: 6 })
+    assert.equal(links()[0], link)
+    for (const file of links()) {
+      const click = file.properties.onClick
+      assert.ok(typeof click === "function")
+      click()
+    }
+    assert.deepEqual(mounted.openedFiles, [["/repo/src/a.ts", "/repo"], ["/repo/src/b.ts", "/repo"], ["/repo/src/c.ts", "/repo"]])
     const rows = mounted.elements().filter(node => String(node.properties.class).split(" ").includes("compact"))
-    assert.equal(rows.length, 3)
+    assert.equal(rows.length, 4)
     const text = mounted.text()
     assert.match(text, /a\.ts, b\.ts/)
     assert.ok(text.indexOf("b.ts") < text.indexOf("ls src"))
     assert.ok(text.indexOf("ls src") < text.indexOf("c.ts"))
+    assert.match(text, /Overview, Next step.*Interrupted.*Waiting for the runner/)
   } finally { mounted.dispose() }
 })

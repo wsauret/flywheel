@@ -20,6 +20,10 @@ import type { SessionRuntimeFact } from "../../../../src/orchestration/session/r
 import { createToolResultDisplayMetaCursorReader } from "../../../../src/orchestration/session/conversation/transcript/tool-result-meta.js"
 import { createSessionFactWriter } from "../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { mapRuntimeEventToSessionRuntimeFacts } from "../../../../src/infra/substrate/runtime-facts/runtime-fact-mapper.js"
+import { selectFileChangeBody } from "../../../../src/protocol/client/chat/transcript/file-change-body.js"
+import { toolRunCategoryFor } from "../../../../src/protocol/client/chat/transcript/tool-run-category.js"
+import { buildMutationDiff } from "../../../../src/infra/substrate/file-mutations/mutation-diff.js"
+import { buildMutationDiffEvidence } from "../../../../src/infra/substrate/file-mutations/mutation-diff-evidence.js"
 
 function child(id: string): Extract<AnyBlock, { kind: "tool" }> {
   return { kind: "tool", id, name: "read", presentation: { name: "Read", detail: `${id}.ts` }, status: "completed", timestamp: 1 }
@@ -534,12 +538,52 @@ describe("historical nested children", () => {
     expect(await children.readBlock(0)).toMatchObject({ presentation: { name: "Message to", detail: "Bravo waits and reports" }, status: "blocked", statusMessage: "Held: it is interrupted." })
   })
 
+  it("keeps completed Code Mode file changes standalone with their diffs on reopen", async () => {
+    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    openStores.push(store)
+    const file = "src/reports/note.txt"
+    for (const [toolName, input] of [
+      ["write", { path: file, content: "Monday" }],
+      ["edit", { path: file, old_string: "Monday", new_string: "Tuesday" }],
+    ] as const) {
+      const toolUseId = `child-${toolName}`
+      const diff = buildMutationDiff([{
+        path: input.path,
+        before: toolName === "write" ? { kind: "absent" } : { kind: "text", text: input.old_string },
+        after: { kind: "text", text: toolName === "write" ? input.content : input.new_string },
+      }])
+      const mutationEvidence = await buildMutationDiffEvidence(diff, toolUseId, async nodes => { store.stageSessionContentNodes(SESSION_ID, nodes) })
+      appendFact(store, {
+        type: "tool.input.completed", version: 1, actor: "agent",
+        payload: {
+          toolUseId, toolName, input, inputBytes: JSON.stringify(input).length, inputSha256: "hash", inputPreview: JSON.stringify(input),
+          ...CHILD_EXECUTION, parentToolUseId: PARENT_TOOL_USE_ID,
+        },
+      })
+      appendFact(store, {
+        type: "tool.result.recorded", version: 1, actor: "flywheel",
+        payload: { toolUseId, outcome: "ok", details: { mutationEvidence }, parentToolUseId: PARENT_TOOL_USE_ID },
+      })
+    }
+    const children = (await createToolResultDisplayMetaCursorReader(asAsyncEventReadSurface(store), SESSION_ID).replay()).children(PARENT_TOOL_USE_ID, {
+      executionCwd: CWD, idSuffix: "", presentation: "execute",
+    })
+    for (const index of [0, 1]) {
+      const entry = await children.readBlock(index)
+      expect(toolRunCategoryFor(entry)).toBeNull()
+      expect(selectFileChangeBody(entry, undefined).kind).toBe("actual")
+      expect(entry.proposedDiff).toBeUndefined()
+    }
+  })
+
   it("replays Code Mode result content and settlement semantics with live parity", async () => {
     const historical = await historicalChildren("execute")
     const liveRows = liveProjector({ name: "code", input: { source: "nested calls" } }).getBlocks()
       .filter((block): block is ToolEntry => block.kind === "tool" && block.runCategoryOverride === "execute")
 
     expect(historical.slice(0, cases.length).map(settlement)).toEqual(liveRows.map(settlement))
+    expect(liveRows[0]?.action).toBe("file_read")
+    expect(historical[0]?.action).toBe(liveRows[0]?.action)
     expect(historical[0]?.content?.length).toBeGreaterThan(240)
     expect(historical[0]?.content).toBe(canonicalDisplayContent.replace("\u001b[31m", ""))
     expect(historical[0]?.content).toEndWith("-tail")

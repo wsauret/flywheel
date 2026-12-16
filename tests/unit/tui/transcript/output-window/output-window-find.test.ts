@@ -87,12 +87,14 @@ describe("OutputWindow find landing", () => {
       land("tool:r2", 0)
       for (let frame = 0; frame < 2; frame += 1) await result.renderOnce()
       expect(expandedToggles).toContain(toolRunDisclosureKey(run))
-      expect(result.captureCharFrame()).toContain("r2 needle")
+      expect(result.captureCharFrame()).toContain("Read r1 needle, r2 needle ▾")
       expect(result.captureCharFrame()).not.toMatch(/Show all|Show preview/)
-      const line = result.captureSpans().lines.find(row => row.spans.some(span => span.text.includes("r2")))
+      const highlighted = result.captureSpans().lines.filter(row => row.spans.some(span => span.bg.equals(theme.warning)))
+      expect(highlighted).toHaveLength(1)
+      const line = highlighted[0]
       expect(line?.spans.filter(span => span.bg.equals(theme.warning)).map(span => span.text)).toEqual(["needle"])
       const before = line?.spans.slice(0, line.spans.findIndex(span => span.bg.equals(theme.warning))).map(span => span.text).join("")
-      expect(before).toEndWith("Read r2 ")
+      expect(before?.trim()).toBe("r2")
     } finally { result.renderer.destroy() }
   })
 

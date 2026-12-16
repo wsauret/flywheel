@@ -477,6 +477,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean } = {}) {
     observer.observe(target, { attributes: true, attributeFilter: ["aria-expanded", "data-expansion-pending", "data-watch-tool", "data-watch-lines", "inert"], childList: true, subtree: true, characterData: true })
     for (let pane = target.parentElement; pane; pane = pane.parentElement) observer.observe(pane, { attributeFilter: ["inert"] })
     target.ownerDocument.addEventListener("visibilitychange", readWatches)
+    readWatches()
     onCleanup(followTranscriptLayout(target, content, () => !expansionPending && untrack(following), () => readerAnchor?.reconcile(), readWatches))
     const noteDisclosure = (event: Event) => {
       if (!(event.target instanceof Element)) return
@@ -599,11 +600,12 @@ export function Transcript(props: { readonly phoneSelection?: boolean } = {}) {
     }
   }
   const blockRow = (block: Accessor<PresentedWebBlock>, inlineTime = false) => createComponent(Block, mergeProps(blockProps(block, inlineTime), { get block() { return block() } }))
-  const toolPresentation: Parameters<typeof ToolGroupBlock>[0]["presentation"] = (entry, key) => {
+  const toolPresentation: Parameters<typeof ToolGroupBlock>[0]["presentation"] = (entry, key, run) => {
     const inputs = blockProps(entry)
     return createToolPresentation(mergeProps(inputs, {
       get entry() { return entry() },
       get disclosureId() { return key() },
+      get readRun() { return run?.() },
     }))
   }
 

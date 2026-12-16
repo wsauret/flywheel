@@ -60,6 +60,8 @@ const TextBlockSchema = Schema.Struct({
 export const ToolPresentationSchema = Schema.Struct({
   name: Schema.String,
   detail: Schema.String,
+  /** These lookups share a search action with calls that do not read entries. */
+  readKind: Schema.optionalKey(Schema.Literals(["history", "contract"])),
   /** Set only on the row presentation of a call whose agent stated what it is
    *  for, such as a shell command's summary (PI-INTERACTION-198). A closed
    *  row shows it in place of the detail, and opening the row shows the

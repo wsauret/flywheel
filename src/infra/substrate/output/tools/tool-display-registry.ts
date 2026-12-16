@@ -101,7 +101,7 @@ const fallbacks = new Map<string, ToolDisplay>();
  *  client groups it as a read even when the tool itself runs commands or bookkeeping; a lookup is not a file
  *  read, so it never merges into a neighbouring file-read row. */
 export function contractReadRow(toolName: string): ToolRowPresentation & { readonly action: ToolAction } {
-  const read = { name: "Read", detail: `${canonicalize(toolName)} tool contract` };
+  const read: ToolPresentation = { name: "Read", detail: `${canonicalize(toolName)} tool contract`, readKind: "contract" };
   return { presentation: read, action: "search" };
 }
 
@@ -168,10 +168,10 @@ function resolvePresentationIfReady(toolName: string, input: unknown, executionC
 /** A detail under a summary is what opening the row shows (PI-INTERACTION-198),
  *  so it keeps its line breaks and indentation; a detail that heads its row
  *  reads as one line. */
-function sanitizePresentation({ name, detail, summary }: ToolPresentation): ToolPresentation {
+function sanitizePresentation({ name, detail, summary, ...operation }: ToolPresentation): ToolPresentation {
   return summary === undefined
-    ? { name: sanitizePresentationText(name), detail: sanitizePresentationText(detail) }
-    : { name: sanitizePresentationText(name), detail: sanitizePresentationBody(detail), summary: sanitizePresentationText(summary) };
+    ? { ...operation, name: sanitizePresentationText(name), detail: sanitizePresentationText(detail) }
+    : { ...operation, name: sanitizePresentationText(name), detail: sanitizePresentationBody(detail), summary: sanitizePresentationText(summary) };
 }
 
 function synthesizeFallback(cn: string, originalName: string): ToolDisplay {

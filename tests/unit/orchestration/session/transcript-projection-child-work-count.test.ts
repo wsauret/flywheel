@@ -71,7 +71,7 @@ it.each([3, 30])("materializes one newest child for each card change with %s ear
     appendOperation(103, "process", { action: "wait" })
     await check("example.lookup", "[id=7]")
     appendOperation(104, "read", { path: "src/parser.ts" }, "call-101")
-    await check("Read", "src/parser.ts")
+    await check("Read", "parser.ts")
     appendOperation(105, "ask_user", { question: "Proceed?", options: ["Yes", "No"] })
     await check("Ask User")
     appendOperation(106, "subagent", { persona: "explorer", description: "Inspect layout" })
@@ -87,7 +87,7 @@ it.each([3, 30])("materializes one newest child for each card change with %s ear
     const files = [{ path: "src/generated.ts", change: "added" as const, unifiedDiff: "@@ -0,0 +1 @@\n+generated\n" }]
     const mutationEvidence = await buildMutationEvidence(await buildMutationDiffEntries({ version: 1, files, omissions: [] }, "call-109", stage), stage)
     appendSessionFact(childId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "call-109", outcome: "error", details: { mutationEvidence } } })
-    await check("Write", "src/generated.ts")
+    await check("Write", "generated.ts")
   } finally { await cache.dispose() }
 })
 
