@@ -377,63 +377,36 @@ describe("OutputWindow", () => {
     }
   })
 
-  it("renders the session intro before real output without putting it in outputBlocks", async () => {
-    const outputBlocks: readonly TextBlock[] = [{
-      kind: "text",
-      id: "assistant-1",
-      content: "Assistant response",
-      timestamp: 1,
-    }]
-
-    const frame = await renderOutputWindow(outputBlocks)
-
-    expect(frame).toContain(">_ Flywheel (v0.0.1)")
-    expect(frame).not.toContain("session:   chat")
-    expect(frame).toContain("Assistant response")
-    expect(outputBlocks).toHaveLength(1)
-  })
-
-  it("renders the intro for a known-empty new chat without weakening the reopened-session loading gate", async () => {
-    const complete = transcriptOf([]).visibleRange()!
+  it("shows the intro and worker only after loading, then keeps the intro above the first reply", async () => {
+    const view = transcriptOf([])
+    const complete = view.visibleRange()!
     const [snapshot, setSnapshot] = createSignal<TranscriptSnapshot>({
       ...complete,
       status: { kind: "loading" },
       source: { kind: "loading" },
       generation: 0,
     })
-    const transcript = { ...transcriptOf([]), visibleRange: snapshot }
-    const result = await mountOutputWindow([], 20, undefined, "chat", undefined, transcript)
+    const result = await mountOutputWindow([], 20, undefined, "chat", undefined, { ...view, visibleRange: snapshot }, true)
 
     try {
       await result.renderOnce()
-      expect(result.captureCharFrame()).not.toContain(">_ Flywheel")
+      const loading = result.captureCharFrame()
+      expect(loading).not.toContain(">_ Flywheel")
+      expect(loading).not.toContain("Starting worker...")
 
       setSnapshot(complete)
       await result.renderOnce()
-      expect(result.captureCharFrame()).toContain(">_ Flywheel (v0.0.1)")
-    } finally {
-      result.renderer.destroy()
-    }
-  })
+      const empty = result.captureCharFrame()
+      expect(empty).toContain(">_ Flywheel (v0.0.1)")
+      expect(empty).toContain("Starting worker...")
 
-  it("shows Starting worker for a running empty session only after its transcript has loaded", async () => {
-    const complete = transcriptOf([]).visibleRange()!
-    const [snapshot, setSnapshot] = createSignal<TranscriptSnapshot>({
-      ...complete,
-      status: { kind: "loading" },
-      source: { kind: "loading" },
-      generation: 0,
-    })
-    const transcript = { ...transcriptOf([]), visibleRange: snapshot }
-    const result = await mountOutputWindow([], 20, undefined, "chat", undefined, transcript, true)
-
-    try {
+      const reply = transcriptOf([{ kind: "text", id: "reply", content: "Assistant response", timestamp: 1 }]).visibleRange()!
+      setSnapshot(reply)
       await result.renderOnce()
-      expect(result.captureCharFrame()).not.toContain("Starting worker...")
-
-      setSnapshot(complete)
-      await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("Starting worker...")
+      const populated = result.captureCharFrame()
+      expect(populated).toMatch(/>_ Flywheel[^]*Assistant response/)
+      expect(populated).not.toContain("Starting worker...")
+      expect(reply.blocks).toHaveLength(1)
     } finally {
       result.renderer.destroy()
     }
@@ -443,8 +416,9 @@ describe("OutputWindow", () => {
     { status: { kind: "recovery-failed" as const, message: "offline", updatedAt: 0 }, says: "Output recovery failed. The transcript may be stale." },
     { status: { kind: "unavailable" as const, notice: { id: "n", scope: "output", presentation: "transcript.unavailable", severity: "error", title: "Session history unavailable", message: "Its history cannot be read.", startedAt: 0, updatedAt: 0 } as const, diagnostic: "no metadata" }, says: "Session history unavailable. Its history cannot be read." },
   ])("says why an empty $status.kind transcript shows nothing, as a warning", async ({ status, says }) => {
-    const complete = transcriptOf([]).visibleRange()!
-    const transcript = { ...transcriptOf([]), visibleRange: () => ({ ...complete, status }) }
+    const view = transcriptOf([])
+    const complete = view.visibleRange()!
+    const transcript = { ...view, visibleRange: () => ({ ...complete, status }) }
     const result = await mountOutputWindow([], 20, undefined, "subagent", undefined, transcript)
     const theme = resolveTheme(flywheelTheme, "dark")
 
@@ -538,15 +512,11 @@ describe("OutputWindow", () => {
     const frame = await renderOutputWindow(outputBlocks, 12, undefined, "chat", async (id) => { requested.push(id) })
 
     expect(frame).toContain("queued first line")
-    expect(frame).toContain("queued second line")
-    expect(frame).toContain("(queued)")
     expect(requested).toEqual(hasImage ? ["userMessage:queued-image"] : [])
     const rows = frame.split("\n")
-    const queuedSecondLineIndex = rows.findIndex((line) => line.includes("queued second line"))
     const queuedMarkerIndex = rows.findIndex((line) => line.includes("(queued)"))
-    expect(queuedMarkerIndex).toBe(queuedSecondLineIndex)
-    expect(rows[queuedMarkerIndex]).toContain("queued second line (queued)")
     expect(queuedMarkerIndex).toBe(10)
+    expect(rows[queuedMarkerIndex]).toContain("queued second line (queued)")
     // The trailing spacer keeps the tail above the overlaid queue dock while
     // the scrollbar retains the full transcript height.
     const timelineTailIndex = rows.findIndex((line) => line.includes("timeline line 50"))

@@ -77,19 +77,6 @@ describe("runtime config projection", () => {
     })
   })
 
-  test("malformed status retains values and valid recovery clears status", () => {
-    const good = projectRuntimeConfig(snapshot())
-    const malformed = projectRuntimeConfig(snapshot({ revision: 5, warnings: ["unknown secret-value"], status: { kind: "malformed", fallback: "last-valid", message: "bad secret-value" } }))
-    const recovered = projectRuntimeConfig(snapshot({ revision: 6, status: { kind: "valid" } }))
-
-    expect(malformed.values).toEqual(good.values)
-    expect(JSON.stringify(malformed)).not.toContain("secret-value")
-    expect(malformed.status).toEqual({ kind: "malformed", fallback: "last-valid", message: "The configuration is malformed. The last valid values remain active." })
-    expect(malformed.warnings).toEqual([{ code: "config-normalized", message: "Some configuration values were ignored or normalized." }])
-    expect(recovered.status).toEqual({ kind: "valid" })
-    expect(recovered.warnings).toEqual([])
-  })
-
   test("projects only the represented setting identity and reason", () => {
     const malformed = projectRuntimeConfig(snapshot({
       status: { kind: "malformed", fallback: "defaults", message: "raw" },
@@ -455,7 +442,7 @@ monthly_credit_cap = 200
     }
   })
 
-  test("owner-wide publication sends malformed and recovery revisions", async () => {
+  test("publishes sanitized config revisions and notifies only for represented setting diagnostics", async () => {
     let current = snapshot()
     let subscriber: ((next: RuntimeConfigSnapshot) => void | Promise<void>) | undefined
     const owner = completeOwner({
@@ -467,33 +454,27 @@ monthly_credit_cap = 200
       dispose: async () => {},
     })
     const patches: unknown[] = []
-    createRuntimeConfigProjection({ owner, projectRoot: PROJECT, publish: (patch) => { patches.push(patch) } })
-    current = snapshot({ revision: 5, status: { kind: "malformed", fallback: "last-valid", message: "raw TOML sentinel" } })
+    const notifications: unknown[] = []
+    const projection = createRuntimeConfigProjection({
+      owner, projectRoot: PROJECT,
+      publish: (patch) => { patches.push(patch) },
+      notify: (operation) => { notifications.push(operation) },
+    })
+    const values = projection.view().values
+    current = snapshot({ revision: 5, warnings: ["raw TOML sentinel"], diagnostics: [{ kind: "document", reason: "unmapped-setting" }], status: { kind: "malformed", fallback: "last-valid", message: "raw TOML sentinel" } })
     await subscriber?.(current)
-    current = snapshot({ revision: 6, status: { kind: "valid" } })
+    current = snapshot({ revision: 6, diagnostics: [{ kind: "setting", settingId: "moduleSelection", path: ["disabled_modules"], reason: "normalized-value" }], status: { kind: "valid" } })
     await subscriber?.(current)
     expect(patches).toHaveLength(2)
+    expect(patches).toMatchObject([
+      { payload: { kind: "config.changed", config: {
+        revision: 5, values,
+        status: { kind: "malformed", fallback: "last-valid", message: "The configuration is malformed. The last valid values remain active." },
+        warnings: [{ code: "config-normalized", message: "Some configuration values were ignored or normalized." }],
+      } } },
+      { payload: { kind: "config.changed", config: { revision: 6, status: { kind: "valid" }, warnings: [] } } },
+    ])
     expect(JSON.stringify(patches)).not.toContain("raw TOML sentinel")
-  })
-
-  test("publishes notifications only for represented setting diagnostics", async () => {
-    let current = snapshot()
-    let subscriber: ((next: RuntimeConfigSnapshot) => void | Promise<void>) | undefined
-    const owner = completeOwner({
-      snapshot: () => current,
-      refresh: async () => current,
-      subscribe: () => async () => {},
-      subscribeAll: (nextSubscriber) => { subscriber = nextSubscriber; return async () => {} },
-      mutate: async (): Promise<ConfigMutationResult> => { throw new Error("unused") },
-      dispose: async () => {},
-    })
-    const notifications: unknown[] = []
-    createRuntimeConfigProjection({ owner, projectRoot: PROJECT, publish: () => {}, notify: (operation) => { notifications.push(operation) } })
-
-    current = snapshot({ revision: 5, warnings: ["raw config warning"], diagnostics: [{ kind: "document", reason: "unmapped-setting" }], status: { kind: "malformed", fallback: "last-valid", message: "raw config error" } })
-    await subscriber?.(current)
-    current = snapshot({ revision: 6, diagnostics: [{ kind: "setting", settingId: "moduleSelection", path: ["disabled_modules"], reason: "normalized-value" }] })
-    await subscriber?.(current)
     expect(notifications).toEqual([])
 
     current = snapshot({ revision: 7, diagnostics: [{ kind: "setting", settingId: "showThinking", path: ["show_thinking"], reason: "invalid-value" }] })
@@ -511,6 +492,7 @@ monthly_credit_cap = 200
       { type: "resolve", sourceId: "runtime:config-warning" },
       { type: "raise", occurrence: { sourceId: "runtime:config-warning", title: "Configuration needs attention", message: "The configuration is malformed. The last valid values remain active. Open Settings to review highlighted configuration values.", severity: "warning", action: { kind: "open-settings" } } },
     ])
-    expect(JSON.stringify(notifications)).not.toContain("raw config")
+    expect(JSON.stringify(notifications)).not.toContain("raw")
+    await projection.dispose()
   })
 })

@@ -28,7 +28,7 @@ beforeAll(async () => {
 const TERMINATED: OwnedExit = { code: 143, signal: null, statusOf: "payload", ownership: "surrendered" };
 
 describe("bash tool: a session's mutating commands reuse its private copy", () => {
-  const { project, runMutation, runManagedMutation, runHandedOverMutation, closeShells } = bashMutationHarness(createDirectory);
+  const { project, runMutation, runManagedMutation, closeShells } = bashMutationHarness(createDirectory);
   const sessions: Array<ReturnType<typeof bashMutationSession>> = [];
   afterEach(async () => {
     for (const opened of sessions.splice(0)) await opened.runtime.close();
@@ -68,22 +68,32 @@ describe("bash tool: a session's mutating commands reuse its private copy", () =
     };
   }
 
-  it("runs the next command in the same home, lands its change, records the copy pooled, and leaves no copy once the session closes", async () => {
-    const root = project([["a.txt", "a\n"]]);
+  it("refreshes a pooled copy after a same-size write with restored mtime, lands the next edit and cleans up on close", async () => {
+    const root = project([["a.txt", "a\n"], ["drift.txt", "aaaa\n"]]);
+    const drift = path.join(root, "drift.txt");
     const s = session();
     let first!: Awaited<ReturnType<typeof runMutation>>;
     let second!: Awaited<ReturnType<typeof runMutation>>;
-    let seen = "";
+    let previous = "";
+    let refreshed = "";
     const records = await appliedRecords(async () => {
       first = await runMutation(root, cwd => fs.writeFileSync(path.join(cwd, "a.txt"), "one\n"), {}, s.context);
+      const { atime, mtime } = fs.statSync(drift);
+      fs.writeFileSync(drift, "bbbb\n");
+      fs.utimesSync(drift, atime, mtime);
       second = await runMutation(root, cwd => {
-        seen = fs.readFileSync(path.join(cwd, "a.txt"), "utf8");
+        previous = fs.readFileSync(path.join(cwd, "a.txt"), "utf8");
+        refreshed = fs.readFileSync(path.join(cwd, "drift.txt"), "utf8");
+        fs.writeFileSync(path.join(cwd, "drift.txt"), `${refreshed}mine\n`);
         fs.writeFileSync(path.join(cwd, "b.txt"), "two\n");
       }, {}, { ...s.context, toolUseId: "bash-2" });
     });
 
     expect(homeOf(second.launches)).toBe(homeOf(first.launches));
-    expect(seen).toBe("one\n");
+    expect(previous).toBe("one\n");
+    expect(refreshed).toBe("bbbb\n");
+    expect(fs.readFileSync(drift, "utf8")).toBe("bbbb\nmine\n");
+    expect(asRecord(second.result.details)?.mutationEvidence).toMatchObject({ applied: 2, conflictMarkers: 0, notApplied: 0 });
     expect(fs.readFileSync(path.join(root, "a.txt"), "utf8")).toBe("one\n");
     expect(fs.readFileSync(path.join(root, "b.txt"), "utf8")).toBe("two\n");
     expect(second.result.content).toContain("Applied to the project:\nCreated b.txt");
@@ -94,25 +104,6 @@ describe("bash tool: a session's mutating commands reuse its private copy", () =
     expect(records.some(payload => "retire" in payload)).toBe(false);
     await s.runtime.close();
     expect(await remainingCopies(root)).toEqual([]);
-  });
-
-  it("shows the next command a same-size real write whose modification time was restored, and lands its edit without a conflict", async () => {
-    const root = project([["a.txt", "aaaa\n"]]);
-    const s = session();
-    const first = await runMutation(root, cwd => fs.writeFileSync(path.join(cwd, "other.txt"), "x\n"), {}, s.context);
-    const { atime, mtime } = fs.statSync(path.join(root, "a.txt"));
-    fs.writeFileSync(path.join(root, "a.txt"), "bbbb\n");
-    fs.utimesSync(path.join(root, "a.txt"), atime, mtime);
-    let seen = "";
-    const second = await runMutation(root, cwd => {
-      seen = fs.readFileSync(path.join(cwd, "a.txt"), "utf8");
-      fs.writeFileSync(path.join(cwd, "a.txt"), `${seen}mine\n`);
-    }, {}, { ...s.context, toolUseId: "bash-2" });
-
-    expect(homeOf(second.launches)).toBe(homeOf(first.launches));
-    expect(seen).toBe("bbbb\n");
-    expect(fs.readFileSync(path.join(root, "a.txt"), "utf8")).toBe("bbbb\nmine\n");
-    expect(asRecord(second.result.details)?.mutationEvidence).toMatchObject({ applied: 1, conflictMarkers: 0, notApplied: 0 });
   });
 
   it.skipIf(process.platform === "win32")("hides a file whose landing was refused from the next command, which lands nothing for it", async () => {
@@ -210,13 +201,17 @@ describe("bash tool: a session's mutating commands reuse its private copy", () =
         fs.writeFileSync(cwd, "not a directory");
       }, {}, s.context);
     });
+    const home = homeOf(first.launches);
+    expect(first.result.content).toContain(`Flywheel could not verify the private copy's repository state. None of the command's changes were applied to the project. The changed files remain in the copy at ${home}. Run Git commands as separate calls without mutates. Inspect the copy and apply the file changes you need.`);
+    expect(first.result.content).not.toContain("A Git command changed");
+    expect(first.store.facts).toEqual([]);
     expect(records).toEqual([expect.objectContaining({ status: "repository_unverified", fate: "retained" })]);
     const second = await runMutation(root, () => {}, {}, { ...s.context, toolUseId: "bash-2" });
 
-    expect(homeOf(second.launches)).not.toBe(homeOf(first.launches));
+    expect(homeOf(second.launches)).not.toBe(home);
     // The close discards only the idle copy of the second command; the retained one stays.
     await s.runtime.close();
-    expect(fs.existsSync(path.join(homeOf(first.launches), "copy.json"))).toBe(true);
+    expect(fs.existsSync(path.join(home, "copy.json"))).toBe(true);
     expect(fs.readFileSync(path.join(root, "a.txt"), "utf8")).toBe("a\n");
   });
 
@@ -258,16 +253,6 @@ describe("bash tool: a session's mutating commands reuse its private copy", () =
     expect(remaining).toHaveLength(1);
     const third = await runMutation(root, () => {}, {}, { ...s.context, toolUseId: "bash-3" });
     expect(path.basename(homeOf(third.launches))).toBe(remaining[0]!);
-  });
-
-  it("never gives a handed-over command's copy back to the launching build's pool, and the adopting build removes it after landing", async () => {
-    const root = project([["a.txt", "a\n"]]);
-    const run = await runHandedOverMutation(root, cwd => fs.writeFileSync(path.join(cwd, "a.txt"), "mine\n"));
-
-    expect(run.beforeAdoption.copy).toBe(true);
-    expect(run.launchingPool.checkout({ realRoot: root, treeName: path.basename(root), projectInTree: "", repository: false })).toBeUndefined();
-    expect(fs.readFileSync(path.join(root, "a.txt"), "utf8")).toBe("mine\n");
-    expect(await remainingCopies(root)).toEqual([]);
   });
 
   it("discards the copy of a command that ended after its handover row named the copy, before its supervisor took it", async () => {

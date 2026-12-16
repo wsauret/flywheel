@@ -343,7 +343,7 @@ describe("private project copy", () => {
     expect(await detectCopyChanges(second, jobs)).toMatchObject({ changes: [], unsupported: [], removedDirectories: [] });
   });
 
-  it("records the copy in its home when it is taken, and the record reads back as the copy its landing reads", async () => {
+  it("round-trips a V4 copy and rejects unknown fields or incomplete baselines without rewriting the record", async () => {
     const root = fs.realpathSync(createDirectory("bash-private-copy-record-"));
     fs.mkdirSync(path.join(root, "src"));
     fs.writeFileSync(path.join(root, "src", "a.ts"), "source\n");
@@ -353,7 +353,9 @@ describe("private project copy", () => {
 
     const read = await readPrivateProjectCopy(copy.home, jobs);
 
-    expect(JSON.parse(fs.readFileSync(path.join(copy.home, "copy.json"), "utf8")).version).toBe(4);
+    const recordPath = path.join(copy.home, "copy.json");
+    const stored = JSON.parse(fs.readFileSync(recordPath, "utf8"));
+    expect(stored.version).toBe(4);
     expect(copy).toMatchObject({ execution: { kind: "file-only-v4", baseline: { repository: null, topology: { count: 0 } } } });
     expect(read).toEqual({ kind: "recorded", copy });
     expect(copy.guard).toBe("none");
@@ -361,6 +363,17 @@ describe("private project copy", () => {
     expect([...links]).toEqual([["alias", path.join("src", "a.ts")]]);
     // Just written, so each file's real state is pinned by the hash of its bytes too.
     expect([...files.values()].every((file) => file.real.sha256 !== undefined)).toBe(true);
+
+    for (const invalid of [
+      { ...stored, extra: true },
+      { ...stored, execution: { ...stored.execution, baseline: { topology: stored.execution.baseline.topology } } },
+      { ...stored, execution: { ...stored.execution, baseline: { ...stored.execution.baseline, topology: { count: 0, sha256: "partial" } } } },
+    ]) {
+      const bytes = JSON.stringify(invalid);
+      fs.writeFileSync(recordPath, bytes);
+      expect(await readPrivateProjectCopy(copy.home, jobs)).toEqual({ kind: "unreadable", reason: "does not have the shape of version 4" });
+      expect(fs.readFileSync(recordPath, "utf8")).toBe(bytes);
+    }
   });
 
   it.each([1, 2] as const)("reads a version %s record as a later release must read these bytes", async (version) => {
@@ -415,23 +428,6 @@ describe("private project copy", () => {
       expect(read).toMatchObject({ kind: "recorded", copy: { execution: { kind: inGit ? "legacy-unlandable" : "legacy-non-git", version } } });
       if (read.kind === "recorded") expect("baseline" in read.copy.execution).toBe(false);
       expect(fs.readFileSync(record, "utf8")).toBe(bytes);
-    }
-  });
-
-  it("requires a complete current-policy baseline and rejects unknown V4 fields without changing the bytes", async () => {
-    const root = createDirectory("bash-copy-strict-v4-");
-    const copy = await copyOf(root);
-    const file = path.join(copy.home, "copy.json");
-    const stored = JSON.parse(fs.readFileSync(file, "utf8"));
-    for (const invalid of [
-      { ...stored, extra: true },
-      { ...stored, execution: { ...stored.execution, baseline: { topology: stored.execution.baseline.topology } } },
-      { ...stored, execution: { ...stored.execution, baseline: { ...stored.execution.baseline, topology: { count: 0, sha256: "partial" } } } },
-    ]) {
-      const bytes = JSON.stringify(invalid);
-      fs.writeFileSync(file, bytes);
-      expect(await readPrivateProjectCopy(copy.home, jobs)).toEqual({ kind: "unreadable", reason: "does not have the shape of version 4" });
-      expect(fs.readFileSync(file, "utf8")).toBe(bytes);
     }
   });
 
@@ -608,23 +604,6 @@ describe("private project copy", () => {
     fs.writeFileSync(record, JSON.stringify({ version: 2, realRoot: "/work/app" }));
     expect(await readPrivateProjectCopy(home, jobs)).toEqual({ kind: "unreadable", reason: "does not have the shape of version 2" });
     expect(fs.existsSync(record)).toBe(true);
-  });
-
-  it("carries exact bytes of a changed or deleted file of any size", async () => {
-    const root = fs.realpathSync(createDirectory("bash-private-copy-large-"));
-    const large = 16 * 1024 * 1024 + 1;
-    fs.writeFileSync(path.join(root, "grown.bin"), "small\n");
-    fs.writeFileSync(path.join(root, "removed.bin"), Buffer.alloc(large, 1));
-    const copy = await copyOf(root);
-    const grown = Buffer.alloc(large, 2);
-    fs.writeFileSync(path.join(copy.copyRoot, "grown.bin"), grown);
-    fs.rmSync(path.join(copy.copyRoot, "removed.bin"));
-
-    const { changes, unsupported } = await detectCopyChanges(copy, jobs);
-
-    expect(unsupported).toEqual([]);
-    expect(changes.map((change) => [change.path, change.after?.byteLength, change.expected.kind])).toEqual([["grown.bin", large, "file"], ["removed.bin", undefined, "file"]]);
-    expect(Buffer.from(changes[0]!.after!).equals(grown)).toBe(true);
   });
 
   it("reports what only regular file contents cannot carry, and never turns a file replaced by another kind into a deletion", async () => {

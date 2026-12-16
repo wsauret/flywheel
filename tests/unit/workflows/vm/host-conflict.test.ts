@@ -84,7 +84,7 @@ describe("workflow VM host SQLite conflicts", () => {
     expect(control.status).toBe("failed")
   })
 
-  it("keeps a phase open across a competing pause and resumes inside it", async () => {
+  it("publishes only the winning pause and resumes the phase with all its work pending", async () => {
     const vm = new SqliteVmDriver({ workflow: phaseWorkflow, skills: testSkillRevision([]) })
     drivers.push(vm)
     await vm.initialize()
@@ -101,6 +101,7 @@ describe("workflow VM host SQLite conflicts", () => {
       },
     }
     const ran: string[] = []
+    const emitted: WorkflowRuntimeEvent[] = []
     const host = (startMode: "launch" | "operator_resume", hostWriter: AsyncEventWriter) => createWorkflowVmHost({
       ...quietHostDeps(hostWriter),
       servedConversations: async () => new Set(),
@@ -116,12 +117,23 @@ describe("workflow VM host SQLite conflicts", () => {
         ran.push(input.attemptId)
         return { kind: "success", attemptId: input.attemptId, conversationId: active.conversationId, handoff: { summary: "done" }, reassessment: null }
       } },
-      emit: () => {},
+      emit: (event) => { emitted.push(event) },
       now: () => 100,
     })
 
     expect(await host("launch", writer).run()).toMatchObject({ kind: "paused", reason: "concurrent operator" })
     expect(ran).toEqual([])
+    const attemptIds = vm.queue()?.attempts.map(({ id }) => id)
+    if (!attemptIds) throw new Error("Fixture requires a projected queue")
+    expect(emitted).toEqual([
+      { type: "workflow.run.initialized", data: { attemptIds } },
+      { type: "workflow.run.paused", data: { reason: "concurrent operator", attemptsCompleted: 0 } },
+    ])
+    expect(vm.events().filter(({ type }) => type === "workflow.paused")).toHaveLength(1)
+    expect(vm.events().filter(({ type }) => type === "workflow.control.committed")).toHaveLength(1)
+    expect(vm.events().filter(({ type }) => type === "context.accumulated")).toHaveLength(0)
+    expect(vm.events().filter(({ type }) => type === "handoff.written")).toHaveLength(0)
+    expect(vm.queue()?.attempts.map(({ status }) => status)).toEqual(["pending", "pending", "pending"])
     // The winning pause committed the compiled control: the phase is ready
     // and its children wait for it to open.
     expect(vm.freshViews().control.graph.nodes.map(({ state }) => state._tag)).toEqual(["ready", "pending", "pending", "pending"])
@@ -173,57 +185,6 @@ describe("workflow VM host SQLite conflicts", () => {
     expect(events.filter(({ type }) => type === "attempt.succeeded")).toHaveLength(3)
     expect(events.some(({ type }) => type === "prompt.assembled")).toBe(true)
     expect(replayWorkflowControl(events)).toMatchObject({ status: "completed", aggregateSeq: events.at(-1)!.seq + 1 })
-  })
-
-  it("discards stale companions and catches projections up from the winning batch", async () => {
-    const vm = new SqliteVmDriver()
-    drivers.push(vm)
-    await vm.initialize()
-    const base = asAsyncEventWriter(vm.store)
-    let compete = true
-    const writer: AsyncEventWriter = {
-      ...base,
-      appendBatchGuarded: async (events) => {
-        if (compete) {
-          compete = false
-          await vm.commitCompeting({ type: "PAUSE", reason: "concurrent operator" })
-        }
-        return base.appendBatchGuarded(events)
-      },
-    }
-    let workers = 0
-    const emitted: WorkflowRuntimeEvent[] = []
-    const host = createWorkflowVmHost({
-      ...quietHostDeps(writer),
-      servedConversations: async () => new Set(),
-      requestAddenda: async () => [],
-      startMode: "launch",
-      sessionId: vm.sessionId,
-      reader: asAsyncEventReadSurface(vm.store),
-      writer,
-      ...vm.workflowStores(),
-      definitionRevision: vm.definitionRevision,
-      workflow: vm.workflow,
-      attemptRunner: { run: async () => { workers += 1; throw new Error("stale work must not run") } },
-      emit: (event) => { emitted.push(event) },
-      now: () => 100,
-    })
-
-    const result = await host.run()
-
-    expect(result).toMatchObject({ kind: "paused", reason: "concurrent operator" })
-    const attemptIds = vm.queue()?.attempts.map(({ id }) => id)
-    if (!attemptIds) throw new Error("Fixture requires a projected queue")
-    expect(emitted).toEqual([
-      { type: "workflow.run.initialized", data: { attemptIds } },
-      { type: "workflow.run.paused", data: { reason: "concurrent operator", attemptsCompleted: 0 } },
-    ])
-    expect(workers).toBe(0)
-    expect(vm.events().filter(({ type }) => type === "workflow.paused")).toHaveLength(1)
-    expect(vm.events().filter(({ type }) => type === "workflow.control.committed")).toHaveLength(1)
-    expect(vm.events().filter(({ type }) => type === "context.accumulated")).toHaveLength(0)
-    expect(vm.events().filter(({ type }) => type === "handoff.written")).toHaveLength(0)
-    expect(vm.queue()?.attempts.map(({ status }) => status)).toEqual(["pending", "pending"])
   })
 
   it("recomposes from winner queue and context without duplicating atomic companions", async () => {

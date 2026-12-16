@@ -61,20 +61,17 @@ test("subagent controls use child admission and dispatch its interrupt, resume, 
     await settle()
     assert.equal(mounted.detailReads.length, reads, "token updates do not reread admission")
   } finally { mounted.dispose() }
-  const noAdmission = mountAgentGroup(group)
-  try {
-    await settle()
-    assert.doesNotMatch(noAdmission.text(), /Interrupt|Resume/)
-    assert.match(noAdmission.text(), /Cancel/)
-  } finally { noAdmission.dispose() }
 })
 
-test("a linked child group selects its ordinary session instead of expanding inline", () => {
+test("without child admission a linked group still opens its session and offers only Cancel", async () => {
   const mounted = mountAgentGroup(group)
   try {
     mounted.open()
     assert.deepEqual(mounted.selectedSessions(), ["child"])
     assert.equal(mounted.hydrationRequests(), 0)
+    await settle()
+    assert.doesNotMatch(mounted.text(), /Interrupt|Resume/)
+    assert.match(mounted.text(), /Cancel/)
   } finally { mounted.dispose() }
 })
 
@@ -153,9 +150,10 @@ test("a running child card shows its reply wait, and a settled card does not", (
   } finally { mounted.dispose() }
 })
 
-test("a shrinking header drops operations and then model without replacing the goal or controls", () => {
+test("the header skips activity-only measurements and drops operations then model as it shrinks", () => {
   const card = { ...group, totalToolCount: 3, totalTokens: 900 }
   const mounted = mountAgentGroup(card)
+  const reads = () => mounted.elements().reduce((sum, node) => sum + Number(node.properties.widthReads ?? 0), 0)
   const part = (kind: string) => mounted.elements().find(node => String(node.properties.class).split(" ").includes(`subagent-header-${kind}`))
   const dropped = (kind: string) => {
     const classes = part(kind)?.properties.classList
@@ -173,6 +171,10 @@ test("a shrinking header drops operations and then model without replacing the g
     assert.equal(part("tokens"), undefined)
     assert.equal(mounted.elements().some(node => node.properties.class === "workflow-card-time"), false)
     assert.equal(header.properties["style:--subagent-identity-width"], "64px", "only the persona reserves space before controls")
+    const before = reads()
+    assert.ok(before > 0, "the mounted header measured its initial parts")
+    mounted.setBlock({ ...card, activity: { name: "Read", detail: "another file" } })
+    assert.equal(reads(), before, "activity alone must not measure the header")
     header.clientWidth = 440
     mounted.setBlock({ ...card, totalToolCount: 4 })
     assert.equal(dropped("operations"), false)
@@ -200,17 +202,6 @@ test("a shrinking header drops operations and then model without replacing the g
     assert.equal(part("goal"), goal)
     assert.equal(part("model"), model)
     assert.ok(mounted.elements().includes(open))
-  } finally { mounted.dispose() }
-})
-
-test("activity-only publications do not measure the header", () => {
-  const mounted = mountAgentGroup({ ...group, totalTokens: 900 })
-  const reads = () => mounted.elements().reduce((sum, node) => sum + Number(node.properties.widthReads ?? 0), 0)
-  try {
-    const before = reads()
-    assert.ok(before > 0, "the mounted header measured its initial parts")
-    mounted.setBlock({ ...group, totalTokens: 900, activity: { name: "Read", detail: "another file" } })
-    assert.equal(reads(), before)
   } finally { mounted.dispose() }
 })
 

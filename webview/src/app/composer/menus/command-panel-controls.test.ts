@@ -212,14 +212,6 @@ test("Settings cannot supply a missing profile command and slash search offers A
   } finally { missing.dispose() }
 })
 
-test("a command opens through the same invocation a typed token runs", async () => {
-  const mounted = await fixture.mountChildCommandPanel({ builtInCommands: fixture.PUBLISHED_COMMANDS, settings: true })
-  try {
-    await mounted.pick("Authentication")
-    assert.deepEqual(mounted.sheets, ["providers"])
-  } finally { mounted.dispose() }
-})
-
 test("the panel lists Background work only while background work runs, and no command a host cannot open", async () => {
   const mounted = await fixture.mountChildCommandPanel({ builtInCommands: fixture.PUBLISHED_COMMANDS, background: 0 })
   try {
@@ -229,7 +221,8 @@ test("the panel lists Background work only while background work runs, and no co
     // Usage is a module surface this host has not mounted.
     assert.ok(!labels.includes("Usage"), labels.join(", "))
     assert.ok(labels.includes("Keyboard shortcuts"), labels.join(", "))
+    await mounted.pick("Authentication")
     await mounted.pick("Keyboard shortcuts")
-    assert.deepEqual(mounted.sheets, ["shortcuts"])
+    assert.deepEqual(mounted.sheets, ["providers", "shortcuts"])
   } finally { mounted.dispose() }
 })

@@ -32,30 +32,20 @@ function harness(address?: NotificationAddress) {
   return { placement, mounts, selected, choose: (placementChanged: boolean) => choose(placementChanged) }
 }
 
-test("choosing the same project again keeps the client and its lane, and only asks it to make sure it is connected", () => {
-  // A reconnect would close a working lane and make every view read again
-  // (PI-REMOTE-007). The client's connection decides whether its lane needs
-  // a new attach.
-  const { mounts, choose } = harness()
-  choose(false)
-  expect(mounts).toEqual([{ commands: [{ type: "ensureConnected" }], disposed: false }])
-})
-
-test("another project gets a fresh client, so nothing of the old project stays on screen under the new name", () => {
-  const { placement, mounts, choose } = harness()
+test("switching projects drops the notification session and reselecting keeps the new client and lane", () => {
+  const { placement, mounts, choose } = harness({ sessionId: "run-1", attention: false })
   const first = placement.handle
   choose(true)
-  expect(mounts).toEqual([{ commands: [], disposed: true }, { commands: [], disposed: false }])
-  expect(placement.handle).not.toBe(first)
-  // A later command reaches the client on screen, not the one that left.
-  placement.handle.command({ type: "openSurface", surface: "runtimes" })
-  expect(mounts[1]?.commands).toEqual([{ type: "openSurface", surface: "runtimes" }])
-})
-
-test("the first client opens the session a tapped notification names, and a client for another project opens none", () => {
-  const { mounts, choose } = harness({ sessionId: "run-1", attention: false })
-  choose(true)
   expect(mounts).toEqual([{ commands: [], disposed: true, initialSessionId: "run-1" }, { commands: [], disposed: false }])
+  expect(placement.handle).not.toBe(first)
+  // A reconnect would close a working lane and make every view read again (PI-REMOTE-007).
+  const current = placement.handle
+  choose(false)
+  expect(placement.handle).toBe(current)
+  expect(mounts).toHaveLength(2)
+  expect(mounts[1]).toEqual({ commands: [{ type: "ensureConnected" }], disposed: false })
+  placement.handle.command({ type: "openSurface", surface: "runtimes" })
+  expect(mounts[1]?.commands).toEqual([{ type: "ensureConnected" }, { type: "openSurface", surface: "runtimes" }])
 })
 
 test("an open app selects the notification project before delivering attention, also to the same session", () => {

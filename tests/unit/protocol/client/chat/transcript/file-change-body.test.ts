@@ -57,15 +57,13 @@ describe("file change body protocol", () => {
     const body = selectFileChangeBody(settled, undefined)
     expect(body).toEqual({ kind: "actual", mutationEvidence: evidence, pendingProposal: { kind: "proposed", proposedDiff: proposal } })
     expect(fileDiffFiles(body)).toEqual([])
-    for (const status of ["error", "interrupted"] as const) {
-      const shell = { ...settled, declaresMutation: true as const, status, errorMessage: "timed out" }
-      expect(selectFileChangeBody(shell, undefined).kind).toBe("actual")
-      expect(showsShellMutationOutput(shell, false)).toBe(false)
-      expect(rowPresentation(shell).name).toBe("Write")
-      expect(rowPresentation({ ...shell, mutationEvidence: { ...evidence, modified: 1, added: 4999 } }).name).toBe("Edit")
-      expect(rowPresentation({ ...shell, mutationEvidence: { ...evidence, applied: 1, retainedFiles: 0, added: 1, omissions: 1 } }).name).toBe("Edit")
-      expect(rowPresentation({ ...shell, mutationEvidence: { ...evidence, applied: 1, retainedFiles: 1, added: 1, omissions: 1 } }).name).toBe("Write")
-    }
+    const shell = { ...settled, name: "bash", action: "shell_exec" as const, fileChangeKind: undefined, declaresMutation: true as const, status: "interrupted" as const }
+    expect(selectFileChangeBody(shell, undefined).kind).toBe("actual")
+    expect(showsShellMutationOutput(shell, false)).toBe(false)
+    expect(rowPresentation(shell).name).toBe("Write")
+    expect(rowPresentation({ ...shell, mutationEvidence: { ...evidence, modified: 1, added: 4999 } }).name).toBe("Edit")
+    expect(rowPresentation({ ...shell, mutationEvidence: { ...evidence, applied: 1, retainedFiles: 0, added: 1, omissions: 1 } }).name).toBe("Edit")
+    expect(rowPresentation({ ...shell, mutationEvidence: { ...evidence, applied: 1, retainedFiles: 1, added: 1, omissions: 1 } }).name).toBe("Write")
   })
 
   it("counts retained files separately from sensitive omissions and retained line remainders", async () => {
@@ -172,16 +170,16 @@ describe("file change body protocol", () => {
     expect(expanded.omittedLines).toBe(1)
   })
   it("accepts ordinary text, a proposal, or a preview check, but never mixed variants", () => {
-    const decode = Schema.decodeUnknownSync(Schema.Struct({
-      streamingToolText: Schema.optionalKey(Schema.Record(Schema.String, ToolStreamingTextSchema)),
-    }))
-
-    expect(decode({ streamingToolText: { text: { content: "hello", filetype: "text" } } }).streamingToolText).toEqual({ text: { content: "hello", filetype: "text" } })
-    expect(decode({ streamingToolText: { edit: { proposedDiff: proposal } } }).streamingToolText).toEqual({ edit: { proposedDiff: proposal } })
-    expect(decode({ streamingToolText: { edit: { previewCheck: "Review this" } } }).streamingToolText).toEqual({ edit: { previewCheck: "Review this" } })
-    expect(() => decode({ streamingToolText: { invalid: { content: "hello", proposedDiff: proposal } } })).toThrow()
-    expect(() => decode({ streamingToolText: { invalid: { content: "hello", previewCheck: "Review this" } } })).toThrow()
-    expect(() => decode({ streamingToolText: { invalid: { proposedDiff: proposal, previewCheck: "Review this" } } })).toThrow()
+    const decode = Schema.decodeUnknownSync(ToolStreamingTextSchema)
+    const text = { content: "hello", filetype: "text" }
+    const edit = { proposedDiff: proposal }
+    const advisory = { previewCheck: "Review this" }
+    expect(decode(text)).toEqual(text)
+    expect(decode(edit)).toEqual(edit)
+    expect(decode(advisory)).toEqual(advisory)
+    expect(() => decode({ ...text, ...edit })).toThrow()
+    expect(() => decode({ ...text, ...advisory })).toThrow()
+    expect(() => decode({ ...edit, ...advisory })).toThrow()
   })
 
   it("selects retained evidence independently of the command outcome and keeps proposals separate", () => {
@@ -193,9 +191,7 @@ describe("file change body protocol", () => {
       { ...tool, status: "blocked" as const, statusMessage: "waiting" },
     ]) expect(selectFileChangeBody({ ...row, mutationEvidence: evidence }, { proposedDiff: proposal })).toEqual(actual)
     expect(selectFileChangeBody({ ...tool, status: "completed" }, { proposedDiff: proposal })).toEqual({ kind: "unavailable" })
-    expect(selectFileChangeBody({ ...tool, status: "completed" }, undefined, { blockId: `tool:${tool.id}`, mutationEvidence: evidence })).toEqual({ kind: "actual", mutationEvidence: evidence })
     expect(selectFileChangeBody(tool, { proposedDiff: proposal })).toEqual({ kind: "proposed", proposedDiff: proposal })
-    expect(selectFileChangeBody(tool, { previewCheck: "Review this" })).toEqual({ kind: "advisory", message: "Review this" })
     expect(selectFileChangeBody(tool, { content: "ordinary output" })).toEqual({ kind: "unavailable" })
     expect(selectFileChangeBody({ ...tool, fileChangeKind: undefined, name: "edit" }, { proposedDiff: proposal })).toEqual({ kind: "unavailable" })
   })

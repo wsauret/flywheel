@@ -56,9 +56,10 @@ describe("mutation evidence reader", () => {
   test("sends references read from a client store as values the protocol can encode", async () => {
     const f = fixture("+a\n")
     const [store] = createStore({ manifest, patch: f.ref })
-    await f.reader.open("tool:a", store.manifest).loadFiles()
+    await f.reader.open("tool:a", store.manifest, { executionCwd: "/project" }).loadFiles()
     await f.reader.openPatch("net:a", store.patch).continue()
     expect(f.calls.map(call => call.type)).toEqual(["mutationFiles", "mutationPatchWindow"])
+    expect(f.calls[0]).toMatchObject({ executionCwd: "/project" })
     for (const call of f.calls) expect(() => Schema.encodeUnknownSync(RuntimeQuerySchema)(call)).not.toThrow()
     f.reader.dispose()
   })
@@ -176,14 +177,6 @@ describe("mutation evidence reader", () => {
     expect(f.reader.open("tool", manifest)).toBe(previews)
     expect(f.reader.open("tool", manifest, { previews: true })).toBe(previews)
     expect(f.calls).toHaveLength(2)
-    f.reader.dispose()
-  })
-
-  test("a page query names the directory that the owning call ran in", async () => {
-    const f = fixture("+hello\n")
-    await f.reader.open("tool", manifest, { executionCwd: "/project" }).loadFiles()
-    expect(f.calls.at(-1)).toMatchObject({ type: "mutationFiles", executionCwd: "/project" })
-    expect(() => Schema.encodeUnknownSync(RuntimeQuerySchema)(f.calls.at(-1))).not.toThrow()
     f.reader.dispose()
   })
 

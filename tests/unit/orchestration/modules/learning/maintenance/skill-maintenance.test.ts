@@ -107,11 +107,6 @@ describe("runSkillMaintenance", () => {
     expect(readFileSync(join(skillDir("gateway-debugging"), "SKILL.md"), "utf8")).toContain("## Timeouts");
     expect(existsSync(skillDir("gateway-timeout"))).toBe(false);
     expect(existsSync(join(ownedSkillStoreDirs(DIRS).project, ".archive", "gateway-timeout"))).toBe(true);
-  });
-
-  it("records one durable fact per write, so the report never rests on the model's account", async () => {
-    await maintain(GOOD);
-
     expect(facts).toEqual([
       { name: "gateway-debugging", action: "updated" },
       { name: "gateway-timeout", action: "archived" },
@@ -122,16 +117,6 @@ describe("runSkillMaintenance", () => {
     const result = await maintain(GOOD, { dryRun: true });
 
     expect(result).toMatchObject({ kind: "planned", performed: [{ into: "gateway-debugging" }] });
-    expect(existsSync(skillDir("gateway-timeout"))).toBe(true);
-    expect(facts).toEqual([]);
-  });
-
-  it("writes nothing when the result drops a heading its input carried", async () => {
-    const losing = JSON.stringify({ description: "Use when a gateway fails.", body: "## Method\n\nGeneral.", bodyChars: 19 });
-
-    const result = await maintain(losing);
-
-    expect(result).toMatchObject({ kind: "completed", performed: [], refused: [{ unit: "gateway-debugging" }] });
     expect(existsSync(skillDir("gateway-timeout"))).toBe(true);
     expect(facts).toEqual([]);
   });
@@ -188,9 +173,10 @@ describe("runSkillMaintenance", () => {
 
     // The first unit is applied and the second is refused; one bad unit does
     // not cost the run every other unit's outcome.
-    expect(result).toMatchObject({ kind: "completed", performed: [{ into: "gateway-debugging" }], refused: [{ unit: "other-a" }] });
+    expect(result).toMatchObject({ kind: "completed", performed: [{ into: "gateway-debugging" }], refused: [{ unit: "other-a", error: expect.stringContaining("## B") }] });
     expect(existsSync(skillDir("gateway-timeout"))).toBe(false);
     expect(existsSync(skillDir("other-b"))).toBe(true);
+    expect(facts.map((fact) => fact.name)).toEqual(["gateway-debugging", "gateway-timeout"]);
   });
 
   it("reports a dry-run failure instead of returning a clean plan", async () => {

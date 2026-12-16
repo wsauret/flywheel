@@ -96,15 +96,16 @@ describe("modal authored copy budgets", () => {
     expect(modelHelpRows.some(([, text]) => text.includes("← back"))).toBe(true)
   })
 
-  it("always builds exactly two usage footer rows", () => {
-    expect(usageFooterRows({ view: "accounts" })).toHaveLength(2)
-    expect(usageFooterRows({ view: "history" })).toHaveLength(2)
-  })
-
-  it("advertises range controls only for Spend and History", () => {
-    expect(usageFooterRows({ view: "accounts" }).join(" ")).not.toContain("range")
-    expect(usageFooterRows({ view: "spend" }).join(" ")).toContain("←→ range")
-    expect(usageFooterRows({ view: "history" }).join(" ")).toContain("←→ range")
+  it("keeps two footer rows and offers range controls only for Spend and History", () => {
+    const accounts = usageFooterRows({ view: "accounts" })
+    const spend = usageFooterRows({ view: "spend" })
+    const history = usageFooterRows({ view: "history" })
+    expect(accounts).toHaveLength(2)
+    expect(spend).toHaveLength(2)
+    expect(history).toHaveLength(2)
+    expect(accounts.join(" ")).not.toContain("range")
+    expect(spend.join(" ")).toContain("←→ range")
+    expect(history.join(" ")).toContain("←→ range")
   })
 })
 

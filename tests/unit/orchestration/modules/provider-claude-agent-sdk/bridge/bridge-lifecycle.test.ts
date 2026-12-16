@@ -26,14 +26,6 @@ describe("bridge lifetime", () => {
     if (Exit.isFailure(exit)) expect(exit.cause).toMatchObject({ reasons: [{ _tag: "Fail", error: { kind: "transient" } }] });
   }));
 
-  test("caller abort rejects createStream while its reply is pending", () => withBridge(async ({ ops }) => {
-    const caller = new AbortController();
-    const pending = ops.createStream(request([U1]), { origins: originsOf(request([U1])), sharedHost: true, signal: caller.signal, headers: {} });
-    const stopped = new Error("caller stopped before admission");
-    caller.abort(stopped);
-    await expect(pending).rejects.toBe(stopped);
-  }));
-
   test("worker exit rejects a pending reply even when the inbox accepted it", async () => {
     const inbox = await Effect.runPromise(Queue.unbounded<BridgeRequestInput>());
     const worker = Effect.runFork(Effect.never);
@@ -194,20 +186,18 @@ describe("bridge lifetime", () => {
     expect(records.find(({ type }) => type === "provider.claude_sdk.query.stopped")?.payload).toMatchObject({ reason: "release", rule: "module-off", interrupted: false, lockTimedOut: true });
   }));
 
-  test("closing the bridge while a handler waits interrupts before the close, and the handler settles only after the CLI stopped", async () => {
+  test("closing the bridge interrupts the CLI before settling the parked handler and rejects later requests as transient", async () => {
     const order: string[] = [];
+    let closed: AnthropicOperations | undefined;
     await withBridge(async (harness) => {
+      closed = harness.ops;
       const { query } = await parked(harness);
       void callHandler(query, "toolu_1").then((result) => { order.push(...harness.log, `handler:${String(result.isError)}`); });
       await settle();
     });
     await until(() => order.length > 0);
     expect(order).toEqual(["push", "interrupt", "close", "handler:true"]);
-  });
 
-  test("a closed bridge fails a later request at once as transient", async () => {
-    let closed: AnthropicOperations | undefined;
-    await withBridge(async ({ ops }) => { closed = ops; });
     if (closed === undefined) throw new Error("the bridge never opened");
     const later = closed.createStream(request([U1]), { origins: originsOf(request([U1])), sharedHost: true, signal: new AbortController().signal, headers: {} }).then(() => "stream", (error: unknown) => error);
     const outcome = await Promise.race([later, settle().then(() => "still waiting")]);

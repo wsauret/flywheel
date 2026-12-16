@@ -31,35 +31,29 @@ function status(providerId: AuthProviderStatus["providerId"], overrides: Partial
 }
 
 describe("auth modal options", () => {
-  test("groups providers and orders each group by rank then display name", () => {
-    const options = buildProviderOptions([
-      status("google_api", { statusRank: 50, displayName: "Google" }),
-      status("openai_api", { statusRank: 20, displayName: "OpenAI" }),
-      status("anthropic_api", { statusRank: 20, displayName: "Anthropic" }),
-      status("exa", { group: "web", modelCapable: false, displayName: "Exa", statusRank: 0 }),
-    ])
-
-    expect(options.map((option) => option.id)).toEqual(["anthropic_api", "openai_api", "google_api", "exa"])
-    expect(buildAuthRows(options).map(rowKey)).toEqual([
-      "Model Providers", "anthropic_api", "openai_api", "google_api", "add-local", "Web Search", "exa",
-    ])
-  })
-
-  test("offers Add local server under Model Providers also when no model provider is listed", () => {
-    expect(buildAuthRows([]).map(rowKey)).toEqual(["Model Providers", "add-local"])
-  })
-
-  test("keeps multiple accounts nested under one provider row", () => {
+  test("orders providers by group, rank, and name and nests accounts under their provider", () => {
     const accounts: readonly AuthProviderAccountStatus[] = [
       { instanceId: "one", accountCorrelationId: "opaque-one", identity: "one@example.com", displayLabel: "one@example.com", expired: false, source: "oauth" },
       { instanceId: "two", accountCorrelationId: "opaque-two", identity: "two@example.com", displayLabel: "two@example.com", expired: false, source: "oauth" },
     ]
-    const options = buildProviderOptions([status("chatgpt", { kind: "subscription", loginMethod: "browser-auth", statusRank: 60, displayName: "ChatGPT", accounts })])
-
-    expect(buildAuthRows(options).map(rowKey)).toEqual([
-      "Model Providers", "chatgpt", "one", "two", "add-local",
+    const options = buildProviderOptions([
+      status("google_api", { statusRank: 50, displayName: "Google" }),
+      status("openai_api", { statusRank: 20, displayName: "OpenAI" }),
+      status("anthropic_api", { statusRank: 20, displayName: "Anthropic" }),
+      status("chatgpt", { kind: "subscription", source: "oauth", loginMethod: "browser-auth", statusRank: 60, displayName: "ChatGPT", accounts }),
+      status("exa", { group: "web", modelCapable: false, displayName: "Exa", statusRank: 0 }),
     ])
-    expect(buildAuthRows(options)[1]).toMatchObject({ kind: "provider-group", option: { id: "chatgpt" } })
+
+    expect(options.map((option) => option.id)).toEqual(["anthropic_api", "openai_api", "google_api", "chatgpt", "exa"])
+    const rows = buildAuthRows(options)
+    expect(rows.map(rowKey)).toEqual([
+      "Model Providers", "anthropic_api", "openai_api", "google_api", "chatgpt", "one", "two", "add-local", "Web Search", "exa",
+    ])
+    expect(rows[4]).toMatchObject({ kind: "provider-group", option: { id: "chatgpt" } })
+  })
+
+  test("offers Add local server under Model Providers also when no model provider is listed", () => {
+    expect(buildAuthRows([]).map(rowKey)).toEqual(["Model Providers", "add-local"])
   })
 
   test("joins subscription capability by provider and opaque account correlation", () => {

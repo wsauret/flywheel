@@ -18,9 +18,15 @@ const temporary = temporaryDirectories()
 const dirs = (): string => temporary("flywheel-terminal-device-")
 
 describe("terminal device store", () => {
-  test("creates one device key, signs with it, and keeps it across opens", async () => {
+  test("writes a private versioned device key and signs with it after reopening", async () => {
     const root = dirs()
     const first = await openTerminalDeviceStore(root, "laptop")
+    const file = join(root, "auth", "remote-device.json")
+    expect(JSON.parse(readFileSync(file, "utf8")).version).toBe(1)
+    if (process.platform !== "win32") {
+      expect(statSync(file).mode & 0o077).toBe(0)
+      expect(statSync(join(root, "auth")).mode & 0o077).toBe(0)
+    }
     const second = await openTerminalDeviceStore(root, "laptop")
     expect(second.device.deviceId).toBe(first.device.deviceId)
     expect(first.device.deviceId).toBe(await keyDigest(first.device.publicKey))
@@ -30,18 +36,10 @@ describe("terminal device store", () => {
     expect(await crypto.subtle.verify("Ed25519", first.device.keyPair.publicKey, ownedBytes(signature), message)).toBe(true)
   })
 
-  test("writes the file private to the account and states its version", async () => {
-    const root = dirs()
-    await openTerminalDeviceStore(root, "laptop")
-    const file = join(root, "auth", "remote-device.json")
-    expect(JSON.parse(readFileSync(file, "utf8")).version).toBe(1)
-    if (process.platform === "win32") return
-    expect(statSync(file).mode & 0o077).toBe(0)
-    expect(statSync(join(root, "auth")).mode & 0o077).toBe(0)
-  })
-
   test("names the device by the host until the person names it, and keeps machines and the last choice", async () => {
     const root = dirs()
+    expect(terminalPairedMachineCount(root)).toBe(0)
+    expect(existsSync(join(root, "auth", "remote-device.json"))).toBe(false)
     const store = await openTerminalDeviceStore(root, "laptop")
     expect(store.label()).toBe("laptop")
     await store.setLabel("Work laptop")
@@ -59,12 +57,6 @@ describe("terminal device store", () => {
     await reopened.setSelection(undefined)
     expect(terminalPairedMachineCount(root)).toBe(0)
     expect(await reopened.selection()).toBeUndefined()
-  })
-
-  test("counts no machine and creates no file before the terminal first pairs", () => {
-    const root = dirs()
-    expect(terminalPairedMachineCount(root)).toBe(0)
-    expect(() => statSync(join(root, "auth", "remote-device.json"))).toThrow()
   })
 
   test("refuses a file it cannot read and leaves it as it is", async () => {

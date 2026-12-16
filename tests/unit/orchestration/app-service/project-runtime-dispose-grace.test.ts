@@ -3,25 +3,7 @@ import { describe, expect, test } from "bun:test"
 import { createProjectRuntime } from "../../../../src/orchestration/app-service/account/projects/project-runtime.js"
 
 describe("ProjectRuntime disposal", () => {
-  test("owns endpoint, transports, and barrier in independent ordered teardown", async () => {
-    const order: string[] = []
-    const runtime = createProjectRuntime({
-      projectRoot: "/project",
-      idleGraceMs: 0,
-      blockers: async () => [],
-      onIdle: async () => {},
-      closeEndpoint: async () => { order.push("endpoint") },
-      closeTransports: async () => { order.push("transports") },
-      runShutdownBarrier: async () => { order.push("barrier") },
-    })
-
-    await runtime.dispose()
-    expect(order).toEqual(["endpoint", "transports", "barrier"])
-    await runtime.dispose()
-    expect(order).toEqual(["endpoint", "transports", "barrier"])
-  })
-
-  test("ends each connection that holds the project once its barrier settles, and keeps it held through the barrier", async () => {
+  test("disposes in order once, keeping connections held through the shutdown barrier", async () => {
     const order: string[] = []
     let runtime: ReturnType<typeof createProjectRuntime> | undefined = undefined
     runtime = createProjectRuntime({
@@ -42,6 +24,8 @@ describe("ProjectRuntime disposal", () => {
     await runtime.dispose()
     expect(order).toEqual(["endpoint", "transports", "barrier held=true", "connection ended"])
     expect(runtime.held()).toBe(false)
+    await runtime.dispose()
+    expect(order).toEqual(["endpoint", "transports", "barrier held=true", "connection ended"])
   })
 
   test("bounds presentation transport disposal without abandoning the runtime barrier", async () => {

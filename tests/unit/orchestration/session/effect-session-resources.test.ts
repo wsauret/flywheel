@@ -170,10 +170,12 @@ function makeDeps(store: LocalSqliteEventStore): AcquireSessionResourcesDeps {
 // ---------------------------------------------------------------------------
 
 describe("acquireSessionResources", () => {
-  it("disposes in LIFO order", async () => {
+  it("acquires one projection pair and releases owned resources in reverse order", async () => {
     const store = createTempEventStore()
     await Effect.runPromise(Effect.scoped(provideEventStoreServices(acquireSessionResources(makeDeps(store)), store)))
 
+    expect(queueStoreCreations).toBe(1)
+    expect(contextStoreCreations).toBe(1)
     expect(callLog).toEqual([
       "context.dispose",
       "queue.dispose",
@@ -181,47 +183,10 @@ describe("acquireSessionResources", () => {
       "budget.dispose",
       "sessionEvents.dispose",
     ])
+    expect(store.countByAggregate("session:test-session")).toBe(0)
   })
 
-  it("owns exactly one workflow queue and context projection pair", async () => {
-    const store = createTempEventStore()
-    await Effect.runPromise(Effect.scoped(provideEventStoreServices(acquireSessionResources(makeDeps(store)), store)))
-
-    expect(queueStoreCreations).toBe(1)
-    expect(contextStoreCreations).toBe(1)
-    expect(callLog.filter((entry) => entry === "queue.dispose")).toHaveLength(1)
-    expect(callLog.filter((entry) => entry === "context.dispose")).toHaveLength(1)
-  })
-
-  it("does not close the borrowed event store on success or failure", async () => {
-    const realStoreDirectory = mkdtempSync(join(tmpdir(), "fw-sessres-borrowed-"))
-    const realStore = createSqliteEventStore(join(realStoreDirectory, "flywheel.sqlite"))
-    let closeCount = 0
-    const eventStore: LocalSqliteEventStore = { ...realStore, close: () => { closeCount += 1 } }
-
-    try {
-      await Effect.runPromise(Effect.scoped(provideEventStoreServices(acquireSessionResources(makeDeps(eventStore)), eventStore)))
-      expect(closeCount).toBe(0)
-
-      const program = provideEventStoreServices(
-        Effect.scoped(
-          Effect.gen(function* () {
-            yield* acquireSessionResources(makeDeps(eventStore))
-            yield* Effect.fail(new Error("simulated failure"))
-          }),
-        ),
-        eventStore,
-      )
-
-      await Effect.runPromise(program).catch(() => {})
-      expect(closeCount).toBe(0)
-    } finally {
-      realStore.close()
-      rmSync(realStoreDirectory, { recursive: true, force: true })
-    }
-  })
-
-  it("error path still runs all finalizers", async () => {
+  it("releases owned resources on failure without closing the borrowed store", async () => {
     const store = createTempEventStore()
     const program = provideEventStoreServices(
       Effect.scoped(
@@ -233,13 +198,15 @@ describe("acquireSessionResources", () => {
       store,
     )
 
-    await Effect.runPromise(program).catch(() => {})
-
-    expect(callLog).toContain("context.dispose")
-    expect(callLog).toContain("queue.dispose")
-    expect(callLog).toContain("toolExecution.dispose")
-    expect(callLog).toContain("budget.dispose")
-    expect(callLog).toContain("sessionEvents.dispose")
+    await expect(Effect.runPromise(program)).rejects.toThrow("simulated failure")
+    expect(callLog).toEqual([
+      "context.dispose",
+      "queue.dispose",
+      "toolExecution.dispose",
+      "budget.dispose",
+      "sessionEvents.dispose",
+    ])
+    expect(store.countByAggregate("session:test-session")).toBe(0)
   })
 
   it("records facts that cannot change the budget without a state read, and a budget fact updates the metrics with one read", async () => {

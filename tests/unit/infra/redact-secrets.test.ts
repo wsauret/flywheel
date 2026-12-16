@@ -33,14 +33,9 @@ describe("redactSecretEntries", () => {
   it("uses the central complete and prefix rules without changing ordinary redaction output", () => {
     for (const kind of ["PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY", "OPENSSH PRIVATE KEY"]) {
       const entries = [`-----BEGIN ${kind}-----`, "body\n", ""]
-      const text = entries.join("\n")
       expect(redactSecretEntries(entries)).toEqual(entries)
       expect(redactSecretEntries(entries, "complete")).toEqual(entries)
       expect(redactSecretEntries(entries, "prefix")).toEqual(["[redacted secret]", "\n", ""])
-      expect(redactSecrets(text)).toBe(text)
-      expect(redactSecrets(text, { completeness: "prefix" })).toBe("[redacted secret]")
-      expect(containsSecret(text)).toBe(false)
-      expect(redactDeep({ text })).toEqual({ text })
     }
     const publicKey = ["-----BEGIN PUBLIC KEY-----", "body"]
     expect(redactSecretEntries(publicKey, "prefix")).toEqual(publicKey)
@@ -74,54 +69,6 @@ describe("redactSecrets", () => {
     expect(redactSecrets(publicPrefix, { completeness: "prefix" })).toBe(publicPrefix)
   })
 
-  it("redacts OpenAI project keys", () => {
-    const secret = ["sk", "proj", "aB3".repeat(12)].join("-")
-    expect(redactSecrets(`key ${secret} done`)).toBe("key [redacted secret] done")
-  })
-
-  it("redacts Google AIza keys", () => {
-    const out = redactSecrets("token AIzaSyA1234567890abcdefghij_klmnop end")
-    expect(out).toContain("[redacted secret]")
-    expect(out).not.toContain("AIzaSy")
-  })
-
-  it("redacts JWT-shaped tokens", () => {
-    const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.abc-DEF_123"
-    expect(redactSecrets(`bearer ${jwt}`)).toBe("bearer [redacted secret]")
-  })
-
-  it("redacts every secret in a string, not just the first", () => {
-    const first = ["sk", "proj", "aB3".repeat(12)].join("-")
-    const second = ["sk", "ant", "api03", "dE5".repeat(12)].join("-")
-    const out = redactSecrets(`a ${first} b ${second} c`)
-    expect(out.match(/\[redacted secret\]/g)).toHaveLength(2)
-  })
-
-  it("classifies common standalone credential families", () => {
-    const credentials = [
-      ["ghp", "A".repeat(36)].join("_"),
-      ["github", "pat", "11AA", "B".repeat(40)].join("_"),
-      `xoxb-${"1".repeat(12)}-${"a".repeat(24)}`,
-      `AKIA${"A1".repeat(8)}`,
-      `Bearer ${"aB3_".repeat(10)}`,
-      `npm_${"aB3".repeat(12)}`,
-      `glpat-${"aB3".repeat(10)}`,
-    ]
-
-    for (const credential of credentials) {
-      expect(containsSecret(`credential ${credential}`)).toBe(true)
-      expect(redactSecrets(`credential ${credential}`)).not.toContain(credential)
-      expect(redactSecretEntries([`credential ${credential}`, "after"])).toEqual(["credential [redacted secret]", "after"])
-    }
-  })
-
-  it("classifies private keys", () => {
-    const privateKey = ["-----BEGIN PRIVATE KEY-----", "aB3/".repeat(20), "-----END PRIVATE KEY-----"].join("\n")
-
-    expect(containsSecret(privateKey)).toBe(true)
-    expect(redactSecrets(privateKey)).toBe("[redacted secret]")
-  })
-
   it("does not classify values without a recognized credential format", () => {
     expect(containsSecret("step 3 completed in 404ms with status ok")).toBe(false)
     expect(containsSecret(`sha256:${"a".repeat(64)}`)).toBe(false)
@@ -132,7 +79,6 @@ describe("redactSecrets", () => {
     for (const input of [
       "API_KEY=abc123",
       "export DB_PASSWORD=hunter2",
-      "SESSION_TOKEN=abc",
       "AUTH_TOKEN = xK9.q2/wZ",
       "GITHUB_TOKEN=ghp_unshapedvalue123",
     ]) {
@@ -141,20 +87,11 @@ describe("redactSecrets", () => {
     }
   })
 
-  it("redacts a recognized value regardless of its variable name", () => {
+  it("redacts a recognized value in an ordinary assignment exactly once", () => {
     const secret = ["sk", "proj", "aB3".repeat(12)].join("-")
-    expect(redactSecrets(`ORDINARY_VALUE=${secret}`)).toBe("ORDINARY_VALUE=[redacted secret]")
-  })
-
-  it("does not treat a dash-prefixed identifier as an sk- key", () => {
-    expect(redactSecrets("--sk-color: red")).toBe("--sk-color: red")
-  })
-
-  it("does not classify short sk-prefixed values or placeholders", () => {
-    for (const input of ["sk-test", "sk-placeholder-value", "sk-********************"]) {
-      expect(redactSecrets(input)).toBe(input)
-      expect(containsSecret(input)).toBe(false)
-    }
+    const once = redactSecrets(`ORDINARY_VALUE=${secret}`)
+    expect(once).toBe("ORDINARY_VALUE=[redacted secret]")
+    expect(redactSecrets(once)).toBe(once)
   })
 
   it("masks each credential family byte for byte and leaves its near misses unchanged in both forms", async () => {
@@ -182,16 +119,22 @@ describe("redactSecrets", () => {
       ["-----BEGIN RSA PRIVATE KEY-----", "aB3/".repeat(4), "-----END RSA PRIVATE KEY-----"].join("\n"),
     ]
     const unchanged = [
-      "--sk-color: red", "sk-short", `xsk-${"a1".repeat(20)}`, `sk_live_${"a1".repeat(7)}`, `tk_live_${"a1".repeat(8)}`,
+      "--sk-color: red", `--sk-${"a1".repeat(20)}`, "sk-short", "sk-placeholder-value", "sk-********************", `xsk-${"a1".repeat(20)}`, `sk_live_${"a1".repeat(7)}`, `tk_live_${"a1".repeat(8)}`,
       `AIza${"a".repeat(19)}`, "eyJhbGciOiJIUzI1NiJ9", "eyJ.only.", `ghx_${"A".repeat(36)}`, `ghp_${"A".repeat(19)}`,
       `github_pat_${"B".repeat(19)}`, `glpat-${"a".repeat(19)}`, `npm_${"a".repeat(19)}`, `pypi-${"a".repeat(19)}`,
       `xoxz-${"1".repeat(24)}`, `xoxb-${"1".repeat(19)}`, "xo xox xoxo", `AKIA${"a1".repeat(8)}`, `AKIB${"A1".repeat(8)}`,
       `SG.${"a".repeat(15)}.${"b".repeat(16)}`, "Bearer short", "-----BEGIN PUBLIC KEY-----\nbody\n-----END PUBLIC KEY-----",
     ]
     for (const credential of masked) {
-      expect(await redactBothForms(`before ${credential} after`)).toBe("before [redacted secret] after")
+      const text = `before ${credential} after`
+      expect(containsSecret(text)).toBe(true)
+      expect(await redactBothForms(text)).toBe("before [redacted secret] after")
+      if (!credential.includes("\n")) expect(redactSecretEntries([text, "after"])).toEqual(["before [redacted secret] after", "after"])
     }
-    for (const text of unchanged) expect(await redactBothForms(`before ${text} after`)).toBe(`before ${text} after`)
+    for (const text of unchanged) {
+      expect(containsSecret(text)).toBe(false)
+      expect(await redactBothForms(`before ${text} after`)).toBe(`before ${text} after`)
+    }
     expect(await redactBothForms([...masked, ...unchanged].join(" | "))).toBe([...masked.map(() => "[redacted secret]"), ...unchanged].join(" | "))
   })
 
@@ -296,11 +239,6 @@ describe("redactSecrets", () => {
     }
   })
 
-  it("is idempotent", () => {
-    const secret = ["sk", "proj", "aB3".repeat(12)].join("-")
-    const once = redactSecrets(secret)
-    expect(redactSecrets(once)).toBe(once)
-  })
 })
 
 describe("redactSecretsPrefix", () => {

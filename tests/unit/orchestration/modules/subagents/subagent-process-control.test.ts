@@ -438,27 +438,7 @@ describe("a parent's process control of its own children", () => {
     }
   })
 
-  test("a Cancel is final: neither the parent nor a person resumes a canceled child", async () => {
-    const runner = heldRunner()
-    const harness = createHarness(runner.createAgent)
-    const parent = await parentWithChildren(harness, runner.createAgent)
-    try {
-      const canceled = await parent.process.execute({ action: "stop", process_id: parent.subagent }, parent.context("stop"))
-      expect(canceled.content).toContain("Canceled")
-      expect(runs(harness.store, parent.subagent).at(-1)).toMatchObject({ status: "cancelled" })
-      const refused = await parent.process.execute({ action: "resume", process_id: parent.subagent }, parent.context("resume"))
-      expect(refused).toMatchObject({ outcome: "error" })
-      expect(refused.content).toContain("This subagent was canceled and is final. It cannot resume.")
-      // A person's Resume reads the same admission (PI-AGENT-072).
-      expect(await parent.continuation.service.resume(parent.subagent)).toEqual({ outcome: "error", content: "This subagent was canceled and is final. It cannot resume." })
-      expect(runner.options).toHaveLength(1)
-    } finally {
-      await parent.continuation.close()
-      await harness.close()
-    }
-  })
-
-  test("a Cancel cancels the canceled child's own children before it answers", async () => {
+  test("Cancel stops descendants before it answers and neither the parent nor a person can resume the canceled child", async () => {
     const runner = heldRunner()
     const harness = createHarness(runner.createAgent)
     const parent = await parentWithChildren(harness, runner.createAgent)
@@ -477,6 +457,13 @@ describe("a parent's process control of its own children", () => {
       // The same actor cancels every non-final child that the canceled child owns (ARCH-SESSIONS-016).
       expect(runs(harness.store, grandchild).at(-1)).toMatchObject({ status: "cancelled" })
       expect(runs(harness.store, parent.subagent).at(-1)).toMatchObject({ status: "cancelled" })
+
+      const refused = await parent.process.execute({ action: "resume", process_id: parent.subagent }, parent.context("resume"))
+      expect(refused).toMatchObject({ outcome: "error" })
+      expect(refused.content).toContain("This subagent was canceled and is final. It cannot resume.")
+      // A person's Resume reads the same admission (PI-AGENT-072).
+      expect(await parent.continuation.service.resume(parent.subagent)).toEqual({ outcome: "error", content: "This subagent was canceled and is final. It cannot resume." })
+      expect(runner.options).toHaveLength(2)
     } finally {
       await parent.continuation.close()
       await harness.close()

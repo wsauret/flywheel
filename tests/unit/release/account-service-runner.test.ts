@@ -8,30 +8,19 @@ import {
 } from "../../release/types.js"
 
 describe("account-service release evidence", () => {
-  test("requires every candidate-only metric", () => {
-    const metrics = Object.fromEntries(ACCOUNT_SERVICE_REQUIRED_METRICS.map((metric) => [metric, 1]))
-
-    expect(missingCandidateAccountServiceEvidence(metrics)).toEqual([])
-    delete metrics["accountService.open2Ms"]
-    expect(missingCandidateAccountServiceEvidence(metrics)).toEqual(["accountService.open2Ms"])
-  })
-
-  test("rejects malformed candidate evidence", () => {
-    const metrics = Object.fromEntries(ACCOUNT_SERVICE_REQUIRED_METRICS.map((metric) => [metric, 1]))
-    metrics["accountService.zeroProjectRssMb"] = Number.NaN
-    metrics["accountService.open3Ms"] = -1
-
-    expect(missingCandidateAccountServiceEvidence(metrics)).toEqual([
-      "accountService.zeroProjectRssMb",
-      "accountService.open3Ms",
-    ])
-  })
-
-  test("accepts a negative second-project delta as measured evidence", () => {
+  test("accepts a negative second-project delta but reports missing, nonfinite and negative absolute metrics", () => {
     const metrics = Object.fromEntries(ACCOUNT_SERVICE_REQUIRED_METRICS.map((metric) => [metric, 1]))
     metrics["accountService.secondProjectIncrementalRssMb"] = -2
-
     expect(missingCandidateAccountServiceEvidence(metrics)).toEqual([])
+
+    delete metrics["accountService.open2Ms"]
+    metrics["accountService.zeroProjectRssMb"] = Number.NaN
+    metrics["accountService.open3Ms"] = -1
+    expect(missingCandidateAccountServiceEvidence(metrics)).toEqual([
+      "accountService.zeroProjectRssMb",
+      "accountService.open2Ms",
+      "accountService.open3Ms",
+    ])
   })
 })
 

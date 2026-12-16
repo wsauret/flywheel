@@ -58,7 +58,10 @@ const PROSE = [
   "```ts",
   "const x = 1",
   "function f() {",
+  "",
   "  return x + 1",
+  "",
+  "",
   "}",
   "```",
   "",
@@ -100,19 +103,9 @@ describe("createStreamingSegments", () => {
     expect(closedCode.streaming).toBeUndefined()
   })
 
-  it("handles a fence whose body contains blank lines", () => {
-    const source = "Before.\n\n```\nfirst\n\nsecond\n\n\nthird\n```\n\nAfter the gappy fence."
-    assertIncrementalMatchesFull(source, 5)
-  })
-
   it("handles loose list continuations that reach past blank lines", () => {
     const source = "Para.\n\n1. **One.**\n\n   body one.\n\n2. **Two.**\n\n   body two.\n\nDone."
     assertIncrementalMatchesFull(source, 4)
-  })
-
-  it("handles setext headings forming late", () => {
-    const source = "Para one.\n\nPara two.\n\nBecomes a heading\n===\n\nPara three.\n\nPara four to push the commit point."
-    assertIncrementalMatchesFull(source, 6)
   })
 
   it("matches full re-lex with fence unwrapping enabled", () => {
@@ -130,7 +123,7 @@ describe("createStreamingSegments", () => {
   it("resets committed state when styles change", () => {
     const streaming = createStreamingSegments()
     streaming(PROSE, styles)
-    const otherStyles: MarkdownStyles = { ...styles }
+    const otherStyles: MarkdownStyles = { ...styles, h1: { attr: BOLD } }
     expect(streaming(PROSE, otherStyles)).toEqual(renderToLineModel(PROSE, otherStyles))
   })
 
@@ -168,7 +161,6 @@ describe("createStreamingSegments", () => {
     // first checked.
     const lines = Array.from({ length: TEXT_SEGMENT_LINES * 3 }, (_, i) => i === TEXT_SEGMENT_LINES - 1 ? "an **opened" : i === TEXT_SEGMENT_LINES ? "span** closed" : `plain line ${i}`)
     const source = lines.join("\n")
-    assertIncrementalMatchesFull(source, 23)
     // Work count: one tail lex per delta, plus at most two lexes for each
     // checked segment boundary. Rechecking the refused boundary on every
     // later delta would add two lexes per delta.
@@ -176,11 +168,16 @@ describe("createStreamingSegments", () => {
     try {
       const streaming = createStreamingSegments()
       let deltas = 0
+      let streamCalls = 0
       for (let end = 23; end < source.length + 23; end += 23) {
-        streaming(source.slice(0, Math.min(end, source.length)), styles)
+        const prefix = source.slice(0, end)
+        lexer.mockClear()
+        const incremental = streaming(prefix, styles)
+        streamCalls += lexer.mock.calls.length
+        expect(settled(incremental)).toEqual(renderToLineModel(prefix, styles))
         deltas += 1
       }
-      expect(lexer.mock.calls.length).toBeLessThanOrEqual(deltas + 2 * 2)
+      expect(streamCalls).toBeLessThanOrEqual(deltas + 2 * 2)
     } finally {
       lexer.mockRestore()
     }
@@ -214,13 +211,12 @@ describe("createStreamingSegments", () => {
       const streaming = createStreamingSegments()
       const lexedPerDelta: number[] = []
       let source = ""
-      let lexed = 0
+      let callCount = 0
       for (let i = 0; i < TEXT_SEGMENT_LINES * 10; i++) {
         source += `${i === 0 ? "" : "\n"}[tick ${String(i).padStart(4, "0")}] relay throughput text line.`
         streaming(source, styles)
-        const total = lexer.mock.calls.reduce((sum, [input]) => sum + input.length, 0)
-        lexedPerDelta.push(total - lexed)
-        lexed = total
+        lexedPerDelta.push(lexer.mock.calls.slice(callCount).reduce((sum, [input]) => sum + input.length, 0))
+        callCount = lexer.mock.calls.length
       }
       const early = Math.max(...lexedPerDelta.slice(TEXT_SEGMENT_LINES * 2, TEXT_SEGMENT_LINES * 4))
       const late = Math.max(...lexedPerDelta.slice(TEXT_SEGMENT_LINES * 8))
@@ -229,12 +225,6 @@ describe("createStreamingSegments", () => {
     } finally {
       lexer.mockRestore()
     }
-  })
-
-  it("is stable when the same source is rendered twice", () => {
-    const streaming = createStreamingSegments()
-    streaming(PROSE, styles)
-    expect(streaming(PROSE, styles)).toEqual(renderToLineModel(PROSE, styles))
   })
 })
 

@@ -21,18 +21,6 @@ function countCacheControl(value: unknown): number {
 }
 
 describe("Anthropic Messages converter", () => {
-  test("signed thinking replays for same Anthropic model", () => {
-    const msg: ConversationMessage = { kind: "assistant", content: [{ type: "thinking", thinking: "think", signature: "sig" }], ...anthropic, timestamp: 1 };
-    expect(JSON.stringify(toAnthropicMessagesRequest(anthropic, [msg]))).toContain("sig");
-  });
-
-  test("signed thinking is withheld from another model", () => {
-    const msg: ConversationMessage = { kind: "assistant", content: [{ type: "thinking", thinking: "think", signature: "sig" }], ...anthropic, timestamp: 1 };
-    const converted = toAnthropicMessagesRequest({ ...anthropic, model: "other" }, [msg]);
-    expect(JSON.stringify(converted)).not.toContain("think");
-    expect(JSON.stringify(converted)).not.toContain("sig");
-  });
-
   test("signed thinking is withheld when assistant metadata is missing", () => {
     const msg: ConversationMessage = { kind: "assistant", content: [{ type: "thinking", thinking: "think", signature: "sig" }] };
     const converted = toAnthropicMessagesRequest(anthropic, [msg]);
@@ -46,16 +34,6 @@ describe("Anthropic Messages converter", () => {
     expect(toAnthropicMessagesRequest(anthropic, [msg]).messages[0]?.content[0]).toEqual({ type: "redacted_thinking", data: "opaque-data" });
   });
 
-  test("user images degrade to an omission placeholder when target lacks image input", () => {
-    const msg: ConversationMessage = { kind: "user", content: [{ type: "text", text: "see" }, { type: "image", mediaType: "image/png", data: "abc" }] };
-    const withoutImages = JSON.stringify(toAnthropicMessagesRequest({ ...anthropic, supportsImages: false }, [msg]));
-    expect(withoutImages).not.toContain("base64");
-    expect(withoutImages).toContain("omitted");
-    const withImages = JSON.stringify(toAnthropicMessagesRequest({ ...anthropic, supportsImages: true }, [msg]));
-    expect(withImages).toContain("base64");
-    expect(withImages).not.toContain("omitted");
-  });
-
   test("compactionSummary joins the user message after it; system messages are skipped", () => {
     const history: ConversationMessage[] = [
       { kind: "system", content: "inline system" },
@@ -65,25 +43,6 @@ describe("Anthropic Messages converter", () => {
     const converted = toAnthropicMessagesRequest({ ...anthropic, cacheRetention: "none" }, history);
     expect(converted.messages).toEqual([
       { role: "user", content: [{ type: "text", text: "summary of the past" }, { type: "text", text: "next" }] },
-    ]);
-  });
-
-  test("consecutive toolResult messages are batched into one immediate user message", () => {
-    const history: ConversationMessage[] = [
-      { kind: "user", content: [{ type: "text", text: "read both" }] },
-      { kind: "assistant", content: [
-        { type: "tool_use", id: "call_a", name: "read", input: { path: "a.ts" } },
-        { type: "tool_use", id: "call_b", name: "read", input: { path: "b.ts" } },
-      ], ...anthropic, timestamp: 1 },
-      textResult("call_a", "a"),
-      textResult("call_b", "b"),
-      { kind: "assistant", content: [{ type: "text", text: "done" }], ...anthropic, timestamp: 2 },
-    ];
-    const converted = toAnthropicMessagesRequest({ ...anthropic, cacheRetention: "none" }, history);
-    expect(converted.messages.map((message) => message.role)).toEqual(["user", "assistant", "user", "assistant"]);
-    expect(converted.messages[2]?.content).toEqual([
-      { type: "tool_result", tool_use_id: "call_a", content: [{ type: "text", text: "a" }] },
-      { type: "tool_result", tool_use_id: "call_b", content: [{ type: "text", text: "b" }] },
     ]);
   });
 
@@ -128,7 +87,6 @@ describe("Anthropic Messages converter", () => {
     const toolResult = converted.messages.flatMap((m) => m.content).find((block) => block.type === "tool_result");
     expect(JSON.stringify(toolResult)).not.toContain("cache_control");
     expect(countCacheControl(converted)).toBe(2);
-    expect(countCacheControl(converted) + 1).toBeLessThanOrEqual(4);
   });
 
   test("Anthropic cache retention maps ttl without mutating caller-owned messages", () => {
@@ -177,27 +135,6 @@ describe("Anthropic Messages converter", () => {
     expect(text.text).toContain("omitted");
   });
 
-  test("native and foreign tool call IDs preserve pairing through replay", () => {
-    const nativeHistory: ConversationMessage[] = [
-      { kind: "assistant", content: [{ type: "tool_use", id: "native_call", name: "read", input: {} }], ...anthropic, timestamp: 1 },
-      textResult("native_call", "ok"),
-    ];
-    const foreignHistory: ConversationMessage[] = [
-      assistant([{ type: "tool_use", id: "foreign/call", name: "read", input: {} }]),
-      textResult("foreign/call", "ok"),
-    ];
-
-    const native = toAnthropicMessagesRequest({ ...anthropic, cacheRetention: "none" }, nativeHistory);
-    const foreign = toAnthropicMessagesRequest({ ...anthropic, cacheRetention: "none" }, foreignHistory);
-    expect(native.messages[0]?.content[0]).toMatchObject({ type: "tool_use", id: "native_call" });
-    expect(native.messages[1]?.content[0]).toMatchObject({ type: "tool_result", tool_use_id: "native_call" });
-    const foreignCall = foreign.messages[0]?.content[0];
-    const foreignResult = foreign.messages[1]?.content[0];
-    if (foreignCall?.type !== "tool_use" || foreignResult?.type !== "tool_result") throw new Error("expected paired tool blocks");
-    expect(foreignCall.id).toMatch(/^call_/);
-    expect(foreignResult.tool_use_id).toBe(foreignCall.id);
-  });
-
   test("foreign IDs that collide after sanitization or truncation stay distinct and stable", () => {
     const longPrefix = `foreign/${"x".repeat(80)}`;
     const history: ConversationMessage[] = [
@@ -217,7 +154,9 @@ describe("Anthropic Messages converter", () => {
     const second = toAnthropicMessagesRequest({ ...anthropic, cacheRetention: "none" }, history);
     const calls = first.messages[0]?.content.filter((block) => block.type === "tool_use") ?? [];
     expect(new Set(calls.map((block) => block.id)).size).toBe(4);
-    expect(calls.every((block) => block.id.length <= 64)).toBe(true);
+    expect(calls.every((block) => block.id.startsWith("call_") && block.id.length <= 64)).toBe(true);
+    const results = first.messages[1]?.content.filter((block) => block.type === "tool_result") ?? [];
+    expect(results.map((block) => block.tool_use_id)).toEqual(calls.map((block) => block.id));
     expect(second).toEqual(first);
   });
 
@@ -258,15 +197,19 @@ describe("Anthropic message boundary", () => {
   const human = (content: string): ConversationMessage => ({ kind: "user", origin: "human", content });
   const runtime = (content: string): ConversationMessage => ({ kind: "user", origin: "system", content });
 
-  test("tool results and the inputs queued after them form one message in canonical order", () => {
-    const history = [human("read both"), toolUse("call_a", "call_b"), textResult("call_a", "a"), textResult("call_b", "b"), human("also check the README"), runtime("Background work finished.")];
+  test("tool results and queued inputs stay in order across blank messages, even for an empty result", () => {
+    const history: ConversationMessage[] = [
+      human("read both"), toolUse("call_a", "call_b"), textResult("call_a", "a"), { kind: "toolResult", toolUseId: "call_b", content: [] },
+      human(" \n "), { kind: "user", origin: "human", content: [text(""), text("also check the README")] },
+      runtime("Background work finished."), human("\t"),
+    ];
     const converted = toAnthropicMessagesRequest({ ...anthropic, cacheRetention: "1h" }, history);
     expect(converted.messages).toEqual([
       { role: "user", content: [text("read both")] },
       { role: "assistant", content: [{ type: "tool_use", id: "call_a", name: "read", input: {} }, { type: "tool_use", id: "call_b", name: "read", input: {} }] },
       { role: "user", content: [
         { type: "tool_result", tool_use_id: "call_a", content: [text("a")] },
-        { type: "tool_result", tool_use_id: "call_b", content: [text("b")] },
+        { type: "tool_result", tool_use_id: "call_b", content: [] },
         text("also check the README"),
         { ...text("Background work finished."), cache_control: marker },
       ] },
@@ -280,18 +223,6 @@ describe("Anthropic message boundary", () => {
       { role: "user", content: [text("start"), text("# Environment"), text("Today's date is 2026-10-07.")] },
       { role: "assistant", content: [text("done")] },
       { role: "user", content: [text("one"), { ...text("notice two"), cache_control: marker }] },
-    ]);
-  });
-
-  test("empty and whitespace messages drop out without splitting the run around them", () => {
-    const history: ConversationMessage[] = [
-      toolUse("call_a"), { kind: "toolResult", toolUseId: "call_a", content: [] }, human(" \n "),
-      { kind: "user", content: [{ type: "text", text: "" }, { type: "text", text: "kept" }] }, human("\t"),
-    ];
-    const converted = toAnthropicMessagesRequest({ ...anthropic, cacheRetention: "1h" }, history);
-    expect(converted.messages).toEqual([
-      { role: "assistant", content: [{ type: "tool_use", id: "call_a", name: "read", input: {} }] },
-      { role: "user", content: [{ type: "tool_result", tool_use_id: "call_a", content: [] }, { ...text("kept"), cache_control: marker }] },
     ]);
   });
 

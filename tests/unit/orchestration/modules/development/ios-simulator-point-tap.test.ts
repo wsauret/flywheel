@@ -17,7 +17,7 @@ describe("iOS simulator point tap", () => {
     const result = await executeIosSimulatorPointTap({
       runOwnedCommand: async (command, options) => { calls.push({ command, options }); return success() },
       cliPath: join(packageRoot, "build", "cli.js"),
-      arguments: { simulatorId: "F9CD63C0-F6CE-49FD-9434-AC90845999CD", x: 31, y: 88 },
+      arguments: { simulatorId: "F9CD63C0-F6CE-49FD-9434-AC90845999CD", x: 2_000, y: 0 },
       signal,
     })
 
@@ -26,9 +26,9 @@ describe("iOS simulator point tap", () => {
         join(packageRoot, "bundled", "axe"),
         "tap",
         "-x",
-        "31",
+        "2000",
         "-y",
-        "88",
+        "0",
         "--tap-style",
         "physical",
         "--udid",
@@ -36,7 +36,7 @@ describe("iOS simulator point tap", () => {
       ],
       options: expect.objectContaining({ signal, timeoutMs: 30_000, maxOutputBytes: 65_536 }),
     }])
-    expect(result).toMatchObject({ isError: false, structuredContent: { x: 31, y: 88 } })
+    expect(result).toMatchObject({ isError: false, structuredContent: { x: 2_000, y: 0 } })
   })
 
   test("rejects invalid device points and extra fields before launch", async () => {
@@ -66,25 +66,5 @@ describe("iOS simulator point tap", () => {
       })).rejects.toThrow()
     }
     expect(launched).toBe(false)
-  })
-
-  test("accepts both coordinate boundaries", async () => {
-    const simulatorId = "F9CD63C0-F6CE-49FD-9434-AC90845999CD"
-    let launches = 0
-    const boundaryRunner = async (): Promise<OwnedCommandResult> => {
-      launches += 1
-      return success()
-    }
-    for (const arguments_ of [
-      { simulatorId, x: 0, y: 0 },
-      { simulatorId, x: 2_000, y: 3_000 },
-    ]) {
-      await executeIosSimulatorPointTap({
-        runOwnedCommand: boundaryRunner,
-        cliPath: join(packageRoot, "build", "cli.js"),
-        arguments: arguments_,
-      })
-    }
-    expect(launches).toBe(2)
   })
 })

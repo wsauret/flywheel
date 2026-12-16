@@ -18,15 +18,6 @@ function bashResult(content: string, details: { exitCode?: number; durationMs?: 
 const ctx = makeContext();
 
 describe("execution notes hook", () => {
-  it("resets the repeat counter on success", () => {
-    const hook = createExecutionNotesHook();
-    const failure = () => bashResult("Error: flaky\n[exit code: 1]", { exitCode: 1 });
-    hook(bashCall("a"), failure(), ctx);
-    hook(bashCall("ok"), bashResult("fine\n[exit code: 0]", { exitCode: 0 }), ctx);
-    const third = hook(bashCall("a"), failure(), ctx);
-    expect(third.content).not.toContain("Execution note:");
-  });
-
   it("treats identical unrecognized failure output as the same error", () => {
     const hook = createExecutionNotesHook();
     const failure = () => bashResult("(no output)\n[exit code: 7]", { exitCode: 7, durationMs: 5 });
@@ -37,46 +28,34 @@ describe("execution notes hook", () => {
     expect(second.details).toEqual({ exitCode: 7, durationMs: 5 });
   });
 
-  it("does not fire when failures share an exit code but the output differs", () => {
+  it("notes only matching failures once per streak and re-arms after success", () => {
     const hook = createExecutionNotesHook();
+    const fail = () => hook(bashCall("lint"), bashResult("src/b.ts(3,1): error TS2552: Cannot find name 'y'.\n[exit code: 2]", { exitCode: 2 }), ctx).content;
     hook(bashCall("lint"), bashResult("src/a.ts(10,5): error TS2304: Cannot find name 'x'.\n[exit code: 2]", { exitCode: 2 }), ctx);
-    const second = hook(bashCall("lint"), bashResult("src/b.ts(3,1): error TS2552: Cannot find name 'y'.\n[exit code: 2]", { exitCode: 2 }), ctx);
-    expect(second.content).not.toContain("Execution note:");
+    expect(fail()).not.toContain("Execution note:");
+    expect(fail()).toContain("Execution note: the same error has now occurred twice");
+    expect(fail()).not.toContain("Execution note:");
+
+    hook(bashCall("ok"), bashResult("fine", { exitCode: 0 }), ctx);
+    expect(fail()).not.toContain("Execution note:");
+    expect(fail()).toContain("Execution note: the same error has now occurred twice");
   });
 
-  it("re-arms the repeated-error note after a success ends the streak", () => {
+  it("defers the one-time 90-second note when a repeated error takes priority", () => {
     const hook = createExecutionNotesHook();
-    const firstStreak = () => bashResult("Error: ENOENT\n[exit code: 1]", { exitCode: 1 });
-    hook(bashCall("a"), firstStreak(), ctx);
-    expect(hook(bashCall("b"), firstStreak(), ctx).content).toContain("Execution note:");
+    const run = (durationMs: number) => hook(bashCall("build"), bashResult("done", { exitCode: 0, durationMs }), ctx);
+    expect(run(89_999).content).not.toContain("Execution note:");
+    const fail = (durationMs: number) => hook(bashCall("build"), bashResult("Error: timeout-ish\n[exit code: 1]", { exitCode: 1, durationMs }), ctx);
+    fail(10);
+    const repeated = fail(120_000);
+    expect(repeated.content).toContain("the same error has now occurred twice");
+    expect(repeated.content).not.toContain("this command consumed");
 
-    hook(bashCall("ok"), bashResult("fine\n[exit code: 0]", { exitCode: 0 }), ctx);
-
-    const secondStreak = () => bashResult("Error: EACCES\n[exit code: 1]", { exitCode: 1 });
-    hook(bashCall("c"), secondStreak(), ctx);
-    const fired = hook(bashCall("d"), secondStreak(), ctx);
-    expect(fired.content).toContain("Execution note: the same error has now occurred twice");
-  });
-
-  it("fires the repeated-error note at most once per run", () => {
-    const hook = createExecutionNotesHook();
-    const failure = () => bashResult("Error: stuck\n[exit code: 1]", { exitCode: 1 });
-    hook(bashCall("a"), failure(), ctx);
-    hook(bashCall("b"), failure(), ctx);
-    const third = hook(bashCall("c"), failure(), ctx);
-    expect(third.content).not.toContain("Execution note:");
-  });
-
-  it("notes a long-running command once", () => {
-    const hook = createExecutionNotesHook();
-    const slow = () => bashResult("done\n[exit code: 0 in 2m 0s]", { exitCode: 0, durationMs: 120_000 });
-
-    const first = hook(bashCall("slow"), slow(), ctx);
-    expect(first.content).toContain("Execution note: this command consumed 2m 0s");
+    const first = run(90_000);
+    expect(first.content).toContain("Execution note: this command consumed 1m 30s");
     expect(first.content).toContain("moves to managed execution when you select Detach or it reaches the runtime cap; wait for it with the process tool.");
 
-    const second = hook(bashCall("slow again"), slow(), ctx);
-    expect(second.content).not.toContain("Execution note:");
+    expect(run(120_000).content).not.toContain("Execution note:");
   });
 
   // No person reads an unattended chat (PI-AGENT-121), so its note names no Detach.
@@ -85,24 +64,6 @@ describe("execution notes hook", () => {
     const note = createExecutionNotesHook()(bashCall("slow"), bashResult("done", { exitCode: 0, durationMs: 120_000 }), unattended).content;
     expect(note).toContain("moves to managed execution when it reaches the runtime cap; wait for it with the process tool.");
     expect(note).not.toContain("Detach");
-  });
-
-  it("notes a command at the 90 second threshold", () => {
-    const hook = createExecutionNotesHook();
-    const result = hook(bashCall("slow"), bashResult("done", { exitCode: 0, durationMs: 90_000 }), ctx);
-    expect(result.content).toContain("Execution note: this command consumed 1m 30s");
-  });
-
-  it("prefers the repeated-error note when both patterns fire, leaving long-step armed", () => {
-    const hook = createExecutionNotesHook();
-    const slowFailure = () => bashResult("Error: timeout-ish\n[exit code: 1]", { exitCode: 1, durationMs: 120_000 });
-    hook(bashCall("a"), bashResult("Error: timeout-ish\n[exit code: 1]", { exitCode: 1, durationMs: 10 }), ctx);
-    const second = hook(bashCall("b"), slowFailure(), ctx);
-    expect(second.content).toContain("the same error has now occurred twice");
-    expect(second.content).not.toContain("this command consumed");
-
-    const later = hook(bashCall("slow build"), bashResult("done\n[exit code: 0]", { exitCode: 0, durationMs: 95_000 }), ctx);
-    expect(later.content).toContain("Execution note: this command consumed");
   });
 
   it("notes every registration of the shell and no other tool", () => {

@@ -1,14 +1,6 @@
 import { describe, it, expect } from "bun:test";
 import { isHandoffPath } from "../../../../src/infra/platform/files/paths";
-import type { ToolInput } from "../../../../src/infra/substrate/output/tools/detail-helpers";
 import { getToolDisplay } from "../../../../src/infra/substrate/output/tools/tool-display-registry";
-
-/**
- * Output Blocks rendering logic tests — handoff path detection,
- * ToolDisplay contract registry (getDetail), and rendersAsAgentBlock regression.
- */
-
-// ── Handoff path detection ──
 
 describe("isHandoffPath", () => {
   it("matches a custom-named handoff payload (e.g. plan.json) under the session directory", () => {
@@ -24,41 +16,17 @@ describe("isHandoffPath", () => {
   });
 });
 
-// ── getDetail regression (via contract registry) ──
-
-describe("getDetail via contract registry", () => {
-  const executionCwd = "/home/user/project";
-
-  function unknownToolDetail(input: ToolInput): string | null {
-    const display = getToolDisplay("SomeRandom");
-    if (display.getDetail === undefined) throw new Error("the unknown-tool fallback has no argument-only detail");
-    return display.getDetail(input, executionCwd);
-  }
-
-  it("unknown tool falls back to subject", () => {
-    expect(unknownToolDetail({ subject: "my subject" })).toBe("my subject");
-  });
-
-  it("unknown tool falls back to description", () => {
-    expect(unknownToolDetail({ description: "my desc" })).toBe("my desc");
-  });
-
-  it("unknown tool falls back to first string value", () => {
-    expect(unknownToolDetail({ foo: 42, bar: "hello" })).toBe("hello");
-  });
-
-  it("unknown tool returns null when no string values", () => {
-    expect(unknownToolDetail({ foo: 42 })).toBeNull();
-  });
-
+it("prefers an unknown tool's subject, then description, then first string for its detail", () => {
+  const { getDetail } = getToolDisplay("SomeRandom");
+  if (!getDetail) throw new Error("Missing unknown-tool detail");
+  const cwd = "/home/user/project";
+  expect(getDetail({ foo: "other", description: "desc", subject: "subject" }, cwd)).toBe("subject");
+  expect(getDetail({ foo: "other", description: "desc" }, cwd)).toBe("desc");
+  expect(getDetail({ foo: 42, bar: "hello", baz: "later" }, cwd)).toBe("hello");
+  expect(getDetail({ foo: 42 }, cwd)).toBeNull();
 });
 
-// ── rendersAsAgentBlock regression ──
-
-describe("ToolDisplay.rendersAsAgentBlock", () => {
-  it("handles case normalization", () => {
-    expect(getToolDisplay("Subagent").rendersAsAgentBlock).toBe(getToolDisplay("subagent").rendersAsAgentBlock);
-    expect(getToolDisplay("SUBAGENT").rendersAsAgentBlock).toBe(getToolDisplay("subagent").rendersAsAgentBlock);
-  });
-
+it("renders a mixed-case subagent dispatch as an agent block", () => {
+  const render = getToolDisplay("SubAgent").rendersAsAgentBlock;
+  expect(typeof render === "function" && render({ kind: "dispatch" })).toBe(true);
 });

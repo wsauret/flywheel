@@ -132,23 +132,16 @@ describe("SessionManager.listForIds() metadata isolation", () => {
     ])
   })
 
-  it("session_metadata historical versions list with a resolved catalog execution directory", async () => {
-    const baseDir = makeTmpDir()
-    const { deps, store } = makeDepsWithStore(baseDir)
-    store.appendBatch(historicalSessionCreatedFacts("legacy-list"))
-
-    const result = await createSessionManager(deps).listForIds(["legacy-list-1", "legacy-list-2"])
-
-    expect(result.sessions.map((session) => session.id).sort()).toEqual(["legacy-list-1", "legacy-list-2"])
-    expect(result.sessions.every((session) => session.executionCwd === baseDir)).toBe(true)
-    expect(result.errors).toEqual([])
-  })
-
-  it("keeps v1 and v2 executionCwd absent and preserves creation bytes through narrow metadata deltas and restart", async () => {
+  it("resolves v1 and v2 executionCwd only in the catalog and preserves creation bytes through updates and restart", async () => {
     const baseDir = makeTmpDir()
     const { deps, store } = makeDepsWithStore(baseDir)
     store.appendBatch(historicalSessionCreatedFacts("legacy-durable"))
     const manager = createSessionManager(deps)
+
+    const result = await manager.listForIds(["legacy-durable-1", "legacy-durable-2"])
+    expect(result.sessions.map((session) => session.id).sort()).toEqual(["legacy-durable-1", "legacy-durable-2"])
+    expect(result.sessions.every((session) => session.executionCwd === baseDir)).toBe(true)
+    expect(result.errors).toEqual([])
 
     for (const version of [1, 2]) {
       const id = `legacy-durable-${version}`
@@ -172,34 +165,12 @@ describe("SessionManager.listForIds() metadata isolation", () => {
     expect((await createSessionManager(deps).read("identity-only"))?.executionCwd).toBeUndefined()
   })
 
-  it("omits corrupt session metadata while listing healthy sessions", async () => {
-    const baseDir = makeTmpDir()
-    const { deps, store } = makeDepsWithStore(baseDir)
-    const mgr = createSessionManager(deps)
-    const healthyId = await mgr.createChat({ name: "Healthy" })
-
-    store.append({
-      aggregateId: "session:broken-session",
-      type: "session.created",
-      version: 3,
-      timestamp: Date.now(),
-      actor: "flywheel",
-      sessionId: "broken-session",
-      payload: {},
-    })
-
-    const result = await mgr.listForIds([healthyId])
-
-    expect(result.sessions.map((session) => session.id)).toEqual([healthyId])
-    expect(result.errors).toEqual([])
-    expect((await mgr.listForIds([healthyId])).sessions).toHaveLength(1)
-  })
-
-  it("reports and salvages only requested corrupt metadata", async () => {
+  it("reports and salvages requested corruption but ignores unrequested corrupt metadata", async () => {
     const baseDir = makeTmpDir()
     const { deps, store } = makeDepsWithStore(baseDir)
     const manager = createSessionManager(deps)
     const requestedId = await manager.createChat({ name: "Requested" })
+    const healthyId = await manager.createChat({ name: "Healthy" })
     await manager.updateLifecycleState(requestedId, "inactive")
     store.append({
       aggregateId: `session:${requestedId}`,
@@ -221,44 +192,17 @@ describe("SessionManager.listForIds() metadata isolation", () => {
       payload: {},
     })
 
-    const result = await manager.listForIds([requestedId])
+    const result = await manager.listForIds([requestedId, healthyId])
 
     expect(result.errors).toHaveLength(1)
     expect(result.errors[0]).toMatchObject({ sessionId: requestedId, scope: "metadata" })
-    expect(result.sessions).toEqual([
-      expect.objectContaining({
-        id: requestedId,
-        degraded: true,
-        unavailableFields: ["metadata"],
-      }),
-    ])
-  })
-
-  it("does not read corrupt budget history", async () => {
-    const baseDir = makeTmpDir()
-    const { deps, store } = makeDepsWithStore(baseDir)
-    const mgr = createSessionManager(deps)
-    const id = await mgr.createChat({ name: "Conversation" })
-
-    store.append({
-      aggregateId: `session:${id}`,
-      type: "model.turn.completed",
-      version: 1,
-      timestamp: Date.now(),
-      actor: "provider",
-      sessionId: id,
-      payload: {},
+    expect(result.sessions.map(session => session.id).sort()).toEqual([requestedId, healthyId].sort())
+    expect(result.sessions.find(session => session.id === requestedId)).toMatchObject({
+      degraded: true, unavailableFields: ["metadata"],
     })
-
-    const result = await mgr.listForIds([id])
-
-    expect(result.sessions.map((session) => session.id)).toEqual([id])
-    // Uncomputed stats are absent, never a zero placeholder (sparse-stats contract).
-    expect(result.sessions[0]?.totalTokens).toBeUndefined()
-    expect(result.errors).toEqual([])
   })
 
-  it("does not read corrupt fork history", async () => {
+  it("lists only requested sessions without loading corrupt budget or fork history", async () => {
     const baseDir = makeTmpDir()
     const { deps, store } = makeDepsWithStore(baseDir)
     const mgr = createSessionManager(deps)
@@ -275,19 +219,15 @@ describe("SessionManager.listForIds() metadata isolation", () => {
       payload: { sourceSessionId: sourceId },
     })
 
-    const result = await mgr.listForIds([sourceId, targetId])
-
-    expect(result.sessions.map((session) => session.id).sort()).toEqual([sourceId, targetId].sort())
-    expect(result.sessions.find((session) => session.id === targetId)?.fork).toBeUndefined()
-    expect(result.errors).toEqual([])
-  })
-
-  it("does not read unrelated fork facts for a scoped catalog request", async () => {
-    const baseDir = makeTmpDir()
-    const { deps, store } = makeDepsWithStore(baseDir)
-    const mgr = createSessionManager(deps)
-    const requestedId = await mgr.createChat({ name: "Requested" })
-
+    store.append({
+      aggregateId: `session:${targetId}`,
+      type: "model.turn.completed",
+      version: 1,
+      timestamp: Date.now(),
+      actor: "provider",
+      sessionId: targetId,
+      payload: {},
+    })
     store.append({
       aggregateId: "session:unrelated",
       type: "session.forked",
@@ -298,9 +238,11 @@ describe("SessionManager.listForIds() metadata isolation", () => {
       payload: {},
     })
 
-    const result = await mgr.listForIds([requestedId])
+    const result = await mgr.listForIds([sourceId, targetId])
 
-    expect(result.sessions.map((session) => session.id)).toEqual([requestedId])
+    expect(result.sessions.map((session) => session.id).sort()).toEqual([sourceId, targetId].sort())
+    expect(result.sessions.find((session) => session.id === targetId)?.totalTokens).toBeUndefined()
+    expect(result.sessions.find((session) => session.id === targetId)?.fork).toBeUndefined()
     expect(result.errors).toEqual([])
   })
 

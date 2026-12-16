@@ -132,15 +132,11 @@ describe("clampReasoningEffort", () => {
     expect(clampReasoningEffort("adaptive", null, fallback, true)).toBe("adaptive");
   });
 
-  it("passes declared tiers through", () => {
-    const info = withEfforts(["low", "medium", "high", "xhigh", "max"]);
-    expect(clampReasoningEffort("max", info, ["low", "medium", "high"])).toBe("max");
-    expect(clampReasoningEffort("low", info, ["low", "medium", "high"])).toBe("low");
-  });
-
-  it("resolves an undeclared tier to the nearest declared one, rounding ties up", () => {
+  it("keeps declared tiers and rounds missing tiers to the nearest one, breaking ties upwards", () => {
     // Opus 4.6 shape: max declared, xhigh not -- xhigh upgrades to max.
     const opus46 = withEfforts(["low", "medium", "high", "max"]);
+    expect(clampReasoningEffort("low", opus46, ["low", "medium", "high"])).toBe("low");
+    expect(clampReasoningEffort("max", opus46, ["low", "medium", "high"])).toBe("max");
     expect(clampReasoningEffort("xhigh", opus46, ["low", "medium", "high"])).toBe("max");
     // gpt-5.1 shape: nothing above high -- xhigh and max clamp down.
     const gpt51 = withEfforts(["none", "low", "medium", "high"]);

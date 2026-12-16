@@ -208,91 +208,68 @@ describe("createSessionSurface", () => {
     })
   })
 
-  it("replaces a child's admitted row without refetching when its status settles", async () => {
+  it("holds one detail read through child activity changes and replaces the admitted row on settlement", async () => {
     await createRoot(async (dispose) => {
-      const transcript = transcriptCache()
-      const [childStatus, setChildStatus] = createSignal<StatusView | undefined>()
-      const status = (activity: StatusView["activity"]): StatusView => ({
-        activity, activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0, activeBackgroundCommands: [],
-        activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], waitingOnBackgroundWork: false, startedAt: 0, streamingStartedAt: null,
-        accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
-      })
-      const row = (admittedActions: Extract<ChildSessionRow, { kind: "subagent" }>["admittedActions"]): Extract<ChildSessionRow, { kind: "subagent" }> => ({
-        id: "child", kind: "subagent", title: "Child", lifecycleState: "active", notices: [], inputMode: { kind: "message" },
-        admittedActions, lastUpdated: "2026-01-01T00:00:00.000Z", executionCwd: "/repo", totalsLoading: true,
-      })
-      const live: RuntimeSessionDetailView = { id: "child", source: "live", kind: "subagent", conversationId: "conv", streamingToolText: {}, budget: { totalsLoading: true }, row: row(["session.send", "subagent.interrupt", "background.terminate", "session.delete"]), status: status("generating") }
-      const settled: RuntimeSessionDetailView = { id: "child", source: "durable", kind: "subagent", conversationId: "conv", budget: null, row: { ...row(["session.delete"]), lifecycleState: "inactive" }, status: status("absent") }
-      let reads = 0
-      const detailQuery = runtimeQuery({ sessionDetail: () => {
-        reads += 1
-        return { view: reads === 1 ? live : settled }
-      } })
-      const surface = createSessionSurface({
-        appService: { query: detailQuery },
-        transcriptCache: transcript.cache,
-        statusCache: { ensure: () => {}, ensureMany: () => {}, view: () => childStatus() },
-        budgetCache: emptyCache,
-        questionCache: emptyCache,
-        row: () => undefined,
-        now: () => 0,
-        hydrateToHead: async () => {},
-        onTranscriptFailure: () => {},
-      }, () => "child")
-      const admitted = () => { const current = surface.summary(); return current?.kind === "subagent" ? current.admittedActions : undefined }
-      await Bun.sleep(0)
-      expect(reads).toBe(1)
-      // The status stream arriving is not a reason to read again.
-      setChildStatus(status("generating"))
-      await Bun.sleep(0)
-      expect(reads).toBe(1)
-      expect(admitted()).toEqual(["session.send", "subagent.interrupt", "background.terminate", "session.delete"])
-      // The runtime drops the child's status when it settles: detail is read
-      // again, and the surface shows the settled row and status, not the live ones.
-      setChildStatus(status("absent"))
-      detailEvents.get(detailQuery)?.(settled.row, "child")
-      await Bun.sleep(0)
-      expect(reads).toBe(1)
-      expect(admitted()).toEqual(["session.delete"])
-      expect(surface.status()?.activity).toBe("absent")
-      expect(surface.agentState()).toBe("idle")
-      expect(surface.sessionState()).toBe("inactive")
-      dispose()
-    })
-  })
+      try {
+        const transcript = transcriptCache()
+        const [childStatus, setChildStatus] = createSignal<StatusView | undefined>()
+        const status = (activity: StatusView["activity"]): StatusView => ({
+          activity, activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0, activeBackgroundCommands: [],
+          activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], waitingOnBackgroundWork: false, startedAt: 0, streamingStartedAt: null,
+          accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
+        })
+        const row = (admittedActions: Extract<ChildSessionRow, { kind: "subagent" }>["admittedActions"]): Extract<ChildSessionRow, { kind: "subagent" }> => ({
+          id: "child", kind: "subagent", title: "Child", lifecycleState: "active", notices: [], inputMode: { kind: "message" },
+          admittedActions, lastUpdated: "2026-01-01T00:00:00.000Z", executionCwd: "/repo", totalsLoading: true,
+        })
+        const live: RuntimeSessionDetailView = { id: "child", source: "live", kind: "subagent", conversationId: "conv", streamingToolText: {}, budget: { totalsLoading: true }, row: row(["session.send", "subagent.interrupt", "background.terminate", "session.delete"]), status: status("generating") }
+        const settled: RuntimeSessionDetailView = { id: "child", source: "durable", kind: "subagent", conversationId: "conv", budget: null, row: { ...row(["session.delete"]), lifecycleState: "inactive" }, status: status("absent") }
+        let reads = 0
+        const detailQuery = runtimeQuery({ sessionDetail: () => {
+          reads += 1
+          return { view: reads === 1 ? live : settled }
+        } })
+        const surface = createSessionSurface({
+          appService: { query: detailQuery },
+          transcriptCache: transcript.cache,
+          statusCache: { ensure: () => {}, ensureMany: () => {}, view: () => childStatus() },
+          budgetCache: emptyCache,
+          questionCache: emptyCache,
+          row: () => undefined,
+          now: () => 0,
+          hydrateToHead: async () => {},
+          onTranscriptFailure: () => {},
+        }, () => "child")
+        const admitted = () => { const current = surface.summary(); return current?.kind === "subagent" ? current.admittedActions : undefined }
+        await Bun.sleep(0)
+        expect(reads).toBe(1)
+        // The status stream arriving is not a reason to read again.
+        setChildStatus(status("generating"))
+        await Bun.sleep(0)
+        expect(reads).toBe(1)
+        expect(admitted()).toEqual(["session.send", "subagent.interrupt", "background.terminate", "session.delete"])
+        setChildStatus(status("thinking"))
+        await Bun.sleep(0)
+        expect(reads).toBe(1)
+        setChildStatus(status("executing_tools"))
+        await Bun.sleep(0)
+        expect(reads).toBe(1)
+        setChildStatus(status("idle"))
+        await Bun.sleep(0)
+        expect(reads).toBe(1)
 
-  it("does not refetch detail when activity crosses the admission line", async () => {
-    await createRoot(async (dispose) => {
-      const transcript = transcriptCache()
-      const [childStatus, setChildStatus] = createSignal<StatusView | undefined>()
-      const status = (activity: StatusView["activity"]): StatusView => ({
-        activity, activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0, activeBackgroundCommands: [],
-        activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], waitingOnBackgroundWork: false, startedAt: 0, streamingStartedAt: null,
-        accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
-      })
-      let reads = 0
-      const detailQuery = runtimeQuery({ sessionDetail: () => {
-        reads += 1
-        return { view: null }
-      } })
-      createSessionSurface({
-        appService: { query: detailQuery },
-        transcriptCache: transcript.cache,
-        statusCache: { ensure: () => {}, ensureMany: () => {}, view: () => childStatus() },
-        budgetCache: emptyCache, questionCache: emptyCache,
-        row: () => undefined, now: () => 0, hydrateToHead: async () => {}, onTranscriptFailure: () => {},
-      }, () => "child")
-      await Bun.sleep(0)
-      setChildStatus(status("thinking"))
-      await Bun.sleep(0)
-      expect(reads).toBe(1)
-      setChildStatus(status("executing_tools"))
-      await Bun.sleep(0)
-      expect(reads).toBe(1)
-      setChildStatus(status("idle"))
-      await Bun.sleep(0)
-      expect(reads).toBe(1)
-      dispose()
+        // The detail patch, not a new read, carries the settled row.
+        setChildStatus(status("absent"))
+        detailEvents.get(detailQuery)?.(settled.row, "child")
+        await Bun.sleep(0)
+        expect(reads).toBe(1)
+        expect(admitted()).toEqual(["session.delete"])
+        expect(surface.status()?.activity).toBe("absent")
+        expect(surface.agentState()).toBe("idle")
+        expect(surface.sessionState()).toBe("inactive")
+      } finally {
+        dispose()
+      }
     })
   })
 

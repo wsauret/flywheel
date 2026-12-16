@@ -21,7 +21,7 @@ const entry: Extract<AgentInputEntry, { kind: "pending" }> = {
   }],
 }
 
-function choice(selections: Array<{ choiceId: string; text?: string }>, text = selections.map((selection) => selection.choiceId === "revise" ? `Revise: ${selection.text}` : "Keep").join(", ")): AgentInputAnswers {
+function choice(selections: Array<{ choiceId: string; text?: string }>, text: string): AgentInputAnswers {
   return { "Changes?": { kind: "choice", selections, text } }
 }
 
@@ -30,19 +30,19 @@ describe("validAgentInputAnswers", () => {
     expect(validAgentInputAnswers(entry, choice([
       { choiceId: "revise", text: "smaller API" },
       { choiceId: "keep" },
-    ]))).toBe(true)
+    ], "Revise: smaller API, Keep"))).toBe(true)
     expect(validAgentInputAnswers(entry, { "Changes?": { kind: "freeform", text: "Another route" } })).toBe(true)
   })
 
   it("rejects malformed, duplicate, unknown, missing, and forbidden selection text", () => {
     const invalid: AgentInputAnswers[] = [
       {},
-      choice([]),
-      choice([{ choiceId: "unknown" }]),
-      choice([{ choiceId: "keep" }, { choiceId: "keep" }]),
-      choice([{ choiceId: "keep", text: "not allowed" }]),
-      choice([{ choiceId: "revise" }]),
-      choice([{ choiceId: "revise", text: "   " }]),
+      choice([], "Keep"),
+      choice([{ choiceId: "unknown" }], "Unknown"),
+      choice([{ choiceId: "keep" }, { choiceId: "keep" }], "Keep, Keep"),
+      choice([{ choiceId: "keep", text: "not allowed" }], "Keep: not allowed"),
+      choice([{ choiceId: "revise" }], "Revise"),
+      choice([{ choiceId: "revise", text: "   " }], "Revise"),
     ]
     for (const answer of invalid) expect(validAgentInputAnswers(entry, answer)).toBe(false)
   })
@@ -59,6 +59,6 @@ describe("validAgentInputAnswers", () => {
 
   it("enforces single-select cardinality", () => {
     const single = { ...entry, request: [{ ...entry.request[0]!, multiSelect: false }] }
-    expect(validAgentInputAnswers(single, choice([{ choiceId: "keep" }, { choiceId: "revise", text: "change" }]))).toBe(false)
+    expect(validAgentInputAnswers(single, choice([{ choiceId: "keep" }, { choiceId: "revise", text: "change" }], "Keep, Revise: change"))).toBe(false)
   })
 })

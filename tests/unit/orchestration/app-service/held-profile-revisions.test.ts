@@ -84,17 +84,14 @@ async function until(predicate: () => boolean): Promise<void> {
 }
 
 describe("eligibility input revision held by the profile watch", () => {
-  test("every request reads the profile files while no watch holds the profile", async () => {
-    const { profile } = await workProfile()
-    const reads = profileFileReads()
+  test("requests read the profile files until the watch holds them and again when they change", async () => {
+    const { store, profile } = await workProfile()
+    const unwatched = profileFileReads()
     try {
       for (let request = 0; request < 3; request += 1) authProfileEligibilityInputRevision(profile)
-      expect(reads.count()).toBe(6)
-    } finally { reads.restore() }
-  })
+      expect(unwatched.count()).toBe(6)
+    } finally { unwatched.restore() }
 
-  test("N requests read no profile file until a file they derive from changes", async () => {
-    const { store, profile } = await workProfile()
     // Usage evidence is written in place beside the auth files on every request.
     writeFileSync(join(profile.directory, "subscription-usage-authority-v2.sqlite-wal"), "")
     // A controlled watch: FSEvents can deliver the setup writes late, which drops the hold for a reason this case does not measure.
@@ -168,10 +165,13 @@ describe("eligibility input revision held by the profile watch", () => {
 })
 
 describe("auth store observation held by the profile watch", () => {
-  test("N observations read auth.json once until it or the credential vocabulary changes", async () => {
+  test("observations share an immutable auth load until the file or credential vocabulary changes", async () => {
     const { store, profile } = await workProfile()
     await confirmedWatch(store, profile.directory)
     const first = heldAuthStoreLoad(profile.directory)
+    expect(Reflect.set(first.store, "injected", { type: "api_key", key: "sk-injected" })).toBe(false)
+    expect(Reflect.set(first.conditions, 0, { kind: "refused" })).toBe(false)
+    expect(first.store).toEqual({})
     const reads = profileFileReads()
     try {
       for (let request = 0; request < 50; request += 1) expectHeld(heldAuthStoreLoad(profile.directory), first)
@@ -192,15 +192,6 @@ describe("auth store observation held by the profile watch", () => {
       reads.restore()
       installCustomProviders([])
     }
-  })
-
-  test("every request shares one load that no request can change", async () => {
-    const { store, profile } = await workProfile()
-    await confirmedWatch(store, profile.directory)
-    const load = heldAuthStoreLoad(profile.directory)
-    expect(Reflect.set(load.store, "injected", { type: "api_key", key: "sk-injected" })).toBe(false)
-    expect(Reflect.set(load.conditions, 0, { kind: "refused" })).toBe(false)
-    expect(heldAuthStoreLoad(profile.directory).store).toEqual({})
   })
 
   test("a removed auth file or preference generation is seen by the next request", async () => {

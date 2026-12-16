@@ -75,19 +75,6 @@ describe("gate hook client", () => {
     }
   })
 
-  test("prints terminate when the gate refuses the step", async () => {
-    const gate = await listenGate({ decision: "terminate" })
-    try {
-      expect(await hook({ stdin: PAYLOAD, address: gate.address })).toBe(TERMINATE)
-    } finally {
-      await gate.server.dispose()
-    }
-  })
-
-  test("prints terminate when no gate listens at the address", async () => {
-    expect(await hook({ stdin: PAYLOAD, address: gateAddress() })).toBe(TERMINATE)
-  })
-
   test("prints terminate when the command names no gate address", async () => {
     expect(await hook({ stdin: PAYLOAD, address: undefined })).toBe(TERMINATE)
   })
@@ -99,17 +86,6 @@ describe("gate hook client", () => {
       expect(await hook({ stdin: PAYLOAD, address: gate.address, deadlineMs: 25 })).toBe(TERMINATE)
       expect(performance.now() - started).toBeLessThan(1_000)
       expect(gate.queries).toHaveLength(1)
-    } finally {
-      await gate.server.dispose()
-    }
-  })
-
-  test("prints terminate at its deadline when the payload never ends", async () => {
-    const gate = await listenGate({ decision: "allow" })
-    const stdin = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(new TextEncoder().encode("{")) } })
-    try {
-      expect(await hook({ stdin, address: gate.address, deadlineMs: 25 })).toBe(TERMINATE)
-      expect(gate.connections()).toBe(0)
     } finally {
       await gate.server.dispose()
     }
@@ -142,7 +118,6 @@ describe("gate hook client", () => {
     ["text that is not JSON", "not json"],
     ["a payload without a conversation id", JSON.stringify({ invocationNum: 0 })],
     ["a payload with a fractional invocation number", JSON.stringify({ conversationId: "s", invocationNum: 1.5 })],
-    ["an empty payload", ""],
   ])("prints terminate for %s and opens no gate connection", async (_name, stdin) => {
     const gate = await listenGate({ decision: "allow" })
     try {

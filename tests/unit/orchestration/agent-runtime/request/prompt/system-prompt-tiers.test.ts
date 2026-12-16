@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { buildSystemPrompt, buildSystemPromptParts } from "../../../../../../src/orchestration/agent-runtime/request/prompt/system-prompt.js";
+import { buildSystemPrompt, buildSystemPromptParts, joinSystemPromptParts } from "../../../../../../src/orchestration/agent-runtime/request/prompt/system-prompt.js";
 import { renderSystemPrompt, stableSystemPrompt, SYSTEM_PROMPT_SEPARATOR } from "../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { withSessionNotes } from "../../context/_loop-fixtures.js";
 import { chatCompletionsRequestBody } from "../../llm/_wire-fixtures.js";
@@ -43,7 +43,7 @@ const chatOptions = {
 };
 
 describe("system prompt cache tiers", () => {
-  test("the stable parts precede the session parts, which precede the conversation parts", () => {
+  test("orders chat tiers and shares only the stable prefix across scratch directories", () => {
     const parts = buildSystemPromptParts(promptOptions(chatOptions));
     const order = ["stable", "session", "conversation"];
     expect(parts.map((part) => order.indexOf(part.tier))).toEqual(parts.map((part) => order.indexOf(part.tier)).toSorted());
@@ -52,21 +52,14 @@ describe("system prompt cache tiers", () => {
     ]);
     expect(parts.filter((part) => part.tier === "conversation").map((part) => part.label)).toEqual(["session checkpoint"]);
     expect(parts.find((part) => part.label === "AGENTS.md instructions")?.tier).toBe("stable");
-  });
 
-  test("the stable tier carries no session path, and checkpoint guidance needs no filesystem path", () => {
-    const { stable, session, conversation } = buildSystemPrompt(promptOptions(chatOptions));
-    expect(stable).not.toContain("abc123def456");
-    expect(stable).not.toContain(SESSION_DIR);
-    expect(session).toContain(SESSION_DIR);
-    expect(conversation).toContain("with the checkpoint tools");
-    expect(conversation).not.toContain(SESSION_DIR);
-  });
-
-  test("two sessions of one project share the stable tier byte for byte", () => {
     const other = { ...chatOptions, scratchDir: "/realm/.flywheel/sessions/ffff0000/scratch" };
     const otherTools = [...withSessionNotes().tools.values()];
-    const first = buildSystemPrompt(promptOptions(chatOptions));
+    const first = joinSystemPromptParts(parts);
+    expect(first.stable).not.toContain("abc123def456");
+    expect(first.session).toContain(SESSION_DIR);
+    expect(first.conversation).toContain("with the checkpoint tools");
+    expect(first.conversation).not.toContain(SESSION_DIR);
     const second = buildSystemPrompt(promptOptions({ ...other, tools: [spec("bash", { action: "shell_exec" }), spec("ask_user"), spec("recall"), spec("subagent"), ...otherTools] }));
     expect(second.stable).toBe(first.stable);
     expect(second.session).not.toBe(first.session);
@@ -84,7 +77,8 @@ describe("system prompt cache tiers", () => {
       tools: [...tools, spec("message_session"), spec("list_sessions")],
       sessionIdentity: { sessionId: "agent-a", rootSessionId: "chat", conversationId: "conversation-a", kind: "workflow-agent" as const, workflowMembership: { kind: "attempt" as const, workflowId: "run-a", attemptId: "attempt-a" }, parent: { sessionId: "chat", name: "Parent" } },
     };
-    const first = buildSystemPrompt(promptOptions(options));
+    const parts = buildSystemPromptParts(promptOptions(options));
+    const first = joinSystemPromptParts(parts);
     const second = buildSystemPrompt(promptOptions({
       ...options,
       scratchDir: "/realm/agent-b/scratch",
@@ -97,31 +91,22 @@ describe("system prompt cache tiers", () => {
     expect(first.conversation).toContain(SESSION_DIR);
     expect(first.conversation).toContain("with the checkpoint tools");
     expect(first.conversation).toContain("agent-a");
-    const parts = buildSystemPromptParts(promptOptions(options));
     const order = ["stable", "session", "conversation"];
     expect(parts.map((part) => order.indexOf(part.tier))).toEqual(parts.map((part) => order.indexOf(part.tier)).toSorted());
     expect(parts.filter((part) => part.tier === "conversation").map((part) => part.label)).toEqual(["scratchpad", "session identity", "session checkpoint"]);
   });
 
-  test.each([
-    { kind: "interactive-chat" },
-    { kind: "subagent", renderAs: "subagent", parentToolUseId: "dispatch" },
-    { kind: "subagent", renderAs: "workflow-agent", parentToolUseId: "dispatch" },
-    { kind: "workflow-follow-up" },
-  ] satisfies AgentPurpose[])("purpose $kind preserves non-workflow-agent prompt bytes outside the checkpoint guidance", (purpose) => {
-    const options = {
+  test("a subagent keeps private context in the session tier even when rendered as a workflow agent", () => {
+    const parts = buildSystemPromptParts(promptOptions({
       ...chatOptions,
-      promptKind: purpose.kind === "interactive-chat" ? "chat" as const : "workflow-agent" as const,
+      promptKind: "workflow-agent",
+      chatHost: undefined,
+      purpose: { kind: "subagent", renderAs: "workflow-agent", parentToolUseId: "dispatch" },
       tools: [...tools, spec("message_session"), spec("list_sessions")],
       sessionIdentity: { sessionId: "child", rootSessionId: "chat", conversationId: "child-conversation", kind: "subagent" as const, parent: { sessionId: "chat", name: "Parent" } },
-    };
-    // The checkpoint guidance follows the checkpoint role, which the next test covers.
-    const placedParts = (opts: typeof options & { purpose?: AgentPurpose }) => buildSystemPromptParts(promptOptions(opts)).filter((part) => part.label !== "session checkpoint");
-    const before = buildSystemPrompt(promptOptions(options));
-    expect(placedParts({ ...options, purpose })).toEqual(placedParts(options));
-    expect(before.session).toContain(SESSION_DIR);
-    expect(before.session).toContain("child");
-    expect(before.conversation).not.toContain("# Session identity");
+    }));
+    expect(parts.filter((part) => part.tier === "session").map((part) => part.label)).toEqual(["scratchpad", "session identity", "learning-memory", "env"]);
+    expect(parts.filter((part) => part.tier === "conversation").map((part) => part.label)).toEqual(["session checkpoint"]);
   });
 
   test.each([
@@ -129,20 +114,13 @@ describe("system prompt cache tiers", () => {
     { purpose: { kind: "unattended-chat" }, role: "root" },
     { purpose: { kind: "subagent", renderAs: "chat", parentToolUseId: "dispatch" }, role: "child" },
     { purpose: { kind: "workflow-agent", workflowAttemptId: "attempt-a", briefScope: { briefId: "review" } }, role: "child" },
+    { purpose: { kind: "workflow-follow-up" }, role: "child" },
   ] satisfies { purpose: AgentPurpose; role: "root" | "child" }[])("purpose $purpose.kind renders the $role checkpoint guidance", ({ purpose, role }) => {
     const guidance = buildSystemPromptParts(promptOptions({ ...chatOptions, purpose })).find((part) => part.label === "session checkpoint")?.text ?? "";
     expect(guidance).toContain("only in the save round that the runtime asks for before a compaction, not while you work");
     expect(guidance).not.toContain("incrementally");
     expect(guidance.includes('Keep a clearly labeled "Design intent" section')).toBe(role === "root");
     expect(guidance.includes("Your own checkpoint starts empty")).toBe(role === "child");
-  });
-
-  test("checkpoint tool definitions carry no conversation-specific path", () => {
-    for (const tool of noteTools) {
-      expect(tool.description).not.toContain(SESSION_DIR);
-      for (const guideline of tool.promptGuidelines ?? []) expect(guideline).not.toContain(SESSION_DIR);
-      expect(JSON.stringify(tool.inputSchema)).not.toContain(SESSION_DIR);
-    }
   });
 
   test("rendering joins the non-empty tiers in order with the part separator", () => {

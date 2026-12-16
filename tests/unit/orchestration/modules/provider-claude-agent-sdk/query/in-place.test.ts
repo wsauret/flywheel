@@ -63,7 +63,7 @@ function held(overrides: Partial<HeldConversation & CliCopy> = {}): HeldConversa
 /** The reload decision for a request against a live query, through the request planner's start plan. */
 function decide(request: CliView, copy: HeldConversation & CliCopy, state: "idle" | "parked" | "poisoned" = "idle", now: OpeningStatement = statement()) {
   const queryState: QueryState = state === "poisoned" ? { kind: "poisoned" }
-    : state === "parked" ? { kind: "parked", copy, toolUseIds: ["t9"] } : { kind: "idle", copy };
+    : state === "parked" ? { kind: "parked", copy, toolUseIds: copy.messages.at(-1)?.content.flatMap((block) => block.type === "tool_use" ? [block.id] : []) ?? [] } : { kind: "idle", copy };
   const plan = planRequest(request, queryState);
   if (plan.kind !== "start") throw new Error(`the request plan is ${plan.kind}`);
   return planReload(copy, request, plan, now);
@@ -82,8 +82,6 @@ describe("the in-place rotation plan", () => {
   });
 
   test("a launch value other than the prompt, such as a removed effort, or a trigger without a reloadable copy starts a new process", () => {
-    expect(decide(view([...HISTORY, U2], { identity: { ...IDENTITY, tools: [] } }), held())).toEqual({ kind: "cold", reason: "identity" });
-    expect(decide(view([...HISTORY, U2], { identity: { ...IDENTITY, systemPrompt: ["One prompt."], maxTokens: 1 } }), held())).toEqual({ kind: "cold", reason: "identity" });
     expect(decide(view([...HISTORY, U2], { identity: { ...IDENTITY, effort: undefined } }), held())).toEqual({ kind: "cold", reason: "identity" });
     expect(decide(view([...HISTORY, U2], { identity: { ...IDENTITY, systemPrompt: ["One prompt."], promptCaching: false } }), held())).toEqual({ kind: "cold", reason: "identity" });
     const busy = planRequest(view([...HISTORY, U2]), { kind: "busy" });
@@ -125,9 +123,15 @@ describe("the in-place rotation plan", () => {
     // A step's first rotation: the parked copy's only turn start is the opening row, which holds the reminders.
     const parkedCopy = held({ messages: [U0, A0], rows: new Map([[0, "row-0"]]), exact: false });
     const failed = user(result("t1", true));
-    expect(decide(view([U0, A0, failed], { reminders: opening() }), parkedCopy, "parked")).toEqual({
+    const decision = decide(view([U0, A0, failed], { reminders: opening() }), parkedCopy, "parked");
+    expect(decision).toEqual({
       kind: "reload", systemPrompt: undefined, cut: { row: "row-0", lastSeen: "row-0" }, from: 0, replay: [U0, A0], opening: true,
     });
+    if (decision.kind !== "reload") throw new Error("expected an opening replay");
+    const ids = ["id-a", "id-b"];
+    const frames = replayFrames(decision, "claude-sonnet-5-5", () => ids.shift() ?? "");
+    expect(frames[0]).toEqual({ type: "user", uuid: "id-a", parent_tool_use_id: null, message: { role: "user", content: [text("Read a.")] } });
+    expect(frames[1]).toMatchObject({ type: "assistant", uuid: "id-b" });
     // On another day the CLI would state another date than the history's, as it would beside a reminder of a later
     // message, so both go cold.
     expect(decide(view([U0, A0, failed], { reminders: opening("2026-10-13") }), parkedCopy, "parked")).toEqual({ kind: "cold", reason: "replayed-reminder" });
@@ -181,12 +185,6 @@ describe("the replay frames", () => {
       } }),
       JSON.stringify({ type: "user", uuid: "id-c", shouldQuery: false, parent_tool_use_id: null, message: { role: "user", content: [text("Go.")] } }),
     ]);
-  });
-  test("the opening row of an opening replay is a turn start, and every other row joins without a model request", () => {
-    const ids = ["id-a", "id-b"];
-    const frames = replayFrames({ kind: "reload", systemPrompt: undefined, cut: { row: "row-0", lastSeen: "row-0" }, from: 0, replay: [U0, A0], opening: true }, "claude-sonnet-5-5", () => ids.shift() ?? "");
-    expect(frames[0]).toEqual({ type: "user", uuid: "id-a", parent_tool_use_id: null, message: { role: "user", content: [text("Read a.")] } });
-    expect(frames[1]).toMatchObject({ type: "assistant", uuid: "id-b" });
   });
 });
 

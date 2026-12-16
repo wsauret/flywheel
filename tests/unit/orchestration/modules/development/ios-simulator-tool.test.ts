@@ -1,67 +1,38 @@
 import { describe, expect, test } from "bun:test"
 import type { McpCallResult } from "../../../../../src/orchestration/agent-runtime/mcp/mcp-result.js"
-import type { RuntimeToolInput, ToolResult } from "../../../../../src/orchestration/agent-runtime/tools/types.js"
-import {
-  createIosSimulatorTool,
-  type IosSimulatorRequest,
-  type IosSimulatorToolDeps,
-} from "../../../../../src/orchestration/modules/development/ios-simulator-tool.js"
+import { createIosSimulatorTool } from "../../../../../src/orchestration/modules/development/ios-simulator-tool.js"
 import { dispatchedToolContext } from "../../../../helpers/dispatched-tool-context.js"
 
-interface ToolArguments {
-  readonly [key: string]: unknown
-}
-
 const CONTEXT = dispatchedToolContext({ executionCwd: "/repo", projectRoot: "/repo", userDataRoot: "/scratch/user", artifactScopeId: "ios-simulator-test", retrievalSessionId: "ios-simulator-test" })
-
-/** One call of the tool as the agent runtime makes it. */
-function executeIosSimulator(deps: IosSimulatorToolDeps, input: RuntimeToolInput, signal?: AbortSignal): Promise<ToolResult> {
-  return createIosSimulatorTool(deps).execute(input, { ...CONTEXT, ...(signal ? { signal } : {}) })
-}
 
 function result(overrides: Partial<McpCallResult> = {}): McpCallResult {
   return { content: [{ type: "text", text: "ok" }], isError: false, ...overrides }
 }
 
 describe("ios simulator tool", () => {
-  test("maps an allowlisted public action to its MCP name and forwards object arguments", async () => {
-    const calls: Array<{ workflow: string; action: string; mcpName: string; arguments: ToolArguments; signal: AbortSignal | undefined }> = []
-    const response = await executeIosSimulator({
-      execute: async (request, signal) => {
-        if (request.kind === "schema") return result()
-        calls.push({ ...request, signal })
+  test("maps allowlisted actions, forwards snapshot arguments and cancellation, and refuses destructive commands", async () => {
+    const mappings = new Map<string, string>()
+    const signal = new AbortController().signal
+    const tool = createIosSimulatorTool({
+      execute: async (request, receivedSignal) => {
+        if (request.kind === "call") {
+          mappings.set(`${request.workflow}/${request.action}`, request.mcpName)
+          if (request.action === "snapshot-ui") {
+            expect(request.arguments).toEqual({ simulatorId: "device-1" })
+            expect(receivedSignal).toBe(signal)
+          }
+        }
         return result()
       },
       platform: "darwin",
-    }, {
-      workflow: "ui-automation",
-      action: "snapshot-ui",
-      arguments: { simulatorId: "device-1" },
-    }, new AbortController().signal)
-
-    expect(response).toEqual({ content: [{ type: "text", text: "ok" }], outcome: "ok" })
-    expect(calls[0]).toMatchObject({
-      kind: "call",
-      workflow: "ui-automation",
-      action: "snapshot-ui",
-      mcpName: "snapshot_ui",
-      arguments: { simulatorId: "device-1" },
-      signal: expect.any(AbortSignal),
     })
-  })
-
-  test("maps public actions to pinned MCP tools and refuses destructive commands", async () => {
-    const mappings = new Map<string, string>()
-    const deps = {
-      execute: async (request: IosSimulatorRequest) => {
-        if (request.kind === "schema") return result()
-        mappings.set(`${request.workflow}/${request.action}`, request.mcpName)
-        return result()
-      },
-      platform: "darwin" as const,
-    }
-
-    const destructive = await executeIosSimulator(deps, { workflow: "simulator", action: "clean" })
+    const response = await tool.execute({
+      workflow: "ui-automation",
+      action: "snapshot-ui",
+      arguments: { simulatorId: "device-1" },
+    }, { ...CONTEXT, signal })
+    expect(response).toEqual({ content: [{ type: "text", text: "ok" }], outcome: "ok" })
+    const destructive = await tool.execute({ workflow: "simulator", action: "clean" }, CONTEXT)
     for (const [workflow, action] of [
       ["simulator", "boot"],
       ["simulator", "list"],
@@ -79,14 +50,13 @@ describe("ios simulator tool", () => {
       ["ui-automation", "key-sequence"],
       ["ui-automation", "long-press"],
       ["ui-automation", "screenshot"],
-      ["ui-automation", "snapshot-ui"],
       ["ui-automation", "swipe"],
       ["ui-automation", "tap"],
       ["ui-automation", "tap-point"],
       ["ui-automation", "touch"],
       ["ui-automation", "type-text"],
       ["ui-automation", "wait-for-ui"],
-    ]) await executeIosSimulator(deps, { workflow, action, arguments: {} })
+    ]) await tool.execute({ workflow, action, arguments: {} }, CONTEXT)
 
     expect(destructive).toMatchObject({ outcome: "error", content: expect.stringContaining("refuses") })
     expect(Object.fromEntries(mappings)).toEqual({
@@ -121,7 +91,12 @@ describe("ios simulator tool", () => {
       execute: async (request) => request.kind === "schema"
         ? result({ structuredContent: {
           workflow: request.workflow,
-          actions: [{ action: "tap", mcpName: "tap", inputSchema: { required: ["simulatorId", "elementRef"] } }],
+          actions: request.workflow === "simulator"
+            ? [{ action: "list", mcpName: "list_sims", inputSchema: { type: "object" } }]
+            : [
+              { action: "snapshot-ui", mcpName: "snapshot_ui", inputSchema: { required: ["simulatorId"] } },
+              { action: "tap", mcpName: "tap", inputSchema: { required: ["simulatorId", "elementRef"] } },
+            ],
         } })
         : result(),
       platform: "darwin",
@@ -136,23 +111,8 @@ describe("ios simulator tool", () => {
     } })
     expect(JSON.stringify(tool.inputSchema)).not.toContain("\"clean\"")
 
-    const listSchema = await executeIosSimulator({
-      execute: async () => result({ structuredContent: {
-        workflow: "simulator",
-        actions: [{ action: "list", mcpName: "list_sims", inputSchema: { type: "object" } }],
-      } }),
-      platform: "darwin",
-    }, { workflow: "simulator", action: "schema" })
-    const snapshotSchema = await executeIosSimulator({
-      execute: async () => result({ structuredContent: {
-        workflow: "ui-automation",
-        actions: [
-          { action: "snapshot-ui", mcpName: "snapshot_ui", inputSchema: { required: ["simulatorId"] } },
-          { action: "tap", mcpName: "tap", inputSchema: { required: ["simulatorId", "elementRef"] } },
-        ],
-      } }),
-      platform: "darwin",
-    }, { workflow: "ui-automation", action: "schema" })
+    const listSchema = await tool.execute({ workflow: "simulator", action: "schema" }, CONTEXT)
+    const snapshotSchema = await tool.execute({ workflow: "ui-automation", action: "schema" }, CONTEXT)
 
     expect(JSON.stringify(listSchema.content)).toContain("list_sims")
     expect(JSON.stringify(snapshotSchema.content)).toContain("snapshot_ui")
@@ -160,7 +120,7 @@ describe("ios simulator tool", () => {
   })
 
   test("preserves text, image, and structured MCP output", async () => {
-    const response = await executeIosSimulator({
+    const tool = createIosSimulatorTool({
       execute: async () => result({
         content: [
           { type: "text", text: "captured" },
@@ -169,7 +129,8 @@ describe("ios simulator tool", () => {
         structuredContent: { screenHash: "abc" },
       }),
       platform: "darwin",
-    }, { workflow: "ui-automation", action: "screenshot", arguments: {} })
+    })
+    const response = await tool.execute({ workflow: "ui-automation", action: "screenshot", arguments: {} }, CONTEXT)
 
     expect(response).toEqual({
       content: [
@@ -182,10 +143,11 @@ describe("ios simulator tool", () => {
   })
 
   test("reports an owned launch failure without throwing", async () => {
-    const response = await executeIosSimulator({
+    const tool = createIosSimulatorTool({
       execute: () => { throw new Error("guardian unavailable") },
       platform: "darwin",
-    }, { workflow: "simulator", action: "list" })
+    })
+    const response = await tool.execute({ workflow: "simulator", action: "list" }, CONTEXT)
 
     expect(response).toEqual({ content: "XcodeBuildMCP operation failed: guardian unavailable", outcome: "error" })
   })

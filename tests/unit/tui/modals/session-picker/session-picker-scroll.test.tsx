@@ -48,7 +48,7 @@ async function renderPicker(initial?: readonly PickerRow[], initialCursor = 0, n
     import("../../../../../src/tui/context/theme.js"),
     import("../../../../../src/tui/context/tick-pool-context.js"),
   ])
-  const rows = Array.from({ length: 40 }, (_, index) => sessionRow(index))
+  const rows = initial === undefined ? Array.from({ length: 40 }, (_, index) => sessionRow(index)) : []
   const [result, setResult] = createSignal(resultOf(initial ?? rows))
   const [cursor, setCursor] = createSignal(initialCursor)
   const [filterQuery] = createSignal("")
@@ -191,7 +191,7 @@ describe("session picker scroll ownership", () => {
       setResult(resultOf(rows.map((row) => ({ ...row, session: { ...row.session } }))))
       await rendered.flush()
       expect(rendered.captureCharFrame()).toBe(scrolled)
-      setResult(resultOf([sessionRow(99), { kind: "header", id: "new-group", label: "Yesterday" }, ...rows]))
+      setResult(resultOf([sessionRow(99), { kind: "header", id: "new-group", label: "Recent" }, ...rows]))
       await rendered.flush()
       expect(rendered.captureCharFrame()).toBe(scrolled)
 
@@ -238,20 +238,20 @@ describe("session picker scroll ownership", () => {
     }
   })
 
-  it("reveals the date header when the cursor wraps from the bottom to the first session", async () => {
+  it("reveals the group header when the cursor wraps from the bottom to the first session", async () => {
     const { rendered, rows, setResult, setCursor } = await renderPicker()
     try {
-      setResult(resultOf([{ kind: "header", id: "header:Today", label: "Today" }, ...rows]))
+      setResult(resultOf([{ kind: "header", id: "header:Recent", label: "Recent" }, ...rows]))
       setCursor(1)
       await rendered.flush()
-      expect(rendered.captureCharFrame()).toContain("Today")
+      expect(rendered.captureCharFrame()).toContain("Recent")
       setCursor(rows.length)
       await rendered.flush()
       expect(rendered.captureCharFrame()).toContain("session-39")
-      expect(rendered.captureCharFrame()).not.toContain("Today")
+      expect(rendered.captureCharFrame()).not.toContain("Recent")
       setCursor(1)
       await rendered.flush()
-      expect(rendered.captureCharFrame()).toContain("Today")
+      expect(rendered.captureCharFrame()).toContain("Recent")
       expect(rendered.captureCharFrame()).toContain("session-00")
     } finally {
       rendered.renderer.destroy()

@@ -540,6 +540,7 @@ describe("benchmark results pages", () => {
     expect(page).toContain("- gpt-cheap@high: x");
     expect(page).toContain("- gpt-mid@high easy #1 (s1), 1 failed attempt: RESOURCE_EXHAUSTED (code 429): quota");
     expect(page).toContain("### Judged by judge-a:xhigh");
+    expect(page).toContain("Judged quality: no judge has scored a current change under judge identity quality-1; `bun bench/ab-persona/bench.ts --rejudge implementer --judge <model>:<effort>` scores them from the stored diffs.");
     expect(page).toContain("| s1 | claude-mid@high, gpt-cheap@high, gpt-mid@high | judge-a:xhigh | 7 | 6 | 2 | 1 | not recorded |");
   });
 
@@ -557,8 +558,6 @@ describe("benchmark results pages", () => {
     expect(page).toContain("| gpt-mid@high | 2 | 100.0 | n/a | 97.5 | 97.5 | 0 |");
     expect(page).toContain("| claude-mid@high | 2 | 50.0 | n/a | 42.5 | 42.5 | 1 |");
     expect(page).toContain("Agreement of judge-a:xhigh and judge-b:xhigh: Spearman 1.00 over the 3 current changes that both scored.");
-    const unjudged = renderResultsPages(input([campaign("implementer", "implement", [{ setting: "gpt-mid@high", task: "r" }])], [tasks])).get("implementer")!;
-    expect(unjudged).toContain("Judged quality: no judge has scored a current change under judge identity quality-1; `bun bench/ab-persona/bench.ts --rejudge implementer --judge <model>:<effort>` scores them from the stored diffs.");
   });
 
   it("shows a reviewer cell's measure under each judge that scored the persona, and ? where a judge has no score", () => {

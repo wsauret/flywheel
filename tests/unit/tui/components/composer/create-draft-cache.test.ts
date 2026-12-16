@@ -3,7 +3,7 @@ import type { ComposerDraft } from "../../../../../src/tui/components/composer/c
 import { createDraftCache } from "../../../../../src/tui/components/composer/create-draft-cache.js"
 
 describe("createDraftCache", () => {
-  it("stores draft text, collapsed pastes, and attachments per session", () => {
+  it("clears only the submitted session, including its pastes and attachments", () => {
     const cache = createDraftCache()
     const paste = { start: 3, end: 20, text: "expanded paste" }
     const image = { marker: "[Image #1]", mediaType: "image/png", data: "abc" }
@@ -14,12 +14,6 @@ describe("createDraftCache", () => {
 
     expect(cache.get("session-a")).toEqual({ text: "A [Image #1]", pastes: [paste], attachments: [image] })
     expect(cache.get("session-b")).toEqual({ text: "B", pastes: [], attachments: [] })
-  })
-
-  it("clears only the submitted session draft", () => {
-    const cache = createDraftCache()
-    cache.set("session-a", { text: "A", pastes: [], attachments: [] })
-    cache.set("session-b", { text: "B", pastes: [], attachments: [] })
 
     cache.clear("session-a")
 
@@ -44,7 +38,7 @@ describe("createDraftCache", () => {
     expect(cache.hasDraft("image")).toBe(true)
   })
 
-  it("phase15a adopts only the pending draft and preserves numbered attachments", () => {
+  it("adopts only the pending draft and preserves numbered attachments", () => {
     const cache = createDraftCache()
     const image = { marker: "[Image #1]", mediaType: "image/png", data: "abc" }
     cache.set("durable", { text: "[Image #1]", pastes: [], attachments: [image] })

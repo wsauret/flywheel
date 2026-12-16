@@ -29,7 +29,7 @@ afterEach(() => {
   rmSync(databaseDirectory, { recursive: true, force: true })
 })
 
-test("child request spend reaches parent before tool completion and attempt close", async () => {
+test("child request spend reaches the parent on a tool-use response before attempt close", async () => {
   const store = createRuntimeEventStore(join(databaseDirectory, "flywheel.sqlite"))
   const bus = new EventBus()
   const metrics: Parameters<MetricsWriter>[0][] = []
@@ -48,9 +48,6 @@ test("child request spend reaches parent before tool completion and attempt clos
           release: async () => {},
         }),
       })
-      const tool = Promise.withResolvers<void>()
-      let toolFinished = false
-      const toolWork = tool.promise.then(() => { toolFinished = true })
       const client = fakeClient("chatgpt", async function* () {
         yield { kind: "tool_use", toolCall: { id: "read-1", name: "read", input: {} } }
         yield { kind: "usage", final: true, inputTokens: 1000, outputTokens: 100, cacheReadTokens: 0, cacheCreateTokens: 0, reasoningTokens: 0 }
@@ -80,20 +77,15 @@ test("child request spend reaches parent before tool completion and attempt clos
       try {
         await attempt.stream()
         await bus.drain()
-        expect(toolFinished).toBe(false)
         expect(entries).toHaveLength(1)
         expect(metrics.at(-1)?.cost).toBeGreaterThan(0)
         expect(metrics.at(-1)?.tokens).toBe(1100)
         const cost = metrics.at(-1)?.cost
-        tool.resolve()
-        await toolWork
         await attempt.close()
         await bus.drain()
         expect(entries).toHaveLength(1)
         expect(metrics.at(-1)?.cost).toBe(cost)
       } finally {
-        tool.resolve()
-        await toolWork
         for (const unsubscribe of wiring.unsubscribes) unsubscribe()
       }
     })

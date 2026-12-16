@@ -19,12 +19,6 @@ function ready(title = "First"): Extract<SessionCatalogRow, { readonly totalsLoa
 }
 
 describe("mergeCatalogRow", () => {
-  it("uses every incoming row as the complete replacement", () => {
-    const next = ready()
-    expect(mergeCatalogRow(undefined, next)).toBe(next)
-    expect(mergeCatalogRow(ready(), ready("Renamed"))).toEqual(ready("Renamed"))
-  })
-
   it("a loading replacement keeps the totals the client knows beside the fresh metadata", () => {
     expect(mergeCatalogRow(ready(), { ...loading("Renamed"), lifecycleState: "active" })).toEqual({ ...ready("Renamed"), lifecycleState: "active" })
     const { diffStats: _unknown, ...withoutDiffStats } = ready()
@@ -37,12 +31,14 @@ describe("mergeCatalogRow", () => {
     expect(mergeCatalogRow(loading(), next)).toBe(next)
   })
 
-  it("a ready replacement carries exact zeros", () => {
+  it("a ready row replaces metadata and totals, including exact zeros", () => {
+    const initial = ready()
+    expect(mergeCatalogRow(undefined, initial)).toBe(initial)
     const zero: SessionCatalogRow = {
-      ...ready(), totalCost: 0, totalBilledCost: 0, totalTokens: 0, contextPercent: 0, contextPromptTokens: 0, durationMs: 0,
+      ...ready("Renamed"), totalCost: 0, totalBilledCost: 0, totalTokens: 0, contextPercent: 0, contextPromptTokens: 0, durationMs: 0,
     }
     expect(mergeCatalogRow(loading(), zero)).toBe(zero)
-    expect(mergeCatalogRow(ready(), zero)).toBe(zero)
+    expect(mergeCatalogRow(initial, zero)).toBe(zero)
   })
 })
 

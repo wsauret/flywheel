@@ -26,18 +26,6 @@ describe("headless tool exclusions", () => {
     expect(() => createRuntimeModuleComposer(["unknown"])({ moduleIds: composeFirstPartyModules().enabledModuleIds })).toThrow("Unknown active first-party tool: unknown");
   });
 
-  test("memoizes filtered composition identity across equivalent selections", () => {
-    const compose = createRuntimeModuleComposer(["subagent"]);
-    const state = { moduleIds: composeFirstPartyModules().enabledModuleIds };
-    for (const selection of [compose(state), compose({ ...state })]) {
-      expect(selection.contributions.filter(({ domain }) => domain === "tools").map(({ id }) => id)).not.toContain("subagent");
-      expect(selection.enabledModuleIds).toContain("subagents");
-    }
-    expect(compose(state)).toBe(compose({ ...state }));
-    expect(createRuntimeModuleComposer()(state).contributions.some((entry) => entry.domain === "tools" && entry.value.name === "subagent")).toBe(true);
-    expect(() => createRuntimeModuleComposer(["unknown"])(state)).toThrow("Unknown active first-party tool: unknown");
-  });
-
   test("renders the subagent roster only when the selected tools include subagent", async () => {
     const state = { moduleIds: composeFirstPartyModules().enabledModuleIds };
     for (const disabledTools of [[], ["subagent"]]) {
@@ -60,6 +48,8 @@ describe("headless tool exclusions", () => {
     const compose = createRuntimeModuleComposer(["subagent"]);
     const state = { moduleIds: composeFirstPartyModules().enabledModuleIds };
     const initial = compose(state);
+    expect(compose({ moduleIds: [...state.moduleIds] })).toBe(initial);
+    expect(initial.contributions.some((entry) => entry.domain === "tools" && entry.value.name === "subagent")).toBe(false);
     const disabled = compose({ moduleIds: state.moduleIds.filter((id) => id !== "subagents") });
     expect(disabled.enabledModuleIds).not.toContain("subagents");
     expect(disabled.contributions.some((entry) => entry.domain === "tools" && entry.value.name === "subagent")).toBe(false);

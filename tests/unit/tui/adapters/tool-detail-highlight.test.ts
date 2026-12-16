@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { RGBA, type TextChunk } from "@opentui/core"
+import { TextAttributes, RGBA, type TextChunk } from "@opentui/core"
 import { highlightExecuteInputs, highlightToolDetail, linkifyChunks } from "@tui/adapters/tool-detail-highlight.js"
 import { resolveTheme } from "@tui/context/theme/resolve.js"
 import type { TuiTheme } from "@tui/context/theme/tui-theme.js"
@@ -32,6 +32,7 @@ describe("highlightToolDetail", () => {
   it("keeps a link-less read identifier whole, so a skill resource path survives", () => {
     const chunks = highlightToolDetail("file_read", "implementation/references/guide.md", theme)
     expect(reconstruct(chunks)).toBe("implementation/references/guide.md")
+    expect(colorOf(chunks, "implementation/references/guide.md")?.equals(theme.text)).toBe(true)
   })
 
   it("renders a list path as plain text", () => {
@@ -53,24 +54,16 @@ describe("highlightToolDetail", () => {
     expect(colorOf(chunks, "ls")?.equals(theme.chatCodeFunction)).toBe(true)
   })
 
-  it("uses normal text (not subtle) for unspecialized actions", () => {
-    const chunks = highlightToolDetail("task_subagent", "[explorer] map the codebase", theme)
-    expect(chunks.every((c) => c.fg?.equals(theme.text))).toBe(true)
-  })
-
-  it("execute rows: keys are accent, spaced values stay one plain chunk", () => {
-    const chunks = highlightExecuteInputs("[project=Graph Matching, assignee=me, limit=100]", theme)
-    expect(reconstruct(chunks)).toBe("[project=Graph Matching, assignee=me, limit=100]")
+  it("execute rows: accents keys and preserves spaces, commas and ambiguous values", () => {
+    // A value containing `, key=` can mis-accent a word, but must not change the text.
+    const detail = "[project=Graph Matching, q=a, b, status=closed], fake=1, limit=100]"
+    const chunks = highlightExecuteInputs(detail, theme)
+    expect(reconstruct(chunks)).toBe(detail)
     expect(colorOf(chunks, "project")?.equals(theme.chatCodeFunction)).toBe(true)
     expect(colorOf(chunks, "Graph Matching")?.equals(theme.text)).toBe(true)
     expect(colorOf(chunks, "limit")?.equals(theme.chatCodeFunction)).toBe(true)
     expect(colorOf(chunks, "[")?.equals(theme.textMuted)).toBe(true)
     expect(colorOf(chunks, "=")?.equals(theme.textMuted)).toBe(true)
-  })
-
-  it("execute rows: a comma inside a value does not split the pair", () => {
-    const chunks = highlightExecuteInputs("[q=a, b, limit=5]", theme)
-    expect(reconstruct(chunks)).toBe("[q=a, b, limit=5]")
     expect(colorOf(chunks, "a, b")?.equals(theme.text)).toBe(true)
   })
 
@@ -80,18 +73,12 @@ describe("highlightToolDetail", () => {
     expect(chunks.every((c) => c.fg?.equals(theme.text))).toBe(true)
   })
 
-  it("execute rows: text reconstructs exactly even for ambiguous values", () => {
-    // A value containing `, key=` mis-accents (documented heuristic limit),
-    // but the rendered text must never change.
-    const chunks = highlightExecuteInputs("[q=closed], fake=1, limit=5]", theme)
-    expect(reconstruct(chunks)).toBe("[q=closed], fake=1, limit=5]")
-  })
-
   it("linkifyChunks attaches the url and underline to every chunk", () => {
-    const styled = highlightToolDetail("list", "a/b/c", theme)
+    const styled = highlightToolDetail("list", "*.ts in a/b/c", theme)
+    expect(colorOf(styled, " in ")?.equals(theme.textMuted)).toBe(true)
     const linked = linkifyChunks(styled, "flywheel://file/a/b/c")
     expect(linked.every((c) => c.link?.url === "flywheel://file/a/b/c")).toBe(true)
-    expect(linked.every((c) => (c.attributes ?? 0) !== 0)).toBe(true)
-    expect(reconstruct(linked)).toBe("a/b/c")
+    expect(linked.every((c) => ((c.attributes ?? 0) & TextAttributes.UNDERLINE) !== 0)).toBe(true)
+    expect(reconstruct(linked)).toBe("*.ts in a/b/c")
   })
 })

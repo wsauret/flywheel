@@ -93,19 +93,26 @@ describe("prompt prefix hold", () => {
     expect((await hold.enter("prefix-a")).leader).toBe(true)
   })
 
-  test("the cap releases a follower whose leader has not responded", async () => {
+  test("an aborted follower leaves early while the other waits for the cap", async () => {
     const { clock, advance } = fakeClock()
     const hold = new PromptPrefixHold(clock)
     const leader = await hold.enter("prefix-a")
+    const abort = new AbortController()
+    const cancelled = tracked(hold.enter("prefix-a", abort.signal))
     const follower = tracked(hold.enter("prefix-a"))
+    expect(await hold.enter("prefix-b")).toMatchObject({ leader: true, waitedMs: 0 })
     await advance(HOLD_CAP_MS - 1)
+    expect(cancelled.settled).toBe(false)
+    abort.abort()
+    await settle()
+    expect(cancelled.value).toMatchObject({ leader: false, waitedMs: HOLD_CAP_MS - 1 })
     expect(follower.settled).toBe(false)
     await advance(1)
     expect(follower.value).toMatchObject({ leader: false, waitedMs: HOLD_CAP_MS })
     expect(records).toEqual([])
 
     leader.responded()
-    expect(records[0]?.payload).toMatchObject({ releasedBy: "response", followers: 1, releasedByCap: 1, maxWaitMs: HOLD_CAP_MS })
+    expect(records[0]?.payload).toMatchObject({ releasedBy: "response", followers: 2, aborted: 1, releasedByCap: 1, maxWaitMs: HOLD_CAP_MS })
   })
 
   test("a leader that ends before any response releases its followers", async () => {
@@ -120,20 +127,6 @@ describe("prompt prefix hold", () => {
     expect(records[0]?.payload).toMatchObject({ releasedBy: "leader_ended", leaderResponseMs: null, releasedByLeaderEnd: 1 })
     // The failed leader warmed nothing, so the next request leads again.
     expect((await hold.enter("prefix-a")).leader).toBe(true)
-  })
-
-  test("requests with different keys never wait, and an aborted follower stops waiting", async () => {
-    const { clock } = fakeClock()
-    const hold = new PromptPrefixHold(clock)
-    await hold.enter("prefix-a")
-    expect(await hold.enter("prefix-b")).toMatchObject({ leader: true, waitedMs: 0 })
-    const abort = new AbortController()
-    const follower = tracked(hold.enter("prefix-a", abort.signal))
-    await settle()
-    expect(follower.settled).toBe(false)
-    abort.abort()
-    await settle()
-    expect(follower.value).toMatchObject({ leader: false })
   })
 })
 
@@ -202,61 +195,27 @@ function siblingTurn(provider: ReturnType<typeof gatedProvider>, sibling: string
 describe("workflow step requests at the admission seam", () => {
   const shared = stableSystemPrompt("shared step prefix")
 
-  test("a sibling with the same prefix reaches the provider only after the leader's first response", async () => {
-    const provider = gatedProvider()
-    const hold = new PromptPrefixHold()
-    const leader = siblingTurn(provider, "a", hold, shared)
-    const follower = siblingTurn(provider, "b", hold, shared)
-    await settle()
-    expect(provider.started).toEqual(["a"])
-    provider.open("a")
-    await leader
-    await settle()
-    expect(provider.started).toEqual(["a", "b"])
-    provider.open("b")
-    await follower
-  })
-
-  test("a request that enters the hold tells its client the request before it waits, so the client can start what it needs", async () => {
-    const provider = gatedProvider()
+  test("anticipates the held sibling before dispatch and releases both claims even when the sibling fails", async () => {
+    const provider = gatedProvider({}, { failing: new Set(["b"]) })
     const hold = new PromptPrefixHold()
     const leader = siblingTurn(provider, "a", hold, shared)
     const follower = siblingTurn(provider, "b", hold, shared)
     await settle()
     // The follower waits for the leader, and its client already knows what it will send.
     expect(provider.started).toEqual(["a"])
+    expect(provider.released).toEqual([])
     expect(provider.anticipated.map((options) => options.providerSessionKey)).toEqual(["a", "b"])
     provider.open("a")
     await leader
     await settle()
+    expect(provider.started).toEqual(["a", "b"])
+    expect(provider.released).toEqual(["a"])
     provider.open("b")
-    await follower
+    await expect(follower).rejects.toThrow("request b failed")
+    await settle()
     const request = ({ signal: _signal, telemetry: _telemetry, onDispatch: _dispatch, ...rest }: StreamOptions) => rest
     expect(provider.anticipated.map(request)).toEqual(provider.streamed.map(request))
 
-    // A request that never enters the hold never waits, so it tells its client nothing ahead.
-    const uncached = gatedProvider()
-    const plain = siblingTurn(uncached, "c", hold, shared, "none")
-    await settle()
-    uncached.open("c")
-    await plain
-    expect(uncached.anticipated).toEqual([])
-  })
-
-  test("a request that entered the hold releases its anticipation's claim when it settles, whether it succeeded or failed", async () => {
-    const provider = gatedProvider({}, { failing: new Set(["b"]) })
-    const hold = new PromptPrefixHold()
-    const leader = siblingTurn(provider, "a", hold, shared)
-    const follower = siblingTurn(provider, "b", hold, shared).then(() => "settled", () => "failed")
-    await settle()
-    expect(provider.released).toEqual([])
-    provider.open("a")
-    await leader
-    await settle()
-    expect(provider.released).toEqual(["a"])
-    provider.open("b")
-    await follower
-    await settle()
     expect(provider.released).toEqual(["a", "b"])
   })
 
@@ -275,45 +234,37 @@ describe("workflow step requests at the admission seam", () => {
   })
 
   test("siblings with different prefixes or tool surfaces, or with caching disabled, start together", async () => {
-    const differing = gatedProvider()
+    const provider = gatedProvider()
     const hold = new PromptPrefixHold()
-    const turns = [siblingTurn(differing, "a", hold, shared), siblingTurn(differing, "b", hold, stableSystemPrompt("another step"))]
-    await settle()
-    expect(differing.started).toEqual(["a", "b"])
-    differing.open("a"); differing.open("b")
-    await Promise.all(turns)
-
-    const differentTools = gatedProvider()
-    const toolsHold = new PromptPrefixHold()
-    const toolTurns = [
-      siblingTurn(differentTools, "a", toolsHold, shared),
-      siblingTurn(differentTools, "b", toolsHold, shared, "1h", [{ name: "probe", description: "probe tool", input_schema: { type: "object", properties: {} } }]),
+    const turns = [
+      siblingTurn(provider, "base", hold, shared),
+      siblingTurn(provider, "other-prefix", hold, stableSystemPrompt("another step")),
+      siblingTurn(provider, "other-tools", hold, shared, "1h", [{ name: "probe", description: "probe tool", input_schema: { type: "object", properties: {} } }]),
+      siblingTurn(provider, "uncached-a", hold, shared, "none"),
+      siblingTurn(provider, "uncached-b", hold, shared, "none"),
     ]
     await settle()
-    expect(differentTools.started).toEqual(["a", "b"])
-    differentTools.open("a"); differentTools.open("b")
-    await Promise.all(toolTurns)
-
-    const uncached = gatedProvider()
-    const uncachedTurns = [siblingTurn(uncached, "a", hold, shared, "none"), siblingTurn(uncached, "b", hold, shared, "none")]
-    await settle()
-    expect(uncached.started).toEqual(["a", "b"])
-    uncached.open("a"); uncached.open("b")
-    await Promise.all(uncachedTurns)
+    expect(provider.started.toSorted()).toEqual(["base", "other-prefix", "other-tools", "uncached-a", "uncached-b"])
+    expect(provider.anticipated.map((options) => options.providerSessionKey)).toEqual(["base", "other-prefix", "other-tools"])
+    for (const sibling of provider.started) provider.open(sibling)
+    await Promise.all(turns)
   })
 
-  /** Two siblings of one session: equal stable tiers, and session tiers that
-   *  are equal unless `sessions` says otherwise. */
-  async function startOrder(route: Partial<ServingAttempt>, sessions: readonly [string, string] = ["step", "step"], cacheKeys: readonly [string, string] = ["tree", "tree"]) {
+  /** Compare two siblings, plus a different tree for cache-key routing. */
+  async function startOrder(route: Partial<ServingAttempt>, sessions: readonly [string, string] = ["step", "step"]) {
     const provider = gatedProvider(route)
     const hold = new PromptPrefixHold()
-    const turns = (["a", "b"] as const).map((sibling, index) =>
-      siblingTurn(provider, sibling, hold, { stable: "shared stable tier", session: sessions[index] ?? "", conversation: `notes of ${sibling}` }, "1h", [], cacheKeys[index]))
+    const prompt = (sibling: string, session: string) => ({ stable: "shared stable tier", session, conversation: `notes of ${sibling}` })
+    const turns = [siblingTurn(provider, "a", hold, prompt("a", sessions[0])), siblingTurn(provider, "b", hold, prompt("b", sessions[1]))]
+    if (route.sharedPromptPrefix === "cache-key") {
+      turns.push(siblingTurn(provider, "other-tree", hold, prompt("other-tree", sessions[0]), "1h", [], "another tree"))
+    }
     await settle()
     const order = [...provider.started]
     provider.open("a")
     await settle()
     provider.open("b")
+    if (route.sharedPromptPrefix === "cache-key") provider.open("other-tree")
     await Promise.all(turns)
     return order
   }
@@ -325,8 +276,7 @@ describe("workflow step requests at the admission seam", () => {
   })
 
   test("a route whose cache routing reads the prompt-cache key holds the siblings of one tree and never a request of another tree", async () => {
-    expect(await startOrder({ sharedPromptPrefix: "cache-key" })).toEqual(["a"])
-    expect(await startOrder({ sharedPromptPrefix: "cache-key" }, ["step", "step"], ["tree", "another tree"])).toEqual(["a", "b"])
+    expect(await startOrder({ sharedPromptPrefix: "cache-key" })).toEqual(["a", "other-tree"])
   })
 
   test("a route that caches the session tier with the conversation tier keys the hold on the stable tier only", async () => {

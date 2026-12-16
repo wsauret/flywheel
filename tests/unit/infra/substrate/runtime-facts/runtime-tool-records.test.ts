@@ -13,7 +13,7 @@ describe("extractToolResultRecords", () => {
     expect(extractToolResultRecords(event)[0]?.outcome).toBe("blocked");
   });
 
-  it("falls back to is_error/interrupted for external SDK-shaped events without outcome", () => {
+  it("uses the wire error flag when the outcome is absent", () => {
     const errored = createRuntimeEvent("tool.result.recorded", {
       tool_use_id: "toolu_a",
       content: [{ type: "text", text: "boom" }],

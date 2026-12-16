@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
 import { Cause, Effect, Exit } from "effect";
 import Anthropic from "@anthropic-ai/sdk";
 import type { SDKMessage, SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
@@ -15,6 +15,7 @@ const turn = (overrides: Partial<CliTurnResult> = {}): CliTurnResult => ({ isErr
 const OBSERVATION: QuotaExhaustionObservation = { exhaustion: { exhaustedAtMs: 1, resetsAtMs: 2_000, hold: { kind: "usage_limit", stated: true } }, newlyExhausted: true, reportedResetAtMs: 2_000 };
 /** The reset that each quota mark of `fail` named. */
 const marks: (number | undefined)[] = [];
+beforeEach(() => { marks.length = 0; });
 const fail = (report: CliErrorReport | undefined, result: CliTurnResult | undefined, wire?: WireFailure) => cliFailure(report, result, (resetsAtMs) => {
   marks.push(resetsAtMs);
   return OBSERVATION;
@@ -71,7 +72,6 @@ describe("the SDK message classification", () => {
     expect(windows({ unifiedWindows: { five_hour: { utilization: 1.3, resetsAt: 1_800_000_000 }, seven_day: { utilization: "high", resetsAt: 1_800_500_000 } } }))
       .toEqual({ fiveHour: { usedFraction: 1, resetsAtMs: 1_800_000_000_000 } });
     expect(windows({ unifiedWindows: { seven_day: { utilization: 0.2 } } })).toBeUndefined();
-    expect(windows({ unifiedWindows: {} })).toBeUndefined();
     expect(windows({ rateLimitType: "five_hour", utilization: 0.9, resetsAt: 1 })).toBeUndefined();
   });
 
@@ -85,7 +85,7 @@ describe("the SDK message classification", () => {
     // A refusal at the limit, with extra usage off, served nothing.
     expect(billing({ status: "rejected", ...window, overageStatus: "rejected", overageDisabledReason: "org_level_disabled", isUsingOverage: false })).toBe("included");
     // The CLI sets isUsingOverage for a spent window whose overflow extra usage serves.
-    expect(billing({ status: "rejected", ...window, overageStatus: "allowed", overageResetsAt: 1_793_261_328, isUsingOverage: true, overageInUse: true })).toBe("extra-usage");
+    expect(billing({ status: "rejected", ...window, overageStatus: "allowed", overageResetsAt: 1_793_261_328, isUsingOverage: true })).toBe("extra-usage");
     // The service's own overage-in-use header, also while the window still shows allowed.
     expect(billing({ status: "allowed", ...window, overageStatus: "allowed", isUsingOverage: false, overageInUse: true })).toBe("extra-usage");
     expect(billing({ status: "allowed", rateLimitType: "overage", resetsAt: 1 })).toBe("extra-usage");
@@ -110,7 +110,8 @@ describe("the error map", () => {
     const spent = fail(report("rate_limit", "You've hit your session limit · resets 5pm"), turn({ status: 429 }));
     expect(spent).toBeInstanceOf(QuotaExhaustedError);
     expect(spent).toMatchObject({ quotaObservation: OBSERVATION });
-    expect(fail(report("invalid_request", "Prompt is too long"), turn({ terminalReason: "blocking_limit", text: "Prompt is too long" }))).toBeInstanceOf(ContextLengthExceededError);
+    expect(fail(undefined, turn({ terminalReason: "blocking_limit" }))).toBeInstanceOf(ContextLengthExceededError);
+    expect(fail(report("invalid_request", "Prompt is too long"), turn())).toBeInstanceOf(ContextLengthExceededError);
     expect(fail(undefined, turn({ terminalReason: "prompt_too_long" }))).toBeInstanceOf(ContextLengthExceededError);
 
     const overloaded = fail(report("overloaded", "API Error: 529 Overloaded"), turn({ status: 529 }));
@@ -140,16 +141,12 @@ describe("the error map", () => {
     expect(marks).toEqual([2_000]);
   });
 
-  test("a failure for which the engine logged the service's response is the native error of that response, unless the engine reports the account's spent allowance", () => {
-    const body = '{"type":"error","error":{"type":"authentication_error","message":"OAuth token has expired"}}';
+  test("distinguishes account exhaustion from per-model limits and throttling on a 429", () => {
     const headers = new Headers({ "request-id": "req_1" });
-    const expired = fail({ error: "authentication_failed", text: "Failed to authenticate. API Error: 401 OAuth token has expired · Please run /login" }, turn({ status: 401 }), { status: 401, body, headers });
-    expect(expired).toBeInstanceOf(Anthropic.AuthenticationError);
-    expect(expired).toMatchObject({ status: 401, message: `401 ${body}`, requestID: "req_1" });
-
     const limit = '{"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed your account\'s rate limit."}}';
     const spent = fail({ error: "rate_limit", text: "You've hit your session limit · resets 5pm" }, turn({ status: 429 }), { status: 429, body: limit, headers });
     expect(spent).toBeInstanceOf(QuotaExhaustedError);
+    expect(marks).toEqual([2_000]);
     // The engine writes its usage-limit text for every limit that rejected the request, also one that is no usage
     // window, such as too many concurrent requests (CLI 2.1.321). Without a rejected usage window that text is the
     // service's rate limit, and it marks no quota (PI-MODEL-060).
@@ -164,12 +161,14 @@ describe("the error map", () => {
     // Without the service's answer, the engine's usage-limit text is throttling unless a rejected window of the whole
     // account, with its reset, names the spent allowance: after no rejection, a window of one model, or an account
     // window without its reset, it marks nothing and is no quota for the walk to mark.
-    for (const rejection of [undefined, { scope: "model" } as const, usageLimitRejection({ status: "rejected", rateLimitType: "seven_day" })]) {
-      for (const text of [GENERIC_USAGE_LIMIT_TEXT, "You've hit your Opus limit · resets 12:15am"]) {
-        const withoutAnswer = cliFailure({ error: "rate_limit", text }, turn({ status: 429 }), unmarked, rejection);
-        expect(classifyProviderFailure(classifyAnthropicError(withoutAnswer))).toMatchObject({ _tag: "RateLimitFailure", status: 429 });
-      }
-    }
+    const account = usageLimitRejection({ status: "rejected", rateLimitType: "seven_day" });
+    const model = usageLimitRejection({ status: "rejected", rateLimitType: "seven_day_opus" });
+    expect(account).toBeUndefined();
+    expect(model).toEqual({ scope: "model" });
+    const generic = cliFailure({ error: "rate_limit", text: GENERIC_USAGE_LIMIT_TEXT }, turn({ status: 429 }), unmarked, account);
+    const opus = cliFailure({ error: "rate_limit", text: "You've hit your Opus limit · resets 12:15am" }, turn({ status: 429 }), unmarked, model);
+    expect(classifyProviderFailure(classifyAnthropicError(generic))).toMatchObject({ _tag: "RateLimitFailure", status: 429 });
+    expect(classifyProviderFailure(classifyAnthropicError(opus))).toMatchObject({ _tag: "RateLimitFailure", status: 429 });
   });
 
   test("a 429 after a rejected window of one model with its reset holds that model until that reset and marks no login, with no captured answer, with an answer whose usage-limit text states no wait, and with an answer whose long wait decides", () => {

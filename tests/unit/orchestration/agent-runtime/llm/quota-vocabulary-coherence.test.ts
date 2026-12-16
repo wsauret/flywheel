@@ -27,7 +27,7 @@ const TERMINAL_QUOTA_MESSAGES: ReadonlyArray<{ status: number | undefined; messa
 
 describe("quota vocabulary coherence", () => {
   for (const { status, message, code } of TERMINAL_QUOTA_MESSAGES) {
-    test(`terminal for the chain renders as out-of-credits copy: "${message}"`, () => {
+    test(`terminal quota (${status ?? "stream"}) renders as out-of-credits copy: "${message}"`, () => {
       const cause = Object.assign(new Error(message), { code });
       expect(classifyQuotaError(status, message, cause)).toMatchObject({ cause });
       expect(classifyApiError(message).title).toBe("Out of credits");

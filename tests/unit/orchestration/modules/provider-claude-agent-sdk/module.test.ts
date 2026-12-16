@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { refusingLauncher } from "../../../../helpers/launcher-fake.js";
 import type { LauncherScope } from "../../../../../src/infra/process-supervisor.js";
@@ -13,7 +13,6 @@ import { composeFirstPartyModules } from "../../../../../src/orchestration/modul
 import { moduleProtocolRows } from "../../../../../src/orchestration/module-contract/module-catalog.js";
 import { moduleSelectionFromConfig } from "../../../../../src/orchestration/config/module-descriptor.js";
 import { SHIPPED_MODULES } from "../../../../../scripts/shipped-modules.js";
-import { MODULE_IDS } from "../../../../../src/protocol/runtime/module-ids.js";
 import { temporaryDirectories, testDirectories } from "../../../../helpers/directories.js";
 import { observedLogins } from "../../../../helpers/login-observations.js";
 import type { ClaudeAgentSdkSeams } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/cli-launch.js";
@@ -204,7 +203,8 @@ describe("the Agent SDK provider module", () => {
     const { auth, home, account } = recoveryFixture();
     const workAuthDir = join(home, ".flywheel", "auth", "profiles", "work");
     mkdirSync(join(workAuthDir, LOGIN_ACCOUNTS_DIRECTORY), { recursive: true });
-    writeFileSync(join(workAuthDir, LOGIN_ACCOUNTS_DIRECTORY, "shared.reference.json"), JSON.stringify({ version: 1, configDir: account.configDir }));
+    const reference = join(workAuthDir, LOGIN_ACCOUNTS_DIRECTORY, "shared.reference.json");
+    writeFileSync(reference, JSON.stringify({ version: 1, configDir: account.configDir }));
     const wait = auth.awaitLogin(workAuthDir, account.accountId, new AbortController().signal);
     const question = auth.loginQuestions()[0]!;
     let published = 0;
@@ -218,6 +218,7 @@ describe("the Agent SDK provider module", () => {
       expect(auth.loginQuestions()).toEqual([]);
       expect(published).toBe(1);
       expect(auth.answerLogin(question.id, "renewed")).toBeUndefined();
+      expect(existsSync(reference)).toBe(false);
       expect(auth.accounts(workAuthDir)).toEqual([]);
       expect(auth.accounts(join(home, ".flywheel", "auth", "profiles", "default")).map(({ accountId }) => accountId)).toEqual([account.accountId]);
     } finally {
@@ -225,16 +226,13 @@ describe("the Agent SDK provider module", () => {
     }
   });
 
-  test("a release installs it and turns it on for a selection that states nothing", () => {
+  test("a release enables the provider by default and its Settings row turns it off and on", async () => {
     const selection = moduleSelectionFromConfig({});
     if (!selection.ok) throw new Error(selection.error);
 
     expect(selection.moduleIds).toContain(ID);
     expect(composeFirstPartyModules(SHIPPED_MODULES, []).enabledModuleIds).toContain(ID);
-  });
-
-  test("its Settings row is an ordinary provider row that turns off and on again", async () => {
-    const row = moduleProtocolRows(MODULE_IDS, SHIPPED_MODULES).find((candidate) => candidate.id === ID);
+    const row = moduleProtocolRows(selection.moduleIds, SHIPPED_MODULES).find((candidate) => candidate.id === ID);
     expect(row).toMatchObject({ installed: true, effective: true, setting: { control: "binary", topic: "Accounts & models", label: "Anthropic Subscription" } });
 
     const configPath = `${temporaryDirectory("claude-sdk-module-")}/flywheel.toml`;

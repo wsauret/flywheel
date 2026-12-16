@@ -12,7 +12,7 @@ import {
   encodeProjectExecutorInitialization,
   projectExecutorChannelLimits,
 } from "../../../../../src/orchestration/app-service/executor/project-executor-protocol.js"
-import { createMessagePortProcessEndpoint, type InternalProcessEndpoint } from "../../../../../src/infra/process/channels/internal-process-channel.js"
+import { endpointPair } from "../project-execution-channel-fixtures.js"
 
 test("executor channels carry a whole bounded state page as one message and lifecycle has no run stub", () => {
   expect(projectExecutorChannelLimits("state")).toEqual({ maxFrameBytes: 1024 * 1024, maxMessageBytes: 64 * 1024 * 1024, maxQueuedBytes: 8 * 1024 * 1024 })
@@ -59,24 +59,14 @@ test("replacement travels the lifecycle channel: the state down, blockers up", (
   expect(decodeProjectExecutorEvent({ kind: "stopped", successorRows: { continuations: 2 } })).toBeUndefined()
 })
 
-function endpointPair(): readonly [InternalProcessEndpoint<unknown, unknown>, InternalProcessEndpoint<unknown, unknown>] {
-  const channel = new MessageChannel()
-  return [
-    createMessagePortProcessEndpoint({ port: channel.port1, decode: (value) => value }),
-    createMessagePortProcessEndpoint({ port: channel.port2, decode: (value) => value }),
-  ]
-}
-
-/** One executor generation's initialization: `lifecycle` and the credentials
- *  `auth` issues for the other three channels. */
-function initialization(auth: ReturnType<typeof createProjectExecutorAuthenticator>, lifecycle: ReturnType<typeof auth.issue>["credential"]) {
+function initialization(auth: ReturnType<typeof createProjectExecutorAuthenticator>, control: ReturnType<typeof auth.issue>["credential"]) {
   return {
     projectId: "project-a",
     projectLabel: "project-a",
     generation: 7,
     workerUrl: "worker.ts",
     allowPersistentProcesses: false,
-    heartbeatIntervalMs: 1_000,
+    heartbeatIntervalMs: 100,
     accountPid: 4_242,
     directories: {
       userDataRoot: "/user",
@@ -91,16 +81,16 @@ function initialization(auth: ReturnType<typeof createProjectExecutorAuthenticat
       lifecycle: "/lifecycle",
     },
     credentials: {
-      control: auth.issue("state").credential,
-      state: auth.issue("output").credential,
-      output: auth.issue("lifecycle").credential,
-      lifecycle,
+      control,
+      state: auth.issue("state").credential,
+      output: auth.issue("output").credential,
+      lifecycle: auth.issue("lifecycle").credential,
     },
   }
 }
 
 describe("project executor authentication", () => {
-  test("keeps credentials redacted except at initialization and socket DTO boundaries", () => {
+  test("round-trips redacted credentials and requires a positive heartbeat period at initialization", () => {
     const auth = createProjectExecutorAuthenticator({ projectId: "project-a", generation: 7 })
     const credential = auth.issue("control")
     expect(String(credential.credential)).toBe("<redacted>")
@@ -116,18 +106,13 @@ describe("project executor authentication", () => {
     const decodedInit = decodeProjectExecutorInitialization(initDto)
     expect(decodedInit && String(decodedInit.credentials.control)).toBe("<redacted>")
     expect(decodedInit && Redacted.value(decodedInit.credentials.control)).toEqual(Redacted.value(runtimeInit.credentials.control))
-  })
-
-  test("the initialization carries the heartbeat period the account counts in, and requires it", () => {
-    const auth = createProjectExecutorAuthenticator({ projectId: "project-a", generation: 7 })
-    const initDto = encodeProjectExecutorInitialization({ ...initialization(auth, auth.issue("control").credential), heartbeatIntervalMs: 100 })
-    expect(decodeProjectExecutorInitialization(initDto)?.heartbeatIntervalMs).toBe(100)
+    expect(decodedInit?.heartbeatIntervalMs).toBe(100)
     const { heartbeatIntervalMs: _period, ...withoutPeriod } = initDto
     expect(decodeProjectExecutorInitialization(withoutPeriod)).toBeUndefined()
     expect(decodeProjectExecutorInitialization({ ...initDto, heartbeatIntervalMs: 0 })).toBeUndefined()
   })
 
-  test("accepts each one-time project-generation credential once and rejects replay or cross-project use", () => {
+  test("allows reattachment within a generation and rejects cross-project and revoked credentials", () => {
     const auth = createProjectExecutorAuthenticator({ projectId: "project-a", generation: 7 })
     const credential = auth.issue("control")
 
@@ -141,7 +126,7 @@ describe("project executor authentication", () => {
 })
 
 describe("project executor channel isolation", () => {
-  test("uses independent control, output, lifecycle and state endpoints", async () => {
+  test("delivers control and lifecycle messages during an output burst", async () => {
     const [ownerControl, executorControl] = endpointPair()
     const [ownerOutput, executorOutput] = endpointPair()
     const [ownerLifecycle, executorLifecycle] = endpointPair()
@@ -149,18 +134,17 @@ describe("project executor channel isolation", () => {
     const owner = { control: ownerControl, output: ownerOutput, lifecycle: ownerLifecycle, state: ownerState }
     const executor = { control: executorControl, output: executorOutput, lifecycle: executorLifecycle, state: executorState }
     const channels = createProjectExecutorChannelSet(owner)
-    const observed: string[] = []
-    channels.control.onMessage(() => { observed.push("control") })
-    channels.lifecycle.onMessage(() => { observed.push("lifecycle") })
+    const control = Promise.withResolvers<void>()
+    const lifecycle = Promise.withResolvers<void>()
+    channels.control.onMessage(() => { control.resolve() })
+    channels.lifecycle.onMessage(() => { lifecycle.resolve() })
 
     const outputWrites: Promise<void>[] = []
     for (let index = 0; index < 1_000; index++) outputWrites.push(executor.output.send({ index }))
     await executor.control.send({ kind: "stop" })
     await executor.lifecycle.send({ kind: "settled" })
     await Promise.all(outputWrites)
-    await Bun.sleep(0)
-
-    expect(observed).toEqual(["control", "lifecycle"])
+    await Promise.all([control.promise, lifecycle.promise])
     await channels.close("done")
     executor.control.close("done")
     executor.output.close("done")

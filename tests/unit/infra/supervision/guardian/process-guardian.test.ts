@@ -209,20 +209,6 @@ function abandonedLease(token: string, pid: number, identity: string): Abandoned
 }
 
 describe("process guardian authority", () => {
-  test("answers the handshake with its pid and adopts a container that leads its own group", async () => {
-    const probe = guardianProbe({ 321: "identity-321" })
-
-    probe.send(hello(1), open(2), adopt(3, "owned:1", 321))
-    probe.endControl()
-    await probe.finished
-
-    expect(probe.replies).toEqual([
-      { v: 1, kind: "ready", id: 1, pid: process.pid },
-      { v: 1, kind: "opened", id: 2, generation: GENERATION },
-      { v: 1, kind: "adopted", id: 3, token: "owned:1" },
-    ])
-  })
-
   test("refuses every mutation offered without the capability this channel established", async () => {
     const probe = guardianProbe({ 321: "identity-321" })
 
@@ -308,10 +294,11 @@ describe("process guardian authority", () => {
     expect(probe.replies.at(-1)).toEqual({ v: 1, kind: "rejected", id: 3 + 256, reason: "at-capacity" })
   })
 
-  test("retires a released token so the same token can never own a second container", async () => {
+  test("replays a release but never lets the retired token own a second container", async () => {
     const probe = guardianProbe({ 101: "a", 102: "b" })
 
-    probe.send(hello(1), open(2), adopt(3, "owned:1", 101), release(4, "owned:1"), adopt(5, "owned:1", 102))
+    probe.send(hello(1), open(2), adopt(3, "owned:1", 101), release(4, "owned:1"))
+    probe.send(adopt(5, "owned:1", 102), release(6, "owned:1"), release(7, "owned:never"))
     probe.endControl()
     await probe.finished
 
@@ -319,11 +306,13 @@ describe("process guardian authority", () => {
       { v: 1, kind: "adopted", id: 3, token: "owned:1" },
       { v: 1, kind: "released", id: 4, token: "owned:1" },
       { v: 1, kind: "rejected", id: 5, reason: "token-retired" },
+      { v: 1, kind: "released", id: 6, token: "owned:1" },
+      { v: 1, kind: "rejected", id: 7, reason: "unknown-token" },
     ])
     expect(probe.signals).toEqual([])
   })
 
-  test("releases the container behind every lease it stops holding", async () => {
+  test("acknowledges the handshake and both leases, then frees each container as its lease ends", async () => {
     // On a platform whose containers are named, ownership is a handle this side
     // holds. A lease dropped without releasing it would leak that handle, and
     // a container whose last handle never closes outlives its owner.
@@ -331,7 +320,13 @@ describe("process guardian authority", () => {
 
     probe.send(hello(1), open(2), adopt(3, "owned:1", 101), adopt(4, "owned:2", 102), release(5, "owned:1"))
     await probe.answer(5)
-
+    expect(probe.replies).toEqual([
+      { v: 1, kind: "ready", id: 1, pid: process.pid },
+      { v: 1, kind: "opened", id: 2, generation: GENERATION },
+      { v: 1, kind: "adopted", id: 3, token: "owned:1" },
+      { v: 1, kind: "adopted", id: 4, token: "owned:2" },
+      { v: 1, kind: "released", id: 5, token: "owned:1" },
+    ])
     expect(probe.forgotten).toEqual(["owned:1"])
 
     probe.endControl()
@@ -353,24 +348,6 @@ describe("process guardian authority", () => {
     expect(probe.forgotten).toEqual(["owned:1"])
   })
 
-  test("replays the release it already performed and refuses one it never issued", async () => {
-    const probe = guardianProbe({ 101: "a" })
-
-    probe.send(hello(1), open(2), adopt(3, "owned:1", 101))
-    // The first release performs the transition, the second is a retry of a
-    // reply that may have been lost, and the third names a lease that never
-    // existed.
-    probe.send(release(4, "owned:1"), release(5, "owned:1"), release(6, "owned:never"))
-    probe.endControl()
-    await probe.finished
-
-    expect(probe.replies.slice(3)).toEqual([
-      { v: 1, kind: "released", id: 4, token: "owned:1" },
-      { v: 1, kind: "released", id: 5, token: "owned:1" },
-      { v: 1, kind: "rejected", id: 6, reason: "unknown-token" },
-    ])
-  })
-
   test("refuses a release that names another generation's lease", async () => {
     const probe = guardianProbe({ 101: "a" })
 
@@ -384,29 +361,22 @@ describe("process guardian authority", () => {
     expect(probe.signals).toEqual(["SIGTERM:101", "SIGKILL:101"])
   })
 
-  test("terminates every container it still owns when the control channel ends", async () => {
-    const probe = guardianProbe({ 101: "a", 102: "b" })
-
-    probe.send(hello(1), open(2), adopt(3, "owned:1", 101), adopt(4, "owned:2", 102))
-    probe.endControl()
-    await probe.finished
-
-    expect(probe.signals).toEqual(["SIGTERM:101", "SIGTERM:102", "SIGKILL:101", "SIGKILL:102"])
-  })
-
   test.each<[string, readonly number[], Array<[string, { readonly [field: string]: unknown }]>]>([
-    ["records one warning naming only the containers it could not prove empty", [101], [["the guardian's sweep did not prove every container empty", { remaining: 1, containers: [102] }]]],
-    ["records nothing for a sweep that emptied every container", [101, 102], []],
+    ["records one warning naming only the containers it could not prove empty", [101], [["the guardian's sweep did not prove every container empty", { remaining: 2, containers: [102, 103] }]]],
+    ["records nothing for a sweep that emptied every container", [101, 102, 103], []],
   ])("a sweep %s", async (_case, takeTheSignal, warnings) => {
     const warn = spyOn(Log.create({ service: "process-guardian" }), "warn")
     try {
-      const probe = guardianProbe({ 101: "a", 102: "b" })
+      const probe = guardianProbe({ 101: "a", 102: "b", 103: "c" })
       for (const pid of takeTheSignal) probe.diesOnSignal.add(pid)
 
-      probe.send(hello(1), open(2), adopt(3, "owned:1", 101), adopt(4, "owned:2", 102))
+      probe.send(hello(1), open(2), adopt(3, "owned:1", 101), adopt(4, "owned:2", 102), adopt(5, "owned:3", 103))
       probe.endControl()
       await probe.finished
-
+      expect(probe.signals).toEqual([
+        "SIGTERM:101", "SIGTERM:102", "SIGTERM:103",
+        ...(takeTheSignal.length === 1 ? ["SIGKILL:102", "SIGKILL:103"] : []),
+      ])
       expect(warn.mock.calls).toEqual(warnings)
     } finally {
       warn.mockRestore()
@@ -418,7 +388,7 @@ describe("process guardian authority", () => {
     const probe = guardianProbe(containers)
 
     probe.send(hello(1), open(2), adopt(3, "owned:1", 101))
-    await realSleep(0)
+    await probe.answer(3)
     containers[101] = "recycled"
     probe.endControl()
     await probe.finished
@@ -431,7 +401,7 @@ describe("process guardian authority", () => {
     const probe = guardianProbe(containers)
 
     probe.send(hello(1), open(2), adopt(3, "owned:1", 101))
-    await realSleep(0)
+    await probe.answer(3)
     // The leader is gone, so nothing leads the group any more, but a descendant
     // still holds it. Ownership ends with the container, not with the leader.
     delete containers[101]
@@ -447,7 +417,7 @@ describe("process guardian authority", () => {
     const probe = guardianProbe({ 101: "a" })
 
     probe.send(hello(1), open(2), adopt(3, "owned:1", 101))
-    await realSleep(0)
+    await probe.answer(3)
     probe.others.add(101)
     probe.send(closeGeneration(4))
 
@@ -457,26 +427,11 @@ describe("process guardian authority", () => {
     await probe.finished
   })
 
-  test("never signals a container whose identity the probe could not answer for", async () => {
-    const probe = guardianProbe({ 101: "a" })
-
-    probe.send(hello(1), open(2), adopt(3, "owned:1", 101))
-    await realSleep(0)
-    // Nothing was proved about this pid: not that it is still the container
-    // that was leased, and not that its leader is gone. A kill on no evidence
-    // is a kill of whatever now holds the number.
-    probe.unproven.add(101)
-    probe.endControl()
-    await probe.finished
-
-    expect(probe.signals).toEqual([])
-  })
-
   test("keeps a container whose identity could not be probed instead of reporting it settled", async () => {
     const probe = guardianProbe({ 101: "a" })
 
     probe.send(hello(1), open(2), adopt(3, "owned:1", 101))
-    await realSleep(0)
+    await probe.answer(3)
     probe.unproven.add(101)
     probe.send(closeGeneration(4))
 
@@ -484,6 +439,7 @@ describe("process guardian authority", () => {
     expect(probe.signals).toEqual([])
     probe.endControl()
     await probe.finished
+    expect(probe.signals).toEqual([])
   })
 
   test("signals nothing once the container it owned is empty", async () => {
@@ -491,7 +447,7 @@ describe("process guardian authority", () => {
     const probe = guardianProbe(containers)
 
     probe.send(hello(1), open(2), adopt(3, "owned:1", 101))
-    await realSleep(0)
+    await probe.answer(3)
     delete containers[101]
     probe.populated.delete(101)
     probe.endControl()
@@ -540,18 +496,6 @@ describe("guardian stop hold", () => {
 })
 
 describe("guardian generation close", () => {
-  test("ends every container of the generation it closes and answers that it is empty", async () => {
-    const probe = guardianProbe({ 101: "a" })
-    probe.diesOnSignal.add(101)
-
-    probe.send(hello(1), open(2), adopt(3, "owned:1", 101), closeGeneration(4))
-
-    expect(await probe.answer(4)).toEqual({ v: 1, kind: "closed", id: 4, generation: GENERATION, remaining: 0 })
-    expect(probe.signals).toEqual(["SIGTERM:101"])
-    probe.endControl()
-    await probe.finished
-  })
-
   test("reports the containers that outlived its kill instead of claiming settlement", async () => {
     const probe = guardianProbe({ 101: "a" })
 
@@ -593,9 +537,9 @@ describe("guardian generation close", () => {
 
     probe.send(hello(1), open(2), open(3, "gen:other"))
     probe.send(adopt(4, "owned:1", 101), adopt(5, "owned:2", 102, "gen:other"), closeGeneration(6))
-    await probe.answer(6)
+    expect(await probe.answer(6)).toEqual({ v: 1, kind: "closed", id: 6, generation: GENERATION, remaining: 0 })
     probe.send(open(7), adopt(8, "owned:3", 102))
-    await realSleep(1)
+    await probe.answer(8)
 
     expect(probe.signals).toEqual(["SIGTERM:101"])
     expect(probe.replies.slice(-2)).toEqual([
@@ -612,7 +556,7 @@ describe("guardian generation close", () => {
     probe.send(hello(1), open(2), closeGeneration(3))
     await probe.answer(3)
     probe.send(closeGeneration(4), closeGeneration(5, "gen:nobody"))
-    await realSleep(1)
+    await probe.answer(5)
 
     expect(probe.replies.slice(-2)).toEqual([
       { v: 1, kind: "closed", id: 4, generation: GENERATION, remaining: 0 },

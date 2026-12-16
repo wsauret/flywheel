@@ -12,7 +12,9 @@ function stopReason(results: ExperimentRun[], currentSegment: number): string | 
 
 describe("experiment auto-resume guards", () => {
   test("stops after more than 20 consecutive failures, and the count resets after any other status and at a segment boundary", () => {
-    const failures = Array.from({ length: 21 }, () => run("discard"));
+    const failures = Array.from({ length: 20 }, () => run("discard"));
+    expect(stopReason(failures, 0)).toBeNull();
+    failures.push(run("crash"));
     expect(stopReason(failures, 0)).toBe("Experiment auto-resume stopped: 21 consecutive discards/crashes");
     expect(stopReason([...failures, run("checks_failed")], 0)).toBeNull();
     expect(stopReason([...failures, run("crash", 1)], 1)).toBeNull();

@@ -56,15 +56,6 @@ function writeAutoInstall(value: boolean): void {
 }
 
 describe("watchConfigFile", () => {
-  it("reports a replacement of the config file", async () => {
-    let changes = 0;
-    watch = watchConfigFile({ userDataRoot }, () => { changes += 1 }, { debounceMs: DEBOUNCE_MS });
-
-    writeAutoInstall(false);
-
-    await waitFor("the config change", () => changes > 0);
-  });
-
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("recovers an unreadable snapshot after a permission-only repair", async () => {
     const configPath = join(userDataRoot, "flywheel.toml");
     writeFileSync(configPath, "show_thinking = true\n");
@@ -81,7 +72,7 @@ describe("watchConfigFile", () => {
     }
   });
 
-  it("stops reporting after dispose", async () => {
+  it("reports a config write and ignores later writes after disposal", async () => {
     let changes = 0;
     watch = watchConfigFile({ userDataRoot }, () => { changes += 1 }, { debounceMs: DEBOUNCE_MS });
     writeAutoInstall(false);
@@ -128,7 +119,7 @@ describe("watchConfigFile", () => {
     await waitFor("the config change", () => changes > 0);
   });
 
-  it("publishes an update policy another process disabled, with no check running", async () => {
+  it("publishes an external update policy edit with no check running", async () => {
     const published: UpdateStatusView[] = [];
     const service = createUpdateService({
       currentVersion: "1.2.3",

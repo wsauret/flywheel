@@ -81,21 +81,7 @@ async function renderAgent(props: Partial<WorkflowAgentViewerProps> & Pick<Workf
 }
 
 describe("workflow agent viewer", () => {
-  it("opens an imported generation as an ordinary read-only session and returns to the current member", async () => {
-    const current = mapRun()
-    const shown = await renderAgent({ target: { kind: "agent", agentNodeId: stage(2, 1) } }, () => ({
-      ...current, attempts: current.attempts.map((attempt) => ({ ...attempt, history: [{ sessionId: "old-generation", conversationId: "old-conversation" }] })),
-    }))
-    await shown.press("Earlier session 1")
-    expect(shown.frame()).toContain("Transcript of old-generation")
-    expect(shown.frame()).not.toContain("Message item b")
-    expect(shown.frame()).not.toContain("Interrupt")
-    await shown.press("Latest session")
-    expect(shown.frame()).toContain(`Transcript of ${attemptOf(stage(2, 1))}`)
-    expect(shown.frame()).toContain("Message item b")
-  })
-
-  it("retains history buttons and transcript across workflow rereads and uses the current history destination", async () => {
+  it("retains history controls across rereads, opens an earlier session read-only and returns to the current member", async () => {
     const initial = mapRun()
     const [view, setView] = createSignal({ ...initial, attempts: initial.attempts.map(attempt => ({ ...attempt, history: [{ sessionId: "old-generation", conversationId: "old-conversation" }] })) })
     const shown = await renderAgent({ target: { kind: "agent", agentNodeId: stage(2, 1) } }, view)
@@ -110,9 +96,15 @@ describe("workflow agent viewer", () => {
     expect(descendants(shown.render.renderer.root).includes(transcript)).toBe(true)
     await shown.press("Earlier session 1")
     expect(shown.frame()).toContain("Transcript of old-generation")
+    expect(shown.frame()).not.toContain("Message item b")
+    expect(shown.frame()).not.toContain("Interrupt")
+    await shown.press("Latest session")
+    expect(shown.frame()).toContain(`Transcript of ${attemptOf(stage(2, 1))}`)
+    expect(shown.frame()).toContain("Message item b")
   })
   it("folds the original brief in the ordinary transcript and expands it in place without hiding later messages", async () => {
-    const shown = await renderAgent({ target: { kind: "agent", agentNodeId: stage(2, 1) } }, mapRun, { blocks: [
+    const run = mapRun()
+    const shown = await renderAgent({ target: { kind: "agent", agentNodeId: stage(2, 1) } }, () => run, { blocks: [
       { kind: "userMessage", id: "original-brief", content: "Unique initial brief\nSecond brief line", timestamp: 1, pending: false, injected: false },
       { kind: "text", id: "answer", content: "Agent response", timestamp: 2 },
       { kind: "userMessage", id: "later-direction", content: "Unique later direction", timestamp: 3, pending: false, injected: false },
@@ -120,12 +112,7 @@ describe("workflow agent viewer", () => {
     expect(shown.frame()).toContain("▸ Brief")
     expect(shown.frame()).not.toContain("Unique initial brief")
     expect(shown.frame()).toContain("Unique later direction")
-    const rows = shown.frame().split("\n")
-    const y = rows.findIndex((row) => row.includes("▸ Brief"))
-    const x = rows[y]!.indexOf("▸ Brief") + 1
-    await shown.render.mockMouse.pressDown(x, y)
-    await shown.render.mockMouse.release(x, y)
-    await shown.render.flush()
+    await shown.press("▸ Brief")
     expect(shown.frame()).toContain("Unique initial brief")
     expect(shown.frame()).toContain("Second brief line")
     expect(shown.frame()).toContain("Agent response")
@@ -137,7 +124,8 @@ describe("workflow agent viewer", () => {
       startedAt: Date.now(), streamingStartedAt: Date.now(), accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
     })
     const [streamingOutputChars, setStreamingOutputChars] = createSignal(0)
-    const shown = await renderAgent({ target: { kind: "agent", agentNodeId: stage(2, 1) } }, mapRun, { status, streamingOutputChars })
+    const run = mapRun()
+    const shown = await renderAgent({ target: { kind: "agent", agentNodeId: stage(2, 1) } }, () => run, { status, streamingOutputChars })
     const assertStatus = (label: string) => {
       expect(shown.frame()).toContain(label)
       const spans = shown.render.captureSpans().lines.flatMap((line) => line.spans).filter((span) => span.text.includes(label))
@@ -216,9 +204,10 @@ describe("workflow agent viewer", () => {
   })
 
   it("names the workflow apart from a way back to the chat, heads the follow-up conversation, and lights the way back under the pointer", async () => {
-    const fromChat = await renderAgent({ target: { kind: "agent", agentNodeId: stage(2, 1) } }, mapRun, { width: 160 })
+    const run = mapRun()
+    const fromChat = await renderAgent({ target: { kind: "agent", agentNodeId: stage(2, 1) } }, () => run, { width: 160 })
     expect(fromChat.frame()).toMatch(/‹ Fanout-fail {2}⚙ Probe each surface +workflow {2}▰/)
-    const followUp = await renderAgent({ target: { kind: "followUp" } }, mapRun, { width: 100 })
+    const followUp = await renderAgent({ target: { kind: "followUp" } }, () => run)
     expect(followUp.frame()).toMatch(/│ {2}follow-up +│/)
     const theme = resolveTheme(flywheelTheme, "dark")
     const rows = fromChat.frame().split("\n")
@@ -237,7 +226,8 @@ describe("workflow agent viewer", () => {
   })
 
   it("names the way back by its origin, addresses its composer to the agent's item, and goes back on Escape and on Left in an empty composer", async () => {
-    const fromChat = await renderAgent({ target: { kind: "agent", agentNodeId: stage(2, 1) } }, mapRun)
+    const run = mapRun()
+    const fromChat = await renderAgent({ target: { kind: "agent", agentNodeId: stage(2, 1) } }, () => run)
     expect(fromChat.frame()).toContain("‹ Fanout-fail")
     // The agent line leads with the phase id and names the agent by its item.
     expect(fromChat.frame()).toMatch(/implement › b +running {3}Interrupt/)
@@ -256,26 +246,19 @@ describe("workflow agent viewer", () => {
     await fromChat.press("Close")
     expect(fromChat.events).toEqual(["back", "back", "close"])
 
-    const fromCard = await renderAgent({ target: { kind: "agent", agentNodeId: stage(2, 1) }, origin: "card" }, mapRun)
-    expect(fromCard.frame()).toMatch(/‹ All agents {2}⚙ Probe each surface/)
   })
 
-  it("reads the terminal size from the one renderer resize listener the app holds", async () => {
-    const { render } = await renderAgent({ target: { kind: "agent", agentNodeId: stage(1, 1) } }, mapRun)
-    expect(render.renderer.listenerCount("resize")).toBe(1)
-  })
-
-  it("wraps its navigation buttons whole onto more lines in a 40 column terminal (PI-INTERACTION-192)", async () => {
-    const { frame } = await renderAgent({ target: { kind: "agent", agentNodeId: stage(1, 1) } }, mapRun, { width: 40 })
-    for (const button of ["Back ← esc", "Close", "Next agent 1/3 tab"]) expect(frame()).toContain(button)
-  })
-
-  it("moves with Tab through the agents that started, opens a settled agent pinned, and shows no composer for a finished agent", async () => {
+  it("wraps navigation at 40 columns and moves with Tab between pinned and editable agents (PI-INTERACTION-192)", async () => {
+    const run = mapRun()
     const transcriptInView = createTranscriptInView(() => {})
     const { frame, input, render } = await renderAgent({
       target: { kind: "agent", agentNodeId: stage(1, 1) },
       body: () => ({ ...childBodyProps(), transcriptInView }),
-    }, mapRun)
+    }, () => run, { width: 40 })
+    expect(render.renderer.listenerCount("resize")).toBe(1)
+    for (const button of ["Back ← esc", "Close", "Next agent 1/3 tab"]) expect(frame()).toContain(button)
+    render.resize(100, 32)
+    await render.flush()
     expect(transcriptInView.editableAgentId()).toBeUndefined()
     // Item a failed in implement: the view stays on that agent and takes no
     // message.

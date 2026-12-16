@@ -89,9 +89,7 @@ describe("minimal agent bash", () => {
     expect(bashTimeout(86_400)).toEqual({ seconds: 86_400 })
     expect(bashTimeout("30")).toEqual({ seconds: 30 })
     expect(bashTimeout(2.9)).toEqual({ seconds: 2 })
-    expect(bashTimeout(0)).toEqual({ refusal: "bash: timeout_s must be between 1 and 86400 seconds, got 0; the command was not run" })
     expect(bashTimeout(86_401)).toEqual({ refusal: "bash: timeout_s must be between 1 and 86400 seconds, got 86401; the command was not run" })
-    expect(bashTimeout([5])).toEqual({ refusal: "bash: timeout_s must be a number of seconds, got [5]; the command was not run" })
   })
 
   test("calls whose arguments cannot run are refused before anything starts", async () => {

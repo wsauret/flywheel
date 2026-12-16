@@ -266,6 +266,12 @@ test("a card that watches an unlisted child reads its status, hears its patches,
   const session = createRuntimeSession({ connection: link.connection })
   try {
     await settle()
+    link.patch("status", "child", 9, 8, { kind: "status.updated", status: status("generating") })
+    link.patch("status", "child", 10, 9, { kind: "runtime.invalidate", reason: "overflow" })
+    await settle()
+    assert.equal(link.count("statusSnapshot", "child"), 0)
+    assert.equal(session.statuses.has("child"), false)
+
     const heard: (StatusView | undefined)[] = []
     const release = session.subscribeStatus("child", (view) => { heard.push(view) })
     await settle()
@@ -282,22 +288,6 @@ test("a card that watches an unlisted child reads its status, hears its patches,
     await settle()
     assert.equal(heard.length, count)
     assert.equal(session.statuses.has("child"), false)
-  } finally { session.dispose() }
-})
-
-test("the list and every lane read all followed statuses in one read and all followed budgets in one read", async () => {
-  const link = scriptedConnection()
-  const session = createRuntimeSession({ connection: link.connection })
-  try {
-    await settle()
-    const batches = (from: number) => link.requests.slice(from).filter((request) => request.type === "statusSnapshot" || request.type === "budgetSnapshot").map((request) => `${request.type} ${[...request.sessionIds].sort().join(",")}`)
-    assert.deepEqual(batches(0).sort(), ["budgetSnapshot a,b", "statusSnapshot a,b"])
-    const from = link.requests.length
-    link.reconnect()
-    await settle()
-    assert.deepEqual(batches(from).sort(), ["budgetSnapshot a,b", "statusSnapshot a,b"])
-    assert.equal(session.statuses.get("b")?.activity, "generating")
-    assert.equal(totalTokens(session.budget), 100)
   } finally { session.dispose() }
 })
 
@@ -393,11 +383,15 @@ test("status snapshots and patches share ordered intake, including held removals
   } finally { session.dispose() }
 })
 
-test("reconnect reseeds selected budget and every resident status despite an unchanged catalog", async () => {
+test("initial and reconnect reads batch each domain once and replace the held readings despite an unchanged catalog", async () => {
   const link = scriptedConnection()
   const session = createRuntimeSession({ connection: link.connection })
   try {
     await settle()
+    const batches = (from: number) => link.requests.slice(from)
+      .filter(request => request.type === "statusSnapshot" || request.type === "budgetSnapshot")
+      .map(request => `${request.type} ${[...request.sessionIds].sort().join(",")}`).sort()
+    assert.deepEqual(batches(0), ["budgetSnapshot a,b", "statusSnapshot a,b"], "initial catalog")
     assert.equal(session.busy, true)
     const selected = Promise.withResolvers<RuntimeStatusSnapshotResult>()
     const unselected = Promise.withResolvers<RuntimeStatusSnapshotResult>()
@@ -405,10 +399,9 @@ test("reconnect reseeds selected budget and every resident status despite an unc
     link.statuses.set("a", selected.promise)
     link.statuses.set("b", unselected.promise)
     link.budgets.set("a", cost.promise)
-    const before = link.count("statusSnapshot")
+    const from = link.requests.length
     link.reconnect()
     await settle()
-    assert.equal(link.count("statusSnapshot"), before + 2)
     assert.equal(session.busy, true)
     assert.equal(session.statuses.get("b")?.activity, "generating")
     assert.equal(totalTokens(session.budget), 100)
@@ -416,25 +409,12 @@ test("reconnect reseeds selected budget and every resident status despite an unc
     unselected.resolve({ status: status("idle"), snapshotPosition: 1 })
     cost.resolve({ budget: budget(20), snapshotPosition: 1 })
     await settle()
+    assert.deepEqual(batches(from), ["budgetSnapshot a,b", "statusSnapshot a,b"], "reconnected lane")
     assert.equal(session.busy, false)
     assert.equal(session.statuses.get("b")?.activity, "idle")
     assert.equal(totalTokens(session.budget), 20)
     link.patch("status", "b", 2, 1, { kind: "status.updated", status: status("generating") })
     assert.equal(session.statuses.get("b")?.activity, "generating")
-  } finally { session.dispose() }
-})
-
-test("a status patch for a session this page neither lists nor holds starts no read and keeps no status", async () => {
-  const link = scriptedConnection()
-  const session = createRuntimeSession({ connection: link.connection })
-  try {
-    await settle()
-    // The bus broadcasts every running child's status; an unopened child costs nothing here.
-    link.patch("status", "unheld-child", 11, 10, { kind: "status.updated", status: status("generating") })
-    link.patch("status", "unheld-child", 12, 11, { kind: "runtime.invalidate", reason: "overflow" })
-    await settle()
-    assert.equal(link.count("statusSnapshot", "unheld-child"), 0)
-    assert.equal(session.statuses.has("unheld-child"), false)
   } finally { session.dispose() }
 })
 

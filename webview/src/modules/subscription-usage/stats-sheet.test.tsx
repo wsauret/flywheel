@@ -18,14 +18,16 @@ function stats(sessionId: string): UsageSessionStats {
   }
 }
 
-test("Stats renders model and effort generation readings and retains them through failed refresh", async () => {
+test("Stats retains model and effort readings through refresh but clears them while another session loads", async () => {
   const fixture = await loadStatsRenderFixture()
+  const pending = Promise.withResolvers<UsageSessionStats>()
   let fail = false
   let speedValue = 18.24
   let counters = 100
   const requested: string[] = []
   const mounted = fixture.mountStatsBudget(async (sessionId) => {
     requested.push(sessionId)
+    if (sessionId === "session-b") return pending.promise
     if (fail) throw new Error("Stats read failed")
     const value = stats(sessionId)
     return { ...value, totals: { ...value.totals, tokens: { ...value.totals.tokens, input: counters } }, models: value.models.map(model => ({ ...model, tokens: { ...model.tokens, input: counters } })), tools: value.tools.map(tool => ({ ...tool, calls: counters })), generation: { ...value.generation, models: value.generation.models.map((row, index) => index === 0 ? { ...row, averageTokensPerSecond: speedValue } : row) } }
@@ -72,18 +74,9 @@ test("Stats renders model and effort generation readings and retains them throug
     assert.equal(mounted.rowText("Input tokens"), "Input tokens250")
     assert.equal(mounted.rowText("Calls"), "Calls250")
     assert.match(text(modelInput), /250/)
-  } finally { mounted.dispose() }
-})
 
-test("Stats removes previous scope readings while a new session loads and explains unavailable speed", async () => {
-  const fixture = await loadStatsRenderFixture()
-  const pending = Promise.withResolvers<UsageSessionStats>()
-  const mounted = fixture.mountStatsBudget((sessionId) => sessionId === "session-a" ? Promise.resolve(stats(sessionId)) : pending.promise)
-  try {
-    await mounted.settle()
-    assert.match(mounted.text(), /18\.2 avg tok\/s/)
     mounted.setSession("session-b")
-    assert.doesNotMatch(mounted.text(), /comparison-model|18\.2 avg tok\/s/)
+    assert.doesNotMatch(mounted.text(), /comparison-model|30\.0 avg tok\/s/)
     pending.resolve({ ...stats("session-b"), generation: {
       basis: "O200kBase", coverageComplete: false, models: [],
       totals: { outputTokens: 0, durationMs: 0, measuredRequests: 0, unmeasuredRequests: 2, measuredBlocks: 0, excludedBlocks: 1, averageTokensPerSecond: null },

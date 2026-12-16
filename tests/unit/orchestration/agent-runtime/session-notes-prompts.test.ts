@@ -82,27 +82,25 @@ function templatePattern(template: string): RegExp {
 }
 
 describe("session notes prompt adaptations", () => {
-  it("preserves relevant skill references and restores their context in every recovery mode", () => {
-    for (const recall of [[{ name: "recall" }], []]) {
-      const input = { has: promptCapabilities([{ name: "skill" }, ...recall]), role: "root" as const };
-      for (const rendered of [
-        renderSessionNotesGuidance(input),
-        renderSessionNotesAutoCompactFallback(input),
-      ]) {
-        expect(rendered).toContain('a short "Relevant skills" section');
-        expect(rendered).toContain("exact IDs of loaded skills that still apply");
-        expect(rendered).toContain("one short reason each remains relevant");
-        expect(rendered).toContain("Remove skills for completed phases");
-        expect(rendered).toContain("Do not copy skill bodies into the checkpoint");
-        expect(rendered).toContain('Keep a clearly labeled "Design intent" section and keep it first');
-        expect(rendered).toContain("each rejected alternative with its reason");
-        expect(rendered).toContain("When the task changes, remove intent and decisions that no longer apply");
-        expect(rendered).toContain("Keep what still applies, including rejected alternatives and replaced decisions");
-        expect(rendered).toContain("Never shorten what still applies just to save space");
-        expect(rendered).toContain("Write it when you ask the user to approve a design, mark it approved when the user approves it or tells you to go ahead, and write it again when the user changes it");
-        expect(rendered).toContain("Write a draft, and the changes that discussion, inspection, and experiments make to the understood intent, only in the save round before a compaction.");
-        expect(rendered).toContain("this section is the exact design intent you revise drafts against");
-      }
+  it("preserves skill references and design decisions even without recall", () => {
+    const input = { has: promptCapabilities([{ name: "skill" }]), role: "root" as const };
+    const guidance = renderSessionNotesGuidance(input);
+    expect(guidance).not.toContain("recall");
+    expect(guidance).toContain("Include important actions and tool calls.");
+    for (const rendered of [guidance, renderSessionNotesAutoCompactFallback(input)]) {
+      expect(rendered).toContain('a short "Relevant skills" section');
+      expect(rendered).toContain("exact IDs of loaded skills that still apply");
+      expect(rendered).toContain("one short reason each remains relevant");
+      expect(rendered).toContain("Remove skills for completed phases");
+      expect(rendered).toContain("Do not copy skill bodies into the checkpoint");
+      expect(rendered).toContain('Keep a clearly labeled "Design intent" section and keep it first');
+      expect(rendered).toContain("each rejected alternative with its reason");
+      expect(rendered).toContain("When the task changes, remove intent and decisions that no longer apply");
+      expect(rendered).toContain("Keep what still applies, including rejected alternatives and replaced decisions");
+      expect(rendered).toContain("Never shorten what still applies just to save space");
+      expect(rendered).toContain("Write it when you ask the user to approve a design, mark it approved when the user approves it or tells you to go ahead, and write it again when the user changes it");
+      expect(rendered).toContain("Write a draft, and the changes that discussion, inspection, and experiments make to the understood intent, only in the save round before a compaction.");
+      expect(rendered).toContain("this section is the exact design intent you revise drafts against");
     }
   });
 
@@ -172,10 +170,6 @@ describe("session notes prompt adaptations", () => {
     }
     expect(guidance).toContain("References hold the durable recall entry IDs of every relevant user request");
     expect(guidance).not.toContain("Recent session notes");
-
-    const withoutRecall = renderSessionNotesGuidance({ has: promptCapabilities([{ name: "skill" }]), role: "root" });
-    expect(withoutRecall).not.toContain("recall");
-    expect(withoutRecall).toContain("Include important actions and tool calls.");
   });
 
 });

@@ -40,62 +40,48 @@ function withUserData<T>(run: (userDataRoot: string) => Promise<T>): Promise<T> 
 }
 
 describe("remote pairing store", () => {
-  test("an absent store is empty and names no relay", () =>
+  test("concurrent first use creates one private identity and VAPID key and redacts the identity in memory", () =>
     withUserData(async (root) => {
-      const store = readRemotePairingStore(root, "installed");
-      expect(store).toEqual({ relayUrl: undefined, identity: undefined, vapid: undefined, devices: [] });
-    }));
-
-  test("generates one identity and one VAPID key on first use and keeps them", () =>
-    withUserData(async (root) => {
+      expect(readRemotePairingStore(root, "installed")).toEqual({ relayUrl: undefined, identity: undefined, vapid: undefined, devices: [] });
       const [first, second] = await Promise.all([ensureRemoteIdentity(root, "installed"), ensureRemoteIdentity(root, "installed")]);
       expect(second.runtimeId).toBe(first.runtimeId);
       expect(first.runtimeId).toBe(await keyDigest(first.publicKey));
       const store = readRemotePairingStore(root, "installed");
       expect(store.identity?.publicKey).toBeDefined();
       expect(store.vapid?.publicKey).toBeDefined();
+      const path = join(root, "auth", "remote.json");
+      if (process.platform !== "win32") {
+        expect(statSync(path).mode & 0o077).toBe(0);
+        expect(statSync(join(root, "auth", "remote-push.json")).mode & 0o077).toBe(0);
+        expect(statSync(join(root, "auth")).mode & 0o077).toBe(0);
+      }
+      expect(Redacted.isRedacted(store.identity!.privateKey)).toBe(true);
+      const privateKey = Redacted.value(store.identity!.privateKey);
+      expect(privateKey.length).toBeGreaterThan(40);
+      expect(readFileSync(path, "utf8")).toContain(privateKey);
+      expect(JSON.stringify(store)).not.toContain(privateKey);
       const signature = await first.sign(new TextEncoder().encode("hello"));
       expect(signature.byteLength).toBe(64);
       // The placement id is keyed by the stored identity, so a restart that reads it again names each project the same.
-      const restarted = await remoteIdentityFrom(readRemotePairingStore(root, "installed"));
+      const restarted = await remoteIdentityFrom(store);
       expect(restarted.placementId("/work/tool")).toBe(first.placementId("/work/tool"));
       expect(first.placementId("/work/tool")).not.toBe(first.placementId("/work/other"));
     }));
 
-  test("keeps the private keys redacted in memory and out of JSON.stringify", () =>
+  test("recording and revoking a device preserves the machine identity", () =>
     withUserData(async (root) => {
-      await ensureRemoteIdentity(root, "installed");
-      const store = readRemotePairingStore(root, "installed");
-      const onDisk = readFileSync(join(root, "auth", "remote.json"), "utf8");
-      const privateKey = Redacted.value(store.identity!.privateKey);
-      expect(Redacted.isRedacted(store.identity!.privateKey)).toBe(true);
-      expect(privateKey.length).toBeGreaterThan(40);
-      expect(onDisk).toContain(privateKey);
-      expect(JSON.stringify(store)).not.toContain(privateKey);
-    }));
-
-  test("writes the file private to the account", () =>
-    withUserData(async (root) => {
-      await ensureRemoteIdentity(root, "installed");
-      if (process.platform === "win32") return;
-      expect(statSync(join(root, "auth", "remote.json")).mode & 0o077).toBe(0);
-      expect(statSync(join(root, "auth", "remote-push.json")).mode & 0o077).toBe(0);
-      expect(statSync(join(root, "auth")).mode & 0o077).toBe(0);
-    }));
-
-  test("records and revokes paired devices under the lock", () =>
-    withUserData(async (root) => {
-      await ensureRemoteIdentity(root, "installed");
+      const identity = await ensureRemoteIdentity(root, "installed");
       await mutateRemotePairingStore(root, "installed", (store) => {
         store.devices.push({ id: "dev1", label: "phone", publicKey: "AAAA", pairedAt: 1 });
         store.relayUrl = "wss://relay.example.test";
       });
-      expect(readRemotePairingStore(root, "installed").devices).toEqual([{ id: "dev1", label: "phone", publicKey: "AAAA", pairedAt: 1 }]);
-      expect(readRemotePairingStore(root, "installed").relayUrl).toBe("wss://relay.example.test");
+      const paired = readRemotePairingStore(root, "installed");
+      expect(paired.devices).toEqual([{ id: "dev1", label: "phone", publicKey: "AAAA", pairedAt: 1 }]);
+      expect(paired.relayUrl).toBe("wss://relay.example.test");
       await mutateRemotePairingStore(root, "installed", (store) => { store.devices = store.devices.filter((device) => device.id !== "dev1"); });
-      expect(readRemotePairingStore(root, "installed").devices).toEqual([]);
-      // The identity survives every device mutation.
-      expect((await remoteIdentityFrom(readRemotePairingStore(root, "installed"))).runtimeId).toBeDefined();
+      const revoked = readRemotePairingStore(root, "installed");
+      expect(revoked.devices).toEqual([]);
+      expect((await remoteIdentityFrom(revoked)).runtimeId).toBe(identity.runtimeId);
     }));
 
   test.each(["installed", "dev"] as const)("imports each version-1 %s placement once and current writes omit placements", (lane) =>
@@ -137,11 +123,10 @@ describe("remote pairing store", () => {
 
   test("refuses a malformed store instead of starting over", () =>
     withUserData(async (root) => {
-      await ensureRemoteIdentity(root, "installed");
-      await mutateRemotePairingStore(root, "installed", () => {});
       const path = join(root, "auth", "remote.json");
       await Bun.write(path, "{ not json");
       expect(() => readRemotePairingStore(root, "installed")).toThrow(/not valid JSON/);
+      expect(readFileSync(path, "utf8")).toBe("{ not json");
     }));
 
   test("each lane keeps its identity and devices but shares the installed store's VAPID key", () =>

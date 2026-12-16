@@ -7,17 +7,14 @@ function reading(model: string, effort: string): RoleAssignmentView {
 }
 
 describe("sessionModelLabel", () => {
-  it("shows the live global default without a role snapshot", () => {
+  it("shows the resolved default for absent and tier-only roles", () => {
     expect(sessionModelLabel(undefined, { kind: "model", model: "gpt-5.5", effort: "high" })).toBe("gpt-5.5 high")
+    expect(sessionModelLabel(reading("powerful", "medium"), { kind: "model", model: "qwen3.8-max", effort: "medium" })).toBe("qwen3.8-max medium")
   })
 
   it("omits unresolved assignments while the default is pending", () => {
     expect(sessionModelLabel(undefined, { kind: "pending" })).toBeUndefined()
     expect(sessionModelLabel(reading("powerful", "medium"), { kind: "pending" })).toBeUndefined()
-  })
-
-  it("resolves tier references through the projected default", () => {
-    expect(sessionModelLabel(reading("powerful", "medium"), { kind: "model", model: "qwen3.8-max", effort: "medium" })).toBe("qwen3.8-max medium")
   })
 
   it("marks concrete assignments that diverge from the default", () => {

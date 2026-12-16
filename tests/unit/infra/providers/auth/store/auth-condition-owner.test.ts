@@ -7,7 +7,7 @@ const directory = "/profiles/default"
 const path = `${directory}/auth.json`
 
 describe("auth condition owner", () => {
-  test("merges only current-revision mutations and replaces transients on a changed observation", () => {
+  test("clears transients on repair and admits only mutations for the current revision", () => {
     let observations = 0
     const owner = createAuthConditionOwner(() => { observations++ })
     const file = { kind: "malformed", scope: "file", authDirectory: directory, path, revision: "r1" } as const
@@ -23,18 +23,15 @@ describe("auth condition owner", () => {
 
     expect(owner.observeLoad(directory, load)).toBe(false)
     expect(owner.snapshot(directory)).toEqual([file, provider, refused])
-    owner.observeLoad(directory, { ...load, revision: "r2", conditions: [{ ...file, revision: "r2" }] })
+    owner.observeLoad(directory, { ...load, revision: "r2", conditions: [] })
     owner.observeMutation([provider])
-    expect(owner.snapshot(directory)).toEqual([{ ...file, revision: "r2" }])
+    expect(owner.snapshot(directory)).toEqual([])
     expect(observations).toBe(1)
-  })
 
-  test("admits a refusal for the exact revision of a healthy load", () => {
-    const owner = createAuthConditionOwner()
-    const provider = { kind: "malformed", scope: "provider", providerId: "openai_api", authDirectory: directory, revision: "healthy" } as const
-    owner.observeLoad(directory, { revision: "healthy", store: {}, credentialLineages: {}, dropped: [], diagnostics: [], conditions: [] })
-    owner.observeMutation([provider])
-    expect(owner.snapshot(directory)).toEqual([provider])
+    const current = { ...provider, revision: "r2" }
+    owner.observeMutation([current])
+    expect(owner.snapshot(directory)).toEqual([current])
+    expect(observations).toBe(2)
     owner.remove(directory)
     expect(owner.snapshot(directory)).toEqual([])
   })

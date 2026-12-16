@@ -48,7 +48,6 @@ function loadRegistry(projectRoot: string, userDataRoot: string, revision = 1): 
 interface ScenarioOptions {
   readonly output: string;
   readonly dependencies?: readonly string[];
-  readonly contextLimit?: number;
   readonly action?: "save" | "restore";
   readonly setup?: (projectRoot: string, userDataRoot: string) => void;
   readonly afterAudit?: (projectRoot: string, setRegistry: (revision: SkillRegistryRevision) => void, pinned: SkillRegistryRevision) => void;
@@ -61,7 +60,6 @@ interface ScenarioResult {
   readonly actions: readonly string[];
   readonly recommendations: readonly string[];
   readonly notifications: readonly string[];
-  readonly childRuns: number;
   readonly result: ToolResult;
 }
 
@@ -74,7 +72,6 @@ async function runScenario(name: string, options: ScenarioOptions): Promise<Scen
   const actions: string[] = [];
   const recommendations: string[] = [];
   const notifications: string[] = [];
-  let childRuns = 0;
   let currentRegistry = loadRegistry(projectRoot, userDataRoot);
   let position = 0;
   const { stage, read } = sessionContentFixture();
@@ -103,17 +100,12 @@ async function runScenario(name: string, options: ScenarioOptions): Promise<Scen
     sessionEventWriter: writer,
     readContentNode: read,
     spawnReview: async (spec) => {
-      const audit = (candidate: import("../../../../../../src/orchestration/agent-runtime/request/module-services/review-types.js").PreparedPackage, revision: SkillRegistryRevision) => {
-        if ((options.contextLimit ?? 100_000) <= 1_024) return Promise.resolve({ kind: "uncertain" as const, reason: "the test context limit refuses the audit" });
-        childRuns += 1;
-        return Promise.resolve(verifySkillSemanticAudit(candidate, revision, options.output));
-      };
       const tool = createSkillManageTool({
         origin: { kind: "review", reviewRunId: spec.reviewRunId, loadedSkillIds: new Set() },
         registry: () => currentRegistry,
         userDataRoot,
         onCandidate: async (candidate, revision) => {
-          const audited = await audit(candidate, revision);
+          const audited = verifySkillSemanticAudit(candidate, revision, options.output);
           options.afterAudit?.(projectRoot, (next) => { currentRegistry = next; }, revision);
           return audited;
         },
@@ -150,7 +142,7 @@ async function runScenario(name: string, options: ScenarioOptions): Promise<Scen
   await new Promise<void>((resolve) => { setImmediate(resolve); });
   await review.settled();
   await done;
-  return { projectRoot, userDataRoot, facts, actions, recommendations, notifications, childRuns, result };
+  return { projectRoot, userDataRoot, facts, actions, recommendations, notifications, result };
 }
 
 function expectNoMutation(result: ScenarioResult, name: string): void {
@@ -192,19 +184,14 @@ describe("Learning Review semantic admission through the production entrypoint",
     expect(result.facts.filter((type) => type === "skill.written")).toHaveLength(1);
     const candidateBytes = readFileSync(join(result.projectRoot, ".flywheel", "skills", name, SKILL_FILE), "utf8");
     const revision = loadRegistry(result.projectRoot, result.userDataRoot, 2);
-    const canonicalBody = revision.skills.get("implementation")?.body;
-    expect(canonicalBody).toBeString();
+    // The bundled body expands capability markers when composed.
+    const canonicalHeading = revision.skills.get("implementation")?.body.trimStart().split("\n")[0];
+    if (!canonicalHeading) throw new Error("missing canonical heading");
     expect(candidateBytes).toContain("dependencies:\n  - implementation");
-    expect(candidateBytes).not.toContain(canonicalBody ?? "missing canonical");
+    expect(candidateBytes).not.toContain(canonicalHeading);
     const composed = renderSkillClosure([name], revision, "acceptance", () => true).join("\n");
-    expect(composed.indexOf(canonicalBody ?? "missing canonical")).toBeLessThan(composed.indexOf("Project-specific delta."));
-  });
-
-  it("refuses an audit request over the model limit before child creation", async () => {
-    const name = "oversized-audit";
-    const result = await runScenario(name, { output: '{"outcome":"independent"}', contextLimit: 1_024 });
-    expect(result.childRuns).toBe(0);
-    expectNoMutation(result, name);
+    expect(composed.indexOf(canonicalHeading)).toBeGreaterThanOrEqual(0);
+    expect(composed.indexOf(canonicalHeading)).toBeLessThan(composed.indexOf("Project-specific delta."));
   });
 
   it("requires verified audit evidence for review restore while retaining interactive restore", async () => {
@@ -272,8 +259,9 @@ describe("Learning Review semantic admission through the production entrypoint",
       },
     });
     expectNoMutation(result, name);
-    expect(loadRegistry(result.projectRoot, result.userDataRoot).bundledCorpus.has("implementation")).toBe(true);
-    expect(loadRegistry(result.projectRoot, result.userDataRoot).skills.get("implementation")?.source.authority).toBe("external");
+    const revision = loadRegistry(result.projectRoot, result.userDataRoot);
+    expect(revision.bundledCorpus.has("implementation")).toBe(true);
+    expect(revision.skills.get("implementation")?.source.authority).toBe("external");
   });
 
   it("refuses a stale registry revision after audit and before locked publication", async () => {

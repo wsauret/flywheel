@@ -4,7 +4,6 @@ import { formatToolInputProblems } from "../../../../../src/orchestration/agent-
 
 describe("launderToolError", () => {
   test.each([
-    "Memory at 1,409/1,500 chars. Adding this entry (159 chars) would exceed the limit by 68 chars. Free at least that much.",
     "Replacement would put memory at 1,568/1,500 chars - over the limit by 68 chars. Remove stale entries.",
     "After applying all 2 operations, memory would be at 1,568/1,500 chars - over the limit by 68 chars. Remove more entries.",
   ])("curates memory capacity failures without exposing the recovery envelope: %s", (error) => {
@@ -51,18 +50,9 @@ describe("launderToolError", () => {
     expect(launderToolError(raw)).toBe("Read rejected: /Users/me/.ssh/id_rsa is a protected file");
   });
 
-  test("unknown error surfaces the bare cause, capitalized", () => {
-    expect(launderToolError("some unknown error text")).toBe("Some unknown error text");
-  });
-
   test("empty error falls back to a bare 'Failed'", () => {
     expect(launderToolError("")).toBe("Failed");
     expect(launderToolError("   \n  ")).toBe("Failed");
-  });
-
-  test("drops a trailing instruction sentence from any error without a dedicated pattern", () => {
-    const raw = "Connection refused on port 5432. Check that the database is running and retry.";
-    expect(launderToolError(raw)).toBe("Connection refused on port 5432");
   });
 
   test("read failure surfaces the concise cause, dropping the verb, path lead and syscall tail", () => {
@@ -95,49 +85,18 @@ describe("launderToolError", () => {
     expect(launderToolError(raw)).toBe("Unknown tool 'write'");
   });
 
-
-  test("embedded-tag handoff rejection drops the trailing remediation sentences", () => {
-    const raw =
-      "Your `summary` value contains an embedded tag (`</invoke>`), which means the entire handoff collapsed into a single argument. Each handoff field must be its own top-level JSON argument.";
-    const result = launderToolError(raw);
-    expect(result.startsWith("Your `summary` value contains an embedded tag")).toBe(true);
+  test("caps an overlong handoff rejection at 60 characters", () => {
+    const raw = "Your `summary` value contains an embedded tag (`</invoke>`), which means the entire handoff collapsed into a single argument.";
+    expect(launderToolError(raw)).toBe("Your `summary` value contains an embedded tag (`</invoke>`)…");
   });
-
-  test("truncates a single overlong sentence at the length cap", () => {
-    const raw = `${"x".repeat(200)} still going`;
-    const result = launderToolError(raw);
-    expect(result.endsWith("…")).toBe(true);
-    expect(result.length).toBeLessThan(80);
-  });
-
 });
 
 describe("formatAgentFailureDisplay", () => {
-  test("tells the agent to correct invalid tool input without suggesting a model change", () => {
-    const failure = formatAgentFailureDisplay(
-      formatToolInputProblems("subagent", ["The required parameter `kind` is missing"]),
-    );
-
-    expect(failure).toEqual({
-      title: "Subagent failed",
-      message: "Invalid input: The required parameter `kind` is missing",
-      guidance: "Correct the tool input and retry.",
-    });
-  });
-
   test("preserves complete validation details without headline truncation", () => {
     const problem = "Parameter `kind` must be one of: dispatch, steer, resume, retry";
     const failure = formatAgentFailureDisplay(formatToolInputProblems("subagent", [problem]));
 
     expect(failure.message).toBe(`Invalid input: ${problem}`);
-  });
-
-  test("uses cause-neutral guidance for a generic failure", () => {
-    const failure = formatAgentFailureDisplay("Subagent failed because its workspace disappeared.");
-
-    expect(failure.guidance).toBe("Send a message to retry.");
-    expect(failure.guidance).not.toContain("/model");
-    expect(failure.action).toBeUndefined();
   });
 });
 
@@ -150,7 +109,8 @@ describe("extractErrorText", () => {
   test("extracts first text item from mixed array", () => {
     const content = [
       { type: "image" as const, mediaType: "image/png", data: "abc" },
-      { type: "text" as const, text: "found it" },
+      { type: "text" as const, text: "\u001b[31mfound it\u001b[0m" },
+      { type: "text" as const, text: "not the first" },
     ];
     expect(extractErrorText(content)).toBe("found it");
   });

@@ -68,8 +68,12 @@ test("a local provider lists its endpoint's models with no credential, and keeps
       expect(failed.candidates.get(accessProviderAccountKey(OLLAMA_CANDIDATE))?.outcome).toMatchObject({ kind: "catalog", provenance: "first-party-cached" });
     }
 
+    installCustomProviders([{ ...endpointEntry("local_providers"), contextLimit: 8_192 }]);
     const saved = await client().getModelCatalogs(AUTH_NONE);
     expect(saved.providers.get("ollama")).toEqual(new Set(["inkling-2-mini:latest"]));
+    const route = saved.candidates.get(accessProviderAccountKey(OLLAMA_CANDIDATE))?.models?.get("inkling-2-mini:latest")?.[0];
+    expect(route?.wireModelId).toBe("inkling-2-mini:latest");
+    expect(route?.resolvedMetadata?.contextLimit).not.toBe(32_768);
     // A listing scoped to other providers reads this one's saved rows and sends it nothing.
     fetch.set(SERVED);
     const scoped = await client().getModelCatalogs(AUTH_NONE, { mode: "refresh", providerIds: new Set(["other"]) });
@@ -107,25 +111,6 @@ test("an endpoint's listing is its lineup: each reported id is its wire, every r
     fetch.set(() => Response.json({ object: "list", data: [] }));
     expect((await client().getModelCatalogs(AUTH_NONE, { mode: "refresh" })).providers.has("ollama")).toBe(false);
     expect((await client().getModelCatalogs(AUTH_NONE)).providers.has("ollama")).toBe(false);
-  } finally {
-    fetch.restore();
-  }
-});
-
-test("saved endpoint rows keep no context window from an earlier config", async () => {
-  installCustomProviders([endpointEntry("local_providers")]);
-  const access = await new AuthProfileStore(temporaryDirectory("fw-local-window-")).create("default");
-  const authDir = access.authDirectory;
-  access.close();
-  const fetch = stubFetch(SERVED);
-  const client = () => createModelListingClient({ classifySlot, authDir, providers: testProviderSelection(), captureSubscriptions: () => new Map() });
-  try {
-    await client().getModelCatalogs(AUTH_NONE, { mode: "refresh" });
-    installCustomProviders([{ ...endpointEntry("local_providers"), contextLimit: 8_192 }]);
-    const saved = await client().getModelCatalogs(AUTH_NONE);
-    expect(saved.providers.get("ollama")).toEqual(new Set(["inkling-2-mini:latest"]));
-    // The client applies the current entry's context_limit; a window saved from the earlier entry would override it.
-    expect(saved.candidates.get(accessProviderAccountKey(OLLAMA_CANDIDATE))?.models?.get("inkling-2-mini:latest")?.[0]?.resolvedMetadata?.contextLimit).not.toBe(32_768);
   } finally {
     fetch.restore();
   }

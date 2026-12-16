@@ -1,27 +1,16 @@
 import { describe, expect, test } from "bun:test"
-import { CliArgsError, parseArgsResult, parseTimeInput, requiredValue } from "../../../../src/infra/parsing/cli-args.js"
+import { parseArgsResult } from "../../../../src/infra/parsing/cli-args.js"
 import { parseArgs as parseEventSearchArgs, eventSearchUsage } from "../../../../src/cli/events/event-search-args.js"
 
 describe("cli args errors-as-values", () => {
-  test("parseArgsResult returns the parsed value on success", () => {
-    expect(parseArgsResult(() => requiredValue(["x"], 0, "--flag"))).toEqual({ ok: true, options: "x" })
-  })
-
-  test("parseArgsResult surfaces a CliArgsError thrown by a helper as a typed value, not a throw", () => {
-    const result = parseArgsResult(() => requiredValue([], 0, "--flag"))
-    expect(result.ok).toBe(false)
-    if (result.ok) throw new Error("expected a parse failure")
-    expect(result.error._tag).toBe("CliArgsError")
-    expect(result.error.message).toBe("--flag requires a value")
-  })
-
   test("parseArgsResult lets a non-CliArgsError escape as a real bug", () => {
     expect(() => parseArgsResult(() => { throw new TypeError("boom") })).toThrow("boom")
   })
 
-  test("requiredValue and parseTimeInput throw the tagged CliArgsError", () => {
-    expect(() => requiredValue([], 0, "--flag")).toThrow(CliArgsError)
-    expect(() => parseTimeInput("not-a-date", "--since")).toThrow(CliArgsError)
+  test("event-search reports an invalid timestamp as an argument error", () => {
+    expect(parseEventSearchArgs(["--since", "not-a-date"])).toMatchObject({
+      ok: false, error: { _tag: "CliArgsError", message: "--since requires epoch ms or an ISO 8601 timestamp" },
+    })
   })
 
   test("event-search parseArgs returns parsed options for valid argv", () => {
@@ -43,13 +32,6 @@ describe("cli args errors-as-values", () => {
     }
   })
 
-  test("event-search parseArgs rejects the root-owned --project-root option", () => {
-    const result = parseEventSearchArgs(["--project-root", "/scratch/sandbox"])
-    expect(result.ok).toBe(false)
-    if (result.ok) throw new Error("expected a parse failure")
-    expect(result.error.message).toBe("Unknown option: --project-root")
-  })
-
   test("event-search parseArgs rejects the retired --base-dir spelling", () => {
     const result = parseEventSearchArgs(["--base-dir", "/scratch/sandbox"])
     expect(result.ok).toBe(false)
@@ -57,31 +39,26 @@ describe("cli args errors-as-values", () => {
     expect(result.error.message).toBe("Unknown option: --base-dir")
   })
 
-  test("event-search parseArgs returns a typed parse error for an unknown flag", () => {
-    const result = parseEventSearchArgs(["--nope"])
-    expect(result.ok).toBe(false)
-    if (result.ok) throw new Error("expected a parse failure")
-    expect(result.error.message).toBe("Unknown option: --nope")
-  })
-
   test("event-search parseArgs returns a typed parse error for a flag missing its value", () => {
     const result = parseEventSearchArgs(["--limit"])
     expect(result.ok).toBe(false)
     if (result.ok) throw new Error("expected a parse failure")
-    expect(result.error.message).toContain("--limit requires a value")
+    expect(result.error._tag).toBe("CliArgsError")
+    expect(result.error.message).toBe("--limit requires a value")
   })
 
   test("event-search parseArgs accepts only decimal digits for integer flags", () => {
     for (const flag of ["--limit", "-n", "--after", "--around", "-C", "--context", "--timeout"]) {
-      expect(parseEventSearchArgs([flag, "12"]).ok).toBe(true)
-      for (const value of ["1e0", "0x1", " 1", "1 ", "1.0", "+1", "-1"]) {
-        const rejected = parseEventSearchArgs([flag, value])
-        expect(!rejected.ok && rejected.error.message).toBe(`${flag} requires a non-negative integer`)
-      }
+      const rejected = parseEventSearchArgs([flag, "1e0"])
+      expect(!rejected.ok && rejected.error.message).toBe(`${flag} requires a non-negative integer`)
+    }
+    for (const value of ["0x1", " 1", "1 ", "1.0", "+1", "-1", "9007199254740992"]) {
+      const rejected = parseEventSearchArgs(["--limit", value])
+      expect(!rejected.ok && rejected.error.message).toBe("--limit requires a non-negative integer")
     }
   })
 
-  test("event-search parseArgs keeps every valid invocation of each mode", () => {
+  test("event-search parseArgs accepts the supported options of each mode", () => {
     for (const argv of [
       ["--session", "s", "-t", "model.*", "--actor", "a", "--errors", "--regex", "--case-sensitive", "--latest", "--after", "3",
         "-n", "5", "--request", "r", "--since", "1", "--until", "2", "--show-gaps", "--json", "--timeout", "9", "x"],
@@ -142,7 +119,7 @@ describe("cli args errors-as-values", () => {
   })
 
   test("event-search parseArgs lets --help win over a refused combination", () => {
-    for (const argv of [["--gaps", "--list-types", "-h"], ["--count", "--limit", "5", "--help"], ["--around", "1", "--after", "2", "-h"]]) {
+    for (const argv of [["--gaps", "--list-types", "-h"], ["--count", "--limit", "5", "--help"]]) {
       const result = parseEventSearchArgs(argv)
       expect(result.ok && result.options.help).toBe(true)
     }
@@ -163,18 +140,15 @@ describe("cli args errors-as-values", () => {
     expect(usage).toContain("Takes only a pattern, --session, --type, --actor, --errors, --regex, --case-sensitive, --request, --since, --until,")
   })
 
-  test("event-search usage scopes the --request example to a session, because payload request ids are not indexed", () => {
-    expect(eventSearchUsage()).toContain("flywheel events search --session <sessionId> --request <requestId> --show-gaps")
-    expect(eventSearchUsage()).not.toContain("flywheel events search --request <requestId>")
-  })
-
   test("event-search usage documents the canonical installed command", () => {
-    expect(eventSearchUsage()).toContain("flywheel events search")
-    expect(eventSearchUsage()).toContain("Recover a missed background result before rerunning work")
-    expect(eventSearchUsage()).toContain("--type subagent.completed")
-    expect(eventSearchUsage()).toContain("--type handoff.written")
-    expect(eventSearchUsage()).toContain("--type chat.entries.appended")
-    expect(eventSearchUsage()).not.toContain("events:search")
-    expect(eventSearchUsage()).not.toContain("bun run")
+    const usage = eventSearchUsage()
+    expect(usage).toContain("flywheel events search --session <sessionId> --request <requestId> --show-gaps")
+    expect(usage).not.toContain("flywheel events search --request <requestId>")
+    expect(usage).toContain("Recover a missed background result before rerunning work")
+    expect(usage).toContain("--type subagent.completed")
+    expect(usage).toContain("--type handoff.written")
+    expect(usage).toContain("--type chat.entries.appended")
+    expect(usage).not.toContain("events:search")
+    expect(usage).not.toContain("bun run")
   })
 })

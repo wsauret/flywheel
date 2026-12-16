@@ -1,43 +1,30 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { Log } from "../../../../../../src/infra/diagnostics/log.js";
 import type { AccessProviderId } from "../../../../../../src/infra/providers/llm/access/access-provider.js";
-import { createRoutingDecisions } from "../../../../../../src/orchestration/agent-runtime/llm/routing/failover-client.js";
+import { AllCandidatesExhaustedError } from "../../../../../../src/orchestration/agent-runtime/llm/errors.js";
 import type { ProviderAffordabilityCapability } from "../../../../../../src/orchestration/agent-runtime/llm/routing/provider-affordability.js";
 import {
   chain,
-  executeStream,
+  requestEvents,
   fakeAvailability,
-  fakeClient,
-  preparedRequest,
   singletonCandidate,
-  streamOptions,
-  textStream,
 } from "../_provider-chain-harness.js";
 
 /** One client's chain over two candidates, where the named ones cannot
  *  afford the request. Every request made through `serve` shares `routing`,
  *  as every request of one admitted client does. */
 function twoCandidateClient() {
-  const routing = createRoutingDecisions();
   const unaffordable = new Set<AccessProviderId>();
   const affordability = (provider: AccessProviderId): ProviderAffordabilityCapability => ({
     evaluate: async () => unaffordable.has(provider) ? { kind: "unaffordable", detail: `${provider} cannot afford this request` } : { kind: "eligible" },
   });
-  const serve = async () => (await chain({
+  const client = chain({
     candidates: [singletonCandidate("openai_api"), singletonCandidate("openrouter")],
     availability: fakeAvailability({}).availability,
     affordability: new Map([["openai_api", affordability("openai_api")], ["openrouter", affordability("openrouter")]]),
     requestAdmission: { subscriptionSpendAuthorizationFor: () => undefined },
-    routing,
-    build: async (provider) => {
-      const attempt = fakeClient(provider, textStream(provider));
-      return { attempt, connect: async () => attempt };
-    },
-  }).admitRequest()).run({
-    prepare: preparedRequest,
-    execute: ({ client: adapter }) => executeStream(adapter, streamOptions),
   });
-  return { serve, unaffordable };
+  return { serve: () => requestEvents(client), unaffordable };
 }
 
 function spyRecords() {
@@ -59,8 +46,13 @@ describe("provider selection records", () => {
     const records = spyRecords();
     const client = twoCandidateClient();
     try {
+      await client.serve();
+      expect(records.info).not.toHaveBeenCalled();
+      expect(records.warn).not.toHaveBeenCalled();
+
       client.unaffordable.add("openai_api");
-      for (let request = 0; request < 3; request++) await client.serve();
+      await client.serve();
+      await client.serve();
       expect(records.info.mock.calls).toEqual([["provider request rerouted", {
         model: expect.any(String),
         chosen: "openrouter",
@@ -73,7 +65,7 @@ describe("provider selection records", () => {
       expect(records.info.mock.calls.slice(1)).toEqual([["provider request routing restored", {
         model: expect.any(String),
         chosen: "openai_api",
-        previousRequests: 3,
+        previousRequests: 2,
       }]]);
       expect(records.warn).not.toHaveBeenCalled();
     } finally {
@@ -87,8 +79,8 @@ describe("provider selection records", () => {
     try {
       client.unaffordable.add("openai_api");
       client.unaffordable.add("openrouter");
-      await expect(client.serve()).rejects.toThrow();
-      await expect(client.serve()).rejects.toThrow();
+      await expect(client.serve()).rejects.toThrow(AllCandidatesExhaustedError);
+      await expect(client.serve()).rejects.toThrow(AllCandidatesExhaustedError);
       expect(records.warn.mock.calls).toEqual([["provider request refused", {
         model: expect.any(String),
         passed: [
@@ -97,25 +89,6 @@ describe("provider selection records", () => {
         ],
       }]]);
       expect(records.info).not.toHaveBeenCalled();
-    } finally {
-      records.restore();
-    }
-  });
-
-  test("records nothing at the default level for a request its first candidate serves", async () => {
-    const records = spyRecords();
-    try {
-      const client = chain({
-        candidates: [singletonCandidate("openai_api")],
-        availability: fakeAvailability({}).availability,
-        build: async (provider) => {
-          const attempt = fakeClient(provider, textStream(provider));
-          return { attempt, connect: async () => attempt };
-        },
-      });
-      await (await client.admitRequest()).run({ prepare: preparedRequest, execute: ({ client: adapter }) => executeStream(adapter, streamOptions) });
-      expect(records.info).not.toHaveBeenCalled();
-      expect(records.warn).not.toHaveBeenCalled();
     } finally {
       records.restore();
     }

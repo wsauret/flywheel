@@ -10,23 +10,20 @@ describe("swipeDirectionOf", () => {
 })
 
 describe("swipeRecognized", () => {
-  it("takes the touch once it moves clearly sideways, from anywhere", () => {
-    expect(swipeRecognized(12, 3)).toBe(true)
-    expect(swipeRecognized(-12, 3)).toBe(true)
-    expect(swipeRecognized(6, 0)).toBe(false)
-  })
-  it("leaves a diagonal drag to the scroller", () => {
-    expect(swipeRecognized(12, 8)).toBe(false)
-    expect(swipeRecognized(30, 14)).toBe(true)
+  it("takes either direction at ten pixels only when travel is more than twice the vertical drag", () => {
+    expect(swipeRecognized(9, 0)).toBe(false)
+    expect(swipeRecognized(10, 4)).toBe(true)
+    expect(swipeRecognized(-10, -4)).toBe(true)
+    expect(swipeRecognized(10, -5)).toBe(false)
   })
 })
 
 describe("swipeAbandoned", () => {
   it("yields to a scroll and keeps waiting while the finger has not shown its hand", () => {
+    expect(swipeAbandoned(10, -10)).toBe(true)
     expect(swipeAbandoned(2, 14)).toBe(true)
-    expect(swipeAbandoned(14, 14)).toBe(true)
-    expect(swipeAbandoned(4, 4)).toBe(false)
-    expect(swipeAbandoned(8, 2)).toBe(false)
+    expect(swipeAbandoned(4, 9)).toBe(false)
+    expect(swipeAbandoned(-11, 10)).toBe(false)
   })
 })
 
@@ -55,12 +52,10 @@ describe("swipeProgress", () => {
 })
 
 describe("swipeCommits", () => {
-  it("commits past a third of the width or on a quick flick along the swipe", () => {
-    expect(swipeCommits(0.4, 0)).toBe(true)
-    expect(swipeCommits(0.1, 0.6)).toBe(true)
-    expect(swipeCommits(0.2, 0.1)).toBe(false)
-  })
-  it("does not commit a long drag that is flicking back", () => {
-    expect(swipeCommits(0.6, -0.8)).toBe(false)
+  it("commits at one third or on a quick flick unless the finger flicks back", () => {
+    expect(swipeCommits(1 / 3, 0)).toBe(true)
+    expect(swipeCommits(0.32, 0.44)).toBe(false)
+    expect(swipeCommits(0.1, 0.45)).toBe(true)
+    expect(swipeCommits(0.6, -0.45)).toBe(false)
   })
 })

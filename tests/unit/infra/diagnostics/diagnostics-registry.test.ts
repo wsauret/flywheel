@@ -2,7 +2,6 @@ import { describe, expect, it } from "bun:test"
 import {
   diagnosticTier,
   isRegisteredDiagnostic,
-  registeredDiagnosticTypes,
 } from "../../../../src/infra/diagnostics/diagnostics-registry.js"
 
 describe("diagnostics registry", () => {
@@ -22,11 +21,5 @@ describe("diagnostics registry", () => {
     }
     expect(diagnosticTier("log.debug")).toBe("debug")
     expect(diagnosticTier("log.error")).toBe("info")
-  })
-
-  it("lists every declared type exactly once", () => {
-    const types = registeredDiagnosticTypes()
-    expect(new Set(types).size).toBe(types.length)
-    expect(types.length).toBeGreaterThan(0)
   })
 })

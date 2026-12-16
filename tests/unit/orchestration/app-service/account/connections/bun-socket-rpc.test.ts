@@ -284,31 +284,23 @@ describe("runtime protocol over a Bun unix socket", () => {
     }
   }, 2_000);
 
-  test("carries a unary call", async () => {
-    const reply = await withProbeServer((rpc) => rpc.Echo({ text: "hello" }));
-    expect(reply).toBe("echo:hello");
+  test("a typed failure leaves the socket usable for the next unary call", async () => {
+    const result = await withProbeServer((rpc) => Effect.gen(function*() {
+      const error = yield* Effect.flip(rpc.Boom());
+      const reply = yield* rpc.Echo({ text: "hello" });
+      return { error, reply };
+    }));
+    expect(result.error).toBeInstanceOf(ProtocolProbeError);
+    expect(result.error.message).toBe("boom");
+    expect(result.reply).toBe("echo:hello");
   });
 
-  test("carries a typed failure as a failure, not a wire fault", async () => {
-    const exit = await withProbeServer((rpc) => Effect.exit(rpc.Boom()));
-    expect(exit._tag).toBe("Failure");
-    expect(JSON.stringify(exit)).toContain("ProtocolProbeError");
-  });
-
-  test("carries a stream in order", async () => {
-    const ticks = await withProbeServer((rpc) => Stream.runCollect(rpc.Ticks({ count: 5 })));
-    expect([...ticks]).toEqual([1, 2, 3, 4, 5]);
-  });
-
-  test("carries a stream past the kernel buffer, so the drain path runs", async () => {
+  test("carries every tick in order across socket drains", async () => {
     // Small enough to stay a unit test, large enough that the socket cannot
     // take it in one write: partial writes are what exercise the parked-writer
     // and drain handling, and that path is otherwise never reached locally.
     const ticks = await withProbeServer((rpc) => Stream.runCollect(rpc.Ticks({ count: 20_000 })));
-    const received = [...ticks];
-    expect(received.length).toBe(20_000);
-    expect(received[0]).toBe(1);
-    expect(received.at(-1)).toBe(20_000);
+    expect([...ticks]).toEqual(Array.from({ length: 20_000 }, (_, index) => index + 1));
   });
 
   test("releases a connection exactly once when its data handler fails", async () => {

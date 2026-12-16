@@ -135,20 +135,19 @@ describe("shell mutation card", () => {
     } finally { result.renderer.destroy(); fixture.reader.dispose() }
   })
 
-  it("uses the Write row and palette for added files, and keeps modified files as diffs in mixed mutations", async () => {
-    const added = twoFileMutation.files[1]!
+  it("shows added files as syntax, modified files as diffs, and no shell output", async () => {
     for (const fixture of [addition, multiple]) {
-      const files = fixture === addition ? [added] : [mutation.files[0]!, added]
       const result = await renderToolEntry(bash("generate", { mutationEvidence: fixture.evidence }), { width: 100, height: 40 })
       try {
         await openMutation(result)
         const lines = await frameLines(result)
-        expect(lines.some((line) => line.includes(files.length === 1 ? "Write c.ts" : "Edit a.ts, c.ts"))).toBe(true)
+        expect(lines.join("\n")).toContain(fixture === addition ? "Write c.ts" : "Edit a.ts, c.ts")
+        expect(lines.join("\n")).not.toContain("command output line")
         expect(lines.some((line) => line.includes("+const c"))).toBe(false)
         const addedLine = result.captureSpans().lines.find((line) => line.spans.map((span) => span.text).join("").includes("const c = "))
         const keyword = addedLine?.spans.find((span) => span.text.includes("const"))
         expect(keyword?.fg?.equals(RGBA.fromHex(getWriteSyntaxColors("nord", "dark").keyword))).toBe(true)
-        if (files.length > 1) expect(lines.some((line) => line.includes("+const a = 2"))).toBe(true)
+        if (fixture === multiple) expect(lines.join("\n")).toContain("+const a = 2")
       } finally {
         result.renderer.destroy()
       }
@@ -230,17 +229,18 @@ describe("shell mutation card", () => {
         result.renderer.destroy()
       }
     }
-    for (const source of ["content", "execution"] as const) for (const status of ["completed", "error", "interrupted", "blocked"] as const) {
+    for (const status of ["completed", "error", "interrupted", "blocked"] as const) {
+      const liveTail = status === "interrupted"
       const result = await renderToolEntry(bash(command, {
         id: "shell-output",
         status,
         mutationEvidence: undefined,
-        content: source === "content" ? "Git repository writes are not allowed" : undefined,
-        errorMessage: "refused",
-        statusMessage: "waiting",
+        content: liveTail ? undefined : "Git repository writes are not allowed",
+        ...(status === "error" ? { errorMessage: "refused" } : {}),
+        ...(status === "blocked" ? { statusMessage: "waiting" } : {}),
       }), {
         width: 100, height: 24,
-        ...(source === "execution" ? { streamingToolText: { "shell-output": { content: "Git repository writes are not allowed" } } } : {}),
+        ...(liveTail ? { streamingToolText: { "shell-output": { content: "Git repository writes are not allowed" } } } : {}),
       })
       try {
         const lines = await frameLines(result)

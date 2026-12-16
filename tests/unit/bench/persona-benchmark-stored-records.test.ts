@@ -139,19 +139,7 @@ describe("benchmark stored-record validation", () => {
     expect(await createRunStore({ resultsRoot: createBenchmarkCatalog(root).resultsRoot, directory: resultsDir }).then((store) => store.loadScores())).toHaveLength(1);
   });
 
-  it("rejects a second successful verdict for one judged pair", async () => {
-    const root = await syntheticProject();
-    const { plan, resultsDir } = await storedRun(root, "rescore");
-    const verdict = { repeat: 0, slotA: "model-a@medium", slotB: "model-b@high", winner: "tie" };
-    for (let row = 0; row < 2; row++) {
-      await appendFixtureLine(join(resultsDir, "events.jsonl"), pairScore(plan.tasks[0]!.id, verdict));
-    }
-
-    await expect(runPersonaBenchmark(plan, deps(fakeRuntime(() => ({ terminal: { kind: "completed" } })), root, [])))
-      .rejects.toThrow(/Duplicate score record for pair-score/);
-  });
-
-  it("rejects a second verdict for one judged pair", async () => {
+  it("rejects a second verdict even when the seats are reversed", async () => {
     const root = await syntheticProject();
     const { plan, resultsDir } = await storedRun(root);
     const task = plan.tasks[0]!.id;
@@ -178,16 +166,16 @@ describe("benchmark stored-record validation", () => {
   });
 
   it("rejects a verdict naming an unconfigured seat, an unknown task, or a repeat outside the run", async () => {
+    const root = await syntheticProject();
+    const { plan, resultsDir } = await storedRun(root);
+    const base = { task: plan.tasks[0]!.id, repeat: 0, slotA: "model-a@medium", slotB: "model-b@high", winner: "tie" };
     for (const [corruption, message] of [
       [{ slotB: "model-c@low" }, /names seat model-c@low/],
       [{ task: "no-such-task" }, /has an unknown task no-such-task/],
       [{ repeat: 4 }, /repeat 4 is outside the configured repeats 1/],
     ] as const) {
-      const root = await syntheticProject();
-      const { plan, resultsDir } = await storedRun(root);
-      const base = { task: plan.tasks[0]!.id, repeat: 0, slotA: "model-a@medium", slotB: "model-b@high", winner: "tie" };
       const { task, ...verdict } = { ...base, ...corruption };
-      await appendFixtureLine(join(resultsDir, "events.jsonl"), pairScore(task, verdict));
+      await Bun.write(join(resultsDir, "events.jsonl"), `${JSON.stringify(pairScore(task, verdict))}\n`);
 
       await expect(runPersonaBenchmark(plan, deps(fakeRuntime(() => ({ terminal: { kind: "completed" } })), root, [])))
         .rejects.toThrow(message);

@@ -104,15 +104,6 @@ function launchdFixture(options: {
 }
 
 describe("launchd registration refresh at start", () => {
-  test("a job started under a stale fingerprint records the request, hands re-registration to a helper, and parks", async () => {
-    const setup = launchdFixture({ registered: ON_DISK })
-
-    expect(await setup.refresh().atStart()).toBe("park")
-
-    expect(setup.handOffs).toEqual(["handed-off"])
-    expect(recorded(setup.serveDirectory)).toEqual({ fingerprint: ON_DISK, outcome: "requested" })
-  })
-
   test("a job whose fingerprint is its own needs no launchd question about its process", async () => {
     // The fingerprint is removed from the environment every child inherits,
     // so only the job's own process carries it.
@@ -146,17 +137,6 @@ describe("launchd registration refresh at start", () => {
     expect(setup.loginHomeQuestions()).toBe(0)
   })
 
-  test("a stale start that finds the build tick's proof for its fingerprint hands off without asking about the login home", async () => {
-    const setup = launchdFixture({ registered: ON_DISK })
-    setup.guard({ fingerprint: ON_DISK, outcome: "proven" })
-
-    expect(await setup.refresh().atStart()).toBe("park")
-
-    expect(setup.handOffs).toEqual(["handed-off"])
-    expect(recorded(setup.serveDirectory)).toEqual({ fingerprint: ON_DISK, outcome: "requested" })
-    expect(setup.loginHomeQuestions()).toBe(0)
-  })
-
   test("a proof recorded for another fingerprint proves nothing for this one", async () => {
     // The login home is asked before the request: here it is not the login home.
     const setup = launchdFixture({ registered: ON_DISK, isLoginHome: async () => false })
@@ -172,9 +152,13 @@ describe("launchd registration refresh at start", () => {
     const setup = launchdFixture({ registered: ON_DISK })
 
     expect(await setup.refresh().atStart()).toBe("park")
+    expect(setup.handOffs).toEqual(["handed-off"])
+    expect(recorded(setup.serveDirectory)).toEqual({ fingerprint: ON_DISK, outcome: "requested" })
     // The helper ended without an outcome: launchd restarts the job under the
     // same stale registration, and this start asks for nothing further.
-    expect(await setup.refresh().atStart()).toBe("serve")
+    const restarted = setup.refresh()
+    expect(await restarted.atStart()).toBe("serve")
+    expect(await restarted.atBuildTick()).toBe(false)
     expect(await setup.refresh().atStart()).toBe("serve")
     expect(setup.handOffs).toEqual(["handed-off"])
 
@@ -317,6 +301,8 @@ describe("launchd registration refresh on the build tick", () => {
     // The restarted job records the attempt when it hands off, and the tick
     // stops asking for a replacement.
     expect(await setup.refresh().atStart()).toBe("park")
+    expect(setup.handOffs).toEqual(["handed-off"])
+    expect(recorded(setup.serveDirectory)).toEqual({ fingerprint: ON_DISK, outcome: "requested" })
     expect(await refresh.atBuildTick()).toBe(false)
     expect(setup.loginHomeQuestions()).toBe(1)
   })
@@ -368,13 +354,6 @@ describe("launchd registration refresh on the build tick", () => {
     expect(recorded(setup.serveDirectory)).toEqual({ fingerprint: ON_DISK, outcome: "proven" })
     expect(setup.loginHomeQuestions()).toBe(3)
   })
-
-  test("a tick past the attempt for this fingerprint does not ask again", async () => {
-    const setup = launchdFixture({ registered: ON_DISK })
-    expect(await setup.refresh().atStart()).toBe("park")
-
-    expect(await setup.refresh().atBuildTick()).toBe(false)
-  })
 })
 
 describe("systemd registration refresh", () => {
@@ -407,19 +386,13 @@ describe("systemd registration refresh", () => {
     return { refresh, refreshes: () => refreshes, controls: () => controls, procReads: () => procReads, loginProbes: () => loginProbes }
   }
 
-  test("a service systemd started refreshes its unit once it listens, and never at start or on the build tick", async () => {
+  test("a systemd service shares one start proof and refreshes its unit only after listening", async () => {
     const setup = systemdFixture({ INVOCATION_ID: "0f0e0d0c" })
 
     expect(await setup.refresh.atStart()).toBe("serve")
+    expect(setup.loginProbes()).toBe(0)
     expect(await setup.refresh.atBuildTick()).toBe(false)
     expect(setup.refreshes()).toBe(0)
-
-    await setup.refresh.afterListening()
-    expect(setup.refreshes()).toBe(1)
-  })
-
-  test("the start proof is made once, and residency and the unit refresh share it", async () => {
-    const setup = systemdFixture({ INVOCATION_ID: "0f0e0d0c" })
 
     expect(setup.refresh.startedByManager()).toBe(true)
     await setup.refresh.afterListening()
@@ -462,14 +435,6 @@ describe("systemd registration refresh", () => {
     // The refresh remembers no answer of its own: each step asks the
     // service's one login-home memo, which keeps only an answered question.
     expect(setup.loginProbes()).toBe(2)
-  })
-
-  test("the start asks nothing about the login home where no start step applies", async () => {
-    const setup = systemdFixture({ INVOCATION_ID: "0f0e0d0c" })
-
-    expect(await setup.refresh.atStart()).toBe("serve")
-
-    expect(setup.loginProbes()).toBe(0)
   })
 
   test("a service systemd did not start asks systemd nothing", async () => {

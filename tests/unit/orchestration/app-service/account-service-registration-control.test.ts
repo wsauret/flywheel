@@ -59,9 +59,10 @@ describe("launchd re-registration", () => {
   })
 
   test("says whether a reload helper is loaded, and fails a question launchd did not answer", async () => {
-    expect(await launchd(fixture("darwin", new Map([[helperPrint.join("\0"), ok("state = running")]]))).reloadInFlight()).toBe(true)
-    expect(await launchd(fixture("darwin", new Map([[helperPrint.join("\0"), launchdAbsent]]))).reloadInFlight()).toBe(false)
-    await expect(launchd(fixture("darwin", new Map([[helperPrint.join("\0"), unanswered]]))).reloadInFlight()).rejects.toThrow("did not answer")
+    const control = launchd(fixture("darwin", new Map([[helperPrint.join("\0"), [ok("state = running"), launchdAbsent, unanswered]]])))
+    expect(await control.reloadInFlight()).toBe(true)
+    expect(await control.reloadInFlight()).toBe(false)
+    await expect(control.reloadInFlight()).rejects.toThrow("did not answer")
   })
 
   test("the helper boots the job out, waits for it to leave, bootstraps the file on disk, and records the reload", async () => {
@@ -287,7 +288,8 @@ describe("launchd re-registration", () => {
 
     expect(await launchd(setup).registeredFingerprint()).toBe(registrationFingerprint(plist))
     expect(await launchd(setup).jobPid()).toBe(31016)
-    expect(await launchd(fixture("darwin")).registeredFingerprint()).toBeUndefined()
+    setup.files.delete(plistPath)
+    expect(await launchd(setup).registeredFingerprint()).toBeUndefined()
   })
 })
 
@@ -311,13 +313,17 @@ describe("systemd unit refresh", () => {
     expect(setup.commands).toEqual([daemonReload])
   })
 
-  test("the service reloads a current unit file that systemd has not loaded yet", async () => {
-    const setup = fixture("linux", new Map([[show.join("\0"), ok("NeedDaemonReload=yes\n")]]), new Map([[unitPath, await currentUnit()]]))
+  test("the service reloads a current unit file only until systemd reports it loaded", async () => {
+    const setup = fixture("linux", new Map([[show.join("\0"), [ok("NeedDaemonReload=yes\n"), ok("NeedDaemonReload=no\n")]]]), new Map([[unitPath, await currentUnit()]]))
 
     expect(await systemd(setup).refreshUnit()).toBe(true)
 
     expect(setup.written).toEqual([])
     expect(setup.commands).toEqual([show, daemonReload])
+
+    expect(await systemd(setup).refreshUnit()).toBe(false)
+    expect(setup.written).toEqual([])
+    expect(setup.commands).toEqual([show, daemonReload, show])
   })
 
   test("writes and reloads nothing when the unit file is gone, so Process initiation Off holds through the next update", async () => {
@@ -330,14 +336,5 @@ describe("systemd unit refresh", () => {
     expect(setup.written).toEqual([])
     expect(setup.files.has(unitPath)).toBe(false)
     expect(setup.commands).toEqual([])
-  })
-
-  test("writes and reloads nothing for a current, loaded unit", async () => {
-    const setup = fixture("linux", new Map([[show.join("\0"), ok("NeedDaemonReload=no\n")]]), new Map([[unitPath, await currentUnit()]]))
-
-    expect(await systemd(setup).refreshUnit()).toBe(false)
-
-    expect(setup.written).toEqual([])
-    expect(setup.commands).toEqual([show])
   })
 })

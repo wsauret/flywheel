@@ -110,34 +110,7 @@ describe("the MCP service", () => {
     }
   })
 
-  test("advances the tools generation when a server lists a new tool, and keeps it for an unchanged list", async () => {
-    const config = configOver(decode({ mcp: { servers: { work: { command: "server" } } } }))
-    const hit = (name: string): McpToolHit => ({ server: "work", name, inputSchema: { type: "object" } })
-    let listed = [hit("search")]
-    const connection = fakeConnection()
-    const service = createMcpService(servicesFor(config.owner, "/scratch/a"), { connect: async () => ({ ...connection, tools: () => listed }) })
-    let publications = 0
-    service.subscribe(() => { publications += 1 })
-    try {
-      await service.manager.acquire("work")
-      const connected = service.ports.toolsGeneration()
-      const publishedBefore = publications
-
-      listed = [hit("search")]
-      connection.toolsChanged()
-      expect(publications).toBe(publishedBefore + 1)
-      expect(service.ports.toolsGeneration()).toBe(connected)
-
-      listed = [hit("search"), hit("fetch")]
-      connection.toolsChanged()
-      expect(service.ports.toolsGeneration()).toBeGreaterThan(connected)
-      expect(service.ports.tools().map((tool) => tool.name)).toEqual(["search", "fetch"])
-    } finally {
-      await service.dispose()
-    }
-  })
-
-  test("advances the tools generation while a replacement is held, in its warmup and in its handoff", async () => {
+  test("tracks changed tool lists before and during registry replacement", async () => {
     const config = configOver(decode({ mcp: { servers: { work: { command: "server" } } } }))
     const hit = (name: string): McpToolHit => ({ server: "work", name, inputSchema: { type: "object" } })
     let listed = [hit("search")]
@@ -155,17 +128,31 @@ describe("the MCP service", () => {
         return opened === 1 ? first : fakeConnection()
       },
     })
+    let publications = 0
+    service.subscribe(() => { publications += 1 })
     try {
       await service.manager.acquire("work")
       const connected = service.ports.toolsGeneration()
-      const replacement = config.publish(decode({ mcp: { servers: { work: { command: "server" }, other: { command: "other" } } } }))
-      await warming.promise
+      const publishedBefore = publications
+      listed = [hit("search")]
+      work.toolsChanged()
+      expect(publications).toBe(publishedBefore + 1)
+      expect(service.ports.toolsGeneration()).toBe(connected)
 
       listed = [hit("search"), hit("fetch")]
       work.toolsChanged()
+      const beforeReplacement = service.ports.toolsGeneration()
+      expect(beforeReplacement).toBeGreaterThan(connected)
       expect(service.ports.tools().map((tool) => tool.name)).toEqual(["search", "fetch"])
+
+      const replacement = config.publish(decode({ mcp: { servers: { work: { command: "server" }, other: { command: "other" } } } }))
+      await warming.promise
+
+      listed = [hit("search"), hit("fetch"), hit("list")]
+      work.toolsChanged()
+      expect(service.ports.tools().map((tool) => tool.name)).toEqual(["search", "fetch", "list"])
       const warmup = service.ports.toolsGeneration()
-      expect(warmup).toBeGreaterThan(connected)
+      expect(warmup).toBeGreaterThan(beforeReplacement)
 
       warmed.resolve()
       await closing.promise

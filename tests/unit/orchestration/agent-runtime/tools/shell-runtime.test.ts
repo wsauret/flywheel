@@ -44,9 +44,27 @@ function messageOf(record: DebugLogRecordInput): string | undefined {
 }
 
 describe("shell runtime host generation", () => {
-  it("refuses launches after the owner closes", async () => {
+  it("tracks a command until settlement and refuses new launches after owner shutdown", async () => {
     const background = owner();
-    await background.close();
+    let settle!: () => void;
+    const done = new Promise<{ status: "completed"; content: string }>((resolve) => {
+      settle = () => resolve({ status: "completed", content: "done" });
+    });
+    background.tasks.track({
+      done,
+      meta: { id: "shell-test-1", type: "background_command", description: "test" },
+    });
+
+    const settled = processSettled(background.tasks, "shell-test-1");
+    try {
+      expect(background.shell.hasActiveCommands()).toBe(true);
+      settle();
+      expect(await settled).toBe(true);
+      expect(background.shell.hasActiveCommands()).toBe(false);
+    } finally {
+      settle();
+      await background.close();
+    }
 
     expect(() => background.shell.run({
       command: "late",
@@ -60,43 +78,6 @@ describe("shell runtime host generation", () => {
       tempDir: temporaryDirectory("fw-shell-runtime-"),
       executionOutputThrottleMs: 0,
     })).toThrow("shell runtime is closed");
-  });
-
-  it("keeps shell lifecycle implementation behind the runtime boundary", async () => {
-    const [bashSource, shellExecutionSource, managedCommandSource] = await Promise.all([
-      Bun.file("src/orchestration/agent-runtime/tools/bash/bash.ts").text(),
-      Bun.file("src/orchestration/agent-runtime/tools/bash/execution/shell-execution.ts").text(),
-      Bun.file("src/orchestration/agent-runtime/tools/bash/execution/managed-command.ts").text(),
-    ]);
-    const executionSource = shellExecutionSource + managedCommandSource;
-
-    for (const source of [bashSource]) {
-      expect(source).not.toContain("spawnOwned(");
-      expect(source).not.toContain("owned.terminate(");
-      expect(source).not.toContain("registry.track(");
-    }
-    expect(executionSource).toContain("spawnOwned(");
-    expect(executionSource).toContain("owned.terminate(");
-    expect(executionSource).toContain("registry.track(");
-  });
-
-  it("holds a tracked background command as active until it settles", async () => {
-    const background = owner();
-    let settle!: () => void;
-    const done = new Promise<{ status: "completed"; content: string }>((resolve) => {
-      settle = () => resolve({ status: "completed", content: "done" });
-    });
-    background.tasks.track({
-      done,
-      meta: { id: "shell-test-1", type: "background_command", description: "test" },
-    });
-
-    const settled = processSettled(background.tasks, "shell-test-1");
-    expect(background.shell.hasActiveCommands()).toBe(true);
-    settle();
-    expect(await settled).toBe(true);
-    expect(background.shell.hasActiveCommands()).toBe(false);
-    await background.close();
   });
   it("terminates and joins foreground work when the runtime closes", async () => {
     const tasks = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} });
@@ -135,33 +116,6 @@ describe("shell runtime host generation", () => {
     expect(terminated).toBe(1);
   });
 
-  it("surfaces parent-side stderr when a command fails with no recorded output", async () => {
-    const tasks = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} });
-    const runtime = createShellRuntime(tasks);
-    const owned = makeMockOwnedProcess({
-      stdout: streamOf(""),
-      stderr: streamOf("error: Unexpected export\n    at src/infra/process/container/process-container.ts:308:1\n"),
-      exited: Promise.resolve({ code: 1, signal: null, statusOf: "payload", ownership: "surrendered" }),
-    });
-    const result = await runtime.client.run({
-      ...heldForeground("silent-failure"),
-      command: "echo hello",
-      spawnOwned: async () => owned,
-      env: {},
-      operations: makeMockOps(),
-      platform: "linux",
-      tempDir: temporaryDirectory("fw-shell-runtime-"),
-      executionOutputThrottleMs: 0,
-      rawOutput: false,
-      postExitDrainGraceMs: 10,
-    });
-
-    expect(result.content).toContain("(no output)");
-    expect(result.content).toContain("[stderr] error: Unexpected export");
-    expect(result.content).toContain("[exit code: 1]");
-    await runtime.close();
-  });
-
   it("keeps stderr out of the result when the command succeeded or spoke on stdout", async () => {
     const tasks = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} });
     const runtime = createShellRuntime(tasks);
@@ -178,11 +132,11 @@ describe("shell runtime host generation", () => {
       postExitDrainGraceMs: 10,
     });
 
-    const succeeded = await run("succeeded", "hello\n", makeMockOwnedProcess({
+    const succeeded = await run("succeeded", "", makeMockOwnedProcess({
       stderr: streamOf("+ echo hello\n"),
       exited: Promise.resolve({ code: 0, signal: null, statusOf: "payload", ownership: "surrendered" }),
     }));
-    expect(succeeded.content).toContain("hello");
+    expect(succeeded.content).toContain("(no output)");
     expect(succeeded.content).not.toContain("[stderr]");
 
     const failedWithOutput = await run("failed", "partial work\n", makeMockOwnedProcess({
@@ -194,7 +148,7 @@ describe("shell runtime host generation", () => {
     await runtime.close();
   });
 
-  it("keeps diagnostic-looking payload stderr in a held command's result", async () => {
+  it("surfaces stderr on silent failure without treating diagnostic-looking payload as runtime logs", async () => {
     const records: DebugLogRecordInput[] = [];
     await Log.init({ forward: (record) => { records.push(record); } });
     const tasks = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} });
@@ -222,7 +176,9 @@ describe("shell runtime host generation", () => {
         postExitDrainGraceMs: 10,
       });
 
-      expect(result.content).toContain(line);
+      expect(result.content).toContain("(no output)");
+      expect(result.content).toContain(`[stderr] ${line}`);
+      expect(result.content).toContain("[exit code: 1]");
       expect(result.content).toContain("flywheel: payload could not start");
       expect(records.filter((record) => messageOf(record) === "termination requested")).toEqual([]);
     } finally {

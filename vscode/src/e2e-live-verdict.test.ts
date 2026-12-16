@@ -11,31 +11,11 @@ const error = { kind: "system", id: "error-1", level: "error", message: "provide
 const info = { kind: "system", id: "info-1", level: "info", message: "connected" } satisfies LiveTransportBlock
 
 describe("live transport verdict", () => {
-  test("passes on terminal assistant text after the session returns idle", () => {
-    assert.deepEqual(liveTransportVerdict([user, text], "idle", "connected"), {
-      kind: "passed",
-      terminal: "assistant_text",
-    })
-  })
-
   test("passes on a rendered terminal error after the failed session becomes absent", () => {
     assert.deepEqual(liveTransportVerdict([user, error], "absent", "connected"), {
       kind: "passed",
       terminal: "system_error",
     })
-  })
-
-  test("keeps waiting while assistant text is still active", () => {
-    assert.equal(liveTransportVerdict([user, text], "generating", "connected").kind, "pending")
-  })
-
-  test("does not accept thinking or tool output as terminal", () => {
-    assert.equal(liveTransportVerdict([user, thinking], "idle", "connected").kind, "pending")
-    assert.equal(liveTransportVerdict([user, tool], "idle", "connected").kind, "pending")
-  })
-
-  test("does not accept an informational system message as terminal", () => {
-    assert.equal(liveTransportVerdict([user, info], "idle", "connected").kind, "pending")
   })
 
   test("waits while the connection recovers, even with terminal transcript evidence retained", () => {
@@ -49,11 +29,17 @@ describe("live transport verdict", () => {
     })
   })
 
-  test("replaces an early empty text snapshot with its completed delta", () => {
+  test("waits for nonempty assistant text and an idle session before passing", () => {
     const seen = new Map<string, LiveTransportBlock>()
-    observeLiveBlocks(seen, [{ kind: "text", id: "reply-1", content: "" }])
-    observeLiveBlocks(seen, [{ kind: "text", id: "reply-1", content: "complete" }])
-
+    observeLiveBlocks(seen, [user, thinking, tool, info, { ...text, content: "" }])
+    assert.deepEqual(liveTransportVerdict([...seen.values()], "idle", "connected"), {
+      kind: "pending", reason: "no terminal transcript outcome",
+    })
+    observeLiveBlocks(seen, [text])
+    assert.deepEqual([...seen.values()], [user, thinking, tool, info, text])
+    assert.deepEqual(liveTransportVerdict([...seen.values()], "generating", "connected"), {
+      kind: "pending", reason: "session activity is generating",
+    })
     assert.deepEqual(liveTransportVerdict([...seen.values()], "idle", "connected"), {
       kind: "passed",
       terminal: "assistant_text",
@@ -65,7 +51,6 @@ describe("live transport verdict", () => {
     observeLiveBlocks(seen, [{ kind: "tool", id: "call-1" }])
     observeLiveBlocks(seen, [{ kind: "question", toolUseId: "call-1" }])
 
-    assert.equal(seen.size, 1)
-    assert.equal(seen.get("tool:call-1")?.kind, "question")
+    assert.deepEqual([...seen.values()], [{ kind: "question", toolUseId: "call-1" }])
   })
 })

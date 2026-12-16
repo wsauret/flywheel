@@ -17,7 +17,7 @@ const ROWS: readonly StatusRow[] = [
 ]
 
 describe("StatusModal", () => {
-  it("renders module rows after the kernel rows with the command in the primary colour and a warning tone on the label", async () => {
+  it("preserves row order, flattens multiline hints and colours commands and warnings", async () => {
     const rendered = await testRender(() => (
       <ThemeProvider mode="dark">
         <StatusModal rows={ROWS} cursor={-1} onClose={() => {}} onRowClick={() => {}} />
@@ -36,6 +36,7 @@ describe("StatusModal", () => {
       expect(spans.find((span) => span.text.includes("Papercuts"))?.fg.equals(theme.text)).toBe(true)
     } finally {
       rendered.renderer.destroy()
+      await rendered.renderer.closed
     }
   })
 })

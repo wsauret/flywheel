@@ -1,19 +1,10 @@
 import { describe, expect, it } from "bun:test";
 
-import { renderSubagentRoster, subagentDescription } from "../../../../../src/orchestration/modules/subagents/execution/prompts.js";
-import { makeDeps } from "./_fixtures.js";
+import { renderSubagentRoster } from "../../../../../src/orchestration/modules/subagents/execution/prompts.js";
+import { buildRegistry } from "./_fixtures.js";
 
 describe("subagent tool — registry", () => {
   describe("renderSubagentRoster", () => {
-    it("names each agent type with its details, while the tool description names none", () => {
-      const roster = renderSubagentRoster(makeDeps().agentRegistry, () => true, false);
-
-      expect(roster).toContain("- explorer (read-only): ");
-      expect(roster).toContain("- implementer: ");
-      // The roster renders in the session tier, so the tool bytes are the same for every agent.
-      expect(subagentDescription(() => true, false)).not.toContain("- explorer");
-    });
-
     it("tells an agent with no dispatchable type to do the work directly", () => {
       expect(renderSubagentRoster(new Map(), () => true, false)).toBe("# Subagents\n\nNo agent type is available for you to dispatch here, so do the work directly.");
     });
@@ -29,7 +20,7 @@ describe("subagent tool — registry", () => {
         systemPrompt: "Give private read-only advice.",
       };
       const withAdvisor = renderSubagentRoster(new Map([["advisor", advisor]]), () => true, false);
-      const withoutAdvisor = renderSubagentRoster(makeDeps().agentRegistry, () => true, false);
+      const withoutAdvisor = renderSubagentRoster(buildRegistry(), () => true, false);
 
       for (const text of [
         "two materially different approaches",

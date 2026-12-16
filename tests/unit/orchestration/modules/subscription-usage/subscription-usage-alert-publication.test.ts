@@ -131,11 +131,13 @@ describe("subscription usage history query", () => {
       providerId: provider.id, instanceId: "account", identity: "test-identity", providerStatus: "ok" as const, observedAtMs,
       metrics: [{ metricKey: "requests", label: "Requests", scope: { kind: "account" as const }, rank: 0, timing: { kind: "exact" as const, startMs: now - 86_400_000, endMs: now + 1 }, remaining: { kind: "count" as const, value: remaining, unit: "requests", provenance: "provider" as const, precision: "exact" as const }, limit: { kind: "count" as const, value: 100, unit: "requests", provenance: "provider" as const, precision: "exact" as const } }],
     })
-    usageStore.record(native(80, now - 2 * 60 * 60_000))
-    usageStore.record(native(20, now - 60 * 60_000))
+    usageStore.record(native(20, now - 2 * 60 * 60_000))
+    usageStore.record(native(80, now - 60 * 60_000))
     const service = appService(profileDir, subscriptionUsage, () => now)
 
     const result = await service.query({ type: "usage.history", scope: { kind: "defaults" }, range: "24h" })
+    expect(result.startMs).toBe(now - 86_400_000)
+    expect(result.sources[0]?.latest[0]?.remaining?.value).toBe(80)
     expect(result.sources[0]?.peak[0]?.remaining?.value).toBe(20)
     expect(result.sources[0]?.peak[0]?.limit?.value).toBe(100)
 

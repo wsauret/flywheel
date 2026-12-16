@@ -168,7 +168,7 @@ describe("refreshAccessToken", () => {
     }
   });
 
-  it("rejects malformed token JSON", async () => {
+  it("rejects a refresh response without a token lifetime", async () => {
     globalThis.fetch = Object.assign(
       async () => new Response(
         JSON.stringify({
@@ -180,7 +180,7 @@ describe("refreshAccessToken", () => {
       { preconnect: originalFetch.preconnect },
     );
 
-    expect(refreshAccessToken(Redacted.make("bad-token"))).rejects.toThrow();
+    await expect(refreshAccessToken(Redacted.make("bad-token"))).rejects.toThrow("expires_in");
   });
 
   it("does not start the browser server when already cancelled", async () => {

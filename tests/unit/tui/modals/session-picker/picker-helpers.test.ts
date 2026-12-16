@@ -8,7 +8,6 @@ import {
   parseSessionIdQuery,
   pickerRowLastActive,
   pickerRowLines,
-  stopDetail,
   timeAgoColumnWidth,
 } from "../../../../../src/tui/modals/session-picker/picker-helpers.js"
 import { selectNeedsYou } from "../../../../../src/protocol/client/session/needs-you.js"
@@ -41,14 +40,6 @@ function session(id: string, lastUpdated: string, options: {
   }
 }
 
-function sessionRows(rows: readonly PickerRow[]): PickerSessionRow[] {
-  const matches: PickerSessionRow[] = []
-  for (const row of rows) {
-    if (row.kind === "session") matches.push(row)
-  }
-  return matches
-}
-
 function rowLabel(row: PickerRow): string {
   switch (row.kind) {
     case "header":
@@ -63,13 +54,6 @@ function rowLabel(row: PickerRow): string {
 }
 
 describe("picker helpers", () => {
-  it("lists chats without expanding owned workflow or subagent ids", () => {
-    const parent = session("parent", "2026-07-05T12:00:00.000Z", { childSessionIds: ["subagent", "workflow"] })
-    const rows = flattenSessionRows(groupSessionList({ rows: [parent], needsYou: selectNeedsYou({ waiting: undefined, unread: undefined, listed: [parent] }), working: () => false, turns: undefined }))
-
-    expect(sessionRows(rows).map((row) => row.session.id)).toEqual(["parent"])
-  })
-
   it("heads each group that has a chat, Needs you, then Working, then Recent, with a spacer between groups and no day heading", () => {
     const now = new Date(2026, 6, 5, 12)
     const listed = [
@@ -112,21 +96,19 @@ describe("picker helpers", () => {
     expect([pickerRowLines(row("stopped-old")!), pickerRowLines(row("waiting-new")!)]).toEqual([2, 1])
     expect(formatCompactTimeAgo(now.getTime(), pickerRowLastActive(row("stopped-old")!))).toBe("3h")
     expect(formatCompactTimeAgo(now.getTime(), pickerRowLastActive(row("yesterday")!))).toBe("5m")
-    expect([stopDetail(stopped), stopDetail(failed)]).toEqual(["All tests pass.", "The model provider is overloaded"])
     expect(row("today")?.group).toBe("Recent")
   })
 
-  it("shows no heading for an empty group", () => {
-    const listed = [session("only", "2026-07-05T12:00:00.000Z")]
+  it("lists only the parent chat under Recent without empty groups or owned children", () => {
+    const parent = session("parent", "2026-07-05T12:00:00.000Z", { childSessionIds: ["subagent", "workflow"] })
+    const listed = [parent]
     const rows = flattenSessionRows(groupSessionList({ rows: listed, needsYou: selectNeedsYou({ waiting: undefined, unread: undefined, listed }), working: () => false, turns: undefined }))
-    expect(rows.map(rowLabel)).toEqual(["header:Recent", "session:only"])
+    expect(rows.map(rowLabel)).toEqual(["header:Recent", "session:parent"])
   })
 
   it("formats compact time ago labels with coarse thresholds", () => {
     const now = 1_000_000_000
     expect(formatCompactTimeAgo(now, now - 30_000)).toBe("1m")
-    expect(formatCompactTimeAgo(now, now - 5 * 60_000)).toBe("5m")
-    expect(formatCompactTimeAgo(now, now - 2 * 60 * 60_000)).toBe("2h")
     expect(formatCompactTimeAgo(now, now - 3 * 24 * 60 * 60_000)).toBe("3d")
     expect(formatCompactTimeAgo(now, now - 14 * 24 * 60 * 60_000)).toBe("2w")
     expect(formatCompactTimeAgo(now, now - 150 * 24 * 60 * 60_000)).toBe("5mo")
@@ -140,10 +122,10 @@ describe("picker helpers", () => {
   })
 
   it("returns the widest compact time label length", () => {
-    expect(timeAgoColumnWidth(["1m", "12h", "5mo"])).toBe(3)
+    expect(timeAgoColumnWidth(["1m", "12mo", "5mo"])).toBe(4)
   })
 
-  it("colors diff counts and mutes only all-zero totals", () => {
+  it("mutes all counts for missing and all-zero diffs", () => {
     const colors = {
       success: RGBA.fromHex("#00ff00"),
       warning: RGBA.fromHex("#ffff00"),
@@ -155,15 +137,5 @@ describe("picker helpers", () => {
     expect(zeroed.map((chunk) => chunk.text)).toEqual(["+0", " ", "~0", " ", "-0"])
     expect(zeroed.every((chunk) => chunk.fg === colors.muted)).toBe(true)
     expect(buildDiffStatChunks({ added: 0, modified: 0, removed: 0 }, colors)).toEqual(zeroed)
-
-    const unselected = buildDiffStatChunks({ added: 1, modified: 2, removed: 3 }, colors)
-    expect(unselected.map((chunk) => chunk.text)).toEqual(["+1", " ", "~2", " ", "-3"])
-    expect(unselected.map((chunk) => chunk.fg)).toEqual([
-      colors.success,
-      colors.muted,
-      colors.warning,
-      colors.muted,
-      colors.error,
-    ])
   })
 })

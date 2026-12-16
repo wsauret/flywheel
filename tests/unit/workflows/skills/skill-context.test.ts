@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { tmpdir } from "node:os";
+import { fileTemporaryDirectory } from "../../../helpers/directories.js";
 import { mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ContainedDirectory } from "../../../../src/infra/platform/files/descriptor-directory/descriptor-directory-contract.js";
@@ -13,7 +13,7 @@ import { loadSkillDefinitions } from "../../../../src/workflows/skills/skills.js
 /** One entry that a directory lister yields. */
 type SkillDirectoryEntry = ReturnType<SkillDirectoryEntries> extends Iterable<infer Entry> ? Entry : never;
 
-const TMP = join(tmpdir(), "flywheel-skill-context-test");
+const TMP = fileTemporaryDirectory("flywheel-skill-context-test-");
 const ROOT = join(TMP, "skills");
 const PACKAGE_DIR = join(ROOT, "pdf-processing");
 const SKILL_MD = "---\ndescription: Process PDF files\n---\nRead the PDF.";
@@ -48,9 +48,7 @@ function entriesOf(directory: ContainedDirectory): readonly SkillDirectoryEntry[
 }
 
 beforeEach(() => {
-  mkdirSync(join(PACKAGE_DIR, "references"), { recursive: true });
-  writeFileSync(join(PACKAGE_DIR, "SKILL.md"), SKILL_MD);
-  writeFileSync(join(PACKAGE_DIR, "references", "api.md"), "API notes");
+  writePackage(ROOT, "pdf-processing", SKILL_MD);
   writeFileSync(join(TMP, "secret.txt"), "secret");
 });
 
@@ -73,7 +71,11 @@ describe("renderSkillContext", () => {
     }).skills.get("pdf-processing");
     if (!filesystem || !manifest) throw new Error("bundled fixture skill failed to load");
 
-    expect(renderSkillContext(filesystem)).toBe(renderSkillContext(manifest));
+    const rendered = renderSkillContext(filesystem);
+    expect(rendered).toBe(renderSkillContext(manifest));
+    expect(rendered).not.toContain("body:");
+    expect(manifest.resources).toEqual([{ path: "references/api.md", bytes: 9 }]);
+    expect(readSkillResource(manifest, "references/api.md", 0, 64_000).content).toBe("API notes");
   });
 
   it("states how much of the body budget a writable package uses, so a writer can plan before it writes", () => {
@@ -99,16 +101,6 @@ describe("renderSkillContext", () => {
     expect(rendered).toContain("near its limit");
     expect(rendered).toContain("references/<topic>.md");
     expect(rendered).toContain("Do not compress what you are about to write");
-  });
-
-  it("omits the body budget for a bundled package, which no writer can change", () => {
-    const skill = loadSkillDefinitions({
-      roots: [{ authority: "bundled", dir: ROOT, reach: "global", sourceKind: "agent" }],
-      bundledEntries: [],
-    }).skills.get("pdf-processing");
-    if (!skill) throw new Error("bundled fixture skill failed to load");
-
-    expect(renderSkillContext(skill)).not.toContain("body:");
   });
 
   describe("capability markers", () => {
@@ -188,10 +180,6 @@ describe("renderSkillContext", () => {
 describe("readSkillResource", () => {
   const WINDOW = 64_000;
 
-  it("reads a declared package resource", () => {
-    expect(readSkillResource(loadFixture(), "references/api.md", 0, WINDOW)).toEqual({ content: "API notes", endOffset: 9, totalBytes: 9 });
-  });
-
   it("rejects paths the package never declared", () => {
     const skill = loadFixture();
 
@@ -208,27 +196,17 @@ describe("readSkillResource", () => {
     expect(() => readSkillResource(skill, "references/api.md", 0, WINDOW)).toThrow("escapes its package");
   });
 
-  it("bounds the read by the size on disk, not the size declared at discovery", () => {
+  it("pages the current on-disk bytes without gaps even after a resource grows", () => {
     const skill = loadFixture();
     expect(skill.resources).toEqual([{ path: "references/api.md", bytes: 9 }]);
-    writeFileSync(join(PACKAGE_DIR, "references", "api.md"), "g".repeat(500_000));
-
-    const read = readSkillResource(skill, "references/api.md", 0, WINDOW);
-
-    expect(read.content).toBe("g".repeat(WINDOW));
-    expect(read.totalBytes).toBe(500_000);
-  });
-
-  it("pages a resource larger than one window without gaps or overlap", () => {
-    const skill = loadFixture();
+    expect(readSkillResource(skill, "references/api.md", 0, WINDOW)).toEqual({ content: "API notes", endOffset: 9, totalBytes: 9 });
     writeFileSync(join(PACKAGE_DIR, "references", "api.md"), `${"a".repeat(WINDOW)}tail`);
 
     const first = readSkillResource(skill, "references/api.md", 0, WINDOW);
-    const second = readSkillResource(skill, "references/api.md", WINDOW, WINDOW);
-
-    expect(first.content).toBe("a".repeat(WINDOW));
-    expect(second.content).toBe("tail");
-    expect(second.totalBytes).toBe(WINDOW + 4);
+    expect(first).toEqual({ content: "a".repeat(WINDOW), endOffset: WINDOW, totalBytes: WINDOW + 4 });
+    const second = readSkillResource(skill, "references/api.md", first.endOffset, WINDOW);
+    expect(second).toEqual({ content: "tail", endOffset: WINDOW + 4, totalBytes: WINDOW + 4 });
+    expect(readSkillResource(skill, "references/api.md", second.endOffset, WINDOW)).toEqual({ content: "", endOffset: WINDOW + 4, totalBytes: WINDOW + 4 });
   });
 
   it("never splits a multi-byte character across two windows", () => {
@@ -295,21 +273,6 @@ describe("readSkillResource", () => {
     symlinkSync(outside, join(PACKAGE_DIR, "references"));
 
     expect(() => readSkillResource(skill, "references/api.md", 0, WINDOW)).toThrow("escapes its package");
-  });
-
-  it("reads a bundled resource from the compiled manifest", () => {
-    const skills = loadSkillDefinitions({
-      roots: [],
-      bundledEntries: [
-        ["pdf-processing/SKILL.md", SKILL_MD],
-        ["pdf-processing/references/api.md", "Bundled API notes"],
-      ],
-    }).skills;
-    const skill = skills.get("pdf-processing");
-    if (!skill) throw new Error("bundled fixture skill failed to load");
-
-    expect(skill.resources).toEqual([{ path: "references/api.md", bytes: 17 }]);
-    expect(readSkillResource(skill, "references/api.md", 0, WINDOW).content).toBe("Bundled API notes");
   });
 });
 
@@ -472,13 +435,6 @@ describe("readSkillPackage", () => {
 });
 
 describe("readSkillPackageFiles", () => {
-  it("takes every admitted file of one package directory as text", () => {
-    expect(readSkillPackageFiles(bindFixture(), "external")).toEqual(new Map([
-      ["SKILL.md", SKILL_MD],
-      ["references/api.md", "API notes"],
-    ]));
-  });
-
   it("never declares hidden entries, so OS metadata cannot refuse a package", () => {
     // macOS drops binary .DS_Store files into any browsed directory; one of
     // them skipped a whole installed skill in production.
@@ -539,13 +495,5 @@ describe.skipIf(process.platform === "win32")("resource paths a package declares
     const revision = publishSkillRevision(1, loadSkillDefinitions({ roots: [{ authority: "external", dir: ROOT, reach: "project", owned: true }] }).skills);
 
     expect(() => renderSkillClosure(["pdf-processing"], revision, 'Skill "consumer"', () => true)).toThrow("is not installed");
-  });
-});
-
-describe("resource byte windows", () => {
-  it("returns an empty window at the exact end of a resource", () => {
-    const skill = loadFixture();
-
-    expect(readSkillResource(skill, "references/api.md", 9, 64_000)).toEqual({ content: "", endOffset: 9, totalBytes: 9 });
   });
 });

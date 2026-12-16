@@ -31,16 +31,20 @@ async function phases(overrides: Partial<EstablishDeps>): Promise<HostPhase[]> {
 
 describe("the editor's way to a runtime", () => {
   test("reports each step of the start and ends ready with what the host connects to", async () => {
+    let clock = 1_000
     const seen = await phases({
+      now: () => clock,
       start: async (_runtime, _root, onStep) => {
+        clock += 500
         onStep("Starting account service")
         return LISTENING
       },
     })
-    assert.deepEqual(seen.map((phase) => phase.kind === "starting" ? `starting:${phase.label ?? ""}` : phase.kind), ["starting:", "starting:Starting account service", "ready"])
-    // Every step of one start counts its wait from the same moment, so the
-    // page's "still starting" notice does not begin again at each step.
-    assert.deepEqual(seen.flatMap((phase) => phase.kind === "starting" ? [phase.since] : []), [1_000, 1_000])
+    assert.deepEqual(seen, [
+      { kind: "starting", since: 1_000 },
+      { kind: "starting", label: "Starting account service", since: 1_000 },
+      { kind: "ready", runtime: INSTALLED, started: LISTENING },
+    ])
   })
 
   test("installs Flywheel where none is found and starts the one it installed", async () => {

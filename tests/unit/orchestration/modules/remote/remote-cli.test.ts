@@ -45,12 +45,9 @@ describe("flywheel remote status", () => {
 
 const PHONE = { id: "phone", label: "Phone", publicKey: "AAAA", pairedAt: 0 }
 
-/** A fresh account whose store pairs PHONE, and the lines a command prints. */
-async function pairedAccount() {
+function account() {
   const accountHome = temporaryDirectory("fw-remote-cli-")
   const directories = { accountHome, userDataRoot: join(accountHome, ".flywheel"), projectRoot: accountHome, executionCwd: accountHome }
-  await mutateRemotePairingStore(directories.userDataRoot, "dev", (store) => { store.devices = [PHONE] })
-  await mutateRemotePairingStore(directories.userDataRoot, "installed", (store) => { store.devices = [PHONE] })
   const lines: string[] = []
   const errors: string[] = []
   return { directories, lines, errors, io: { log: (line: string) => { lines.push(line) }, error: (line: string) => { errors.push(line) } } }
@@ -75,7 +72,14 @@ const exitCode = process.exitCode ?? 0
 afterEach(() => { process.exitCode = exitCode })
 
 describe("flywheel remote devices revoke", () => {
-  test("sends the revoke to the account service, which records and applies it", async () => {
+  async function pairedAccount() {
+    const fixture = account()
+    await mutateRemotePairingStore(fixture.directories.userDataRoot, "dev", (store) => { store.devices = [PHONE] })
+    await mutateRemotePairingStore(fixture.directories.userDataRoot, "installed", (store) => { store.devices = [PHONE] })
+    return fixture
+  }
+
+  test("sends the revoke to the account service without writing to either pairing store", async () => {
     const { directories, lines, io } = await pairedAccount()
     const service = accountService(committed)
 
@@ -89,7 +93,7 @@ describe("flywheel remote devices revoke", () => {
   })
 
   test("states the reason and fails when the account service refuses the revoke", async () => {
-    const { directories, errors, io } = await pairedAccount()
+    const { directories, errors, io } = account()
     const service = accountService(() => [{ type: "result", kind: "rejected", message: "No paired device has the id unknown" }])
 
     await runDevices(["revoke", "unknown"], { directories, accountRequest: service.accountRequest }, io)
@@ -112,7 +116,7 @@ describe("flywheel remote devices revoke", () => {
 
 describe("flywheel remote projects forget", () => {
   test("sends the forget to the account service by the project's root", async () => {
-    const { directories, lines, io } = await pairedAccount()
+    const { directories, lines, io } = account()
     const projectRoot = join(directories.accountHome, "project")
     const service = accountService(committed)
 
@@ -127,7 +131,7 @@ describe("flywheel remote pair", () => {
   const pairing: RemoteAccountAnswer = { type: "pairing", code: "https://remote.example.test/pair#code", expiresAt: Date.now() + 60_000 }
 
   test("shows the account service's code, narrates the relay, and reports the device that pairs", async () => {
-    const { directories, lines, errors, io } = await pairedAccount()
+    const { directories, lines, errors, io } = account()
     const service = accountService(() => [pairing, { type: "relay", connection: "connecting", lastError: null }, { type: "relay", connection: "connected", lastError: null }, { type: "paired", label: "Laptop" }])
 
     await runPair([], { directories, accountRequest: service.accountRequest }, io)
@@ -139,21 +143,13 @@ describe("flywheel remote pair", () => {
     expect(errors).toEqual([])
   })
 
-  test("asks the account service to pair through the relay it names", async () => {
-    const { directories, io } = await pairedAccount()
-    const service = accountService(() => [pairing, { type: "paired", label: "Laptop" }])
+  test("requests the named relay and fails when the window expires with no device", async () => {
+    const { directories, errors, io } = account()
+    const service = accountService(() => [pairing, { type: "expired" }])
 
     await runPair(["--relay", "wss://other.example.test"], { directories, accountRequest: service.accountRequest }, io)
 
     expect(service.received).toEqual([{ type: "remote.pair.open", relayUrl: "wss://other.example.test" }])
-  })
-
-  test("fails when the window expires with no device", async () => {
-    const { directories, errors, io } = await pairedAccount()
-    const service = accountService(() => [pairing, { type: "expired" }])
-
-    await runPair([], { directories, accountRequest: service.accountRequest }, io)
-
     expect(errors).toEqual(["The pairing window closed without a device pairing."])
     expect(process.exitCode).toBe(1)
   })

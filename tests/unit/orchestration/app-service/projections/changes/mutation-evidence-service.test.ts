@@ -48,21 +48,25 @@ function descriptor(index: number, reference: Parameters<ReturnType<typeof creat
 }
 
 test("mutation file reads dispatch to their lazy evidence owner", async () => {
-  const manifest = await buildSessionContentManifest([], async () => {})
-  const query = { type: "mutationFiles" as const, sessionId: "session", manifest, offset: 0, maxFiles: 1, maxBytes: 4096 }
-  const result = { kind: "available" as const, sessionId: query.sessionId, manifest, requestedOffset: 0, offset: 0, totalFiles: 0, totalBytes: manifest.bytes, files: [], nextOffset: null }
-  let constructions = 0
+  const f = fixture()
+  const patch = await buildSessionContent("+patch\n", f.stage)
+  const manifest = await buildSessionContentManifest([JSON.stringify(descriptor(0, patch)), JSON.stringify(descriptor(1, patch))], f.stage)
+  const query = { type: "mutationFiles" as const, sessionId: "session", manifest, offset: 1, maxFiles: 1, maxBytes: 4096 }
+  let requests = 0
   const store = fakeSessionStore(new Map())
   const manager = fakeManager()
   const service = createFlywheelAppService({
     ...fakeProjections(), projectRoot: process.cwd(),
     projection: createFrontendProjection({ projectRoot: process.cwd(), sessionStore: store, manager }),
     runtimeSupervisor: runtimeSupervisor(), bus: createRuntimeUiBus(),
-    mutationEvidence: async () => { constructions++; return { files: async () => result, patchWindow: async () => { throw new Error("unused") } } },
+    mutationEvidence: async () => { requests++; return f.service },
   })
-  expect(constructions).toBe(0)
-  expect(await service.query(query)).toEqual(result)
-  expect(constructions).toBe(1)
+  expect(requests).toBe(0)
+  expect(await service.query(query)).toMatchObject({
+    kind: "available", sessionId: "session", manifest, requestedOffset: 1, offset: 1, totalFiles: 2, totalBytes: manifest.bytes,
+    files: [{ kind: "applied", file: { mutationId: "mutation-1" } }], nextOffset: null,
+  })
+  expect(requests).toBe(1)
 })
 
 test("ordered pages seek only selected manifest leaves and never hydrate patches", async () => {

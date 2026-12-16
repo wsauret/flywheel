@@ -5,7 +5,7 @@ import { createHeightIndex } from "../../../../../src/tui/transcript/output-wind
 const flushMicrotasks = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
 describe("createHeightIndex", () => {
-  it("maps offset<->index inversely over estimates and stays consistent after measuring a subset", () => {
+  it("maps estimated and measured offsets through tail growth, truncation and regrowth", () => {
     createRoot((dispose) => {
       const index = createHeightIndex({ itemCount: 10, estimatedRows: 2 })
 
@@ -23,14 +23,6 @@ describe("createHeightIndex", () => {
       expect(index.rowOffsetToBlockIndex(index.blockIndexToRowOffset(4))).toBe(4)
       expect(index.totalRows()).toBe(2 * 10 + 3)
 
-      dispose()
-    })
-  })
-
-  it("grows in place on tail resize, preserving measured heights", () => {
-    createRoot((dispose) => {
-      const index = createHeightIndex({ itemCount: 10, estimatedRows: 2 })
-      index.recordMeasuredBatch([[3, 5]])
       const anchorOffset = index.blockIndexToRowOffset(5)
 
       index.resize(14) // live tail append: four new blocks at estimate height
@@ -42,32 +34,27 @@ describe("createHeightIndex", () => {
       index.recordMeasuredBatch([[12, 7]]) // new tail blocks are measurable
       expect(index.totalRows()).toBe(2 * 14 + 3 + 5)
 
-      dispose()
-    })
-  })
-
-  it("shrinks on truncation, dropping out-of-range rows but keeping surviving measurements", () => {
-    createRoot((dispose) => {
-      const index = createHeightIndex({ itemCount: 10, estimatedRows: 2 })
-      index.recordMeasuredBatch([[3, 5], [8, 9]])
-
-      index.resize(6) // live truncate: block 8's measurement is gone, block 3's stays
+      index.resize(6)
 
       expect(index.totalRows()).toBe(2 * 6 + 3)
       expect(index.blockIndexToRowOffset(4)).toBe(2 * 3 + 5)
 
-      index.resize(10) // regrow: the dropped measurement does not resurrect
-      expect(index.totalRows()).toBe(2 * 10 + 3)
+      index.resize(14)
+      expect(index.totalRows()).toBe(2 * 14 + 3)
+      expect(index.hasMeasured(12)).toBe(false)
 
       dispose()
     })
   })
 
-  it("accumulates nonzero extent corrections and drains them once per take", () => {
+  it("publishes one extent change per batch and drains only nonzero corrections once", () => {
     createRoot((dispose) => {
       const index = createHeightIndex({ itemCount: 10, estimatedRows: 2 })
 
+      const before = index.extentVersion()
       index.recordMeasuredBatch([[2, 5], [3, 2], [4, 6]]) // block 3 matches the estimate: no correction
+      expect(index.extentVersion()).toBe(before + 1)
+      expect(index.totalRows()).toBe(27)
       index.seedEstimatedBatch([[7, 6]]) // estimate refinements accumulate too
       expect(index.takeCorrections()).toEqual([
         { blockIndex: 2, deltaRows: 3 },
@@ -133,39 +120,9 @@ describe("createHeightIndex", () => {
     })
   })
 
-  it("coalesces a batch of measured updates into a single extent-changed bump", () => {
+  it("refines initial estimates only until a row is measured", () => {
     createRoot((dispose) => {
-      const index = createHeightIndex({ itemCount: 100, estimatedRows: 1 })
-      const before = index.extentVersion()
-      index.recordMeasuredBatch([[0, 3], [1, 4], [2, 5]])
-      expect(index.extentVersion()).toBe(before + 1)
-      expect(index.totalRows()).toBe(3 + 4 + 5 + 97)
-      dispose()
-    })
-  })
-
-  it("lets measurements win over estimates permanently", () => {
-    createRoot((dispose) => {
-      const index = createHeightIndex({ itemCount: 3, estimatedRows: 1, initialEstimates: [[1, 100]] })
-      expect(index.totalRows()).toBe(102)
-
-      index.recordMeasuredBatch([[1, 4]])
-      expect(index.totalRows()).toBe(6)
-
-      const measuredVersion = index.extentVersion()
-      index.seedEstimatedBatch([[1, 100]])
-      expect(index.totalRows()).toBe(6)
-      expect(index.extentVersion()).toBe(measuredVersion)
-
-      dispose()
-    })
-  })
-
-  it("updates estimates only while a row is unmeasured", () => {
-    createRoot((dispose) => {
-      const index = createHeightIndex({ itemCount: 3, estimatedRows: 1 })
-
-      index.seedEstimatedBatch([[1, 5]])
+      const index = createHeightIndex({ itemCount: 3, estimatedRows: 1, initialEstimates: [[1, 5]] })
       expect(index.totalRows()).toBe(7)
       const firstVersion = index.extentVersion()
 
@@ -185,28 +142,21 @@ describe("createHeightIndex", () => {
     })
   })
 
-  it("lets rendered-hidden blocks measure zero rows", () => {
+  it("skips hidden blocks in both offset directions and keeps them at zero on rescale", () => {
     createRoot((dispose) => {
-      const index = createHeightIndex({ itemCount: 4, estimatedRows: 2 })
-      index.recordMeasuredBatch([[1, 0], [2, 0]])
-      expect(index.totalRows()).toBe(4)
-      expect(index.blockIndexToRowOffset(3)).toBe(2)
-      expect(index.rowOffsetToBlockIndex(1)).toBe(0)
-      expect(index.rowOffsetToBlockIndex(2)).toBe(3)
-      dispose()
-    })
-  })
-
-  it("preserves rendered-hidden zero rows when known extents rescale", () => {
-    createRoot((dispose) => {
-      const index = createHeightIndex({ itemCount: 2, estimatedRows: 2 })
-      index.recordMeasuredBatch([[0, 0], [1, 4]])
+      const index = createHeightIndex({ itemCount: 5, estimatedRows: 2 })
+      index.recordMeasuredBatch([[0, 0], [1, 4], [2, 0], [3, 0]])
+      expect(index.totalRows()).toBe(6)
+      expect(index.blockIndexToRowOffset(4)).toBe(4)
+      expect(index.rowOffsetToBlockIndex(3)).toBe(1)
+      expect(index.rowOffsetToBlockIndex(4)).toBe(4)
       index.takeCorrections()
 
       index.rescaleKnown(2)
 
       expect(index.blockIndexToRowOffset(1)).toBe(0)
-      expect(index.totalRows()).toBe(8)
+      expect(index.blockIndexToRowOffset(4)).toBe(8)
+      expect(index.totalRows()).toBe(10)
       expect(index.takeCorrections()).toEqual([{ blockIndex: 1, deltaRows: 4 }])
       dispose()
     })

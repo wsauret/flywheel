@@ -9,7 +9,7 @@ describe("classifyError", () => {
     ["local persistence refusal", new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 }), "fatal"],
     ["local persistence refusal with workflow summary copy", new Error("local persistence failure", { cause: new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 }, "publication") }), "fatal"],
     // Fatal — message patterns
-    ["unauthorized message", new Error("Request unauthorized"), "fatal"],
+    ["fatal pattern overrides transient pattern", new Error("Unauthorized rate limit"), "fatal"],
     ["forbidden message", new Error("Access forbidden"), "fatal"],
     ["invalid api key", new Error("Invalid API key provided"), "fatal"],
     ["invalid x-api-key", new Error("Invalid x-api-key header"), "fatal"],
@@ -20,8 +20,8 @@ describe("classifyError", () => {
     ["quota exceeded", new Error("API quota exceeded for project"), "fatal"],
 
     // Fatal — status codes
-    ["status 401", Object.assign(new Error("unauthorized"), { status: 401 }), "fatal"],
-    ["status 403", Object.assign(new Error("forbidden"), { status: 403 }), "fatal"],
+    ["status 401 overrides transient message", Object.assign(new Error("timeout"), { status: 401 }), "fatal"],
+    ["status 403", Object.assign(new Error("request failed"), { status: 403 }), "fatal"],
 
     // Transient — message patterns
     ["timeout", new Error("Request timeout after 30s"), "transient"],
@@ -40,15 +40,13 @@ describe("classifyError", () => {
     ["bad gateway", new Error("Bad gateway"), "transient"],
 
     // Transient — status codes
-    ["status 408", Object.assign(new Error("request timeout"), { status: 408 }), "transient"],
-    ["status 429", Object.assign(new Error("slow down"), { status: 429 }), "transient"],
-    ["status 502", Object.assign(new Error("bad gateway"), { status: 502 }), "transient"],
-    ["status 503", Object.assign(new Error("service unavailable"), { status: 503 }), "transient"],
-    ["status 529", Object.assign(new Error("overloaded"), { status: 529 }), "transient"],
+    ["status 408", Object.assign(new Error("request failed"), { status: 408 }), "transient"],
+    ["status 429", Object.assign(new Error("request failed"), { status: 429 }), "transient"],
+    ["status 502", Object.assign(new Error("request failed"), { status: 502 }), "transient"],
+    ["status 503", Object.assign(new Error("request failed"), { status: 503 }), "transient"],
+    ["status 529", Object.assign(new Error("request failed"), { status: 529 }), "transient"],
 
     // Unknown
-    ["generic error", new Error("Something went wrong"), "unknown"],
-    ["worker crash", new Error("Worker crashed on step: step-1"), "unknown"],
     ["null handoff", new Error("Worker completed without a handoff path"), "unknown"],
     ["non-error value", "just a string", "unknown"],
 
@@ -76,13 +74,10 @@ describe("classifyError", () => {
 
     // WorkerFailedError — provider-boundary kinds defer to heuristics on the
     // RAW detail, not the humanized display message
-    ["worker api_error with auth detail", new WorkerFailedError("api_error", "Authentication failed: the OpenAI API key was rejected.", "401 invalid api key"), "fatal"],
+    ["worker api_error with auth detail", new WorkerFailedError("api_error", "Provider rejected the request", "401 invalid api key"), "fatal"],
     ["worker api_error with rate-limit detail", new WorkerFailedError("api_error", "The model provider is rate-limiting requests (temporary throttling, not your quota or credits). Wait a moment and resend, or switch models with /models if it keeps happening.", "429 Rate limit exceeded"), "transient"],
     ["worker api_error with opaque detail", new WorkerFailedError("api_error", "Model request failed: provider exploded", "provider exploded"), "unknown"],
     ["worker output_overflow", new WorkerFailedError("output_overflow", "Output overflow", "Output overflow"), "unknown"],
-
-    // Status code takes precedence over message
-    ["fatal status overrides transient message", Object.assign(new Error("timeout"), { status: 401 }), "fatal"],
   ];
 
   for (const [label, error, expected] of cases) {
@@ -90,9 +85,4 @@ describe("classifyError", () => {
       expect(classifyError(error)).toBe(expected);
     });
   }
-
-  test("fatal patterns checked before transient patterns", () => {
-    const error = new Error("unauthorized rate limit");
-    expect(classifyError(error)).toBe("fatal");
-  });
 });

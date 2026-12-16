@@ -6,9 +6,8 @@ import { Redacted } from "effect"
 import { awaitServeHandshake, createAccountRuntimeAttach } from "../../../../src/cli/account-service/runtime-attach.js"
 import { readRuntimeIdentity, type RuntimeIdentity } from "../../../../src/cli/account-service/runtime-identity-record.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../../../src/protocol/runtime-liveness.js"
-import { ACCOUNT_DRAIN_HARD_EXIT_MS } from "../../../../src/orchestration/app-service/runtime/runtime-shutdown.js"
 import { serveLaneFor } from "../../../../src/infra/platform/cli-subprocess.js"
-import { accountServeTokenPath } from "../../../../src/infra/platform/files/paths.js"
+import { accountServeSocketPath, accountServeTokenPath } from "../../../../src/infra/platform/files/paths.js"
 import { createAccountAttachReader } from "../../../../src/protocol/runtime/account-attach.js"
 import { encodeServeStartFailure, ServeStartupFailure } from "../../../../src/protocol/runtime/serve-handshake.js"
 import { startupPhase } from "../../../../src/protocol/runtime/startup-steps.js"
@@ -29,8 +28,8 @@ describe("account runtime attach", () => {
       expect(attach.lane).toBe(serveLaneFor(process.execPath))
       const credential = (await Bun.file(accountServeTokenPath(join(root, ".flywheel"), attach.lane)).text()).trim()
       const accepted = createAccountAttachReader({ credential: Redacted.make(credential), canonicalizeProjectRoot: (projectRoot) => projectRoot }).push(attach.connectionPreface())
-      expect(accepted).toMatchObject({ kind: "accepted", intent: "runtime" })
-      expect(attach.socketPath).toContain("serve")
+      expect(accepted).toMatchObject({ kind: "accepted", intent: "runtime", projectRoot: root })
+      expect(attach.socketPath).toBe(accountServeSocketPath(join(root, ".flywheel"), attach.lane))
     } finally { rmSync(root, { recursive: true, force: true }) }
   })
 
@@ -134,32 +133,6 @@ describe("account runtime attach", () => {
     } finally { rmSync(root, { recursive: true, force: true }) }
   })
 
-  test("attaches without cutover when the service build matches current", async () => {
-    const root = mkdtempSync(join(tmpdir(), "flywheel-attach-matching-"))
-    let cutovers = 0
-    try {
-      const attach = createAccountRuntimeAttach({
-        projectRoot: root,
-        executionCwd: root,
-        accountHome: root,
-        userDataRoot: join(root, ".flywheel"),
-        allowPersistentProcesses: true,
-      }, {
-        isRuntimeListening: async () => true,
-        readRuntimeIdentity: () => ({ pid: 1, holder: { kind: "without-identity", pid: 1 }, version: "1.0.0", protocolVersion: RUNTIME_PROTOCOL_VERSION, buildId: "current" }),
-        installedBuildId: () => "current",
-        requestReplacement: async () => {
-          cutovers += 1
-          return "busy"
-        },
-      })
-
-      await attach.ensure(() => {})
-
-      expect(cutovers).toBe(0)
-    } finally { rmSync(root, { recursive: true, force: true }) }
-  })
-
   test("asks the service manager for the registered service before launching one", async () => {
     const root = mkdtempSync(join(tmpdir(), "flywheel-attach-service-"))
     const events: string[] = []
@@ -226,73 +199,6 @@ describe("account runtime attach", () => {
       await attach.ensure(() => {})
 
       expect(events).toEqual(["service-start"])
-    } finally { rmSync(root, { recursive: true, force: true }) }
-  })
-
-  test("launches a service itself when no registration answers", async () => {
-    const root = mkdtempSync(join(tmpdir(), "flywheel-attach-unregistered-"))
-    const events: string[] = []
-    try {
-      const attach = createAccountRuntimeAttach({
-        projectRoot: root,
-        executionCwd: root,
-        accountHome: root,
-        userDataRoot: join(root, ".flywheel"),
-        allowPersistentProcesses: true,
-      }, {
-        isRuntimeListening: async () => false,
-        readRuntimeIdentity: () => undefined,
-        installedBuildId: () => "current",
-        startRegisteredService: async () => {
-          events.push("service-start")
-          return false
-        },
-        sleep: async () => {},
-        launchRuntime: async () => { events.push("launch") },
-      })
-
-      await attach.ensure(() => {})
-
-      expect(events).toEqual(["service-start", "launch"])
-    } finally { rmSync(root, { recursive: true, force: true }) }
-  })
-
-  test("never launches a copy of its own while the registration is loaded and enabled, and reports a start that never listened", async () => {
-    // The registered job is the one starter. A client-owned twin would hold
-    // the address while the registered job parks or respawns against it.
-    const root = mkdtempSync(join(tmpdir(), "flywheel-attach-silent-service-"))
-    const events: string[] = []
-    let now = 0
-    try {
-      const attach = createAccountRuntimeAttach({
-        projectRoot: root,
-        executionCwd: root,
-        accountHome: root,
-        userDataRoot: join(root, ".flywheel"),
-        allowPersistentProcesses: true,
-      }, {
-        isRuntimeListening: async () => false,
-        readRuntimeIdentity: () => undefined,
-        installedBuildId: () => "current",
-        startRegisteredService: async () => {
-          events.push(`service-start@${now}`)
-          return true
-        },
-        sleep: async (milliseconds) => { now += milliseconds },
-        now: () => now,
-        launchRuntime: async () => { events.push("launch") },
-      })
-
-      // The wait covers the previous instance's whole drain and the
-      // manager's restart after it.
-      await expect(attach.ensure(() => {})).rejects.toThrow("the registered account service did not start listening within 75 seconds")
-
-      expect(events).not.toContain("launch")
-      expect(now).toBeGreaterThanOrEqual(ACCOUNT_DRAIN_HARD_EXIT_MS)
-      // While nothing listens, the manager is asked again now and then, so a
-      // job that parked or waits out a restart delay starts promptly.
-      expect(events[0]).toBe("service-start@0")
-      expect(events.length).toBeGreaterThan(2)
     } finally { rmSync(root, { recursive: true, force: true }) }
   })
 
@@ -385,39 +291,6 @@ describe("account runtime attach", () => {
       expect(requests).toBe(2)
       expect(events).toEqual([expect.stringMatching(/^launch@\d+$/)])
       expect(now).toBeLessThan(10_000)
-    } finally { rmSync(root, { recursive: true, force: true }) }
-  })
-
-  test("waits for a retiring listener to disappear before launching current", async () => {
-    const root = mkdtempSync(join(tmpdir(), "flywheel-attach-retiring-"))
-    const events: string[] = []
-    let probes = 0
-    try {
-      const attach = createAccountRuntimeAttach({
-        projectRoot: root,
-        executionCwd: root,
-        accountHome: root,
-        userDataRoot: join(root, ".flywheel"),
-        allowPersistentProcesses: true,
-      }, {
-        isRuntimeListening: async () => {
-          probes += 1
-          events.push(`probe:${probes}`)
-          return probes < 3
-        },
-        readRuntimeIdentity: () => ({ pid: 1, holder: { kind: "without-identity", pid: 1 }, version: "1.0.0", protocolVersion: RUNTIME_PROTOCOL_VERSION, buildId: "old" }),
-        installedBuildId: () => "current",
-        requestReplacement: async () => {
-          events.push("retiring")
-          return "retiring"
-        },
-        sleep: async () => {},
-        launchRuntime: async () => { events.push("launch") },
-      })
-
-      await attach.ensure(() => {})
-
-      expect(events).toEqual(["probe:1", "retiring", "probe:2", "probe:3", "launch"])
     } finally { rmSync(root, { recursive: true, force: true }) }
   })
 

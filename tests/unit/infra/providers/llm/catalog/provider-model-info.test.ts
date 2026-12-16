@@ -64,6 +64,7 @@ describe("shared model metadata", () => {
     const catalog = new Map([
       ["claude-next", [offering("claude-next")]],
       ["claude-own", [offering("claude-own", ownCatalog)]],
+      ["unknown", [offering("unknown")]],
     ]);
 
     const filled = fillCatalogRouteModelInfos(catalog, new Map([["claude-next", shared], ["claude-own", shared]]), "github-copilot");
@@ -79,10 +80,6 @@ describe("shared model metadata", () => {
       cost: { input: 0, output: 0 },
       reasoningEfforts: ["low", "max"],
     });
-  });
-
-  test("leaves a model no source describes untouched", () => {
-    const catalog = new Map([["unknown", [offering("unknown")]]]);
-    expect(fillCatalogRouteModelInfos(catalog, new Map(), "copilot").get("unknown")?.[0]?.resolvedMetadata).toBeUndefined();
+    expect(filled.get("unknown")).toEqual([offering("unknown")]);
   });
 });

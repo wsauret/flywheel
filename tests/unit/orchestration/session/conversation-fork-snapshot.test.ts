@@ -1,8 +1,9 @@
 import { describe, expect, it } from "bun:test"
 
 import { runToCompletion } from "../../../../src/infra/process/task-scheduling.js"
+import type { ConversationMessage } from "../../../../src/infra/providers/llm/conversation/conversation-message.js"
 import { buildCommittedForkMessagesWork } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-context.js"
-import type { ConversationEntry } from "../../../../src/orchestration/session/conversation/conversation-entry-types.js"
+import type { ConversationEntry, MessageEntry } from "../../../../src/orchestration/session/conversation/conversation-entry-types.js"
 
 let timestamp = 0
 
@@ -11,11 +12,11 @@ function nextTimestamp(): string {
   return new Date(2026, 4, 21, 0, 0, 0, timestamp).toISOString()
 }
 
-function message(parentId: string | null, id: string, role: "user" | "assistant", content: string): ConversationEntry {
+function message(parentId: string | null, id: string, role: "user" | "assistant", content: string): MessageEntry {
   return { kind: "message", id, parentId, timestamp: nextTimestamp(), message: { kind: role, content } }
 }
 
-function toolCall(parentId: string, id: string, ...toolUseIds: string[]): ConversationEntry {
+function toolCall(parentId: string, id: string, ...toolUseIds: string[]): MessageEntry {
   return {
     kind: "message",
     id,
@@ -28,7 +29,7 @@ function toolCall(parentId: string, id: string, ...toolUseIds: string[]): Conver
   }
 }
 
-function toolResult(parentId: string, id: string, toolUseId: string): ConversationEntry {
+function toolResult(parentId: string, id: string, toolUseId: string): MessageEntry {
   return {
     kind: "message",
     id,
@@ -57,7 +58,7 @@ function buildCommittedForkMessages(branch: readonly ConversationEntry[]) {
 }
 
 describe("buildCommittedForkMessages", () => {
-  it("retains complete earlier exchanges and removes only the open suffix exchange", () => {
+  it("omits only the open exchange until its last tool result arrives", () => {
     const branch = [
       message(null, "10000001", "user", "first turn"),
       toolCall("10000001", "10000002", "complete"),
@@ -67,23 +68,24 @@ describe("buildCommittedForkMessages", () => {
       toolResult("10000005", "10000006", "sibling"),
     ]
 
-    expect(buildCommittedForkMessages(branch)).toEqual([
+    const committed: ConversationMessage[] = [
       { kind: "user", content: "first turn" },
       { kind: "assistant", content: [{ type: "tool_use", id: "complete", name: "test", input: {} }] },
       { kind: "toolResult", toolUseId: "complete", content: [{ type: "text", text: "complete result" }] },
       { kind: "user", content: "fork turn" },
-    ])
-  })
-
-  it("preserves a fully settled tail", () => {
-    const branch = [
-      message(null, "20000001", "user", "fork turn"),
-      toolCall("20000001", "20000002", "fork", "sibling"),
-      toolResult("20000002", "20000003", "sibling"),
-      toolResult("20000003", "20000004", "fork"),
     ]
+    expect(buildCommittedForkMessages(branch)).toEqual(committed)
 
-    expect(buildCommittedForkMessages(branch)).toHaveLength(4)
+    branch.push(toolResult("10000006", "10000007", "fork"))
+    expect(buildCommittedForkMessages(branch)).toEqual([
+      ...committed,
+      { kind: "assistant", content: [
+        { type: "tool_use", id: "fork", name: "test", input: {} },
+        { type: "tool_use", id: "sibling", name: "test", input: {} },
+      ] },
+      { kind: "toolResult", toolUseId: "sibling", content: [{ type: "text", text: "sibling result" }] },
+      { kind: "toolResult", toolUseId: "fork", content: [{ type: "text", text: "fork result" }] },
+    ])
   })
 
   it("preserves compaction reconstruction while removing a later open exchange", () => {

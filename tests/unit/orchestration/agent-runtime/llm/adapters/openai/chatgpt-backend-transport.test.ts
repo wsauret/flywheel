@@ -146,14 +146,7 @@ describe("ChatGPT backend WebSocket transport", () => {
     let dispatched = false;
     try {
       const result = await tryChatGptAdapterTransport({
-        tokenAccessor: createChatGPTTokenAccessor({
-          seed: {
-            accessToken: Redacted.make("test-token"),
-            refreshToken: Redacted.make("test-refresh"),
-            expiresAtMs: Date.now() + 3_600_000,
-          },
-          persistence: "memory-only",
-        }),
+        tokenAccessor: testTokenAccessor(),
         providerSessionKey: "conversation-1",
         params: { model: "gpt-5.4", input: [], stream: true } satisfies ResponseCreateParamsStreaming,
         onDispatch: () => { dispatched = true; },
@@ -175,15 +168,7 @@ describe("ChatGPT backend WebSocket transport", () => {
     const sessionId = "cancelled-handshake";
     try {
       const result = tryChatGptAdapterTransport({
-        tokenAccessor: createChatGPTTokenAccessor({
-          seed: {
-            accessToken: Redacted.make("test-token"),
-            refreshToken: Redacted.make("test-refresh"),
-            expiresAtMs: Date.now() + 3_600_000,
-            accountId: "test-account",
-          },
-          persistence: "memory-only",
-        }),
+        tokenAccessor: testTokenAccessor(),
         providerSessionKey: sessionId,
         signal: controller.signal,
         params: { model: "gpt-5.4", input: [], stream: true } satisfies ResponseCreateParamsStreaming,

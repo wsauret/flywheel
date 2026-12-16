@@ -564,7 +564,7 @@ if (!result.ok) {
       code: await child.exited,
       err: await new Response(child.stderr).text(),
     })));
-    for (const run of runs) expect(run.code === 0 ? "" : run.err).toBe("");
+    for (const run of runs) expect(run.code, run.err).toBe(0);
 
     // Neither removal lost the other: each writer re-read the stated selection
     // inside the ownership window it committed in.

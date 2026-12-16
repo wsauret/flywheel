@@ -13,7 +13,7 @@ const PNG = { type: "image" as const, mediaType: "image/png", data: "AAA" };
 describe("buildCopilotDynamicHeaders", () => {
   it("sets the vision header for a user image", () => {
     const messages: ConversationMessage[] = [{ kind: "user", content: [{ type: "text", text: "look" }, PNG] }];
-    expect(buildCopilotDynamicHeaders(messages)["Copilot-Vision-Request"]).toBe("true");
+    expect(buildCopilotDynamicHeaders(messages)).toMatchObject({ "Copilot-Vision-Request": "true", "X-Initiator": "user" });
   });
 
   it("sets the vision header for a tool-result image", () => {
@@ -32,6 +32,8 @@ describe("buildCopilotDynamicHeaders", () => {
       { kind: "user", content: "hello" },
       { kind: "assistant", content: [{ type: "text", text: "hi" }] },
     ];
-    expect(buildCopilotDynamicHeaders(messages)["Copilot-Vision-Request"]).toBeUndefined();
+    const headers = buildCopilotDynamicHeaders(messages);
+    expect(headers["Copilot-Vision-Request"]).toBeUndefined();
+    expect(headers["X-Initiator"]).toBe("agent");
   });
 });

@@ -24,6 +24,7 @@ describe("live/derived tool pipeline equivalence", () => {
     const sessionId = "tool-pipeline-session"
     const conversationId = "tool-pipeline-conversation"
     const live = createOutputSession({ updateEntry: () => {}, sessionId, executionCwd: realpathSync(tmpDir) })
+    let projection: ReturnType<typeof testSessionDetailProjection> | undefined
     try {
       const tree = await createConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
       const entryId = await tree.allocateId()
@@ -69,7 +70,11 @@ describe("live/derived tool pipeline equivalence", () => {
       observed.loopOptions.onTurnAssistantMessage?.([{ type: "text", text: "AFTER" }], afterEntryId)
       live.endTurn("completed")
       live.flush()
-      expect(live.getBlocks().filter(block => block.kind === "tool").map(block => block.id)).toEqual([toolCall.id])
+      expect(live.getBlocks()).toMatchObject([
+        { kind: "text", content: "BEFORE" },
+        { kind: "tool", id: toolCall.id, status: "completed" },
+        { kind: "text", content: "AFTER" },
+      ])
       expect(live.getBlocks().find(block => block.kind === "tool")).toEqual(toolBeforeFinal)
 
       await tree.appendMessages([
@@ -77,8 +82,8 @@ describe("live/derived tool pipeline equivalence", () => {
         { kind: "toolResult", toolUseId: toolCall.id, content: [{ type: "text", text: "src/\ntests/" }] },
         { kind: "assistant", content: [{ type: "text", text: "AFTER" }] },
       ], [entryId, resultEntryId, afterEntryId])
-      tree.dispose()
-      const projection = testSessionDetailProjection({
+      await tree.dispose()
+      projection = testSessionDetailProjection({
         projectRoot: tmpDir,
         sessionStore: { get: () => undefined },
         manager: { read: async () => ({ label: "Pipeline", lastUpdated: "2026-01-01T00:00:00.000Z", lifecycleState: "inactive" as const, name: "Pipeline", kind: "chat" as const, command: "chat" as const, conversationId, executionCwd: tmpDir }) },
@@ -92,6 +97,8 @@ describe("live/derived tool pipeline equivalence", () => {
       expect(live.getBlocks().filter(block => block.kind === "text").map(block => block.content))
         .toEqual(durable.blocks.filter(block => block.kind === "text").map(block => block.content))
     } finally {
+      live.dispose()
+      await projection?.dispose()
       store.close()
       rmSync(tmpDir, { recursive: true, force: true })
     }

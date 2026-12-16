@@ -5,29 +5,6 @@ import { clearMocks, createModal, setAuthStatuses } from "./auth-modal-test-harn
 describe("auth modal provider configuration", () => {
   beforeEach(clearMocks)
 
-  it("opens the auth modal and closes it on Escape", () => {
-    createRoot((dispose) => {
-      const { modal, modals } = createModal()
-      modal.openAuthModal()
-      expect(modals.stack.length).toBe(1)
-      modals.input({ name: "escape" })
-      expect(modals.stack.length).toBe(0)
-      dispose()
-    })
-  })
-
-  it("focuses provider attention without starting reconnect", () => {
-    setAuthStatuses({ providerId: "anthropic_api", source: "invalid", attention: { kind: "malformed", message: "Stored authentication data is malformed." } })
-    createRoot((dispose) => {
-      const { modal } = createModal()
-      modal.openAuthModal()
-      expect(modal.focusProvider("anthropic_api")).toBe(true)
-      expect(modal.authView()).toEqual({ kind: "list" })
-      expect(modal.authRows()[modal.authModalCursor()]).toMatchObject({ kind: "provider", option: { id: "anthropic_api" } })
-      dispose()
-    })
-  })
-
   it("focuses the first selectable account for a multi-account provider", () => {
     const accounts = [
       { instanceId: "one", accountCorrelationId: "one", identity: "one@example.com", displayLabel: "one@example.com", expired: false, source: "oauth" as const },
@@ -46,15 +23,15 @@ describe("auth modal provider configuration", () => {
     })
   })
 
-  it("opens provider attention settings with the canonical auth path", () => {
+  it("focuses attention without reconnecting and opens settings with the canonical auth path", () => {
     setAuthStatuses({ providerId: "anthropic_api", source: "invalid", attention: { kind: "malformed", message: "Stored authentication data is malformed." } })
     createRoot((dispose) => {
       const { modal, modals } = createModal()
       modal.openAuthModal()
-      modal.focusProvider("anthropic_api")
-
+      expect(modal.focusProvider("anthropic_api")).toBe(true)
+      expect(modal.authView()).toEqual({ kind: "list" })
+      expect(modal.authRows()[modal.authModalCursor()]).toMatchObject({ kind: "provider", option: { id: "anthropic_api" } })
       modals.input({ name: "enter" })
-
       expect(modal.authView()).toMatchObject({ kind: "provider-settings", attentionPath: "/scratch/auth/auth.json" })
       dispose()
     })

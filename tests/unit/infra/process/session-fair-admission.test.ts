@@ -9,17 +9,22 @@ function tracked(admission: ReturnType<typeof createSessionFairAdmission>, sessi
 }
 
 describe("session-fair admission", () => {
-  it("admits up to capacity and keeps the next request queued until a release", async () => {
+  it("admits up to capacity and frees only one permit per release, even when called twice", async () => {
     const admission = createSessionFairAdmission(2)
-    const held = await Promise.all([admission.acquire("a"), admission.acquire("b")])
+    const [releaseA, releaseB] = await Promise.all([admission.acquire("a"), admission.acquire("b")])
     const next = tracked(admission, "c")
     await Promise.resolve()
     expect(next.state.admitted).toBe(false)
-    held[0]?.()
+    const last = tracked(admission, "d")
+    releaseA()
     const releaseNext = await next.release
     expect(next.state.admitted).toBe(true)
-    held[1]?.()
+    releaseA()
+    await Promise.resolve()
+    expect(last.state.admitted).toBe(false)
     releaseNext()
+    ;(await last.release)()
+    releaseB()
   })
 
   it("admits queued A1, A2, B1 as A1, B1, A2 and keeps FIFO order within each session", async () => {
@@ -69,20 +74,6 @@ describe("session-fair admission", () => {
     releaseTaken()
     ;(await queued.release)()
     expect(queued.state.admitted).toBe(true)
-  })
-
-  it("creates no capacity when a release runs twice", async () => {
-    const admission = createSessionFairAdmission(1)
-    const releaseFirst = await admission.acquire("first")
-    const second = admission.acquire("second")
-    const third = tracked(admission, "third")
-    releaseFirst()
-    const releaseSecond = await second
-    releaseFirst()
-    await Promise.resolve()
-    expect(third.state.admitted).toBe(false)
-    releaseSecond()
-    ;(await third.release)()
   })
 
   it("keeps a separate allowance for each instance", async () => {

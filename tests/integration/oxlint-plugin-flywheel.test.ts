@@ -1,6 +1,6 @@
-import { describe, expect, it } from "bun:test";
+import { beforeAll, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -16,8 +16,8 @@ const oxlintEnv = { ...process.env, NAPI_RS_NATIVE_LIBRARY_PATH: "" };
 // (that scoping is verified by the live `oxlint src/` gate, not here). The
 // production config IDs are flywheel/<rule>; oxlint's JSON output uses flywheel(<rule>).
 //
-// All fixtures for a rule lint in ONE oxlint spawn: process startup dominates
-// the cost, so per-case spawning made this file the slowest in the suite.
+// One lint process serves the fixture matrix. Each diagnostic belongs to a
+// rule and a path, so fixtures with the same basename stay independent.
 
 interface RuleCase {
   readonly file: string;
@@ -104,7 +104,7 @@ function lintFiles(configPath: string, dir: string, files: readonly string[]) {
   return { diagnostics: parsed.diagnostics, status: result.status };
 }
 
-function lintRule(rule: string, cases: readonly RuleCase[]): { diagnostics: Diagnostic[]; status: number | null } {
+function lintRules(): { diagnostics: Diagnostic[]; status: number | null } {
   const dir = mkdtempSync(join(tmpdir(), "fw-oxlint-"));
   try {
     const configPath = join(dir, "config.jsonc");
@@ -114,11 +114,17 @@ function lintRule(rule: string, cases: readonly RuleCase[]): { diagnostics: Diag
         jsPlugins: [{ name: "flywheel", specifier: pluginSpecifier }],
         plugins: [],
         categories: { correctness: "off" },
-        rules: { [`flywheel/${rule}`]: "error" },
+        rules: Object.fromEntries(Object.keys(ruleCases).map((rule) => [`flywheel/${rule}`, "error"])),
       }),
     );
-    for (const testCase of cases) writeFileSync(join(dir, testCase.file), testCase.source);
-    return lintFiles(configPath, dir, cases.map((testCase) => testCase.file));
+    const files = Object.entries(ruleCases).flatMap(([rule, cases]) => {
+      mkdirSync(join(dir, rule));
+      return cases.map(({ file, source }) => {
+        writeFileSync(join(dir, rule, file), source);
+        return join(rule, file);
+      });
+    });
+    return lintFiles(configPath, dir, files);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -131,22 +137,24 @@ function matches(count: number, expectation: RuleCase["expect"]): boolean {
 }
 
 describe("flywheel oxlint plugin", () => {
-  for (const [rule, cases] of Object.entries(ruleCases)) {
-    it(`${rule}: fires and stays silent per fixture`, () => {
-      const { diagnostics, status } = lintRule(rule, cases);
-      const mismatches = cases
-        .map((testCase) => {
-          const count = diagnostics.filter(
-            (diagnostic) => diagnostic.code === `flywheel(${rule})` && diagnostic.filename.endsWith(testCase.file),
-          ).length;
-          return { file: testCase.file, expect: testCase.expect, count };
-        })
-        .filter(({ count, expect: expectation }) => !matches(count, expectation));
-      expect(mismatches).toEqual([]);
-      // Every rule has at least one firing fixture, so the batch must fail lint.
-      expect(status).toBe(1);
-    });
-  }
+  let diagnostics: Diagnostic[];
+  beforeAll(() => {
+    const result = lintRules();
+    expect(result.status).toBe(1);
+    diagnostics = result.diagnostics;
+  });
+
+  it.each(Object.entries(ruleCases))("%s: fires and stays silent per fixture", (rule, cases) => {
+    const mismatches = cases
+      .map((testCase) => {
+        const count = diagnostics.filter(
+          (diagnostic) => diagnostic.code === `flywheel(${rule})` && diagnostic.filename.endsWith(`${rule}/${testCase.file}`),
+        ).length;
+        return { file: testCase.file, expect: testCase.expect, count };
+      })
+      .filter(({ count, expect: expectation }) => !matches(count, expectation));
+    expect(mismatches).toEqual([]);
+  });
 });
 
 describe("production oxlint ownership", () => {

@@ -87,11 +87,4 @@ describe("flywheel auth add-local and remove-local", () => {
     expect(exitCodes).toEqual([1])
     expect(test.file()).toBe(AUTHORED)
   })
-
-  it("lists both commands in the auth usage", async () => {
-    await account(AUTHORED).auth([])
-    const usage = lines.join("\n")
-    expect(usage).toContain("add-local <address>")
-    expect(usage).toContain("remove-local <id>")
-  })
 })

@@ -22,11 +22,14 @@ function makeDbFile(): string {
   return path.join(tmpRoot, `${crypto.randomUUID()}.sqlite`)
 }
 
-async function appendProbe(dbFile: string, version: number, n: number): Promise<number> {
+function appendProbes(dbFile: string, version: number, first: number, count = 1): number {
   const store = createSqliteEventStore(dbFile)
   try {
-    const stored = await store.append({ aggregateId: "session:probe", type: "probe.fact", version, timestamp: n, actor: "agent", sessionId: "probe", payload: { n } })
-    return stored.position
+    const stored = store.appendBatch(Array.from({ length: count }, (_, index) => {
+      const n = first + index
+      return { aggregateId: "session:probe", type: "probe.fact", version, timestamp: n, actor: "agent", sessionId: "probe", payload: { n } }
+    }))
+    return stored[0]!.position
   } finally {
     store.close()
   }
@@ -56,9 +59,9 @@ const checked = (dbFile: string) => rows(dbFile, "workspace.facts.checked").map(
 })
 
 describe("fact migration watermark", () => {
-  it("records how far a pass has looked and only scans facts above that on later opens", async () => {
+  it("records how far a pass has looked and only scans facts above that on later opens", () => {
     const dbFile = makeDbFile()
-    const first = await appendProbe(dbFile, 1, 1)
+    const first = appendProbes(dbFile, 1, 1)
 
     expect(migrateFactVersions(dbFile, MIGRATION_ID, [upgrade])).toEqual({ repaired: 1 })
     expect(rows(dbFile, "probe.fact")[0]?.version).toBe(2)
@@ -72,14 +75,14 @@ describe("fact migration watermark", () => {
 
     // Facts appended above the watermark move it to the head once looked at,
     // one live row per pass, without claiming a repair.
-    const noise = await appendProbe(dbFile, 2, 2)
+    const noise = appendProbes(dbFile, 2, 2)
     expect(migrateFactVersions(dbFile, MIGRATION_ID, [upgrade])).toEqual({ repaired: 0 })
     expect(checked(dbFile)).toEqual([{ position: headPosition(dbFile), migrationId: MIGRATION_ID }])
     expect(checked(dbFile)[0]!.position).toBeGreaterThan(noise)
     expect(rows(dbFile, "workspace.facts.migrated")).toHaveLength(1)
 
     // A legacy fact appended above the watermark is still repaired.
-    await appendProbe(dbFile, 1, 3)
+    appendProbes(dbFile, 1, 3)
     expect(migrateFactVersions(dbFile, MIGRATION_ID, [upgrade])).toEqual({ repaired: 1 })
     expect(rows(dbFile, "probe.fact").map((row) => row.version)).toEqual([2, 2, 2])
 
@@ -94,12 +97,12 @@ describe("fact migration watermark", () => {
     expect(checked(dbFile)).toEqual([{ position: headPosition(dbFile), migrationId: MIGRATION_ID }])
   })
 
-  it("migrates a store larger than one page in pages instead of refusing it", async () => {
+  it("migrates a store larger than one page in pages instead of refusing it", () => {
     // A workspace with more legacy facts than one transaction rewrites used
     // to throw on the project open path. Each page is its own transaction
     // with its own proof; the watermark lands once, after the last page.
     const dbFile = makeDbFile()
-    for (let n = 1; n <= 7; n++) await appendProbe(dbFile, 1, n)
+    appendProbes(dbFile, 1, 1, 7)
 
     expect(migrateFactVersions(dbFile, MIGRATION_ID, [upgrade], 3)).toEqual({ repaired: 7 })
     expect(rows(dbFile, "probe.fact").map((row) => row.version)).toEqual([2, 2, 2, 2, 2, 2, 2])
@@ -109,16 +112,16 @@ describe("fact migration watermark", () => {
     // A store whose legacy count is an exact multiple of the page size needs
     // one empty scan to prove it is done, and that scan moves the watermark.
     const exact = makeDbFile()
-    for (let n = 1; n <= 6; n++) await appendProbe(exact, 1, n)
+    appendProbes(exact, 1, 1, 6)
     expect(migrateFactVersions(exact, MIGRATION_ID, [upgrade], 3)).toEqual({ repaired: 6 })
     expect(rows(exact, "probe.fact").map((row) => row.version)).toEqual([2, 2, 2, 2, 2, 2])
     expect(checked(exact)).toEqual([{ position: headPosition(exact), migrationId: MIGRATION_ID }])
     expect(migrateFactVersions(exact, MIGRATION_ID, [upgrade], 3)).toEqual({ repaired: 0 })
   })
 
-  it("examines full unreadable pages once and repairs later candidates without a skip ledger", async () => {
+  it("examines full unreadable pages once and repairs later candidates without a skip ledger", () => {
     const dbFile = makeDbFile()
-    for (let n = 1; n <= 7; n++) await appendProbe(dbFile, 1, n)
+    appendProbes(dbFile, 1, 1, 7)
     const before = rows(dbFile, "probe.fact")
     const visited: unknown[] = []
     const selective: FactUpgrade = {

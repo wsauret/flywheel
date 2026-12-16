@@ -2,7 +2,7 @@
  *  global skill store is allowed to enumerate, and which persisted records
  *  still decode. */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -41,11 +41,6 @@ function operationArea(globalRoot: string): string {
   return dirname(manifestPath(globalRoot, recordId(0)));
 }
 
-beforeEach(() => {
-  rmSync(TMP, { recursive: true, force: true });
-  mkdirSync(operationArea(GLOBAL_ROOT), { recursive: true });
-});
-
 afterEach(() => {
   rmSync(TMP, { recursive: true, force: true });
 });
@@ -72,6 +67,7 @@ describe("an operation is named by the confirmation that authorized it", () => {
 
 describe("the recovery walk enumerates records, not directory entries", () => {
   it("returns the record ids of the area, ascending, and nothing else", () => {
+    mkdirSync(operationArea(GLOBAL_ROOT), { recursive: true });
     const ids = [recordId(3), recordId(1), recordId(2)];
     for (const id of ids) writeFileSync(join(operationArea(GLOBAL_ROOT), `${id}.json`), "{}");
     // The area holds the working directories of the protocol beside its records,
@@ -87,8 +83,6 @@ describe("the recovery walk enumerates records, not directory entries", () => {
   });
 
   it("reports absent and non-directory areas as having no records", () => {
-    rmSync(TMP, { recursive: true, force: true });
-
     expect(activeOperationIds(GLOBAL_ROOT)).toEqual([]);
     expect(readProposalRecordsQuarantiningUnusable(GLOBAL_ROOT)).toEqual([]);
     expect(readOperationManifest(GLOBAL_ROOT, recordId(0))).toEqual({ kind: "absent" });

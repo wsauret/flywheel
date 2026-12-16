@@ -79,71 +79,32 @@ describe("persistent subprocess", () => {
       else process.env[STRICT_DESCENDANT_SETTLEMENT_VARIABLE] = previous
     }
   })
-  test("admits the persistent supervisor through its retained control channel", async () => {
-    const words: string[] = []
-    let request: Parameters<PosixPersistentSubprocessPlatform["launch"]>[0] | undefined
-    const platform = posixPlatform({
-      launch: async (input) => {
-        request = input
-        return {
-          pid: 42,
-          exited: new Promise<number>(() => {}),
-          control: { drained: Promise.resolve(), write: async (word) => { words.push(word) }, close: async () => {} },
-          unref: () => {},
-        }
-      },
-    })
-
-    await launchPersistentSubprocess(command, { platform })
-
-    expect(request?.command).toContain("--lifetime")
-    expect(request?.command).toContain("persistent")
-    expect(words).toEqual(["go"])
-    // The supervisor is a container of its own, so a stop reaches what it
-    // started by its own mark, never by the mark of its launcher's container.
-    expect(request?.env?.[CONTAINER_MARK_VARIABLE]).toMatch(/^persistent:/)
-  })
-
-  test("spawns the process in the caller's turn, before any other work can run", async () => {
-    // A client starts the account service and then imports its interface
-    // synchronously. A spawn that waited for a later turn waited for that
-    // whole import, which held the service start back on every cold start.
-    let spawned = false
-    const launched = launchPersistentSubprocess(command, {
-      selfManaged: true,
-      platform: posixPlatform({
-        launch: async () => {
-          spawned = true
-          return { pid: 42, exited: new Promise<number>(() => {}), control: { drained: Promise.resolve(), write: async () => {}, close: async () => {} }, unref: () => {} }
-        },
-      }),
-    })
-
-    expect(spawned).toBe(true)
-    await launched
-  })
-
-  test("persistent stop uses the admitted channel and awaits supervisor settlement", async () => {
+  test("admits the persistent supervisor and awaits settlement on the same channel after stop", async () => {
     const events: string[] = []
     let settle: ((code: number) => void) | undefined
     const exited = new Promise<number>((resolve) => { settle = resolve })
     const drain = Promise.withResolvers<void>()
     const process = await launchPersistentSubprocess(command, {
       platform: posixPlatform({
-        launch: async () => ({
-          pid: 42,
-          exited,
-          control: {
-            drained: drain.promise,
-            write: async (word) => { events.push(word) },
-            close: async () => { events.push("closed") },
-          },
-          unref: () => {},
-        }),
-        waitForSupervisorExit: async (child) => { await child.exited; return true },
+        launch: async (request) => {
+          expect(request.command).toContain("--lifetime")
+          expect(request.command).toContain("persistent")
+          expect(request.env?.[CONTAINER_MARK_VARIABLE]).toMatch(/^persistent:/)
+          return {
+            pid: 42,
+            exited,
+            control: {
+              drained: drain.promise,
+              write: async (word) => { events.push(word) },
+              close: async () => { events.push("closed") },
+            },
+            unref: () => {},
+          }
+        },
       }),
     })
 
+    expect(events).toEqual(["go"])
     const stopping = process.stop()
     await Bun.sleep(0)
     expect(events).toEqual(["go", "stop"])
@@ -253,11 +214,11 @@ describe("persistent subprocess", () => {
     expect(events).toEqual(["go", "closed", "unref"])
   })
 
-  test("a self-managed launch skips the supervisor and admission, and stop signals the process itself", async () => {
+  test("a self-managed process starts immediately without admission and receives stop directly", async () => {
     const events: string[] = []
     let exit: (code: number) => void = () => {}
     const exited = new Promise<number>((resolve) => { exit = resolve })
-    const process = await launchPersistentSubprocess(command, {
+    const launched = launchPersistentSubprocess(command, {
       selfManaged: true,
       platform: posixPlatform({
         launch: async (request) => {
@@ -278,7 +239,9 @@ describe("persistent subprocess", () => {
         },
       }),
     })
-    await Bun.sleep(0)
+    // The account service must start before the caller's synchronous imports.
+    expect(events).toEqual(["launch:bun fixture.ts"])
+    const process = await launched
     expect(events).toEqual(["launch:bun fixture.ts", "control-closed"])
 
     expect(await process.stop()).toBe("terminated")
@@ -332,53 +295,35 @@ describe("persistent subprocess", () => {
     expect(removed).toEqual(["/spool"])
   })
 
-  test("each launch sweeps the spools that earlier launches left behind", async () => {
-    let sweeps = 0
-    await launchPersistentSubprocess(command, { platform: defaultPlatform({ sweepSpools: async () => { sweeps += 1 } }) })
-
-    expect(sweeps).toBe(1)
-  })
-
   test("refuses an unsupported host before creating a spool or launching", async () => {
     const platform = { kind: "unsupported" } as const
 
     await expect(launchPersistentSubprocess(command, { platform })).rejects.toThrow("persistent processes are not supported")
   })
 
-  test("launches in an isolated session with retained owner-only spools and no stdin", async () => {
+  test("sweeps old spools at isolated launch and reports process metadata through exit", async () => {
+    const exit = Promise.withResolvers<number>()
+    let sweeps = 0
     let request: Parameters<WindowsPersistentSubprocessPlatform["launch"]>[0] | undefined
     const platform = defaultPlatform({
       launch: async (input) => {
         request = input
-        return { pid: 42, exited: new Promise<number>(() => {}), unref: () => {} }
+        return { pid: 42, exited: exit.promise, unref: () => {} }
       },
-      inspect: async () => ({ kind: "process", identity: "42:born" }),
-      spoolBytes: (path) => path.endsWith("stdout") ? 12 : 4,
+      sweepSpools: async () => { sweeps += 1 },
       now: () => 1_000,
     })
 
     const process = await launchPersistentSubprocess(command, { platform })
 
     expect(request).toEqual({ command, cwd: undefined, env: undefined, stdin: "ignore", stdoutFd: 7, stderrFd: 8, detached: true })
+    expect(sweeps).toBe(1)
     expect(process.pid).toBe(42)
     expect(process.spool).toEqual({ directory: "/spool", stdoutPath: "/spool/stdout", stderrPath: "/spool/stderr" })
     expect(process.metadata()).toEqual({ startedAtMs: 1_000, status: "running", stdoutBytes: 12, stderrBytes: 4 })
-  })
 
-  test("reports terminal status without reading spool contents", async () => {
-    let exit: ((code: number) => void) | undefined
-    const exited = new Promise<number>((resolve) => { exit = resolve })
-    const platform = defaultPlatform({
-      launch: async () => ({ pid: 42, exited, unref: () => {} }),
-      inspect: async () => ({ kind: "process", identity: "42:born" }),
-      spoolBytes: () => 0,
-      now: () => 2_000,
-    })
-    const process = await launchPersistentSubprocess(command, { platform })
-
-    exit?.(0)
-    await exited
-
+    exit.resolve(0)
+    await exit.promise
     expect(process.metadata().status).toBe("exited")
   })
 

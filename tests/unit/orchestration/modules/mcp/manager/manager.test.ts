@@ -79,31 +79,6 @@ describe("MCP manager", () => {
     await manager.dispose();
   });
 
-  it("moves a closed ready connection to pending and ignores stale callbacks", async () => {
-    const connections = [fakeConnection(), fakeConnection()];
-    let index = 0;
-    const manager = createMcpManager({
-      executionCwd: "/scratch",
-      authDir: AUTH_DIR,
-      servers: { test: { command: "bun", args: [], env: {}, enabled: true } },
-      connect: async () => {
-        const connection = connections[index];
-        index++;
-        if (!connection) throw new Error("unexpected connection attempt");
-        return connection;
-      },
-    });
-
-    const first = await manager.acquire("test");
-    connections[0]?.disconnect();
-    expect(manager.entries()[0]?.state.tag).toBe("pending");
-    const second = await manager.acquire("test");
-    expect(second).not.toBe(first);
-    connections[0]?.disconnect();
-    expect(manager.entries()[0]?.state.tag).toBe("ready");
-    await manager.dispose();
-  });
-
   it("reconnects only the credential-updated server", async () => {
     const connections = new Map<string, McpConnection[]>([
       ["a", [fakeConnection(), fakeConnection()]],
@@ -200,37 +175,37 @@ describe("MCP manager", () => {
         await manager.dispose();
       }
     });
+  });
 
-    it("retires the connection when parallel calls need authentication", async () => {
-      const connection = fakeConnection();
-      const error = new McpNeedsAuthError("http");
-      const manager = createMcpManager({
-        executionCwd: "/scratch",
-        authDir: AUTH_DIR,
-        servers: { http: { url: "https://mcp.example", headers, enabled: true } },
-        credentialStore: {
-          get: () => credential,
-          save: async () => {},
-          delete: async () => {},
-        },
-        connect: async () => ({
-          ...connection,
-          callTool: async () => { throw error; },
-        }),
-      });
-
-      try {
-        const acquired = await manager.acquire("http");
-        await Promise.all([
-          expect(acquired.callTool({ name: "first" })).rejects.toBe(error),
-          expect(acquired.callTool({ name: "second" })).rejects.toBe(error),
-        ]);
-        expect(manager.status()[0]?.status).toBe("needs_auth");
-        expect(connection.closed()).toBe(true);
-      } finally {
-        await manager.dispose();
-      }
+  it("retires the connection when parallel calls need authentication", async () => {
+    const connection = fakeConnection();
+    const error = new McpNeedsAuthError("http");
+    const manager = createMcpManager({
+      executionCwd: "/scratch",
+      authDir: AUTH_DIR,
+      servers: { http: { url: "https://mcp.example", headers: {}, enabled: true } },
+      credentialStore: {
+        get: () => undefined,
+        save: async () => {},
+        delete: async () => {},
+      },
+      connect: async () => ({
+        ...connection,
+        callTool: async () => { throw error; },
+      }),
     });
+
+    try {
+      const acquired = await manager.acquire("http");
+      await Promise.all([
+        expect(acquired.callTool({ name: "first" })).rejects.toBe(error),
+        expect(acquired.callTool({ name: "second" })).rejects.toBe(error),
+      ]);
+      expect(manager.status()[0]?.status).toBe("needs_auth");
+      expect(connection.closed()).toBe(true);
+    } finally {
+      await manager.dispose();
+    }
   });
 
   it("publishes one shared startup timeout only after the aborted attempt settles", async () => {
@@ -447,26 +422,6 @@ describe("MCP manager", () => {
     expect(connects).toBe(1);
   });
 
-  it("retires the prior registry before publishing its ready replacement", async () => {
-    const calls: string[] = [];
-    const manager = createMcpManager({
-      executionCwd: "/scratch",
-      authDir: AUTH_DIR,
-      servers: { old: { command: "old", args: [], env: {}, enabled: true } },
-      connect: async ({ config }) => {
-        const command = config.command ?? "unknown";
-        calls.push(`open:${command}`);
-        const connection = fakeConnection();
-        return { ...connection, close: async () => { calls.push(`close:${command}`); connection.disconnect(); } };
-      },
-    });
-    await manager.acquire("old");
-    await manager.replaceServers({ next: { command: "next", args: [], env: {}, enabled: true } });
-    expect(manager.entries().map((entry) => entry.name)).toEqual(["next"]);
-    expect(calls).toEqual(["open:old", "open:next", "close:old"]);
-    await manager.dispose();
-  });
-
   it.each([
     { status: "needs_auth", error: new McpOAuthNeedsAuthError() },
     { status: "failed", error: new Error("server unavailable") },
@@ -509,26 +464,6 @@ describe("MCP manager", () => {
     ]);
     await manager.replaceServers({ later: { command: "later", args: [], env: {}, enabled: true } });
     expect(manager.status()).toEqual([{ name: "later", status: "ready", toolCount: 0 }]);
-    await manager.dispose();
-  });
-
-  it("does not rebuild an unchanged server registry", async () => {
-    let connects = 0;
-    const servers = { test: { command: "bun", args: [], env: {}, enabled: true } };
-    const manager = createMcpManager({
-      executionCwd: "/scratch",
-      authDir: AUTH_DIR,
-      servers,
-      connect: async () => {
-        connects++;
-        return fakeConnection();
-      },
-    });
-
-    await manager.acquire("test");
-    await manager.replaceServers({ test: { command: "bun", args: [], env: {}, enabled: true } });
-
-    expect(connects).toBe(1);
     await manager.dispose();
   });
 

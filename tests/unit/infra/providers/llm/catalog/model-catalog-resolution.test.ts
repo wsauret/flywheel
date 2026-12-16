@@ -2,7 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { DebugLog } from "../../../../../../src/infra/diagnostics/debug-log.js";
 import type { AuthContext } from "../../../../../../src/infra/providers/auth/auth-context.js";
 import { createAccessProviderSelection, type AccessProviderDefinition } from "../../../../../../src/infra/providers/llm/access/access-provider.js";
-import { groupedOfferingIndex, normalizeResolvedCatalogRows, recordUnresolvedModelRelationships, resolveModelCatalog, type CatalogDiscovery, type CatalogSourceRow, type ModelCatalogContribution, type ResolvedModelCatalog } from "../../../../../../src/infra/providers/llm/catalog/model-catalog-resolution.js";
+import { groupedOfferingIndex, normalizeResolvedCatalogRows, recordUnresolvedModelRelationships, resolveModelCatalog, type CatalogDiscovery, type CatalogSourceRow, type ModelCatalogContribution } from "../../../../../../src/infra/providers/llm/catalog/model-catalog-resolution.js";
 import { validateCanonicalRows } from "../../../../../../src/infra/providers/model-catalog-rows.js";
 import type { CatalogJsonValue } from "../../../../../../src/infra/providers/catalog-model-offering.js";
 import { createModelListingClient, fetchCatalog } from "../../../../../../src/infra/providers/llm/access/model-listing.js";
@@ -42,11 +42,6 @@ test("unresolved relationship diagnostics bound retained IDs", () => {
   }
 });
 
-function resolve(live: CatalogDiscovery, fallback: readonly unknown[] | undefined = bundled): ResolvedModelCatalog {
-  const normalized = fallback === undefined ? undefined : normalizeResolvedCatalogRows(decoded(fallback), contribution.limits);
-  return resolveModelCatalog({ authenticated: true, live, canonicalFallback: normalized?.kind === "valid" ? normalized.rows : undefined, contribution });
-}
-
 describe("model catalog resolution", () => {
   test("passes canonical-shaped raw rows through the exact provider decoder", () => {
     const decoderCalls: unknown[] = [];
@@ -66,14 +61,13 @@ describe("model catalog resolution", () => {
     expect(resolved).toEqual({ kind: "unavailable", reason: "unusable" });
   });
 
-  test("uses enriched first-party rows before eligible models.dev fallback", () => {
-    expect(resolve({ kind: "rows", rows: [row("live")] })).toEqual({ kind: "catalog", provenance: "first-party", liveOutcome: "valid", rows: [{ modelId: "live", offerings: [{ wireModelId: "live", metadata: null, dataUse: "standard" }] }] });
-    for (const reason of ["http", "timeout", "transport", "malformed", "oversized"] as const) {
-      expect(resolve({ kind: "failed", reason })).toMatchObject({ kind: "catalog", provenance: "models-dev-bundled", liveOutcome: "discovery-failed" });
-    }
+  test("serves bundled rows for failed, empty or unusable discovery", () => {
+    const fallback = normalizeResolvedCatalogRows(decoded(bundled), contribution.limits);
+    if (fallback.kind !== "valid") throw new Error("fixture rows must be valid");
+    const resolve = (live: CatalogDiscovery) => resolveModelCatalog({ authenticated: true, live, canonicalFallback: fallback.rows, contribution });
     expect(resolve({ kind: "rows", rows: [] })).toMatchObject({ kind: "catalog", provenance: "models-dev-bundled", liveOutcome: "empty" });
     expect(resolve({ kind: "rows", rows: [row("")] })).toMatchObject({ kind: "catalog", provenance: "models-dev-bundled", liveOutcome: "unusable" });
-    expect(resolve({ kind: "failed", reason: "transport" })).toMatchObject({ rows: [
+    expect(resolve({ kind: "failed", reason: "transport" })).toMatchObject({ kind: "catalog", provenance: "models-dev-bundled", liveOutcome: "discovery-failed", rows: [
       { modelId: "bundled", offerings: [{ wireModelId: "bundled", metadata: null, dataUse: "standard" }] },
       { modelId: "blocked-model", offerings: [{ wireModelId: "blocked-model", metadata: null, dataUse: "standard" }] },
       { modelId: "wrong-family-model", offerings: [{ wireModelId: "wrong-family-model", metadata: null, dataUse: "standard" }] },
@@ -111,30 +105,6 @@ describe("model catalog resolution", () => {
     });
   });
 
-  test("keeps provider model metadata authoritative over models.dev metadata", () => {
-    const provider = providerModelInfo({
-      provider: "openai",
-      id: "gpt-next",
-      modelFamily: "provider",
-      releaseDate: "2026-09-22",
-      pricing: { status: "unavailable", reason: "missing-rate-card" },
-    });
-    const fallback = modelInfo("openai", "gpt-next", "fallback", 9, 99, "2026-09-01");
-    const outcome = resolveModelCatalog({
-      authenticated: true,
-      live: { kind: "decoded-rows", rows: [{ modelId: "gpt-next", wireModelId: "gpt-next", metadata: { source: "provider" }, resolvedMetadata: provider }] },
-      canonicalFallback: [{
-        modelId: "gpt-next",
-        offerings: [{ wireModelId: "gpt-next", metadata: { source: "models.dev" }, dataUse: "standard", resolvedMetadata: fallback }],
-      }],
-      contribution,
-    });
-    expect(outcome).toMatchObject({
-      kind: "catalog",
-      rows: [{ offerings: [{ metadata: { source: "provider" }, resolvedMetadata: { modelFamily: "provider", releaseDate: "2026-09-22" } }] }],
-    });
-  });
-
   test("keeps valid first-party rows when merged metadata exceeds contribution bounds", () => {
     const constrained = { ...contribution, limits: { ...TEST_CATALOG_LIMITS, metadataNodes: 4 } };
     const outcome = resolveModelCatalog({
@@ -154,7 +124,7 @@ describe("model catalog resolution", () => {
     });
   });
 
-  test("fills omitted provider capabilities but preserves explicit false", () => {
+  test("fills omitted capabilities from models.dev but preserves provider metadata and explicit false", () => {
     const fallback = modelInfo("openai", "gpt-next", "fallback", 9, 99, "2026-09-01", {
       reasoning: true,
       attachment: true,
@@ -162,13 +132,22 @@ describe("model catalog resolution", () => {
     });
     const resolveProvider = (provider: ReturnType<typeof providerModelInfo>) => resolveModelCatalog({
       authenticated: true,
-      live: { kind: "decoded-rows", rows: [{ modelId: "gpt-next", wireModelId: "gpt-next", metadata: null, resolvedMetadata: provider }] },
-      canonicalFallback: [{ modelId: "gpt-next", offerings: [{ wireModelId: "gpt-next", metadata: null, dataUse: "standard", resolvedMetadata: fallback }] }],
+      live: { kind: "decoded-rows", rows: [{ modelId: "gpt-next", wireModelId: "gpt-next", metadata: { source: "provider" }, resolvedMetadata: provider }] },
+      canonicalFallback: [{ modelId: "gpt-next", offerings: [{ wireModelId: "gpt-next", metadata: { source: "models.dev" }, dataUse: "standard", resolvedMetadata: fallback }] }],
       contribution,
     });
-    expect(resolveProvider(providerModelInfo({ provider: "openai", id: "gpt-next" }))).toMatchObject({
+    expect(resolveProvider(providerModelInfo({
+      provider: "openai",
+      id: "gpt-next",
+      modelFamily: "provider",
+      releaseDate: "2026-09-22",
+      pricing: { status: "unavailable", reason: "missing-rate-card" },
+    }))).toMatchObject({
       kind: "catalog",
-      rows: [{ offerings: [{ resolvedMetadata: { reasoning: true, attachment: true, modalities: { input: ["text", "image"] } } }] }],
+      rows: [{ offerings: [{
+        metadata: { source: "provider" },
+        resolvedMetadata: { modelFamily: "provider", releaseDate: "2026-09-22", reasoning: true, attachment: true, modalities: { input: ["text", "image"] } },
+      }] }],
     });
     expect(resolveProvider(providerModelInfo({
       provider: "openai", id: "gpt-next", reasoning: false, attachment: false, modalities: { input: ["text"], output: ["text"] },
@@ -226,7 +205,6 @@ describe("model catalog resolution", () => {
 
   test("keeps authentication and discovery outcomes explicit", () => {
     expect(resolveModelCatalog({ authenticated: false, live: { kind: "not-attempted" }, canonicalFallback: [], contribution })).toEqual({ kind: "unavailable", reason: "authentication-absent" });
-    expect(resolveModelCatalog({ authenticated: true, live: { kind: "auth-invalid" }, canonicalFallback: undefined, contribution })).toEqual({ kind: "unavailable", reason: "authentication-invalid" });
     expect(resolveModelCatalog({ authenticated: true, live: { kind: "auth-invalid" }, canonicalFallback: [], contribution })).toEqual({ kind: "unavailable", reason: "authentication-invalid" });
     expect(resolveModelCatalog({ authenticated: true, live: { kind: "rows", rows: [] }, canonicalFallback: undefined, contribution })).toEqual({ kind: "unavailable", reason: "empty" });
     expect(resolveModelCatalog({ authenticated: true, live: { kind: "rows", rows: [row("blocked-model")] }, canonicalFallback: undefined, contribution })).toMatchObject({
@@ -248,16 +226,7 @@ describe("model catalog resolution", () => {
     expect(normalizeResolvedCatalogRows(decoded([row("one"), row("two"), row("three"), row("four")]), contribution.limits)).toEqual({ kind: "rejected", reason: "too-many-rows" });
   });
 
-  test("consolidates punctuation aliases without owning discovery diagnostics", () => {
-    const record = spyOn(DebugLog, "record").mockImplementation(() => {});
-    try {
-      expect(normalizeResolvedCatalogRows(decoded([row("gpt-6.1-sol"), row("gpt-6-1-sol")]), contribution.limits)).toEqual({ kind: "valid", rows: [
-        { modelId: "gpt-6.1-sol", offerings: [{ wireModelId: "gpt-6-1-sol", metadata: null, dataUse: "standard" }] },
-      ] });
-      expect(record).not.toHaveBeenCalled();
-    } finally {
-      record.mockRestore();
-    }
+  test("rejects invalid rows and keeps contributor aliases apart from standard routes", () => {
     expect(normalizeResolvedCatalogRows(decoded([row("x".repeat(33))]), contribution.limits)).toEqual({ kind: "rejected", reason: "model-id-too-long" });
     expect(normalizeResolvedCatalogRows(decoded([
       { id: "gpt-6.1-sol", endpoint: "one" },
@@ -273,7 +242,6 @@ describe("model catalog resolution", () => {
         ],
       }],
     });
-    expect(resolve({ kind: "failed", reason: "oversized" })).toMatchObject({ kind: "catalog", provenance: "models-dev-bundled" });
     expect(validateCanonicalRows([{ modelId: "gpt-5\u001b[2J", offerings: [{ wireModelId: "gpt-5", metadata: null, dataUse: "standard" }] }], TEST_CATALOG_LIMITS)).toEqual({ kind: "rejected", reason: "invalid-canonical-row" });
   });
 
@@ -304,7 +272,7 @@ describe("model catalog resolution", () => {
       const normalized = normalizeResolvedCatalogRows(ordered, contribution.limits);
       expect(normalized).toMatchObject({
         kind: "valid",
-        rows: [{ offerings: [{ wireModelId: "gpt-6-1-sol", resolvedMetadata: { provider: "openai", id: "gpt-6-1-sol" } }] }],
+        rows: [{ modelId: "gpt-6.1-sol", offerings: [{ wireModelId: "gpt-6-1-sol", dataUse: "standard", metadata: null, resolvedMetadata: { provider: "openai", id: "gpt-6-1-sol" } }] }],
       });
     }
   });
@@ -317,10 +285,6 @@ describe("model catalog resolution", () => {
       { modelId: older.id, wireModelId: older.id, metadata: null, resolvedMetadata: older },
       { modelId: newer.id, wireModelId: newer.id, metadata: null, resolvedMetadata: newer },
     ];
-    expect(normalizeResolvedCatalogRows(datedRows, contribution.limits)).toMatchObject({
-      kind: "valid",
-      rows: [{ modelId: "claude-opus-4.6", offerings: [{ wireModelId: newer.id, resolvedMetadata: { modelFamily: "newer" } }] }],
-    });
     expect(normalizeResolvedCatalogRows([...datedRows, {
       modelId: stable.id,
       wireModelId: stable.id,
@@ -339,7 +303,7 @@ describe("model catalog resolution", () => {
       rows: [{
         modelId: "claude-opus-4.6",
         offerings: [
-          { wireModelId: newer.id, dataUse: "standard" },
+          { wireModelId: newer.id, dataUse: "standard", resolvedMetadata: { modelFamily: "newer" } },
         ],
       }, {
         modelId: "gpt-6.1-sol",

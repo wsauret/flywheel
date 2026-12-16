@@ -8,7 +8,6 @@ import {
   encodeGuardianFrame,
   guardianTokenMatches,
   newGuardianToken,
-  type GuardianReply,
 } from "../../../../../src/infra/supervision/guardian/process-guardian-protocol.js"
 import { CAPABILITY, GENERATION, adopt, capabilityOf, tokenOf } from "./_guardian-frames.js"
 
@@ -17,31 +16,24 @@ const encoder = new TextEncoder()
 const GUARDIAN_MAX_FRAME_BYTES = 4_096
 
 describe("guardian frame reader", () => {
-  test("refuses a peer that cannot frame within the bound", () => {
+  test("bounds a frame by the bytes the peer sent, not by its code units", () => {
+    const withinBound = "\u00e9".repeat(GUARDIAN_MAX_FRAME_BYTES / 2)
     const reader = createGuardianFrameReader()
 
-    expect(() => reader.push(encoder.encode("x".repeat(GUARDIAN_MAX_FRAME_BYTES + 1)))).toThrow(/frame/i)
+    expect(reader.push(encoder.encode(withinBound))).toEqual([])
+    expect(() => reader.push(encoder.encode("x"))).toThrow(/bound/i)
   })
 
-  test("bounds a frame by the bytes the peer sent, not by its code units", () => {
-    // Two bytes per character: half the bound in characters is exactly the
-    // bound in bytes, and one character more passes it.
-    const withinBound = "\u00e9".repeat(GUARDIAN_MAX_FRAME_BYTES / 2)
-    const pastBound = "\u00e9".repeat(GUARDIAN_MAX_FRAME_BYTES / 2 + 1)
-
-    expect(createGuardianFrameReader().push(encoder.encode(withinBound))).toEqual([])
-    expect(() => createGuardianFrameReader().push(encoder.encode(pastBound))).toThrow(/bound/i)
-  })
-
-  test("carries a multibyte frame through unchanged, however the chunks split it", () => {
+  test("buffers a partial second frame even when the split cuts a multibyte character", () => {
     const reader = createGuardianFrameReader()
     const frame = '{"v":1,"kind":"release","token":"caf\u00e9-\u6f22"}'
-    const bytes = encoder.encode(`${frame}\n`)
+    const first = '{"v":1,"kind":"ready","pid":9}'
+    const bytes = encoder.encode(`${first}\n${frame}\n`)
     // Inside the two bytes of the accented character, so a chunk boundary that
     // falls mid-character must not decode as anything yet.
-    const cut = encoder.encode('{"v":1,"kind":"release","token":"caf\u00e9').length - 1
+    const cut = bytes.indexOf(0xc3) + 1
 
-    expect(reader.push(bytes.subarray(0, cut))).toEqual([])
+    expect(reader.push(bytes.subarray(0, cut))).toEqual([first])
     expect(reader.push(bytes.subarray(cut))).toEqual([frame])
   })
 
@@ -57,59 +49,29 @@ describe("guardian frame reader", () => {
 
     expect(() => reader.push(encoder.encode(`${oversized}\n{"v":1,"kind":"ready","pid":9}\n`))).toThrow(/bound/i)
   })
-
-  test("keeps an unterminated suffix pending until its terminator arrives", () => {
-    const reader = createGuardianFrameReader()
-
-    expect(reader.push(encoder.encode('{"v":1,"kind":"ready","pid":9}\n{"v":1,"kind":'))).toEqual(['{"v":1,"kind":"ready","pid":9}'])
-    expect(reader.push(encoder.encode('"released","token":"a"}\n'))).toEqual(['{"v":1,"kind":"released","token":"a"}'])
-  })
 })
 
 describe("guardian frame codec", () => {
-  test("round-trips every request and reply frame", () => {
+  test("round-trips adoption with and without a stop hold", () => {
     const decoded = decodeGuardianRequest(encodeGuardianFrame(adopt(7, "owned:1", 321)).trim())
 
     expect(decoded).toMatchObject({ v: 1, kind: "adopt", id: 7, generation: GENERATION, token: "owned:1", pid: 321, stopHold: null })
     const held = adopt(8, "owned:2", 322, GENERATION, CAPABILITY, { path: "/config/.oauth_refresh.lock", boundMs: 35_000 })
     expect(decodeGuardianRequest(encodeGuardianFrame(held).trim())).toMatchObject({ kind: "adopt", stopHold: { path: "/config/.oauth_refresh.lock", boundMs: 35_000 } })
     expect(decoded && "capability" in decoded ? tokenOf(decoded.capability) : undefined).toBe(tokenOf(CAPABILITY))
-    for (const reply of [
-      { v: 1, kind: "ready", id: 1, pid: 42 },
-      { v: 1, kind: "opened", id: 2, generation: GENERATION },
-      { v: 1, kind: "closed", id: 3, generation: GENERATION, remaining: 0 },
-      { v: 1, kind: "rejected", id: 4, reason: "unauthorized" },
-      { v: 1, kind: "rejected", id: 5, reason: "container-unproven" },
-    ] satisfies GuardianReply[]) {
-      expect(decodeGuardianReply(encodeGuardianFrame(reply).trim())).toEqual(reply)
-    }
   })
 
-  test("keeps the capability out of everything but the control pipe", () => {
-    const frame = adopt(1, "owned:1", 321)
-    const secret = tokenOf(CAPABILITY)
-
-    // Whatever holds a frame - a log line, an error, a snapshot - holds the
-    // wrapper, and the wrapper does not print the secret. Only the encoder,
-    // whose output is the private pipe, unwraps it.
-    expect(JSON.stringify(frame)).not.toContain(secret)
-    expect(String(frame.capability)).not.toContain(secret)
-    expect(encodeGuardianFrame(frame)).toContain(secret)
-  })
-
-  test("generates a capability nothing but the pipe can read", () => {
+  test("exposes a capability only on the control pipe and refuses it after erasure", () => {
     const capability = newGuardianToken()
-    const wire: unknown = JSON.parse(encodeGuardianFrame({ v: 1, kind: "hello", id: 1, capability }))
-    const token = typeof wire === "object" && wire !== null && "capability" in wire ? String(wire.capability) : ""
+    const frame = adopt(1, "owned:1", 321, GENERATION, capability)
+    const token = tokenOf(capability)
 
     expect(token).toMatch(/^[A-Za-z0-9]{40}$/)
     expect(String(capability)).not.toContain(token)
-    expect(JSON.stringify({ capability })).not.toContain(token)
-  })
+    expect(JSON.stringify(frame)).not.toContain(token)
+    expect(encodeGuardianFrame(frame)).toContain(token)
 
-  test("erases a capability, so what it guarded can never be offered or read again", () => {
-    const capability = newGuardianToken()
-    const offered = capabilityOf(tokenOf(capability))
+    const offered = capabilityOf(token)
     expect(guardianTokenMatches(capability, offered)).toBe(true)
 
     destroyGuardianToken(capability)
@@ -146,7 +108,7 @@ describe("guardian frame codec", () => {
   })
 
   test("rejects a frame missing a key its kind requires", () => {
-    expect(decodeGuardianRequest('{"v":1,"kind":"adopt","id":1,"capability":"c","generation":"g","token":"a"}')).toBeUndefined()
+    expect(decodeGuardianRequest('{"v":1,"kind":"adopt","id":1,"capability":"c","generation":"g","token":"a","stopHold":null}')).toBeUndefined()
     expect(decodeGuardianRequest('{"v":1,"kind":"adopt","id":1,"capability":"c","generation":"g","token":"a","pid":9}')).toBeUndefined()
     expect(decodeGuardianReply('{"v":1,"kind":"rejected","id":1}')).toBeUndefined()
   })

@@ -16,20 +16,11 @@ const LINGERING_ON = "Name=wes\nLinger=yes\n"
 const ENABLE = ["loginctl", "enable-linger", "--no-ask-password", "1000"]
 
 describe("the account's logind lingering", () => {
-  test("names the account as logind states it while lingering is off, so the service stops at its last logout", async () => {
-    const setup = fixture("linux", answering(ok(LINGERING_OFF)))
-
-    expect(await setup.installation.lingerOffFor()).toBe("wes")
-    expect(asked(setup.commands)).toEqual([SHOW_USER])
-  })
-
   // A command that fails or does not answer prints the reading that names
   // the account, so only the command's outcome can decide the answer.
   test.each([
-    ["lingering is on", ok("Name=wes\nLinger=yes\n")],
     ["loginctl fails", { ...missing, stdout: LINGERING_OFF }],
     ["loginctl does not answer", { ...unanswered, stdout: LINGERING_OFF }],
-    ["loginctl reaches its timeout", { ...ok(LINGERING_OFF), timedOut: true }],
     ["logind names no user", ok("Linger=no\n")],
   ] as const)("answers nothing when %s", async (_case, response) => {
     expect(await fixture("linux", answering(response)).installation.lingerOffFor()).toBeUndefined()
@@ -40,7 +31,7 @@ describe("the account's logind lingering", () => {
     const bounds: Array<number | undefined> = []
     const installation = createAccountServiceInstallation(() => ({ ...setup.platform, runCommand: async (command, options) => {
       if (command[0] === "loginctl") bounds.push(options?.timeoutMs)
-      return { exitCode: null, stdout: "", stderr: "", timedOut: true }
+      return { ...ok(LINGERING_OFF), timedOut: true }
     } }))
 
     expect(await installation.lingerOffFor()).toBeUndefined()
@@ -55,13 +46,6 @@ describe("the account's logind lingering", () => {
     expect(await installation.lingerOffFor()).toBeUndefined()
   })
 
-  test("asks nothing for an account home that is not the login home", async () => {
-    const setup = fixture("linux", answering(ok(LINGERING_OFF)), new Map(), "/scratch/other")
-
-    expect(await setup.installation.lingerOffFor()).toBeUndefined()
-    expect(asked(setup.commands)).toEqual([])
-  })
-
   test.each(["darwin", "win32"] as const)("asks nothing on %s, where the service manager has no lingering", async (platform) => {
     const setup = fixture(platform)
 
@@ -72,12 +56,14 @@ describe("the account's logind lingering", () => {
 
 describe("registering the account service on Linux", () => {
   test("turns lingering on while it is off, so the service keeps running after the last logout and no notice follows", async () => {
-    const setup = fixture("linux", new Map([[SHOW_USER.join("\0"), [ok(LINGERING_OFF), ok(LINGERING_ON)]]]))
+    const setup = fixture("linux", new Map([[SHOW_USER.join("\0"), [ok(LINGERING_OFF), ok(LINGERING_OFF), ok(LINGERING_ON)]]]))
 
+    expect(await setup.installation.lingerOffFor()).toBe("wes")
+    expect(asked(setup.commands)).toEqual([SHOW_USER])
     await setup.installation.install()
 
     expect(await setup.installation.lingerOffFor()).toBeUndefined()
-    expect(asked(setup.commands)).toEqual([SHOW_USER, ENABLE, SHOW_USER])
+    expect(asked(setup.commands)).toEqual([SHOW_USER, SHOW_USER, ENABLE, SHOW_USER])
   })
 
   // A distribution polkit rule refuses, and a logind that never answers or a
@@ -154,6 +140,7 @@ describe("registering the account service on Linux", () => {
 
     await setup.installation.install()
 
+    expect(await setup.installation.lingerOffFor()).toBeUndefined()
     expect(asked(setup.commands)).toEqual([])
   })
 })

@@ -54,9 +54,10 @@ describe("AuthModal list scrolling", () => {
       expect(selected.height).toBeGreaterThan(0)
       expect(selected.y).toBeGreaterThanOrEqual(scroll.viewport.y)
       expect(selected.y + selected.height).toBeLessThanOrEqual(scroll.viewport.y + scroll.viewport.height)
-      expect(result.captureCharFrame()).toContain(">")
+      const frame = result.captureCharFrame()
+      expect(frame).toContain(">")
       // The footer wraps whole hints, and the frame keeps its bottom border on screen (PI-INTERACTION-192).
-      if (height >= 24) for (const shown of ["╰", ...listFooter(harness.modal.authRows(), cursor).flatMap((row) => row.split(/ · | {2,}/))]) expect(result.captureCharFrame()).toContain(shown)
+      if (height >= 24) for (const shown of ["╰", ...listFooter(harness.modal.authRows(), cursor).flatMap((row) => row.split(/ · | {2,}/))]) expect(frame).toContain(shown)
       for (let index = cursor - 1; index >= 0; index--) {
         const row = harness.modal.authRows()[index]!
         if (row.kind !== "heading" && row.kind !== "provider-group") break
@@ -293,7 +294,6 @@ describe("AuthModal provider settings", () => {
       const frame = result.captureCharFrame()
       expect(frame).toContain("Status   Needs attention · reconnect to continue")
       expect(frame).toContain("Catalog  Authentication invalid · Discovery timed out")
-      expect(frame).toContain("Discovery timed out")
       expect(frame).not.toContain("Status   Active")
     } finally {
       result.renderer.destroy()
@@ -405,27 +405,30 @@ describe("AuthModal attention footers", () => {
     const multi = { ...singleton, id: "chatgpt" as const, kind: "subscription" as const, source: "oauth" as const, loginMethod: "browser-auth" as const, accounts: [account, { ...account, instanceId: "other" }] }
     // An external login names each account by its email and takes no label, so its account row offers no rename.
     const external = { ...multi, id: "claude_agent_sdk" as const, label: "Anthropic Subscription", loginProgram: "Example CLI" }
-    const singletonRows = buildAuthRows([singleton])
-    const multiRows = buildAuthRows([multi])
-    const externalRows = buildAuthRows([external])
-    const singletonResult = await testRender(() => createComponent(ThemeProvider, { mode: "dark", get children() { return createComponent(AuthModal, { onAnswerLoginQuestion: () => {}, view: { kind: "list" }, rows: singletonRows, cursor: 1, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp }) } }), { width: 80, height: 20 })
-    const multiResult = await testRender(() => createComponent(ThemeProvider, { mode: "dark", get children() { return createComponent(AuthModal, { onAnswerLoginQuestion: () => {}, view: { kind: "list" }, rows: multiRows, cursor: 2, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp }) } }), { width: 80, height: 20 })
-    const externalResult = await testRender(() => createComponent(ThemeProvider, { mode: "dark", get children() { return createComponent(AuthModal, { onAnswerLoginQuestion: () => {}, view: { kind: "list" }, rows: externalRows, cursor: 2, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp }) } }), { width: 80, height: 20 })
+    const rows = buildAuthRows([singleton, multi, external])
+    const [cursor, setCursor] = createSignal(1)
+    const result = await testRender(() => createComponent(ThemeProvider, {
+      mode: "dark",
+      get children() {
+        return createComponent(AuthModal, { onAnswerLoginQuestion: noOp, view: { kind: "list" }, rows, get cursor() { return cursor() }, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp })
+      },
+    }), { width: 80, height: 20 })
     try {
-      await singletonResult.renderOnce()
-      await multiResult.renderOnce()
-      await externalResult.renderOnce()
-      expect(singletonResult.captureCharFrame()).toContain("enter provider settings")
-      expect(singletonResult.captureCharFrame()).toContain("d disconnect")
-      expect(singletonResult.captureCharFrame()).not.toContain("r rename")
-      expect(singletonResult.captureCharFrame()).not.toContain("a add")
-      expect(multiResult.captureCharFrame()).toContain("enter provider settings  r rename  d disconnect  a add")
-      expect(externalResult.captureCharFrame()).toContain("enter provider settings  d disconnect  a add")
-      expect(externalResult.captureCharFrame()).not.toContain("r rename")
+      await result.renderOnce()
+      const frame = result.captureCharFrame()
+      expect(frame).toContain("enter provider settings")
+      expect(frame).toContain("d disconnect")
+      expect(frame).not.toContain("r rename")
+      expect(frame).not.toContain("a add")
+      setCursor(rows.findIndex((row) => row.kind === "account" && row.option.id === multi.id))
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("enter provider settings  r rename  d disconnect  a add")
+      setCursor(rows.findIndex((row) => row.kind === "account" && row.option.id === external.id))
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("enter provider settings  d disconnect  a add")
+      expect(result.captureCharFrame()).not.toContain("r rename")
     } finally {
-      singletonResult.renderer.destroy()
-      multiResult.renderer.destroy()
-      externalResult.renderer.destroy()
+      result.renderer.destroy()
     }
   })
 
@@ -470,16 +473,20 @@ describe("AuthModal subscription rows", () => {
     group: "model" as const,
   })
 
-  it("aligns grouped and singleton providers at the same root column", async () => {
+  it("aligns providers and offers rename on their nested account rows", async () => {
     const singleton = { id: "anthropic_api" as const, label: "Anthropic API Key", kind: "singleton" as const, source: "stored_key" as const, expired: false, loginMethod: "api-key" as const, modelSelectionAvailable: true, accounts: [], capabilityAccounts: [], group: "model" as const }
     const rows = buildAuthRows([singleton, option([account("account-1", "personal"), account("account-2", "work")])])
     const result = await testRender(() => createComponent(ThemeProvider, {
       mode: "dark",
-      get children() { return createComponent(AuthModal, { onAnswerLoginQuestion: () => {}, view: { kind: "list" }, rows, cursor: 1, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp }) },
+      get children() { return createComponent(AuthModal, { onAnswerLoginQuestion: () => {}, view: { kind: "list" }, rows, cursor: 3, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp }) },
     }), { width: 80, height: 20 })
     try {
       await result.renderOnce()
-      const lines = result.captureCharFrame().split("\n")
+      const frame = result.captureCharFrame()
+      expect(frame).toContain("└ personal")
+      expect(frame).toContain("└ work")
+      expect(frame).toContain("r rename")
+      const lines = frame.split("\n")
       const singletonColumn = lines.find((line) => line.includes(singleton.label))?.indexOf(singleton.label)
       const groupedColumn = lines.find((line) => line.includes("ChatGPT Subscription"))?.indexOf("ChatGPT Subscription")
       const accountColumn = lines.find((line) => line.includes("personal"))?.indexOf("personal")
@@ -515,32 +522,6 @@ describe("AuthModal subscription rows", () => {
       expect(frame).toContain("d disconnect  a add")
       expect(frame).toContain("enter provider settings")
       expect(frame).not.toContain("enter adjust models")
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
-  it("renders nested account rows after a second subscription is added", async () => {
-    const rows = buildAuthRows([option([account("account-1", "legacy"), account("account-2", "work")])])
-    const result = await testRender(() => createComponent(ThemeProvider, {
-      mode: "dark",
-      get children() {
-        return createComponent(AuthModal, { onAnswerLoginQuestion: () => {},
-          view: { kind: "list" },
-          rows,
-          cursor: 2,
-          inputPresentation: EMPTY_PRESENTATION,
-          onSelect: noOp,
-          onClose: noOp,
-        })
-      },
-    }), { width: 80, height: 20 })
-    try {
-      await result.renderOnce()
-      const frame = result.captureCharFrame()
-      expect(frame).toContain("└ legacy")
-      expect(frame).toContain("└ work")
-      expect(frame).toContain("r rename")
     } finally {
       result.renderer.destroy()
     }

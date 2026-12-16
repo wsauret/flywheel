@@ -17,6 +17,9 @@ const HOME = join(TMP, "home");
 // project's root, and the account data root inside the test's own home.
 const DIRS = { projectRoot: CWD, userDataRoot: join(HOME, ".flywheel") };
 
+// The store resolves live packages through their canonical directories.
+const underTmp = (path: string): string => path.replace(realpathSync(TMP), TMP);
+
 const AGENT: SkillWriteOrigin = { kind: "agent", sessionId: "sess-1" };
 const REVIEW = (...loaded: string[]): SkillWriteOrigin => ({ kind: "review", reviewRunId: "rev-1", loadedSkillIds: new Set(loaded) });
 
@@ -68,22 +71,29 @@ beforeEach(() => {
 });
 
 describe("a planned save", () => {
-  it("creates a managed package with composed frontmatter and provenance", async () => {
-    const result = await mutate(config(), AGENT, {
-      kind: "save",
-      name: "provider-quirks",
-      description: "Use when handling provider quirks in this workspace.",
-      body: "# Provider quirks\n\nDo the thing.",
-      reach: "project",
-    });
+  it("rewrites a managed skill without losing the original creation provenance", async () => {
+    const created = await mutate(config(), AGENT, { kind: "save", name: "umbrella", description: "Use for umbrella work.", body: "v1", reach: "project" });
 
-    expect(result.kind).toBe("written");
+    if (created.kind !== "written") throw new Error("expected written");
+    expect(created.action).toBe("created");
+    const path = join(CWD, ".flywheel", "skills", "umbrella", SKILL_FILE);
+    const initial = readFileSync(path, "utf8");
+    expect(initial).toContain("managed: flywheel");
+    expect(initial).toContain('createdBy: "sess-1"');
+    expect(config().registry().skills.get("umbrella")?.managed).toBe("flywheel");
+    const description = `Use for umbrella work, ${"expanded ".repeat(30)}`.trim();
+    const result = await mutate(config(), { kind: "agent", sessionId: "sess-2" }, { kind: "save", name: "umbrella", description, body: "v2" });
+
     if (result.kind !== "written") throw new Error("expected written");
-    expect(result.action).toBe("created");
-    const file = readFileSync(join(CWD, ".flywheel", "skills", "provider-quirks", SKILL_FILE), "utf8");
-    expect(file).toContain("managed: flywheel");
+    expect(result.action).toBe("updated");
+    // The creation budget does not bind a rewrite, and the catalog renders
+    // the whole description, so a long rewrite carries no caveat.
+    expect(result).not.toHaveProperty("warning");
+    expect(config().registry().skills.get("umbrella")?.trigger).toBe(description);
+    const file = readFileSync(path, "utf8");
     expect(file).toContain('createdBy: "sess-1"');
-    expect(config().registry().skills.get("provider-quirks")?.managed).toBe("flywheel");
+    expect(file).toContain('updatedBy: "sess-2"');
+    expect(file).toContain("v2");
   });
 
   it("rejects session-artifact names and over-budget new descriptions", async () => {
@@ -98,25 +108,6 @@ describe("a planned save", () => {
     if (longDescription.kind !== "refused") throw new Error("expected refused");
     expect(longDescription.error).toContain("60-char catalog budget");
   });
-
-  it("rewrites an existing managed skill, preserving creation provenance", async () => {
-    await mutate(config(), AGENT, { kind: "save", name: "umbrella", description: "Use for umbrella work.", body: "v1", reach: "project" });
-    const description = `Use for umbrella work, ${"expanded ".repeat(30)}`.trim();
-    const result = await mutate(config(), { kind: "agent", sessionId: "sess-2" }, { kind: "save", name: "umbrella", description, body: "v2" });
-
-    expect(result.kind).toBe("written");
-    if (result.kind !== "written") throw new Error("expected written");
-    expect(result.action).toBe("updated");
-    // The creation budget does not bind a rewrite, and the catalog renders
-    // the whole description, so a long rewrite carries no caveat.
-    expect(result).not.toHaveProperty("warning");
-    expect(config().registry().skills.get("umbrella")?.trigger).toBe(description);
-    const file = readFileSync(join(CWD, ".flywheel", "skills", "umbrella", SKILL_FILE), "utf8");
-    expect(file).toContain('createdBy: "sess-1"');
-    expect(file).toContain('updatedBy: "sess-2"');
-    expect(file).toContain("v2");
-  });
-
   it("refuses review writes to pinned skills but accepts user-directed agent writes", async () => {
     installSkill("project", "pinned-skill", 'description: Use for pinned work.\nmanaged: user');
 
@@ -211,8 +202,10 @@ describe("support files and patch", () => {
     expect(wrongDir.kind).toBe("refused");
 
     const removed = await mutate(config(), AGENT, { kind: "remove_file", name: "umbrella", path: "references/notes.md" });
-    expect(removed.kind).toBe("written");
-    expect(existsSync(join(CWD, ".flywheel", "skills", "umbrella", "references", "notes.md"))).toBe(false);
+    if (removed.kind !== "written") throw new Error(removed.error);
+    const path = join(CWD, ".flywheel", "skills", "umbrella", "references", "notes.md");
+    expect(existsSync(path)).toBe(false);
+    expect(removed.diff.files.map(file => [underTmp(file.path), file.change])).toEqual([[path, "removed"]]);
   });
 
   it("refuses a support file that would push the package over the one package byte limit", async () => {
@@ -279,7 +272,7 @@ describe("the SKILL.md body budget", () => {
     const section = (n: number, size: number) => `## Section ${n}\n\n${"word ".repeat(Math.max(1, Math.floor(size / 5)))}\n\n`;
     let out = section(1, chars * 0.6) + section(2, chars * 0.3) + section(3, chars * 0.1);
     while (out.length < chars) out += "x";
-    return out.slice(0, chars);
+    return out.slice(0, chars - 1) + "x";
   }
 
   it("refuses a save whose body is over the budget and states the deficit", async () => {
@@ -289,8 +282,7 @@ describe("the SKILL.md body budget", () => {
     if (result.kind !== "refused") throw new Error("expected refused");
     // The exact number to remove, and more than the bare deficit: stopping at
     // the limit leaves the next writer immediately over it again.
-    expect(result.error).toMatch(/Remove at least [\d,]+ characters/u);
-    expect(result.error).toContain("plus 500");
+    expect(result.error).toContain("Remove at least 1,000 characters from the body: 500 to reach the limit, plus 500");
     // The one thing it must never read as: remove the skill.
     expect(result.error).toContain("Never remove the skill.");
     // The brief's shape, not prose: what to keep, and how to check the result.
@@ -298,6 +290,8 @@ describe("the SKILL.md body budget", () => {
     expect(result.error).toContain("CHECK BEFORE YOU SEND");
     // Making room is not the only move: what is already there may be wrong.
     expect(result.error).toContain("CORRECTING RATHER THAN ADDING");
+    expect(result.error).toContain("## Section 1");
+    expect(result.error).toContain("references/");
     expect(existsSync(join(CWD, ".flywheel", "skills", "swollen"))).toBe(false);
   });
 
@@ -307,21 +301,7 @@ describe("the SKILL.md body budget", () => {
     expect(result.kind).toBe("written");
   });
 
-  it("names the largest sections, so the writer knows what to demote", async () => {
-    const result = await mutate(config(), AGENT, { kind: "save", name: "sectioned", description: "Use for sectioned work.", body: body(SKILL_BODY_BUDGET_CHARS + 500), reach: "project" });
-
-    if (result.kind !== "refused") throw new Error("expected refused");
-    expect(result.error).toContain("## Section 1");
-  });
-
-  it("tells the writer to demote before deleting", async () => {
-    const result = await mutate(config(), AGENT, { kind: "save", name: "guided", description: "Use for guided work.", body: body(SKILL_BODY_BUDGET_CHARS + 500), reach: "project" });
-
-    if (result.kind !== "refused") throw new Error("expected refused");
-    expect(result.error).toContain("references/");
-  });
-
-  it("lets an over-budget package shrink but never grow: the ratchet", async () => {
+  it("lets an over-budget package shrink or be archived but never grow", async () => {
     // Installed directly, the way a package that predates the budget exists.
     installSkill("project", "legacy", "description: \"Use for legacy work.\"\nmanaged: flywheel", body(SKILL_BODY_BUDGET_CHARS + 2_000));
 
@@ -332,29 +312,13 @@ describe("the SKILL.md body budget", () => {
 
     const shrunk = await mutate(config(), AGENT, { kind: "patch", name: "legacy", oldString: "## Section 1", newString: "## S1" });
     expect(shrunk.kind).toBe("written");
-  });
 
-  it("leaves archive alone, because removing content cannot bloat a body", async () => {
-    installSkill("project", "retiring", "description: \"Use for retiring work.\"\nmanaged: flywheel", body(SKILL_BODY_BUDGET_CHARS + 2_000));
-
-    expect((await mutate(config(), AGENT, { kind: "archive", name: "retiring" })).kind).toBe("written");
+    // The shorter heading still leaves this legacy body over budget.
+    expect((await mutate(config(), AGENT, { kind: "archive", name: "legacy" })).kind).toBe("written");
   });
 });
 
-describe("archive and restore", () => {
-  it("round-trips a package through the archive, invisible to admission in between", async () => {
-    await mutate(config(), AGENT, { kind: "save", name: "umbrella", description: "Use for umbrella work.", body: "Body.", reach: "project" });
-
-    const archived = await mutate(config(), AGENT, { kind: "archive", name: "umbrella" });
-    expect(archived.kind).toBe("written");
-    expect(config().registry().skills.has("umbrella")).toBe(false);
-    expect(existsSync(join(CWD, ".flywheel", "skills", ".archive", "umbrella", SKILL_FILE))).toBe(true);
-
-    const restored = await restoreSkill(config(), AGENT, { name: "umbrella" });
-    expect(restored.kind).toBe("written");
-    expect(config().registry().skills.has("umbrella")).toBe(true);
-  });
-
+describe("archive restrictions", () => {
   it("refuses a review archive without a real absorbedInto target", async () => {
     await mutate(config(), AGENT, { kind: "save", name: "duplicate-skill", description: "Use for dup work.", body: "Body.", reach: "project" });
     await mutate(config(), AGENT, { kind: "save", name: "umbrella", description: "Use for umbrella work.", body: "Body.", reach: "project" });
@@ -571,11 +535,6 @@ describe("a plan rejects recognized credential values", () => {
 describe("the diff a write captures", () => {
   const projectDir = (name: string): string => join(ownedSkillStoreDirs(DIRS).project, name);
 
-  /** The store resolves a live package through its canonical directory, so a
-   *  diff of a temporary tree names the realpath. Comparing under one root
-   *  keeps these tests about the diff and not about /tmp symlinks. */
-  const underTmp = (path: string): string => path.replace(realpathSync(TMP), TMP);
-
   const currentDiff = (result: SkillStoreResult) => {
     if (result.kind !== "written" || !result.diff) throw new Error("expected current mutation diff");
     return result.diff;
@@ -584,19 +543,15 @@ describe("the diff a write captures", () => {
   const changes = (result: { diff: { files: readonly { path: string; change: string }[] } }): [string, string][] =>
     result.diff.files.map((file) => [underTmp(file.path), file.change]);
 
-  it("captures a created package as an addition of the file it wrote", async () => {
-    const result = await mutate(config(), AGENT, { kind: "save", name: "diffed", description: "Use for diffed work.", body: "Step one.", reach: "project" });
+  it("captures the initial addition and only the modified file on a later patch", async () => {
+    const saved = await mutate(config(), AGENT, { kind: "save", name: "diffed", description: "Use for diffed work.", body: "Step one.", reach: "project" });
+    const addition = currentDiff(saved);
+    expect(addition.omissions).toEqual([]);
+    expect(changes({ diff: addition })).toEqual([[join(projectDir("diffed"), SKILL_FILE), "added"]]);
+    const [added] = addition.files;
+    if (!added) throw new Error("expected one file diff");
+    expect(added.unifiedDiff).toContain("+Step one.");
 
-    const diff = currentDiff(result);
-    expect(diff.omissions).toEqual([]);
-    expect(changes({ diff })).toEqual([[join(projectDir("diffed"), SKILL_FILE), "added"]]);
-    const [file] = diff.files;
-    if (!file) throw new Error("expected one file diff");
-    expect(file.unifiedDiff).toContain("+Step one.");
-  });
-
-  it("captures a patch as the planned before and after, and says nothing about the files it left alone", async () => {
-    await mutate(config(), AGENT, { kind: "save", name: "diffed", description: "Use for diffed work.", body: "Step one.", reach: "project" });
     await mutate(config(), AGENT, { kind: "support_file", name: "diffed", path: "references/notes.md", content: "Notes.\n" });
 
     const result = await mutate(config(), AGENT, { kind: "patch", name: "diffed", oldString: "Step one.", newString: "Phase one." });
@@ -609,17 +564,7 @@ describe("the diff a write captures", () => {
     expect(file.unifiedDiff).toContain("+Phase one.");
   });
 
-  it("captures a removed support file as a removal", async () => {
-    await mutate(config(), AGENT, { kind: "save", name: "diffed", description: "Use for diffed work.", body: "Body.", reach: "project" });
-    await mutate(config(), AGENT, { kind: "support_file", name: "diffed", path: "references/notes.md", content: "Notes.\n" });
-
-    const result = await mutate(config(), AGENT, { kind: "remove_file", name: "diffed", path: "references/notes.md" });
-
-    const diff = currentDiff(result);
-    expect(changes({ diff })).toEqual([[join(projectDir("diffed"), "references/notes.md"), "removed"]]);
-  });
-
-  it("captures an archive as the source deletion and the destination addition of every file", async () => {
+  it("tracks every archived file and hides the package from admission until restore", async () => {
     await mutate(config(), AGENT, { kind: "save", name: "diffed", description: "Use for diffed work.", body: "Body.", reach: "project" });
     await mutate(config(), AGENT, { kind: "support_file", name: "diffed", path: "references/notes.md", content: "Notes.\n" });
 
@@ -627,11 +572,17 @@ describe("the diff a write captures", () => {
 
     const diff = currentDiff(result);
     const archived = join(ownedSkillStoreDirs(DIRS).project, ".archive", "diffed");
+    expect(config().registry().skills.has("diffed")).toBe(false);
+    expect(existsSync(join(archived, SKILL_FILE))).toBe(true);
     expect(changes({ diff })).toEqual([
       [join(projectDir("diffed"), SKILL_FILE), "removed"],
       [join(archived, SKILL_FILE), "added"],
       [join(projectDir("diffed"), "references/notes.md"), "removed"],
       [join(archived, "references/notes.md"), "added"],
     ]);
+
+    const restored = await restoreSkill(config(), AGENT, { name: "diffed" });
+    expect(restored.kind).toBe("written");
+    expect(config().registry().skills.has("diffed")).toBe(true);
   });
 });

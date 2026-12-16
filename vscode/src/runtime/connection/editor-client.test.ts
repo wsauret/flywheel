@@ -7,16 +7,11 @@ import { test } from "node:test"
 
 import { resolveEditorClient } from "./editor-client.js"
 
-const IDENTITY = "ab".repeat(32)
-
-/** One account service that answers every attach with `answer` and records what it received. */
-async function serve(t: { after: (fn: () => void) => void }, answer: string | undefined): Promise<{ socketPath: string; received: string[] }> {
+async function serve(t: { after: (fn: () => void) => void }, answer: string | undefined): Promise<string> {
   const directory = mkdtempSync(join(tmpdir(), "flywheel-editor-client-"))
   const socketPath = join(directory, "runtime.sock")
-  const received: string[] = []
   const server = net.createServer((socket) => {
-    socket.once("data", (bytes) => {
-      received.push(Buffer.from(bytes).toString())
+    socket.once("data", () => {
       if (answer !== undefined) socket.end(answer)
     })
   })
@@ -25,18 +20,11 @@ async function serve(t: { after: (fn: () => void) => void }, answer: string | un
     server.close()
     rmSync(directory, { recursive: true, force: true })
   })
-  return { socketPath, received }
+  return socketPath
 }
 
-test("resolves the bundle the account service names for a client attach", async (t) => {
-  const { socketPath, received } = await serve(t, `{"flywheel":"account.client","dir":"/runtime/webview/editor","identity":"${IDENTITY}"}\n`)
-  const bundle = await resolveEditorClient({ socketPath, projectRoot: "/project", credential: "secret" })
-  assert.deepEqual(bundle, { dir: "/runtime/webview/editor", identity: IDENTITY })
-  assert.deepEqual(received, ['{"flywheel":"account.attach","intent":"client","host":"editor","credential":"secret"}\n'])
-})
-
 test("rejects with the account service's own error", async (t) => {
-  const { socketPath } = await serve(t, '{"flywheel":"account.attach.failed","error":"editor client is missing: /runtime/webview/editor/webview.js"}\n')
+  const socketPath = await serve(t, '{"flywheel":"account.attach.failed","error":"editor client is missing: /runtime/webview/editor/webview.js"}\n')
   await assert.rejects(
     resolveEditorClient({ socketPath, projectRoot: "/project", credential: "secret" }),
     { message: "editor client is missing: /runtime/webview/editor/webview.js" },
@@ -44,7 +32,7 @@ test("rejects with the account service's own error", async (t) => {
 })
 
 test("rejects an answer that is not a client bundle", async (t) => {
-  const { socketPath } = await serve(t, '{"flywheel":"account.attach.ready"}\n')
+  const socketPath = await serve(t, '{"flywheel":"account.attach.ready"}\n')
   await assert.rejects(
     resolveEditorClient({ socketPath, projectRoot: "/project", credential: "secret" }),
     { message: "account service answered a client request with ready" },
@@ -52,7 +40,7 @@ test("rejects an answer that is not a client bundle", async (t) => {
 })
 
 test("rejects when the account service closes without answering", async (t) => {
-  const { socketPath } = await serve(t, "")
+  const socketPath = await serve(t, "")
   await assert.rejects(
     resolveEditorClient({ socketPath, projectRoot: "/project", credential: "secret" }),
     { message: "account service closed before naming its client" },
@@ -60,7 +48,7 @@ test("rejects when the account service closes without answering", async (t) => {
 })
 
 test("rejects when the account service does not answer in time", async (t) => {
-  const { socketPath } = await serve(t, undefined)
+  const socketPath = await serve(t, undefined)
   await assert.rejects(
     resolveEditorClient({ socketPath, projectRoot: "/project", credential: "secret" }, 20),
     { message: "account service did not name its client within 20ms" },

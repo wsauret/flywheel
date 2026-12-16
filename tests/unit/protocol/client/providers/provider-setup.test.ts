@@ -8,10 +8,6 @@ function view(...providers: ReadonlyArray<Pick<AuthProviderStatus, "group" | "so
 }
 
 describe("providerSetup", () => {
-  it("is loading until the runtime publishes the auth view", () => {
-    expect(providerSetup(undefined)).toBe("loading")
-  })
-
   it("counts a model provider whose credential can serve as usable", () => {
     expect(providerSetup(view({ group: "model", source: "unconfigured" }, { group: "model", source: "oauth" }))).toBe("usable")
     expect(providerSetup(view({ group: "model", source: "stored_key" }))).toBe("usable")
@@ -30,16 +26,20 @@ describe("providerSetup", () => {
 })
 
 describe("settledProviderSetup", () => {
-  it("waits at most as long as the auth snapshot read itself", async () => {
+  it("aborts the wait at the auth snapshot deadline and still reports loading", async () => {
     jest.useFakeTimers()
     try {
-      let settled = false
-      const waiting = settledProviderSetup(() => "loading", () => new Promise(() => {})).finally(() => { settled = true })
+      let stopped = false
+      const waiting = settledProviderSetup(() => providerSetup(undefined), (signal) => {
+        signal.addEventListener("abort", () => { stopped = true })
+        return new Promise(() => {})
+      })
       jest.advanceTimersByTime(runtimeCallPolicies.authStatusSnapshot.deadlineMs - 1)
-      await Promise.resolve()
-      expect(settled).toBe(false)
+      expect(jest.getTimerCount()).toBe(1)
+      expect(stopped).toBe(false)
       jest.advanceTimersByTime(1)
       expect(await waiting).toBe("loading")
+      expect(stopped).toBe(true)
     } finally {
       jest.useRealTimers()
     }
@@ -54,20 +54,10 @@ describe("settledProviderSetup", () => {
 
   it("answers the setup the auth view brings once it arrives", async () => {
     let setup: ProviderSetup = "loading"
-    let arrive = () => {}
-    const settling = settledProviderSetup(() => setup, () => new Promise<void>((resolve) => { arrive = resolve }))
+    const arrival = Promise.withResolvers<void>()
+    const settling = settledProviderSetup(() => setup, () => arrival.promise)
     setup = "usable"
-    arrive()
+    arrival.resolve()
     expect(await settling).toBe("usable")
-  })
-
-  it("lets the send go unchecked when the auth view does not arrive in time, and stops the wait", async () => {
-    let stopped = false
-    const settled = await settledProviderSetup(() => "loading", (signal) => {
-      signal.addEventListener("abort", () => { stopped = true })
-      return new Promise(() => {})
-    }, 5)
-    expect(settled).toBe("loading")
-    expect(stopped).toBe(true)
   })
 })

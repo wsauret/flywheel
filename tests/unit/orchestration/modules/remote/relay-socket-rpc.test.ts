@@ -111,32 +111,6 @@ async function registered(accept: () => RemoteChannelAccept | undefined): Promis
   throw new Error("the layer did not register an accept handler")
 }
 
-async function withRelayServer<A>(run: (client: RpcClient.RpcClient<RpcGroup.Rpcs<typeof ProbeRpc>, RpcClientError.RpcClientError>, counts: number[]) => Effect.Effect<A, unknown>): Promise<A> {
-  const { remote, accept } = fakeRemote()
-  const counts: number[] = []
-  const server = ManagedRuntime.make(RpcServer.layer(ProbeRpc).pipe(
-    Layer.provide(probeHandlers),
-    Layer.provide(runtimeProtocolSocketServer),
-    Layer.provide(layerMsgPack),
-    Layer.provide(relaySocketServerLayer({ remote, onConnectionCountChanged: (open) => { counts.push(open) } })),
-  ))
-  try {
-    await server.runPromise(Effect.void)
-    // `run` is forked by the RPC protocol; registration lands once it starts.
-    const handler = await registered(accept)
-    const pair = await socketPair()
-    void handler(pair.server, { id: "dev", label: "phone", publicKey: "k", pairedAt: 0 })
-    const client = ManagedRuntime.make(socketProtocolLayer().pipe(Layer.provide(pair.client), Layer.provide(layerMsgPack)))
-    try {
-      return await client.runPromise(Effect.scoped(Effect.flatMap(RpcClient.make(ProbeRpc, { generateRequestId: stringRequestId }), (rpc) => run(rpc, counts))))
-    } finally {
-      await client.dispose()
-    }
-  } finally {
-    await server.dispose()
-  }
-}
-
 async function sealedIdentity(role: "runtime" | "device"): Promise<SealedIdentity> {
   const pair = asKeyPair(await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]))
   return { role, publicKey: new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)), sign: async (bytes) => new Uint8Array(await crypto.subtle.sign("Ed25519", pair.privateKey, ownedBytes(bytes))) }
@@ -172,45 +146,47 @@ async function withSealedServer<A>(run: (client: RpcClient.RpcClient<RpcGroup.Rp
 }
 
 describe("runtime protocol over a relay channel", () => {
-  test("carries a unary call, a typed failure, and a stream", async () => {
-    const outcome = await withRelayServer((rpc) => Effect.gen(function*() {
+  test("carries a unary call, a typed failure, and a stream through a sealed channel", async () => {
+    // A sealed writer must allow the client's initial ping before the reader starts.
+    const outcome = await withSealedServer((rpc) => Effect.gen(function*() {
       const echo = yield* rpc.Echo({ text: "hello" })
-      const boom = yield* Effect.exit(rpc.Boom())
+      const boom = yield* Effect.flip(rpc.Boom())
       const ticks = yield* Stream.runCollect(rpc.Ticks({ count: 5 }))
-      return { echo, boom: JSON.stringify(boom), ticks: [...ticks] }
+      return { echo, boom, ticks: [...ticks] }
     }))
     expect(outcome.echo).toBe("echo:hello")
-    expect(outcome.boom).toContain("ProbeError")
+    expect(outcome.boom).toMatchObject({ _tag: "ProbeError", message: "boom" })
     expect(outcome.ticks).toEqual([1, 2, 3, 4, 5])
   })
 
-  test("counts each accepted channel while its handler runs and releases it when the channel ends", async () => {
-    const counts = await withRelayServer((rpc, observed) => Effect.as(rpc.Echo({ text: "x" }), observed))
-    expect(counts[0]).toBe(1)
-    await new Promise((resolve) => setTimeout(resolve, 25))
-    expect(counts.at(-1)).toBe(0)
-  })
-
-  test("unregisters its accept handler when the server scope closes", async () => {
+  test("counts a channel until its handler ends and unregisters on server shutdown", async () => {
     const { remote, accept } = fakeRemote()
+    const counts: number[] = []
     const server = ManagedRuntime.make(RpcServer.layer(ProbeRpc).pipe(
       Layer.provide(probeHandlers),
       Layer.provide(runtimeProtocolSocketServer),
       Layer.provide(layerMsgPack),
-      Layer.provide(relaySocketServerLayer({ remote })),
+      Layer.provide(relaySocketServerLayer({ remote, onConnectionCountChanged: (open) => { counts.push(open) } })),
     ))
-    await server.runPromise(Effect.void)
-    expect(await registered(accept)).toBeDefined()
-    await server.dispose()
+    let handled: Promise<void>
+    try {
+      await server.runPromise(Effect.void)
+      const handler = await registered(accept)
+      const pair = await socketPair()
+      handled = handler(pair.server, { id: "dev", label: "phone", publicKey: "k", pairedAt: 0 })
+      const client = ManagedRuntime.make(socketProtocolLayer().pipe(Layer.provide(pair.client), Layer.provide(layerMsgPack)))
+      try {
+        await client.runPromise(Effect.scoped(Effect.flatMap(RpcClient.make(ProbeRpc, { generateRequestId: stringRequestId }), (rpc) => rpc.Echo({ text: "x" }))))
+        expect(counts).toEqual([1])
+      } finally {
+        await client.dispose()
+      }
+    } finally {
+      await server.dispose()
+    }
+    await handled
+    expect(counts).toEqual([1, 0])
     expect(accept()).toBeUndefined()
-  })
-
-  test("carries the protocol through a sealed channel, as a relay channel does", async () => {
-    // The RPC client acquires its writer and pings before it starts reading,
-    // so a sealed writer that could not wait for the run deadlocked the
-    // handshake. This is the shape every phone attach takes.
-    const echo = await withSealedServer((rpc) => rpc.Echo({ text: "sealed" }))
-    expect(echo).toBe("echo:sealed")
   })
 
   test("answers a query through a sealed channel while a stream holds at the window", async () => {

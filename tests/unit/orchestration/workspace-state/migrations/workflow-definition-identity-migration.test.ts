@@ -58,21 +58,36 @@ afterEach(() => {
 })
 
 describe("migrateWorkflowDefinitionIdentityContext", () => {
-  it("normalizes absent context identity members without appending facts", () => {
+  it("restores replay in place and repeats no work until a late candidate arrives", () => {
     const dbFile = makeDbFile()
     seedLegacyWorkflowControl(dbFile, "legacy-session", WORKFLOW_ID)
     seedNonTargets(dbFile)
+    rejectMigrationFactInserts(dbFile)
     const staged = controlRow(dbFile, "legacy-session")
     const nonTargetsBefore = nonTargetRows(dbFile)
     const rowCountBefore = readRows(dbFile).length
 
+    const replay = () => replayWorkflowControl(aggregateFacts(dbFile, workflowAggregateId("legacy-session")))
+    expect(replay).toThrow()
     const result = migrate(dbFile)
 
     expect(result).toEqual({ repaired: [workflowAggregateId("legacy-session")] })
     expect(nonTargetRows(dbFile)).toEqual(nonTargetsBefore)
     expect(withoutPayload(controlRow(dbFile, "legacy-session"))).toEqual(withoutPayload(staged))
-    expect(controlIdentity(dbFile, "legacy-session")).toEqual({ ...legacyCurrentIdentity(WORKFLOW_ID), skills: [], personas: [] })
-    expect(readRows(dbFile)).toHaveLength(rowCountBefore)
+    const normalized = controlIdentity(dbFile, "legacy-session")
+    expect(normalized).toEqual({ ...legacyCurrentIdentity(WORKFLOW_ID), skills: [], personas: [] })
+    expect(replay().definitionIdentity).toEqual(normalized)
+    const afterFirst = readRows(dbFile)
+    expect(afterFirst).toHaveLength(rowCountBefore)
+    expect(migrationFacts(dbFile)).toEqual([])
+
+    expect(migrate(dbFile).repaired).toEqual([])
+    expect(readRows(dbFile)).toEqual(afterFirst)
+
+    seedLegacyWorkflowControl(dbFile, "late-session", WORKFLOW_ID)
+    expect(migrate(dbFile).repaired).toEqual([workflowAggregateId("late-session")])
+    expect(replayWorkflowControl(aggregateFacts(dbFile, workflowAggregateId("late-session"))).definitionIdentity)
+      .toEqual(normalized)
     expect(migrationFacts(dbFile)).toEqual([])
   })
 
@@ -118,44 +133,6 @@ describe("migrateWorkflowDefinitionIdentityContext", () => {
     expect(readRows(dbFile).filter((row) => row.type === MIGRATED_TYPE)).toEqual([])
   })
 
-  it("makes legacy history replayable after in-place normalization", () => {
-    const dbFile = makeDbFile()
-    seedLegacyWorkflowControl(dbFile, "legacy-session", WORKFLOW_ID)
-
-    expect(() => replayWorkflowControl(aggregateFacts(dbFile, workflowAggregateId("legacy-session")))).toThrow()
-
-    migrate(dbFile)
-
-    const migrated = replayWorkflowControl(aggregateFacts(dbFile, workflowAggregateId("legacy-session")))
-    expect(migrated.definitionIdentity).toEqual({ ...legacyCurrentIdentity(WORKFLOW_ID), skills: [], personas: [] })
-    expect(readRows(dbFile).filter((row) => row.type === MIGRATED_TYPE)).toEqual([])
-  })
-
-  it("does nothing on a second run", () => {
-    const dbFile = makeDbFile()
-    seedLegacyWorkflowControl(dbFile, "legacy-session", WORKFLOW_ID)
-    migrate(dbFile)
-    const afterFirst = readRows(dbFile)
-
-    const second = migrate(dbFile)
-
-    expect(second.repaired).toEqual([])
-    expect(readRows(dbFile)).toEqual(afterFirst)
-    expect(migrationFacts(dbFile)).toEqual([])
-  })
-
-  it("repairs a late candidate without recording a durable pass marker", () => {
-    const dbFile = makeDbFile()
-    seedLegacyWorkflowControl(dbFile, "legacy-session", WORKFLOW_ID)
-    migrate(dbFile)
-    seedLegacyWorkflowControl(dbFile, "late-session", WORKFLOW_ID)
-
-    expect(migrate(dbFile).repaired).toEqual([workflowAggregateId("late-session")])
-    expect(replayWorkflowControl(aggregateFacts(dbFile, workflowAggregateId("late-session"))).definitionIdentity)
-      .toEqual({ ...legacyCurrentIdentity(WORKFLOW_ID), skills: [], personas: [] })
-    expect(migrationFacts(dbFile)).toEqual([])
-  })
-
   it("rejects a candidate whose aggregate sequence row is missing", () => {
     const dbFile = makeDbFile()
     seedLegacyWorkflowControl(dbFile, "valid-session", WORKFLOW_ID)
@@ -178,17 +155,8 @@ describe("migrateWorkflowDefinitionIdentityContext", () => {
     expect(readRows(dbFile)).toEqual(before)
   })
 
-  it("does not depend on the durable migration-fact append path", () => {
-    const dbFile = makeDbFile()
-    seedLegacyWorkflowControl(dbFile, "legacy-session", WORKFLOW_ID)
-    rejectMigrationFactInserts(dbFile)
-    const rowCountBefore = readRows(dbFile).length
-
-    expect(migrate(dbFile)).toEqual({ repaired: [workflowAggregateId("legacy-session")] })
-    expect(readRows(dbFile)).toHaveLength(rowCountBefore)
-  })
-
-  it.each(["debug", "workflow-that-was-deleted"])("normalizes retired or absent workflow %s without replacing its recorded identity", (recordedAs) => {
+  it("normalizes a deleted workflow without replacing its recorded identity", () => {
+    const recordedAs = "workflow-that-was-deleted"
     const dbFile = makeDbFile()
     seedLegacyWorkflowControl(dbFile, "legacy-session", WORKFLOW_ID, recordedAs)
     const recorded = JSON.parse(controlRow(dbFile, "legacy-session").payload).control.definitionIdentity
@@ -231,21 +199,12 @@ describe("migrateWorkflowDefinitionIdentityContext", () => {
   /** A complete but malformed identity is no candidate of this pass: it owns
    *  absent members only. The chain post-condition is what refuses the row, so
    *  no reader ever opens the store with it. */
-  it("leaves malformed context identity members to the chain post-condition", () => {
+  it("leaves malformed context arrays and entries untouched", () => {
     const dbFile = makeDbFile()
     seedLegacyWorkflowControl(dbFile, "legacy-session", WORKFLOW_ID)
     setContextIdentityMembers(dbFile, "legacy-session", "null", "[]")
-    const before = readRows(dbFile)
-
-    expect(migrate(dbFile)).toEqual({ repaired: [] })
-    expect(readRows(dbFile)).toEqual(before)
-    expect(migrationFacts(dbFile)).toEqual([])
-  })
-
-  it("leaves malformed context identity array entries to the chain post-condition", () => {
-    const dbFile = makeDbFile()
-    seedLegacyWorkflowControl(dbFile, "legacy-session", WORKFLOW_ID)
-    setContextIdentityMembers(dbFile, "legacy-session", '[{"skillId":42}]', "[]")
+    seedLegacyWorkflowControl(dbFile, "bad-entry", WORKFLOW_ID)
+    setContextIdentityMembers(dbFile, "bad-entry", '[{"skillId":42}]', "[]")
     const before = readRows(dbFile)
 
     expect(migrate(dbFile)).toEqual({ repaired: [] })
@@ -261,7 +220,7 @@ describe("migrateWorkflowDefinitionIdentityContext", () => {
 
     migrateWorkflowDefinitionIdentityContext(dbFile, testDirectories(projectRoot))
 
-    expect("workflowSha256" in controlIdentity(dbFile, "legacy-session")).toBe(true)
+    expect(controlIdentity(dbFile, "legacy-session")).toEqual({ ...legacyCurrentIdentity(WORKFLOW_ID), skills: [], personas: [] })
     expect(readRows(dbFile).filter(({ type }) => type === MIGRATED_TYPE)).toEqual([])
   })
 

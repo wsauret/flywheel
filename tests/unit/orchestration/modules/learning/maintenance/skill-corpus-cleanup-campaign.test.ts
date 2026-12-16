@@ -22,7 +22,7 @@ let store: ReturnType<typeof createSqliteEventStore>;
 let now = 1_000;
 
 beforeEach(() => {
-  rmSync(TMP, { recursive: true, force: true });
+  now = 1_000;
   mkdirSync(PROJECT_SKILLS, { recursive: true });
   store = createSqliteEventStore(join(TMP, "events.sqlite"));
 });
@@ -68,7 +68,6 @@ async function completionAbsent(state: ReturnType<typeof createSkillCorpusCleanu
 
 function campaign(
   outcome: (id: string, core: string) => "independent" | "specialization" | "conflict" | "uncertain",
-  mutate?: () => void,
   transform?: (request: SkillCorpusCleanupRequest) => SkillCorpusCleanupRequest,
   publish?: NonNullable<Parameters<typeof runSkillCorpusCleanup>[0]["publish"]>,
 ) {
@@ -78,7 +77,6 @@ function campaign(
     state,
     classify: async (captured, coreIds, candidates) => {
       const requests = coreIds.flatMap((id) => createSkillCorpusCleanupRequests(captured, id, candidates, { contextLimit: 200_000, framingReserveTokens: 256, safetyReserveTokens: 2_048, outputReserveTokens: 4_096, estimateTokens: (text) => Math.ceil(text.length / 4) }));
-      mutate?.();
       return requests.map((request) => { const returned = transform?.(request) ?? request; return { request: returned, output: response(returned, outcome) }; });
     },
     publish,
@@ -87,22 +85,6 @@ function campaign(
 }
 
 describe("skill corpus cleanup campaign", () => {
-  it("completes an empty candidate set without claiming a core audit or calling the classifier", async () => {
-    install(BUNDLED_SKILLS, "core");
-    const result = await campaign(() => { throw new Error("no classification is needed"); });
-    expect(result).toEqual({ kind: "completed", corePackages: 0, candidates: 0, archived: [] });
-    const state = createSkillCorpusCleanupState({ reader: asAsyncEventReadSurface(store), writer: store, ownerId: "next", now: () => now });
-    expect((await state.projection()).completedCoreIdentity).toEqual(revision().coreIdentity);
-  });
-
-  it("archives five conflicts from one core", async () => {
-    install(BUNDLED_SKILLS, "core");
-    for (let index = 0; index < 5; index += 1) install(PROJECT_SKILLS, `candidate-${index}`, [], true);
-    const result = await campaign(() => "conflict");
-    expect(result).toEqual({ kind: "completed", corePackages: 1, candidates: 5, archived: ["candidate-0", "candidate-1", "candidate-2", "candidate-3", "candidate-4"] });
-    for (let index = 0; index < 5; index += 1) expect(existsSync(join(PROJECT_SKILLS, `candidate-${index}`))).toBe(false);
-  });
-
   it("settles graceful cancellation without suppressing the next startup", async () => {
     install(BUNDLED_SKILLS, "core");
     install(PROJECT_SKILLS, "candidate", [], true);
@@ -162,22 +144,14 @@ describe("skill corpus cleanup campaign", () => {
   it("rejects a forged coordinator request before mutation", async () => {
     install(BUNDLED_SKILLS, "core");
     install(PROJECT_SKILLS, "candidate", [], true);
-    const result = await campaign(() => "conflict", undefined, (request) => ({ ...request, requestIdentity: { ...request.requestIdentity, sha256: "f".repeat(64) } }));
+    const result = await campaign(() => "conflict", (request) => ({ ...request, requestIdentity: { ...request.requestIdentity, sha256: "f".repeat(64) } }));
     expect(result.kind).toBe("campaign-deferred");
     expect(existsSync(join(PROJECT_SKILLS, "candidate"))).toBe(true);
   });
 
-  it("archives an invalid specialization and aborts all mutation on membership drift", async () => {
+  it("skips classification without candidates, ignores module changes and settles core removal", async () => {
     install(BUNDLED_SKILLS, "core");
-    install(PROJECT_SKILLS, "invalid", [], true);
-    const drifted = await campaign(() => "specialization", () => install(PROJECT_SKILLS, "late", [], true));
-    expect(drifted.kind).toBe("campaign-deferred");
-    expect(existsSync(join(PROJECT_SKILLS, "invalid"))).toBe(true);
-    expect(existsSync(join(PROJECT_SKILLS, "late"))).toBe(true);
-  });
-
-  it("settles no-candidate and removed-only campaigns without classification only while final state is unchanged", async () => {
-    install(BUNDLED_SKILLS, "core");
+    install(MODULE_SKILLS, "module-only");
     let classifyCalls = 0;
     const state = createSkillCorpusCleanupState({ reader: asAsyncEventReadSurface(store), writer: store, ownerId: "owner", now: () => now });
     const input = {
@@ -186,7 +160,10 @@ describe("skill corpus cleanup campaign", () => {
       classify: async () => { classifyCalls += 1; return []; },
       record: async () => null,
     };
-    expect((await runSkillCorpusCleanup(input)).kind).toBe("completed");
+    expect(await runSkillCorpusCleanup(input)).toEqual({ kind: "completed", corePackages: 0, candidates: 0, archived: [] });
+    expect((await state.projection()).completedCoreIdentity).toEqual(revision().coreIdentity);
+    writeFileSync(join(MODULE_SKILLS, "module-only", SKILL_FILE), "---\ndescription: Changed module package.\n---\nChanged module procedure.\n");
+    expect(await runSkillCorpusCleanup(input)).toEqual({ kind: "already-complete" });
     rmSync(join(BUNDLED_SKILLS, "core"), { recursive: true });
     now += 1;
     expect((await runSkillCorpusCleanup(input)).kind).toBe("completed");
@@ -210,19 +187,6 @@ describe("skill corpus cleanup campaign", () => {
     await completionAbsent(state);
   });
 
-  it("ignores module-only bundled identity changes after core completion", async () => {
-    install(BUNDLED_SKILLS, "core");
-    install(MODULE_SKILLS, "module-only");
-    let classifyCalls = 0;
-    const state = createSkillCorpusCleanupState({ reader: asAsyncEventReadSurface(store), writer: store, ownerId: "owner", now: () => now });
-    const input = { config: { projectRoot: TMP, userDataRoot: join(TMP, "home"), registry: revision }, state, classify: async () => { classifyCalls += 1; return []; }, record: async () => null };
-    expect((await runSkillCorpusCleanup(input)).kind).toBe("completed");
-    install(MODULE_SKILLS, "module-only");
-    writeFileSync(join(MODULE_SKILLS, "module-only", SKILL_FILE), "---\ndescription: Changed module package.\n---\nChanged module procedure.\n");
-    expect(await runSkillCorpusCleanup(input)).toEqual({ kind: "already-complete" });
-    expect(classifyCalls).toBe(0);
-  });
-
   it.each([
     ["undefined", undefined],
     ["malformed", "not-json"],
@@ -244,7 +208,10 @@ describe("skill corpus cleanup campaign", () => {
         if (drift === "membership") install(PROJECT_SKILLS, "late", [], true);
         return requests.map((request) => ({ request, output: response(request, () => "conflict") }));
       }, record: async () => null });
-    expect(result.kind).toBe("campaign-deferred"); expect(existsSync(join(PROJECT_SKILLS, "candidate"))).toBe(true); await completionAbsent(state);
+    expect(result).toMatchObject({ kind: "campaign-deferred", reason: expect.stringContaining("changed before mutation") });
+    expect(existsSync(join(PROJECT_SKILLS, "candidate"))).toBe(true);
+    if (drift === "membership") expect(existsSync(join(PROJECT_SKILLS, "late"))).toBe(true);
+    await completionAbsent(state);
   });
 
   it.each(["refused", "published_unsettled"] as const)("withholds completion when archive publication is %s", async (kind) => {
@@ -253,14 +220,14 @@ describe("skill corpus cleanup campaign", () => {
     const publication: SkillMutationPublication = kind === "refused"
       ? { kind, error: "injected refusal" }
       : { kind, result: { kind: "written", action: "archived", name: "candidate", reach: "project", proposalId: "proposal", contentHash: "hash", diff: { version: 1, files: [], omissions: [] }, packageIdentity: { sha256: "a".repeat(64), bytes: 1 }, description: "candidate", message: "archived" }, pending: { path: "pending", fact: { type: "skill.written", version: 2, actor: "flywheel", payload: { name: "candidate", action: "archived", reach: "project", origin: { kind: "pruner" }, identity: { kind: "recorded", writeId: "write", proposalId: "proposal", packageIdentity: { sha256: "a".repeat(64), bytes: 1 } }, contentHash: "hash", description: "candidate" } } } };
-    const result = await campaign(() => "conflict", undefined, undefined, async () => publication);
+    const result = await campaign(() => "conflict", undefined, async () => publication);
     expect(result.kind).toBe("campaign-deferred"); await completionAbsent(state);
   });
 
   it("withholds completion when retained candidates drift after a settled archive", async () => {
     install(BUNDLED_SKILLS, "core"); install(PROJECT_SKILLS, "archive", [], true); install(PROJECT_SKILLS, "retain", [], true);
     const state = createSkillCorpusCleanupState({ reader: asAsyncEventReadSurface(store), writer: store, ownerId: "owner", now: () => now });
-    const result = await campaign((id) => id === "archive" ? "conflict" : "independent", undefined, undefined, async (input) => {
+    const result = await campaign((id) => id === "archive" ? "conflict" : "independent", undefined, async (input) => {
       const { publishSkillMutation } = await import("../../../../../../src/orchestration/modules/learning/skills/skill-mutation-publisher.js");
       const settled = await publishSkillMutation(input);
       if (settled.kind === "settled") writeFileSync(join(PROJECT_SKILLS, "retain", SKILL_FILE), "---\ndescription: Retained drift.\nmanaged: flywheel\n---\nChanged.\n");
@@ -277,7 +244,10 @@ describe("skill corpus cleanup campaign", () => {
       classify: async (captured, coreIds, candidates) => coreIds.flatMap((id) => createSkillCorpusCleanupRequests(captured, id, candidates, { contextLimit: 200_000, framingReserveTokens: 256, safetyReserveTokens: 2_048, outputReserveTokens: 4_096, estimateTokens: (text) => Math.ceil(text.length / 4) })).map((request) => ({ request, output: response(request, () => "conflict") })),
       eligibleAll: (input) => { all += 1; return eligibleLearnedSkills(input); }, eligibleOne: (input, id) => { one += 1; return eligibleLearnedSkill(input, id); }, record: async (fact) => store.append({ aggregateId: "audit", ...fact, timestamp: now, sessionId: "test" }),
     });
-    expect(result.kind).toBe("completed"); expect(all).toBe(3); expect(one).toBe(3);
+    expect(result).toEqual({ kind: "completed", corePackages: 1, candidates: 3, archived: ["a", "b", "c"] });
+    for (const id of ["a", "b", "c"]) expect(existsSync(join(PROJECT_SKILLS, id))).toBe(false);
+    expect(all).toBe(3);
+    expect(one).toBe(3);
   });
 
   it("does not hold the event store or package lock during classification", async () => {
@@ -288,10 +258,15 @@ describe("skill corpus cleanup campaign", () => {
     await pending;
     const secondStore = createSqliteEventStore(join(TMP, "events.sqlite"));
     const second = createSkillCorpusCleanupState({ reader: asAsyncEventReadSurface(secondStore), writer: secondStore, ownerId: "owner-b", now: () => now });
-    const appended = secondStore.append({ aggregateId: "other", type: "test.fact", version: 1, actor: "system", payload: {}, timestamp: now, sessionId: "test" });
-    const claim = await second.claim(revision().coreIdentity, revision().coreManifest);
-    let packageLockAcquired = false; await withPackageLocks([join(PROJECT_SKILLS, "candidate")], async () => { packageLockAcquired = true; });
-    expect(appended.seq).toBe(0); expect(claim.kind).toBe("leased"); expect(packageLockAcquired).toBe(true);
-    secondStore.close(); release(); await run;
+    try {
+      const appended = secondStore.append({ aggregateId: "other", type: "test.fact", version: 1, actor: "system", payload: {}, timestamp: now, sessionId: "test" });
+      const claim = await second.claim(revision().coreIdentity, revision().coreManifest);
+      let packageLockAcquired = false; await withPackageLocks([join(PROJECT_SKILLS, "candidate")], async () => { packageLockAcquired = true; });
+      expect(appended.seq).toBe(0); expect(claim.kind).toBe("leased"); expect(packageLockAcquired).toBe(true);
+    } finally {
+      secondStore.close();
+      release();
+      await run;
+    }
   });
 });

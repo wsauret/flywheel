@@ -71,14 +71,7 @@ describe("session reading family", () => {
     h.family.dispose()
   })
 
-  it("sends every session asked for in one task as one read, or one read each for a domain that reads one session", async () => {
-    const batched = harness()
-    batched.family.ensure(["a"])
-    batched.family.ensure(["b", "a"])
-    await settle()
-    expect(batched.sent()).toEqual(["a,b"])
-    batched.family.dispose()
-
+  it("sends one read per session for a domain that reads one session", async () => {
     const single = harness({ readsOneSession: true })
     single.family.ensure(["a", "b"])
     await settle()
@@ -86,10 +79,12 @@ describe("session reading family", () => {
     single.family.dispose()
   })
 
-  it("adopts an answer only for the newest read of a session that is still held", async () => {
+  it("batches overlapping requests and adopts the answer only for sessions still held without a newer read", async () => {
     const h = harness()
-    h.family.ensure(["a", "b"])
+    h.family.ensure(["a"])
+    h.family.ensure(["b", "a"])
     await settle()
+    expect(h.sent()).toEqual(["a,b"])
     h.family.retire("b")
     h.family.refresh(["a"])
     await settle()

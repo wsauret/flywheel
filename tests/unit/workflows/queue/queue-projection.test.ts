@@ -1,7 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { describe, expect, test } from "bun:test"
+import { temporaryDirectories } from "../../../helpers/directories.js"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store"
 import { asAsyncEventReadSurface, type LocalSqliteEventStore, type StoredFact } from "../../../../src/infra/substrate/store/event-store-types"
 import { InvariantViolation } from "../../../../src/infra/guards/invariant"
@@ -51,7 +49,7 @@ function queueFact<T extends WorkflowQueueFact["type"]>(
   return parseWorkflowQueueFact({ type, version, actor: "flywheel", payload })
 }
 
-let tmpDir: string
+const makeTempDir = temporaryDirectories()
 
 function appendFact(store: LocalSqliteEventStore, sessionId: string, fact: WorkflowQueueFact): void {
   const aggregateId = `workflow:${sessionId}`
@@ -76,14 +74,6 @@ function appendFact(store: LocalSqliteEventStore, sessionId: string, fact: Workf
     payload: fact.payload,
   })
 }
-
-beforeEach(() => {
-  tmpDir = mkdtempSync(join(tmpdir(), "flywheel-queue-projection-"))
-})
-
-afterEach(() => {
-  rmSync(tmpDir, { recursive: true, force: true })
-})
 
 const sampleAttempt = (id: string) => ({
   id,
@@ -354,7 +344,7 @@ describe("queue projection invariants", () => {
     expect(requests.filter(({ method }) => method === "readSlice")).toHaveLength(0)
   })
   test("queue.mutated before queue.created throws InvariantViolation kind=missing-producer-event", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(makeTempDir("flywheel-queue-projection-")))
     const sessionId = "queue-orphan-mutated"
     appendFact(store, sessionId, queueFact("queue.mutated", { mutation: sampleMutation }))
 
@@ -373,7 +363,7 @@ describe("queue projection invariants", () => {
   })
 
   test("step.status.changed for an unknown attempt id after queue.created throws InvariantViolation with the id in detail", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(makeTempDir("flywheel-queue-projection-")))
     const sessionId = "queue-unknown-step"
     appendFact(store, sessionId, queueFact("queue.created", {
       rows: { attempts: [sampleAttempt("s1")], cursor: 0, status: "idle", mutationLog: [] },
@@ -397,7 +387,7 @@ describe("queue projection invariants", () => {
   })
 
   test("live queue view seeds once and folds pushed facts: same reference until apply, fresh queue after", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(makeTempDir("flywheel-queue-projection-")))
     const sessionId = "queue-live-view"
     appendFact(store, sessionId, queueFact("queue.created", {
       rows: { attempts: [sampleAttempt("s1")], cursor: 0, status: "idle", mutationLog: [] },
@@ -428,7 +418,7 @@ describe("queue projection invariants", () => {
   })
 
   test("store onStored broadcast fires post-commit with the stored batch", () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(makeTempDir("flywheel-queue-projection-")))
     const sessionId = "queue-on-stored"
     const batches: number[] = []
     const unsubscribe = store.onStored((events) => { batches.push(events.length) })
@@ -469,7 +459,7 @@ describe("queue projection invariants", () => {
   })
 
   test("the registered queue.created rejects an attempt row without resumeRevertCount", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(makeTempDir("flywheel-queue-projection-")))
     const sessionId = "queue-missing-resume-revert-count"
     const { resumeRevertCount: _omitted, ...invalidAttempt } = sampleAttempt("s1")
     store.append({
@@ -497,7 +487,7 @@ describe("queue projection invariants", () => {
     // The pull-fed sibling. A background lane holds one of these per session;
     // rebuilding instead replayed the whole aggregate from zero on every pass,
     // which is what spun one runtime for sixteen hours.
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(makeTempDir("flywheel-queue-projection-")))
     const sessionId = "queue-replaying-view"
     appendFact(store, sessionId, queueFact("queue.created", {
       rows: { attempts: [sampleAttempt("s1")], cursor: 0, status: "idle", mutationLog: [] },
@@ -547,8 +537,9 @@ describe("queue projection invariants", () => {
     expect(queueFromProjection(state)?.attempts.map(({ id }) => id)).toEqual(["new"])
     expect(projection.getPosition()).toBe(50)
     expect(createWorkflowQueueProjection(projectionReader, "session")).toBe(projection)
-    expect(loadQueueFromEvents(events)).toEqual(queueFromProjection(state, events))
-    expect(loadQueueFromEvents(events)?.status).toBe("paused")
+    const recoveredQueue = loadQueueFromEvents(events)
+    expect(recoveredQueue).toEqual(queueFromProjection(state, events))
+    expect(recoveredQueue?.status).toBe("paused")
     expect((await readWorkflowStatees(["session"], projectionReader)).statuses.get("session")).toBe("paused")
     if (snapshot) expect(snapshot.attempts.map(({ id }) => id)).toEqual(["old"])
 
@@ -626,7 +617,7 @@ describe("queue projection invariants", () => {
     return result
   }
 
-  test("a run stores node changes, and the whole-tree shape and a mix of both shapes fold to the same view", async () => {
+  test("node changes, whole trees, mixed histories and recovery from an unreadable node produce the same view", async () => {
     const events = await parallelRun(4)
     expect(events.filter(({ type }) => type === "queue.tree.node.changed").length).toBeGreaterThan(0)
     const view = loadQueueFromEvents(events)
@@ -639,11 +630,8 @@ describe("queue projection invariants", () => {
     expect(loadQueueFromEvents(mixed)).toEqual(view)
     // The held projection folds the same facts to the same view.
     expect(await createReplayingWorkflowView(asAsyncEventReadSurface(inMemoryEventReader(mixed)), "session").read()).toEqual(view)
-  })
 
-  test("a node change this build cannot read rebuilds the tree from control", async () => {
-    const events = await parallelRun(4)
-    const view = loadQueueFromEvents(events)
+    // An unreadable node forces a rebuild from control.
     const last = events.findLastIndex(({ type }) => type === "queue.tree.node.changed")
     const stored = events[last]!
     const { node } = stored.payload

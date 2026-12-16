@@ -16,7 +16,7 @@ test("the shown chat owns auth and profile settings across late reads, patches a
   const pending = Promise.withResolvers<RuntimeAuthStatusSnapshotResult>()
   const reads: string[] = []
   const work = {
-    ...authView([provider()]),
+    ...authView([provider({ providerId: "openai", source: "unconfigured", displayName: "OpenAI" }), provider()]),
     profile: { ...authView([]).profile, id: "work", displayName: "Work" },
     subscriptionSpendConsent: { ...authView([]).subscriptionSpendConsent, profileId: "work" },
   }
@@ -103,6 +103,9 @@ test("auth intake holds early settlement patches and rejects stale ones", async 
   }
 
   assert.equal(status(), undefined)
+  await settle()
+  assert.equal(session.providerSetup, "loading", "an unanswered auth read is not an empty provider list")
+  assert.deepEqual(session.providers, [])
   authSnapshot.resolve({ auth: authView([]), snapshotPosition: 1 })
   await settle()
   assert.equal(authReads, 1)
@@ -125,95 +128,23 @@ test("auth intake holds early settlement patches and rejects stale ones", async 
   session.dispose()
 })
 
-test("an unanswered auth read is not treated as no providers", async () => {
-  const session = createRuntimeSession({ connection: fakeConnection("never-answers") })
-  await settle()
-  // Otherwise every user sees the setup screen for as long as the read takes,
-  // including the ones who connected a provider months ago.
-  assert.equal(session.providerSetup, "loading")
-  assert.deepEqual(session.providers, [])
-  session.dispose()
-})
-
-test("a read that finds nothing connected opens the setup screen", async () => {
-  const session = createRuntimeSession({
-    connection: fakeConnection([provider({ source: "unconfigured" })]),
-  })
-  await settle()
-  assert.equal(session.providerSetup, "none")
-  assert.equal(session.providers.length, 1)
-  assert.equal(session.providers[0]?.connected, false)
-  session.dispose()
-})
-
-test("an expired credential does not count as usable", async () => {
-  const session = createRuntimeSession({
-    connection: fakeConnection([provider({ source: "oauth", expired: true })]),
-  })
-  await settle()
-  // The panel must send this user back through login rather than let them ask a
-  // question that will fail on the first token.
-  assert.equal(session.providerSetup, "none")
-  assert.equal(session.providers[0]?.expired, true)
-  session.dispose()
-})
-
-test("one working provider is enough, alongside broken ones", async () => {
+test("only model providers appear in display order, and none of these credentials can serve a chat", async () => {
   const session = createRuntimeSession({
     connection: fakeConnection([
+      provider({ providerId: "tavily", displayName: "Tavily", group: "web", source: "stored_key" }),
       provider({ providerId: "openai", displayName: "OpenAI", source: "unconfigured" }),
-      provider({ providerId: "anthropic", displayName: "Anthropic", source: "stored_key" }),
+      provider({ providerId: "chatgpt", displayName: "ChatGPT", source: "oauth", expired: true }),
+      provider({ providerId: "custom", displayName: "Custom", source: "misconfigured", detail: "missing base_url" }),
+      provider({ source: "invalid" }),
     ]),
   })
-  await settle()
-  assert.equal(session.providerSetup, "usable")
-  session.dispose()
-})
-
-test("a rejected credential is reported as rejected, not as never connected", async () => {
-  const session = createRuntimeSession({
-    connection: fakeConnection([provider({ source: "invalid" })]),
-  })
-  await settle()
-  assert.equal(session.providerSetup, "none")
-  assert.equal(session.providers[0]?.source, "invalid")
-  session.dispose()
-})
-
-test("a misconfigured provider carries the loader's reason", async () => {
-  const session = createRuntimeSession({
-    connection: fakeConnection([provider({ source: "misconfigured", detail: "missing base_url" })]),
-  })
-  await settle()
-  // Telling this user to "paste an API key" sends them to do something that
-  // cannot fix it.
-  assert.equal(session.providers[0]?.detail, "missing base_url")
-  session.dispose()
-})
-
-test("only model providers are offered", async () => {
-  const session = createRuntimeSession({
-    connection: fakeConnection([
-      provider({ providerId: "tavily", displayName: "Tavily", group: "web", source: "unconfigured" }),
-    ]),
-  })
-  await settle()
-  // A search key in the "connect a model provider" list sends the user to
-  // configure something that will not make the panel work.
-  assert.deepEqual(session.providers, [])
-  session.dispose()
-})
-
-test("providers are listed in a stable order", async () => {
-  const session = createRuntimeSession({
-    connection: fakeConnection([
-      provider({ providerId: "openai", displayName: "OpenAI", source: "unconfigured" }),
-      provider({ providerId: "anthropic", displayName: "Anthropic", source: "unconfigured" }),
-    ]),
-  })
-  await settle()
-  // The runtime does not promise an order, and a list that reshuffles under the
-  // cursor is a list people mis-click.
-  assert.deepEqual(session.providers.map((entry) => entry.displayName), ["Anthropic", "OpenAI"])
-  session.dispose()
+  try {
+    await settle()
+    assert.equal(session.providerSetup, "none")
+    assert.deepEqual(session.providers.map(entry => entry.displayName), ["Anthropic", "ChatGPT", "Custom", "OpenAI"])
+    assert.equal(session.providers[0]?.source, "invalid")
+    assert.equal(session.providers[1]?.expired, true)
+    assert.equal(session.providers[2]?.detail, "missing base_url")
+    assert.equal(session.providers[3]?.connected, false)
+  } finally { session.dispose() }
 })

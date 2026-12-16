@@ -28,22 +28,21 @@ const input = (name: string, args: RuntimeToolInput, paths: readonly string[] = 
 describe("experiment tool execution gate", () => {
   const gate = experimentToolExecutionGate
   it("allows inactive and allowed paths", async () => {
-    expect(await gate(input("write", { path: "tests/a" }, ["/repo/allowed/a"], { ...snapshot, active: false }))).toEqual({ kind: "allow" })
+    expect(await gate(input("write", { path: "tests/a" }, ["/repo/tests/a"], { ...snapshot, active: false }))).toEqual({ kind: "allow" })
     expect(await gate(input("write", { path: "src/a" }, ["/repo/src/a"]))).toEqual({ kind: "allow" })
   })
   it("protects file mutations and sealed read/search traversal", async () => {
-    // The gate names tools, so the patch registration of edit is covered by name `edit`.
-    for (const [name, tool] of [["edit", "edit"], ["write", "write"], ["apply_patch", "edit"]] as const) {
-      expect(await gate(input(name, {}, ["/repo/tests/a.ts"], snapshot, tool))).toEqual({ kind: "veto", reason: "experiment guard: tests/a.ts is protected by the charter" })
-    }
+    expect(await gate(input("write", {}, ["/repo/tests/a.ts"]))).toEqual({ kind: "veto", reason: "experiment guard: tests/a.ts is protected by the charter" })
+    expect(await gate(input("apply_patch", {}, ["/repo/tests/a.ts"], snapshot, "edit"))).toEqual({ kind: "veto", reason: "experiment guard: tests/a.ts is protected by the charter" })
     expect(await gate(input("read", { path: "secret/key" }))).toEqual({ kind: "veto", reason: "experiment guard: secret/key is protected by the charter" })
     expect(await gate(input("search", { pattern: "x", path: "." }))).toEqual({ kind: "veto", reason: "experiment guard: secret/** is protected by the charter" })
     expect(await gate(input("search", { pattern: "x", path: "src" }))).toEqual({ kind: "allow" })
   })
   it("vetoes mutation and delegation before initialization except init and charter inspection", async () => {
     const guard = { ...snapshot, initialized: false }
-    expect(await gate(input("write", {}, ["/repo/src/a"], guard))).toMatchObject({ kind: "veto" })
-    expect(await gate(input("subagent", {}, [], guard))).toMatchObject({ kind: "veto" })
+    const uninitialized = { kind: "veto", reason: "experiment guard: experiment is not initialized is protected by the charter" } as const
+    expect(await gate(input("write", {}, ["/repo/src/a"], guard))).toEqual(uninitialized)
+    expect(await gate(input("subagent", {}, [], guard))).toEqual(uninitialized)
     expect(await gate(input("read", { path: ".experiment/charter.md" }, [], guard))).toEqual({ kind: "allow" })
     expect(await gate(input("init_experiment", {}, [], guard))).toEqual({ kind: "allow" })
   })

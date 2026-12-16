@@ -42,7 +42,7 @@ function options(): LockedJsonStoreOptions<{ [key: string]: number }> {
 }
 
 describe("locked JSON store", () => {
-  test("distinguishes absent, valid, and malformed files", async () => {
+  test("tracks revisions from absence through private creation and refuses to overwrite malformed bytes", async () => {
     const store = options();
     const absent = readLockedJsonStore(store);
     expect(absent).toMatchObject({ tag: "absent", revision: expect.stringMatching(/^[a-f0-9]{64}$/) });
@@ -50,25 +50,15 @@ describe("locked JSON store", () => {
     const valid = readLockedJsonStore(store);
     expect(valid).toMatchObject({ tag: "valid", value: { count: 1 }, revision: expect.stringMatching(/^[a-f0-9]{64}$/) });
     expect(valid.revision).not.toBe(absent.revision);
-    writeFileSync(storeFile(store), "not-json\n");
-    const malformed = readLockedJsonStore(store);
-    expect(malformed).toMatchObject({ tag: "malformed", revision: expect.stringMatching(/^[a-f0-9]{64}$/) });
-    expect(malformed.revision).not.toBe(valid.revision);
-  });
-
-  test("writes atomically with 0600 permissions", async () => {
-    const store = options();
-    await mutateLockedJsonStore(store, (value) => { value.count = 1; });
     if (POSIX_FILE_MODES) expect(statSync(dirname(storeFile(store))).mode & 0o777).toBe(0o700);
     if (POSIX_FILE_MODES) expect(statSync(storeFile(store)).mode & 0o777).toBe(0o600);
     expect(readdirSync(dirname(storeFile(store)))).toEqual(["credentials.json"]);
-  });
 
-  test("preserves malformed bytes and returns a redacted actionable error", async () => {
-    const store = options();
     const malformed = "{\"token\":\"do-not-report\"";
-    mkdirSync(dirname(storeFile(store)), { recursive: true });
     writeFileSync(storeFile(store), malformed);
+    const damaged = readLockedJsonStore(store);
+    expect(damaged).toMatchObject({ tag: "malformed", revision: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    expect(damaged.revision).not.toBe(valid.revision);
     const failure = await mutateLockedJsonStore(store, (value) => { value.count = 1; }).catch((error) => error);
     expect(failure).toBeInstanceOf(MalformedLockedJsonError);
     expect(String(failure)).not.toContain("do-not-report");
@@ -152,10 +142,9 @@ describe("locked JSON store refuses a replaced component", () => {
   });
 
   test("refuses an account data directory that is a symlink and creates nothing inside it", async () => {
-    const dir = temporaryDirectory("locked-json-store-test-");
-    const outside = join(dir, "outside");
-    mkdirSync(outside, { recursive: true });
-    const store = { ...options(), location: { baseDir: join(dir, "data"), relativePath: "auth/credentials.json" } };
+    const base = options();
+    const outside = base.location.baseDir;
+    const store = { ...base, location: { ...base.location, baseDir: join(dirname(outside), "data") } };
     symlinkSync(outside, store.location.baseDir);
 
     expect(() => readLockedJsonStore(store)).toThrow();

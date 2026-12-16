@@ -19,7 +19,6 @@ import { isCredentialCollection, type Credential } from "../../../../../../src/i
 import { AuthProfileDirectoryNotFoundError, openExistingAuthProfileDirectory } from "../../../../../../src/infra/providers/auth/store/auth-profile-store.js";
 import { temporaryDirectories } from "../../../../../helpers/directories.js";
 
-
 const slots = (providerId: string): "subscription" | "metered" =>
   providerId === "chatgpt" ? "subscription" : "metered";
 const temporaryDirectory = temporaryDirectories();
@@ -66,7 +65,11 @@ describe("strict auth mutation", () => {
       expect(JSON.stringify(malformedFailure)).not.toContain("do-not-report");
       expect(readFileSync(authJsonPath(dir), "utf-8")).toBe(malformed);
 
-      writeAuthJson(dir, { anthropic_api: { type: "api_key" } });
+      writeAuthJson(dir, {
+        anthropic_api: { type: "api_key" },
+        openai_api: metered({ type: "api_key", key: "must-survive" }),
+        chatgpt: [{ id: "account", identity: "account@example.com", credential: { type: "oauth", access: "access", expires: 1 } }],
+      });
       const partial = readFileSync(authJsonPath(dir), "utf-8");
       const partialFailure = await setMeteredCredentialWithReceipt("google_api", { type: "api_key", key: "new-secret" }, access, slots).catch((error) => error);
       expect(partialFailure).toBeInstanceOf(AuthStoreMutationError);
@@ -79,7 +82,8 @@ describe("strict auth mutation", () => {
       }]);
       expect(readFileSync(authJsonPath(dir), "utf-8")).toBe(partial);
 
-      writeFileSync(authJsonPath(dir), Buffer.alloc(16 * 1024 * 1024 + 1, 97));
+      const oversized = Buffer.alloc(16 * 1024 * 1024 + 1, 97);
+      writeFileSync(authJsonPath(dir), oversized);
       const oversizedFailure = await setMeteredCredentialWithReceipt("google_api", { type: "api_key", key: "new-secret" }, access, slots).catch((error) => error);
       expect(oversizedFailure).toBeInstanceOf(AuthStoreMutationError);
       expect(oversizedFailure.conditions).toEqual([{
@@ -89,7 +93,7 @@ describe("strict auth mutation", () => {
         authDirectory: dir,
         path: authJsonPath(dir),
       }]);
-      expect(statSync(authJsonPath(dir)).size).toBe(16 * 1024 * 1024 + 1);
+      expect(readFileSync(authJsonPath(dir)).equals(oversized)).toBe(true);
     } finally {
       access.close();
     }
@@ -190,6 +194,7 @@ describe("subscription credential collections", () => {
     writeAuthJson(dir, { chatgpt: [{ id: "account", identity: "person", credential: { type: "oauth", access: "old", expires: 1 } }] });
     await ensureCredentialLineages(dir, slots);
     const first = JSON.parse(readFileSync(authJsonPath(dir), "utf8")).chatgpt[0].lineageId;
+    expect(first).toEqual(expect.any(String));
     await ensureCredentialLineages(dir, slots);
     expect(JSON.parse(readFileSync(authJsonPath(dir), "utf8")).chatgpt[0].lineageId).toBe(first);
   });
@@ -201,32 +206,24 @@ describe("subscription credential collections", () => {
     expect(loaded.dropped).toEqual(["chatgpt"]);
   });
 
-  test("salvages valid members with provider and index diagnostics", () => {
+  test("salvages valid members on read but refuses to overwrite a damaged collection on append", async () => {
     const dir = makeTmpDir();
-    writeAuthJson(dir, { chatgpt: [
+    const invalid = JSON.stringify({ chatgpt: [
       { id: "b", identity: "b@example.com", credential: { type: "oauth", access: "b", expires: 2 } },
       { id: "broken", identity: "bad" },
       { id: "a", identity: "a@example.com", credential: { type: "oauth", access: "a", expires: 1 } },
     ] });
+    writeFileSync(authJsonPath(dir), invalid);
     const result = loadAuthStoreWithDiagnostics(dir, undefined, slots);
     expect(result.store.chatgpt).toEqual([
       { id: "a", identity: "a@example.com", credential: { type: "oauth", access: "a", expires: 1 } },
       { id: "b", identity: "b@example.com", credential: { type: "oauth", access: "b", expires: 2 } },
     ]);
     expect(result.diagnostics[0]).toMatchObject({ kind: "invalid_instance", providerId: "chatgpt", index: 1 });
-  });
-
-  test("rejects an invalid collection before appending a credential", async () => {
-    const dir = makeTmpDir();
-    const invalid = JSON.stringify({ chatgpt: [
-      { id: "bad" },
-      { id: "existing", identity: "existing@example.com", credential: { type: "oauth", access: "existing", expires: 1 } },
-    ] });
-    writeFileSync(authJsonPath(dir), invalid);
 
     await expect(appendCredentialInstanceWithReceipt("chatgpt", {
       id: "new", identity: "new@example.com", credential: { type: "oauth", access: "new", expires: 2 },
-    }, dir, slots)).rejects.toThrow();
+    }, dir, slots)).rejects.toBeInstanceOf(AuthStoreMutationError);
     expect(readFileSync(authJsonPath(dir), "utf8")).toBe(invalid);
   });
 
@@ -255,26 +252,22 @@ describe("subscription credential collections", () => {
     expect(loadAuthStoreWithDiagnostics(dir, undefined, slots).store.chatgpt).toBeUndefined();
   });
 
-  test("replaces an account identity in the same credential CAS", async () => {
-    const dir = makeTmpDir();
-    const original = { type: "oauth" as const, access: "old", expires: 1 };
-    await appendCredentialInstanceWithReceipt("chatgpt", { id: "account", identity: "ChatGPT account", credential: original }, dir, slots);
-
-    expect(await replaceCredentialInstance("chatgpt", "account", original, { type: "oauth", access: "new", expires: 2 }, dir, slots, undefined, "alice")).toBe(true);
-    expect(loadAuthStoreWithDiagnostics(dir, undefined, slots).store.chatgpt).toEqual([{
-      id: "account", identity: "alice", lineageId: expect.any(String), credential: { type: "oauth", access: "new", expires: 2 },
-    }]);
-  });
-
-  test("rejects an identity collision without changing the collection", async () => {
+  test("replaces identity and credential together only when the identity is available", async () => {
     const dir = makeTmpDir();
     const original = { type: "oauth" as const, access: "old", expires: 1 };
     await appendCredentialInstanceWithReceipt("chatgpt", { id: "a", identity: "a@example.com", credential: original }, dir, slots);
     await appendCredentialInstanceWithReceipt("chatgpt", { id: "b", identity: "b@example.com", credential: original }, dir, slots);
 
-    await expect(replaceCredentialInstance("chatgpt", "a", original, { type: "oauth", access: "new", expires: 2 }, dir, slots, undefined, "b@example.com")).rejects.toThrow("already exists");
+    const replacement = { type: "oauth" as const, access: "new", expires: 2 };
+    await expect(replaceCredentialInstance("chatgpt", "a", original, replacement, dir, slots, undefined, "b@example.com")).rejects.toThrow("already exists");
     expect(loadAuthStoreWithDiagnostics(dir, undefined, slots).store.chatgpt).toEqual([
       { id: "a", identity: "a@example.com", lineageId: expect.any(String), credential: original },
+      { id: "b", identity: "b@example.com", lineageId: expect.any(String), credential: original },
+    ]);
+
+    expect(await replaceCredentialInstance("chatgpt", "a", original, replacement, dir, slots, undefined, "alice")).toBe(true);
+    expect(loadAuthStoreWithDiagnostics(dir, undefined, slots).store.chatgpt).toEqual([
+      { id: "a", identity: "alice", lineageId: expect.any(String), credential: replacement },
       { id: "b", identity: "b@example.com", lineageId: expect.any(String), credential: original },
     ]);
   });
@@ -306,19 +299,14 @@ describe("legacy credential instance reset", () => {
     expect(result.diagnostics).toEqual([]);
   });
 
-  test("excludes a legacy instance on the whole-store schema fast path", () => {
+  test("excludes a lone legacy instance on both read paths and persists removal on the next write", async () => {
     const dir = makeTmpDir();
     writeAuthJson(dir, { chatgpt: [
       { id: "legacy", identity: "legacy", credential: { type: "oauth", access: "old", expires: 1 } },
     ] });
     expect(loadAuthStoreWithDiagnostics(dir).store.chatgpt).toEqual([]);
-  });
+    expect(loadAuthStoreWithDiagnostics(dir, undefined, slots).store.chatgpt).toEqual([]);
 
-  test("the next credential write persists the legacy removal", async () => {
-    const dir = makeTmpDir();
-    writeAuthJson(dir, { chatgpt: [
-      { id: "legacy", identity: "legacy", credential: { type: "oauth", access: "old", expires: 1 } },
-    ] });
     await appendCredentialInstanceWithReceipt("chatgpt", {
       id: "account", identity: "a@example.com", credential: { type: "oauth", access: "a", expires: 2 },
     }, dir, slots);
@@ -329,74 +317,11 @@ describe("legacy credential instance reset", () => {
 });
 
 describe("metered credential writes", () => {
-  test("creates auth.json with 0600 permissions when it does not exist", async () => {
-    const dir = makeTmpDir();
-    const cred: Credential = { type: "api_key", key: "sk-test" };
-    await setMeteredCredentialWithReceipt("anthropic_api", cred, dir, slots);
-    const filePath = authJsonPath(dir);
-    expect(existsSync(filePath)).toBe(true);
-    const mode = statSync(filePath).mode & 0o777;
-    if (POSIX_FILE_MODES) expect(mode).toBe(0o600);
-  });
-
   test("refuses to create a missing auth profile directory", async () => {
     const dir = join(makeTmpDir(), "nested", "auth");
     const cred: Credential = { type: "api_key", key: "[redacted secret]" };
     await expect(setMeteredCredentialWithReceipt("anthropic_api", cred, dir, slots)).rejects.toBeInstanceOf(AuthProfileDirectoryNotFoundError);
     expect(existsSync(dir)).toBe(false);
-  });
-
-  test("adds a new provider without clobbering others", async () => {
-    const dir = makeTmpDir();
-    writeAuthJson(dir, { anthropic_api: { type: "api_key", key: "sk-ant" } });
-    const cred: Credential = { type: "api_key", key: "sk-oai" };
-    await setMeteredCredentialWithReceipt("openai_api", cred, dir, slots);
-    const store = loadAuthStoreWithDiagnostics(dir).store;
-    expect(store.anthropic_api).toEqual({ type: "api_key", key: "sk-ant" });
-    expect(store.openai_api).toEqual({ type: "api_key", key: "sk-oai" });
-  });
-
-  test("rejects invalid sibling credentials without rewriting valid entries", async () => {
-    const dir = makeTmpDir();
-    const chatgpt = [{ id: "account", identity: "account@example.com", credential: { type: "oauth", access: "access", expires: 1 } }];
-    const invalid = JSON.stringify({ chatgpt, junk: { type: "unknown" } });
-    writeFileSync(authJsonPath(dir), invalid);
-
-    await expect(setMeteredCredentialWithReceipt("anthropic_api", { type: "api_key", key: "replacement" }, dir, slots)).rejects.toThrow();
-    expect(readFileSync(authJsonPath(dir), "utf8")).toBe(invalid);
-  });
-
-  test("rejects unreadable auth.json without replacing its credentials", async () => {
-    const dir = makeTmpDir();
-    const malformed = JSON.stringify({
-      anthropic_api: metered({ type: "api_key", key: "must-survive" }),
-      openai_api: metered({ type: "api_key", key: "also-must-survive" }),
-    }).slice(0, -1);
-    writeFileSync(authJsonPath(dir), malformed);
-
-    await expect(setMeteredCredentialWithReceipt("exa", { type: "api_key", key: "replacement" }, dir, slots)).rejects.toThrow();
-    expect(readFileSync(authJsonPath(dir), "utf8")).toBe(malformed);
-  });
-
-  test("rejects oversized auth.json without replacing it", async () => {
-    const dir = makeTmpDir();
-    const oversized = "x".repeat(16 * 1024 * 1024 + 1);
-    writeFileSync(authJsonPath(dir), oversized);
-
-    await expect(setMeteredCredentialWithReceipt("anthropic_api", { type: "api_key", key: "replacement" }, dir, slots)).rejects.toThrow();
-    expect(readFileSync(authJsonPath(dir), "utf8")).toBe(oversized);
-  });
-
-  test("rejects schema-invalid auth.json without dropping other credentials", async () => {
-    const dir = makeTmpDir();
-    const invalid = JSON.stringify({
-      anthropic_api: metered({ type: "api_key", key: "must-survive" }),
-      openai_api: { type: "unknown", key: "invalid" },
-    });
-    writeFileSync(authJsonPath(dir), invalid);
-
-    await expect(setMeteredCredentialWithReceipt("exa", { type: "api_key", key: "replacement" }, dir, slots)).rejects.toThrow();
-    expect(readFileSync(authJsonPath(dir), "utf8")).toBe(invalid);
   });
 });
 
@@ -421,12 +346,19 @@ describe("metered credential lineages", () => {
     expect(normalized.anthropic_api).toEqual({ ...direct, lineageId: expect.any(String) });
     expect(normalized.openai_api).toEqual({ ...nested, lineageId: nestedLineage });
     expect(normalized.exa).toEqual({ type: "api_key", key: "new-secret", lineageId: expect.any(String) });
+    expect(loadAuthStoreWithDiagnostics(dir).store).toEqual({
+      anthropic_api: direct,
+      openai_api: nested,
+      exa: { type: "api_key", key: "new-secret" },
+    });
   });
 
-  test("mints a lineage on every credential replacement", async () => {
+  test("creates a private auth.json and mints a new lineage on credential replacement", async () => {
     const dir = makeTmpDir();
     await setMeteredCredentialWithReceipt("openai_api", { type: "api_key", key: "first" }, dir, slots);
+    if (POSIX_FILE_MODES) expect(statSync(authJsonPath(dir)).mode & 0o777).toBe(0o600);
     const first = JSON.parse(readFileSync(authJsonPath(dir), "utf8")).openai_api;
+    expect(first.lineageId).toEqual(expect.any(String));
 
     await setMeteredCredentialWithReceipt("openai_api", { type: "api_key", key: "second" }, dir, slots);
     const second = JSON.parse(readFileSync(authJsonPath(dir), "utf8")).openai_api;
@@ -436,7 +368,7 @@ describe("metered credential lineages", () => {
 });
 
 describe("deleteProviderCredentials", () => {
-  test("removes a provider and preserves others", async () => {
+  test("removes only the requested provider and tolerates repeated deletion", async () => {
     const dir = makeTmpDir();
     writeAuthJson(dir, {
       anthropic_api: { type: "api_key", key: "sk-ant" },
@@ -444,16 +376,9 @@ describe("deleteProviderCredentials", () => {
     });
     await deleteProviderCredentials("anthropic_api", dir, slots);
     const store = loadAuthStoreWithDiagnostics(dir).store;
-    expect(store.anthropic_api).toBeUndefined();
-    expect(store.openai_api).toEqual({ type: "api_key", key: "sk-oai" });
-  });
-
-  test("is a no-op when provider is not in store", async () => {
-    const dir = makeTmpDir();
-    writeAuthJson(dir, { anthropic_api: { type: "api_key", key: "sk-ant" } });
-    await deleteProviderCredentials("openai_api", dir, slots);
-    const store = loadAuthStoreWithDiagnostics(dir).store;
-    expect(store.anthropic_api).toEqual({ type: "api_key", key: "sk-ant" });
+    expect(store).toEqual({ openai_api: { type: "api_key", key: "sk-oai" } });
+    await deleteProviderCredentials("anthropic_api", dir, slots);
+    expect(loadAuthStoreWithDiagnostics(dir).store).toEqual(store);
   });
 
   test("reports a missing profile directory without creating it", async () => {

@@ -65,16 +65,9 @@ function endpointPair(): readonly [InternalProcessEndpoint<unknown, unknown>, In
 }
 
 describe("persistent process manager", () => {
-  test("owns persistent processes across ephemeral client generations", async () => {
-    const launched: Array<ReturnType<typeof fakeProcess>> = []
-    const manager = createPersistentProcessManager({
-      launch: async () => {
-        const process = fakeProcess(100 + launched.length)
-        launched.push(process)
-        return process
-      },
-    })
-
+  test("a replacement client can stop a running process and read its spool after exit", async () => {
+    const process = fakeProcess(100)
+    const manager = createPersistentProcessManager({ launch: async () => process })
     const first = manager.client()
     const started = await first.launch(["server"])
     first.close()
@@ -83,27 +76,13 @@ describe("persistent process manager", () => {
     expect(await second.list()).toEqual([started])
     expect(started).toMatchObject({ startedAtMs: 1_234, status: "running", stdoutBytes: 8, stderrBytes: 3 })
     expect((await second.read(started.id, "stdout", 0, 10)).nextOffset).toBe(2)
-    await second.stop(started.id)
-    expect(launched[0]?.stops).toBe(1)
-    expect(await second.list()).toHaveLength(1)
-    launched[0]?.finish()
-    await launched[0]?.exited
+    expect(await second.stop(started.id)).toBe("terminated")
+    expect(process.stops).toBe(1)
+    expect(await second.list()).toEqual([started])
+    process.finish()
+    await process.exited
     expect(await second.list()).toEqual([expect.objectContaining({ id: started.id, status: "exited", exitCode: 0 })])
     expect((await second.read(started.id, "stdout", 0, 10)).nextOffset).toBe(2)
-  })
-
-  test("releases a process without terminating it and removes host management", async () => {
-    const process = fakeProcess(101)
-    const manager = createPersistentProcessManager({ launch: async () => process })
-    const client = manager.client()
-    const started = await client.launch(["server"])
-
-    await client.release(started.id)
-
-    expect(process.releases).toBe(1)
-    expect(process.stops).toBe(0)
-    expect(await client.list()).toEqual([])
-    await expect(client.stop(started.id)).rejects.toThrow("unknown persistent process")
   })
 
   test("releases running and exited managed processes exactly once when the CLI host settles", async () => {
@@ -128,7 +107,7 @@ describe("persistent process manager", () => {
     expect(secondProcess.releases).toBe(1)
   })
 
-  test("keeps host management when a bridged client generation closes", async () => {
+  test("a replacement bridge can release a running process without stopping it", async () => {
     const process = fakeProcess(102)
     const manager = createPersistentProcessManager({ launch: async () => process })
     const firstChannel = new MessageChannel()
@@ -144,6 +123,9 @@ describe("persistent process manager", () => {
     expect(await second.list()).toEqual([started])
     await second.release(started.id)
     expect(process.releases).toBe(1)
+    expect(process.stops).toBe(0)
+    expect(await second.list()).toEqual([])
+    await expect(manager.client().stop(started.id)).rejects.toThrow("unknown persistent process")
     second.close()
     await closeSecondHost()
   })
@@ -218,37 +200,15 @@ describe("persistent process manager", () => {
     channel.port2.close()
   })
 
-  test("does not launch when the client request is dropped", async () => {
-    let launches = 0
-    const manager = createPersistentProcessManager({ launch: async () => { launches += 1; return fakeProcess(110) } })
-    const channel = new MessageChannel()
-    const closeHost = servePersistentProcessBridge({ manager, port: channel.port1, allowLaunch: async () => true })
-    const post = channel.port2.postMessage.bind(channel.port2)
-    channel.port2.postMessage = () => {}
-    let fireDeadline = (): void => {}
-    const client = connectPersistentProcessBridge(channel.port2, {
-      requestDeadlineMs: 10,
-      setTimer: (fire) => { fireDeadline = fire; return () => {} },
-    })
-
-    const launching = client.launch(["server"])
-    fireDeadline()
-    await expect(launching).rejects.toEqual(new DeadlineExceeded(10))
-    expect(launches).toBe(0)
-    channel.port2.postMessage = post
-    client.close()
-    await closeHost()
-  })
-
   test("does not retry a launch whose host reply is dropped and recovers it through list", async () => {
     let launches = 0
     const manager = createPersistentProcessManager({ launch: async () => { launches += 1; return fakeProcess(111) } })
     const channel = new MessageChannel()
     const hostPost = channel.port1.postMessage.bind(channel.port1)
-    channel.port1.postMessage = (message, transfer) => {
+    const dropped = Promise.withResolvers<void>()
+    channel.port1.postMessage = () => {
       channel.port1.postMessage = hostPost
-      void message
-      void transfer
+      dropped.resolve()
     }
     const closeHost = servePersistentProcessBridge({ manager, port: channel.port1, allowLaunch: async () => true })
     let fireDeadline = (): void => {}
@@ -258,7 +218,7 @@ describe("persistent process manager", () => {
     })
 
     const launching = client.launch(["server"])
-    await Bun.sleep(0)
+    await dropped.promise
     fireDeadline()
     await expect(launching).rejects.toEqual(new DeadlineExceeded(10))
     expect(launches).toBe(1)
@@ -268,7 +228,7 @@ describe("persistent process manager", () => {
     await closeHost()
   })
 
-  test("correlates out-of-order distinct replies and isolates malformed, late, and duplicate replies", async () => {
+  test("correlates out-of-order replies and isolates malformed and duplicate replies", async () => {
     const channel = new MessageChannel()
     const client = connectPersistentProcessBridge(channel.port1, { requestDeadlineMs: 1_000 })
     const requests: Array<{ id: number; operation: string }> = []
@@ -316,20 +276,9 @@ describe("persistent process manager", () => {
     const afterMalformed = client.list()
     const afterMalformedId = (await requestAt(3)).id
     channel.port2.postMessage({ id: firstId, ok: true, value: [record("duplicate", 3)] })
-    channel.port2.postMessage({ id: secondId, ok: true, value: [record("late", 4)] })
     channel.port2.postMessage({ id: afterMalformedId, ok: true, value: [] })
     expect(await afterMalformed).toEqual([])
     client.close()
-    channel.port2.close()
-  })
-
-  test("rejects pending calls when the client closes", async () => {
-    const channel = new MessageChannel()
-    const client = connectPersistentProcessBridge(channel.port1, { requestDeadlineMs: 1_000 })
-    const pending = client.list()
-    client.close()
-
-    await expect(pending).rejects.toThrow("bridge is closed")
     channel.port2.close()
   })
 
@@ -413,7 +362,7 @@ describe("persistent process manager", () => {
     launchesAllowed = false
     await expect(client.launch(["denied"])).rejects.toThrow("persistent process launch is not authorized")
     launchesAllowed = true
-    expect((await client.read(started.id, "stdout", 0, 1)).data).toEqual(new Uint8Array([1, 2]))
+    expect((await client.read(started.id, "stdout", 0, 2)).data).toEqual(new Uint8Array([1, 2]))
     expect(await client.stop(started.id)).toBe("terminated")
     await client.release(started.id)
     expect(process.releases).toBe(1)

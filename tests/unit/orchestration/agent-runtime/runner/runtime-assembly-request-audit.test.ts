@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { testProviderSessionLifetime } from "../../../../helpers/provider-authority.js";
-import type { ProviderRequestAttribution, ProviderStreamEvent } from "../../../../../src/orchestration/agent-runtime/llm/types.js"
+import type { ProviderStreamEvent } from "../../../../../src/orchestration/agent-runtime/llm/types.js"
 import { assembleRuntimeForTurn } from "../../../../../src/orchestration/agent-runtime/runner/runtime-assembly.js"
 import { runAgentLoop } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop.js"
 import { resolveRuntimeConversation } from "../../../../../src/orchestration/agent-runtime/request/runtime-conversation.js"
@@ -72,65 +72,32 @@ async function assembledRuntime(extraOptions: AgentOptionsOverride, facts: Provi
   })
 }
 
-async function recordedFacts(extraOptions: AgentOptionsOverride): Promise<ProviderRequestAuditFact[]> {
-  const facts: ProviderRequestAuditFact[] = []
-  const attribution: ProviderRequestAttribution = {
-    accessProvider: "anthropic_api",
-    accessProviderCandidate: { kind: "singleton", providerId: "anthropic_api", spendMode: "direct_api" },
-    modelFamily: "anthropic",
-    model: "test",
-    contextLimit: 100_000,
-  }
-  const assembled = await assembledRuntime(extraOptions, facts)
-  await assembled.tools.resolve()
-  await assembled.requestAudit?.recordRequest({
-    requestId: "00000000-0000-4000-8000-000000000001",
-    turn: 1,
-    attribution,
-    systemPrompt: "system",
-    messages: [],
-    tools: [],
-    omittedTools: [],
-    messageCount: 0,
-    estimatedContextTokens: 0,
-    attemptStaticTokens: 1,
-    interactionProfileId: "default",
-    reasoningEffort: undefined,
-    cacheRetention: undefined,
-    cacheKey: undefined,
-    providerOptions: undefined,
-    staleMasking: undefined,
-    treeLeafEntryId: await assembled.requestAudit?.captureTreeLeaf?.(),
-  })
-  return facts
-}
-
-function promptAssembled(facts: ProviderRequestAuditFact[]) {
-  const fact = facts.find((candidate) => candidate.type === "prompt.assembled")
-  if (!fact || fact.type !== "prompt.assembled") throw new Error("expected a prompt.assembled fact")
-  return fact
-}
-
 describe("runtime request audit conversation identity", () => {
-  it("records the durable conversation id and tree pointer when the host owns a tree", async () => {
-    const facts = await recordedFacts({
-      conversation: {
-        kind: "durable-tree",
-        reserveMessageId: async () => crypto.randomUUID(),
-        sessionId: "session-1",
-        conversationId: "tree-1",
-        priorMessages: [],
-        append: () => {},
-        captureCommittedForkMessages: async () => [],
-        resolveLeafId: async () => "leaf-1", committedTree: async () => ({ leafId: null, entriesById: {} }),
-      },
-    })
-    const fact = promptAssembled(facts)
-    expect("identity" in fact.payload ? fact.payload.identity : undefined).toEqual({
-      providerSessionKey: "agent-runner-id",
+  it("records the tree and leaf for each request without a context application when no module transforms it", async () => {
+    const facts: ProviderRequestAuditFact[] = []
+    const conversation: AgentOptions["conversation"] = {
+      kind: "durable-tree",
+      reserveMessageId: async () => crypto.randomUUID(),
+      sessionId: "session-1",
       conversationId: "tree-1",
-    })
-    expect("treeLeafEntryId" in fact.payload ? fact.payload.treeLeafEntryId : undefined).toBe("leaf-1")
+      priorMessages: [{ kind: "user", content: "hello" }],
+      append: () => {},
+      captureCommittedForkMessages: async () => [],
+      resolveLeafId: async () => "leaf-1", committedTree: async () => ({ leafId: null, entriesById: {} }),
+    }
+    await runAgentLoop(await assembledRuntime({ conversation }, facts, modelClient(1)))
+
+    const prompts = facts.filter((fact) => fact.type === "prompt.assembled")
+    expect(prompts).toHaveLength(2)
+    for (const prompt of prompts) {
+      expect(prompt.payload).toMatchObject({
+        identity: { providerSessionKey: "agent-runner-id", conversationId: "tree-1" },
+        treeLeafEntryId: "leaf-1",
+      })
+      expect("contextApplicationId" in prompt.payload).toBe(false)
+    }
+    expect(facts.filter((fact) => fact.type === "model.requested")).toHaveLength(2)
+    expect(facts.filter((fact) => fact.type === "context.application.recorded" || fact.type === "context.transformer.applied")).toEqual([])
   })
 
   it("uses the durable session as artifact and retrieval scope independently of the provider key", () => {
@@ -156,46 +123,15 @@ describe("runtime request audit conversation identity", () => {
   })
 
   it("records only the provider key and omits the tree pointer when no durable tree exists", async () => {
-    const facts = await recordedFacts({})
-    const fact = promptAssembled(facts)
+    const facts: ProviderRequestAuditFact[] = []
+    const assembled = await assembledRuntime({}, facts)
+    await runAgentLoop({ ...assembled, instruction: "hello" })
+    const fact = facts.find((candidate) => candidate.type === "prompt.assembled")
+    if (!fact) throw new Error("expected a prompt.assembled fact")
     expect("identity" in fact.payload ? fact.payload.identity : undefined).toEqual({ providerSessionKey: "agent-runner-id" })
     expect("conversationId" in fact.payload).toBe(false)
     expect("treeLeafEntryId" in fact.payload ? fact.payload.treeLeafEntryId : undefined).toBeUndefined()
   })
-})
-
-// No module transforms model context, so a provider request records no
-// context application: no manifest fact and no per-request application id.
-describe("runtime request audit context application", () => {
-  const conversation = (): AgentOptions["conversation"] => ({
-    kind: "durable-tree",
-    reserveMessageId: async () => crypto.randomUUID(),
-    sessionId: "session-1",
-    conversationId: "tree-1",
-    priorMessages: [{ kind: "user", content: "hello" }],
-    append: () => {},
-    captureCommittedForkMessages: async () => [],
-    resolveLeafId: async () => null, committedTree: async () => ({ leafId: null, entriesById: {} }),
-  })
-
-  it("A request records prompt.assembled without contextApplicationId and no context.application.recorded fact", async () => {
-    const facts: ProviderRequestAuditFact[] = []
-    await runAgentLoop(await assembledRuntime({ conversation: conversation() }, facts))
-    const prompt = promptAssembled(facts)
-    expect("contextApplicationId" in prompt.payload).toBe(false)
-    expect(facts.map((fact) => fact.type)).toEqual(expect.arrayContaining(["prompt.assembled", "model.requested"]))
-    expect(facts.filter((fact) => fact.type === "context.application.recorded" || fact.type === "context.transformer.applied")).toEqual([])
-  })
-
-  it("Three requests record no context application", async () => {
-    const facts: ProviderRequestAuditFact[] = []
-    await runAgentLoop(await assembledRuntime({ conversation: conversation() }, facts, modelClient(2)))
-    const prompts = facts.filter((fact) => fact.type === "prompt.assembled")
-    expect(prompts).toHaveLength(3)
-    for (const prompt of prompts) expect("contextApplicationId" in prompt.payload).toBe(false)
-    expect(facts.filter((fact) => fact.type === "context.application.recorded" || fact.type === "context.transformer.applied")).toEqual([])
-  })
-})
 
   it("registers enabled requests with immutable serving attribution and retires them on response", async () => {
     const registrations: GitAiRequestRegistration[] = []
@@ -275,4 +211,5 @@ describe("runtime request audit context application", () => {
     expect(assembled.requestAttribution?.resolve(handle!.requestId)).toBeUndefined()
     expect(facts.some((fact) => fact.type === "model.requested")).toBe(true)
   })
+})
 

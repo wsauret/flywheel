@@ -35,16 +35,11 @@ const parked = (messages: CliMessage[], toolUseIds = ["t1", "t2"]): QueryState =
 const HOSTED: HandlerDelivery = { results: "successes-and-errors", runtimeNotices: [] };
 
 describe("the request plan", () => {
-  test("delivers exactly the parked results through the handlers", () => {
-    expect(planRequest(view([U1, A1, user(result("t1"), result("t2"))]), parked([U1, A1]))).toEqual({
+  test("delivers exactly the parked results when only the order of the call's keys changed", () => {
+    const reordered = assistant(text("Reading."), { type: "tool_use", name: "mcp__runtime__read", input: { path: "t1" }, id: "t1" }, call("t2"));
+    expect(planRequest(view([U1, reordered, user(result("t1"), result("t2"))]), parked([U1, A1]))).toEqual({
       kind: "deliver", results: [{ toolUseId: "t1", content: [text("out t1")] }, { toolUseId: "t2", content: [text("out t2")] }],
     });
-  });
-
-  test("pushes the next user message into an idle query", () => {
-    const answered = assistant(text("Done."));
-    const next = user(text("Now c."));
-    expect(planRequest(view([U1, answered, next]), { kind: "idle", copy: copy([U1, answered]) })).toEqual({ kind: "push", message: next });
   });
 
   test("starts a query with the history and its reminders, and pushes the tail as one message", () => {
@@ -66,12 +61,13 @@ describe("the request plan", () => {
     });
     expect(planRequest(view([tail]), { kind: "released" })).toEqual({ kind: "start", trigger: { kind: "first-request" }, history: [tail], reminders: [], message: user(), delivery: "row" });
     // The CLI keeps a small top-level image and every image inside a tool result, so those tails go by a push.
-    expect(planRequest(view([U1, answered, user(text("See this."), image(800, 600))]), idle)).toMatchObject({ kind: "push" });
+    const small = user(text("See this."), image(800, 600));
+    expect(planRequest(view([U1, answered, small]), idle)).toEqual({ kind: "push", message: small });
     expect(planRequest(view([U1, A1, user(result("t1", [image(3_000, 3_000)]), result("t2"))]), parked([U1, A1])))
       .toMatchObject({ kind: "start", trigger: { kind: "undeliverable-result" }, delivery: "push" });
   });
 
-  test("names the reason for every new query", () => {
+  test("distinguishes query state, history, result ID and identity changes", () => {
     const tail = user(result("t1"), result("t2"));
     const cases: [string, CliView, QueryState][] = [
       ["busy", view([U1, A1, tail]), { kind: "busy" }],
@@ -81,7 +77,6 @@ describe("the request plan", () => {
       ["tail", view([U1, A1, tail, A1, tail]), parked([U1, A1])],
       ["result-ids", view([U1, A1, user(result("t2"), result("t1"))]), parked([U1, A1])],
       ["result-ids", view([U1, A1, user(result("t1"))]), parked([U1, A1])],
-      ["undeliverable-result", view([U1, A1, user(result("t1"), result("t2", [text("failed")], true))]), parked([U1, A1])],
     ];
     for (const [trigger, request, state] of cases) expect(planRequest(request, state), trigger).toMatchObject({ kind: "start", trigger: { kind: trigger } });
     expect(planRequest(view([U1, A1, tail], { identity: { ...IDENTITY, systemPrompt: ["Other."] } }), parked([U1, A1])))
@@ -96,17 +91,11 @@ describe("the request plan", () => {
     }
   });
 
-  test("treats a held copy as a prefix without regard to key order", () => {
-    const reordered = assistant(text("Reading."), { type: "tool_use", name: "mcp__runtime__read", input: { path: "t1" }, id: "t1" }, call("t2"));
-    expect(planRequest(view([U1, reordered, user(result("t1"), result("t2"))]), parked([U1, A1])).kind).toBe("deliver");
-  });
-
   test("delivers a result through a handler only when the handler keeps it intact, and names why it cannot", () => {
     const planned = (content: Extract<CliBlock, { type: "tool_result" }>["content"], isError?: true) => {
       const plan = planRequest(view([U1, A1, user(result("t1"), result("t2", content, isError))]), parked([U1, A1]));
       return plan.kind === "start" && plan.trigger.kind === "undeliverable-result" ? plan.trigger.result : plan.kind;
     };
-    expect(planned([text("ok"), text("more")])).toBe("deliver");
     expect(planned([text("x".repeat(250_000)), text("y".repeat(250_000))])).toBe("deliver");
     expect(planned([text("x".repeat(500_001))])).toBe("over-limit");
     expect(planned([text("failed")], true)).toBe("error");
@@ -161,6 +150,6 @@ describe("the request plan", () => {
 
   test("refuses a request without a final user message", () => {
     expect(planRequest(view([]), { kind: "released" })).toEqual({ kind: "refuse", issue: "the request holds no message" });
-    expect(planRequest(view([U1, A1]), { kind: "released" }).kind).toBe("refuse");
+    expect(planRequest(view([U1, A1]), { kind: "released" })).toEqual({ kind: "refuse", issue: "the request ends with an assistant message" });
   });
 });

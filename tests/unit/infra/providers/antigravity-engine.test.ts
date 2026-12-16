@@ -104,13 +104,6 @@ describe("the Antigravity engine that Flywheel runs", () => {
     }
   })
 
-  test("is refused in a source run whose checkout has no prepared copy, naming the prepare command", async () => {
-    const fixture = snapshotFixture(temporaryDirectory("flywheel-antigravity-unprepared-"), [ENGINE_MODULE])
-    const { antigravityEnginePath: enginePath } = await fixture.importFromSnapshot<EngineModule>(ENGINE_MODULE)
-
-    expect(() => enginePath()).toThrow(`no verified Antigravity CLI ${PIN.version} for ${buildPlatformArch()}. Run \`bun run engine:antigravity:prepare\``)
-  })
-
   test("in a dev service is the copy its snapshot pinned, so a prepare that replaces the checkout's copy leaves the service on its own", async () => {
     const root = temporaryDirectory("flywheel-antigravity-snapshot-")
     const engine = checkoutAntigravityEngine(PIN.version, buildPlatformArch())
@@ -140,9 +133,10 @@ describe("the Antigravity engine that Flywheel runs", () => {
     const fixture = snapshotFixture(root, [ENGINE_MODULE], { digest: before.digest })
     const { antigravityEnginePath: enginePath } = await fixture.importFromSnapshot<EngineModule>(ENGINE_MODULE)
 
+    const missing = `The source snapshot that this Flywheel runs from has no verified Antigravity CLI ${PIN.version} for ${buildPlatformArch()}. Run \`bun run engine:antigravity:prepare\` in the checkout, and start Flywheel again.`
+    expect(() => enginePath()).toThrow(missing)
     write(fixture.checkout, new Map([[engine, "agy prepared"]]))
-
-    expect(() => enginePath()).toThrow(`The source snapshot that this Flywheel runs from has no verified Antigravity CLI ${PIN.version} for ${buildPlatformArch()}. Run \`bun run engine:antigravity:prepare\` in the checkout, and start Flywheel again.`)
+    expect(() => enginePath()).toThrow(missing)
     const after = await enterSourceSnapshot(fixture.checkout, seams)
     if (after.kind !== "created") throw new Error(`the entry after the prepare did not create a snapshot: ${after.kind}`)
     expect(after.digest).not.toBe(before.digest)

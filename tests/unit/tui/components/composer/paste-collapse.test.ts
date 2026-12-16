@@ -20,37 +20,12 @@ async function withTextarea(initialText: string, run: (textarea: TextareaRendera
 }
 
 describe("createPasteCollapse", () => {
-  it("collapses one large paste and expands it on submit", async () => {
-    const pasted = [
-      "Reply with exactly: bracket paste ok",
-      "context line 1",
-      "context line 2",
-      "context line 3",
-      "context line 4",
-      "context line 5",
-    ].join("\n")
-    await withTextarea("", (textarea, style) => {
+  it("inserts a short paste once and collapses only the following large paste", async () => {
+    await withTextarea("my draft line", (textarea, style) => {
       const collapse = createPasteCollapse(textarea, () => style)
-
-      expect(collapse.applyPaste(pasted)).toBe(true)
-      expect(textarea.plainText).toBe("[Pasted ~6 lines]")
-      expect(collapse.expandForSubmit()).toBe(pasted)
-    })
-  })
-
-  it("inserts an ordinary paste once", async () => {
-    await withTextarea("hell", (textarea, style) => {
-      const collapse = createPasteCollapse(textarea, () => style)
-
-      expect(collapse.applyPaste("o")).toBe(false)
-      expect(textarea.plainText).toBe("hello")
-    })
-  })
-
-  it("collapses only the pasted span and preserves the surrounding draft", async () => {
-    const message = "my draft line\n"
-    await withTextarea(message, (textarea, style) => {
-      const collapse = createPasteCollapse(textarea, () => style)
+      const message = "my draft line\n"
+      expect(collapse.applyPaste("\n")).toBe(false)
+      expect(textarea.plainText).toBe(message)
 
       const pasted = ["p1", "p2", "p3", "p4", "p5"].join("\n")
       expect(collapse.applyPaste(pasted)).toBe(true)

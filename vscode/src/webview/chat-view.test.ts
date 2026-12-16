@@ -32,7 +32,6 @@ const { mountComposerSubmission }: { mountComposerSubmission(options?: { questio
 
 /** The commands this editor carries, which the host tells its client at mount. */
 const HOST_COMMANDS = ["flywheel.focusChat"]
-const diagnostics: string[] = []
 const IDENTITY = "ab".repeat(32)
 const sidebars: ReturnType<typeof panel>[] = []
 /** What a status page posts when a person chooses an action. */
@@ -104,7 +103,7 @@ async function settle() { for (let index = 0; index < 8; index++) await Promise.
 /** Mounts a chat view of `host`, as VS Code does once the provider is registered. */
 function chatView(host: InstanceType<typeof ChatViewProvider>) {
   vscode.window.registerWebviewViewProvider(ChatViewProvider.viewTypes[1], host)
-  return sidebars.at(-1)!
+  return sidebars.pop()!
 }
 
 /** Waits for the page the runtime's bundle names; the mount resolves it over the socket. */
@@ -128,7 +127,7 @@ beforeAll(() => new Promise<void>(resolve => server.listen(target.socketPath, re
 afterAll(() => { server.close(); rmSync(directory, { recursive: true, force: true }) })
 
 test("the clipboard capability writes through VS Code's system clipboard", async () => {
-  const host = new ChatViewProvider(line => diagnostics.push(line), () => {}, { content: client })
+  const host = new ChatViewProvider(() => {}, () => {}, { content: client })
   try {
     const view = chatView(host)
     await served(view)
@@ -142,7 +141,7 @@ test("the clipboard capability writes through VS Code's system clipboard", async
 })
 
 test("replacement retains the old page during preparation, swaps only on correlated commit, and refuses stale commits", async () => {
-  const host = new ChatViewProvider(line => diagnostics.push(line), () => {}, { content: client })
+  const host = new ChatViewProvider(() => {}, () => {}, { content: client })
   const original = mountComposerSubmission({ question: {
     kind: "question", toolUseId: "ask", timestamp: 1,
     questions: [{ question: "Which?", multiSelect: false, choices: [{ kind: "option", choiceId: "file", label: "File", requiresText: true }] }],
@@ -218,8 +217,8 @@ test("replacement retains the old page during preparation, swaps only on correla
   }
 })
 
-test("a failed replacement preparation reports failure without swapping the page", async () => {
-  const host = new ChatViewProvider(line => diagnostics.push(line), () => {}, { content: client })
+test("a malformed client bundle fails replacement preparation without swapping the page", async () => {
+  const host = new ChatViewProvider(() => {}, () => {}, { content: client })
   try {
     const view = chatView(host)
     await served(view)
@@ -229,12 +228,14 @@ test("a failed replacement preparation reports failure without swapping the page
     view.send({ type: "capability", requestId: 10, request: { name: "prepareReload", generation, transactionId: 2 } })
     while (!view.messages.some(message => message.type === "capability.result" && message.requestId === 10)) await new Promise(resolve => setTimeout(resolve, 1))
     assert.equal(view.webview.html, oldHtml)
-    assert.ok(view.messages.some(message => message.type === "capability.result" && message.requestId === 10 && !message.ok))
+    assert.deepEqual(view.messages.find(message => message.type === "capability.result" && message.requestId === 10), {
+      type: "capability.result", requestId: 10, ok: false, error: "Account attach response is malformed",
+    })
   } finally { respondClient = undefined; host.dispose() }
 })
 
 test("a version-1 client reload request replaces its rejected bundle on a version-2 host", async () => {
-  const host = new ChatViewProvider(line => diagnostics.push(line), () => {}, { content: client })
+  const host = new ChatViewProvider(() => {}, () => {}, { content: client })
   try {
     const view = chatView(host)
     await served(view)
@@ -249,6 +250,7 @@ test("a version-1 client reload request replaces its rejected bundle on a versio
 })
 
 test("the panel goes from a status page to the client and keeps the commands asked for on the way", async () => {
+  const diagnostics: string[] = []
   const actions: string[] = []
   const host = new ChatViewProvider(line => diagnostics.push(line), id => { actions.push(id) })
   const view = chatView(host)
@@ -302,9 +304,11 @@ test("a reloaded page gets its own channels, and the old page's streams close", 
   // A service that names its client and holds every runtime channel open.
   const runtime = { ...target, socketPath: join(directory, "held.sock") }
   const held: net.Socket[] = []
+  const requests: string[] = []
   const service = net.createServer(socket => {
     socket.once("data", (bytes) => {
       if (bytes.toString().includes('"intent":"client"')) {
+        requests.push(bytes.toString())
         socket.end(`{"flywheel":"account.client","dir":"/runtime/webview/editor","identity":"${IDENTITY}"}\n`)
         return
       }
@@ -313,7 +317,7 @@ test("a reloaded page gets its own channels, and the old page's streams close", 
     })
   })
   await new Promise<void>(resolve => service.listen(runtime.socketPath, resolve))
-  const host = new ChatViewProvider(line => diagnostics.push(line), () => {}, { content: { kind: "client", target: runtime, ensureRuntime: async () => {} } })
+  const host = new ChatViewProvider(() => {}, () => {}, { content: { kind: "client", target: runtime, ensureRuntime: async () => {} } })
   const view = chatView(host)
   const opened = () => view.messages.filter(message => message.type === "socket.opened").length
   try {
@@ -329,6 +333,7 @@ test("a reloaded page gets its own channels, and the old page's streams close", 
     view.send({ type: "socket.open", id: 1 })
     while (opened() < 2) await new Promise(resolve => setTimeout(resolve, 1))
     while (!held[0]!.destroyed && held[0]!.readyState !== "closed") await new Promise(resolve => setTimeout(resolve, 1))
+    assert.deepEqual(requests, ['{"flywheel":"account.attach","intent":"client","host":"editor","credential":"test"}\n'])
     assert.equal(held.length, 2)
     assert.ok(!held[1]!.destroyed)
   } finally {
@@ -339,7 +344,7 @@ test("a reloaded page gets its own channels, and the old page's streams close", 
 })
 
 test("the chat view tells its client whether the window has focus and the view shows", async () => {
-  const host = new ChatViewProvider(line => diagnostics.push(line), () => {}, { content: client })
+  const host = new ChatViewProvider(() => {}, () => {}, { content: client })
   const view = chatView(host)
   try {
     await served(view)

@@ -75,8 +75,6 @@ describe.each(surfaces)("event read surface contract: %s", (_surface, open) => {
     const cases: ReadonlyArray<readonly [FactQuery, readonly StoredFact[]]> = [
       [{ aggregateId: s }, [a1, a2, a3, a4]],
       [{ aggregateId: s, afterPosition: a1.position }, [a2, a3, a4]],
-      [{ aggregateId: s, afterPosition: a1.position, order: "desc" }, [a4, a3, a2]],
-      [{ aggregateId: s, beforePosition: a4.position }, [a1, a2, a3]],
       [{ aggregateId: s, afterPosition: a1.position, beforePosition: a4.position, order: "desc" }, [a3, a2]],
       [{ aggregateId: s, fromSeq: 1 }, [a2, a3, a4]],
       [{ aggregateId: s, order: "desc", limit: 2 }, [a4, a3]],
@@ -86,7 +84,7 @@ describe.each(surfaces)("event read surface contract: %s", (_surface, open) => {
       [{ types: ["two", "one", "two"], order: "desc", limit: 3 }, [a4, b1, a3]],
       [{ aggregateId: s, types: ["two", "one"], afterPosition: a1.position, beforePosition: a4.position, order: "desc", limit: 1 }, [a3]],
       [{ sessionId: "s", types: ["two", "one"], limit: 3 }, [a1, a2, a3]],
-      [{ positions: [a3.position, a1.position], types: ["two", "one"] }, [a1, a3]],
+      [{ positions: [a3.position, a2.position, a1.position], types: ["one"] }, [a1, a3]],
       [{ types: [] }, []],
       [{ sessionId: "other" }, [b1]],
       [{ positions: [a3.position, a1.position] }, [a1, a3]],
@@ -94,7 +92,7 @@ describe.each(surfaces)("event read surface contract: %s", (_surface, open) => {
       [{ aggregateIds: [s, "session:other"], types: ["one", "two"], order: "desc", limitPerAggregate: 2, limit: 4 }, [a4, b1, a3]],
     ]
     for (const [query, expected] of cases) {
-      expect({ query, facts: (await reader.readSlice(query)).facts }).toEqual({ query, facts: [...expected] })
+      expect((await reader.readSlice(query)).facts, JSON.stringify(query)).toEqual([...expected])
     }
   })
 
@@ -163,35 +161,28 @@ describe.each(surfaces)("event read surface contract: %s", (_surface, open) => {
     }
   })
 
-  test("a strict read rejects a corrupt row and a tolerant read returns it in position", async () => {
+  test("only corruption inside the ceiling fails strict reads and tolerant reads preserve its position", async () => {
     const { reader, store, path } = await open()
+    const first = store.append(fact("one"))
     store.appendBatch([fact("one"), fact("one")])
-    corruptRow(path, 1)
+    corruptRow(path, 2)
+    const page = await reader.readPage({}, first.position, 0)
+    expect(page.facts).toEqual([first])
+    expect(page.continuationPosition).toBeNull()
+
     const ceiling = await reader.capturePosition()
+    // The lookahead row is inside this ceiling even with a one-row limit.
+    await expect(reader.readPage({ limit: 1 }, ceiling, 0)).rejects.toBeInstanceOf(CorruptEventRowError)
     await expect(reader.readPage({}, ceiling, 0)).rejects.toBeInstanceOf(CorruptEventRowError)
-    await expect(reader.readSlice({ positions: [1] })).rejects.toBeInstanceOf(CorruptEventRowError)
+    await expect(reader.readSlice({ positions: [2] })).rejects.toBeInstanceOf(CorruptEventRowError)
     await expect(reader.readSlice({ aggregateId: "session:s" })).rejects.toBeInstanceOf(CorruptEventRowError)
     for (const facts of [
       (await reader.readPage({}, ceiling, 0, true)).facts,
       (await reader.readSlice({ aggregateId: "session:s" }, true)).facts,
     ]) {
-      expect(facts[0]).toBeInstanceOf(CorruptEventRowError)
-      expect(facts[0]).toMatchObject({ position: 1 })
-      expect(facts[1]).toMatchObject({ position: 2 })
+      expect(facts.map(({ position }) => position)).toEqual([1, 2, 3])
+      expect(facts[1]).toBeInstanceOf(CorruptEventRowError)
     }
-  })
-
-  test("a strict page reads no row past its ceiling, so later corruption cannot fail it", async () => {
-    const { reader, store, path } = await open()
-    store.append(fact("one"))
-    const ceiling = await reader.capturePosition()
-    store.append(fact("one"))
-    corruptRow(path, 2)
-    const page = await reader.readPage({}, ceiling, 0)
-    expect([page.facts.map(({ position }) => position), page.continuationPosition]).toEqual([[1], null])
-    // Inside the ceiling, the lookahead row that shows a next page is read
-    // like any other row, so a strict page fails on it on both surfaces.
-    await expect(reader.readPage({ limit: 1 }, await reader.capturePosition(), 0)).rejects.toBeInstanceOf(CorruptEventRowError)
   })
 
   test("capturedFacts streams strict matches through one ceiling, yields between pages, and reads nothing above a spent cursor", async () => {

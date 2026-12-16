@@ -1,6 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test"
 
-import { createMessagePortProcessEndpoint } from "../../../../../src/infra/process/channels/internal-process-channel.js"
 import { connectScriptedSocket, framesOf } from "../../../../helpers/scripted-process-socket.js"
 
 const decodeMessage = (value: unknown): { readonly value: string } | undefined => {
@@ -23,23 +22,13 @@ async function receiver(limits: { readonly maxFrameBytes?: number; readonly maxM
   return { connection, received, closes }
 }
 
-function joined(chunks: readonly Uint8Array[]): Uint8Array {
-  const bytes = new Uint8Array(chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0))
-  let at = 0
-  for (const chunk of chunks) {
-    bytes.set(chunk, at)
-    at += chunk.byteLength
-  }
-  return bytes
-}
-
 describe("internal process channel framing", () => {
   test("decodes fragmented and coalesced length-prefixed MessagePack frames", async () => {
     const { connection, received, closes } = await receiver({ maxFrameBytes: 64 })
     const [first] = await framesOf({ value: "first" })
     const [second] = await framesOf({ value: "second" })
     if (!first || !second) throw new Error("expected one frame per message")
-    const bytes = joined([first, second])
+    const bytes = Buffer.concat([first, second])
 
     connection.receive(bytes.subarray(0, 2))
     connection.receive(bytes.subarray(2, first.length + 3))
@@ -48,7 +37,7 @@ describe("internal process channel framing", () => {
     expect(closes).toEqual([])
   })
 
-  test("A frame larger than the channel limit is refused and the endpoint closes", async () => {
+  test("a frame larger than the channel limit is refused and the endpoint closes", async () => {
     const { connection, received, closes } = await receiver({ maxFrameBytes: 4 })
     connection.receive(new Uint8Array([0, 0, 0, 6]))
 
@@ -76,27 +65,11 @@ describe("internal process channel framing", () => {
 
   test("bounds reassembly by the message ceiling, not the frame size", async () => {
     const value = "a message far longer than eight bytes of frame"
-    await expect(framesOf({ value }, { maxFrameBytes: 8, maxMessageBytes: 16 })).rejects.toThrow("exceeds 16 bytes")
     const { connection, received, closes } = await receiver({ maxFrameBytes: 8, maxMessageBytes: 16 })
     for (const frame of await framesOf({ value }, { maxFrameBytes: 8 })) connection.receive(frame)
 
     expect(closes).toEqual(["internal process endpoint received an invalid frame"])
     expect(received).toEqual([])
-  })
-})
-
-describe("typed process endpoint", () => {
-  test("settles pending sends and close observers when the endpoint closes", async () => {
-    const channel = new MessageChannel()
-    const endpoint = createMessagePortProcessEndpoint<{ value: string }, { value: string }>({
-      port: channel.port1,
-      decode: decodeMessage,
-    })
-    const closed = endpoint.closed
-    endpoint.close("test close")
-    await closed
-    await expect(endpoint.send({ value: "late" })).rejects.toThrow("test close")
-    channel.port2.close()
   })
 })
 
@@ -121,39 +94,26 @@ describe("socket endpoint backpressure", () => {
     }
   }
 
-  test("a send over the queue bound waits for the peer to drain instead of failing", async () => {
-    const io = heldSocket()
-    const connection = await connectScriptedSocket<{ value: string }, { value: string }>({
-      wire: io.wire, decode: decodeMessage, maxFrameBytes: 64, maxMessageBytes: 64, maxQueuedBytes: frameBytes * 2,
-    })
-    const sends = [1, 2, 3].map(() => connection.endpoint.send({ value: "x" }))
-    const settled = { count: 0 }
-    const countSettled = (): void => { settled.count += 1 }
-    for (const send of sends) void send.then(countSettled)
-    await Bun.sleep(5)
-    expect(settled.count).toBe(0)
-
-    io.release()
-    connection.drain()
-    await Promise.all(sends)
-    expect(io.written).toEqual([frameBytes, frameBytes, frameBytes])
-  })
-
-  test("a small send made while a larger one waits for room is written after it", async () => {
-    const io = heldSocket()
-    const connection = await connectScriptedSocket<{ value: string }, { value: string }>({
-      wire: io.wire, decode: decodeMessage, maxFrameBytes: 64, maxMessageBytes: 64, maxQueuedBytes: frameBytes * 3,
-    })
+  test("sends wait for drain in order even when a smaller message would fit first", async () => {
     const wide = { value: "x".repeat(30) }
     const large = (await framesOf(wide))[0]!.byteLength
+    expect(large).toBeGreaterThanOrEqual(2 * frameBytes)
+    const io = heldSocket()
+    const connection = await connectScriptedSocket<{ value: string }, { value: string }>({
+      wire: io.wire, decode: decodeMessage, maxFrameBytes: 64, maxMessageBytes: 64, maxQueuedBytes: large,
+    })
     const held = connection.endpoint.send({ value: "x" })
     // The first message holds its bytes in the queue: the second does not
     // fit beside it, and the third does.
-    await new Promise((resolve) => setImmediate(resolve))
     const sends = [held, connection.endpoint.send(wide), connection.endpoint.send({ value: "x" })]
+    let settled = 0
+    const flushed = Promise.all(sends.map((send) => send.then(() => { settled += 1 })))
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(settled).toBe(0)
+
     io.release()
     connection.drain()
-    await Promise.all(sends)
+    await flushed
     expect(io.written).toEqual([frameBytes, large, frameBytes])
   })
 
@@ -163,6 +123,7 @@ describe("socket endpoint backpressure", () => {
       wire: io.wire, decode: decodeMessage, maxFrameBytes: 64, maxMessageBytes: 64, maxQueuedBytes: frameBytes,
     })
     const outcomes = Promise.allSettled([connection.endpoint.send({ value: "x" }), connection.endpoint.send({ value: "x" })])
+    await new Promise((resolve) => setImmediate(resolve))
     connection.lost()
     for (const outcome of await outcomes) {
       expect(outcome.status).toBe("rejected")

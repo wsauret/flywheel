@@ -13,7 +13,7 @@ import { runtimeConfigCursor } from "../../../../../src/protocol/settings/runtim
 import type { RuntimeCursorIdentity } from "../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import { createRuntimeConfigCache } from "../../../../../src/tui/hooks/state/runtime/create-runtime-config-cache.js"
 import { createShellState } from "../../../../../src/tui/hooks/state/shell-state.js"
-import { attachChat, buildShellState, createSessionMetadata, createMockChatRunner, runtime, waitForAssertion } from "./shell-state-harness"
+import { attachChat, buildShellState, createSessionMetadata, runtime, waitForAssertion } from "./shell-state-harness"
 import { temporaryDirectories, canonicalTestDirectory } from "../../../../helpers/directories.js"
 import { fakeLanes, LANE_BREAK } from "../../../../helpers/fake-lanes.js"
 import { runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
@@ -37,71 +37,6 @@ describe("migrated session-domain signals are driven by the app-service patch ca
         expect(signals.branch("worktree-chat")).toBe("feature")
         expect(signals.branch("unknown-chat")).toBe("main")
       } finally { dispose() }
-    })
-  })
-  // Phase-1 split: shell-state is a CLIENT for the session domain; phase-2 added
-  // the output domain. Phase-3 adds status and budget domains. Session signals
-  // read the snapshot+patch cache, output signals read the transcript store fed
-  // by the live output projector, runtime telemetry reads the status cache, and usage reads the budget cache --
-  // never SessionStore directly for migrated values.
-
-  it("a session lifecycle change reaches sessionState through the patch cache", async () => {
-    const sessionStore = createSessionStore(runtime, runtime.runSync(EventReaderService))
-    attachChat(sessionStore, "chat-mig", createMockChatRunner("chat-mig"), "Migrated")
-
-    await createRoot(async (dispose) => {
-      try {
-        const { signals } = buildShellState(sessionStore)
-        signals.setForegroundId("chat-mig")
-
-        // The live entry projects lifecycleState "active"; the cache carries it.
-        await waitForAssertion(() => expect(signals.sessionState()).toBe("active"))
-        // Title is a migrated session-domain field sourced from the same cache.
-        expect(typeof signals.sessionShortTitle()).toBe("string")
-      } finally {
-        dispose()
-      }
-    })
-  })
-
-  it("sessionKind becomes chat from the summary cache without waiting for detail", async () => {
-    const sessionStore = createSessionStore(runtime, runtime.runSync(EventReaderService))
-    attachChat(sessionStore, "chat-kind", createMockChatRunner("chat-kind"), "Ready Chat")
-
-    await createRoot(async (dispose) => {
-      try {
-        const { signals } = buildShellState(sessionStore)
-        signals.setForegroundId("chat-kind")
-
-        await waitForAssertion(() => expect(signals.sessionKind()).toBe("chat"))
-      } finally {
-        dispose()
-      }
-    })
-  })
-
-  it("migrated output renders SessionStore output through the transcript surface", async () => {
-    const sessionStore = createSessionStore(runtime, runtime.runSync(EventReaderService))
-    attachChat(sessionStore, "chat-out")
-
-    await createRoot(async (dispose) => {
-      try {
-        const { signals } = buildShellState(sessionStore)
-        signals.setForegroundId("chat-out")
-
-        // The store is the single source of truth: a SessionStore output write flows
-        // to the render surface (outputTranscript) through the output-projection
-        // observer and live projector. The TUI never reads SessionStore directly
-        // for blocks; it reads the transcript store the projector feeds.
-        sessionStore.updateChatEntry("chat-out", { outputBlocks: [{ kind: "text", id: "c1", content: "from store", timestamp: 1 }], visibleMessageCountSuffix: 1 })
-        await waitForAssertion(() => {
-          const blocks = signals.outputTranscript().visibleRange()?.blocks ?? []
-          expect(blocks).toHaveLength(1)
-          expect(blocks[0]?.kind === "text" ? blocks[0].content : undefined).toBe("from store")
-        })
-      } finally {
-        dispose()
-      }
     })
   })
 
@@ -131,18 +66,24 @@ describe("migrated session-domain signals are driven by the app-service patch ca
     })
   })
 
-  it("status and budget signals flow through protocol caches", async () => {
+  it("selecting a live chat replaces empty foreground signals with its state, status and budget", async () => {
     const sessionStore = createSessionStore(runtime, runtime.runSync(EventReaderService))
     attachChat(sessionStore, "chat-status-budget")
 
     await createRoot(async (dispose) => {
       try {
         const { signals } = buildShellState(sessionStore, () => 5_000)
+        expect(signals.sessionState()).toBeNull()
+        expect(signals.sessionNotices()).toEqual([])
+        expect(signals.agentState()).toBe("idle")
+        expect(signals.outputTranscript().visibleRange()).toBeUndefined()
         signals.setForegroundId("chat-status-budget")
 
         sessionStore.updateChatEntry("chat-status-budget", { runnerState: "streaming", streamingStartedAt: 4_000, accumulatedActiveMs: 1_000, activeSubagents: new Set(["sub-1"]), tokens: 10, cost: 0.2, billedCost: 0.2, contextPercent: 50, contextPromptTokens: 1_000 })
 
         await waitForAssertion(() => {
+          expect(signals.sessionState()).toBe("active")
+          expect(signals.sessionKind()).toBe("chat")
           expect(signals.agentState()).toBe("active")
           expect(signals.activeSubagentCount()).toBe(1)
           expect(signals.elapsed()).toBe(2_000)
@@ -154,18 +95,6 @@ describe("migrated session-domain signals are driven by the app-service patch ca
     })
   })
 
-  it("discards and rebuilds the migrated cache from a snapshot without reading SessionStore for summaries", () => {
-    createRoot((dispose) => {
-      const sessionStore = createSessionStore(runtime, runtime.runSync(EventReaderService))
-      const { signals } = buildShellState(sessionStore)
-      // No live foreground: the migrated signals resolve to their empty defaults
-      // purely from the protocol cache (the cache rebuilds from snapshot on
-      // connect). No SessionStore lookup occurs for these session-domain reads.
-      expect(signals.sessionState()).toBeNull()
-      expect(signals.sessionNotices()).toEqual([])
-      dispose()
-    })
-  })
 })
 
 /** A runtime client whose workspace reads answer at the current position of

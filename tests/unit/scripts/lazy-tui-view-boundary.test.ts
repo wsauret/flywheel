@@ -3,28 +3,15 @@ import { bypassesLazyTuiViewRegistry, isLazyTuiViewRegistryTarget } from "../../
 
 describe("lazy TUI view boundary", () => {
   const registeredTargets = new Set(["src/tui/modals/example-modal.tsx"])
-  it("rejects a direct deferred TUI view import", () => {
+  it("restricts imports of a registered modal to the lazy registry", () => {
+    const modal = { sourcePath: "src/tui/hooks/example.ts", targetPath: "src/tui/modals/example-modal.tsx" }
+    expect(bypassesLazyTuiViewRegistry({ ...modal, dynamic: true }, registeredTargets)).toBe(true)
+    expect(bypassesLazyTuiViewRegistry({ ...modal, dynamic: false }, registeredTargets)).toBe(true)
     expect(bypassesLazyTuiViewRegistry({
-      sourcePath: "src/tui/hooks/example.ts",
+      sourcePath: "src/tui/modals/lazy-modal-registry.ts",
       targetPath: "src/tui/modals/example-modal.tsx",
       dynamic: true,
-    }, registeredTargets)).toBe(true)
-  })
-
-  it("rejects an eager import of a deferred TUI view", () => {
-    expect(bypassesLazyTuiViewRegistry({
-      sourcePath: "src/tui/hooks/example.ts",
-      targetPath: "src/tui/modals/example-modal.tsx",
-      dynamic: false,
-    }, registeredTargets)).toBe(true)
-  })
-
-  it("rejects a new deferred TUI view outside the registry", () => {
-    expect(bypassesLazyTuiViewRegistry({
-      sourcePath: "src/tui/hooks/example.ts",
-      targetPath: "src/tui/components/unregistered.tsx",
-      dynamic: true,
-    }, registeredTargets)).toBe(true)
+    }, registeredTargets)).toBe(false)
   })
 
   it("lets a module home defer its own views and nothing else reach them", () => {
@@ -42,21 +29,14 @@ describe("lazy TUI view boundary", () => {
     expect(bypassesLazyTuiViewRegistry({ sourcePath: "src/tui/hooks/example.ts", targetPath: "src/tui/modules/other/view.tsx", dynamic: true }, registered)).toBe(true)
   })
 
-  it("allows the lazy registry and non-view deferred imports", () => {
-    expect(bypassesLazyTuiViewRegistry({
-      sourcePath: "src/tui/modals/lazy-modal-registry.ts",
-      targetPath: "src/tui/modals/example-modal.tsx",
-      dynamic: true,
-    }, registeredTargets)).toBe(false)
+  it("requires registration only for deferred view imports", () => {
+    const component = { sourcePath: "src/tui/hooks/example.ts", targetPath: "src/tui/components/unregistered.tsx" }
+    expect(bypassesLazyTuiViewRegistry({ ...component, dynamic: true }, registeredTargets)).toBe(true)
+    expect(bypassesLazyTuiViewRegistry({ ...component, dynamic: false }, registeredTargets)).toBe(false)
     expect(bypassesLazyTuiViewRegistry({
       sourcePath: "src/tui/shell/launcher.ts",
       targetPath: "src/tui/shell/app.tsx",
       dynamic: true,
-    }, registeredTargets)).toBe(false)
-    expect(bypassesLazyTuiViewRegistry({
-      sourcePath: "src/tui/hooks/example.ts",
-      targetPath: "src/tui/components/unregistered.tsx",
-      dynamic: false,
     }, registeredTargets)).toBe(false)
   })
 })

@@ -15,7 +15,7 @@ function accountsNow(...subjects: readonly string[]) {
 }
 
 describe("subscription spend consent store", () => {
-  test("shares canonical account identity with usage and keeps raw subjects out of durable identity", () => {
+  test("derives a stable identity from the subject without storing it in plain text", () => {
     const first = createSubscriptionAccountIdentity("chatgpt", "instance-a", "account-a");
     const refreshed = createSubscriptionAccountIdentity("chatgpt", "instance-a", "account-a");
     const replacement = createSubscriptionAccountIdentity("chatgpt", "instance-a", "account-b");
@@ -23,32 +23,6 @@ describe("subscription spend consent store", () => {
     expect(first.subjectDigest).toMatch(/^v1:[a-f0-9]{64}$/);
     expect(JSON.stringify(first)).not.toContain("account-a");
     expect(replacement).not.toEqual(first);
-  });
-
-  test("derives unreviewed from absence and round-trips accepted and declined", async () => {
-    const root = temporaryDirectory("subscription-consent-unit-");
-    const access = await new AuthProfileStore(root).create("work", "Work");
-    const store = createSubscriptionSpendConsentStore({ profileId: "work", access, currentAccounts: accountsNow("account-a").currentAccounts });
-    const account = createSubscriptionAccountIdentity("chatgpt", "instance-a", "account-a");
-    const prepaid = createSubscriptionSpendEnvelope("work", account, "prepaid");
-    const automatic = createSubscriptionSpendEnvelope("work", account, "automatic");
-
-    const initial = await store.read([prepaid, automatic]);
-    expect(initial.revision).toBe(0);
-    expect(initial.incarnation).toMatch(/^[0-9a-f-]{36}$/);
-    expect(initial.envelopes.map(({ status }) => status)).toEqual(["unreviewed", "unreviewed"]);
-
-    const saved = await store.save({
-      expectedIncarnation: initial.incarnation,
-      expectedRevision: initial.revision,
-      envelopes: [prepaid, automatic],
-      reviewedEnvelopeIds: [prepaid.id, automatic.id],
-      acceptedEnvelopeIds: [prepaid.id],
-    });
-    expect(saved.revision).toBe(1);
-    expect(saved.envelopes.map(({ status }) => status)).toEqual(["accepted", "declined"]);
-    expect(access.readFile("subscription-spend-consent-v1.sqlite", 1024 * 1024)?.toString("utf8")).not.toContain("account-a");
-    access.close();
   });
 
   test("updates only explicit reviewed envelopes", async () => {
@@ -65,7 +39,6 @@ describe("subscription spend consent store", () => {
     access.close();
   });
 
-
   test("preserves decisions for temporarily absent unchanged envelopes", async () => {
     const root = temporaryDirectory("subscription-consent-retained-");
     const access = await new AuthProfileStore(root).create("work", "Work");
@@ -77,7 +50,13 @@ describe("subscription spend consent store", () => {
     const declinedEnvelope = createSubscriptionSpendEnvelope("work", firstAccount, "automatic");
     const otherEnvelope = createSubscriptionSpendEnvelope("work", createSubscriptionAccountIdentity("chatgpt", "instance-b", "account-b"), "prepaid");
     const initial = await store.read([acceptedEnvelope, declinedEnvelope]);
+    expect(initial.revision).toBe(0);
+    expect(initial.incarnation).toMatch(/^[0-9a-f-]{36}$/);
+    expect(initial.envelopes.map(({ status }) => status)).toEqual(["unreviewed", "unreviewed"]);
     const reviewed = await store.save({ expectedIncarnation: initial.incarnation, expectedRevision: initial.revision, envelopes: [acceptedEnvelope, declinedEnvelope], reviewedEnvelopeIds: [acceptedEnvelope.id, declinedEnvelope.id], acceptedEnvelopeIds: [acceptedEnvelope.id] });
+    expect(reviewed.revision).toBe(1);
+    expect(reviewed.envelopes.map(({ status }) => status)).toEqual(["accepted", "declined"]);
+    expect(access.readFile("subscription-spend-consent-v1.sqlite", 1024 * 1024)!.toString("utf8")).not.toContain("account-a");
     const savedOther = await store.save({ expectedIncarnation: reviewed.incarnation, expectedRevision: reviewed.revision, envelopes: [otherEnvelope], reviewedEnvelopeIds: [otherEnvelope.id], acceptedEnvelopeIds: [] });
 
     expect(savedOther.envelopes).toEqual([{ envelope: otherEnvelope, status: "declined" }]);
@@ -129,7 +108,9 @@ describe("profile-local subscription spend consent coordination", () => {
     expect(outcomes.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
     const failure = outcomes.find(({ status }) => status === "rejected");
     expect(failure?.status === "rejected" && failure.reason).toBeInstanceOf(SubscriptionSpendConsentStaleError);
-    expect((await first.read([envelope])).revision).toBe(1);
+    const persisted = await first.read([envelope]);
+    expect(persisted.revision).toBe(1);
+    expect(persisted.envelopes).toEqual([{ envelope, status: outcomes[0].status === "fulfilled" ? "accepted" : "declined" }]);
     firstAccess.close();
     secondAccess.close();
   });

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { beforeAll, describe, expect, it } from "bun:test"
 import { Effect, Exit, Scope } from "effect"
 import type { ProviderSessionLifetime } from "../../../../src/orchestration/agent-runtime/llm/types.js"
 import type { ContentBlock, ConversationMessage } from "../../../../src/infra/providers/llm/conversation/conversation-message.js"
@@ -33,12 +33,17 @@ describe("side calls of a chat tree", () => {
     } finally { Effect.runSync(Scope.close(scope, Exit.void)) }
   }
 
-  for (const purpose of sideCalls) it(`runs ${purpose.kind} on its tree's host, advertised the tools of the tree's agents, and refuses calls outside its grant`, async () => {
-    const side = await hosted(purpose)
+  let agentTools: string[]
+  beforeAll(async () => {
     const agent = await hosted({ kind: "subagent", renderAs: "subagent", parentToolUseId: "call" }, { toolGrant: ["read"] })
-    expect(side.root).toBe("root-chat")
     expect(agent.lifetime?.treeRootSessionId).toBe("root-chat")
-    expect([...side.surface.tools.keys()]).toEqual([...agent.surface.tools.keys()])
+    agentTools = [...agent.surface.tools.keys()]
+  })
+
+  it.each(sideCalls)("hosts $kind with the tree's tools but only grants its own calls", async (purpose) => {
+    const side = await hosted(purpose)
+    expect(side.root).toBe("root-chat")
+    expect([...side.surface.tools.keys()]).toEqual(agentTools)
     const usable = [...side.surface.tools.keys()].filter((name) => side.surface.usableToolNames.has(side.surface.registrationIdentities.get(name) ?? name))
     if (purpose.kind === "chat-learning-review") {
       // Without a conversation to keep notes in, the checkpoint tools are advertised and refuse their calls.
@@ -78,22 +83,17 @@ describe("prompt cache of a run", () => {
     },
   })
 
-  it("is the tree root for every agent and side call of a chat tree, and the run's own key outside a tree", async () => {
+  it("groups agents and side calls by tree for five minutes and keeps root requests for one hour", async () => {
     const subagent = await assembledRuntime("chat", treeAgent({ kind: "subagent", renderAs: "subagent", parentToolUseId: "call" }))
     const workflowAgent = await assembledRuntime("chat", treeAgent({ kind: "workflow-agent", briefScope: { briefId: "implement" }, workflowAttemptId: "attempt" }))
     const sideCall = await assembledRuntime("chat", { purpose: { kind: "chat-side-call" }, treeRootSessionId: ROOT })
-    const outside = await assembledRuntime("headless")
-    // The identity stays the run's own key; only the cache group is the tree's.
-    for (const run of [subagent, workflowAgent, sideCall]) expect({ providerSessionKey: run.providerSessionKey, promptCacheKey: run.promptCacheKey }).toEqual({ providerSessionKey: "conversation-1", promptCacheKey: ROOT })
-    expect(outside.promptCacheKey).toBe("conversation-1")
-  })
-
-  it("asks for five minutes for every agent and side call of a chat tree, and one hour for a root conversation", async () => {
-    const subagent = await assembledRuntime("chat", treeAgent({ kind: "subagent", renderAs: "subagent", parentToolUseId: "call" }))
-    const sideCall = await assembledRuntime("chat", { purpose: { kind: "chat-side-call" }, treeRootSessionId: ROOT })
     const chat = await assembledRuntime("chat")
     const headless = await assembledRuntime("headless")
-    expect([subagent, sideCall, chat, headless].map((run) => run.cacheRetention)).toEqual(["5m", "5m", "1h", "1h"])
+    for (const run of [subagent, workflowAgent, sideCall]) {
+      expect(run).toMatchObject({ providerSessionKey: "conversation-1", promptCacheKey: ROOT, cacheRetention: "5m" })
+    }
+    expect(headless).toMatchObject({ promptCacheKey: "conversation-1", cacheRetention: "1h" })
+    expect(chat.cacheRetention).toBe("1h")
   })
 })
 

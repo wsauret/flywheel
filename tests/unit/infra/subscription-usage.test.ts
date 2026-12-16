@@ -6,6 +6,7 @@ import {
   SubscriptionUsageSpendSourceSchema,
   normalizeSubscriptionUsageReport,
   selectSubscriptionUsageResetCredit,
+  type SubscriptionUsageMetric,
 } from "../../../src/infra/providers/llm/usage/subscription-usage.js";
 
 const exactMetric = {
@@ -18,16 +19,21 @@ const exactMetric = {
 } as const;
 
 describe("subscription usage metric contract", () => {
-  test("accepts exact integer half-open bounds", () => {
+  test("preserves exact bounds and reset evidence for a window without bounds", () => {
+    const unavailable = {
+      ...exactMetric,
+      metricKey: "secondary_window",
+      timing: { kind: "unavailable", resetId: "2026-09-01", resetAtMs: Date.parse("2026-09-01") },
+    } satisfies SubscriptionUsageMetric;
     const report = normalizeSubscriptionUsageReport({
       providerId: "chatgpt",
       instanceId: "account-a",
       identity: "user@example.com",
       providerStatus: "ok",
       observedAtMs: 1_500,
-      metrics: [exactMetric],
+      metrics: [exactMetric, unavailable],
     });
-    expect(report.metrics[0]).toEqual(exactMetric);
+    expect(report.metrics).toEqual([exactMetric, unavailable]);
   });
 
   test("rejects unsafe, fractional, empty, and reversed exact bounds", () => {
@@ -40,14 +46,6 @@ describe("subscription usage metric contract", () => {
     ]) {
       expect(() => decode({ ...exactMetric, timing })).toThrow();
     }
-  });
-
-  test("preserves reset evidence only on explicitly unavailable timing", () => {
-    const metric = Schema.decodeUnknownSync(SubscriptionUsageMetricSchema, { onExcessProperty: "error" })({
-      ...exactMetric,
-      timing: { kind: "unavailable", resetId: "2026-09-01", resetAtMs: Date.parse("2026-09-01") },
-    });
-    expect(metric.timing).toEqual({ kind: "unavailable", resetId: "2026-09-01", resetAtMs: Date.parse("2026-09-01") });
   });
 
   test("rejects fractional and unsafe unavailable reset times", () => {
@@ -83,7 +81,6 @@ describe("subscription usage metric contract", () => {
       providerStatus: "ok",
       observedAtMs: 1_500,
       metrics: [exactMetric, { ...exactMetric, label: "Duplicate" }],
-    })).toThrow();
+    })).toThrow("duplicate metric keys");
   });
-
 });

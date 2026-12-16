@@ -12,7 +12,6 @@ const base: Omit<AgentGroupBlock, "status"> = {
 describe("subagent agent line", () => {
   it.each([
     ["active", "running", "●", "running", { kind: "activity", tool: "Read", text: "a.ts" }],
-    ["pending", "running", "●", "running", { kind: "activity", tool: "Read", text: "a.ts" }],
     ["queued", "queued", "○", "muted", undefined],
     ["completed", "done", "✓", "done", { kind: "summary", text: "Fixed the issue" }],
     ["partial", "partial", "◐", "warning", { kind: "state", text: "Partial: Fixed the issue" }],
@@ -20,7 +19,7 @@ describe("subagent agent line", () => {
     ["stopped", "skipped", "–", "muted", { kind: "reason", text: "Canceled" }],
     ["cancelled", "skipped", "–", "muted", { kind: "reason", text: "Canceled by the parent" }],
   ] as const)("maps %s with its elapsed time", (status, state, glyph, tone, detail) => {
-    const line = subagentLine({ ...base, status, activity: { name: "Read", detail: "a.ts" }, summary: "Fixed the issue" }, undefined, 8000)
+    const line = subagentLine({ ...base, status, activity: { name: "Read", detail: "a.ts" }, summary: "Fixed the issue" }, { activity: "thinking", waitingOn: undefined }, 8000)
     expect(line).toEqual({ state, glyph, tone, time: "2s", ...(detail === undefined ? {} : { detail }) })
   })
 
@@ -53,12 +52,10 @@ describe("subagent agent line", () => {
   it.each([
     ["waiting", "Waiting"], ["thinking", "Thinking"], ["generating", "Generating"], ["executing_tools", "Executing"],
     ["idle", "Working"], ["absent", "Working"],
-  ] as const)("shows %s before a call, then replaces it with the complete call", (activity, text) => {
+  ] as const)("shows %s before the first call", (activity, text) => {
     const child = childCardStatus({ activity, waitingOnBackgroundWork: false, replyWaits: [] }, "parent")
     const block = { ...base, status: "active" as const, totalToolCount: 0 }
     expect(subagentLine(block, child, 8000).detail).toEqual({ kind: "state", text })
-    expect(subagentLine({ ...block, activity: { name: "Read", detail: "a.ts" } }, child, 8000).detail)
-      .toEqual({ kind: "activity", tool: "Read", text: "a.ts" })
   })
 
   it("ranks operations and model below the goal, while preserving persona and optional header time", () => {

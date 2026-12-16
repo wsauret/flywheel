@@ -25,46 +25,30 @@ function makeTmpDir(): string {
 }
 
 describe("step output facts", () => {
-  it("records payload and validation facts; projection replays them", async () => {
-    const baseDir = makeTmpDir()
+  it("replays each attempt with its own payload and validation issues", async () => {
     const sessionId = "handoff-replay"
-    const eventStore = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    const eventStore = createSqliteEventStore(resolveEventStoreDbFile(makeTmpDir()))
     const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(eventStore) })
+    const plan = { attemptId: "s1", agentName: "Plan", definitionId: "spec-create", workflowDefinitionId: "plan-implement" }
+    const work = { attemptId: "s2", agentName: "Work", definitionId: "implement", workflowDefinitionId: "plan-implement" }
+    try {
+      await writer.record(buildHandoffWrittenFact({ ...plan, content: { summary: "done", phases: ["build"] } }))
+      await writer.record(buildHandoffValidatedFact({ ...plan, status: "passed", issues: [] }))
+      await writer.record(buildHandoffWrittenFact({ ...work, content: { summary: "missing artifact" } }))
+      await writer.record(buildHandoffValidatedFact({ ...work, status: "failed", issues: [{ path: "artifact", message: "missing file" }] }))
 
-    await writer.record(buildHandoffWrittenFact({
-      attemptId: "s1",
-      agentName: "Plan",
-      definitionId: "spec-create",
-      workflowDefinitionId: "plan-implement",
-      content: { summary: "done", phases: ["build"] },
-    }))
-    await writer.record(buildHandoffValidatedFact({
-      attemptId: "s1",
-      agentName: "Plan",
-      definitionId: "spec-create",
-      workflowDefinitionId: "plan-implement",
-      status: "passed",
-      issues: [],
-    }))
-
-    const records = loadHandoffsFromEvents(eventStore.read({ aggregateId: `session:${sessionId}` }))
-    expect(records).toHaveLength(1)
-    expect(records[0]).toMatchObject({
-      attemptId: "s1",
-      definitionId: "spec-create",
-      content: { summary: "done", phases: ["build"] },
-      validationStatus: "passed",
-      validationIssues: [],
-    })
-    expect(records[0]?.sha256).toHaveLength(64)
-
-    expect(eventStore.read({ aggregateId: `session:${sessionId}` }).map((event) => event.type)).toEqual([
-      "handoff.written",
-      "handoff.validated",
-    ])
-
-    writer.dispose()
-    eventStore.close()
+      const events = eventStore.read({ aggregateId: `session:${sessionId}` })
+      expect(events.map(({ type }) => type)).toEqual(["handoff.written", "handoff.validated", "handoff.written", "handoff.validated"])
+      const records = loadHandoffsFromEvents(events)
+      expect(records).toMatchObject([
+        { ...plan, content: { summary: "done", phases: ["build"] }, validationStatus: "passed", validationIssues: [] },
+        { ...work, content: { summary: "missing artifact" }, validationStatus: "failed", validationIssues: [{ path: "artifact", message: "missing file" }] },
+      ])
+      expect(records[0]?.sha256).toMatch(/^[a-f0-9]{64}$/)
+    } finally {
+      writer.dispose()
+      eventStore.close()
+    }
   })
 
   it("replays a cited command run that a step wrote when it still sent the exit code, and today's contract reads it unchanged", async () => {
@@ -79,38 +63,6 @@ describe("step output facts", () => {
     const [record] = loadHandoffsFromEvents(eventStore.read({ aggregateId: `session:${sessionId}` }))
     expect(Schema.decodeUnknownSync(compileOutput({ commands: { min: 1 } }).schema)(record?.content)).toEqual(content)
     expect(renderAgentOutput(record?.content ?? {}, {})).toContain("- `bun test` (exit 1): 2 failures")
-
-    writer.dispose()
-    eventStore.close()
-  })
-
-  it("records failed validation issues without losing the payload", async () => {
-    const baseDir = makeTmpDir()
-    const sessionId = "handoff-failed"
-    const eventStore = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
-    const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(eventStore) })
-
-    await writer.record(buildHandoffWrittenFact({
-      attemptId: "s1",
-      agentName: "Work",
-      definitionId: "implement",
-      workflowDefinitionId: "plan-implement",
-      content: { summary: "missing artifact" },
-    }))
-    await writer.record(buildHandoffValidatedFact({
-      attemptId: "s1",
-      agentName: "Work",
-      definitionId: "implement",
-      workflowDefinitionId: "plan-implement",
-      status: "failed",
-      issues: [{ path: "artifact", message: "missing file" }],
-    }))
-
-    expect(loadHandoffsFromEvents(eventStore.read({ aggregateId: `session:${sessionId}` }))[0]).toMatchObject({
-      validationStatus: "failed",
-      validationIssues: [{ path: "artifact", message: "missing file" }],
-      content: { summary: "missing artifact" },
-    })
 
     writer.dispose()
     eventStore.close()

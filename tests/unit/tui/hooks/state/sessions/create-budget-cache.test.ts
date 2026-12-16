@@ -22,7 +22,6 @@ function fakeAppService(initial: InitialBudgets = {}) {
   const snapshots = new Map(Object.entries(initial))
   let snapshotCalls = 0
   let listener: ((event: FrontendEvent) => void) | null = null
-  let lastPatch: FrontendEvent & { type: "patch" } | null = null
 
   const query = runtimeQuery({
     budgetSnapshot: async (request) => {
@@ -42,76 +41,48 @@ function fakeAppService(initial: InitialBudgets = {}) {
 
   return {
     service,
-    setSnapshot: (sessionId: string, next: BudgetView) => { snapshots.set(sessionId, next) },
     snapshotCalls: () => snapshotCalls,
     live: (sessionId: string, next: BudgetView) => {
-      lastPatch = { type: "patch", patch: sequencer.publish({ cursor: budgetCursor(sessionId), payload: { kind: "budget.updated", budget: next } }) }
-      listener?.(lastPatch)
+      listener?.({ type: "patch", patch: sequencer.publish({ cursor: budgetCursor(sessionId), payload: { kind: "budget.updated", budget: next } }) })
     },
-    redeliverLastPatch: () => { if (lastPatch) listener?.(lastPatch) },
     /** The lane broke and a runtime answered the next attach. */
     reconnect: () => {
       lanes.end()
       listener?.({ type: "patch", patch: { cursor: { scope: "workspace", domain: "runtime" }, position: 0, prevPosition: 0, payload: { kind: "runtime.invalidate", reason: "reconnect_required" } } })
       lanes.open()
     },
-    skipThenLive: (sessionId: string, next: BudgetView) => {
-      sequencer.publish({ cursor: budgetCursor(sessionId), payload: { kind: "budget.updated", budget: budget({ tokens: 1 }) } })
-      listener?.({ type: "patch", patch: sequencer.publish({ cursor: budgetCursor(sessionId), payload: { kind: "budget.updated", budget: next } }) })
-    },
   }
 }
 
 describe("createBudgetCache", () => {
-  it("replaces a loading snapshot as one whole budget when the ready patch arrives", async () => {
+  it("keeps the first ready budget through a loading patch and reconnect until a new budget arrives", async () => {
     await createRoot(async (dispose) => {
-      const fake = fakeAppService({ "chat-1": { totalsLoading: true } })
-      const cache = createBudgetCache({ appService: fake.service })
+      try {
+        const fake = fakeAppService({ "chat-1": { totalsLoading: true } })
+        const cache = createBudgetCache({ appService: fake.service })
 
-      cache.ensure("chat-1")
-      await Bun.sleep(0)
-      expect(cache.view("chat-1")).toEqual({ totalsLoading: true })
+        cache.ensure("chat-1")
+        await Bun.sleep(0)
+        expect(cache.view("chat-1")).toEqual({ totalsLoading: true })
 
-      const ready = budget({ tokens: 25, cost: 0.25, billedCost: 0.1, contextPercent: 40, contextPromptTokens: 500 })
-      fake.live("chat-1", ready)
-      expect(cache.view("chat-1")).toEqual(ready)
-      dispose()
+        const ready = budget({ tokens: 25, cost: 0.25, billedCost: 0.1, contextPercent: 40, contextPromptTokens: 500 })
+        fake.live("chat-1", ready)
+        expect(cache.view("chat-1")).toEqual(ready)
+
+        fake.live("chat-1", { totalsLoading: true })
+        expect(cache.view("chat-1")).toEqual(ready)
+
+        fake.reconnect()
+        await Bun.sleep(0)
+        expect(fake.snapshotCalls()).toBe(2)
+        expect(cache.view("chat-1")).toEqual(ready)
+
+        const next = budget({ tokens: 40, cost: 0.5, contextPromptTokens: 800 })
+        fake.live("chat-1", next)
+        expect(cache.view("chat-1")).toEqual(next)
+      } finally {
+        dispose()
+      }
     })
   })
-
-  it("keeps a known budget under a loading view until a ready one replaces it", () => {
-    createRoot((dispose) => {
-      const fake = fakeAppService()
-      const cache = createBudgetCache({ appService: fake.service })
-      const known = budget({ tokens: 25, cost: 0.25, contextPromptTokens: 500 })
-
-      fake.live("chat-1", known)
-      fake.live("chat-1", { totalsLoading: true })
-      expect(cache.view("chat-1")).toEqual(known)
-
-      const next = budget({ tokens: 40, cost: 0.5, contextPromptTokens: 800 })
-      fake.live("chat-1", next)
-      expect(cache.view("chat-1")).toEqual(next)
-      dispose()
-    })
-  })
-
-  it("keeps a known budget through a reconnect whose runtime is still loading it", async () => {
-    await createRoot(async (dispose) => {
-      const known = budget({ tokens: 25, cost: 0.25, contextPercent: 15, contextPromptTokens: 500 })
-      const fake = fakeAppService({ "chat-1": known })
-      const cache = createBudgetCache({ appService: fake.service })
-      cache.ensure("chat-1")
-      await Bun.sleep(0)
-
-      fake.setSnapshot("chat-1", { totalsLoading: true })
-      fake.reconnect()
-      await Bun.sleep(1)
-
-      expect(fake.snapshotCalls()).toBeGreaterThan(1)
-      expect(cache.view("chat-1")).toEqual(known)
-      dispose()
-    })
-  })
-
 })

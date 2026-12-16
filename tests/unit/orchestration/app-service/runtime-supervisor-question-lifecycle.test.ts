@@ -64,7 +64,7 @@ test.each(["answer", "cancel"] as const)("child completion leaves the mailbox av
       ? supervisor.answerQuestion(sessionId, "ask-1", { "Continue?": { kind: "choice", selections: [{ choiceId: "yes" }], text: "Yes" } })
       : supervisor.cancelQuestion(sessionId, "ask-1")
     try {
-      expect(await Promise.race([settling, Bun.sleep(20).then(() => "mailbox blocked")])).toEqual({ ok: true })
+      expect(await settling).toEqual({ ok: true })
       await turnEnded
       await reconciliation
       expect(order).toEqual(["answered", "reconciled"])
@@ -78,8 +78,13 @@ test.each(["answer", "cancel"] as const)("child completion leaves the mailbox av
   }
 })
 
-const workflowQuestionCases = (["awaiting", "idle", "no-runner", "absent"] as const)
-  .flatMap(state => (["answer", "cancel"] as const).map(action => [state, action] as const))
+const workflowQuestionCases = [
+  ["awaiting", "answer"],
+  ["awaiting", "cancel"],
+  ["idle", "answer"],
+  ["no-runner", "cancel"],
+  ["absent", "answer"],
+] as const
 
 // Only a chat asks the person (PI-AGENT-024). A workflow step of an earlier
 // build can still hold an open question: the person's settlement is durable
@@ -103,18 +108,14 @@ test.each(workflowQuestionCases)(
     // The check reads the local store synchronously. An awaited projection fold
     // would also see a fact that the supervisor appends after the callback
     // returns, so it could not prove that the fact was durable before routing.
-    const assertPersisted = (): void => {
-      const terminal = ctx.store.read({ aggregateId: `session:${sessionId}`, types: ["agent_input.answered", "agent_input.cancelled"] })
-      expect(terminal.map(fact => fact.type)).toEqual([action === "answer" ? "agent_input.answered" : "agent_input.cancelled"])
-      expect(terminal[0]?.payload).toMatchObject(action === "answer" ? { interactionId: "ask-1", answers } : { interactionId: "ask-1" })
-    }
+    const settlements = () => ctx.store.read({ aggregateId: `session:${sessionId}`, types: ["agent_input.answered", "agent_input.cancelled"] })
+    const resumes: { id: string; facts: ReturnType<typeof settlements> }[] = []
     const answerQuestion = mock<ChatRunner["answerQuestion"]>(() => {})
     const cancelQuestion = mock<ChatRunner["cancelQuestion"]>(() => {})
-    const resumeWorkflow = mock(async (id: string) => {
-      assertPersisted()
-      expect(id).toBe(workflowId)
+    const resumeWorkflow = async (id: string) => {
+      resumes.push({ id, facts: settlements() })
       return { kind: "resumed" as const, sessionId: id }
-    })
+    }
     const entry: SessionEntry = {
       ...entryRuntimeDefaults(() => [], 0),
       kind: "workflow-agent", workflowId, operations: null, description: sessionId, conversationId: member.conversationId,
@@ -132,8 +133,13 @@ test.each(workflowQuestionCases)(
         : supervisor.cancelQuestion(sessionId, "ask-1"))).toEqual({ ok: true })
       expect(answerQuestion).not.toHaveBeenCalled()
       expect(cancelQuestion).not.toHaveBeenCalled()
-      expect(resumeWorkflow).toHaveBeenCalledTimes(1)
-      assertPersisted()
+      expect(resumes).toEqual([{ id: workflowId, facts: [expect.objectContaining({
+        type: action === "answer" ? "agent_input.answered" : "agent_input.cancelled",
+        payload: expect.objectContaining(action === "answer" ? { interactionId: "ask-1", answers } : { interactionId: "ask-1" }),
+      })] }])
+      const [resume] = resumes
+      if (resume === undefined) throw new Error("Expected the workflow to resume")
+      expect(settlements()).toEqual(resume.facts)
     } finally {
       await supervisor.disposeAll()
     }

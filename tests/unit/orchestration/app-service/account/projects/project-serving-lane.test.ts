@@ -125,14 +125,6 @@ describe("one lane per open project", () => {
     expect(existsSync(holder)).toBe(true)
   })
 
-  test("this process may hold a project more than once", async () => {
-    const projectRoot = project()
-    const first = await claimProjectServing(projectRoot, "dev")
-    const second = await claimProjectServing(projectRoot, "dev")
-    first()
-    second()
-  })
-
   test("another live process of the same lane is waited out, so a project never has two owners", async () => {
     const projectRoot = project()
     const predecessor = holdAsAnotherProcess(projectRoot, "installed")

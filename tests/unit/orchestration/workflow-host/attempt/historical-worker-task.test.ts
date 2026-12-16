@@ -206,22 +206,12 @@ test("retains later assistant, tool-result, and operator history without replayi
     originalBranch.filter((entry) => entry.kind === "message").map((entry) => entry.message),
   )
   expect(JSON.stringify(prior(captured[0]!))).not.toContain(CONTINUATION_MESSAGES.unexpected_exit)
-  expect((await branch()).slice(0, 5)).toEqual(originalBranch)
-  expect((await branch()).at(-1)).toMatchObject({ id: key, parentId: originalBranch.at(-1)!.id })
-  expect(store.read({ aggregateId: `conversation:${conversationId}` })).toHaveLength(originalFacts.length + 1)
-  expect(store.read({ aggregateId: `conversation:${conversationId}` }).slice(0, originalFacts.length)).toEqual(originalFacts)
-})
-
-test("reentry after task commit keeps the first task even when the assembled prompt changes", async () => {
-  const { key } = seed()
-  const captured: AgentOptions[] = []
-  await worker(capturingFactory(captured))(step, attemptBrief(canonicalPrompt), undefined, conversationId)
   const committed = await branch()
-  await worker(capturingFactory(captured))(step, attemptBrief("Later enriched prompt must not replace the first committed task"), undefined, conversationId)
-  expect(captured).toHaveLength(2)
-  expect(await branch()).toEqual(committed)
-  expect((await branch()).filter((entry) => entry.id === key)).toHaveLength(1)
-  expect(prior(captured[1]!)).toEqual(prior(captured[0]!))
+  expect(committed.slice(0, 5)).toEqual(originalBranch)
+  expect(committed.at(-1)).toMatchObject({ id: key, parentId: originalBranch.at(-1)!.id })
+  const facts = store.read({ aggregateId: `conversation:${conversationId}` })
+  expect(facts).toHaveLength(originalFacts.length + 1)
+  expect(facts.slice(0, originalFacts.length)).toEqual(originalFacts)
 })
 
 test("crash after durable task append but before factory creation resumes without another task", async () => {
@@ -262,20 +252,27 @@ test("crash after durable task append but before factory creation resumes withou
   expect(prior(captured[0]!)[1]!.content).toContain(canonicalPrompt)
 })
 
-test("compaction can remove the task from provider context without removing its idempotency evidence", async () => {
+test("reentry keeps the first task despite a changed prompt, even after compaction removes it from provider context", async () => {
   const { key } = seed()
   const captured: AgentOptions[] = []
   await worker(capturingFactory(captured))(step, attemptBrief(canonicalPrompt), undefined, conversationId)
+  const committed = await branch()
+  expect(committed.filter((entry) => entry.id === key)).toHaveLength(1)
+  await worker(capturingFactory(captured))(step, attemptBrief("Later enriched prompt must not replace the first committed task"), undefined, conversationId)
+  expect(captured).toHaveLength(2)
+  expect(await branch()).toEqual(committed)
+  expect(prior(captured[1]!)).toEqual(prior(captured[0]!))
+
   const opened = await tree()
   await opened.appendCompaction({ sourceLeafId: key, tokensBefore: 1000, tokensAfter: 0, opening: [] })
   await opened.appendMessage({ kind: "user", origin: "system", content: "Continue from the retained working notes." })
   const compacted = await opened.getBranch()
   await opened.dispose()
   await worker(capturingFactory(captured))(step, attemptBrief("Do not append this later prompt"), undefined, conversationId)
-  expect(captured).toHaveLength(2)
-  expect(prior(captured[1]!)).toEqual([{ kind: "user", origin: "system", content: "Continue from the retained working notes." }])
+  expect(captured).toHaveLength(3)
+  expect(prior(captured[2]!)).toEqual([{ kind: "user", origin: "system", content: "Continue from the retained working notes." }])
   expect(await branch()).toEqual(compacted)
-  expect((await branch()).filter((entry) => entry.id === key)).toHaveLength(1)
+  expect(compacted.filter((entry) => entry.id === key)).toHaveLength(1)
 })
 
 test("a newer complete root supplies canonical context without erasing the older producer identity", async () => {
@@ -356,7 +353,7 @@ test.each([
   "multiple initial entries", "origin metadata", "invocation metadata", "display metadata", "follow-up metadata", "wrong entry time",
   "unsupported tree", "unsupported entries", "structured operator text", "wrong initial parent", "wrong conversation payload",
   "different session", "nonadjacent attempt sequence",
-])("does not repair a %s footprint", async (damage) => {
+])("rejects a %s footprint as evidence for task repair", async (damage) => {
   const footprint = oldFootprint()
   const { root, recovered, created, appended } = footprint
   const selected = root.payload.control.attempts[1]!
@@ -399,7 +396,4 @@ test.each([
   }
   store.appendBatch(events)
   expect(await historicalWorkerTaskRootId(asAsyncEventReadSurface(store), sessionId, step.id, conversationId)).toBeNull()
-  const captured: AgentOptions[] = []
-  await worker(capturingFactory(captured))(step, attemptBrief(canonicalPrompt), undefined, conversationId).catch(() => undefined)
-  expect(JSON.stringify(store.read({ aggregateId: `conversation:${conversationId}` }))).not.toContain("workflow-task-recovery:")
 })

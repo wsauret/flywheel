@@ -29,9 +29,6 @@ import { createProjectStateSessionManager, createProjectStateSessionsService } f
 import { encodeProjectStateRequest } from "../../../../../src/orchestration/app-service/project-state/project-state-protocol.js";
 import { stageSessionContentBatches } from "../../../../../src/infra/substrate/session-content.js";
 
-/** The encoded size of each session command frame of the project-state dispatches. */
-const frames: number[] = [];
-
 // What a dispatched subagent leaves behind must describe what actually
 // happened: the launch fact states the task instructions it was given, and the
 // provider-request audit states the system prompt the model received. Neither
@@ -83,8 +80,12 @@ function fakeClient(observed: string[]): ModelClient {
 }
 
 describe("dispatched subagent prompt inspectability", () => {
-  for (const boundary of ["direct", "state-worker"] as const)
-  for (const mode of ["approved", "draft", "fork", "absent"] as const) test(`records the child prompt and ${mode} checkpoint inheritance through ${boundary} publication`, async () => {
+  test.each([
+    ["approved", "direct"],
+    ["draft", "state-worker"],
+    ["fork", "state-worker"],
+    ["absent", "direct"],
+  ] as const)("records the child prompt and %s checkpoint inheritance through %s publication", async (mode, boundary) => {
     const observedSystemPrompts: string[] = [];
     const harness = createHarness((options) => newTestRunner({ ...options, requestContext: TURN_CONTEXT }, async () => fakeClient(observedSystemPrompts)), boundary === "direct" ? undefined : (manager) => {
       const service = createProjectStateSessionsService(manager);
@@ -148,7 +149,6 @@ describe("dispatched subagent prompt inspectability", () => {
       // 2. The audit fact reports the assembled system prompt the model saw.
       //    The task is a turn of the child's conversation, not part of it.
       const sentSystemPrompt = observedSystemPrompts[0];
-      expect(sentSystemPrompt).toBeString();
       if (sentSystemPrompt === undefined) throw new Error("expected a captured system prompt");
       expect(sentSystemPrompt).not.toContain("# Delegated Subtask");
       expect(sentSystemPrompt).toContain("PROJECT-INSTRUCTIONS-MARKER");
@@ -221,6 +221,7 @@ describe("dispatched subagent images", () => {
 
   async function dispatch(images: readonly string[], context: { availableTools?: ReadonlySet<string>; servedImages?: typeof servedImages }, boundary: "direct" | "project state" = "direct") {
     const requests: StreamOptions[] = [];
+    const frames: number[] = [];
     const harness = createHarness((options) => newTestRunner(options, async () => asModelClient({ historyTarget: ownHistoryTarget,
       accessProvider: "anthropic_api", modelFamily: "anthropic", model: "claude-test", contextLimit: 100_000, outputLimit: 8_000,
       supportsReasoning: false, toolPresentation: FUNCTION_TOOL_PRESENTATION,
@@ -262,14 +263,14 @@ describe("dispatched subagent images", () => {
           capabilityAccess: capabilityAccessHolding(["subagents"]), snapshotConversation: async () => [], ...context },
       );
       if (result.outcome === "ok") await reconciled.promise;
-      return { result, opening: requests[0]?.messages[0] };
+      return { result, opening: requests[0]?.messages[0], frames };
     } finally {
       await harness.close();
     }
   }
 
-  for (const boundary of ["direct", "project state"] as const) test(`a served id and a readable path reach the child's opening as images through ${boundary} publication`, async () => {
-    const { opening } = await dispatch(["img-709e80c88487", "shot.png"], { availableTools: new Set(["read"]), servedImages }, boundary);
+  test("a served id and a readable path reach the child's opening in order through direct publication", async () => {
+    const { opening } = await dispatch(["img-709e80c88487", "shot.png"], { availableTools: new Set(["read"]), servedImages });
     if (opening?.kind !== "user" || typeof opening.content === "string") throw new Error("expected an opening with images");
     expect(opening.content[0]).toEqual({ type: "text", text: "describe the screenshots" });
     expect(opening.content.slice(1).map((part) => part.type === "image" ? part.mediaType : part.type)).toEqual(["image/png", "image/png"]);
@@ -278,11 +279,11 @@ describe("dispatched subagent images", () => {
 
   test("eight served images of 0.9 MB reach the child as eight images through a small project-state frame", async () => {
     const images = new Map<string, typeof served>(Array.from({ length: 8 }, (_, index) => [`img-${String(index).repeat(12)}`, { ...served, data: String.fromCharCode(65 + index).repeat(900_000) }]));
-    frames.length = 0;
-    const { result, opening } = await dispatch([...images.keys()], { servedImages: { resolve: (id) => images.get(id) } }, "project state");
+    const { result, opening, frames } = await dispatch([...images.keys()], { servedImages: { resolve: (id) => images.get(id) } }, "project state");
     expect(result.outcome).toBe("ok");
     if (opening?.kind !== "user" || typeof opening.content === "string") throw new Error("expected an opening with images");
     expect(opening.content.filter((part) => part.type === "image")).toEqual([...images.values()]);
+    expect(frames.length).toBeGreaterThan(0);
     expect(Math.max(...frames)).toBeLessThan(64 * 1024);
   });
 

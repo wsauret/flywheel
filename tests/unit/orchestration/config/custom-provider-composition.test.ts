@@ -60,42 +60,23 @@ afterEach(() => {
 });
 
 describe("custom provider composition", () => {
-  it("declares provider metadata beside its client factory", () => {
+  it("registers the provider's metadata, model restrictions, client factory and live credential id", () => {
     installCustomProviders([LOCAL_LLAMA]);
-    const bound = composeFirstPartyModules().contributions.find(
-      (contribution) => contribution.domain === "providers" && contribution.id === LOCAL_LLAMA.id,
-    );
-    if (bound?.domain !== "providers") throw new Error("Missing configured provider");
-    expect(bound.value.definition).toMatchObject({
-      id: LOCAL_LLAMA.id,
-      displayName: LOCAL_LLAMA.displayName,
-      billing: "metered",
-      spendMode: "direct_api",
-      defaultChatTransport: "chat-completions",
-      rank: 90,
-    });
-    expect(bound.value.definition.staticModelUnavailableReason?.("unknown-model")).toBeDefined();
-    expect(bound.value.definition.staticModelUnavailableReason?.("llama-3.3-70b")).toBeUndefined();
-    expect(typeof bound.value.createClient).toBe("function");
-  });
-
-  it("contributes a provider and a factory beside the first-party catalog", () => {
-    installCustomProviders([LOCAL_LLAMA]);
+    expect(installedCredentialProviderIds()).toContain("local_llama");
     const registry = accessProviderRegistry(composeFirstPartyModules());
-    expect(registry.factories.has("local_llama")).toBe(true);
+    const definition = registry.selection.definitions.find(({ id }) => id === "local_llama");
+    expect(definition).toMatchObject({ spendMode: "direct_api", defaultChatTransport: "chat-completions" });
+    expect(definition?.staticModelUnavailableReason?.("unknown-model")).toBeDefined();
+    expect(definition?.staticModelUnavailableReason?.("llama-3.3-70b")).toBeUndefined();
+    expect(typeof registry.factories.get("local_llama")).toBe("function");
     expect(registry.selection.displayName("local_llama")).toBe("Local Llama");
     expect(registry.selection.billing("local_llama")).toBe("metered");
     expect(registry.selection.catalogId("local_llama")).toBe("local_llama");
-  });
-
-  it("joins the live credential vocabulary", () => {
-    installCustomProviders([LOCAL_LLAMA]);
-    expect(installedCredentialProviderIds()).toContain("local_llama");
     installCustomProviders([]);
     expect(installedCredentialProviderIds()).not.toContain("local_llama");
   });
 
-  it("plans a custom-only model onto exactly the custom provider", () => {
+  it("routes custom-only models directly and prefers first-party providers for shared models", () => {
     installCustomProviders([LOCAL_LLAMA]);
     const registry = accessProviderRegistry(composeFirstPartyModules());
     const auth = authWith({
@@ -108,42 +89,12 @@ describe("custom provider composition", () => {
       expect(plan.family).toBe("chat-completions");
       expect(plan.candidates).toEqual([{ kind: "singleton", providerId: "local_llama", spendMode: "direct_api" }]);
     }
+    const shared = registry.selection.plan("gpt-4o", connection, eligibility, false);
+    expect(shared.kind).toBe("admitted");
+    if (shared.kind === "admitted") expect(shared.candidates).toEqual([{ kind: "singleton", providerId: "openai_api", spendMode: "direct_api" }, { kind: "singleton", providerId: "local_llama", spendMode: "direct_api" }]);
   });
 
-  it("keeps first-party providers ahead of the custom one for shared models", () => {
-    installCustomProviders([LOCAL_LLAMA]);
-    const registry = accessProviderRegistry(composeFirstPartyModules());
-    const auth = authWith({
-      providers: authProviders({ apiKeys: { openai_api: "sk-first-party", local_llama: "sk-custom" } }),
-    });
-    const connection = captureProviderConnection({ authDir: "/scratch/unused", auth });
-    const plan = registry.selection.plan("gpt-4o", connection, eligibility, false);
-    expect(plan.kind).toBe("admitted");
-    if (plan.kind === "admitted") expect(plan.candidates).toEqual([{ kind: "singleton", providerId: "openai_api", spendMode: "direct_api" }, { kind: "singleton", providerId: "local_llama", spendMode: "direct_api" }]);
-  });
-
-  it("surfaces valid and rejected entries as auth status rows", () => {
-    const accountHome = temporaryDirectory("flywheel-test-custom-provider-status-");
-    const authDir = join(accountHome, ".flywheel", "auth");
-    mkdirSync(authDir, { recursive: true });
-    installCustomProviders([LOCAL_LLAMA], [{ id: "broken", section: "custom_providers", reason: "base_url \"nope\" is not an http(s) URL." }]);
-    const rows = getAuthStatusWithDiagnostics(authDir).providers;
-    expect(rows.find((row) => row.providerId === "local_llama")?.source).toBe("unconfigured");
-    const broken = rows.find((row) => row.source === "misconfigured");
-    expect(broken?.source).toBe("misconfigured");
-    expect(broken?.providerId).not.toBe("broken");
-    expect(broken?.detail).toContain("http(s) URL");
-    const profile = { id: "default", persistedId: "default", displayName: "Default", source: "default" as const, directory: authDir, projectBinding: undefined, retirements: {}, availableProfiles: [{ id: "default", displayName: "Default" }] };
-    const projection = createAuthStatusProjection({
-      initialProfile: profile,
-      moduleSelection: () => composeFirstPartyModules(),
-      subscriptionSpendConsent: () => ({ kind: "unavailable", profileId: profile.id, message: SUBSCRIPTION_SPEND_DETECTION_FAILURE_MESSAGE }),
-    });
-    const published = projection.view(profile).providers.find((row) => row.providerId === broken?.providerId);
-    expect(published).toMatchObject({ source: "misconfigured", configured: false, displayName: "[custom_providers.broken] (rejected)", detail: expect.stringContaining("http(s) URL") });
-  });
-
-  it("materializes a local provider that takes no key and lists its endpoint's models", () => {
+  it("plans a keyless local provider's dynamic models with its endpoint's lineage", () => {
     installCustomProviders([OLLAMA]);
     const registry = accessProviderRegistry(composeFirstPartyModules());
     const definition = registry.selection.definitions.find(({ id }) => id === "ollama");
@@ -151,34 +102,35 @@ describe("custom provider composition", () => {
     expect(definition?.dynamicCatalog?.membership).toBe("first-party");
     expect(definition?.staticModelUnavailableReason?.("any-served-model")).toBeUndefined();
     expect(registry.selection.getConfigured(authWith({}))).toContain("ollama");
-  });
-
-  it("plans a local provider's model with no stored credential, attributed to its endpoint's lineage", () => {
-    installCustomProviders([OLLAMA]);
-    const registry = accessProviderRegistry(composeFirstPartyModules());
     const connection = captureAccountConnection(authWith({ subscriptionCredentials: new Map() }), "/scratch/unused", registry, "default");
     const lineage = candidateCredentialLineage(connection, { kind: "singleton", providerId: "ollama", spendMode: "direct_api" });
     // Usage settlement records the lineage as a UUID; it stays fixed for one address and changes with it.
     expect(lineage).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-    installCustomProviders([{ ...OLLAMA, baseUrl: "http://localhost:11500/v1" }]);
-    const moved = accessProviderRegistry(composeFirstPartyModules());
-    expect(candidateCredentialLineage(captureAccountConnection(authWith({ subscriptionCredentials: new Map() }), "/scratch/unused", moved, "default"), { kind: "singleton", providerId: "ollama", spendMode: "direct_api" })).not.toBe(lineage);
     const served = testEligibility({ candidateOfferings: (candidate, model) => candidate.providerId === "ollama" && model === "inkling-2-mini" ? [{ candidate, wireModelId: "inkling-2-mini:latest", dataUse: "standard", transport: "chat-completions" }] : [] });
     const plan = registry.selection.plan("inkling-2-mini", connection, served, false);
     expect(plan.kind).toBe("admitted");
     if (plan.kind === "admitted") expect(plan.candidates).toEqual([{ kind: "singleton", providerId: "ollama", spendMode: "direct_api" }]);
+
+    installCustomProviders([{ ...OLLAMA, baseUrl: "http://localhost:11500/v1" }]);
+    const moved = accessProviderRegistry(composeFirstPartyModules());
+    expect(candidateCredentialLineage(captureAccountConnection(authWith({ subscriptionCredentials: new Map() }), "/scratch/unused", moved, "default"), { kind: "singleton", providerId: "ollama", spendMode: "direct_api" })).not.toBe(lineage);
   });
 
-  it("shows a local provider as needing no key, with no login, and each rejected entry with its table and reason", () => {
+  it("distinguishes unconfigured, keyless and rejected providers from both tables in auth status", () => {
     const accountHome = temporaryDirectory("flywheel-test-local-provider-status-");
     const authDir = join(accountHome, ".flywheel", "auth");
     mkdirSync(authDir, { recursive: true });
     // One id rejected in both tables is two rows: each keeps its own table and login method.
-    installCustomProviders([OLLAMA], [
+    installCustomProviders([LOCAL_LLAMA, OLLAMA], [
       { id: "lmstudio", section: "custom_providers", reason: "base_url must be an http(s) URL." },
       { id: "lmstudio", section: "local_providers", reason: "base_url must be an http(s) URL." },
     ]);
-    expect(getAuthStatusWithDiagnostics(authDir).providers.find((row) => row.providerId === "ollama")).toEqual({ providerId: "ollama", source: "keyless", accounts: [], localProviderId: "ollama" });
+    const status = getAuthStatusWithDiagnostics(authDir).providers;
+    expect(status.find((row) => row.providerId === "local_llama")?.source).toBe("unconfigured");
+    expect(status.find((row) => row.providerId === "ollama")).toEqual({ providerId: "ollama", source: "keyless", accounts: [], localProviderId: "ollama" });
+    const rejected = status.filter((row) => row.source === "misconfigured");
+    expect(rejected).toHaveLength(2);
+    expect(rejected.map((row) => row.providerId)).not.toContain("lmstudio");
     const profile = { id: "default", persistedId: "default", displayName: "Default", source: "default" as const, directory: authDir, projectBinding: undefined, retirements: {}, availableProfiles: [{ id: "default", displayName: "Default" }] };
     const projection = createAuthStatusProjection({
       initialProfile: profile,
@@ -187,6 +139,9 @@ describe("custom provider composition", () => {
     });
     const rows = projection.view(profile).providers;
     expect(rows.find((row) => row.providerId === "ollama")).toMatchObject({ source: "keyless", configured: true, loginMethod: "none", displayName: "Ollama", localProviderId: "ollama" });
+    for (const { providerId } of rejected) {
+      expect(rows.find((row) => row.providerId === providerId)).toMatchObject({ source: "misconfigured", configured: false });
+    }
     // Only a [local_providers] row names the entry that removing it deletes.
     expect(rows.filter((row) => row.source === "misconfigured").map(({ loginMethod, displayName, detail, localProviderId }) => ({ loginMethod, displayName, detail, localProviderId }))).toEqual([
       { loginMethod: "api-key", displayName: "[custom_providers.lmstudio] (rejected)", detail: "base_url must be an http(s) URL.", localProviderId: undefined },

@@ -31,33 +31,39 @@ afterEach(() => {
 const tools = [{ name: "read", registrationId: "read.native", executableId: "read", description: "Read", input_schema: { type: "object" }, kind: "function" as const, inputFormatSha256: "a".repeat(64) }]
 
 describe("provider-request-audit reconstruction (historical-fold)", () => {
-  test.each([false, true])("reconstructs verifiably after compaction with provider tool names: %s", async (namespaced) => {
+  test("reconstructs the second request with shared bodies and provider tool names after later compaction", async () => {
     const sessionId = "recon-compact"
     const conversationId = "conv-recon-compact"
 
     const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
     const tree = await createConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
+    const dedup = {}
+    const request = {
+      identity: { providerSessionKey: "agent-run", conversationId }, promptKind: "chat" as const,
+      systemPrompt: "sys",
+      estimatedContextTokens: 20, contextWindow: 200_000,
+      tools: [{ ...tools[0]!, name: "mcp__flywheel__read" }], omittedTools: [],
+      attemptStaticTokens: 1, interactionProfileId: "default" as const,
+      model: "m", accessProvider: "anthropic_api" as const, modelFamily: "anthropic" as const,
+    }
     await tree.appendMessage({ kind: "user", content: "q1" })
+    await appendProviderRequestFacts(store, sessionId, {
+      ...request, turn: 1, messages: buildSessionContext(await tree.getBranch()).messages,
+      messageCount: 1, treeLeafEntryId: await tree.getLeafId(),
+    }, dedup)
     // The effort that a response recorded is part of the history that a later request reads (ARCH-CONTEXT-041).
     await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "toolu_read", name: "read", input: { path: "a.ts" } }], reasoningEffort: "high" })
     await tree.appendMessage({ kind: "toolResult", toolUseId: "toolu_read", content: [{ type: "text", text: "result" }] })
     await tree.appendMessage({ kind: "user", content: "q2" })
     const recordedLeaf = await tree.getLeafId()
     const contextAtRequest = buildSessionContext(await tree.getBranch())
-    const wireMessages = contextAtRequest.messages.map((message) => namespaced && message.kind === "assistant"
+    const wireMessages = contextAtRequest.messages.map((message) => message.kind === "assistant"
       ? { ...message, content: [{ type: "tool_use" as const, id: "toolu_read", name: "mcp__flywheel__read", input: { path: "a.ts" } }] }
       : message)
-    await appendProviderRequestFacts(store, sessionId, {
-      identity: { providerSessionKey: conversationId, conversationId }, turn: 2, promptKind: "chat",
-      systemPrompt: "sys",
-      messages: wireMessages,
-      messageCount: contextAtRequest.messages.length,
-      estimatedContextTokens: 20, contextWindow: 200_000,
-      tools: namespaced ? [{ ...tools[0]!, name: "mcp__flywheel__read" }] : tools, omittedTools: [],
-      attemptStaticTokens: 1, interactionProfileId: "default",
-      model: "m", accessProvider: "anthropic_api", modelFamily: "anthropic",
+    const secondId = await appendProviderRequestFacts(store, sessionId, {
+      ...request, turn: 2, messages: wireMessages, messageCount: wireMessages.length,
       treeLeafEntryId: recordedLeaf,
-    })
+    }, dedup)
 
     // The conversation grows and is compacted AFTER the request was recorded.
     await tree.appendMessage({ kind: "assistant", content: "a2" })
@@ -70,14 +76,14 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
     await tree.dispose()
 
     const sessionEvents = store.read({ aggregateId: `session:${sessionId}` })
-    const entry = loadProviderRequestAuditFromEvents(sessionEvents)[0]
+    const entry = loadProviderRequestAuditFromEvents(sessionEvents).find((candidate) => candidate.requestId === secondId)
 
     const result = await reconstructProviderRequestPrompt({ entry: entry!, store, sessionEvents })
     if (result.kind !== "reconstructed") throw new Error(`expected a reconstruction, got ${result.kind}`)
 
     expect(result.verified).toBe(true)
     expect(entry!.prompt?.promptSha256).toBe(result.computedSha256)
-    // Folds to the recorded leaf — the post-request q2 + compaction are excluded.
+    // The recorded leaf includes q2 but not the answer or compaction.
     expect(result.messages).toEqual(wireMessages)
     store.close()
   })
@@ -175,41 +181,6 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
     if (reconstructed.kind !== "reconstructed") throw new Error(`expected a reconstruction, got ${reconstructed.kind}`)
     expect(reconstructed.verified).toBe(true)
     expect(reconstructed.messages).toEqual(projected)
-    store.close()
-  })
-
-  test("reconstructs a later turn whose leaf was appended after the conversation's first request", async () => {
-    const sessionId = "recon-later-turn"
-    const conversationId = "conv-recon-later-turn"
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
-    const tree = await createConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
-    // Requests of one conversation share one identity and one body dedup, as a chat records them.
-    const dedup = {}
-    const recordRequest = async (turn: number) => {
-      const context = buildSessionContext(await tree.getBranch())
-      const requestId = await appendProviderRequestFacts(store, sessionId, {
-        identity: { providerSessionKey: "agent-run", conversationId }, turn, promptKind: "chat",
-        systemPrompt: "sys", messages: context.messages, messageCount: context.messages.length,
-        estimatedContextTokens: 10, contextWindow: 200_000, tools, omittedTools: [],
-        attemptStaticTokens: 1, interactionProfileId: "default",
-        model: "m", accessProvider: "anthropic_api", modelFamily: "anthropic",
-        treeLeafEntryId: await tree.getLeafId(),
-      }, dedup)
-      return { requestId, messages: context.messages }
-    }
-    await tree.appendMessage({ kind: "user", content: "inspect the repo" })
-    await recordRequest(1)
-    await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "toolu_read", name: "read", input: { path: "a.ts" } }] })
-    await tree.appendMessage({ kind: "toolResult", toolUseId: "toolu_read", content: [{ type: "text", text: "result" }] })
-    const second = await recordRequest(2)
-    await tree.dispose()
-
-    const sessionEvents = store.read({ aggregateId: `session:${sessionId}` })
-    const entry = loadProviderRequestAuditFromEvents(sessionEvents).find((candidate) => candidate.requestId === second.requestId)
-    const reconstructed = await reconstructProviderRequestPrompt({ entry: entry!, store, sessionEvents })
-    if (reconstructed.kind !== "reconstructed") throw new Error(`expected a reconstruction, got ${reconstructed.kind}`)
-    expect(reconstructed.verified).toBe(true)
-    expect(reconstructed.messages).toEqual(second.messages)
     store.close()
   })
 

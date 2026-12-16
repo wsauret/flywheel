@@ -44,11 +44,34 @@ function harness(options: {
 }
 
 describe("subscription spend consent account control", () => {
-  it("binds the canonical envelope list and writes only reviewed modes for one account", async () => {
+  it("navigates paid modes without saving and leaves action keys to Provider Settings", () => {
     const fixture = harness()
     fixture.control.openProviderSettings(consent, 9, "account-a", fixture.owner)
-    await fixture.control.toggle("a-prepaid")
-    expect(fixture.dispatch).toHaveBeenCalledWith({
+    expect(fixture.control.state()).toMatchObject({ kind: "detail", cursor: -1 })
+    expect(fixture.control.handleKey({ name: "return" })).toBe(false)
+    expect(fixture.control.handleKey({ name: "escape" })).toBe(false)
+    expect(fixture.control.handleKey({ name: "q" })).toBe(false)
+    expect(fixture.control.handleKey({ name: "s" })).toBe(false)
+    fixture.control.handleKey({ name: "down" })
+    expect(fixture.control.state()).toMatchObject({ kind: "detail", cursor: 0 })
+    fixture.control.handleKey({ name: "down" })
+    expect(fixture.control.state()).toMatchObject({ kind: "detail", cursor: 1 })
+    fixture.control.handleKey({ name: "up" })
+    fixture.control.handleKey({ name: "up" })
+    expect(fixture.control.state()).toMatchObject({ kind: "detail", cursor: -1 })
+    expect(fixture.dispatch).not.toHaveBeenCalled()
+    fixture.dispose()
+  })
+
+  it("toggles only the focused billing checkbox with Enter or Space", async () => {
+    const accepted = { ...consent, authorityRevision: 5, accounts: consent.accounts.map((account) => account.accountCorrelationId !== "account-a" ? account : { ...account, modes: account.modes.map((mode) => mode.envelopeId !== "a-prepaid" ? mode : { ...mode, decision: "accepted" as const }) }) }
+    const replies = [accepted, consent]
+    const fixture = harness({ dispatch: async () => ({ kind: "committed", consent: replies.shift()! }) })
+    fixture.control.openProviderSettings(consent, 9, "account-a", fixture.owner)
+    fixture.control.handleKey({ name: "down" })
+    expect(fixture.control.handleKey({ name: "return" })).toBe(true)
+    await Promise.resolve()
+    expect(fixture.dispatch.mock.calls[0]?.[0]).toEqual({
       type: "subscription_spend_consent.save",
       profileId: "work",
       authorityIncarnation: "authority-1",
@@ -59,61 +82,12 @@ describe("subscription spend consent account control", () => {
       reviewedEnvelopeIds: ["a-prepaid"],
       acceptedEnvelopeIds: ["a-prepaid"],
     })
-    fixture.dispose()
-  })
-
-  it("starts on the subscription and visits every supported paid mode", async () => {
-    const fixture = harness()
-    fixture.control.openProviderSettings(consent, 9, "account-a", fixture.owner)
-    expect(fixture.control.state()).toMatchObject({ kind: "detail", cursor: -1 })
-    expect(fixture.control.handleKey({ name: "return" })).toBe(false)
-    fixture.control.handleKey({ name: "down" })
-    expect(fixture.control.state()).toMatchObject({ kind: "detail", cursor: 0 })
-    expect(fixture.control.handleKey({ name: "return" })).toBe(true)
-    await Promise.resolve()
-    fixture.control.handleKey({ name: "down" })
-    expect(fixture.control.state()).toMatchObject({ kind: "detail", cursor: 1 })
-    fixture.control.handleKey({ name: "up" })
-    fixture.control.handleKey({ name: "up" })
-    expect(fixture.control.state()).toMatchObject({ kind: "detail", cursor: -1 })
-    fixture.dispose()
-  })
-
-  it("toggles only the focused billing checkbox with Enter or Space", async () => {
-    const accepted = { ...consent, authorityRevision: 5, accounts: consent.accounts.map((account) => account.accountCorrelationId !== "account-a" ? account : { ...account, modes: account.modes.map((mode) => mode.envelopeId !== "a-prepaid" ? mode : { ...mode, decision: "accepted" as const }) }) }
-    const replies = [accepted, consent]
-    const fixture = harness({ dispatch: async () => ({ kind: "committed", consent: replies.shift()! }) })
-    fixture.control.openProviderSettings(consent, 9, "account-a", fixture.owner)
-    expect(fixture.control.handleKey({ name: "return" })).toBe(false)
-    fixture.control.handleKey({ name: "down" })
-    expect(fixture.control.handleKey({ name: "return" })).toBe(true)
-    await Promise.resolve()
     expect(fixture.control.state()).toMatchObject({ consent: { accounts: [accepted.accounts[0]] } })
     expect(fixture.control.handleKey({ name: "space", sequence: " " })).toBe(true)
     await Promise.resolve()
-    expect(fixture.dispatch.mock.calls.map(([mutation]) => [mutation.reviewedEnvelopeIds, mutation.acceptedEnvelopeIds])).toEqual([
-      [["a-prepaid"], ["a-prepaid"]],
-      [["a-prepaid"], []],
-    ])
+    expect(fixture.dispatch).toHaveBeenCalledTimes(2)
+    expect(fixture.dispatch.mock.calls[1]?.[0]).toMatchObject({ authorityRevision: 5, reviewedEnvelopeIds: ["a-prepaid"], acceptedEnvelopeIds: [] })
     expect(fixture.control.state()).toMatchObject({ consent: { accounts: [consent.accounts[0]] } })
-    fixture.dispose()
-  })
-
-  it("leaves Escape to Provider Settings, which closes without writing", () => {
-    const fixture = harness()
-    fixture.control.openProviderSettings(consent, 9, "account-a", fixture.owner)
-    expect(fixture.control.handleKey({ name: "escape" })).toBe(false)
-    expect(fixture.control.handleKey({ name: "q" })).toBe(false)
-    expect(fixture.control.handleKey({ name: "s" })).toBe(false)
-    expect(fixture.dispatch).not.toHaveBeenCalled()
-    fixture.dispose()
-  })
-
-  it("allows an accepted unavailable mode to be revoked", async () => {
-    const fixture = harness()
-    fixture.control.openProviderSettings(consent, 9, "account-b", fixture.owner)
-    await fixture.control.toggle("b-prepaid")
-    expect(fixture.dispatch.mock.calls[0]?.[0]).toMatchObject({ reviewedEnvelopeIds: ["b-prepaid"], acceptedEnvelopeIds: [] })
     fixture.dispose()
   })
 
@@ -125,11 +99,12 @@ describe("subscription spend consent account control", () => {
     fixture.dispose()
   })
 
-  it("refreshes stale canonical state without closing", async () => {
+  it("allows revocation of an unavailable mode and refreshes a stale response in place", async () => {
     const current = { ...consent, authorityRevision: 5, accounts: consent.accounts.map((account) => ({ ...account, modes: account.modes.map((mode) => ({ ...mode, decision: "declined" as const })) })) }
     const fixture = harness({ dispatch: async (_mutation) => ({ kind: "stale" }), refresh: async () => ({ consent: current, snapshotPosition: 22 }) })
     fixture.control.openProviderSettings(consent, 9, "account-b", fixture.owner)
     await fixture.control.toggle("b-prepaid")
+    expect(fixture.dispatch.mock.calls[0]?.[0]).toMatchObject({ reviewedEnvelopeIds: ["b-prepaid"], acceptedEnvelopeIds: [] })
     expect(fixture.control.state()).toMatchObject({ kind: "detail", snapshotPosition: 22, savingEnvelopeIds: [], consent: { accounts: [current.accounts[1]] }, feedback: "Subscription capacity changed. Review the current modes." })
     fixture.dispose()
   })
@@ -169,21 +144,6 @@ describe("subscription spend consent account control", () => {
     fixture.dispose()
   })
 
-  it("asks the question on the first waiting mode with Continue as the last stop", () => {
-    const fixture = harness()
-    fixture.control.openQuestion(consent, 9, "account-a", fixture.owner)
-    expect(fixture.control.state()).toMatchObject({ kind: "detail", cursor: 0, surface: "question" })
-    fixture.control.handleKey({ name: "down" })
-    expect(fixture.control.state()).toMatchObject({ cursor: 1 })
-    fixture.control.handleKey({ name: "down" })
-    expect(fixture.control.state()).toMatchObject({ cursor: -1 })
-    fixture.control.handleKey({ name: "down" })
-    expect(fixture.control.state()).toMatchObject({ cursor: -1 })
-    fixture.control.handleKey({ name: "up" })
-    expect(fixture.control.state()).toMatchObject({ cursor: 1 })
-    fixture.dispose()
-  })
-
   it("saves a question tick in place and Continue declines only unanswered modes", async () => {
     const question = { ...consent, accounts: [{ ...consent.accounts[0]!, modes: consent.accounts[0]!.modes.map((mode) => mode.mode === "automatic" ? { ...mode, evidence: { kind: "automatic-billing" as const, enablement: "enabled" as const } } : mode) }] }
     const accepted = { ...question, authorityRevision: 5, accounts: question.accounts.map((account) => ({ ...account, modes: account.modes.map((mode) => mode.envelopeId === "a-prepaid" ? { ...mode, decision: "accepted" as const } : mode) })) }
@@ -208,9 +168,18 @@ describe("subscription spend consent account control", () => {
     fixture.dispose()
   })
 
-  it("declines unanswered modes on Escape even when evidence is unknown", async () => {
+  it("puts Continue last and declines even unknown modes on Escape", async () => {
     const fixture = harness()
     fixture.control.openQuestion(consent, 9, "account-a", fixture.owner)
+    expect(fixture.control.state()).toMatchObject({ kind: "detail", cursor: 0, surface: "question" })
+    fixture.control.handleKey({ name: "down" })
+    expect(fixture.control.state()).toMatchObject({ cursor: 1 })
+    fixture.control.handleKey({ name: "down" })
+    expect(fixture.control.state()).toMatchObject({ cursor: -1 })
+    fixture.control.handleKey({ name: "down" })
+    expect(fixture.control.state()).toMatchObject({ cursor: -1 })
+    fixture.control.handleKey({ name: "up" })
+    expect(fixture.control.state()).toMatchObject({ cursor: 1 })
     fixture.control.handleKey({ name: "escape" })
     await Promise.resolve()
     await Promise.resolve()

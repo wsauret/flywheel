@@ -189,39 +189,21 @@ describe("audit outbox reconciliation", () => {
   });
   // The crash window: the append landed and the process died before the entry
   // was dropped. Replay must settle the entry, not record the write twice.
-  it("settles a skill entry whose append the store already accepted without a second fact", async () => {
+  it("deduplicates an accepted write but records identical bytes with a new write identity", async () => {
     const packageDir = installPackage("review-migrations");
     const sha256 = packageDigestAt(packageDir);
     if (!sha256) throw new Error("the installed package has no digest");
     const fact = skillFact("write-skill-1");
     openPendingAudit({ storeDir, workspace, fact, intended: { kind: "package", dir: packageDir, sha256, previous: null } });
     expect(await writer.record(fact)).not.toBeNull();
-    expect(journalNames()).toHaveLength(1);
-
-    expect(await reconcile()).toBe(0);
-
-    expect(recordedCount("skill.written")).toBe(1);
-    expect(journalNames()).toEqual([]);
-  });
-
-  // The proposal identity is content-bound, so a second write that produces the
-  // same package bytes carries the same one. Only the write identity separates
-  // this entry from evidence of that other write.
-  it("records a second write of identical package content under its own write identity", async () => {
-    const packageDir = installPackage("review-migrations");
-    const sha256 = packageDigestAt(packageDir);
-    if (!sha256) throw new Error("the installed package has no digest");
-    expect(await writer.record(skillFact("write-skill-1"))).not.toBeNull();
-    openPendingAudit({
-      storeDir,
-      workspace,
-      fact: skillFact("write-skill-2"),
-      intended: { kind: "package", dir: packageDir, sha256, previous: null },
-    });
+    openPendingAudit({ storeDir, workspace, fact: skillFact("write-skill-2"), intended: { kind: "package", dir: packageDir, sha256, previous: null } });
 
     expect(await reconcile()).toBe(1);
-
-    expect(recordedCount("skill.written")).toBe(2);
+    expect(store.read({ types: ["skill.written"], afterPosition: 0 })).toEqual([
+      expect.objectContaining({ payload: fact.payload }),
+      expect.objectContaining({ payload: skillFact("write-skill-2").payload }),
+    ]);
+    expect(journalNames()).toEqual([]);
   });
 
   // The package rule is the file rule: only the pre-state disproves an entry, so
@@ -339,8 +321,10 @@ describe("audit outbox reconciliation", () => {
   // Transitions of one operation are journalled in order and must be recorded in
   // that order, so the ordering key cannot be the wall clock alone: entries
   // opened inside one millisecond would then replay in an arbitrary order.
-  it("replays entries in the order they were journalled", async () => {
+  it("replays entries in journal order with one identity read for the whole pass", async () => {
     publishMemory();
+    // A recorded fact gives the store a position, so the pass must read it.
+    expect(await writer.record(memoryFact("mutation-memory-7"))).not.toBeNull();
     const opened = [
       openMemoryEntry("mutation-memory-12"),
       openMemoryEntry("mutation-memory-13"),
@@ -348,8 +332,17 @@ describe("audit outbox reconciliation", () => {
     ].map((path) => path.slice(path.lastIndexOf("/") + 1));
 
     expect([...opened].sort()).toEqual(opened);
-    expect(await reconcile()).toBe(3);
-    expect(recordedMutationIds("memory.written")).toEqual(["mutation-memory-12", "mutation-memory-13", "mutation-memory-14"]);
+    let reads = 0;
+    const counting: EventReader = {
+      ...store,
+      read: (query) => {
+        reads += 1;
+        return store.read(query);
+      },
+    };
+    expect(await reconcile(counting)).toBe(3);
+    expect(reads).toBe(1);
+    expect(recordedMutationIds("memory.written")).toEqual(["mutation-memory-7", "mutation-memory-12", "mutation-memory-13", "mutation-memory-14"]);
   });
 
   // The outbox is shared by every project that reads one store, and the fact
@@ -367,29 +360,6 @@ describe("audit outbox reconciliation", () => {
 
     expect(recordedCount("memory.written")).toBe(0);
     expect(journalNames()).toHaveLength(1);
-  });
-
-  // One indexed read answers the whole pass; a read per entry would grow with
-  // the outbox.
-  it("reads the recorded identities once for the whole pass", async () => {
-    publishMemory();
-    // A recorded fact gives the store a position, so the pass must read it.
-    expect(await writer.record(memoryFact("mutation-memory-7"))).not.toBeNull();
-    openMemoryEntry("mutation-memory-8");
-    openMemoryEntry("mutation-memory-9");
-    openMemoryEntry("mutation-memory-10");
-    let reads = 0;
-    const counting: EventReader = {
-      ...store,
-      read: (query) => {
-        reads += 1;
-        return store.read(query);
-      },
-    };
-
-    expect(await reconcile(counting)).toBe(3);
-
-    expect(reads).toBe(1);
   });
 
   // A writer journals its entry before the change it describes, so a pass that

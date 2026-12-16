@@ -1,7 +1,7 @@
 import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { copyFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { benchmarkSlug, normalizeModelScores, recentScoreModel } from "../../../src/infra/providers/llm/models/model-scores-document.js";
+import { benchmarkSlug, normalizeModelScores } from "../../../src/infra/providers/llm/models/model-scores-document.js";
 import { readModelScores, scoresForModel } from "../../../src/infra/providers/llm/models/model-scores.js";
 import { temporaryDirectories } from "../../helpers/directories.js";
 import { createModelsClient } from "../../../src/infra/providers/llm/models/models.js";
@@ -171,14 +171,12 @@ test("states unavailable without a cache and falls back to BenchLM when Terminal
 });
 
 test("scope includes recent direct catalogs and excludes old, future, unknown-date and OpenRouter-only models", async () => {
-  expect(recentScoreModel("2026-04-19", now)).toBe(true);
-  expect(recentScoreModel("2026-04-18", now)).toBe(false);
-  expect(recentScoreModel("2026-10-20", now)).toBe(false);
-  expect(recentScoreModel(undefined, now)).toBe(false);
   const document = modelsDevDocument();
   document.anthropic = { name: "Anthropic", models: {
-    recent: { id: "recent", release_date: "2026-09-01" },
-    old: { id: "old", release_date: "2025-01-01" },
+    recent: { id: "recent", release_date: "2026-04-19" },
+    old: { id: "old", release_date: "2026-04-18" },
+    future: { id: "future", release_date: "2026-10-20" },
+    undated: { id: "undated" },
   } };
   document.openrouter = { name: "OpenRouter", models: {
     "router-only": { id: "router-only", release_date: "2026-09-01" },

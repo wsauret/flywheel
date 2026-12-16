@@ -110,17 +110,14 @@ describe("the host gate", () => {
     expect(await host.serve("/step", { turnId: "t", index: 1, messageCount: 3, agentId: "a1" })).toEqual({ admit: false });
   });
 
-  test("an admitted step tells the host which agent sends, and a closed admission or gate admits nothing more", async () => {
+  test("a closed admission or gate refuses the step without telling the host to send", async () => {
     const { gate: host, admitted } = gate();
-    const recorded = recordingSink();
-    host.admit("a1", {}, recorded.sink);
-    expect(await host.serve("/step", { turnId: "t", index: 0, messageCount: 1, agentId: "a1" })).toEqual({ admit: true });
-    expect(admitted).toEqual(["a1"]);
     host.admit("a2", {}, recordingSink().sink).close();
     expect(await host.serve("/step", { turnId: "u", index: 0, messageCount: 1, agentId: "a2" })).toEqual({ admit: false });
     host.admit("a3", {}, recordingSink().sink);
     host.close();
     expect(await host.serve("/step", { turnId: "v", index: 0, messageCount: 1, agentId: "a3" })).toEqual({ admit: false });
+    expect(admitted).toEqual([]);
   });
 
   test("every step that the gate can admit waits for the host's settlement: a dispatcher continuation first tells the host that it asks, and a step whose settlement stops the account is refused", async () => {
@@ -148,6 +145,7 @@ describe("the host gate", () => {
     const streamed = recordingSink();
     host.admit("a1", {}, streamed.sink);
     expect(await host.serve("/step", { turnId: "t", index: 0, messageCount: 1, agentId: "a1" })).toEqual({ admit: true });
+    expect(admitted).toEqual(["a1"]);
     expect(await host.serve("/unsent", { agentId: "a1" })).toEqual({});
     // A second report of the same step changes nothing.
     await host.serve("/unsent", { agentId: "a1" });

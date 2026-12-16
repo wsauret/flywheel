@@ -36,19 +36,6 @@ describe("the extra-usage guard", () => {
     expect(payloads("provider.claude_sdk.query.stopped")).toMatchObject([{ reason: "extra-usage", rule: "extra-usage", poisoned: true }]);
   }, { reports: "manual", extraUsage: "refuse" }));
 
-  test("a report of extra usage while the next request waits fails that request with the account's hold, so the walk moves on", () => withBridge(async (harness) => {
-    const { query } = await parked(harness);
-    const second = refusal(send(harness.ops, request([U1, A1, R1])));
-    await settle();
-    query.emit(extraUsage);
-    const error = await second;
-
-    expect(error).toBeInstanceOf(QuotaExhaustedError);
-    expect(error instanceof QuotaExhaustedError ? error.quotaObservation?.exhaustion.resetsAtMs : undefined).toBe(RESET_S * 1000);
-    await until(() => harness.log.includes("close"));
-    expect(harness.log).toEqual(["push", "interrupt", "close"]);
-  }, { reports: "manual", extraUsage: "refuse" }));
-
   test("with extra usage allowed, the account serves on after a report of extra usage", () => withBridge(async ({ ops, queries, quotaMarks, usageStops, log }) => {
     const first = await send(ops, request([U1]));
     queries[0]?.emit(init, ...answers("Done."), extraUsage, turnDone);
@@ -84,7 +71,7 @@ describe("the extra-usage guard", () => {
     expect(usageStops).toEqual([{ evidence: "unconfirmed", heldUntilMs: 300_000 }]);
   }, { reports: "manual", extraUsage: "refuse" }));
 
-  test("a first response with no report before the CLI's turn result stops the account, as a login that is not a subscription does", () => withBridge(async ({ ops, queries, quotaMarks, usageStops, log }) => {
+  test("a missing first report at turn end blocks new requests until the safe recheck", () => withBridge(async ({ ops, queries, quotaMarks, usageStops, log, advance }) => {
     const first = await send(ops, request([U1]));
     queries[0]?.emit(init, ...answers("Done."), turnDone);
     expect(await first.error).toBeUndefined();
@@ -93,6 +80,12 @@ describe("the extra-usage guard", () => {
     expect(quotaMarks).toEqual([undefined]);
     expect(usageStops).toEqual([{ evidence: "unreported", heldUntilMs: 300_000 }]);
     expect(payloads("provider.claude_sdk.query.stopped")).toMatchObject([{ reason: "extra-usage", rule: "unreported" }]);
+    expect(await refusal(send(ops, request([U1, A2, U2])))).toBeInstanceOf(QuotaExhaustedError);
+    expect(queries).toHaveLength(1);
+    await advance(300_000);
+    const next = await send(ops, request([U1, A2, U2]));
+    queries[1]?.emit(init, ...answers("Next done."), included);
+    expect(await next.error).toBeUndefined();
   }, { reports: "manual", extraUsage: "refuse" }));
 
   test("the next request on a query that still owes its first report waits for the report, and with none it fails with the account's hold and the CLI never gets the tool results", () => withBridge(async (harness) => {
@@ -116,8 +109,12 @@ describe("the extra-usage guard", () => {
     await settle();
     query.emit(extraUsage);
 
-    expect(await second).toBeInstanceOf(QuotaExhaustedError);
+    const error = await second;
+    expect(error).toBeInstanceOf(QuotaExhaustedError);
+    expect(error).toMatchObject({ quotaObservation: { exhaustion: { resetsAtMs: RESET_S * 1000 } } });
     expect(await handler).toMatchObject({ isError: true });
+    await until(() => harness.log.includes("close"));
+    expect(harness.log).toEqual(["push", "interrupt", "close"]);
   }, { reports: "manual", extraUsage: "refuse" }));
 
   test("a request that reaches a parked query before an included report serves on the same CLI once the report arrives", () => withBridge(async (harness) => {
@@ -144,20 +141,6 @@ describe("the extra-usage guard", () => {
     const second = await send(ops, request([U1]));
     queries[1]?.emit(init, ...answers("Done."), included);
     expect(await second.error).toBeUndefined();
-  }, { reports: "manual", extraUsage: "refuse" }));
-
-  test("after a stop, the next request fails at once with the account's hold and starts no CLI until the hold ends", () => withBridge(async ({ ops, queries, log, advance }) => {
-    const first = await send(ops, request([U1]));
-    queries[0]?.emit(init, ...answers("Done."), turnDone);
-    expect(await first.error).toBeUndefined();
-    await until(() => log.includes("close"));
-
-    expect(await refusal(send(ops, request([U1, A2, U2])))).toBeInstanceOf(QuotaExhaustedError);
-    expect(queries).toHaveLength(1);
-    await advance(300_000);
-    const third = await send(ops, request([U1, A2, U2]));
-    queries[1]?.emit(init, ...answers("Next done."), included);
-    expect(await third.error).toBeUndefined();
   }, { reports: "manual", extraUsage: "refuse" }));
 
   test("an account whose quota row refuses the mark stays held in the bridge, so its next request starts no CLI", () => withBridge(async ({ ops, queries, log }) => {

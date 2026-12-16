@@ -10,17 +10,43 @@ const fixture = await loadStabilityFixture()
 const semantic = await loadSemanticRows()
 
 for (const inline of [true, false]) {
-  test(`the ${inline ? "inline" : "full-size"} card patches its agent serving model without replacing nodes`, async () => {
+  test(`the ${inline ? "inline" : "full-size"} card keeps its nodes through model edits, refresh and ${inline ? "attention reordering" : "completion"}`, async () => {
     const mounted = fixture.mountWorkflowIdentity(inline)
     try {
       assert.match(mounted.text(), /worker-model high/)
       assert.doesNotMatch(mounted.text(), /wrong-chat/)
       const labels = mounted.modelNodes()
+      assert.ok(labels.length > 0)
+      const phase = mounted.row()
+      const cells = mounted.cells()
+      assert.ok(phase)
+      assert.equal(cells.length, 2)
       mounted.changeModel()
       assert.match(mounted.text(), /edited-model medium/)
       assert.ok(labels.every(node => mounted.modelNodes().includes(node)))
       await mounted.refresh()
       assert.ok(labels.every(node => mounted.modelNodes().includes(node)))
+      assert.equal(mounted.row(), phase)
+      assert.equal(mounted.cells()[0], cells[0])
+      if (inline) {
+        const [first, second] = cells
+        assert.ok(first && second)
+        first.focus()
+        await mounted.attention("leaf-2")
+        assert.equal(mounted.cells()[0], second)
+        assert.equal(mounted.cells()[1], first)
+        assert.equal(first.ownerDocument.activeElement, first)
+        assert.match(String(second.properties.class), /state-failed/)
+        await mounted.attention("leaf")
+        assert.equal(mounted.cells()[0], first)
+        assert.equal(mounted.cells()[1], second)
+        assert.equal(first.ownerDocument.activeElement, first)
+        assert.match(String(first.properties.class), /state-failed/)
+      } else {
+        await mounted.completeCell()
+        assert.equal(mounted.cells()[0], cells[0])
+        assert.match(String(cells[0]?.properties.class), /^workflow-card-agent state-done/)
+      }
     } finally { mounted.dispose() }
   })
 }
@@ -36,6 +62,7 @@ test("intro module actions retain their node and focus while visible counts upda
     assert.equal(mounted.button("/papercuts"), action)
     mounted.publish({ ...initial, modules: { papercuts: { undisposedCount: 30 } } })
     assert.equal(mounted.button("/papercuts"), action)
+    assert.equal(action.ownerDocument.activeElement, action)
     assert.match(mounted.text(), /30 logged/)
   } finally { mounted.dispose() }
 })
@@ -49,8 +76,9 @@ test("provider setup retains its focused button and reads the latest provider de
     button.focus()
     mounted.publish(structuredClone(initial))
     assert.equal(mounted.button("Copilot"), button)
-    mounted.publish({ providers: [{ ...initial.providers[0]!, source: "invalid" }] })
-    assert.equal(mounted.button("Copilot"), button)
+    mounted.publish({ providers: [{ ...initial.providers[0]!, displayName: "Current provider", source: "invalid" }] })
+    assert.equal(mounted.button("Current provider"), button)
+    assert.equal(button.ownerDocument.activeElement, button)
     assert.match(mounted.text(), /credential rejected/)
     const click = button.properties.onClick
     if (typeof click === "function") click()
@@ -58,28 +86,7 @@ test("provider setup retains its focused button and reads the latest provider de
   } finally { mounted.dispose() }
 })
 
-test("command groups and rows update without replacing their search and action owners", () => {
-  const initial = { builtInCommands: [{ id: "build", title: "Build", description: "First", aliases: [] }], commandUsage: [] }
-  const mounted = semantic.mountSemanticRows("commands", initial)
-  try {
-    const button = mounted.button("/build")
-    const search = mounted.elements().find(node => node.tag === "input")
-    assert.ok(button)
-    button.focus()
-    mounted.publish(structuredClone(initial))
-    assert.equal(mounted.button("/build"), button)
-    mounted.publish({ ...initial, builtInCommands: [{ ...initial.builtInCommands[0]!, description: "Current description" }] })
-    assert.equal(mounted.button("/build"), button)
-    assert.equal(mounted.elements().find(node => node.tag === "input"), search)
-    assert.match(mounted.text(), /Current description/)
-    const click = button.properties.onClick
-    assert.equal(typeof click, "function")
-    if (typeof click === "function") click()
-    assert.deepEqual(mounted.calls(), ["/build "])
-  } finally { mounted.dispose() }
-})
-
-test("the Commands sheet lists the built-in commands in command-menu order and no skill, with use counts that fold each alias into its command", () => {
+test("Commands keeps built-in rows in menu order, folds alias usage and filters the updated catalog", () => {
   const builtInCommands = [
     { id: "fork", title: "Fork conversation", description: "Fork", aliases: [] },
     { id: "available", title: "Available models", description: "Choose models", aliases: [], opens: "provider-models" },
@@ -89,7 +96,8 @@ test("the Commands sheet lists the built-in commands in command-menu order and n
     { id: "status", title: "Status", description: "Status", aliases: [], opens: "status", menu: { group: "top" as const, rank: 100 } },
   ]
   // The usage record keeps the tokens of skills that earlier releases ran.
-  const mounted = semantic.mountSemanticRows("commands", { builtInCommands, commandUsage: [{ name: "build", count: 2 }, { name: "make", count: 1 }, { name: "auth", count: 4 }, { name: "login", count: 3 }, { name: "learned.conventions", count: 5 }] })
+  const initial = { builtInCommands, commandUsage: [{ name: "build", count: 2 }, { name: "auth", count: 4 }, { name: "login", count: 3 }, { name: "learned.conventions", count: 5 }] }
+  const mounted = semantic.mountSemanticRows("commands", initial)
   try {
     const text = mounted.text()
     const sections = ["Common", "Chat", "More"].map((title) => text.indexOf(title))
@@ -101,11 +109,25 @@ test("the Commands sheet lists the built-in commands in command-menu order and n
     assert.ok(order.every((index) => index >= 0), text)
     // One row per command, with its uses summed and its alias as a hint.
     assert.deepEqual([/7 uses/.test(text), /Also \/login/.test(text), text.split("Authentication").length], [true, true, 2], text)
-    const search = mounted.elements().find(node => node.properties["aria-label"] === "Search commands")?.properties.onInput
+    const field = () => mounted.elements().find(node => node.properties["aria-label"] === "Search commands")
+    const input = field()
+    const button = mounted.button("/available")
+    assert.ok(input && button)
+    button.focus()
+    mounted.publish(structuredClone(initial))
+    assert.equal(mounted.button("/available"), button)
+    mounted.publish({ ...initial, builtInCommands: builtInCommands.map(command => command.id === "available" ? { ...command, description: "Current description" } : command) })
+    assert.equal(mounted.button("/available"), button)
+    assert.equal(field(), input)
+    assert.match(mounted.text(), /Current description/)
+    const click = button.properties.onClick
+    assert.ok(typeof click === "function")
+    click()
+    assert.deepEqual(mounted.calls(), ["/available "])
+    const search = input.properties.onInput
     assert.ok(typeof search === "function")
     for (const [value, token] of [
-      ["/Auth", "/auth"], ["LOGIN", "/auth"], ["/LoGin", "/auth"], ["credentials", "/auth"],
-      ["Available models", "/available"], ["/AVAILABLE", "/available"], ["offered models", "/available"],
+      ["/LoGin", "/auth"], ["credentials", "/auth"], ["Available models", "/available"], ["/AVAILABLE", "/available"],
     ] as const) {
       search({ currentTarget: { value } })
       assert.ok(mounted.button(token), value)
@@ -114,7 +136,7 @@ test("the Commands sheet lists the built-in commands in command-menu order and n
   } finally { mounted.dispose() }
 })
 
-test("profile candidates and provider setup actions retain their current subjects", async () => {
+test("profile rename and deletion keep the focused profile and selected successor across updates", async () => {
   const initial = { authStatus: { snapshotPosition: 1, auth: { ...authView([]), profile: { id: "one", displayName: "One", source: "default" as const, availableProfiles: [{ id: "one", displayName: "One" }, { id: "two", displayName: "Two" }] } } } }
   const mounted = semantic.mountSemanticRows("profiles", initial, { queries: { authProfileDeletionPreview: ({ id }) => ({ kind: "choose", source: { id, displayName: "Two" }, candidates: [{ id: "one", displayName: "One" }, { id: "three", displayName: "Successor" }] }) }, mutations: { "auth.profile.rename": ({ id, displayName }) => ({ id, displayName }), "auth.profile.delete": ({ id }) => ({ id }) } })
   try {
@@ -170,17 +192,6 @@ test("profile candidates and provider setup actions retain their current subject
     assert.deepEqual(mounted.calls().at(-1), { type: "auth.profile.delete", scope: { kind: "defaults" }, id: "two", successorId: "three" })
     assert.ok(mounted.button("New profile"))
   } finally { mounted.dispose() }
-  const providers = { providers: [{ id: "openai", displayName: "OpenAI", connected: false, expired: false, source: "unconfigured" as const, loginMethod: "api-key" as const }] }
-  const setup = semantic.mountSemanticRows("providers", providers)
-  try {
-    const row = setup.button("OpenAI")
-    assert.ok(row)
-    setup.publish({ providers: [{ ...providers.providers[0]!, displayName: "Current provider" }] })
-    assert.equal(setup.button("Current provider"), row)
-    const click = row.properties.onClick
-    if (typeof click === "function") click()
-    assert.deepEqual(setup.calls(), [["providers", { kind: "connect-provider", providerId: "openai" }]])
-  } finally { setup.dispose() }
 })
 
 test("QuestionPanel draft ownership follows toolUseId", async () => {
@@ -195,43 +206,6 @@ test("QuestionPanel draft ownership follows toolUseId", async () => {
   } finally {
     mounted.dispose()
   }
-})
-
-test("the full-size card's phases and agents keep DOM identity across equal replacements", async () => {
-  const mounted = fixture.mountWorkflowIdentity()
-  try {
-    const before = mounted.row()
-    const cells = mounted.cells()
-    assert.equal(cells.length, 2)
-    await mounted.refresh()
-    assert.equal(mounted.row(), before)
-    assert.equal(mounted.cells()[0], cells[0])
-    await mounted.completeCell()
-    assert.equal(mounted.cells()[0], cells[0])
-    assert.match(String(mounted.cells()[0]?.properties.class), /^workflow-card-agent state-done/)
-  } finally {
-    mounted.dispose()
-  }
-})
-
-test("attention ordering moves agent subjects in both directions without reassigning their nodes", async () => {
-  const mounted = fixture.mountWorkflowIdentity(true)
-  try {
-    const [first, second] = mounted.cells()
-    assert.ok(first)
-    assert.ok(second)
-    first.focus()
-    await mounted.attention("leaf-2")
-    assert.equal(mounted.cells()[0], second)
-    assert.equal(mounted.cells()[1], first)
-    assert.equal(first.ownerDocument.activeElement, first)
-    assert.match(String(second.properties.class), /state-failed/)
-    await mounted.attention("leaf")
-    assert.equal(mounted.cells()[0], first)
-    assert.equal(mounted.cells()[1], second)
-    assert.equal(first.ownerDocument.activeElement, first)
-    assert.match(String(first.properties.class), /state-failed/)
-  } finally { mounted.dispose() }
 })
 
 test("toolbar badges keep DOM identity across equal client publishes and update in place", async () => {

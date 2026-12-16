@@ -185,6 +185,7 @@ describe("readiness orchestration", () => {
       }).map((part, index) => index === 0 ? "/docker" : part)),
     ]);
     expect(outcome.exitCode).toBe(0);
+    expect(check(outcome, "Claude engine live qualification")).toEqual({ name: "Claude engine live qualification", status: "skip", detail: `${RELEASE_TAG} already shipped ${SDK} 0.3.296` });
     // Reading the last release tag is evidence; creating a tag is publication.
     expect(commands.map((command) => command.join(" ")).join("\n")).not.toMatch(/(?:^|\s)release|publish|push|^git tag|models:snapshot|install:local/mu);
   });
@@ -552,12 +553,5 @@ describe("readiness orchestration", () => {
     expect(check(noDaemon.outcome, "linux-arm64 Claude engine live qualification")?.status).toBe("blocked");
     expect(check(noDaemon.outcome, "linux-arm64 Claude engine live qualification")?.detail).toContain("start Docker Desktop");
     expect(noDaemon.commands.some(isLinuxLive)).toBe(false);
-  });
-
-  test("owes no live tier and reads no login when the last release shipped the pinned SDK", () => {
-    const { commands, outcome } = orchestrate("darwin", "arm64");
-    expect(commands.some(isStatusRead)).toBe(false);
-    expect(commands).not.toContainEqual(LIVE_TIER);
-    expect(check(outcome, "Claude engine live qualification")).toEqual({ name: "Claude engine live qualification", status: "skip", detail: `${RELEASE_TAG} already shipped ${SDK} 0.3.296` });
   });
 });

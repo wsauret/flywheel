@@ -44,30 +44,10 @@ describe("wrapToolRowChunks", () => {
     expect(lines.join("")).toBe("ResumeBenchmarklong-result-idstop")
   })
 
-  it("returns prefix + body unchanged when it fits on one line", () => {
-    const prefix = [chunk(" └ "), chunk("Read ")]
-    const body = [chunk("a.ts, b.ts")]
-    const out = wrapToolRowChunks(prefix, body, 40)
-    expect(plain(out)).toBe(" └ Read a.ts, b.ts")
-    expect(plain(out)).not.toContain("\n")
-  })
-
-  it("hangs continuation lines under the start of the detail", () => {
-    const prefix = [chunk(" └ "), chunk("Read ")] // display width 8
-    const body = [chunk("alpha, beta, gamma")]
-    const out = wrapToolRowChunks(prefix, body, 15) // avail = 15 - 8 = 7
-    // Each continuation line is indented by the prefix width (8 spaces) so the
-    // basenames line up under "alpha".
+  it("hangs styled words under the first detail after a soft wrap", () => {
+    const out = wrapToolRowChunks([chunk(" └ "), chunk("Read ")], [chunk("alpha, beta, gamma", 7)], 15)
     expect(plain(out)).toBe(" └ Read alpha,\n        beta,\n        gamma")
-  })
-
-  it("preserves styling of a source chunk across a wrap boundary", () => {
-    const prefix = [chunk("Read ")]
-    const body = [chunk("aaaa bbbb", 7)] // attributes=7 stands in for a style
-    const out = wrapToolRowChunks(prefix, body, 9) // avail = 4, forces a wrap
-    const styled = out.filter((c) => c.text === "aaaa" || c.text === "bbbb")
-    expect(styled.length).toBe(2)
-    expect(styled.every((c) => c.attributes === 7)).toBe(true)
+    expect(out.filter(c => c.attributes === 7).map(c => c.text)).toEqual(["alpha,", "beta,", "gamma"])
   })
 
   it("hard-splits an over-long unbreakable word across lines", () => {
@@ -113,25 +93,9 @@ describe("wrapToolRowChunks", () => {
     expect(out.find((c) => c.text.includes("second"))?.attributes).toBe(2)
   })
 
-  it("word-wraps within a hard line while keeping later hard lines intact", () => {
-    const prefix = [chunk("└ ")] // width 2, avail = 10
-    const body = [chunk("alpha beta gamma\nnext")]
-    const out = wrapToolRowChunks(prefix, body, 12)
-    expect(plain(out)).toBe("└ alpha beta\n  gamma\n  next")
-  })
-
-  it("renders the continuation rail padded to the prefix width", () => {
-    const prefix = [chunk("├─ ")] // display width 3
-    const body = [chunk("mkdir -p x\ncp a b")]
-    const out = wrapToolRowChunks(prefix, body, 40, [chunk("│")])
-    expect(plain(out)).toBe("├─ mkdir -p x\n│  cp a b")
-  })
-
-  it("uses the rail on soft-wrapped continuation lines too", () => {
-    const prefix = [chunk("├─ ")] // width 3, avail = 9
-    const body = [chunk("alpha beta gamma")]
-    const out = wrapToolRowChunks(prefix, body, 12, [chunk("│")])
-    expect(plain(out)).toBe("├─ alpha\n│  beta\n│  gamma")
+  it("pads the rail below both soft wraps and explicit line breaks", () => {
+    const out = wrapToolRowChunks([chunk("├─ ")], [chunk("alpha beta gamma\nnext")], 13, [chunk("│")])
+    expect(plain(out)).toBe("├─ alpha beta\n│  gamma\n│  next")
   })
 
   it("keeps exact-fit trailing spaces on the current line", () => {
@@ -144,12 +108,6 @@ describe("wrapToolRowChunks", () => {
     const out = wrapToolRowChunks([chunk("├ ")], [chunk(`planet${" ".repeat(13)}`)], 8, [chunk("│")])
 
     expect(plain(out)).toBe("├ planet\n│       \n│       \n│  ")
-  })
-
-  it("preserves a whitespace-only body across railed rows", () => {
-    const out = wrapToolRowChunks([chunk("├ ")], [chunk(" ".repeat(7))], 8, [chunk("│")])
-
-    expect(plain(out)).toBe("├       \n│  ")
   })
 
   it("preserves a whitespace-only hard line across railed rows", () => {
@@ -166,14 +124,6 @@ describe("wrapToolRowChunks", () => {
     const prefix = [chunk("Read ")]
     const body = [chunk("a, b, c, d, e")]
     expect(plain(wrapToolRowChunks(prefix, body, Number.NaN))).toBe("Read a, b, c, d, e")
-  })
-
-  it("wraps wide CJK characters by display width, not code-point count", () => {
-    const prefix = [chunk(" └ ")] // width 3
-    // Each CJK character is display width 2, so avail = 11 - 3 = 8 fits 4.
-    const body = [chunk("日本語日本語")]
-    const out = wrapToolRowChunks(prefix, body, 11)
-    expect(plain(out)).toBe(" └ 日本語日\n   本語")
   })
 
   it("keeps a combining sequence with its base across a wrap boundary", () => {

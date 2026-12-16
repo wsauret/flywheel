@@ -1,5 +1,5 @@
-import { beforeAll, describe, expect, it } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { afterEach, beforeAll, describe, expect, it } from "bun:test";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { repoDefinitions } from "../../../helpers/project-definitions.js";
 import { assembleSkillInvocation } from "../../../../src/workflows/skills/skill-invocation.js";
@@ -114,20 +114,12 @@ describe("canonical skill context", () => {
       return [header.split("\n").filter((line) => line.startsWith("# Skill: ") || line.startsWith("source: ")).join("\n"), ...body].join("\n\n");
     };
 
-    const sections = renderSkillClosure(["beta", "alpha"], revision, 'Skill "consumer"', () => true).slice(1);
+    const [preface, ...sections] = renderSkillClosure(["beta", "alpha"], revision, 'Skill "consumer"', () => true);
+    expect(preface).toContain("`beta`, `alpha`");
+    expect(preface).toContain("Do not load them.");
     expect(sections).toEqual([composed("beta"), composed("alpha")]);
     expect(sections[0]?.startsWith("# Skill: beta\nsource: external package beta\n\n")).toBe(true);
     expect(renderSkillClosure(undefined, revision, 'Skill "consumer"', () => true)).toEqual([]);
-  });
-
-  it("tells the reader that every composed package is already in its context", () => {
-    // A step or persona whose instructions name a composed package must not
-    // try to load it: a dependency-only package is not loadable, and the
-    // refused load shows the person an error row in a normal run.
-    const [preface] = renderSkillClosure(["beta", "alpha"], owner().skills(), 'Skill "consumer"', () => true);
-
-    expect(preface).toContain("`beta`, `alpha`");
-    expect(preface).toContain("Do not load them.");
   });
 
   it("refuses to compose a package that is not installed", () => {
@@ -148,6 +140,7 @@ describe("worker prompt composition", () => {
       skills: owner().skills(),
     });
 
+    expect(task).toContain("Alpha procedure.");
     expect(task.indexOf("Alpha procedure."))
       .toBeLessThan(task.indexOf("Do the step work."));
   });
@@ -173,6 +166,13 @@ describe("worker prompt composition", () => {
 });
 
 describe("definition identity", () => {
+  afterEach(() => {
+    rmSync(join(PREFERRED_ROOT, "alpha"), { recursive: true, force: true });
+    rmSync(join(ROOT, "alpha", "references"), { recursive: true, force: true });
+    installSkill("alpha", "Alpha procedure.");
+    owner().reload();
+  });
+
   const workflow = WORKFLOW;
   /** Read per call: the drift cases below compose against the revision the
    *  latest reload published. */
@@ -189,18 +189,14 @@ describe("definition identity", () => {
     return definitionIdentityMismatches(recorded, buildDefinitionIdentity(workflow, bindings(), identityOptions()));
   }
 
-  it("pins the rendered context of every package the step composes, with its dependencies", () => {
-    const identity = buildDefinitionIdentity(workflow, bindings(), identityOptions());
+  it("pins each dependency's rendered context and reports an edited body as drift", () => {
+    const recorded = buildDefinitionIdentity(workflow, bindings(), identityOptions());
 
-    expect(identity.skills).toEqual([
+    expect(recorded.skills).toEqual([
       { skillId: "alpha", sha256: renderedHash("alpha") },
       { skillId: "fixture", sha256: renderedHash("fixture") },
     ]);
-    expect(identity.skills[0]?.sha256).not.toBe(installed("alpha").evidence.sha256);
-  });
-
-  it("reports an edited skill body as drift, not as a silently different procedure", () => {
-    const recorded = buildDefinitionIdentity(workflow, bindings(), identityOptions());
+    expect(recorded.skills[0]?.sha256).not.toBe(installed("alpha").evidence.sha256);
 
     installSkill("alpha", "Alpha procedure, revised.");
     owner().reload();
@@ -217,7 +213,7 @@ describe("definition identity", () => {
     const recorded = buildDefinitionIdentity(workflow, bindings(), identityOptions());
     const body = installed("alpha").evidence.sha256;
 
-    installSkill("alpha", "Alpha procedure, revised.", { frontmatter: "version: 2" });
+    installSkill("alpha", "Alpha procedure.", { frontmatter: "version: 2" });
     owner().reload();
 
     expect(installed("alpha").evidence.sha256).toBe(body);
@@ -266,6 +262,11 @@ describe("definition identity", () => {
 });
 
 describe("definition identity for personas a step can dispatch", () => {
+  afterEach(() => {
+    installSkill("beta", "Beta procedure.");
+    owner().reload();
+  });
+
   const workflow = loadedWorkflow({
     id: "wf-personas",
     name: "Workflow",
@@ -288,18 +289,14 @@ describe("definition identity for personas a step can dispatch", () => {
     return hashContent(renderSkillContext(installed(id))).sha256;
   }
 
-  it("pins the rendered context of every skill a dispatchable persona requires", () => {
-    const identity = buildDefinitionIdentity(workflow, bindings(), identityOptions());
-
-    expect(identity.skills).toEqual([
-      { skillId: "agented", sha256: renderedHash("agented") },
-      { skillId: "beta", sha256: renderedHash("beta") },
-    ]);
-  });
-
-  it("reports an edited persona package as drift, so a resumed dispatch cannot change the persona's context", () => {
+  it("pins persona dependencies and reports edits before dispatch resumes", () => {
     const recorded = buildDefinitionIdentity(workflow, bindings(), identityOptions());
-    const recordedBeta = recorded.skills.find(({ skillId }) => skillId === "beta")?.sha256 ?? "";
+    const betaHash = renderedHash("beta");
+
+    expect(recorded.skills).toEqual([
+      { skillId: "agented", sha256: renderedHash("agented") },
+      { skillId: "beta", sha256: betaHash },
+    ]);
 
     installSkill("beta", "Beta procedure, revised.");
     owner().reload();
@@ -307,7 +304,7 @@ describe("definition identity for personas a step can dispatch", () => {
     expect(definitionIdentityMismatches(recorded, buildDefinitionIdentity(workflow, bindings(), identityOptions()))).toEqual([{
       component: "skill",
       skillId: "beta",
-      recorded: recordedBeta,
+      recorded: betaHash,
       current: renderedHash("beta"),
     }]);
   });

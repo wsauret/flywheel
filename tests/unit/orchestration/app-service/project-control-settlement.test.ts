@@ -147,26 +147,32 @@ test.each([[99, 0], [0, 99]])("settlement uses actual public output positions wi
     const output = f.output()
     f.idle(output.position)
     await f.drain()
-    const patches = f.events.flatMap((event) => event.type === "patch" ? [event.patch] : [])
+    const patches = publicPatches(f)
     const publishedOutput = patches.find((patch) => patch.cursor.domain === "output")
     const publishedStatus = patches.find((patch) => patch.payload.kind === "status.updated")
     expect(publishedOutput?.position).toBe(f.publicStart + 1)
     expect(publishedStatus?.payload).toMatchObject({ status: { settledOutputPosition: f.publicStart + 1 } })
-    expect(await f.client.query({ type: "statusSnapshot", sessionIds: ["live"] })).toMatchObject({ views: [{ view: { settledOutputPosition: f.publicStart + 1 } }] })
+    const snapshot = await f.client.query({ type: "statusSnapshot", sessionIds: ["live"] })
+    expect(snapshot).toMatchObject({ views: [{ view: { settledOutputPosition: f.publicStart + 1 } }] })
+    const schema = runtimeQueryResultSchema("statusSnapshot")
+    expect(Schema.decodeUnknownSync(schema)(Schema.encodeUnknownSync(schema)(snapshot))).toEqual(snapshot)
   } finally { await f.close() }
 })
 
 async function barrier(f: Awaited<ReturnType<typeof fixture>>) {
   const result = await f.client.query({ type: "statusSnapshot", sessionIds: ["live"] })
-  expect(Schema.decodeUnknownSync(runtimeQueryResultSchema("statusSnapshot"))(Schema.encodeUnknownSync(runtimeQueryResultSchema("statusSnapshot"))(result))).toEqual(result)
   return result.views[0]?.view?.settledOutputPosition
 }
 
 test("pre-attachment output requires each client's own fresh recovery, not account-only watermarks", async () => {
   const f = await fixture(99, 0, true)
   try {
-    const pending = await barrier(f)
-    expect(typeof pending).toBe("object")
+    const snapshot = await f.client.query({ type: "statusSnapshot", sessionIds: ["live"] })
+    const schema = runtimeQueryResultSchema("statusSnapshot")
+    expect(Schema.decodeUnknownSync(schema)(Schema.encodeUnknownSync(schema)(snapshot))).toEqual(snapshot)
+    const pending = snapshot.views[0]?.view?.settledOutputPosition
+    if (!pending || typeof pending !== "object") throw new Error("expected recovery requirement")
+    expect(pending.recovery).toBeString()
     f.bump(f.publicBus, 150)
     await f.drain()
     const before = (await f.client.query({ type: "snapshot" })).snapshotPosition
@@ -253,13 +259,13 @@ test("final private gap recovery needs no subsequent token or status event", asy
     f.idle(final.position)
     await f.drain()
     const pending = await barrier(f)
-    expect(typeof pending).toBe("object")
+    if (!pending || typeof pending !== "object") throw new Error("expected recovery requirement")
     await f.repair()
     await f.drain()
     await settle()
     const repaired = await barrier(f)
     if (!repaired || typeof repaired !== "object") throw new Error("expected recovery requirement")
-    expect(repaired).not.toEqual(pending)
+    expect(repaired.recovery).not.toBe(pending.recovery)
     store.recoverSettlement(repaired.recovery)
     await settle()
     expect(store.view.blocks).toEqual([textBlock("answer", "final")])
@@ -376,7 +382,7 @@ function publicPatches(f: Awaited<ReturnType<typeof fixture>>) {
   return f.events.flatMap((event) => event.type === "patch" ? [event.patch] : [])
 }
 
-test("a gap repair invalidates every client once and each session's next output is its new baseline", async () => {
+test("only the latest overlapping repair invalidates clients and establishes a fresh output baseline", async () => {
   const f = await fixture()
   try {
     f.output("covered")
@@ -385,7 +391,9 @@ test("a gap repair invalidates every client once and each session's next output 
     f.output("lost")
     await f.drain()
     f.drop(false)
-    await f.repair()
+    await Promise.all([f.repair(), f.repair()])
+    // The first snapshot answers "none", the second "pending": only the later repair adopts.
+    expect(f.adoptedDefaults).toEqual(["pending"])
     f.output("after")
     await f.drain()
     const patches = publicPatches(f)
@@ -396,20 +404,7 @@ test("a gap repair invalidates every client once and each session's next output 
   } finally { await f.close() }
 })
 
-test("a private rebase reaches clients as a rebase even when its session has no coverage", async () => {
-  const f = await fixture()
-  try {
-    f.output()
-    f.privateBus.publish({ cursor: statusCursor("live"), payload: { kind: "status.removed" } })
-    await f.drain()
-    f.privateBus.publish({ cursor: outputCursor("live"), payload: { kind: "runtime.invalidate", reason: "rebase" } })
-    await f.drain()
-    const last = publicPatches(f).filter((patch) => patch.cursor.domain === "output").at(-1)
-    expect(last?.payload).toEqual({ kind: "runtime.invalidate", reason: "rebase" })
-  } finally { await f.close() }
-})
-
-test("a hole in retained coverage still becomes an invalidation while the repair is pending", async () => {
+test("a gap converts a delta to overflow but preserves an explicit rebase after coverage is removed", async () => {
   const f = await fixture()
   try {
     f.output("covered")
@@ -420,20 +415,13 @@ test("a hole in retained coverage still becomes an invalidation while the repair
     f.drop(false)
     f.output("after")
     await f.drain()
-    const last = publicPatches(f).filter((patch) => patch.cursor.domain === "output").at(-1)
-    expect(last?.payload).toEqual({ kind: "runtime.invalidate", reason: "overflow" })
-  } finally { await f.close() }
-})
+    const lastOutput = () => publicPatches(f).filter((patch) => patch.cursor.domain === "output").at(-1)?.payload
+    expect(lastOutput()).toEqual({ kind: "runtime.invalidate", reason: "overflow" })
 
-test("a later gap supersedes a repair still reading its snapshot, and the later one completes", async () => {
-  const f = await fixture()
-  try {
-    const first = f.repair()
-    const second = f.repair()
-    await Promise.all([first, second])
+    f.privateBus.publish({ cursor: statusCursor("live"), payload: { kind: "status.removed" } })
     await f.drain()
-    expect(publicPatches(f).filter((patch) => patch.cursor.domain === "runtime" && patch.payload.kind === "runtime.invalidate")).toHaveLength(1)
-    // The first snapshot answers "none", the second "pending": only the later repair adopts.
-    expect(f.adoptedDefaults).toEqual(["pending"])
+    f.privateBus.publish({ cursor: outputCursor("live"), payload: { kind: "runtime.invalidate", reason: "rebase" } })
+    await f.drain()
+    expect(lastOutput()).toEqual({ kind: "runtime.invalidate", reason: "rebase" })
   } finally { await f.close() }
 })

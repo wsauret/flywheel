@@ -22,10 +22,15 @@ const tmpRoot = path.join(os.tmpdir(), `flywheel-agent-input-answer-migration-${
 afterEach(() => fs.rmSync(tmpRoot, { recursive: true, force: true }))
 
 describe("migrateAgentInputAnswers", () => {
-  it("migrates v1 freeform and v2 choice IDs into v3 selections", () => {
+  it("upgrades v1 freeform and v2 choice answers without changing malformed rows between them", () => {
     const dbFile = makeDbFile()
-    seed(dbFile, 1, legacyAnswered())
-    seed(dbFile, 2, currentAnswered())
+    seedAnswers(dbFile, "user", [
+      { version: 1, payload: legacyAnswered() },
+      { version: 1, payload: { interactionId: "ask-2", answers: { "Continue?": { kind: "freeform", text: "Yes" } } } },
+      { version: 1, payload: { interactionId: "ask-3", answers: { Q: 5 } } },
+      { version: 2, payload: { interactionId: "ask-4", answers: { Q: 5 } } },
+      { version: 2, payload: currentAnswered() },
+    ])
     const before = eventRows(dbFile)
 
     expect(migrateAgentInputAnswers(dbFile)).toEqual({ repaired: 2 })
@@ -40,8 +45,9 @@ describe("migrateAgentInputAnswers", () => {
         "Apply this global skill change?": { kind: "freeform", text: "Approve the global skill change" },
       },
     })
-    expect(after[1]?.version).toBe(3)
-    expect(JSON.parse(after[1]?.payload ?? "{}")).toEqual({
+    expect(after.slice(1, 4)).toEqual(before.slice(1, 4))
+    expect(after[4]?.version).toBe(3)
+    expect(JSON.parse(after[4]?.payload ?? "{}")).toEqual({
       interactionId: "ask-2",
       answers: {
         "Apply this global skill change?": {
@@ -51,32 +57,7 @@ describe("migrateAgentInputAnswers", () => {
         },
       },
     })
-  })
 
-  it("is idempotent", () => {
-    const dbFile = makeDbFile()
-    seed(dbFile, 1, legacyAnswered())
-    migrateAgentInputAnswers(dbFile)
-    const afterFirst = eventRows(dbFile)
-
-    expect(migrateAgentInputAnswers(dbFile)).toEqual({ repaired: 0 })
-    expect(eventRows(dbFile)).toEqual(afterFirst)
-  })
-
-  it("preserves malformed legacy payloads while upgrading healthy answers", () => {
-    const dbFile = makeDbFile()
-    seed(dbFile, 1, legacyAnswered())
-    seed(dbFile, 1, { interactionId: "ask-2", answers: { "Continue?": { kind: "freeform", text: "Yes" } } })
-    seed(dbFile, 1, { interactionId: "ask-3", answers: { Q: 5 } })
-    seed(dbFile, 2, { interactionId: "ask-4", answers: { Q: 5 } })
-    seed(dbFile, 2, currentAnswered())
-    const before = eventRows(dbFile)
-
-    expect(migrateAgentInputAnswers(dbFile)).toEqual({ repaired: 2 })
-    const after = eventRows(dbFile)
-    expect(after.slice(1, 4)).toEqual(before.slice(1, 4))
-    expect(after[0]?.version).toBe(3)
-    expect(after[4]?.version).toBe(3)
     expect(migrationFacts(dbFile)).toEqual([{ migrationId: "agent-input-contract-v4", factTypes: ["agent_input.answered"], repaired: 2 }])
     expect(migrateAgentInputAnswers(dbFile)).toEqual({ repaired: 0 })
     expect(eventRows(dbFile)).toEqual(after)
@@ -84,8 +65,10 @@ describe("migrateAgentInputAnswers", () => {
 
   it("preserves legacy envelopes with the wrong stored actor", () => {
     const dbFile = makeDbFile()
-    seed(dbFile, 1, legacyAnswered(), "agent")
-    seed(dbFile, 2, currentAnswered(), "agent")
+    seedAnswers(dbFile, "agent", [
+      { version: 1, payload: legacyAnswered() },
+      { version: 2, payload: currentAnswered() },
+    ])
     seedRequested(dbFile, {
       interactionId: "ask-1",
       conversationId: "conversation-1",
@@ -305,10 +288,12 @@ function makeDbFile(): string {
   return path.join(dir, "flywheel.sqlite")
 }
 
-function seed(dbFile: string, version: number, payload: EventPayload, actor = "user"): void {
+function seedAnswers(dbFile: string, actor: string, answers: readonly { version: number; payload: EventPayload }[]): void {
   const store = createSqliteEventStore(dbFile)
   try {
-    store.append({ aggregateId: "session:s-1", type: "agent_input.answered", version, timestamp: 1, actor, sessionId: "s-1", payload })
+    store.appendBatch(answers.map(({ version, payload }) => ({
+      aggregateId: "session:s-1", type: "agent_input.answered", version, timestamp: 1, actor, sessionId: "s-1", payload,
+    })))
   } finally {
     store.close()
   }

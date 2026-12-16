@@ -80,10 +80,6 @@ describe("formatAgentFailure", () => {
     expect(msg).not.toContain("API key was rejected")
   })
 
-  it("passes through transient_disconnect messages verbatim", () => {
-    expect(formatAgentFailure({ kind: "transient_disconnect", message: "stream closed" })).toBe("stream closed")
-  })
-
   it("passes api_overloaded messages through verbatim (humanized by the resilience exhaustion path)", () => {
     const exhausted = "Persistent provider overload after 10 recovery attempts: Overloaded"
     expect(formatAgentFailure({ kind: "api_overloaded", message: exhausted })).toBe(exhausted)

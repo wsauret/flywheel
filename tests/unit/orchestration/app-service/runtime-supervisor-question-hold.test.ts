@@ -21,7 +21,7 @@ const withChat = questionHoldChats()
 setDefaultTimeout(30_000)
 
 describe("a waiting question holds its chat", () => {
-  for (const how of ["answer", "skip"] as const) test(`a notice to an attached chat at rest waits behind the question, and the ${how} continues the turn with it`, async () => {
+  test("a notice waits behind the question without keeping the turn active, and Skip continues with it", async () => {
     await withChat([ask, reply("done")], async (chat) => {
       await questionAtRest(chat, { attach: true })
       const mark = chat.model.requests.length
@@ -30,21 +30,8 @@ describe("a waiting question holds its chat", () => {
       // No turn runs, so a planned update's cut writes no continuation for it.
       expect(chat.ctx.sessionStore.get(chat.sessionId)?.runner?.holdsRunningTurn()).toBe(false)
       expect(chat.ctx.sessionStore.get(chat.sessionId)?.runnerState).toBe("idle")
-      expect(await settle(chat, how)).toEqual({ ok: true })
+      expect(await settle(chat, "skip")).toEqual({ ok: true })
       await expectContinued(chat, mark, ["notice-1"])
-    })
-  })
-
-  test("a completion held with no runner stays held through activation, and the answer lands it", async () => {
-    await withChat([ask, reply("done")], async (chat) => {
-      await questionAtRest(chat, { attach: false })
-      const mark = chat.model.requests.length
-      await holdQueuedBackgroundNotification(chat.writer, chat.sessionId, chat.conversationId, "<subagent-result run=\"run-2\">done</subagent-result>", "subagent-completions:run-2")
-      await attach(chat)
-      await expectHeld(chat, mark)
-      expect(await heldCells(chat)).toBe(1)
-      expect(await settle(chat)).toEqual({ ok: true })
-      await expectContinued(chat, mark, ["run-2"])
     })
   })
 
@@ -71,18 +58,6 @@ describe("a waiting question holds its chat", () => {
         expect(chat.ctx.sessionStore.get(chat.sessionId)?.runnerState).toBe("streaming")
       } finally { released.resolve() }
       await expectContinued(chat, mark, ["cold-9"])
-    })
-  })
-
-  for (const attached of [true, false]) test(`a person's message to a chat at rest (${attached ? "runner attached" : "cold"}) waits behind the question and follows the answer`, async () => {
-    await withChat([ask, reply("done"), reply("done-2")], async (chat) => {
-      await questionAtRest(chat, { attach: attached })
-      const mark = chat.model.requests.length
-      expect(await chat.supervisor.sendChat(chat.sessionId, "Person speaks at rest.")).toMatchObject({ ok: true })
-      await expectHeld(chat, mark)
-      if (!attached) await attach(chat)
-      expect(await settle(chat)).toEqual({ ok: true })
-      await expectContinued(chat, mark, ["Person speaks at rest."])
     })
   })
 
@@ -118,19 +93,6 @@ describe("a waiting question holds its chat", () => {
       const result = request.findIndex((entry) => entry.startsWith("toolResult#ask-1"))
       expect(result).toBeGreaterThan(0)
       expect(request.findIndex((entry) => entry.includes("Queued then interrupted."))).toBeGreaterThan(result)
-    })
-  })
-
-  for (const attached of [true, false]) test(`a peer's message to a chat at rest (${attached ? "runner attached" : "no runner"}) is held with its reason and follows the answer`, async () => {
-    await withChat([ask, reply("done"), reply("done-2")], async (chat) => {
-      await questionAtRest(chat, { attach: attached })
-      const mark = chat.model.requests.length
-      const told = await peerMessage(chat, "Peer says hello.", "peer-call-1")
-      expect(told).toMatchObject({ status: "held", reason: attached ? "awaiting_answer" : "no_reader" })
-      await expectHeld(chat, mark)
-      if (!attached) await attach(chat)
-      expect(await settle(chat)).toEqual({ ok: true })
-      await expectContinued(chat, mark, ["Peer says hello."])
     })
   })
 
@@ -201,8 +163,10 @@ describe("a waiting question holds its chat", () => {
       await questionAtRest(chat, { attach: false })
       const mark = chat.model.requests.length
       await holdQueuedBackgroundNotification(chat.writer, chat.sessionId, chat.conversationId, "<subagent-result run=\"order-a\">first</subagent-result>", "subagent-completions:order-a")
+      expect(await heldCells(chat)).toBe(1)
       await peerMessage(chat, "Peer second.", "peer-call-b")
       await attach(chat)
+      await expectHeld(chat, mark)
       expect(await chat.supervisor.sendChat(chat.sessionId, "Person third.")).toMatchObject({ ok: true })
       await holdQueuedBackgroundNotification(chat.writer, chat.sessionId, chat.conversationId, "<subagent-result run=\"order-d\">fourth</subagent-result>", "subagent-completions:order-d")
       expect(await chat.supervisor.activateSession(chat.sessionId, { shown: true })).toBe(true)
@@ -220,7 +184,8 @@ describe("a waiting question holds its chat", () => {
     await withChat([ask, reply("done")], async (chat) => {
       await questionAtRest(chat, { attach: attached })
       const mark = chat.model.requests.length
-      await peerMessage(chat, "Peer first.", "peer-call-1")
+      expect(await peerMessage(chat, "Peer first.", "peer-call-1")).toMatchObject({ status: "held", reason: attached ? "awaiting_answer" : "no_reader" })
+      await expectHeld(chat, mark)
       if (attached) await attachedRunnerDelivery(chat.ctx.sessionStore)(chat.sessionId, { key: "command:shown-2", text: "<background-command id=\"shown-2\">second</background-command>" })
       else await holdQueuedBackgroundNotification(chat.writer, chat.sessionId, chat.conversationId, "<background-command id=\"shown-2\">second</background-command>", "command:shown-2")
       expect(await chat.supervisor.sendChat(chat.sessionId, { text: "Person third.", submissionIds: ["shown-3"] })).toMatchObject({ ok: true })
@@ -488,34 +453,8 @@ describe("the conversation writer's hold", () => {
     })
   })
 
-  // Each cold send and activation drains the held notices of a chat at rest.
-  test("a cold drain behind a waiting question reads no more with more held notices or longer history", async () => {
-    const counts: number[] = []
-    for (const [history, held] of [[2, 1], [40, 1], [2, 12], [40, 12]] as const) {
-      await withChat([], async (chat) => {
-        const tree = await tryOpenConversationTree({ conversationId: chat.conversationId, sessionId: chat.sessionId, store: asAsyncEventReadSurface(chat.ctx.store), writer: chat.writer })
-        if (!tree) throw new Error("missing conversation tree")
-        const seeded: ConversationMessage[] = []
-        for (let turn = 0; turn < history; turn += 1) seeded.push({ kind: "user", content: `question ${turn}` }, { kind: "assistant", content: `answer ${turn}` })
-        await tree.appendMessages(seeded)
-        tree.dispose()
-        await seedWaitingQuestion(chat)
-        for (let cell = 0; cell < held; cell += 1) await holdQueuedBackgroundNotification(chat.writer, chat.sessionId, chat.conversationId, `held ${cell}`, `held-${cell}`)
-        const counter = countStateRequests(asAsyncEventReadSurface(chat.ctx.store))
-        const delivery = createBackgroundNotificationDelivery({ sessionId: chat.sessionId, projectRoot: chat.ctx.baseDir, projectionReader: counter.reader, eventWriter: chat.writer, admitsDelivery: () => true, sweepAfterCommit: () => {} })
-        const entry = chat.ctx.sessionStore.get(chat.sessionId)
-        if (entry?.kind !== "chat") throw new Error("missing chat entry")
-        counter.take()
-        expect(await delivery.drainHeld({ ...entry, runner: null })).toEqual({ questionWaits: true, landed: false })
-        counts.push(counter.take().length)
-        expect(await heldCells(chat)).toBe(held)
-      })
-    }
-    expect(new Set(counts).size).toBe(1)
-  })
-
-  // Hot path: every delivery behind a waiting question asks the writer.
-  test("the reads of a held delivery grow with neither the held input nor the history", async () => {
+  test("a cold drain and subsequent deliveries behind a question read no more with more held notices or longer history", async () => {
+    const coldReads: number[] = []
     const perDelivery: number[][] = []
     for (const [history, held] of [[2, 1], [40, 1], [2, 12], [40, 12]] as const) {
       await withChat([], async (chat) => {
@@ -524,18 +463,30 @@ describe("the conversation writer's hold", () => {
         const seeded: ConversationMessage[] = []
         for (let turn = 0; turn < history; turn += 1) seeded.push({ kind: "user", content: `question ${turn}` }, { kind: "assistant", content: `answer ${turn}` })
         seeded.push({ kind: "user", content: "Ask me" }, { kind: "assistant", content: [{ type: "tool_use", id: "ask-1", name: "ask_user", input: {} }] })
-        await tree.appendMessages(seeded)
-        tree.dispose()
+        try {
+          expect((await tree.appendMessages(seeded)).kind).toBe("committed")
+        } finally {
+          tree.dispose()
+        }
         await askedQuestion(chat)
         for (let cell = 0; cell < held; cell += 1) await holdQueuedBackgroundNotification(chat.writer, chat.sessionId, chat.conversationId, `held ${cell}`, `held-${cell}`)
+        const cold = countStateRequests(asAsyncEventReadSurface(chat.ctx.store))
+        const delivery = createBackgroundNotificationDelivery({ sessionId: chat.sessionId, projectRoot: chat.ctx.baseDir, projectionReader: cold.reader, eventWriter: chat.writer, admitsDelivery: () => true, sweepAfterCommit: () => {} })
+        const entry = chat.ctx.sessionStore.get(chat.sessionId)
+        if (entry?.kind !== "chat") throw new Error("missing chat entry")
+        expect(await delivery.drainHeld({ ...entry, runner: null })).toEqual({ questionWaits: true, landed: false })
+        coldReads.push(cold.take().length)
+        expect(await heldCells(chat)).toBe(held)
+
+        // Give the writer its own reader so it cannot reuse the cold drain's projections.
         const counter = countStateRequests(asAsyncEventReadSurface(chat.ctx.store))
         const writer = createConversationTreeWriterController({ conversationId: chat.conversationId, sessionId: chat.sessionId, projectRoot: chat.ctx.baseDir, store: counter.reader, projectionReader: counter.reader, writer: chat.writer })
         try {
           expect(await writer.awaitsAnswer()).toBe(true)
           counter.take()
           const counts: number[] = []
-          for (let delivery = 0; delivery < 4; delivery += 1) {
-            const notice = await writer.holdBackgroundNotification(`notice ${delivery}`, `notice-${delivery}`)
+          for (let index = 0; index < 4; index += 1) {
+            const notice = await writer.holdBackgroundNotification(`notice ${index}`, `notice-${index}`)
             if (!notice) throw new Error("the notice was not held")
             expect(writer.holdsForQuestion()).toBe(true)
             expect(await writer.commitBackgroundNotification(notice)).toBeNull()
@@ -547,6 +498,7 @@ describe("the conversation writer's hold", () => {
         }
       })
     }
+    expect(new Set(coldReads).size).toBe(1)
     const [first] = perDelivery
     for (const counts of perDelivery) expect(counts).toEqual(first ?? [])
     expect(new Set(first).size).toBe(1)

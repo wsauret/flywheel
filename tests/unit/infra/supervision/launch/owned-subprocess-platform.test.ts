@@ -201,15 +201,6 @@ describe("unix process-group container", () => {
     expect(led.spawns[0]?.argv).toContain("999 17 7")
   })
 
-  test("admits the payload only by answering the control channel", () => {
-    const recorded = recordingHost(GUARDIAN_KERNEL)
-    const backend = createOwnedProcessBackend(recorded.posix)
-
-    backend.launch(["sleep", "1"], POLICY).admit()
-
-    expect(recorded.calls).toEqual([GUARDIAN_PROBE, 'write 9 "go\\n"'])
-  })
-
   test("stopping is one request on the same channel, before or after admission", async () => {
     const refused = recordingHost(GUARDIAN_KERNEL, { groupGone: true })
     const stopped = recordingHost(GUARDIAN_KERNEL, { groupGone: true })
@@ -218,6 +209,7 @@ describe("unix process-group container", () => {
     pending.stop()
     const admitted = createOwnedProcessBackend(stopped.posix).launch(["sleep", "1"], POLICY)
     admitted.admit()
+    expect(stopped.calls).toEqual([GUARDIAN_PROBE, 'write 9 "go\\n"'])
     admitted.stop()
     admitted.stop()
     await Promise.all([pending.child.exited, admitted.child.exited])
@@ -384,10 +376,12 @@ describe("windows job object container", () => {
     expect(recorded.jobs.order).toContain("admit 4242")
   })
 
-  test("tells the supervisor to run only once ownership is settled", () => {
+  test("creates the named job and contains the supervisor before authorizing it to run once", () => {
     const recorded = recordingHost()
     const launch = createOwnedProcessBackend(recorded.windows).launch(["node.exe", "server.js"], LAUNCH)
 
+    expect(recorded.jobs.order).toEqual([`create ${windowsContainerName(TOKEN)}`, "admit 4242"])
+    expect(recorded.jobs.created.get(windowsContainerName(TOKEN))?.members).toEqual([4242])
     // Spawned and contained, and told nothing: this is the moment ownership is
     // being decided, and the payload has not run.
     expect(recorded.said).toEqual([])
@@ -410,18 +404,6 @@ describe("windows job object container", () => {
     // Stopping is final: an admission that arrives afterwards is not obeyed,
     // so a refused launch can never run its payload.
     expect(recorded.said).toEqual(["stop", "<closed>"])
-  })
-
-  test("creates the container before the payload, under the launch's own token", () => {
-    const recorded = recordingHost()
-    createOwnedProcessBackend(recorded.windows).launch(["node.exe", "server.js"], LAUNCH)
-
-    const container = recorded.jobs.created.get(windowsContainerName(TOKEN))
-    expect(container).toBeDefined()
-    // Created first, so no moment exists where a running process has no
-    // container to be ended through.
-    expect(recorded.jobs.order).toEqual([`create ${windowsContainerName(TOKEN)}`, "admit 4242"])
-    expect(container?.members).toEqual([4242])
   })
 
   test("refuses a launch whose container could not be created", () => {
@@ -501,18 +483,6 @@ describe("windows job object container", () => {
     expect(recorded.jobs.created.get(windowsContainerName(TOKEN))?.terminated).toBe(true)
   })
 
-  test("reaches the container the launch created, by name alone", () => {
-    // This is the guardian's position: it holds nothing from the launch and
-    // knows only the token.
-    const recorded = recordingHost()
-    const backend = createOwnedProcessBackend(recorded.windows)
-    backend.launch(["node.exe", "server.js"], LAUNCH)
-
-    const ref = { pid: 4242, token: TOKEN }
-    expect(backend.inspect(ref)).toEqual({ kind: "container", identity: TOKEN })
-    expect(backend.container(ref).populated()).toBe(true)
-  })
-
   test("names an unreachable container an absence, and keeps it owned anyway", () => {
     const recorded = recordingHost()
     const backend = createOwnedProcessBackend(recorded.windows)
@@ -550,9 +520,9 @@ describe("windows job object container", () => {
     const ref = { pid: 4242, token: TOKEN }
     backend.launch(["node.exe", "server.js"], LAUNCH)
 
-    backend.inspect(ref)
-    backend.container(ref).populated()
-    backend.inspect(ref)
+    expect(backend.inspect(ref)).toEqual({ kind: "container", identity: TOKEN })
+    expect(backend.container(ref).populated()).toBe(true)
+    expect(backend.inspect(ref)).toEqual({ kind: "container", identity: TOKEN })
 
     // Opening a handle per question would be a correctness bug: the container
     // dies with its last handle, so a probe could be the close that kills it.

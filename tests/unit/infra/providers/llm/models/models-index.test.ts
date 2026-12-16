@@ -37,8 +37,7 @@ test("relaxed collisions retain catalog order and do not replace later exact mat
 
 test("custom provider metadata remains owned by its current definition", () => {
   const custom = { id: "proxy", section: "custom_providers" as const, displayName: "Proxy", baseUrl: "https://example.invalid/v1", modelIds: new Set(["vendor/shared", "local-only"]), catalogId: "provider-1", contextLimit: 64_000 };
-  expect(customProviderModelInfo(custom, "local-only")).toMatchObject({ provider: "proxy", contextLimit: 64_000 });
-  expect(customProviderModelInfo(custom, "local-only")).toMatchObject({ cost: { input: 0, output: 0 }, toolCall: true });
+  expect(customProviderModelInfo(custom, "local-only")).toMatchObject({ provider: "proxy", contextLimit: 64_000, cost: { input: 0, output: 0 }, toolCall: true });
   expect(customProviderModelInfo({ ...custom, contextLimit: 128_000 }, "local-only")).toMatchObject({ provider: "proxy", contextLimit: 128_000 });
 });
 
@@ -103,7 +102,6 @@ test("provider catalog preserves wire identity and resolves transport and canoni
   };
   const client = legacyClient(document);
   const rows = client.getProviderCatalog(["openrouter"], 10);
-  client.getProviderCatalog(["openrouter"], 10);
 
   expect(rows).toEqual([
     {
@@ -139,7 +137,7 @@ test("provider catalog preserves wire identity and resolves transport and canoni
   ]);
 });
 
-test("current combined catalogs resolve only exact model-map identities", async () => {
+test("combined catalogs require exact namespaced identities but admit provider-owned bare ids", async () => {
   const combined = combinedModelsDevDocument();
   combined.models["owner/shared"] = { id: "owner/shared", cost: { input: 1, output: 2 } };
   combined.models["owner/muse-1"] = { id: "owner/muse-1", cost: { input: 1, output: 2 } };
@@ -164,6 +162,16 @@ test("current combined catalogs resolve only exact model-map identities", async 
       snapshot: { id: "owner/snapshot-4-5-20260201", cost: { input: 5, output: 6 } },
     },
   };
+  combined.providers.direct = {
+    id: "owner",
+    name: "Direct",
+    models: {
+      known: { id: "known" },
+      absent: { id: "absent" },
+      moving: { id: "~moving" },
+    },
+  };
+  combined.models["owner/known"] = { id: "owner/known" };
   globalThis.fetch = Object.assign(async () => new Response(JSON.stringify(combined)), { preconnect: originalFetch.preconnect });
 
   const client = createModelsClient(join(directory, "models.json"));
@@ -179,53 +187,11 @@ test("current combined catalogs resolve only exact model-map identities", async 
     { providerId: "route-b", wireModelId: "owner/shared", dataUse: "standard", canonical: { providerId: "owner", modelId: "shared" } },
     { providerId: "route-b", wireModelId: "owner/snapshot-4-5-20260201", dataUse: "standard", canonical: { providerId: "owner", modelId: "snapshot-4.5" } },
   ]);
-});
 
-test("current combined catalogs treat bare provider rows as provider-owned canonical identities", async () => {
-  const combined = combinedModelsDevDocument();
-  combined.providers.direct = {
-    id: "owner",
-    name: "Direct",
-    models: {
-      known: { id: "known" },
-      absent: { id: "absent" },
-      moving: { id: "~moving" },
-    },
-  };
-  combined.models["owner/known"] = { id: "owner/known" };
-  globalThis.fetch = Object.assign(async () => new Response(JSON.stringify(combined)), { preconnect: originalFetch.preconnect });
-
-  const client = createModelsClient(join(directory, "models.json"));
-  await client.refresh(new AbortController().signal);
-  const rows = client.getProviderCatalog(["direct"], 10);
-
-  expect(rows.map(({ wireModelId, canonical }) => [wireModelId, canonical])).toEqual([
+  expect(client.getProviderCatalog(["direct"], 10).map(({ wireModelId, canonical }) => [wireModelId, canonical])).toEqual([
     ["known", { providerId: "owner", modelId: "known" }],
     ["absent", { providerId: "owner", modelId: "absent" }],
     ["~moving", null],
-  ]);
-});
-
-test("provider relationships follow the admitted document and never alias a bare slug across namespaces", async () => {
-  const document = modelsDevDocument();
-  document.alpha = { id: "alpha", name: "Alpha", npm: "@alpha/sdk", models: { shared: { id: "shared" }, renamed: { id: "renamed" } } };
-  document.beta = { id: "beta", name: "Beta", npm: "@beta/sdk", models: { shared: { id: "shared" } } };
-  document.aggregator = {
-    id: "aggregator",
-    name: "Aggregator",
-    npm: "@aggregator/sdk",
-    models: {
-      shared: { id: "shared" },
-      "alpha/renamed": { id: "alpha/renamed" },
-      "alpha/ReNamed": { id: "alpha/ReNamed" },
-    },
-  };
-  const rows = legacyClient(document).getProviderCatalog(["aggregator"], 10);
-
-  expect(rows.map((row) => [row.wireModelId, row.canonical])).toEqual([
-    ["shared", { providerId: "aggregator", modelId: "shared" }],
-    ["alpha/renamed", { providerId: "alpha", modelId: "renamed" }],
-    ["alpha/ReNamed", { providerId: "alpha", modelId: "renamed" }],
   ]);
 });
 
@@ -247,8 +213,10 @@ test("indexes many provider namespaces while preserving the first source-order o
   expect(rows.map((row) => row.canonical?.providerId)).toEqual(providers);
 });
 
-test("provider relationships require an exact model identity inside the named namespace", async () => {
+test("legacy relationships keep bare ids local and match canonical ids exactly in the named namespace", () => {
   const document = modelsDevDocument();
+  document.alpha = { id: "alpha", name: "Alpha", npm: "@alpha/sdk", models: { shared: { id: "shared" }, renamed: { id: "renamed" } } };
+  document.beta = { id: "beta", name: "Beta", npm: "@beta/sdk", models: { shared: { id: "shared" } } };
   document.openai = {
     id: "openai",
     name: "OpenAI",
@@ -274,6 +242,9 @@ test("provider relationships require an exact model identity inside the named na
     name: "Aggregator",
     npm: "@ai-sdk/openai-compatible",
     models: {
+      shared: { id: "shared" },
+      "alpha/renamed": { id: "alpha/renamed" },
+      "alpha/ReNamed": { id: "alpha/ReNamed" },
       "openai/gpt-5": { id: "openai/gpt-5" },
       "openai/o1": { id: "openai/o1" },
       "google/gemini-2.5-flash": { id: "google/gemini-2.5-flash" },
@@ -282,6 +253,9 @@ test("provider relationships require an exact model identity inside the named na
   const rows = legacyClient(document).getProviderCatalog(["aggregator"], 10);
 
   expect(rows.map(({ wireModelId, canonical }) => [wireModelId, canonical])).toEqual([
+    ["shared", { providerId: "aggregator", modelId: "shared" }],
+    ["alpha/renamed", { providerId: "alpha", modelId: "renamed" }],
+    ["alpha/ReNamed", { providerId: "alpha", modelId: "renamed" }],
     ["openai/gpt-5", { providerId: "openai", modelId: "gpt-5" }],
     ["openai/o1", { providerId: "openai", modelId: "o1" }],
     ["google/gemini-2.5-flash", { providerId: "google", modelId: "gemini-2.5-flash" }],

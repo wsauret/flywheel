@@ -18,8 +18,8 @@ import { fakeAvailability, requestEvents } from "../_provider-chain-harness.js";
 import { accessProviderRegistry } from "../../../../../../src/orchestration/config/models/access-provider-registry.js";
 import { authProviders } from "../../../../../helpers/auth-context.js";
 import { modelInfo } from "../../../../../helpers/model-tier-fixtures.js";
-import { openCodeGoRequestHeaders } from "../../../../../../src/infra/providers/llm/provider-request-identity.js";
-import { OPENCODE_GO_V1_BASE } from "../../../../../../src/orchestration/modules/provider-opencode-go/wire.js";
+
+const EXPECTED_BASE = "https://opencode.ai/zen/go/v1";
 const DIRECTORIES = testDirectories("/scratch");
 const CREDENTIALS = authDir(DIRECTORIES.userDataRoot, "default");
 
@@ -98,27 +98,26 @@ async function capturedRequests(model: string): Promise<Array<{ url: string; hea
 
 describe("OpenCode Go client factory endpoint dispatch", () => {
   test("a qwen id requests the Anthropic messages wire under /zen/go", async () => {
-    const request = (await capturedRequests("qwen3.7-max")).find(({ url }) => url === `${OPENCODE_GO_V1_BASE}/messages`);
-    expect(request?.url).toBe(`${OPENCODE_GO_V1_BASE}/messages`);
-    await expectOpenCodeGoIdentity(request?.headers);
+    await expectRequest("qwen3.7-max", "messages");
   });
 
   test("a Responses id requests /zen/go/v1/responses", async () => {
-    const request = (await capturedRequests("grok-4.5")).find(({ url }) => url === `${OPENCODE_GO_V1_BASE}/responses`);
-    expect(request?.url).toBe(`${OPENCODE_GO_V1_BASE}/responses`);
-    await expectOpenCodeGoIdentity(request?.headers);
+    await expectRequest("grok-4.5", "responses");
   });
 
   test("a chat-completions id requests /zen/go/v1/chat/completions", async () => {
-    const request = (await capturedRequests("glm-5.2")).find(({ url }) => url === `${OPENCODE_GO_V1_BASE}/chat/completions`);
-    expect(request?.url).toBe(`${OPENCODE_GO_V1_BASE}/chat/completions`);
-    await expectOpenCodeGoIdentity(request?.headers);
+    await expectRequest("glm-5.2", "chat/completions");
   });
 });
 
 /** The request carries Flywheel's user agent and every OpenCode Go identity header for its provider session. */
-async function expectOpenCodeGoIdentity(headers: Headers | undefined): Promise<void> {
-  expect(headers?.get("user-agent")).toMatch(/^flywheel\/\d+\.\d+\.\d+ \([^ ;]+; [^ ;]+\)$/);
-  for (const [name, value] of Object.entries(await openCodeGoRequestHeaders("provider-session-stable"))) expect(headers?.get(name)).toBe(value);
+async function expectRequest(model: string, endpoint: string): Promise<void> {
+  const requests = await capturedRequests(model);
+  const url = `${EXPECTED_BASE}/${endpoint}`;
+  expect(requests.map((request) => request.url)).toContain(url);
+  const { headers } = requests.find((request) => request.url === url)!;
+  expect(headers.get("user-agent")).toMatch(/^flywheel\/\d+\.\d+\.\d+ \([^ ;]+; [^ ;]+\)$/);
+  expect(headers.get("x-opencode-client")).toBe("flywheel");
+  expect(headers.get("x-opencode-session")).toBe("provider-session-stable");
 }
 import { stableSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";

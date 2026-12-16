@@ -13,21 +13,17 @@ function context(executionCwd: string, calls: number): DispatchedToolContext {
 }
 
 describe("change_directory", () => {
-  it("moves to an existing directory named relative to the current one", async () => {
-    const root = realpathSync(tempDir("change-directory-"))
-    mkdirSync(join(root, "worktree"))
-    const result = await changeDirectoryTool.execute({ path: "worktree" }, context(root, 1))
-    expect(result.outcome).toBe("ok")
-    expect(result.executionDirectory).toBe(join(root, "worktree"))
-  })
-
-  it("refuses a move that shares its message with another call, and names why", async () => {
+  it("refuses a relative move in a shared message but accepts the same move on its own", async () => {
     const root = realpathSync(tempDir("change-directory-"))
     mkdirSync(join(root, "worktree"))
     const result = await changeDirectoryTool.execute({ path: "worktree" }, context(root, 2))
     expect(result.outcome).toBe("error")
     expect(result.executionDirectory).toBeUndefined()
     expect(String(result.content)).toContain("must be the only tool call of its message")
+
+    const retry = await changeDirectoryTool.execute({ path: "worktree" }, context(root, 1))
+    expect(retry.outcome).toBe("ok")
+    expect(retry.executionDirectory).toBe(join(root, "worktree"))
   })
 
   it("refuses a missing target, a file, and a name that only matches once trimmed", async () => {

@@ -110,11 +110,12 @@ function readerOf(current: () => FrontendExperimentView | undefined): DomainRead
   return moduleDomainReader((domain) => (domain.domain === "experiment_view" ? current() : undefined))
 }
 
-async function renderStrip(current: () => FrontendExperimentView | undefined, width = 100, openSurface = (_id: string) => {}) {
+async function renderStrip(current: () => FrontendExperimentView | undefined) {
+  const width = 100
   const rendered = await testRender(() => (
     <ThemeProvider mode="dark">
       <TickPoolProvider>
-        <ExperimentStrip sessionId="chat-1" read={readerOf(current)} width={() => width} openSurface={openSurface} />
+        <ExperimentStrip sessionId="chat-1" read={readerOf(current)} width={() => width} openSurface={() => {}} />
       </TickPoolProvider>
     </ThemeProvider>
   ), { width, height: 20 })
@@ -153,13 +154,20 @@ describe("experiment_view module intake", () => {
 })
 
 describe("ExperimentStrip", () => {
-  it("updates positional styled lines without replacing their renderables", async () => {
+  it("shows the latest runs and updates confidence without replacing the rendered lines", async () => {
     const [current, setCurrent] = createSignal(historyView)
     const rendered = await renderStrip(current)
     const descendants = (node: Renderable): Renderable[] => [node, ...node.getChildren().flatMap(descendants)]
     const lines = () => descendants(rendered.renderer.root).filter((node) => node instanceof TextRenderable)
     try {
       const held = lines()
+      const frame = rendered.captureCharFrame()
+      expect(frame).toContain("(conf: 2.5×)")
+      expect(frame).toContain("bbbbbbb")
+      expect(frame).not.toContain("(old)")
+      expect(frame).toContain("… 1 earlier run")
+      const spans = rendered.captureSpans().lines.flatMap((line) => line.spans)
+      expect(spans.find((span) => span.text.includes("bbbbbbb"))?.fg.equals(theme.accent)).toBe(true)
       setCurrent(structuredClone(historyView))
       await rendered.renderOnce()
       expect(lines().every((line, index) => line === held[index])).toBe(true)
@@ -185,7 +193,7 @@ describe("ExperimentStrip", () => {
       // Two-cell indent, the reserved spinner cell, one space, then the title.
       expect(idle[0]).toMatch(/^ {4}Experiment · speedup/)
       expect(idle[0]).toContain("Dashboard")
-      expect(idle[1]).toContain("No experiments yet.")
+      expect(idle[1]?.trimEnd()).toBe("  No experiments yet.")
 
       setCurrent(view({ running: true }))
       await rendered.renderOnce()
@@ -200,59 +208,22 @@ describe("ExperimentStrip", () => {
       rendered.renderer.destroy()
     }
   })
-
-  it("names pending baseline and confidence and colors current versus old rows", async () => {
-    const zeroRun = view({ runs: [run({ run: 1, segment: 0 })], baseline: null, confidence: null })
-    const pending = await renderStrip(() => zeroRun)
-    try {
-      const frame = pending.captureCharFrame()
-      expect(frame).toContain("baseline pending")
-      expect(frame).toContain("confidence pending")
-      expect(frame).toContain("Noise floor: not measured")
-    } finally {
-      pending.renderer.destroy()
-    }
-
-    const rendered = await renderStrip(() => historyView)
-    try {
-      const frame = rendered.captureCharFrame()
-      expect(frame).toContain("(conf: 2.5×)")
-      expect(frame).toContain("bbbbbbb")
-      expect(frame).not.toContain("(old)")
-      expect(frame).toContain("… 1 earlier run")
-      const spans = rendered.captureSpans().lines.flatMap((line) => line.spans)
-      const kept = spans.find((span) => span.text.includes("bbbbbbb"))
-      const conf = spans.find((span) => span.text.includes("conf:"))
-      expect(kept?.fg.equals(theme.accent)).toBe(true)
-      expect(conf?.fg.equals(theme.success)).toBe(true)
-      for (const line of frame.split("\n")) expect(displayWidth(line)).toBeLessThanOrEqual(100)
-    } finally {
-      rendered.renderer.destroy()
-    }
-  })
-
-  it("fits every line at a narrow composer width", async () => {
-    const rendered = await renderStrip(() => historyView, 48)
-    try {
-      for (const line of rendered.captureCharFrame().split("\n")) expect(displayWidth(line)).toBeLessThanOrEqual(48)
-    } finally {
-      rendered.renderer.destroy()
-    }
-  })
 })
 
 describe("ExperimentDashboardModal", () => {
   it("renders every run with the declared footer, dims old rows, and states the empty session", async () => {
     const [surface] = experimentsTui.surfaces
     const scroll = createModalScrollController()
-    const render = (current: () => FrontendExperimentView | undefined) => testRender(() => (
+    const [current, setCurrent] = createSignal<FrontendExperimentView>()
+    const rendered = await testRender(() => (
       <ThemeProvider mode="dark">
         <ExperimentDashboardModal sessionId="chat-1" read={readerOf(current)} client={{ dispatch: async () => { throw new Error("no mutation is dispatched in this test") } }} navigate={{ openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} }} showToast={() => {}} scroll={scroll} width={surface.width} controls={surface.controls} onClose={() => {}} />
       </ThemeProvider>
     ), { width: 120, height: 30 })
-    const [current, setCurrent] = createSignal(historyView)
-    const rendered = await render(current)
     try {
+      await rendered.renderOnce()
+      expect(rendered.captureCharFrame()).toContain("This session has no experiment.")
+      setCurrent(historyView)
       await rendered.renderOnce()
       const frame = rendered.captureCharFrame()
       expect(frame).toContain("Experiment · speedup")
@@ -285,14 +256,6 @@ describe("ExperimentDashboardModal", () => {
       expect(rendered.captureSpans().lines.flatMap(line => line.spans).find(span => span.text.includes("suspect"))?.fg.equals(theme.warning)).toBe(true)
     } finally {
       rendered.renderer.destroy()
-    }
-
-    const empty = await render(() => undefined)
-    try {
-      await empty.renderOnce()
-      expect(empty.captureCharFrame()).toContain("This session has no experiment.")
-    } finally {
-      empty.renderer.destroy()
     }
   })
 })

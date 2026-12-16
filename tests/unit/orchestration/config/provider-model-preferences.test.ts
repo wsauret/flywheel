@@ -1,24 +1,22 @@
 import { expect, test } from "bun:test";
 import { deriveProviderModelPreferences, resolveAccountProviderModelPreferences } from "../../../../src/infra/providers/auth/provider-models/provider-model-preferences.js";
 
-test("provider unions derive from explicit account identities", () => {
+test("provider preferences combine exact accounts without applying a sibling's exclusions", () => {
   const catalog = new Set(["alpha", "beta", "gamma"]);
-  const curated = new Set(["alpha", "beta"]);
-  const account = { kind: "subscription", providerId: "chatgpt", instanceId: "account" } as const;
-  const resolved = resolveAccountProviderModelPreferences(catalog, curated, { enabled: new Set(["gamma"]), disabled: new Set(["beta"]) }, true);
-  const provider = deriveProviderModelPreferences(new Map([["chatgpt", { catalog, curatedDefault: curated }]]), [[account, resolved]]).get("chatgpt")!;
-  expect([...provider.enabled]).toEqual(["gamma"]);
-  expect([...provider.disabled]).toEqual([]);
-  expect([...provider.effective]).toEqual(["alpha", "gamma"]);
-});
+  const curatedDefault = new Set(["alpha", "beta"]);
+  const first = resolveAccountProviderModelPreferences(catalog, curatedDefault, { enabled: new Set(["gamma"]), disabled: new Set(["beta"]) }, true);
+  const second = resolveAccountProviderModelPreferences(catalog, curatedDefault, { enabled: new Set(), disabled: new Set(["alpha"]) }, true);
+  expect(first.effective).toEqual(new Set(["alpha", "gamma"]));
+  expect(second.effective).toEqual(new Set(["beta"]));
 
-test("account resolution isolates conflicting preferences for the same provider", () => {
-  const catalog = new Set(["alpha", "beta"]);
-  const curated = new Set(["alpha"]);
-  const first = resolveAccountProviderModelPreferences(catalog, curated, { enabled: new Set(["beta"]), disabled: new Set() }, true);
-  const second = resolveAccountProviderModelPreferences(catalog, curated, { enabled: new Set(), disabled: new Set(["alpha"]) }, true);
-  expect([...first.effective]).toEqual(["alpha", "beta"]);
-  expect([...second.effective]).toEqual([]);
+  const account = { kind: "subscription", providerId: "chatgpt", instanceId: "first" } as const;
+  const provider = deriveProviderModelPreferences(new Map([["chatgpt", { catalog, curatedDefault }]]), [
+    [account, first],
+    [{ ...account, instanceId: "second" }, second],
+  ]).get("chatgpt");
+  expect(provider?.enabled).toEqual(new Set(["gamma"]));
+  expect(provider?.disabled).toEqual(new Set());
+  expect(provider?.effective).toEqual(catalog);
 });
 
 test("an account can preserve current selections while later catalog models default off", () => {
@@ -29,5 +27,6 @@ test("an account can preserve current selections while later catalog models defa
   };
 
   expect([...resolveAccountProviderModelPreferences(initialCatalog, initialCatalog, preference, false).effective]).toEqual(["alpha"]);
-  expect([...resolveAccountProviderModelPreferences(new Set([...initialCatalog, "gamma"]), initialCatalog, preference, false).effective]).toEqual(["alpha"]);
+  const expanded = new Set([...initialCatalog, "gamma"]);
+  expect(resolveAccountProviderModelPreferences(expanded, expanded, preference, false).effective).toEqual(new Set(["alpha"]));
 });

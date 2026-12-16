@@ -18,8 +18,9 @@ describe("active executor memory evidence", () => {
       [], [{ ...owner, pid: 18 }], [{ ...owner, role: "account" }],
       [{ ...owner, runId: "other" }], [owner, { ...owner, pid: 18 }],
       [{ ...owner, samples: [] }],
-      [{ ...owner, samples: [{ timestampMs: 2, heapUsed: Number.NaN, rss: 1 }] }],
-    ]) expect(() => selectExecutorPlateau(records, plateau)).toThrow()
+    ]) expect(() => selectExecutorPlateau(records, plateau)).toThrow("no unique matching executor")
+    const invalid = { ...owner, samples: [{ timestampMs: 2, heapUsed: Number.NaN, rss: 1 }] }
+    expect(() => selectExecutorPlateau([invalid], plateau)).toThrow("nonfinite memory observations")
   })
   test("uses one post-GC heap sample and records its offset from the true plateau midpoint", () => {
     expect(selectRetainedHeap({
@@ -47,18 +48,15 @@ afterEach(() => {
 })
 
 describe("release benchmark startup settlement", () => {
-  test.each(["baseline", "candidate"] as const)("settles the ordinary Auth list for %s", async (role) => {
+  test("leaves the candidate Auth list alone for the quiet window", async () => {
     sleep.mockResolvedValue(undefined)
-    const panes = [AUTH_LIST, "", "", "", ""]
     const keys: string[] = []
-    let captures = 0
     await dismissFirstRunModals({
-      capture: () => panes[captures++] ?? "",
+      capture: () => AUTH_LIST,
       sendKeys: (...sent) => { keys.push(...sent) },
-    }, role)
-    expect(keys).toEqual(role === "baseline" ? ["Escape"] : [])
-    expect(captures).toBe(role === "baseline" ? 5 : 4)
-    expect(sleep.mock.calls.every(([milliseconds]) => milliseconds === 500)).toBe(true)
+    }, "candidate")
+    expect(keys).toEqual([])
+    expect(sleep.mock.calls).toEqual([[500], [500], [500]])
   })
 
   test.each([
@@ -87,7 +85,7 @@ describe("release benchmark startup settlement", () => {
     }, "baseline")
     expect(keys).toEqual(["Escape", "Escape"])
     expect(captures).toBe(10)
-    expect(sleep).toHaveBeenCalledTimes(9)
+    expect(sleep.mock.calls).toEqual(Array.from({ length: 9 }, (): [number] => [500]))
   })
 
   test("closes the baseline Auth list before submitting the visible draft", async () => {

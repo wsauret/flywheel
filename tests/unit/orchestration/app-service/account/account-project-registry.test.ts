@@ -28,19 +28,20 @@ function fixture() {
   return { userDataRoot, firstProject, secondProject }
 }
 
-function registry(userDataRoot: string, now?: () => number): AccountProjectRegistry {
+function registry(userDataRoot: string, now?: () => number) {
   const value = createAccountProjectRegistry({ userDataRoot, now })
   registries.push(value)
   return value
 }
 
 describe("account project registry", () => {
-  it("keeps one opaque id for canonical root spellings, replaces metadata, and separates roots", async () => {
+  it("updates one canonical project in place and permanently forgets only the missing root", async () => {
     const { userDataRoot, firstProject, secondProject } = fixture()
     let timestamp = 10
     const projects = registry(userDataRoot, () => timestamp)
 
-    const first = await projects.record({ projectRoot: join(firstProject, "."), label: "First" })
+    expect(existsSync(accountEventStoreDbFile(userDataRoot))).toBeTrue()
+    const first = await projects.record({ projectRoot: `${firstProject}/.`, label: "First" })
     timestamp = 20
     const updated = await projects.record({ projectRoot: firstProject, label: "Renamed" })
     const second = await projects.record({ projectRoot: secondProject, label: "Second" })
@@ -49,6 +50,13 @@ describe("account project registry", () => {
     expect(first.id).toMatch(/^[0-9a-f-]{36}$/)
     expect(second.id).not.toBe(first.id)
     expect(await projects.list()).toEqual([updated, second])
+    expect(existsSync(resolveEventStoreDbFile(firstProject))).toBeFalse()
+
+    rmSync(secondProject, { recursive: true })
+    expect(await projects.list()).toEqual([updated])
+    // A directory recreated at that path stays forgotten until the next attach.
+    mkdirSync(secondProject)
+    expect(await registry(userDataRoot).list()).toEqual([updated])
   })
 
   it("replays concurrent record and forget commits and notifies watchers without losing other rows", async () => {
@@ -72,19 +80,6 @@ describe("account project registry", () => {
     unwatch()
   })
 
-  it("forgets a project whose directory is gone, so no surface offers it again", async () => {
-    const { userDataRoot, firstProject, secondProject } = fixture()
-    const projects = registry(userDataRoot)
-    await projects.record({ projectRoot: firstProject, label: "First" })
-    await projects.record({ projectRoot: secondProject, label: "Second" })
-    rmSync(secondProject, { recursive: true })
-    expect((await projects.list()).map((project) => project.label)).toEqual(["First"])
-    // The forget is recorded: a directory made again at that path is a new
-    // project only once the machine opens it there.
-    mkdirSync(secondProject)
-    expect((await registry(userDataRoot).list()).map((project) => project.label)).toEqual(["First"])
-  })
-
   it("rejects malformed owned facts during strict replay", async () => {
     const { userDataRoot, firstProject } = fixture()
     const store = createSqliteEventStore(accountEventStoreDbFile(userDataRoot))
@@ -104,13 +99,12 @@ describe("account project registry", () => {
 
   it("keeps each lane's replacement handoffs apart, reads them back, retires them, and leaves a row of an unknown version in place", async () => {
     const { userDataRoot, firstProject, secondProject } = fixture()
-    const accounts = createAccountProjectRegistry({ userDataRoot })
-    registries.push(accounts)
+    const accounts = registry(userDataRoot)
     const handoff = { handoffId: "h1", requestedAt: 5, predecessorPid: 4242, projectRoots: [firstProject, secondProject], phoneAwakeRoots: [secondProject] }
     await accounts.recordReplacementHandoff("installed", handoff)
     expect(accounts.replacementHandoffs("installed")).toEqual([{ version: 2, ...handoff }])
     expect(accounts.replacementHandoffs("dev")).toEqual([])
-    // A rewrite adds a project the first write missed.
+    // The second project closed before the handoff.
     await accounts.recordReplacementHandoff("installed", { ...handoff, projectRoots: [firstProject], phoneAwakeRoots: [] })
     expect(accounts.replacementHandoffs("installed")).toEqual([{ version: 2, ...handoff, projectRoots: [firstProject], phoneAwakeRoots: [] }])
     await accounts.retireReplacementHandoff("installed", "h1")
@@ -127,8 +121,7 @@ describe("account project registry", () => {
   // successor across an update.
   it("reads a version 1 handoff row as naming no project held awake for the phone", async () => {
     const { userDataRoot, firstProject } = fixture()
-    const accounts = createAccountProjectRegistry({ userDataRoot })
-    registries.push(accounts)
+    const accounts = registry(userDataRoot)
     const store = createSqliteEventStore(accountEventStoreDbFile(userDataRoot))
     store.putInFlight("serve:installed", "account.replacement_handoff", "h1", { version: 1, handoffId: "h1", requestedAt: 5, predecessorPid: 4242, projectRoots: [firstProject] })
     store.close()
@@ -136,13 +129,5 @@ describe("account project registry", () => {
     expect(accounts.replacementHandoffs("installed")).toEqual([
       { version: 2, handoffId: "h1", requestedAt: 5, predecessorPid: 4242, projectRoots: [firstProject], phoneAwakeRoots: [] },
     ])
-  })
-
-  it("does not open a project event store when the registry is empty", () => {
-    const { userDataRoot, firstProject } = fixture()
-    registry(userDataRoot)
-
-    expect(existsSync(resolveEventStoreDbFile(firstProject))).toBeFalse()
-    expect(existsSync(accountEventStoreDbFile(userDataRoot))).toBeTrue()
   })
 })

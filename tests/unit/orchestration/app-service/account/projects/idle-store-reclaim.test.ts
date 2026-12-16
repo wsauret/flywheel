@@ -51,10 +51,18 @@ function scheduler(options: { readonly converts?: boolean } = {}) {
 }
 
 describe("idle store reclaim", () => {
-  test("runs while the project is idle, stops when work starts, and waits out the interval before it runs again", async () => {
+  test("offers conversion only when idle, waits an interval after work interrupts reclaim and withdraws the single restart on disposal", async () => {
     const idle = scheduler()
+    idle.work([TURN])
     idle.reclaim.check()
     await idle.settle()
+    expect(idle.conversionOffers()).toBe(0)
+    expect(idle.runs).toHaveLength(0)
+
+    idle.work([])
+    idle.reclaim.check()
+    await idle.settle()
+    expect(idle.conversionOffers()).toBe(1)
     expect(idle.runs).toHaveLength(1)
 
     idle.work([TURN])
@@ -67,6 +75,19 @@ describe("idle store reclaim", () => {
     await idle.settle()
     expect(idle.runs).toHaveLength(1)
 
+    idle.advance(IDLE_RECLAIM_INTERVAL_MS)
+    idle.reclaim.check()
+    idle.reclaim.check()
+    await idle.settle()
+    expect(idle.runs).toHaveLength(2)
+
+    idle.advance(IDLE_RECLAIM_INTERVAL_MS)
+    idle.reclaim.check()
+    await idle.settle()
+    expect(idle.runs).toHaveLength(2)
+
+    await idle.reclaim.dispose()
+    expect(idle.runs[1]?.withdrawn).toBe(1)
     idle.advance(IDLE_RECLAIM_INTERVAL_MS)
     idle.reclaim.check()
     await idle.settle()
@@ -103,21 +124,6 @@ describe("idle store reclaim", () => {
     expect(idle.timer()).toBeUndefined()
   })
 
-  test("an idle check offers the store's conversion before an idle run, and a busy check offers nothing", async () => {
-    const idle = scheduler()
-    idle.work([TURN])
-    idle.reclaim.check()
-    await idle.settle()
-    expect(idle.conversionOffers()).toBe(0)
-
-    // A store that needs no conversion gets its idle run.
-    idle.work([])
-    idle.reclaim.check()
-    await idle.settle()
-    expect(idle.conversionOffers()).toBe(1)
-    expect(idle.runs).toHaveLength(1)
-  })
-
   test("a conversion that starts takes the place of the idle run, and the owner checks nothing more in this open", async () => {
     const idle = scheduler({ converts: true })
     idle.reclaim.check()
@@ -131,23 +137,5 @@ describe("idle store reclaim", () => {
     await idle.settle()
     expect(idle.conversionOffers()).toBe(1)
     expect(idle.runs).toHaveLength(0)
-  })
-
-  test("starts no second run while one runs, and a disposed scheduler starts none and withdraws its run", async () => {
-    const idle = scheduler()
-    idle.reclaim.check()
-    idle.reclaim.check()
-    await idle.settle()
-    idle.advance(IDLE_RECLAIM_INTERVAL_MS)
-    idle.reclaim.check()
-    await idle.settle()
-    expect(idle.runs).toHaveLength(1)
-
-    await idle.reclaim.dispose()
-    expect(idle.runs[0]?.withdrawn).toBe(1)
-    idle.advance(IDLE_RECLAIM_INTERVAL_MS)
-    idle.reclaim.check()
-    await idle.settle()
-    expect(idle.runs).toHaveLength(1)
   })
 })

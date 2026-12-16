@@ -33,7 +33,7 @@ function loginFiles(loginDir: string) {
 }
 
 describe("a login's private home", () => {
-  test("holds the Flywheel agent, the paid-credit switch, and the gate hook, privately, and the workspace is a Git repository of its own", async () => {
+  test("sets up the private agent, credits, gate hook and Git workspace once and leaves them unchanged on repeat preparation", async () => {
     const loginDir = temporaryDirectory("flywheel-antigravity-login-")
     const git = fakeGit()
 
@@ -44,22 +44,20 @@ describe("a login's private home", () => {
     expect(JSON.parse(readFileSync(files.settings, "utf8"))).toEqual({ useG1Credits: false })
     expect(JSON.parse(readFileSync(files.hooks, "utf8"))).toEqual({ flywheel: { PreInvocation: [loginGateHookHandler("linux")] } })
     expect(git.calls).toEqual([["git", "init", "--quiet", join(loginDir, "workspace")]])
+    const stable = [files.settings, files.agent, files.hooks]
     if (process.platform !== "win32") {
-      for (const file of Object.values(files).filter((path) => path !== files.mcpConfig)) expect(statSync(file).mode & 0o777).toBe(0o600)
+      for (const file of stable) expect(statSync(file).mode & 0o777).toBe(0o600)
       for (const folder of ["home", "home/tmp", "workspace", "logs", "home/.gemini/config"]) expect(statSync(join(loginDir, folder)).mode & 0o777).toBe(0o700)
     }
-  })
-
-  test("is written once: preparing it again, as another Flywheel process that serves the login does, changes no file", async () => {
-    const loginDir = temporaryDirectory("flywheel-antigravity-login-")
-    const git = fakeGit()
-    await prepareLoginHome(loginDir, { platform: "linux", run: git.run })
-    const files = Object.values(loginFiles(loginDir)).filter((path) => !path.endsWith("mcp_config.json"))
-    const before = files.map((file) => ({ bytes: readFileSync(file, "utf8"), mtimeMs: statSync(file).mtimeMs, ino: statSync(file).ino }))
+    const snapshot = () => stable.map((file) => {
+      const { mtimeMs, ino } = statSync(file)
+      return { file, bytes: readFileSync(file, "utf8"), mtimeMs, ino }
+    })
+    const before = snapshot()
 
     await prepareLoginHome(loginDir, { platform: "linux", run: git.run })
 
-    expect(files.map((file) => ({ bytes: readFileSync(file, "utf8"), mtimeMs: statSync(file).mtimeMs, ino: statSync(file).ino }))).toEqual(before)
+    expect(snapshot()).toEqual(before)
     expect(git.calls).toHaveLength(1)
   })
 

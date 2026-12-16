@@ -291,7 +291,7 @@ test("only the client missing final public output recovers a numeric idle barrie
   } finally { gate.resolve(); for (const client of clients) client.session.dispose(); mounted.dispose() }
 })
 
-test("status invalidation refreshes the exact unselected session", async () => {
+test("an invalidation reads an inactive unselected session for the first time", async () => {
   const listeners = new Set<(event: FrontendEvent) => void>()
   const reads: string[] = []
   const base = fakeConnection([])
@@ -315,6 +315,7 @@ test("status invalidation refreshes the exact unselected session", async () => {
   }
   const session = createRuntimeSession({ connection })
   await settle()
+  assert.equal(reads.includes("unselected"), false)
   const event: FrontendEvent = {
     type: "patch",
     patch: {

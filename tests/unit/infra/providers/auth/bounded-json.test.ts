@@ -6,14 +6,13 @@ async function errorFrom(response: Response, maxBytes: number): Promise<BoundedJ
     () => null,
     (failure: unknown) => failure,
   );
-  expect(error).toBeInstanceOf(BoundedJsonError);
-  if (!(error instanceof BoundedJsonError)) throw new Error("Expected BoundedJsonError");
+  if (!(error instanceof BoundedJsonError)) return expect.unreachable("Expected BoundedJsonError");
   return error;
 }
 
 describe("readBoundedJson", () => {
-  it("parses a valid JSON response", async () => {
-    await expect(readBoundedJson(Response.json({ value: [1, true, null] }), 128)).resolves.toEqual({ value: [1, true, null] });
+  it("accepts valid JSON at the exact byte limit", async () => {
+    await expect(readBoundedJson(new Response('{"value":[1,true,null]}'), 23)).resolves.toEqual({ value: [1, true, null] });
   });
 
   it("rejects a missing body with a fixed safe error", async () => {
@@ -27,17 +26,12 @@ describe("readBoundedJson", () => {
     const error = await errorFrom(new Response(body), 128);
     expect(error.kind).toBe("malformed_json");
     expect(error.message).toBe("JSON response body is malformed");
-    expect(error.message).not.toContain(body);
   });
 
   it("rejects an oversized declared length before reading", async () => {
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(new TextEncoder().encode("{}"));
-        controller.close();
-      },
-    });
-    const error = await errorFrom(new Response(body, { headers: { "content-length": "129" } }), 128);
+    const response = new Response("{}", { headers: { "content-length": "129" } });
+    const error = await errorFrom(response, 128);
+    expect(response.bodyUsed).toBe(false);
     expect(error.kind).toBe("body_too_large");
     expect(error.message).toBe("JSON response body exceeds the size limit");
   });

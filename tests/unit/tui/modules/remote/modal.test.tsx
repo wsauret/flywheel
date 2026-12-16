@@ -27,18 +27,23 @@ function renderModal(view: RuntimeRemoteView, width = 80, height = 30, cursor = 
   }), { width, height })
 }
 
-it("keeps the wrapped pairing URL one destination and one hover target", async () => {
+it("replaces the remote grid with pairing instructions and one wrapped link target", async () => {
   const code = `https://remote.flywl.sh/#p=1.${"abcDEF0123456789_".repeat(12)}`
   const result = await renderModal({
-    relayUrl: "https://relay.flywl.sh", connection: "connected", devices: [], attachedClients: 0,
-    pairing: { windowId: "test", code, expiresAt: 60_000 }, lastError: null,
-    pushPublicKey: null, projects: [], processInitiation: "off",
+    ...baseView,
+    pairing: { windowId: "test", code, expiresAt: 61_000 },
   }, 60)
 
   try {
     await result.renderOnce()
     const nodes: Renderable[] = [result.renderer.root]
     for (let index = 0; index < nodes.length; index++) nodes.push(...nodes[index]!.getChildren())
+    const text = nodes.flatMap(node => node instanceof TextRenderable ? [node.plainText] : []).join("\n")
+    expect(text).toContain("The code expires in 1:01")
+    expect(text).toContain("If Flywheel is on your phone's Home Screen, open it, open Machines, and tap Scan a code.")
+    expect(text).not.toContain("Alice's iPhone")
+    expect(text).not.toContain("Remote process initiation")
+    expect(text).not.toContain("Available projects")
     const url = nodes.find((node) => node instanceof TextRenderable && node.plainText === code)
     expect(url).toBeInstanceOf(TextRenderable)
     if (!(url instanceof TextRenderable)) throw new Error("Pairing URL not rendered")
@@ -96,9 +101,16 @@ it("retains device and project renderables while current labels and presence cha
   const descendants = (node: Renderable): Renderable[] => [node, ...node.getChildren().flatMap(descendants)]
   try {
     await result.renderOnce()
-    const device = descendants(result.renderer.root).find(node => node instanceof TextRenderable && node.plainText.includes("Alice's iPhone"))
-    const project = descendants(result.renderer.root).find(node => node instanceof TextRenderable && node.plainText.includes("~/Documents/GitHub/data"))
+    const rows = descendants(result.renderer.root).filter(node => node instanceof TextRenderable)
+    const device = rows.find(node => node.plainText.includes("Alice's iPhone"))
+    const project = rows.find(node => node.plainText.includes("~/Documents/GitHub/data"))
     if (!device || !project) throw new Error("Remote rows did not render")
+    expect(device.plainText).toContain("attached now · paired")
+    expect(rows.find(node => node.plainText.includes("Remote process initiation"))?.plainText).toContain("off · press i to turn on")
+    const text = rows.map(node => node.plainText).join("\n")
+    expect(text).toContain("i turn on")
+    expect(text).not.toContain("relay.flywl.sh")
+    expect(text).toContain("Available projects")
     setView(structuredClone(baseView))
     await result.renderOnce()
     expect(descendants(result.renderer.root).includes(device)).toBe(true)
@@ -145,19 +157,6 @@ async function renderedText(view: RuntimeRemoteView, cursor = 0): Promise<string
   }
 }
 
-it("shows the remote state as one grid: initiation, devices, and projects under the account home", async () => {
-  const text = await renderedText(baseView)
-  const lines = text.split("\n")
-  const initiation = lines.find((line) => line.includes("Remote process initiation"))
-  const device = lines.find((line) => line.includes("Alice's iPhone"))
-  const project = lines.find((line) => line.includes("~/Documents/GitHub/data"))
-  expect(initiation).toContain("off · press i to turn on")
-  expect(device).toContain("attached now · paired")
-  expect(project).toBeDefined()
-  expect(text).not.toContain("relay.flywl.sh")
-  expect(text).toContain("Available projects")
-})
-
 it("omits process initiation from source-build rows and controls", async () => {
   const { processInitiation: _capability, ...sourceView } = baseView
   const text = await renderedText(sourceView)
@@ -179,10 +178,11 @@ it("offers repair when an installed build cannot read process initiation", async
   } finally { narrow.renderer.destroy() }
 })
 
-it("shows each process initiation action explicitly", async () => {
-  expect(await renderedText({ ...baseView, processInitiation: "on" })).toContain("on · press i to turn off")
-  expect(await renderedText({ ...baseView, processInitiation: "on" })).toContain("i turn off")
-  expect(await renderedText(baseView)).toContain("i turn on")
+it("offers to turn off enabled process initiation in both row and footer", async () => {
+  const text = await renderedText({ ...baseView, processInitiation: "on" })
+  expect(text).toContain("on · press i to turn off")
+  expect(text).toContain("i turn off")
+  expect(text).not.toContain("lingering")
 })
 
 it("marks a selected dormant project and offers its removal action", async () => {
@@ -198,28 +198,19 @@ it("marks a selected dormant project and offers its removal action", async () =>
   expect(text).toContain("d stop offering")
 })
 
-it("shows only the code while a pairing window is open", async () => {
-  const text = await renderedText({ ...baseView, pairing: { windowId: "w", code: "https://remote.flywl.sh/#p=1.abc", expiresAt: 61_000 } })
-  expect(text).toContain("The code expires in 1:01")
-  expect(text).toContain("If Flywheel is on your phone's Home Screen, open it, open Machines, and tap Scan a code.")
-  expect(text).toContain("https://remote.flywl.sh/#p=1.abc")
-  expect(text).not.toContain("Alice's iPhone")
-  expect(text).not.toContain("Remote process initiation")
-  expect(text).not.toContain("Available projects")
-})
-
-// The lead, the installed-app line, and the link wrap inside the pairing
-// view's own padding. A screen one row too short for the code shows the link
-// alone, so at every height the footer and the bottom border stay on the
-// screen. At 60 columns the link takes a fourth row.
-it.each([57, 60, 80])("keeps the pairing view's footer on a %d-column screen of every height", async (width) => {
+// At 57 columns the link takes a fourth row. Check the last link-only
+// frame and the first frame with room for the full code in both layouts.
+it.each<[number, number]>([[57, 46], [80, 44]])("keeps the footer when the pairing code first fits at %dx%d", async (width, firstFit) => {
   const code = `https://remote.flywl.sh/#p=1.${"abcDEF0123456789".repeat(8)}`
-  for (let height = 30; height <= 50; height++) {
+  for (const height of [firstFit - 1, firstFit]) {
     const result = await renderModal({ ...baseView, pairing: { windowId: "w", code, expiresAt: 60_000 } }, width, height)
     try {
       await result.renderOnce()
       const frame = result.captureCharFrame()
-      expect({ height, footer: frame.includes("c cancel · esc close"), border: frame.includes("╰") }).toEqual({ height, footer: true, border: true })
+      expect(frame, `height ${height}`).toContain("c cancel · esc close")
+      expect(frame).toContain("╰")
+      expect(frame.includes("Enlarge the terminal")).toBe(height < firstFit)
+      expect(frame.includes("▄")).toBe(height === firstFit)
     } finally {
       result.renderer.destroy()
     }
@@ -264,16 +255,14 @@ it("shows the lingering notice under Process initiation from the label's column 
   } finally {
     result.renderer.destroy()
   }
-  expect(await renderedText({ ...baseView, ...lingering })).toContain(notice)
-  expect(await renderedText({ ...baseView, processInitiation: "on" })).not.toContain("lingering")
 })
 
 it("states what keeps remote access from working, whole and above the remote state, while no pairing window is open", async () => {
-  expect((await renderedText({ ...baseView, lastError: accountFault })).replace(/\s+/gu, "")).toContain(accountFault.replace(/\s+/gu, ""))
   const result = await renderModal({ ...baseView, lastError: accountFault })
   try {
     await result.renderOnce()
     const rows = result.captureCharFrame().split("\n")
+    expect(rows.join("").replace(/[\s│]+/gu, "")).toContain(accountFault.replace(/\s+/gu, ""))
     const problem = rows.findIndex((row) => row.includes("A phone cannot open an asleep project"))
     expect(problem).toBeGreaterThanOrEqual(0)
     expect(problem).toBeLessThan(rows.findIndex((row) => row.includes("Remote process initiation")))

@@ -45,26 +45,6 @@ test("the first restored request cycle retains its recorded mask through provide
   expect(context.active().mask.staleMasking!.cutoffIndex).toBeGreaterThan(8);
 });
 
-test("appending unmasked history preserves sent snapshots without duplicating messages", async () => {
-  const { client } = makeCaptureClient([]);
-  const attempt = await client.plannedAttempt();
-  const history: ConversationMessage[] = [{ kind: "user", content: "first" }];
-  const context = createActiveRequestContext({
-    messages: () => history, attempt: () => attempt, onEvent: () => {},
-  });
-  const surface = await new RequestToolMap().resolve();
-  await surface.prepareStablePrompt(() => stableSystemPrompt("test"), DEFAULT_MODEL_INTERACTION_PROFILE);
-  context.select(surface, attempt);
-  const sent = context.active().messages;
-  history.push({ kind: "assistant", content: "second" });
-  const next = context.active();
-  expect(sent).toEqual([{ kind: "user", content: "first" }]);
-  expect(next.messages).toEqual(history);
-  expect(next.snapshot.messageTokens).toBe(tokens(history));
-  context.advance();
-  expect(context.active()).toBe(next);
-});
-
 test("projects history from a different tool contract before token accounting", async () => {
   const { client } = makeCaptureClient([]);
   const attempt = await client.plannedAttempt();
@@ -184,12 +164,13 @@ test("provider variants and appends do not recount unchanged presented history",
   expect(history[1]).toMatchObject({ content: [{ name: "read" }] });
 });
 
-test("candidate model switches select their own prepared token policy", async () => {
+test("model switches recount history with the selected policy and appends preserve the sent snapshot", async () => {
   await prepareLocalTokenizer();
   const { client } = makeCaptureClient([]);
   const base = await client.plannedAttempt();
   let attempt: ServingAttempt = { ...base, model: "claude-opus-3", tokenizerIdentity: "ClaudeV3" };
-  const history: ConversationMessage[] = [{ kind: "user", content: "token candidate ".repeat(100) }];
+  const first: ConversationMessage = { kind: "user", content: "token candidate ".repeat(100) };
+  const history: ConversationMessage[] = [first];
   const context = createActiveRequestContext({
     messages: () => history,
     attempt: () => attempt,
@@ -210,11 +191,19 @@ test("candidate model switches select their own prepared token policy", async ()
   attempt = { ...base, model: "unmapped-model" };
   context.select(surface, attempt);
   expect(context.tokenPolicy().identity).toBe("heuristic:anthropic");
-  expect(context.active().snapshot.messageTokens).toBe(estimateConversationTokens(history, tokenCountingPolicy(attempt.model, attempt.modelFamily)));
+  const sent = context.active();
+  expect(sent.snapshot.messageTokens).toBe(tokens(history));
+  history.push({ kind: "assistant", content: "second" });
+  const next = context.active();
+  expect(sent.messages).toEqual([first]);
+  expect(next.messages).toEqual(history);
+  expect(next.snapshot.messageTokens).toBe(tokens(history));
+  context.advance();
+  expect(context.active()).toBe(next);
 });
 
-for (const priorMasked of [false, true]) for (const measurement of ["before", "after"] as const) {
-  test(`compaction ${measurement} counts checkpoint growth and ${priorMasked ? "excludes prior" : "includes newly applied"} masks`, async () => {
+for (const priorMasked of [false, true]) {
+  test(`compaction counts checkpoint growth and ${priorMasked ? "excludes prior" : "includes newly applied"} masks`, async () => {
     const requests: StreamOptions[] = [];
     const events: StreamEvent[] = [];
     const canonical: ConversationMessage[] = [
@@ -266,7 +255,7 @@ for (const priorMasked of [false, true]) for (const measurement of ["before", "a
     const expectedHistory = priorMasked
       ? [...requests[0]!.messages, ...projectedBeforeHistory.slice(requests[0]!.messages.length)]
       : projectedBeforeHistory;
-    if (measurement === "before") expect(report.tokensBefore).toBe(prefix(checkpointRequest) + tokens(expectedHistory));
+    expect(report.tokensBefore).toBe(prefix(checkpointRequest) + tokens(expectedHistory));
     const afterRequest = requests.at(-1)!;
     expect(report.tokensAfter).toBe(prefix(afterRequest) + tokens(afterRequest.messages));
     const reportIndex = events.indexOf(report);

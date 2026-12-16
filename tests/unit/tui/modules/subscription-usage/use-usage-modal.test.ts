@@ -1,4 +1,4 @@
-import { describe, expect, it, mock, spyOn } from "bun:test"
+import { afterEach, describe, expect, it, mock, spyOn } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
 import type { UsageAccountsResult, UsageHistoryResult, UsageSpendResult, UsageMetadataResult } from "../../../../../src/protocol/modules/subscription-usage.js"
 import type { RuntimeAuthStatusScope } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
@@ -9,7 +9,10 @@ import { usageAccounts, usageHistory, usageOpenResult, usageRefreshResult, usage
 import { fakeFrameHookHost, fakeScrollPart } from "../../../../helpers/scroll-frame-hook.js"
 
 const defaultsScope = { kind: "defaults" } as const
-const tick = async () => { await new Promise((resolve) => setTimeout(resolve, 0)) }
+const tick = () => new Promise<void>((resolve) => { setImmediate(resolve) })
+const disposers: Array<() => void> = []
+afterEach(() => { for (const dispose of disposers.splice(0)) dispose() })
+
 type Query =
   | { readonly type: "usage.metadata"; readonly scope: RuntimeAuthStatusScope }
   | { readonly type: "usage.accounts"; readonly scope: RuntimeAuthStatusScope; readonly freshnessMs?: number }
@@ -28,14 +31,11 @@ function harness(initialView?: UsageModalView) {
   const [profileId, setProfileId] = createSignal<string | undefined>("profile")
   const dispatch = mock(async (mutation: Mutation): Promise<typeof usageOpenResult | typeof usageRefreshResult | { kind: "reset" }> => mutation.type === "usage.open" ? usageOpenResult : mutation.type === "usage.apply_reset" ? { kind: "reset" } : usageRefreshResult)
   const query = mock(async (request: Query): Promise<Result> => request.type === "usage.metadata" ? usageMetadata : request.type === "usage.accounts" ? usageAccounts : request.type === "usage.spend" ? usageSpend : usageHistory)
-  let hook: ReturnType<typeof useUsageModal> | undefined
-  let dispose = () => {}
-  createRoot((rootDispose) => {
-    dispose = rootDispose
-    hook = useUsageModal({ initialView, modal, renderModal: () => "usage", appService: { dispatch, query }, foregroundId, effectiveProfileId: profileId })
+  const hook = createRoot((rootDispose) => {
+    disposers.push(rootDispose)
+    return useUsageModal({ initialView, modal, renderModal: () => "usage", appService: { dispatch, query }, foregroundId, effectiveProfileId: profileId })
   })
-  if (!hook) throw new Error("usage hook was not created")
-  return { hook, modal, dispatch, query, setForegroundId, setProfileId, dispose }
+  return { hook, modal, dispatch, query, setForegroundId, setProfileId }
 }
 
 describe("useUsageModal unified usage protocol", () => {
@@ -88,7 +88,7 @@ describe("useUsageModal unified usage protocol", () => {
       fixture.query.mockResolvedValueOnce({ ...usageMetadata, revision: 5 }).mockResolvedValueOnce(updated)
       refresh(); await tick()
       expect(fixture.hook.usageAccounts()).toEqual(updated)
-    } finally { fixture.dispose(); start.mockRestore(); stop.mockRestore() }
+    } finally { start.mockRestore(); stop.mockRestore() }
   })
 
   it("notes a failed background check as a delay that the next check clears, under a failed refresh the person started", async () => {
@@ -117,19 +117,7 @@ describe("useUsageModal unified usage protocol", () => {
       expect(fixture.hook.usageFailure()).toEqual({ kind: "failed", cause: "provider check failed" })
       fixture.hook.refreshUsage(); await tick()
       expect(fixture.hook.usageFailure()).toBeUndefined()
-    } finally { fixture.dispose(); start.mockRestore() }
-  })
-
-  it("opens Accounts by default through usage.open and usage.accounts", async () => {
-    const fixture = harness()
-    fixture.hook.openUsageModal()
-    await tick()
-    expect(fixture.hook.usageView()).toBe("accounts")
-    expect(fixture.dispatch.mock.calls[0]?.[0]).toEqual({ type: "usage.open", scope: defaultsScope, freshnessMs: 300_000 })
-    expect(fixture.query.mock.calls[0]?.[0]).toEqual({ type: "usage.accounts", scope: defaultsScope, freshnessMs: 300_000 })
-    expect(fixture.hook.usageAccounts()).toEqual(usageAccounts)
-    expect(fixture.hook.selectedSourceId()).toBe("chatgpt:work")
-    fixture.dispose()
+    } finally { start.mockRestore() }
   })
 
   it("shows the recorded reading while usage.open checks providers, then the checked reading", async () => {
@@ -139,6 +127,10 @@ describe("useUsageModal unified usage protocol", () => {
     fixture.dispatch.mockReturnValueOnce(opening.promise)
     fixture.query.mockResolvedValueOnce(usageAccounts).mockResolvedValueOnce(checked)
     fixture.hook.openUsageModal(); await tick()
+    expect(fixture.hook.usageView()).toBe("accounts")
+    expect(fixture.dispatch.mock.calls[0]?.[0]).toEqual({ type: "usage.open", scope: defaultsScope, freshnessMs: 300_000 })
+    expect(fixture.query.mock.calls[0]?.[0]).toEqual({ type: "usage.accounts", scope: defaultsScope, freshnessMs: 300_000 })
+    expect(fixture.hook.selectedSourceId()).toBe("chatgpt:work")
     expect(fixture.hook.usageAccounts()).toEqual(usageAccounts)
     expect(fixture.hook.usageLoading()).toBe(true)
     opening.resolve(usageOpenResult); await tick()
@@ -158,7 +150,6 @@ describe("useUsageModal unified usage protocol", () => {
     fixture.hook.openUsageModal(); await tick()
     expect(fixture.hook.usageFailure()).toEqual({ kind: "failed", cause: "provider check failed" })
     expect(fixture.hook.usageAccounts()).toEqual(usageAccounts)
-    fixture.dispose()
   })
 
   it("shows the checked reading of the view selected while usage.open checks providers", async () => {
@@ -181,7 +172,7 @@ describe("useUsageModal unified usage protocol", () => {
       checking.resolve({ ...usageSpend, estimatedBilledUsd: 42 }); await tick()
       expect(fixture.hook.usageSpend()?.estimatedBilledUsd).toBe(42)
       expect(fixture.hook.usageLoading()).toBe(false)
-    } finally { fixture.dispose(); start.mockRestore() }
+    } finally { start.mockRestore() }
   })
 
   it("keeps the Spend scroll when the checked reading replaces the recorded one", async () => {
@@ -197,26 +188,24 @@ describe("useUsageModal unified usage protocol", () => {
     opening.resolve(usageOpenResult); await tick()
     expect(fixture.hook.usageSpend()?.estimatedBilledUsd).toBe(42)
     expect(scrollTo).not.toHaveBeenCalled()
-    fixture.dispose()
   })
 
-  it("closes on Escape", async () => {
+  it("keeps Spend and History ranges independent when switching views by key", async () => {
     const fixture = harness()
     fixture.hook.openUsageModal(); await tick()
-    expect(fixture.modal.stack).toHaveLength(1)
-    fixture.modal.input({ name: "escape" })
-    expect(fixture.modal.stack).toHaveLength(0)
-    fixture.dispose()
-  })
-
-  it("switches a/s/h and Tab through strict spend and history queries", async () => {
-    const fixture = harness()
-    fixture.hook.openUsageModal(); await tick()
+    fixture.modal.input({ name: "down" })
+    expect(fixture.hook.selectedSourceId()).toBe("copilot:personal")
     fixture.modal.input({ name: "s" }); await tick()
     expect(fixture.hook.usageView()).toBe("spend")
     expect(fixture.query.mock.calls.at(-1)?.[0]).toEqual({ type: "usage.spend", scope: defaultsScope, range: "Month" })
+    fixture.modal.input({ name: "right" }); await tick()
+    expect(fixture.hook.usageSpendRange()).toBe("All")
+    expect(fixture.hook.usageHistoryRange()).toBe("24h")
     fixture.modal.input({ name: "h" }); await tick()
     expect(fixture.query.mock.calls.at(-1)?.[0]).toEqual({ type: "usage.history", scope: defaultsScope, range: "24h" })
+    fixture.modal.input({ name: "right" }); await tick()
+    expect(fixture.hook.usageSpendRange()).toBe("All")
+    expect(fixture.hook.usageHistoryRange()).toBe("7d")
     fixture.modal.input({ name: "a" }); await tick()
     fixture.modal.input({ name: "tab" }); await tick()
     expect(fixture.hook.usageView()).toBe("spend")
@@ -224,20 +213,25 @@ describe("useUsageModal unified usage protocol", () => {
     expect(fixture.hook.usageView()).toBe("history")
     fixture.modal.input({ name: "tab" }); await tick()
     expect(fixture.hook.usageView()).toBe("accounts")
-    fixture.dispose()
+    expect(fixture.modal.stack).toHaveLength(1)
+    fixture.modal.input({ name: "escape" })
+    expect(fixture.modal.stack).toHaveLength(0)
   })
 
-  it("rejects stale replies from a previous effective profile for every view", async () => {
+  it("rejects stale replies from a previous effective profile in Accounts", async () => {
     const fixture = harness()
-    const pending: Array<(result: Result) => void> = []
-    fixture.query.mockImplementation(() => new Promise((resolve) => pending.push(resolve)))
-    fixture.hook.openUsageModal(); await Promise.resolve()
-    fixture.setProfileId("other"); await Promise.resolve()
-    pending[0]?.(usageAccounts); await Promise.resolve()
+    const previous = Promise.withResolvers<Result>()
+    const current = { ...usageAccounts, profileId: "other" }
+    fixture.query.mockResolvedValueOnce(usageAccounts).mockReturnValueOnce(previous.promise)
+    fixture.hook.openUsageModal(); await tick()
+    expect(fixture.hook.usageAccounts()).toEqual(usageAccounts)
+    fixture.query.mockResolvedValue(current)
+    fixture.setProfileId("other")
     expect(fixture.hook.usageAccounts()).toBeUndefined()
-    pending[1]?.({ ...usageAccounts, profileId: "profile" }); await Promise.resolve()
-    expect(fixture.hook.usageAccounts()).toBeUndefined()
-    fixture.dispose()
+    await tick()
+    expect(fixture.hook.usageAccounts()).toEqual(current)
+    previous.resolve(usageAccounts); await tick()
+    expect(fixture.hook.usageAccounts()).toEqual(current)
   })
 
   it("rejects mismatched profile replies from Spend and History", async () => {
@@ -248,7 +242,6 @@ describe("useUsageModal unified usage protocol", () => {
     expect(fixture.hook.usageSpend()).toBeUndefined()
     fixture.hook.setUsageView("history"); await tick()
     expect(fixture.hook.usageHistory()).toBeUndefined()
-    fixture.dispose()
   })
 
   it("moves Spend with up/down and enters Accounts only for active sources", async () => {
@@ -263,19 +256,6 @@ describe("useUsageModal unified usage protocol", () => {
     fixture.modal.input({ name: "up" }); fixture.modal.input({ name: "return" }); await tick()
     expect(fixture.hook.usageView()).toBe("accounts")
     expect(fixture.hook.selectedSourceId()).toBe("api:openai")
-    fixture.dispose()
-  })
-
-  it("does not wrap source selection at either boundary", async () => {
-    const fixture = harness()
-    fixture.hook.openUsageModal(); await tick()
-    fixture.modal.input({ name: "left" })
-    expect(fixture.modal.stack).toHaveLength(1)
-    expect(fixture.hook.selectedSourceId()).toBe("chatgpt:work")
-    fixture.hook.setSelectedSourceId("anthropic:old")
-    fixture.modal.input({ name: "right" })
-    expect(fixture.hook.selectedSourceId()).toBe("anthropic:old")
-    fixture.dispose()
   })
 
   it("returns to Settings with Left from accounts but keeps the date controls in spend and history", async () => {
@@ -291,7 +271,6 @@ describe("useUsageModal unified usage protocol", () => {
     fixture.modal.input({ name: "a" })
     fixture.modal.input({ name: "left" })
     expect(settings.isTop()).toBe(true)
-    fixture.dispose()
   })
 
   it("pages the selected Account without moving the source", async () => {
@@ -302,7 +281,6 @@ describe("useUsageModal unified usage protocol", () => {
     fixture.modal.input({ name: "pagedown" }); fixture.modal.input({ name: "pageup" })
     expect(scrollBy.mock.calls).toEqual([[4], [-4]])
     expect(fixture.hook.selectedSourceId()).toBe("chatgpt:work")
-    fixture.dispose()
   })
 
   it("resets the selected Account when detail metrics are toggled", async () => {
@@ -316,38 +294,21 @@ describe("useUsageModal unified usage protocol", () => {
     fixture.modal.input({ name: "c" })
     expect(fixture.hook.usageShowDetailMetrics()).toBe(false)
     expect(scrollTo.mock.calls).toEqual([[0], [0]])
-    fixture.dispose()
   })
 
-  it("does not toggle or reset when the selected Account is selected again", async () => {
+  it("keeps the Account and its scroll at either end of vertical navigation", async () => {
     const fixture = harness()
     const scrollTo = mock((_row: number) => {})
     const renderable: Parameters<typeof fixture.hook.currentScroll.attach>[0] = Object.assign(Object.create(null), { ...fakeFrameHookHost(), scrollTop: 0, scrollHeight: 20, viewport: fakeScrollPart({ height: 4 }), scrollBy: () => {}, scrollTo })
     fixture.hook.openUsageModal(); await tick(); fixture.hook.currentScroll.attach(renderable); scrollTo.mockClear()
-    fixture.hook.setSelectedSourceId("chatgpt:work")
-    expect(scrollTo).not.toHaveBeenCalled()
+    fixture.modal.input({ name: "up" })
     expect(fixture.hook.selectedSourceId()).toBe("chatgpt:work")
-    fixture.dispose()
-  })
-
-  it("keeps Spend and History ranges independent while Accounts use vertical source navigation", async () => {
-    const fixture = harness()
-    fixture.hook.openUsageModal(); await tick()
+    expect(scrollTo).not.toHaveBeenCalled()
+    fixture.hook.setSelectedSourceId("anthropic:old")
+    expect(scrollTo.mock.calls).toEqual([[0]])
     fixture.modal.input({ name: "down" })
-    expect(fixture.hook.selectedSourceId()).toBe("copilot:personal")
-    expect(fixture.hook.usageSpendRange()).toBe("Month")
-    expect(fixture.hook.usageHistoryRange()).toBe("24h")
-
-    fixture.hook.setUsageView("spend"); await tick()
-    fixture.modal.input({ name: "right" }); await tick()
-    expect(fixture.hook.usageSpendRange()).toBe("All")
-    expect(fixture.hook.usageHistoryRange()).toBe("24h")
-
-    fixture.hook.setUsageView("history"); await tick()
-    fixture.modal.input({ name: "right" }); await tick()
-    expect(fixture.hook.usageSpendRange()).toBe("All")
-    expect(fixture.hook.usageHistoryRange()).toBe("7d")
-    fixture.dispose()
+    expect(fixture.hook.selectedSourceId()).toBe("anthropic:old")
+    expect(scrollTo).toHaveBeenCalledTimes(1)
   })
 
   it("refreshes the active view and keeps the selected source", async () => {
@@ -357,10 +318,9 @@ describe("useUsageModal unified usage protocol", () => {
     expect(fixture.dispatch.mock.calls).toEqual([[{ type: "usage.refresh", scope: defaultsScope }]])
     expect(fixture.query.mock.calls[0]?.[0]).toEqual({ type: "usage.spend", scope: defaultsScope, range: "Month" })
     expect(fixture.hook.selectedSourceId()).toBe("api:openai")
-    fixture.dispose()
   })
 
-  it("moves History source selection with arrows and j/k", async () => {
+  it("moves History source selection with j and Up", async () => {
     const fixture = harness()
     const second = { ...usageHistory.sources[0]!, sourceId: "copilot:personal", label: "Copilot Personal" }
     fixture.query.mockImplementation(async (request) => request.type === "usage.history" ? { ...usageHistory, sources: [...usageHistory.sources, second] } : request.type === "usage.spend" ? usageSpend : usageAccounts)
@@ -369,37 +329,33 @@ describe("useUsageModal unified usage protocol", () => {
     expect(fixture.hook.selectedSourceId()).toBe("copilot:personal")
     fixture.modal.input({ name: "up" })
     expect(fixture.hook.selectedSourceId()).toBe("chatgpt:work")
-    fixture.dispose()
   })
 
-  it("confirms and applies a banked reset with one attempt key", async () => {
-    const fixture = harness(); fixture.hook.openUsageModal(); await tick()
-    fixture.modal.input({ name: "enter" }); expect(fixture.hook.resetAttempt().kind).toBe("reviewing")
-    fixture.modal.input({ name: "enter" }); expect(fixture.hook.resetAttempt().kind).toBe("busy"); await tick(); await tick()
-    const apply = fixture.dispatch.mock.calls.find(([mutation]) => mutation.type === "usage.apply_reset")?.[0]
-    expect(apply && "authorityIncarnation" in apply ? apply.authorityIncarnation : undefined).toBe(usageAccounts.authorityIncarnation)
-    expect(apply && "redeemRequestId" in apply ? apply.redeemRequestId : "").toMatch(/^[0-9a-f-]{36}$/)
-    expect(fixture.hook.resetAttempt()).toEqual({ kind: "idle", outcome: { sourceId: "chatgpt:work", message: "Banked reset applied · usage refreshed", applied: true } })
-    fixture.dispose()
-  })
-
-  it("keeps the modal open until a busy reset settles", async () => {
+  it("applies one confirmed banked reset and blocks closing until it settles", async () => {
     const fixture = harness()
     const settings = fixture.modal.replace(() => "settings")
     const pending = Promise.withResolvers<{ kind: "reset" }>()
-    fixture.dispatch.mockImplementation((mutation) => mutation.type === "usage.open" ? Promise.resolve(usageOpenResult) : mutation.type === "usage.apply_reset" ? pending.promise : Promise.resolve(usageRefreshResult))
     fixture.hook.openUsageModal(fixture.modal.push); await tick()
     expect(settings.isOpen()).toBe(true)
-    fixture.modal.input({ name: "enter" }); fixture.modal.input({ name: "enter" })
+    fixture.modal.input({ name: "enter" })
+    expect(fixture.hook.resetAttempt().kind).toBe("reviewing")
+    fixture.dispatch.mockClear()
+    fixture.dispatch.mockReturnValueOnce(pending.promise)
+    fixture.modal.input({ name: "enter" })
     expect(fixture.hook.resetAttempt().kind).toBe("busy")
+    expect(fixture.dispatch.mock.calls).toEqual([[{
+      type: "usage.apply_reset", scope: defaultsScope, sourceId: "chatgpt:work",
+      authorityIncarnation: usageAccounts.authorityIncarnation, revision: usageAccounts.revision,
+      redeemRequestId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+    }]])
     fixture.hook.closeUsageModal(); fixture.modal.input({ name: "escape" })
     expect(fixture.modal.stack).toHaveLength(2)
-    pending.resolve({ kind: "reset" }); await tick(); await tick()
+    pending.resolve({ kind: "reset" }); await tick()
+    expect(fixture.hook.resetAttempt()).toEqual({ kind: "idle", outcome: { sourceId: "chatgpt:work", message: "Banked reset applied · usage refreshed", applied: true } })
     fixture.modal.input({ name: "escape" })
     expect(settings.isTop()).toBe(true)
     fixture.hook.openUsageModal()
     expect(settings.isOpen()).toBe(false)
-    fixture.dispose()
   })
 
   it("reloads an open modal for a foreground scope change", async () => {
@@ -407,6 +363,5 @@ describe("useUsageModal unified usage protocol", () => {
     fixture.hook.openUsageModal(); await tick(); fixture.query.mockClear()
     fixture.setForegroundId("session-b"); await tick()
     expect(fixture.query.mock.calls[0]?.[0]).toEqual({ type: "usage.accounts", scope: { kind: "session", sessionId: "session-b" }, freshnessMs: 300_000 })
-    fixture.dispose()
   })
 })

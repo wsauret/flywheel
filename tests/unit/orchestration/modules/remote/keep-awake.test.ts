@@ -103,22 +103,6 @@ describe("keep awake", () => {
     expect(spawn.terminated).toEqual([["caffeinate", "-i"]])
   })
 
-  test("an inhibitor that ends right after it started starts again with no further hold", async () => {
-    let clock = 0
-    const spawn = fakeSpawn()
-    const timers = fakeTimers()
-    const keepAwake = createKeepAwake({ platform: "darwin", spawnOwned: spawn.spawnOwned, now: () => clock, setTimer: timers.setTimer })
-    await keepAwake.hold()
-    clock += 5_000
-    spawn.end(0)
-    await flush()
-    expect(spawn.launched.length).toBe(1)
-    expect(await timers.fireNext()).toBe(1_000)
-    expect(spawn.launched.length).toBe(2)
-    await keepAwake.release()
-    expect(spawn.terminated.length).toBe(1)
-  })
-
   test("a command that cannot hold stops after a bounded number of starts, and the next hold tries again", async () => {
     const spawn = fakeSpawn({ endsAtOnce: true })
     const timers = fakeTimers()
@@ -136,16 +120,18 @@ describe("keep awake", () => {
     expect(timers.pending).toEqual([])
   })
 
-  test("an inhibitor that ends after it held starts again by itself", async () => {
+  test("early exits back off without another hold, and a long hold resets the delay", async () => {
     let clock = 0
     const spawn = fakeSpawn()
     const timers = fakeTimers()
     const keepAwake = createKeepAwake({ platform: "darwin", spawnOwned: spawn.spawnOwned, now: () => clock, setTimer: timers.setTimer })
     await keepAwake.hold()
-    // Two early ends, then a long hold: the long hold resets the failure count.
+    clock += 5_000
     spawn.end(0)
     await flush()
-    await timers.fireNext()
+    expect(spawn.launched).toHaveLength(1)
+    expect(await timers.fireNext()).toBe(1_000)
+    expect(spawn.launched).toHaveLength(2)
     spawn.end(1)
     await flush()
     expect(await timers.fireNext()).toBe(10_000)

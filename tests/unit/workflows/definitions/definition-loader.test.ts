@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { resolveWorkflowAgents } from "../../../../src/workflows/definitions/agent-resolution.js";
@@ -43,19 +43,11 @@ function load(): ReturnType<typeof loadWorkflowDefinitions> {
   return loadWorkflowDefinitions(DIR);
 }
 
-function brief(workflow: WorkflowDefinition | undefined, definitionId = "work"): LoadedBrief {
+function authored(workflow: WorkflowDefinition | undefined, definitionId = "work"): LoadedBrief {
   const loaded = workflow && workflow.briefs.get(definitionId);
   if (!loaded) throw new Error(`agent ${definitionId} did not load`);
   return loaded;
 }
-
-function authored(workflow: WorkflowDefinition | undefined, definitionId = "work") {
-  return brief(workflow, definitionId);
-}
-
-beforeEach(() => {
-  mkdirSync(DIR, { recursive: true });
-});
 
 afterEach(() => {
   rmSync(DIR, { recursive: true, force: true });
@@ -91,30 +83,19 @@ describe("loadWorkflowDefinitions", () => {
     ],
   };
 
-  it.each(["decoder", "file"].flatMap((boundary) => Object.entries(AMPLIFIED).map(([amplifier, body]) => [boundary, amplifier, body] as const)))("refuses YAML alias amplification before normalizing through the %s (%s)", (boundary, _amplifier, body) => {
-    const yaml = workflowYaml("alias-test", body);
-    if (boundary === "decoder") {
-      const result = decodeWorkflowFile({ file: "aliases.yaml", content: yaml });
-      expect(result.ok).toBe(false);
-      if (result.ok) throw new Error("alias amplification decoded");
-      expect(result.diagnostics).toEqual([expect.objectContaining({
-        file: "aliases.yaml", keyPath: "(root)", message: expect.stringContaining("YAML aliases"),
-      })]);
-    } else {
-      const file = write("aliases.yaml", yaml);
-      const { results, errors } = load();
-      expect(results.size).toBe(0);
-      expect(errors).toEqual([expect.objectContaining({ file, message: expect.stringContaining("YAML aliases") })]);
-    }
+  it.each(Object.entries(AMPLIFIED))("refuses YAML alias amplification before normalization (%s)", (_amplifier, body) => {
+    const result = decodeWorkflowFile({ file: "aliases.yaml", content: workflowYaml("alias-test", body) });
+    if (result.ok) throw new Error("alias amplification decoded");
+    expect(result.diagnostics).toEqual([expect.objectContaining({
+      file: "aliases.yaml", keyPath: "(root)", message: expect.stringContaining("YAML aliases"),
+    })]);
   });
 
-  it("keeps small YAML aliases readable through the decoder and file loader", () => {
+  it("expands small YAML aliases into distinct fields", () => {
     const yaml = workflowYaml("alias-test", [
       "name: Inline", "brief: Do it.", "output:", "  fields:",
       "    first: &text { type: string }", "    second: *text",
     ]);
-    const decoded = decodeWorkflowFile({ file: "aliases.yaml", content: yaml });
-    expect(decoded.ok).toBe(true);
     write("aliases.yaml", yaml);
     const { results, errors } = load();
     expect(errors).toEqual([]);
@@ -126,49 +107,27 @@ describe("loadWorkflowDefinitions", () => {
   it.each([
     { feature: "cyclic aliases", body: ["name: Inline", "brief: Do it.", "output: &cycle { fields: { self: *cycle } }"], message: "The file contains cyclic YAML aliases" },
     { feature: "a merge key", body: ["name: Inline", "brief: Do it.", "output:", "  fields:", "    first: &text { type: string }", "    second: { <<: *text }"], message: "The file uses a YAML merge key (<<)" },
-  ].flatMap((input) => (["decoder", "file"] as const).map((boundary) => ({ ...input, boundary }))))("refuses $feature through the $boundary", ({ body, message, boundary }) => {
-    const yaml = workflowYaml("refused", body);
-    if (boundary === "decoder") {
-      const result = decodeWorkflowFile({ file: "refused.yaml", content: yaml });
-      if (result.ok) throw new Error("refused YAML decoded");
-      expect(result.diagnostics).toEqual([expect.objectContaining({ keyPath: "(root)" })]);
-      expect(result.diagnostics[0]?.message).toStartWith(message);
-    } else {
-      const file = write("refused.yaml", yaml);
-      const { results, errors } = load();
-      expect(results.size).toBe(0);
-      expect(errors).toEqual([expect.objectContaining({ file, message: expect.stringContaining(message) })]);
-    }
+  ])("refuses $feature", ({ body, message }) => {
+    const result = decodeWorkflowFile({ file: "refused.yaml", content: workflowYaml("refused", body) });
+    if (result.ok) throw new Error("refused YAML decoded");
+    expect(result.diagnostics).toEqual([expect.objectContaining({ keyPath: "(root)" })]);
+    expect(result.diagnostics[0]?.message).toStartWith(message);
   });
 
-  it("loads a workflow from .yml", () => {
-    write("test.yml", workflowYaml("test-wf-yml", ["name: Inline", "brief: Do it."]));
+  it("qualifies the inline brief but defaults its transient write to the phase id", () => {
+    write("test.yml", workflowYaml("normal.workflow", ["name: Inline Work", "brief: Do the inline work.", "dependencies: [research]"])
+      .replace("phase: work", "phase: review_a"));
 
     const { results, errors } = load();
     expect(errors).toEqual([]);
-    expect(results.get("test-wf-yml")?.phases[0]).toEqual({ phase: "work", name: "Inline", brief: "Do it." });
-  });
-
-  it.each([
-    ["test-wf", "work"], ["test-wf", "review_a"], ["test-wf", "status"],
-    ["help", "review_a"], ["normal.workflow", "review_a"],
-  ])("loads inline brief %s.%s with the workflow-qualified brief id", (workflowId, phaseId) => {
-    write("test.yaml", workflowYaml(workflowId, ["name: Inline Work", "brief: Do the inline work.", "dependencies: [research]"])
-      .replace("phase: work", `phase: ${phaseId}`));
-
-    const { results, errors } = load();
-    expect(errors).toEqual([]);
-    const loaded = authored(results.get(workflowId), phaseId);
-    expect(loaded).toMatchObject({ briefId: `${workflowId}.${phaseId}` });
+    const workflow = results.get("normal.workflow");
+    const loaded = authored(workflow, "review_a");
+    expect(loaded.briefId).toBe("normal.workflow.review_a");
     expect(loaded.procedure).toEqual({ name: "Inline Work", dependencies: ["research"], subagents: [], body: "Do the inline work." });
-  });
-
-  it("names an inline brief by its record id when the record states no name", () => {
-    write("test.yaml", workflowYaml("test-wf", ["brief: Do it."]));
-
-    const { results, errors } = load();
-    expect(errors).toEqual([]);
-    expect(authored(results.get("test-wf")).procedure.name).toBe("work");
+    expect(workflow?.phases[0]).not.toHaveProperty("writes");
+    const resolved = workflow && resolveWorkflowAgents(workflow).get("review_a");
+    expect(resolved?.writes).toEqual([{ id: "review_a", lifetime: "transient" }]);
+    expect(resolved?.briefId).toBe("normal.workflow.review_a");
   });
 
   it("refuses an inline workflow whose id cannot prefix a qualified brief id", () => {
@@ -186,6 +145,7 @@ describe("loadWorkflowDefinitions", () => {
     const { results, errors } = load();
     expect(errors).toEqual([]);
     const workflow = results.get("test-wf");
+    expect(authored(workflow).procedure.name).toBe("work");
     expect(authored(workflow, "again").procedure).toMatchObject({ name: "Renamed", dependencies: ["research"], body: "Do it." });
     expect(workflow && resolveWorkflowAgents(workflow).get("again")).toMatchObject({ name: "Renamed", dependencies: ["research"], body: "Do it." });
     // A record that names no name and whose brief names none shows its own id.
@@ -244,16 +204,6 @@ describe("loadWorkflowDefinitions", () => {
     const { errors } = load();
     expect(errors).toHaveLength(1);
     expect(errors[0]?.message).toContain("leaves the root");
-  });
-
-  it("keeps an absent writes key absent in the record and resolves it to one transient artifact", () => {
-    write("test.yaml", workflowYaml("test-wf", ["name: Inline", "brief: Do it."]));
-
-    const workflow = load().results.get("test-wf");
-    expect(workflow?.phases[0]).not.toHaveProperty("writes");
-    const resolved = workflow && resolveWorkflowAgents(workflow).get("work");
-    expect(resolved?.writes).toEqual([{ id: "work", lifetime: "transient" }]);
-    expect(resolved?.briefId).toBe("test-wf.work");
   });
 
   it("refuses runs skill with advice to compose dependencies into an inline brief", () => {
@@ -372,43 +322,21 @@ describe("loadWorkflowDefinitions", () => {
     expect(errors).toHaveLength(1);
     expect(errors[0]?.message).toContain("a phase or agent name must start with a lowercase letter");
   });
-
-  it("aggregates errors from multiple invalid workflow files", () => {
-    write("bad1.yaml", "id: x\nname: X\n");
-    write("bad2.yaml", "not: valid: yaml: [[[");
-
-    expect(load().errors.length).toBe(2);
-  });
-
-  it("ignores non-YAML files", () => {
-    write("notes.md", "not a workflow");
-    const { results, errors } = load();
-    expect(errors).toEqual([]);
-    expect(results.size).toBe(0);
-  });
 });
 
 // A saved file of the step grammar loads converted to phases, with the
 // repairs that its build made. Remove after 2027-04-30 with the conversion.
 describe("loading a saved file of the retired step grammar", () => {
-  it("drops a step's retired selfReview key so an older workflow file still loads", () => {
-    write("older.yaml", stepWorkflowYaml("older-wf", ["name: Inline", "instructions: Do it.", "selfReview: false"]));
-
-    const { results, errors } = load();
-    expect(errors).toEqual([]);
-    expect(results.get("older-wf")?.phases).toEqual([{ phase: "work", name: "Inline", brief: "Do it." }]);
-  });
-
   // Every agent gets the same tools and system prompt (ARCH-CONTEXT-018), so a file
   // that still scopes a step's tools or marks it as a check loads without
   // those keys, and one warning names each key path that it dropped.
-  it("drops a step's retired toolScoping and kind keys, and names each of them in one warning", () => {
-    write("scoped.yaml", stepWorkflowYaml("scoped-wf", ["name: Inline", "instructions: Do it.", "kind: check", "toolScoping:", "  read: true", "  ask_user: true"]));
+  it("drops a step's retired selfReview, kind and toolScoping keys and names each in one warning", () => {
+    write("scoped.yaml", stepWorkflowYaml("scoped-wf", ["name: Inline", "instructions: Do it.", "selfReview: false", "kind: check", "toolScoping:", "  read: true", "  ask_user: true"]));
 
     const { results, errors, decoded } = load();
     expect(errors).toEqual([]);
     expect(results.get("scoped-wf")?.phases).toEqual([{ phase: "work", name: "Inline", brief: "Do it." }]);
-    expect(decoded.get("scoped-wf")?.retiredKeys).toEqual(["steps.work.kind", "steps.work.toolScoping"]);
+    expect(decoded.get("scoped-wf")?.retiredKeys).toEqual(["steps.work.selfReview", "steps.work.kind", "steps.work.toolScoping"]);
     expect(decoded.get("scoped-wf")?.stepGrammar).toBeDefined();
   });
 

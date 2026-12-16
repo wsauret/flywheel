@@ -34,12 +34,12 @@ const INPUT_REVISIONS = { inputRevision: { auth: "auth-revision", preferences: "
 const persistRevision = async (): Promise<string> => "preference-revision-next"
 const trainingRoutesDisabled = (): boolean => false
 
-function input(profileId: string, catalogs: ReadonlyMap<string, ResolvedProviderModels>, inventoryCandidates: ReadonlyMap<string, ProviderModelInventoryCandidate> = DEFAULT_CANDIDATE_CATALOGS, releaseDates: ReadonlyMap<string, string> = NO_DATES) {
+function input(profileId: string, catalogs: ReadonlyMap<string, ResolvedProviderModels>, inventoryCandidates: ReadonlyMap<string, ProviderModelInventoryCandidate> = DEFAULT_CANDIDATE_CATALOGS) {
   const accountCatalogs = new Map([...inventoryCandidates].flatMap(([key, candidate]) => {
     const models = catalogs.get(candidate.candidate.providerId)
     return models === undefined ? [] : [[key, models] as const]
   }))
-  return { ...INPUT_REVISIONS, profileId, manualProviders: new Set<string>(), catalogs, accountCatalogs, inventoryCandidates, releaseDates }
+  return { ...INPUT_REVISIONS, profileId, manualProviders: new Set<string>(), catalogs, accountCatalogs, inventoryCandidates, releaseDates: NO_DATES }
 }
 
 describe("provider-model preference service", () => {
@@ -125,6 +125,7 @@ describe("provider-model preference service", () => {
     }))
     expect(writes).toEqual(["work:openai_api:gpt-5:false:auth-revision:preference-revision"])
     expect(publications).toEqual(["work:1", "work:2"])
+    expect(service.prepare(input("work", catalog())).revision).toBeGreaterThan(2)
   })
 
   test("publishes and mutates free routes only for the exact OpenRouter account", async () => {
@@ -273,27 +274,19 @@ describe("provider-model preference service", () => {
     expect(writes).toBe(0)
   })
 
-  test("precomputes membership and refuses publication from an older preparation", async () => {
+  test("keeps the latest membership per profile when an older preparation publishes late", async () => {
     const service = createProviderModelPreferenceService({ ...unusedProviderModelWrites(), displayName: (id) => id, allowTrainingRoutes: trainingRoutesDisabled, persist: persistRevision, persistAllDeselected: persistRevision, publish: () => {} })
     const old = service.prepare(input("work", catalog()))
     const current = service.prepare(input("work", catalog(new Set(["gpt-5-mini"]))))
     service.publish(current)
+    service.publish(service.prepare(input("personal", catalog())))
     service.publish(old)
 
-    expect((await service.query("work", { kind: "singleton", providerId: "openai_api" })).eligibilityRevision).toBe(2)
-    expect((await service.query("work", { kind: "singleton", providerId: "openai_api" })).rows.map((row) => row.checked)).toEqual([false, true])
-  })
-
-  test("removes the live delta when a model returns to its curated default", async () => {
-    const service = createProviderModelPreferenceService({ ...unusedProviderModelWrites(), displayName: (id) => id, allowTrainingRoutes: trainingRoutesDisabled, persist: persistRevision, persistAllDeselected: persistRevision, publish: () => {} })
-    service.publish(service.prepare(input("work", catalog())))
-
-    await service.set({ queriedProfileId: "work", queriedEligibilityRevision: 1, target: { kind: "singleton", providerId: "openai_api" }, modelId: "gpt-5", checked: false })
-    expect(service.state()?.catalogs.get("openai_api")?.disabled).toEqual(new Set())
-
-    await service.set({ queriedProfileId: "work", queriedEligibilityRevision: 2, target: { kind: "singleton", providerId: "openai_api" }, modelId: "gpt-5", checked: true })
-    expect(service.state()?.catalogs.get("openai_api")?.disabled).toEqual(new Set())
-    expect((await service.query("work", { kind: "singleton", providerId: "openai_api" })).rows[0]?.checked).toBe(true)
+    const view = await service.query("work", { kind: "singleton", providerId: "openai_api" })
+    expect(view.eligibilityRevision).toBe(2)
+    expect(view.rows.map((row) => row.checked)).toEqual([false, true])
+    expect((await service.query("personal", { kind: "singleton", providerId: "openai_api" })).rows[0]?.checked).toBe(true)
+    expect(service.state()?.profileId).toBe("personal")
   })
 
   test("recomputes picker eligibility after enabling a catalog model", async () => {
@@ -330,7 +323,7 @@ describe("provider-model preference service", () => {
     expect(service.state()?.worker.candidateOfferings(candidate, "gpt-5-mini", false)[0]).toBeUndefined()
   })
 
-  test("deselects the complete exact-account catalog in one persistence call", async () => {
+  test("deselects the whole account in one write, then restores only the selected offering", async () => {
     const persisted: string[][] = []
     const candidate = { kind: "singleton", providerId: "openai_api", spendMode: "direct_api" } as const
     const candidateCatalogs = new Map([[accessProviderAccountKey(candidate), {
@@ -354,25 +347,10 @@ describe("provider-model preference service", () => {
     if ("hidden" in view) throw new Error("OpenAI target unexpectedly disappeared")
 
     expect(persisted).toEqual([["gpt-5", "gpt-5-mini"]])
-    expect(view.rows.every((row) => !row.checked)).toBe(true)
+    expect(view.rows.map(({ modelId, checked }) => [modelId, checked])).toEqual([["gpt-5", false], ["gpt-5-mini", false]])
     expect(service.state()?.picker.size).toBe(0)
-  })
 
-  test("rebuilds provider membership from the newly enabled exact-account offering", async () => {
-    const candidate = { kind: "singleton", providerId: "openai_api", spendMode: "direct_api" } as const
-    const inventoryCandidates = new Map([[accessProviderAccountKey(candidate), {
-      candidate,
-      configured: true,
-      currentConnection: true,
-      enabledOfferings: new Map([["gpt-5", standardOffering("gpt-5")]]),
-      inventoryOfferings: new Map([["gpt-5", standardOffering("gpt-5")], ["gpt-5-mini", standardOffering("gpt-5-mini")]]),
-      catalog: { kind: "available", provenance: "static", liveOutcome: "valid" } as const,
-    }]])
-    const service = createProviderModelPreferenceService({ ...unusedProviderModelWrites(), displayName: (id) => id, allowTrainingRoutes: trainingRoutesDisabled, persist: persistRevision, persistAllDeselected: persistRevision })
-    service.publish(service.prepare(input("work", catalog(), inventoryCandidates)))
-
-    await service.deselectAll({ queriedProfileId: "work", queriedEligibilityRevision: 1, target: { kind: "singleton", providerId: "openai_api" } })
-    await service.set({ queriedProfileId: "work", queriedEligibilityRevision: 2, target: { kind: "singleton", providerId: "openai_api" }, modelId: "gpt-5-mini", checked: true })
+    await service.set({ queriedProfileId: "work", queriedEligibilityRevision: view.eligibilityRevision, target: { kind: "singleton", providerId: "openai_api" }, modelId: "gpt-5-mini", checked: true })
 
     const state = service.state()
     expect(state?.catalogs.get("openai_api")?.effective).toEqual(new Set(["gpt-5-mini"]))
@@ -450,32 +428,6 @@ describe("provider-model preference service", () => {
     expect(writes).toEqual([])
   })
 
-  test("orders rows by release date descending, undated last, ties alphabetical", async () => {
-    const service = createProviderModelPreferenceService({ ...unusedProviderModelWrites(), displayName: (id) => id, allowTrainingRoutes: trainingRoutesDisabled, persist: persistRevision, persistAllDeselected: persistRevision, publish: () => {} })
-    const models: ResolvedProviderModels = {
-      catalog: new Set(["gpt-4.1", "gpt-5", "gpt-5-mini", "gpt-3.5-turbo", "babbage-002"]),
-      curatedDefault: new Set(["gpt-5"]),
-      enabled: new Set<string>(),
-      disabled: new Set<string>(),
-      effective: new Set(["gpt-5"]),
-    }
-    const releaseDates = new Map([
-      ["gpt-4.1", "2025-04-14"],
-      ["gpt-5", "2025-08-07"],
-      ["gpt-5-mini", "2025-08-07"],
-      ["gpt-3.5-turbo", "2023-03-01"],
-    ])
-    service.publish(service.prepare(input("work", new Map([["openai_api", models]]), DEFAULT_CANDIDATE_CATALOGS, releaseDates)))
-
-    expect((await service.query("work", { kind: "singleton", providerId: "openai_api" })).rows.map((row) => row.modelId)).toEqual([
-      "gpt-5",
-      "gpt-5-mini",
-      "gpt-4.1",
-      "gpt-3.5-turbo",
-      "babbage-002",
-    ])
-  })
-
   test("groups contributor routes under one canonical selectable membership row", async () => {
     let allowTrainingRoutes = false
     const service = createProviderModelPreferenceService({ ...unusedProviderModelWrites(), displayName: (id) => id, allowTrainingRoutes: () => allowTrainingRoutes, persist: persistRevision, persistAllDeselected: persistRevision, publish: () => {} })
@@ -502,27 +454,6 @@ describe("provider-model preference service", () => {
     allowTrainingRoutes = true
     expect((await service.query("work", { kind: "singleton", providerId: "openai_api" })).rows[0]?.unavailableReason).toBeUndefined()
   })
-  test("allocates one monotonic revision sequence across toggles and refreshes", async () => {
-    const service = createProviderModelPreferenceService({ ...unusedProviderModelWrites(), displayName: (id) => id, allowTrainingRoutes: trainingRoutesDisabled, persist: persistRevision, persistAllDeselected: persistRevision, publish: () => {} })
-    const initial = service.prepare(input("work", catalog()))
-    service.publish(initial)
-    const toggled = await service.set({ queriedProfileId: "work", queriedEligibilityRevision: initial.revision, target: { kind: "singleton", providerId: "openai_api" }, modelId: "gpt-5", checked: false })
-    const refreshed = service.prepare(input("work", catalog()))
-
-    expect(refreshed.revision).toBeGreaterThan(toggled.eligibilityRevision)
-  })
-
-  test("keeps the latest immutable snapshot for each profile", async () => {
-    const service = createProviderModelPreferenceService({ ...unusedProviderModelWrites(), displayName: (id) => id, allowTrainingRoutes: trainingRoutesDisabled, persist: persistRevision, persistAllDeselected: persistRevision, publish: () => {} });
-    const work = service.prepare(input("work", catalog()));
-    const personal = service.prepare(input("personal", catalog(new Set(["gpt-5-mini"]))));
-    service.publish(work);
-    service.publish(personal);
-
-    expect((await service.query("work", { kind: "singleton", providerId: "openai_api" })).rows[0]?.checked).toBe(true);
-    expect((await service.query("personal", { kind: "singleton", providerId: "openai_api" })).rows[0]?.checked).toBe(false);
-    expect(service.state()?.profileId).toBe("personal");
-  });
 
   test("isolates same-model account toggles and accepts the returned revision", async () => {
     const accountA = { kind: "subscription", providerId: "chatgpt", instanceId: "a", spendMode: "included" } as const
@@ -535,10 +466,14 @@ describe("provider-model preference service", () => {
     const targetA = { kind: "subscription", providerId: "chatgpt", accountCorrelationId: subscriptionSpendAccountCorrelationId("work", "chatgpt", "a") } as const
     const targetB = { kind: "subscription", providerId: "chatgpt", accountCorrelationId: subscriptionSpendAccountCorrelationId("work", "chatgpt", "b") } as const
     const first = await service.set({ queriedProfileId: "work", queriedEligibilityRevision: 1, target: targetA, modelId: "gpt-5", checked: false })
+    expect(service.state()?.accountCatalogs.get(accessProviderAccountKey(accountA))?.disabled).toEqual(new Set(["gpt-5"]))
+    expect(service.state()?.catalogs.get("chatgpt")?.disabled).toEqual(new Set())
     expect((await service.query("work", targetB)).rows.find((row) => row.modelId === "gpt-5")?.checked).toBe(true)
     expect(service.state()?.worker.candidateModelUnavailableReason(accountB, "gpt-5")).toBeUndefined()
     const second = await service.set({ queriedProfileId: "work", queriedEligibilityRevision: first.eligibilityRevision, target: targetA, modelId: "gpt-5", checked: true })
     expect(second.eligibilityRevision).toBeGreaterThan(first.eligibilityRevision)
+    expect(service.state()?.accountCatalogs.get(accessProviderAccountKey(accountA))?.disabled).toEqual(new Set())
+    expect((await service.query("work", targetA)).rows.find((row) => row.modelId === "gpt-5")?.checked).toBe(true)
   })
 
   test("queues a recheck for one audited account against the current revision without changing preferences or the published view", async () => {

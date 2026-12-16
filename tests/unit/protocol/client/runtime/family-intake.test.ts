@@ -6,7 +6,7 @@ import { outputCursor } from "../../../../../src/protocol/transcript/output-prot
 import { createRuntimeUiPatchSequencer, type RuntimeUiPatchSequencer } from "../../../../../src/orchestration/app-service/projections/runtime-ui-patch-sequencer.js"
 import { sessionCursor, type RuntimeCursorIdentity, type RuntimePosition, type RuntimeUiPatch } from "../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import { createFamilyIntake, type FamilyIntakeOptions } from "../../../../../src/protocol/client/runtime/family-intake.js"
-import { fakeLanes } from "../../../../helpers/fake-lanes.js"
+import { fakeLanes, LANE_BREAK } from "../../../../helpers/fake-lanes.js"
 
 interface Snapshot {
   readonly snapshotPosition: RuntimePosition
@@ -29,13 +29,6 @@ function summary(id: string): SessionCatalogRow {
   }
 }
 
-function deferred<T>() {
-  let resolve!: (value: T) => void
-  let reject!: PromiseWithResolvers<T>["reject"]
-  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
-  return { promise, resolve, reject }
-}
-
 function sessionUpdate(sequencer: RuntimeUiPatchSequencer<RuntimeUiPatch>, id: string): RuntimeUiPatch {
   return sequencer.publish({ cursor: sessionCursor(id), payload: { kind: "session.updated", row: summary(id) } })
 }
@@ -47,7 +40,7 @@ function receiverHarness(options: {
 } = {}) {
   const applied: RuntimePosition[] = []
   const snapshots: Snapshot[] = []
-  const snapshotRequests: ReturnType<typeof deferred<Snapshot>>[] = []
+  const snapshotRequests: PromiseWithResolvers<Snapshot>[] = []
   const signals: AbortSignal[] = []
   const lanes = fakeLanes({ open: false })
   const subscribers = new Set<(event: FrontendEvent) => void>()
@@ -65,7 +58,7 @@ function receiverHarness(options: {
     connectedScope: options.connectedScope,
     loadSnapshot: (_scope, signal) => {
       signals.push(signal)
-      const request = deferred<Snapshot>()
+      const request = Promise.withResolvers<Snapshot>()
       snapshotRequests.push(request)
       return request.promise
     },
@@ -100,17 +93,15 @@ function receiverHarness(options: {
   }
 }
 
-const laneBreak: FrontendEvent = { type: "patch", patch: { cursor: { scope: "workspace", domain: "runtime" }, position: 0, prevPosition: 0, payload: { kind: "runtime.invalidate", reason: "reconnect_required" } } }
-
 describe("createFamilyIntake", () => {
-  it("a lane break aborts the reads in flight, voids each scope, and reads nothing until the next lane", () => {
+  it("a lane break aborts the read until the next lane, and disposal ignores its late answer", async () => {
     const invalidated: string[] = []
     const harness = receiverHarness({ connectedScope: () => "sessions", onInvalidate: (scope, reason) => { invalidated.push(`${scope}:${reason}`) } })
     // The family listens on the connection once, whatever it holds.
     expect(harness.subscribers.size).toBe(1)
     expect(harness.lanes.listeners).toBe(1)
     void harness.receiver.resnapshot("sessions")
-    harness.emit(laneBreak)
+    harness.emit(LANE_BREAK)
     expect(harness.signals[0]?.aborted).toBe(true)
     expect(invalidated).toEqual(["sessions:reconnect_required"])
     expect(harness.snapshotRequests).toHaveLength(1)
@@ -119,7 +110,12 @@ describe("createFamilyIntake", () => {
     // A lane that opens while the read of the one before is in flight joins it.
     harness.lane()
     expect(harness.snapshotRequests).toHaveLength(2)
+    expect(harness.signals[1]?.aborted).toBe(false)
     harness.receiver.dispose()
+    expect(harness.signals[1]?.aborted).toBe(true)
+    harness.snapshotRequests[1]!.resolve({ snapshotPosition: 1 })
+    await Promise.resolve()
+    expect(harness.snapshots).toEqual([])
     // Disposal stops both registrations, so a later lane reads nothing.
     expect(harness.subscribers.size).toBe(0)
     expect(harness.lanes.listeners).toBe(0)
@@ -194,27 +190,17 @@ describe("createFamilyIntake", () => {
     harness.receiver.dispose()
   })
 
-  it("replays held patches in position order without a redundant gap read", async () => {
+  it("concurrent callers share one snapshot and replay out-of-order deliveries once even when duplicates exceed the hold limit", async () => {
     const harness = receiverHarness()
     const pending = harness.receiver.resnapshot("sessions")
-    for (const position of [12, 11]) {
-      harness.emit({ type: "patch", patch: { cursor: sessionCursor("s1"), position, prevPosition: position - 1, payload: { kind: "session.removed" } } })
-    }
-    harness.snapshotRequests[0]!.resolve({ snapshotPosition: 10 })
-    await pending
-    expect(harness.applied).toEqual([11, 12])
-    expect(harness.snapshotRequests).toHaveLength(1)
-    harness.receiver.dispose()
-  })
-
-  it("duplicate held deliveries do not consume the recovery budget", async () => {
-    const harness = receiverHarness()
-    const pending = harness.receiver.resnapshot("sessions")
-    const patch = { cursor: sessionCursor("s1"), position: 1, prevPosition: 0, payload: { kind: "session.removed" } } satisfies RuntimeUiPatch
-    for (let repeat = 0; repeat < 300; repeat += 1) harness.emit({ type: "patch", patch })
+    expect(harness.receiver.resnapshot("sessions")).toBe(pending)
+    const later = { cursor: sessionCursor("s1"), position: 2, prevPosition: 1, payload: { kind: "session.removed" } } satisfies RuntimeUiPatch
+    for (let repeat = 0; repeat < 300; repeat += 1) harness.emit({ type: "patch", patch: later })
+    harness.emit({ type: "patch", patch: { cursor: sessionCursor("s1"), position: 1, prevPosition: 0, payload: { kind: "session.removed" } } })
+    expect(harness.applied).toEqual([])
     harness.snapshotRequests[0]!.resolve({ snapshotPosition: 0 })
     await pending
-    expect(harness.applied).toEqual([1])
+    expect(harness.applied).toEqual([1, 2])
     expect(harness.snapshotRequests).toHaveLength(1)
     harness.receiver.dispose()
   })
@@ -271,43 +257,21 @@ describe("createFamilyIntake", () => {
     harness.receiver.dispose()
   })
 
-  it("applies an in-order accepted patch once and advances the held position", () => {
+  it("advances only the session domain and ignores redelivery without rereading", () => {
     const sequencer = createRuntimeUiPatchSequencer()
     const harness = receiverHarness()
+    const output = sequencer.publish({ cursor: outputCursor("s1"), payload: { kind: "output.delta", delta: { visibleMessageCount: 0, blocks: [] } } })
+    harness.emit({ type: "patch", patch: output })
+    expect(harness.applied).toEqual([])
+    expect(harness.snapshotRequests).toHaveLength(0)
     const first = sessionUpdate(sequencer, "s1")
     const second = sessionUpdate(sequencer, "s1")
 
     harness.emit({ type: "patch", patch: first })
     harness.emit({ type: "patch", patch: second })
-
+    harness.emit({ type: "patch", patch: second })
     expect(harness.applied).toEqual([first.position, second.position])
-    harness.receiver.dispose()
-  })
-
-  it("treats a stale patch as a no-op", () => {
-    const sequencer = createRuntimeUiPatchSequencer()
-    const harness = receiverHarness()
-    const patch = sessionUpdate(sequencer, "s1")
-
-    harness.emit({ type: "patch", patch })
-    harness.emit({ type: "patch", patch })
-
-    expect(harness.applied).toEqual([patch.position])
     expect(harness.snapshotRequests).toHaveLength(0)
-    harness.receiver.dispose()
-  })
-
-  it("starts exactly one async resnapshot for accepted patches with a bad prevPosition", () => {
-    const sequencer = createRuntimeUiPatchSequencer()
-    const harness = receiverHarness()
-    sessionUpdate(sequencer, "s1")
-    const gap = sessionUpdate(sequencer, "s1")
-
-    harness.emit({ type: "patch", patch: gap })
-    harness.emit({ type: "patch", patch: gap })
-
-    expect(harness.applied).toEqual([])
-    expect(harness.snapshotRequests).toHaveLength(1)
     harness.receiver.dispose()
   })
 
@@ -329,8 +293,6 @@ describe("createFamilyIntake", () => {
     expect(harness.signals[0]?.aborted).toBe(true)
     expect(harness.snapshotRequests).toHaveLength(2)
 
-    // Adopting the replacement snapshot applies later patches normally.
-    harness.snapshotRequests[1]!.resolve({ snapshotPosition: invalidation.position })
     harness.receiver.dispose()
   })
 
@@ -352,18 +314,6 @@ describe("createFamilyIntake", () => {
     harness.receiver.dispose()
   })
 
-  it("ignores unrelated domain patches before classification or resnapshot", () => {
-    const sequencer = createRuntimeUiPatchSequencer()
-    const harness = receiverHarness()
-    const patch = sequencer.publish({ cursor: outputCursor("s1"), payload: { kind: "output.delta", delta: { visibleMessageCount: 0, blocks: [] } } })
-
-    harness.emit({ type: "patch", patch })
-
-    expect(harness.applied).toEqual([])
-    expect(harness.snapshotRequests).toHaveLength(0)
-    harness.receiver.dispose()
-  })
-
   it("treats a cursor mismatch inside a cursor-scoped receiver as a gap", () => {
     const sequencer = createRuntimeUiPatchSequencer()
     const harness = receiverHarness({
@@ -378,7 +328,6 @@ describe("createFamilyIntake", () => {
   })
 
   it("reseeds from the lane's read before applying patches on the new baseline", async () => {
-    const order: string[] = []
     const harness = receiverHarness({ connectedScope: () => "sessions" })
     const before = { cursor: sessionCursor("s1"), prevPosition: 0, position: 1, payload: { kind: "session.removed" } } satisfies RuntimeUiPatch
     const after = { cursor: sessionCursor("s1"), prevPosition: 10, position: 11, payload: { kind: "session.removed" } } satisfies RuntimeUiPatch
@@ -386,25 +335,13 @@ describe("createFamilyIntake", () => {
     harness.emit({ type: "patch", patch: before })
     harness.lane()
     harness.emit({ type: "patch", patch: after })
+    harness.emit({ type: "patch", patch: after })
+    expect(harness.applied).toEqual([1])
+    expect(harness.snapshotRequests).toHaveLength(1)
     harness.snapshotRequests[0]!.resolve({ snapshotPosition: 10, cursors: [sessionCursor("s1")] })
     await Promise.resolve()
-    order.push(...harness.snapshots.map((snapshot) => `snapshot:${snapshot.snapshotPosition}`), `apply:${harness.applied.at(-1)}`)
-
     expect(harness.applied).toEqual([1, 11])
-    expect(order).toEqual(["snapshot:10", "apply:11"])
-    harness.receiver.dispose()
-  })
-
-  it("folds repeated gaps into the first unresolved snapshot request", () => {
-    const sequencer = createRuntimeUiPatchSequencer()
-    const harness = receiverHarness({ connectedScope: () => "sessions" })
-    sessionUpdate(sequencer, "s1")
-    const gap = sessionUpdate(sequencer, "s1")
-
-    harness.lane()
-    harness.emit({ type: "patch", patch: gap })
-    harness.emit({ type: "patch", patch: gap })
-
+    expect(harness.snapshots[0]?.snapshotPosition).toBe(10)
     expect(harness.snapshotRequests).toHaveLength(1)
     harness.receiver.dispose()
   })
@@ -414,6 +351,8 @@ describe("createFamilyIntake", () => {
     const staleAfterSnapshot = { cursor: sessionCursor("s1"), prevPosition: 1, position: 2, payload: { kind: "session.removed" } } satisfies RuntimeUiPatch
     const nextAfterSnapshot = { cursor: sessionCursor("s1"), prevPosition: 10, position: 11, payload: { kind: "session.removed" } } satisfies RuntimeUiPatch
 
+    harness.emit({ type: "patch", patch: staleAfterSnapshot })
+    expect(harness.snapshotRequests).toHaveLength(1)
     harness.emit({ type: "patch", patch: staleAfterSnapshot })
     harness.emit({ type: "patch", patch: nextAfterSnapshot })
 
@@ -425,22 +364,6 @@ describe("createFamilyIntake", () => {
 
     expect(harness.applied).toEqual([11])
     expect(harness.snapshotRequests).toHaveLength(1)
-    harness.receiver.dispose()
-  })
-
-  it("returns one awaitable request that resolves after held patches replay", async () => {
-    const harness = receiverHarness()
-    const pending = harness.receiver.resnapshot("sessions")
-    const duplicate = harness.receiver.resnapshot("sessions")
-    const patch = { cursor: sessionCursor("s1"), prevPosition: 10, position: 11, payload: { kind: "session.removed" } } satisfies RuntimeUiPatch
-
-    harness.emit({ type: "patch", patch })
-    expect(duplicate).toBe(pending)
-    expect(harness.applied).toEqual([])
-    harness.snapshotRequests[0]!.resolve({ snapshotPosition: 10, cursors: [sessionCursor("s1")] })
-    await pending
-
-    expect(harness.applied).toEqual([11])
     harness.receiver.dispose()
   })
 
@@ -502,7 +425,7 @@ describe("createFamilyIntake", () => {
           h.snapshotRequests[0]!.reject(RuntimeCallTimeout.forDeadline(5_000))
           await Promise.resolve()
           expect(jest.getTimerCount()).toBe(1)
-          if (boundary === "lane") h.emit(laneBreak)
+          if (boundary === "lane") h.emit(LANE_BREAK)
           else h.receiver.dispose()
           expect(jest.getTimerCount()).toBe(0)
           expect(h.snapshotRequests).toHaveLength(1)
@@ -519,7 +442,7 @@ describe("createFamilyIntake", () => {
     const harness = receiverHarness({ connectedScope: () => "sessions" })
 
     harness.lane()
-    harness.emit(laneBreak)
+    harness.emit(LANE_BREAK)
     harness.lane()
     harness.snapshotRequests[1]!.resolve({ snapshotPosition: 20, cursors: [sessionCursor("s1")] })
     await Promise.resolve()
@@ -528,18 +451,5 @@ describe("createFamilyIntake", () => {
 
     expect(harness.snapshots.map((snapshot) => snapshot.snapshotPosition)).toEqual([20])
     harness.receiver.dispose()
-  })
-
-  it("aborts in-flight snapshot work on disposal", async () => {
-    const harness = receiverHarness({ connectedScope: () => "sessions" })
-
-    harness.lane()
-    expect(harness.signals[0]!.aborted).toBe(false)
-    harness.receiver.dispose()
-    expect(harness.signals[0]!.aborted).toBe(true)
-    harness.snapshotRequests[0]!.resolve({ snapshotPosition: 1, cursors: [sessionCursor("s1")] })
-    await Promise.resolve()
-
-    expect(harness.snapshots).toEqual([])
   })
 })

@@ -57,12 +57,11 @@ it.each(["completed", "no_capture", "failed", "flush_failed"] as const)("publish
 })
 
 it.each([
-  ["a turn the model answered", "turn", { kind: "completed" }, [{ kind: "completed" }]],
-  ["a turn the content filter ended", "refused-turn", { kind: "completed" }, [{ kind: "refused" }]],
-  ["a run the provider's content refusal failed", "none", { kind: "api_error", message: "cyber_policy", recovery: { kind: "none" }, contentRefused: true }, [{ kind: "refused" }]],
-  ["a run another provider fault failed", "none", { kind: "api_error", message: "overloaded", recovery: { kind: "retry" } }, [{ kind: "failed", failure: "api_error" }]],
-  ["a run whose context overflowed", "none", { kind: "context_overflow" }, [{ kind: "failed", failure: "context_overflow" }]],
-  ["a run the caller stopped", "none", { kind: "aborted" }, []],
+  ["a turn the model answered", "turn", { kind: "completed" }, { kind: "completed" }],
+  ["a turn the content filter ended", "refused-turn", { kind: "completed" }, { kind: "refused" }],
+  ["a run the provider's content refusal failed", "none", { kind: "api_error", message: "cyber_policy", recovery: { kind: "none" }, contentRefused: true }, { kind: "refused" }],
+  ["a run another provider fault failed", "none", { kind: "api_error", message: "overloaded", recovery: { kind: "retry" } }, { kind: "failed", failure: "api_error" }],
+  ["a run the caller stopped", "none", { kind: "aborted" }, undefined],
 ] as const)("records how the turn of the chat ended: %s", async (_name, turnEnd, terminal, expected) => {
   const { lifecycle, resolvers, runnerOptions } = makeLifecycle()
   try {
@@ -72,13 +71,13 @@ it.each([
     if (turnEnd !== "none") await options.lifecycle?.onTurnEnded?.({ handoffWritten: false, turnCount: 1, ...(turnEnd === "refused-turn" ? { contentRefused: true } : {}) })
     resolvers[0]?.({ servedRequests: 0, durationMs: 1, terminal })
     await lifecycle.settle()
-    expect(lifecycle.lastTurnEnding).toEqual(expected.at(-1))
+    expect(lifecycle.lastTurnEnding).toEqual(expected)
   } finally {
     await lifecycle.terminateBackgroundWorks()
   }
 })
 
-it("records how the last turn of any chat ended until the chat accepts input", async () => {
+it("keeps the context overflow failure until the chat accepts input", async () => {
   const { lifecycle, resolvers, runnerOptions } = makeLifecycle()
   try {
     await lifecycle.enqueueInput("first")
@@ -132,7 +131,7 @@ it("refuses to seal while accepted input commits and refuses new input after sea
     expect(await sending).toBe("accepted")
     expect(seal("still unread")).toBe(false)
     const pending = options.lifecycle!.inputSource!.drainPending()
-    expect(JSON.stringify(pending)).toContain("already accepted")
+    expect(pending).toMatchObject({ kind: "message", origin: "human", text: "already accepted" })
     expect(options.runtimeSurfaces!.background!.tasks.assertHandoffReady()).toBeNull()
     expect(seal("incorporated")).toBe(true)
     expect(await controls.send("too late")).toBe("ended")

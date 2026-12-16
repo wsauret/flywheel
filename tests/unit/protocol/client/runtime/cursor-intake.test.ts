@@ -50,31 +50,17 @@ function harness(overrides: Partial<Parameters<typeof createCursorIntake>[0]> = 
     ...overrides,
   })
   const ids = (): string[] => applied.map(payloadId)
-  return { intake, applied, recovered, ids, elapseGapDeadline: () => fire?.() }
+  return { intake, recovered, ids, elapseGapDeadline: () => fire?.() }
 }
 
 describe("cursor intake", () => {
-  test("snapshot coverage accepts an earlier predecessor but still holds a genuinely missing patch", () => {
-    const h = harness()
-    h.intake.seed(2)
-    expect(h.intake.accept(patch(3, 1))).toBe("applied")
-    expect(h.intake.accept(patch(3, 1))).toBe("stale")
-    expect(h.ids()).toEqual(["b3"])
-    const missed = harness()
-    missed.intake.seed(2)
-    expect(missed.intake.accept(patch(5, 3))).toBe("gap")
-    expect(missed.intake.accept(patch(3, 1))).toBe("applied")
-    expect(missed.ids()).toEqual(["b3", "b5"])
-    expect(missed.intake.pendingCount).toBe(0)
-    expect(missed.recovered).toEqual([])
-  })
-
   test("seeding drains covered predecessors in publication order and discards covered patches", () => {
     const h = harness()
     h.intake.accept(patch(5, 3))
     h.intake.accept(patch(3, 1))
     h.intake.accept(patch(1, 0))
     h.intake.seed(2)
+    h.elapseGapDeadline()
     expect(h.ids()).toEqual(["b3", "b5"])
     expect(h.intake.heldPosition).toBe(5)
     expect(h.intake.pendingCount).toBe(0)
@@ -85,58 +71,28 @@ describe("cursor intake", () => {
     const h = harness()
     h.intake.seed(10)
     expect(h.intake.accept(patch(11, 0))).toBe("applied")
-    expect(h.ids()).toEqual(["b11"])
-  })
-
-  test("applies contiguous patches and advances the held position", () => {
-    const h = harness()
-    h.intake.seed(10)
-    expect(h.intake.accept(patch(11, 10))).toBe("applied")
     expect(h.intake.accept(patch(12, 11))).toBe("applied")
     expect(h.ids()).toEqual(["b11", "b12"])
     expect(h.intake.heldPosition).toBe(12)
   })
 
-  test("holds an out-of-order patch and replays it once the gap closes", () => {
-    const h = harness()
-    h.intake.seed(10)
-    // 12 arrives before 11. Applying it now would silently skip 11's content.
-    expect(h.intake.accept(patch(12, 11))).toBe("gap")
-    expect(h.ids()).toEqual([])
-    expect(h.intake.pendingCount).toBe(1)
-
-    expect(h.intake.accept(patch(11, 10))).toBe("applied")
-    // The held patch replays in position order.
-    expect(h.ids()).toEqual(["b11", "b12"])
-    expect(h.intake.heldPosition).toBe(12)
-    expect(h.intake.pendingCount).toBe(0)
-  })
-
-  test("replays a run of held patches in order, not arrival order", () => {
-    const h = harness()
-    h.intake.seed(10)
-    h.intake.accept(patch(14, 13))
-    h.intake.accept(patch(12, 11))
-    h.intake.accept(patch(13, 12))
-    expect(h.ids()).toEqual([])
-
-    h.intake.accept(patch(11, 10))
-    expect(h.ids()).toEqual(["b11", "b12", "b13", "b14"])
-    expect(h.intake.heldPosition).toBe(14)
-  })
-
-  test("reports each applied position after advancing, including sorted held drain", () => {
+  test("a snapshot-covered predecessor closes a gap, cancels recovery and advances each held position once in order", () => {
     const applied: Array<{ id: string; position: number; heldPosition: number | null }> = []
-    const intake = createCursorIntake({
-      cursor: CURSOR,
-      onApply: (delivered) => { applied.push({ id: payloadId(delivered.payload), position: delivered.position, heldPosition: intake.heldPosition }) },
-      onRecover: () => {},
+    const h = harness({
+      onApply: (delivered) => { applied.push({ id: payloadId(delivered.payload), position: delivered.position, heldPosition: h.intake.heldPosition }) },
     })
 
-    intake.accept(patch(13, 12))
-    intake.accept(patch(12, 11))
-    intake.seed(10)
-    intake.accept(patch(11, 10))
+    h.intake.seed(10)
+    expect(h.intake.accept(patch(13, 12))).toBe("gap")
+    h.intake.accept(patch(12, 11))
+    h.intake.accept(patch(12, 11))
+    expect(h.intake.pendingCount).toBe(2)
+    expect(applied).toEqual([])
+    expect(h.intake.accept(patch(11, 9))).toBe("applied")
+    expect(h.intake.accept(patch(11, 9))).toBe("stale")
+    expect(h.intake.pendingCount).toBe(0)
+    h.elapseGapDeadline()
+    expect(h.recovered).toEqual([])
 
     expect(applied).toEqual([
       { id: "b11", position: 11, heldPosition: 11 },
@@ -160,30 +116,12 @@ describe("cursor intake", () => {
     expect(h.intake.pendingCount).toBe(0)
   })
 
-  test("does not recover when the gap closed before the deadline", () => {
-    const h = harness()
-    h.intake.seed(10)
-    h.intake.accept(patch(12, 11))
-    h.intake.accept(patch(11, 10))
-    h.elapseGapDeadline()
-    expect(h.recovered.length).toBe(0)
-  })
-
   test("recovers when held patches overflow the bound", () => {
     const h = harness({ maxHeldPatches: 3 })
     h.intake.seed(10)
     for (let position = 12; position <= 15; position += 1) h.intake.accept(patch(position, position - 1))
     expect(h.recovered.length).toBe(1)
     expect(h.recovered[0]?.reason).toBe("held_overflow")
-  })
-
-  test("treats a runtime invalidation as recovery, not as an ordinary payload", () => {
-    const h = harness()
-    h.intake.seed(10)
-    h.intake.accept(invalidate(11, 10))
-    // An invalidation is not applied to resident state.
-    expect(h.ids()).toEqual([])
-    expect(h.recovered[0]?.reason).toBe("runtime_invalidated")
   })
 
   test("a lane break voids the cursor and asks for no read, and the next lane's seed anchors what arrived meanwhile", () => {
@@ -193,7 +131,7 @@ describe("cursor intake", () => {
     expect(h.intake.accept({ cursor: { scope: "workspace", domain: "runtime" }, position: 0, prevPosition: 0, payload: { kind: "runtime.invalidate", reason: "reconnect_required" } })).toBe("applied")
     expect(h.recovered).toEqual([])
     expect(h.intake.heldPosition).toBeNull()
-    h.intake.accept(patch(14, 13))
+    expect(h.intake.accept(patch(14, 13))).toBe("unseeded")
     h.intake.seed(13)
     expect(h.ids()).toEqual(["b11", "b14"])
   })
@@ -216,16 +154,6 @@ describe("cursor intake", () => {
     const foreign: RuntimeUiPatch = { ...patch(11, 10), cursor: { scope: "session", domain: "output", sessionId: "other" } }
     expect(h.intake.accept(foreign)).toBe("gap")
     expect(h.ids()).toEqual([])
-  })
-
-  test("a duplicate delivery of a held patch does not queue twice", () => {
-    const h = harness()
-    h.intake.seed(10)
-    h.intake.accept(patch(12, 11))
-    h.intake.accept(patch(12, 11))
-    expect(h.intake.pendingCount).toBe(1)
-    h.intake.accept(patch(11, 10))
-    expect(h.ids()).toEqual(["b11", "b12"])
   })
 
   test("recovers when a seed never arrives and held patches overflow", () => {
@@ -268,24 +196,6 @@ describe("cursor intake", () => {
     h.intake.abandonRead()
     h.elapseGapDeadline()
     expect(h.recovered.map((request) => request.reason)).toEqual(["gap_unclosed"])
-  })
-
-  test("does not ask for recovery when the seed arrives in time", () => {
-    const h = harness()
-    h.intake.accept(patch(11, 10))
-    h.intake.seed(10)
-    h.elapseGapDeadline()
-    expect(h.recovered.length).toBe(0)
-    expect(h.ids()).toEqual(["b11"])
-  })
-
-  test("reset drops resident position so the next seed re-anchors", () => {
-    const h = harness()
-    h.intake.seed(10)
-    h.intake.accept(patch(11, 10))
-    h.intake.reset()
-    expect(h.intake.heldPosition).toBe(null)
-    expect(h.intake.accept(patch(99, 98))).toBe("unseeded")
   })
 })
 

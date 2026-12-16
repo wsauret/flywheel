@@ -126,46 +126,27 @@ describe("capacity waits", () => {
     expect(ended).toEqual([])
     served?.()
 
-    asked.length = 0
-    onChange?.()
-    await Bun.sleep(0)
-    expect(asked.toSorted()).toEqual(["failing broken", "spent claude-opus-5.5"])
-    expect(ended).toEqual([])
-    serving.add("claude-opus-5.5")
-    onChange?.()
-    await Bun.sleep(0)
-    expect(ended).toEqual(["spent"])
-
-    for (const wait of [spent, failing, unnamed]) wait?.()
-    expect(onChange).toBeUndefined()
-    const later = waiter(ended, "later", "claude-sonnet-5.5")
-    await Bun.sleep(0)
-    expect(watches).toBe(2)
-    serving.add("claude-sonnet-5.5")
-    onChange?.()
-    await Bun.sleep(0)
-    expect(ended).toEqual(["spent", "later"])
-    later?.()
-    release()
-    waits.dispose()
-  })
-
-  test("end a wait only when its model changes from not serving to serving, so a wait that no shared limit holds, such as a lost connection, keeps waiting while its model serves (PI-MODEL-039)", async () => {
-    const waits = registerCapacityWaits(reader(), { reader: reader(), writer: writer() })
-    let onChange: (() => void) | undefined
-    const serving = new Set(["gpt-6-luna"])
-    const release = waits.wakeWhenServing({
-      watch: (listener) => { onChange = listener; return () => { onChange = undefined } },
-      serves: async (_sessionId, model) => serving.has(model),
-      servingKey: async () => "Personal",
-    })
     const change = async () => {
       onChange?.()
       await Bun.sleep(0)
     }
-    const ended: string[] = []
+    asked.length = 0
+    await change()
+    expect(asked.toSorted()).toEqual(["failing broken", "spent claude-opus-5.5"])
+    expect(ended).toEqual([])
+    serving.add("claude-opus-5.5")
+    await change()
+    expect(ended).toEqual(["spent"])
+
+    for (const wait of [spent, failing, unnamed]) wait?.()
+    expect(onChange).toBeUndefined()
+
+    // A lost connection restarts the watch while the model still serves.
+    // Only a subsequent transition back to serving ends that wait.
+    ended.length = 0
     const offline = waiter(ended, "offline", "gpt-6-luna")
     await Bun.sleep(0)
+    expect(watches).toBe(2)
     expect(ended).toEqual([])
     await change()
     await change()

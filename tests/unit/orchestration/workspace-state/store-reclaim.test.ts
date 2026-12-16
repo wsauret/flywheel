@@ -29,8 +29,10 @@ describe("Reclaim storage", () => {
     expect(sqliteTemporaryDirectory({})).toBe("/var/tmp")
   })
 
-  test("prunes and rebuilds a store no runtime has open, moves it to incremental mode, and builds the request-id index", async () => {
+  test("refuses an empty project, then prunes its legacy store and rebuilds it with incremental vacuum and a request-id index", async () => {
     const projectRoot = canonicalTestDirectory(temporary("flywheel-store-reclaim-"))
+    expect(await reclaimStoreExclusively(projectRoot)).toMatchObject({ kind: "refused", reason: "no-store" })
+
     const directories = testDirectories(projectRoot)
     const prepared = prepareWorkspaceState(directories)
     prepared.generation.release()
@@ -67,10 +69,5 @@ describe("Reclaim storage", () => {
     if (outcome.kind !== "reclaimed") throw new Error("not reclaimed")
     expect(outcome.afterBytes).toBeLessThan(outcome.beforeBytes / 2)
     expect(readStoreUsage(dbPath, 0)?.incremental).toBe(true)
-  })
-
-  test("refuses a project that holds no store and changes nothing", async () => {
-    const projectRoot = canonicalTestDirectory(temporary("flywheel-store-reclaim-empty-"))
-    expect(await reclaimStoreExclusively(projectRoot)).toMatchObject({ kind: "refused", reason: "no-store" })
   })
 })

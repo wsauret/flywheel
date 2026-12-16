@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { mkdir, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { applyControlUiSecurityHeaders } from "../../../../src/orchestration/app-service/account/web-serving/control-ui-csp"
 import { serveControlUiStatic as serveProjectPage } from "../../../../src/orchestration/app-service/account/web-serving/control-ui-static"
 import { temporaryDirectories } from "../../../helpers/directories"
 
@@ -32,40 +31,8 @@ function request(pathname: string, init?: RequestInit) {
   return new Request(`http://127.0.0.1${pathname}`, init)
 }
 
-describe("Control UI browser security", () => {
-  test("the policy allows only the served origin and its socket", () => {
-    const csp = applyControlUiSecurityHeaders(new Headers()).get("Content-Security-Policy")
-
-    expect(csp).toContain("script-src 'self'")
-    expect(csp).toContain("frame-ancestors 'none'")
-    expect(csp).toContain("connect-src 'self'")
-    expect(csp).not.toContain("ws:")
-    expect(csp).not.toContain("https://")
-    expect(csp).not.toContain("unsafe-eval")
-  })
-})
-
-describe("fixed-root SPA routing", () => {
-  test("only a read of a page address falls back to the SPA", async () => {
-    const root = await makeRoot()
-    const post = await serveControlUiStatic(request("/sessions/1", { method: "POST", headers: { Accept: "text/html" } }), resolved(root))
-
-    expect(post.status).toBe(404)
-  })
-
-  test("names a bundle file by the identity of the build it belongs to", async () => {
-    const root = await makeRoot()
-    const bare = await serveControlUiStatic(request(`/client/${identity}`, { headers: { Accept: "text/html" } }), resolved(root))
-    const malformed = await serveControlUiStatic(request("/client/not-an-identity/local/webview.js", { headers: { Accept: "application/json" } }), resolved(root))
-
-    expect(bare.status).toBe(200)
-    expect(await bare.text()).toContain("Flywheel")
-    expect(malformed.status).toBe(404)
-  })
-})
-
 describe("Bun Response static serving", () => {
-  test("serves a bundle under this runtime's identity with MIME, immutable cache, and security headers", async () => {
+  test("serves immutable bundles only at existing paths scoped to this runtime's identity", async () => {
     const root = await makeRoot()
     const response = await serveControlUiStatic(request(`/client/${identity}/local/webview.js`), resolved(root))
 
@@ -75,31 +42,37 @@ describe("Bun Response static serving", () => {
     expect(response.headers.get("last-modified")).not.toBeNull()
     expect(response.headers.get("x-content-type-options")).toBe("nosniff")
     expect(await response.text()).toBe("console.log('asset')")
-  })
 
-  test("answers 404 for a bundle under another identity or outside the identity path", async () => {
-    const root = await makeRoot()
     const stale = await serveControlUiStatic(request(`/client/${other}/local/webview.js`), resolved(root))
+    const malformed = await serveControlUiStatic(request("/client/not-an-identity/local/webview.js", { headers: { Accept: "application/json" } }), resolved(root))
     const bare = await serveControlUiStatic(request("/local/webview.js"), resolved(root))
     const missing = await serveControlUiStatic(request(`/client/${identity}/local/missing.js`, { headers: { Accept: "text/html" } }), resolved(root))
 
     expect(stale.status).toBe(404)
+    expect(malformed.status).toBe(404)
     expect(bare.status).toBe(404)
     expect(missing.status).toBe(404)
   })
 
-  test("serves the page from local/index.html without caching", async () => {
+  test("serves an uncached, project-scoped page with a same-origin security policy", async () => {
     const root = await makeRoot()
     const page = await serveControlUiStatic(request("/"), resolved(root))
 
     expect(page.status).toBe(200)
     expect(page.headers.get("content-type")).toBe("text/html; charset=utf-8")
     expect(page.headers.get("cache-control")).toBe("no-cache")
+    const csp = page.headers.get("content-security-policy")
+    expect(csp?.split(/;\s*/)).toEqual(expect.arrayContaining(["script-src 'self'", "frame-ancestors 'none'", "connect-src 'self'"]))
+    expect(csp).not.toContain("ws:")
+    expect(csp).not.toContain("https://")
+    expect(csp).not.toContain("unsafe-eval")
     const html = await page.text()
     expect(html).toContain("Flywheel")
-    expect(html).toContain(`data-input-scope="local:${Buffer.from("/project").toString("base64url")}"`)
+    // Inspect the raw tag before an HTML parser discards duplicate attributes.
+    const rootScopes = (body: string) => body.match(/<div\b[^>]*\sid="root"[^>]*>/)?.[0].match(/data-input-scope(?:="[^"]*")?/gi)
+    expect(rootScopes(html)).toEqual([`data-input-scope="local:${Buffer.from("/project").toString("base64url")}"`])
     const otherProject = await serveProjectPage(request("/"), resolved(root), "/other-project")
-    expect(await otherProject.text()).not.toContain(`data-input-scope="local:${Buffer.from("/project").toString("base64url")}"`)
+    expect(rootScopes(await otherProject.text())).toEqual([`data-input-scope="local:${Buffer.from("/other-project").toString("base64url")}"`])
   })
 
   test("supports HEAD and Last-Modified revalidation", async () => {
@@ -117,9 +90,11 @@ describe("Bun Response static serving", () => {
     expect(notModified.headers.get("last-modified")).toBe(lastModified)
   })
 
-  test("falls back to the SPA only for HTML clients and never for missing assets", async () => {
+  test("falls back to the SPA only for HTML reads of page addresses", async () => {
     const root = await makeRoot()
     const spa = await serveControlUiStatic(request("/sessions/1", { headers: { Accept: "text/html" } }), resolved(root))
+    const bare = await serveControlUiStatic(request(`/client/${identity}`, { headers: { Accept: "text/html" } }), resolved(root))
+    const post = await serveControlUiStatic(request("/sessions/1", { method: "POST", headers: { Accept: "text/html" } }), resolved(root))
     const nonHtml = await serveControlUiStatic(request("/sessions/1", { headers: { Accept: "application/json" } }), resolved(root))
     const asset = await serveControlUiStatic(request("/assets/missing.js", { headers: { Accept: "text/html" } }), resolved(root))
 
@@ -127,6 +102,9 @@ describe("Bun Response static serving", () => {
     expect(spa.headers.get("content-security-policy")).toContain("script-src 'self'")
     expect(spa.headers.get("cache-control")).toBe("no-cache")
     expect(await spa.text()).toContain("Flywheel")
+    expect(bare.status).toBe(200)
+    expect(await bare.text()).toContain("Flywheel")
+    expect(post.status).toBe(404)
     expect(nonHtml.status).toBe(404)
     expect(asset.status).toBe(404)
   })
@@ -145,7 +123,8 @@ describe("Bun Response static serving", () => {
   })
 
   test("preparing is retryable and failed is terminal", async () => {
-    const preparing = await serveControlUiStatic(request("/"), { kind: "preparing" })
+    const preparing = await serveControlUiStatic(request("/icon.svg", { headers: { Accept: "image/*" } }), { kind: "preparing" })
+    expect(preparing.headers.get("content-type")).toBe("text/plain; charset=utf-8")
     const failed = await serveControlUiStatic(request("/"), { kind: "failed", error: "the web client build exited 1" })
 
     expect(preparing.status).toBe(503)
@@ -174,9 +153,5 @@ describe("Bun Response static serving", () => {
     expect(failure).toContain("background:var(--fw-bg)")
     expect(failure).toContain('<p role="alert">the web client is not at /x/webview</p>')
     expect(failure).not.toContain('http-equiv="refresh"')
-
-    // A script or asset request keeps the plain answer.
-    const asset = await serveControlUiStatic(request("/icon.svg", { headers: { Accept: "image/*" } }), { kind: "preparing" })
-    expect(asset.headers.get("content-type")).toBe("text/plain; charset=utf-8")
   })
 })

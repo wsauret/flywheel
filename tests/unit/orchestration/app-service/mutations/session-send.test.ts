@@ -15,14 +15,13 @@ import { createMemoryStore } from "../../../workflows/vm/host-test-support.js"
 type SessionKind = "chat" | "subagent" | "workflow-agent"
 
 interface Sent {
-  readonly to: SessionKind | "workflow"
+  readonly to: SessionKind
   readonly sessionId: string
   readonly input: ChatInputLike
 }
 
 /** One runtime with a session of each kind, which records where each message went. */
 function runtime(kinds: { readonly [sessionId: string]: SessionKind }, overrides: {
-  readonly workflow?: WorkflowController["sendWorkflow"]
   readonly child?: SessionSendDeps["modules"]["send"]
   readonly chat?: SessionSendDeps["supervisor"]["sendChat"]
 } = {}) {
@@ -42,14 +41,15 @@ function runtime(kinds: { readonly [sessionId: string]: SessionKind }, overrides
       }),
     },
   }
-  const modules = workflowProtocol({ controller: {
+  return { deps, sent }
+}
+
+function sendDirection(sendWorkflow: WorkflowController["sendWorkflow"]) {
+  const routes = workflowProtocol({ controller: {
     ...workflowController(fakeSessionStore(new Map()), fakeManager()),
-    sendWorkflow: overrides.workflow ?? (async (sessionId, input) => {
-      sent.push({ to: "workflow", sessionId, input })
-      return { kind: "delivered", sessionId }
-    }),
+    sendWorkflow,
   } })
-  return { deps, sent, sendWorkflow: (input: string) => modules.mutate({ type: "workflow.send", workflowId: "flow", input }) }
+  return routes.mutate({ type: "workflow.send", workflowId: "flow", input: "continue" })
 }
 
 describe("session.send", () => {
@@ -92,29 +92,22 @@ describe("session.send", () => {
     expect(sent).toEqual([{ to: "subagent", sessionId: "child", input: image }])
   })
 
-  // A delivery that confirms nothing reports its receipt as absent, which
-  // the strict wire codec refuses unless the reply omits the key.
-  test.each(["delivered", "retained"] as const)("a %s workflow message without a receipt crosses the wire without a claim that a step read it", async (kind) => {
-    const { sendWorkflow } = runtime({}, { workflow: async (sessionId) => ({ kind, sessionId, confirmedSubmissionIds: undefined }) })
-    const result = await sendWorkflow("continue")
+  test.each([
+    ["delivered", ["local-1"]],
+    ["retained", undefined],
+  ] as const)("a %s workflow direction crosses the wire as acceptance without a member receipt", async (kind, confirmedSubmissionIds) => {
+    const result = await sendDirection(async (sessionId) => ({ kind, sessionId, confirmedSubmissionIds }))
     const codec = workflowsProtocol.mutations[0].result
 
-    expect(Schema.decodeUnknownSync(codec)(Schema.encodeSync(codec)(result))).toEqual({ ok: true })
-  })
-
-  test.each(["delivered", "retained"] as const)("a %s workflow direction reports acceptance without claiming a member read it", async (kind) => {
-    const { sendWorkflow } = runtime({}, { workflow: async (sessionId) => ({ kind, sessionId, confirmedSubmissionIds: ["local-1"] }) })
-    const result = await sendWorkflow("continue")
-    const codec = workflowsProtocol.mutations[0].result
     expect(Schema.decodeUnknownSync(codec)(Schema.encodeSync(codec)(result))).toEqual({ ok: true })
   })
 
   test("a workflow that cannot start again answers in the controller's words, apart from a running workflow that refused the message", async () => {
-    const failed = runtime({}, { workflow: async (sessionId) => ({ kind: "resume_failed", sessionId, message: "Workflow definition changed since the run started" }) })
-    expect(await failed.sendWorkflow("please continue")).toEqual({ ok: false, error: "Workflow definition changed since the run started" })
+    const failed = await sendDirection(async (sessionId) => ({ kind: "resume_failed", sessionId, message: "Workflow definition changed since the run started" }))
+    expect(failed).toEqual({ ok: false, error: "Workflow definition changed since the run started" })
 
-    const refused = runtime({}, { workflow: async (sessionId) => ({ kind: "not_delivered", sessionId }) })
-    expect(await refused.sendWorkflow("please continue")).toEqual({ ok: false, error: "The workflow did not accept this message." })
+    const refused = await sendDirection(async (sessionId) => ({ kind: "not_delivered", sessionId }))
+    expect(refused).toEqual({ ok: false, error: "The workflow did not accept this message." })
   })
 
   // PI-AGENT-027: an agent view's message is direction for that agent's

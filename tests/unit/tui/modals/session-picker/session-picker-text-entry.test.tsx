@@ -62,29 +62,31 @@ async function renderPickerFrame(field: { result: SessionPickerResult; filterQue
 }
 
 describe("session picker text entry", () => {
-  it("renders the caller-owned field presentation without a native input buffer", async () => {
-    const frame = await renderPickerFrame({ result: EMPTY_RESULT, filterQuery: "alpha", inputPresentation: presentation })
-    expect(frame).toContain("alpha")
-    const renameFrame = await renderPickerFrame({ result: EMPTY_RESULT, filterQuery: "", inputPresentation: presentation, renaming: true })
-    expect(renameFrame).toContain("Tab title (14 characters)")
-    expect(renameFrame).toContain("Description")
+  it("shows both rename fields and wraps whole hints in a narrow list", async () => {
     // A narrow list wraps the rename keys whole (PI-INTERACTION-190).
     const narrowRename = (await renderPickerFrame({ result: EMPTY_RESULT, filterQuery: "", inputPresentation: presentation, renaming: true, rowWidth: 40, height: 16 })).split("\n").map((line) => line.trim())
+    expect(narrowRename.join("\n")).toContain("Tab title (14 characters)")
+    expect(narrowRename.join("\n")).toContain("Description")
     expect(narrowRename).toContain("tab switch field · enter rename")
     expect(narrowRename).toContain("esc cancel")
   })
 
-  it("types every printable letter, j and k included, into the search field", async () => {
-    const field = createRoot((dispose) => {
-      const { hook, modals } = createModal({ sessions: [session({ id: "alpha", title: "Alpha" })] })
-      hook.openSessionsModal()
-      for (const name of ["j", "k", "h", "l"]) modals.input({ name, raw: name, sequence: name })
-      const typed = { result: hook.sessionModalResult(), filterQuery: hook.filterQuery(), inputPresentation: hook.inputPresentation() }
-      dispose()
-      return typed
+  it("types navigation keys into search and clears the query with ctrl+u without marking the matching chat", async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const { hook, modals, appService } = createModal({ sessions: [session({ id: "alpha", title: "jkhl notes" })] })
+        hook.openSessionsModal()
+        for (const name of ["j", "k", "h", "l"]) modals.input({ name, raw: name, sequence: name })
+        expect(hook.filterQuery()).toBe("jkhl")
+        const frame = await renderPickerFrame({ result: hook.sessionModalResult(), filterQuery: hook.filterQuery(), inputPresentation: hook.inputPresentation() })
+        expect(frame.split("\n")[0]).toContain("jkhl")
+        pressCtrl(modals, "u")
+        expect(hook.filterQuery()).toBe("")
+        expect(appService.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: "chat.mark_unread" }))
+      } finally {
+        dispose()
+      }
     })
-    const frame = await renderPickerFrame(field)
-    expect(frame).toContain("jkhl")
   })
 
   // An active chat that can resume offers every row action, so its footer
@@ -106,35 +108,23 @@ describe("session picker text entry", () => {
 
   // Each footer line wider than this list would be cut by the frame.
   it.each([
-    { width: 140, footer: [FULL_HINTS.join(" · ")] },
-    { width: 130, footer: [SHORT_HINTS.join(" · ")] },
-    { width: 67, footer: ["ctrl+d delete · ctrl+e rename · ctrl+y copy ID · ctrl+r resume", "ctrl+t unread · ctrl+x close chat · enter open · esc close"] },
-    { width: 40, footer: ["ctrl+d delete · ctrl+e rename", "ctrl+y copy ID · ctrl+r resume", "ctrl+t unread · ctrl+x close chat", "enter open · esc close"] },
-  ])("shows every row action and the list keys whole in a $width column footer", async ({ width, footer }) => {
-    const lines = (await renderPickerFrame({ ...activeChatField(), rowWidth: width })).split("\n").map((line) => line.trim())
-    expect(lines.filter((line) => line.includes("ctrl+") || line.includes("esc close"))).toEqual([...footer])
-  })
-
-  it("shrinks the list by the footer lines so the footer stays inside the pane", async () => {
-    const listAndLastLine = async (width: number) => {
-      const lines = (await renderPickerFrame({ ...activeChatField(20), rowWidth: width, height: 14 })).split("\n").map((line) => line.trim())
-      return { list: lines.filter((line) => /Chat \d+/.test(line)).length, last: lines.findLast((line) => line !== "") }
-    }
-    const oneLine = await listAndLastLine(140)
-    const fourLines = await listAndLastLine(40)
-    expect(oneLine).toEqual({ list: 10, last: FULL_HINTS.join(" · ") })
-    expect(fourLines).toEqual({ list: 7, last: "enter open · esc close" })
+    { width: 140, visible: 10, footer: [FULL_HINTS.join(" · ")] },
+    { width: 130, visible: 10, footer: [SHORT_HINTS.join(" · ")] },
+    { width: 67, visible: 9, footer: ["ctrl+d delete · ctrl+e rename · ctrl+y copy ID · ctrl+r resume", "ctrl+t unread · ctrl+x close chat · enter open · esc close"] },
+    { width: 40, visible: 7, footer: ["ctrl+d delete · ctrl+e rename", "ctrl+y copy ID · ctrl+r resume", "ctrl+t unread · ctrl+x close chat", "enter open · esc close"] },
+  ])("reserves room for all footer actions at $width columns", async ({ width, footer, visible }) => {
+    const lines = (await renderPickerFrame({ ...activeChatField(20), rowWidth: width, height: 14 })).trimEnd().split("\n").map((line) => line.trim())
+    expect(lines.filter((line) => /Chat \d+/.test(line))).toHaveLength(visible)
+    expect(lines.slice(-footer.length)).toEqual([...footer])
   })
 
   // A row with fewer actions keeps the footer height, so the list does not
   // resize as the cursor moves between rows.
   it("keeps the list height when the selected row offers fewer actions", async () => {
-    const listLines = async (field: ReturnType<typeof activeChatField>) =>
-      (await renderPickerFrame({ ...field, rowWidth: 40, height: 14 })).split("\n").filter((line) => /Chat \d+/.test(line)).length
-    const full = activeChatField(20)
     const fewer = activeChatField(20, false)
-    expect(fewer.actions.length).toBeLessThan(full.actions.length)
-    expect(await listLines(fewer)).toBe(await listLines(full))
+    expect(fewer.actions.map((action) => action.label)).not.toContain("resume")
+    const lines = (await renderPickerFrame({ ...fewer, rowWidth: 40, height: 14 })).split("\n")
+    expect(lines.filter((line) => /Chat \d+/.test(line))).toHaveLength(7)
   })
 
   // Stacked below 120 columns, the list pane takes the lines its footer
@@ -179,16 +169,4 @@ describe("session picker text entry", () => {
     }
   })
 
-  it("deletes to the line start with ctrl+u in the search field and marks no chat", () => {
-    createRoot((dispose) => {
-      const { hook, modals, appService } = createModal({ sessions: [session({ id: "alpha", title: "Alpha" })] })
-      hook.openSessionsModal()
-      for (const name of ["a", "l", "p"]) modals.input({ name, raw: name, sequence: name })
-      expect(hook.filterQuery()).toBe("alp")
-      pressCtrl(modals, "u")
-      expect(hook.filterQuery()).toBe("")
-      expect(appService.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: "chat.mark_unread" }))
-      dispose()
-    })
-  })
 })

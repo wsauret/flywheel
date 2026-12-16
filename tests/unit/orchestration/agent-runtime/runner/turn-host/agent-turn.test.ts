@@ -75,7 +75,7 @@ describe("runAgentTurn", () => {
     }
   })
   it("records a local persistence refusal once in the transcript without provider recovery or a refusal toast", async () => {
-    const diagnostic = spyOn(DebugLog, "record")
+    using diagnostic = spyOn(DebugLog, "record")
     const error = new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 }, "preparation")
     const ctx = createMockContext(Promise.reject(error))
     const notices: SessionNoticeOperation[] = []
@@ -91,7 +91,6 @@ describe("runAgentTurn", () => {
     expect(contexts.settled).toEqual([ctx])
     await runAgentTurn({ createContext: () => createMockContext({ servedRequests: 0, durationMs: 0, terminal: { kind: "completed" } }), message: "done", resilience })
     expect(diagnostic.mock.calls.filter(([record]) => record.type === "runtime.persistence_write.refused")).toHaveLength(1)
-    diagnostic.mockRestore()
   })
   it("keeps one transcript explanation after the subscriber observes the refusal before the terminal", async () => {
     const bus = new EventBus()
@@ -140,6 +139,8 @@ describe("runAgentTurn", () => {
   it("continues the turn's call budget in each recovered run, also after a run that rejected, and serves its progress to recovery", async () => {
     const prior: number[] = []
     const served: number[] = []
+    const created: Agent[] = []
+    const contexts = settledContexts()
     const runs: Array<{ requests: number; served: number; done: Promise<AgentRunResult> }> = [
       { requests: 2, served: 1, done: Promise.reject(new Error("usage ledger append failed")) },
       { requests: 3, served: 0, done: Promise.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "transient_disconnect", message: "socket closed" } }) },
@@ -150,13 +151,21 @@ describe("runAgentTurn", () => {
         prior.push(run.priorLLMCalls)
         const next = runs[prior.length - 1]!
         Object.assign(run.tally, { requests: next.requests, served: next.served })
-        return createMockContext(next.done)
+        const ctx = createMockContext(next.done)
+        created.push(ctx)
+        return ctx
       },
       message: "work",
-      resilience: { recover: async (_failure, servedRequests) => { served.push(servedRequests); return {} } },
+      onContextSettled: contexts.onContextSettled,
+      resilience: { recover: async (failure, servedRequests) => {
+        if (!served.length) expect(failure).toEqual({ kind: "api_error", message: "usage ledger append failed", recovery: { kind: "retry" } })
+        served.push(servedRequests)
+        return {}
+      } },
     })
     expect(prior).toEqual([0, 2, 5])
     expect(served).toEqual([1, 0])
+    expect(contexts.settled).toEqual(created)
     expect(result.terminal).toEqual({ kind: "completed" })
   })
   it("preserves an unowned runtime AbortError as an aborted turn and settles once", async () => {
@@ -170,25 +179,6 @@ describe("runAgentTurn", () => {
     expect(result.terminal).toEqual({ kind: "aborted" });
     expect(contexts.settled).toHaveLength(1);
   });
-  it("calls createContext and sends the message", async () => {
-    const expectedResult: AgentRunResult = { servedRequests: 0, durationMs: 100, terminal: { kind: "completed" } }
-    const ctx = createMockContext(expectedResult)
-    const createContext = mock(() => ctx)
-    const contexts = settledContexts()
-
-    const agentResult = await runAgentTurn({
-      createContext,
-      message: "hello",
-      resilience: { setConnectionState: () => {}, pushSystemMessage: () => {} },
-      onContextSettled: contexts.onContextSettled,
-    })
-
-    expect(createContext).toHaveBeenCalledTimes(1)
-    expect(ctx.sendCalled).toEqual(["hello"])
-    expect(contexts.settled).toEqual([ctx])
-    expect(agentResult).toEqual(expectedResult)
-  })
-
   it("returns transient_disconnect without rebuilding the outer turn", async () => {
     const firstCtx = createMockContext({ servedRequests: 0, durationMs: 50, terminal: { kind: "transient_disconnect", message: "stream died" } })
     const createContextCalls: Array<{ resumeId: string | undefined; isRetry: boolean }> = []
@@ -210,22 +200,6 @@ describe("runAgentTurn", () => {
     expect(agentResult.terminal).toEqual({ kind: "transient_disconnect", message: "stream died" })
     expect(firstCtx.sendCalled).toEqual(["original"])
     expect(createContextCalls).toEqual([{ resumeId: "resume-id", isRetry: false }])
-  })
-
-  it("settles the context even when ctx.done rejects", async () => {
-    const ctx = createMockContext(Promise.reject(new Error("stream died")))
-    const createContext = mock(() => ctx)
-    const contexts = settledContexts()
-
-    const agentResult = await runAgentTurn({
-      createContext,
-      message: "hello",
-      resilience: { setConnectionState: () => {}, pushSystemMessage: () => {} },
-      onContextSettled: contexts.onContextSettled,
-    })
-
-    expect(contexts.settled).toEqual([ctx])
-    expect(agentResult.terminal.kind).toBe("api_error")
   })
 
   it("lets an exhausted handoff correction escape, not as a provider api_error, and still settles the context", async () => {
@@ -251,40 +225,24 @@ describe("runAgentTurn", () => {
     expect(agentResult.terminal.kind).toBe("aborted")
   })
 
-  it("applies classifyResult to the run result", async () => {
+  it("reports the classified failure to the person instead of the original success", async () => {
     const ctx = createMockContext({ servedRequests: 0, durationMs: 100, terminal: { kind: "completed" } })
-    const classifyResult = mock((result: AgentRunResult): AgentRunResult => {
-      return {
-        ...result,
-        terminal: { kind: "api_error", message: "sentinel", recovery: { kind: "none" } },
-      }
-    })
+    const pushSystemMessage = mock((_message: string, _level?: "info" | "error") => {})
+    const classifyResult = mock((result: AgentRunResult): AgentRunResult => ({
+      ...result,
+      terminal: { kind: "api_error", message: "401", recovery: { kind: "none" } },
+    }))
 
     const agentResult = await runAgentTurn({
       createContext: () => ctx,
       message: "hello",
-      resilience: { setConnectionState: () => {}, pushSystemMessage: () => {} },
+      resilience: { pushSystemMessage },
       classifyResult,
     })
 
     expect(classifyResult).toHaveBeenCalledTimes(1)
-    expect(agentResult.terminal).toEqual({ kind: "api_error", message: "sentinel", recovery: { kind: "none" } })
-  })
-
-  it("passes terminal failures to resilience", async () => {
-    const messages: Array<{ message: string; level: "info" | "error" | undefined }> = []
-    const ctx = createMockContext({ servedRequests: 0, durationMs: 0, terminal: { kind: "api_error", message: "401", recovery: { kind: "none" } } })
-
-    await runAgentTurn({
-      createContext: () => ctx,
-      message: "hi",
-      resilience: {
-        setConnectionState: () => {},
-        pushSystemMessage: (message, level) => { messages.push({ message, level }) },
-      },
-    })
-
-    expect(messages).toEqual([{ message: "Model request failed. The provider rejected the request. Send a message to retry. Provider detail: 401", level: "error" }])
+    expect(agentResult.terminal).toEqual({ kind: "api_error", message: "401", recovery: { kind: "none" } })
+    expect(pushSystemMessage.mock.calls).toEqual([["Model request failed. The provider rejected the request. Send a message to retry. Provider detail: 401", "error"]])
   })
 
   it("sends a typed wake so a respawned runner loop starts without a message", async () => {

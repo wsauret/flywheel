@@ -91,9 +91,9 @@ it.each([3, 30])("materializes one newest child for each card change with %s ear
   } finally { await cache.dispose() }
 })
 
-it("reads every child session its cards link in a fixed number of reads, not in reads for each child", async () => {
+it("reads only the selected card's operation history in a fixed number of requests regardless of sibling count", async () => {
   // A chat with hundreds of subagents opens through the state Worker, where each read is a round trip.
-  async function readsFor(children: number): Promise<number> {
+  async function readsFor(children: number, selected: number): Promise<number> {
     const { sessionId, conversationId } = await createChat()
     const tree = await tryOpenConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
     if (!tree) throw new Error("Missing parent conversation")
@@ -116,8 +116,9 @@ it("reads every child session its cards link in a fixed number of reads, not in 
       appendSessionFact(childSessionId, { type: "tool.input.completed", version: 1, actor: "agent", payload: {
         toolUseId: `${childSessionId}-read`, toolName: "read", input: { path: "a" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
       } })
+      // The card must measure the single recorded operation, not trust the run summary.
       appendSessionFact(childSessionId, { type: "subagent.completed", version: 5, actor: "flywheel", payload: {
-        childRunId: id, status: "completed", isError: false, durationMs: 10, totalTokens: 20, toolUses: 1, result: "Done", resultBytes: 4, resultSha256: "sha", resultPreview: "Done",
+        childRunId: id, status: "completed", isError: false, durationMs: 10, totalTokens: 20, toolUses: 9, result: "Done", resultBytes: 4, resultSha256: "sha", resultPreview: "Done",
       } })
     }
     tree.dispose()
@@ -125,13 +126,23 @@ it("reads every child session its cards link in a fixed number of reads, not in 
     const cache = createTranscriptProjectionCache({ reader: counted, projectionReader: counted, sessionStore: { get: () => undefined }, projectRoot: baseDir })
     try {
       const history = await cache.read(sessionId, conversationId, baseDir)
-      const card = await history?.readBlock(history.indexOf("tool:dispatch-0"))
+      const cardId = `tool:dispatch-${selected}`
+      const card = await history?.readBlock(history.indexOf(cardId))
       expect(card).toMatchObject({ kind: "agentGroup", status: "completed", totalToolCount: 1 })
-      expect((await history?.groupChildren("tool:dispatch-0"))?.blockCount).toBe(1)
-      return take().length
+      expect((await history?.groupChildren(cardId))?.blockCount).toBe(1)
+      const requests = take()
+      const histories = new Set<string>()
+      for (const { query } of requests) {
+        if (!query?.types?.includes("tool.input.completed")) continue
+        for (const id of query.aggregateIds ?? (query.aggregateId ? [query.aggregateId] : [])) {
+          if (id !== `session:${sessionId}`) histories.add(id)
+        }
+      }
+      expect([...histories]).toEqual([`session:${sessionId}-child-${selected}`])
+      return requests.length
     } finally { await cache.dispose() }
   }
-  expect(await readsFor(6)).toBe(await readsFor(1))
+  expect(await readsFor(6, 2)).toBe(await readsFor(1, 0))
 })
 
 it("advances a resident transcript through each move of its chat with reads that grow with neither history nor moves", async () => {

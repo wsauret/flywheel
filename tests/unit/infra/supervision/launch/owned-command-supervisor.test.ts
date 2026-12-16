@@ -141,21 +141,9 @@ describe("owned command supervisor argv", () => {
     expect(parseCommandSupervisorArgv(argv)).toEqual({ ...POLICY, command: ["bash", "--login", "--", "-c"] })
   })
 
-  test("round-trips strict natural-exit settlement", () => {
-    const policy = { ...POLICY, onPayloadExit: "end-descendants" } as const
-    expect(parseCommandSupervisorArgv(commandSupervisorArgv(["true"], policy))).toEqual({ ...policy, command: ["true"] })
-  })
-
   test("round-trips a stop hold", () => {
     const policy = { ...POLICY, stopHold: { path: join(sep, "config", ".oauth_refresh.lock"), boundMs: 35_000 } } as const
     expect(parseCommandSupervisorArgv(commandSupervisorArgv(["claude"], policy))).toEqual({ ...policy, command: ["claude"] })
-  })
-
-  test("round-trips EOF stdin independently of handover", () => {
-    const policy = { ...POLICY, stdin: "ignore", handover: true } as const
-    expect(parseCommandSupervisorArgv(commandSupervisorArgv(["grep", "pattern"], policy))).toEqual({
-      ...policy, command: ["grep", "pattern"],
-    })
   })
 
   test("round-trips persistent lifetime without a guardian", () => {
@@ -316,6 +304,7 @@ describe("owned command supervisor", () => {
     probe.say("go")
     expect(await run).toEqual({ code: 0, signal: null })
     expect(probe.events).toContain(`start ${expected}`)
+    expect(probe.signals).toEqual([])
   })
 
   describe("the record of what the payload used", () => {
@@ -384,16 +373,6 @@ describe("owned command supervisor", () => {
     expect(outcome).toEqual({ code: OWNERSHIP_REFUSED_EXIT_CODE, signal: null })
   })
 
-  test("settles as soon as the payload exits and leaves nothing behind", async () => {
-    const probe = supervisorProbe()
-    const run = runCommandSupervisor(probe.host, POLICY.killGraceMs)
-
-    probe.exitTarget(0, null)
-
-    expect(await run).toEqual({ code: 0, signal: null })
-    expect(probe.signals).toEqual([])
-  })
-
   test("empties the container when the payload exits while a descendant holds it", async () => {
     const probe = supervisorProbe({ descendants: 1 })
     const run = runCommandSupervisor(probe.host, POLICY.killGraceMs)
@@ -438,9 +417,9 @@ describe("owned command supervisor", () => {
     expect(probe.reached.every((view) => view === "ending")).toBe(true)
   })
 
-  test("release does not produce an immediate supervisor outcome", async () => {
-    const probe = supervisorProbe()
-    const run = runCommandSupervisor(probe.host, POLICY.killGraceMs)
+  test("release keeps the payload running and retries settlement after its natural exit", async () => {
+    const probe = supervisorProbe({ descendants: 1, descendantsTake: "nothing" })
+    const run = runCommandSupervisor(probe.host, 2)
     let settled = false
     void run.then(() => { settled = true })
 
@@ -451,17 +430,7 @@ describe("owned command supervisor", () => {
     expect(probe.signals).toEqual([])
 
     probe.exitTarget(0, null)
-    expect(await run).toEqual({ code: 0, signal: null })
-  })
-
-  test("released natural exit retries settlement until emptiness is proven", async () => {
-    const probe = supervisorProbe({ descendants: 1, descendantsTake: "nothing" })
-    const run = runCommandSupervisor(probe.host, POLICY.killGraceMs)
-    let settled = false
-    void run.then(() => { settled = true })
-    probe.release()
-    probe.exitTarget(0, null)
-    await probe.waitForSignals(2)
+    await probe.waitForSignals(4)
 
     expect(settled).toBe(false)
 
@@ -506,36 +475,13 @@ describe("owned command supervisor", () => {
     }
   })
 
-  test("persistent release does not repeat an unsettled stop", async () => {
-    const probe = supervisorProbe({ descendants: 1, descendantsTake: "nothing" })
-    const run = runCommandSupervisor(probe.host, 2)
-
-    try {
-      probe.requestStop()
-      await probe.waitForSignals(2)
-      probe.release()
-
-      const next = await Promise.race([
-        run.then(() => "released" as const),
-        probe.waitForSignals(4).then(() => "signaled" as const),
-      ])
-      expect(next).toBe("released")
-      expect(await run).toEqual({ code: null, signal: null })
-    } finally {
-      probe.exitTarget(0, null)
-      probe.emptyContainer()
-      await run
-    }
-  })
-
-  test("ends the container when control is lost while the payload still runs", async () => {
+  test("an explicit stop escalates against the whole launch and reports the payload signal", async () => {
     const probe = supervisorProbe({ descendants: 1, descendantsTake: "SIGKILL" })
     const run = runCommandSupervisor(probe.host, POLICY.killGraceMs)
 
     probe.requestStop()
-    await Bun.sleep(5)
-    // The escalation is what removes the payload, and its death is reported as
-    // the container's own status.
+    await probe.waitForSignals(1)
+    // The payload dies during the grace period, but its descendant needs KILL.
     probe.exitTarget(null, "SIGKILL")
 
     expect(await run).toEqual({ code: null, signal: "SIGKILL" })

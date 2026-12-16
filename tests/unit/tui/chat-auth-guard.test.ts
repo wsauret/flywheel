@@ -48,11 +48,12 @@ function createHarness(overrides: { showToast?: CommandDeps["showToast"]; openAu
 }
 
 describe("chat input — auth guard", () => {
-  it("blocks chat send with a toast and opens auth modal when no providers configured", () => {
+  it("opens auth for a blocked send and accepts the retry once a provider is usable", () => {
+    const [providerSetup, setProviderSetup] = createSignal<ProviderSetup>("none")
     const showToast = mock((_toast: { message: string; variant: string }) => {})
     const openAuthModal = mock(() => {})
     const sendMessage = mock(async () => {})
-    const { handleComposerSubmit } = createHarness({ showToast, openAuthModal, sendMessage, providerSetup: () => "none" })
+    const { handleComposerSubmit } = createHarness({ showToast, openAuthModal, sendMessage, providerSetup })
 
     const accepted = handleComposerSubmit("hello there")
 
@@ -62,17 +63,11 @@ describe("chat input — auth guard", () => {
     expect(showToast).toHaveBeenCalledTimes(1)
     expect(showToast.mock.calls[0]?.[0].variant).toBe("warning")
     expect(showToast.mock.calls[0]?.[0].message).toContain("/auth")
-  })
 
-  it("does not block when at least one provider is configured", () => {
-    const sendMessage = mock(async () => {})
-    const openAuthModal = mock(() => {})
-    const { handleComposerSubmit } = createHarness({ sendMessage, openAuthModal, providerSetup: () => "usable" })
-
-    handleComposerSubmit("hello there")
-
+    setProviderSetup("usable")
+    expect(handleComposerSubmit("hello there")).toBe(true)
     expect(sendMessage).toHaveBeenCalledTimes(1)
-    expect(openAuthModal).not.toHaveBeenCalled()
+    expect(openAuthModal).toHaveBeenCalledTimes(1)
   })
 
   it("decides a send made before the provider list is known once the list arrives empty", async () => {
@@ -152,7 +147,7 @@ describe("chat input — auth guard", () => {
     expect(sendMessage).toHaveBeenCalledTimes(1)
   })
 
-  it("keeps input pending and opens consent review before starting a model turn", () => {
+  it("requires consent for a model turn but keeps local commands available during review", () => {
     const sendMessage = mock(async () => {})
     const openSubscriptionSpendReview = mock(() => true)
     const { handleComposerSubmit } = createHarness({ sendMessage, openSubscriptionSpendReview })
@@ -160,13 +155,9 @@ describe("chat input — auth guard", () => {
     expect(handleComposerSubmit("hello there")).toBe(false)
     expect(openSubscriptionSpendReview).toHaveBeenCalledTimes(1)
     expect(sendMessage).not.toHaveBeenCalled()
-  })
-
-  it("keeps local commands available while paid review is pending", () => {
-    const openSubscriptionSpendReview = mock(() => true)
-    const { handleComposerSubmit } = createHarness({ openSubscriptionSpendReview })
 
     expect(handleComposerSubmit("/status")).toMatchObject({ accepted: expect.any(Promise) })
-    expect(openSubscriptionSpendReview).not.toHaveBeenCalled()
+    expect(openSubscriptionSpendReview).toHaveBeenCalledTimes(1)
+    expect(sendMessage).not.toHaveBeenCalled()
   })
 })

@@ -136,7 +136,7 @@ function snapshotToken(result_: McpCallResult): string {
 }
 
 describe("iOS simulator service", () => {
-  test("shares one MCP-mode backend across snapshot and token-bound tap with the pinned environment", async () => {
+  test("discovers schemas and permits only the latest snapshot token once on one pinned MCP backend", async () => {
     const calls: Array<{ name: string; arguments: ToolArguments }> = []
     const { service, launches, closes } = simulator({
       call: async (name, arguments_) => {
@@ -144,43 +144,6 @@ describe("iOS simulator service", () => {
         return name === "snapshot_ui"
           ? result({ structuredContent: { capture: { screenHash: "screen-a" } } })
           : result()
-      },
-    })
-
-    const snapshot = await service.execute({ kind: "call", workflow: "ui-automation", action: "snapshot-ui", mcpName: "snapshot_ui", arguments: { simulatorId: "device-1" } })
-    const token = snapshotToken(snapshot)
-    await service.execute({
-      kind: "call",
-      workflow: "ui-automation",
-      action: "tap",
-      mcpName: "tap",
-      snapshotToken: token,
-      arguments: { simulatorId: "device-1", elementRef: "e1" },
-    })
-
-    expect(launches).toHaveLength(1)
-    expect(launches[0]).toMatchObject({
-      command: [process.execPath, expect.stringContaining("xcodebuildmcp"), "mcp"],
-      env: expect.objectContaining({
-        XCODEBUILDMCP_SENTRY_DISABLED: "true",
-        XCODEBUILDMCP_ENABLED_WORKFLOWS: "simulator,simulator-management,ui-automation",
-        XCODEBUILDMCP_DISABLE_SESSION_DEFAULTS: "true",
-      }),
-    })
-    expect(calls).toEqual([
-      { name: "snapshot_ui", arguments: { simulatorId: "device-1" } },
-      { name: "tap", arguments: { simulatorId: "device-1", elementRef: "e1" } },
-    ])
-    await service.dispose()
-    expect(closes()).toBe(1)
-  })
-
-  test("discovers public schemas and rejects superseded snapshot tokens across callers", async () => {
-    const calls: string[] = []
-    const { service } = simulator({
-      call: async (name) => {
-        calls.push(name)
-        return result({ structuredContent: { capture: { screenHash: name } } })
       },
     })
 
@@ -198,9 +161,9 @@ describe("iOS simulator service", () => {
       ]),
     })
 
-    const first = await service.execute({ kind: "call", workflow: "ui-automation", action: "snapshot-ui", mcpName: "snapshot_ui", arguments: {} })
+    const first = await service.execute({ kind: "call", workflow: "ui-automation", action: "snapshot-ui", mcpName: "snapshot_ui", arguments: { simulatorId: "device-1" } })
     const firstToken = snapshotToken(first)
-    const second = await service.execute({ kind: "call", workflow: "ui-automation", action: "snapshot-ui", mcpName: "snapshot_ui", arguments: {} })
+    const second = await service.execute({ kind: "call", workflow: "ui-automation", action: "snapshot-ui", mcpName: "snapshot_ui", arguments: { simulatorId: "device-1" } })
     const secondToken = snapshotToken(second)
     expect(secondToken).not.toBe(firstToken)
 
@@ -212,7 +175,7 @@ describe("iOS simulator service", () => {
       snapshotToken: firstToken,
       arguments: { elementRef: "e1" },
     })).rejects.toThrow("snapshot token is stale")
-    expect(calls).toEqual(["snapshot_ui", "snapshot_ui"])
+    expect(calls.map(({ name }) => name)).toEqual(["snapshot_ui", "snapshot_ui"])
 
     await service.execute({
       kind: "call",
@@ -220,9 +183,8 @@ describe("iOS simulator service", () => {
       action: "tap",
       mcpName: "tap",
       snapshotToken: secondToken,
-      arguments: { elementRef: "e1" },
+      arguments: { simulatorId: "device-1", elementRef: "e1" },
     })
-    expect(calls).toEqual(["snapshot_ui", "snapshot_ui", "tap"])
     await expect(service.execute({
       kind: "call",
       workflow: "ui-automation",
@@ -231,7 +193,22 @@ describe("iOS simulator service", () => {
       snapshotToken: secondToken,
       arguments: { elementRef: "e1" },
     })).rejects.toThrow("fresh snapshot")
+    expect(launches).toHaveLength(1)
+    expect(launches[0]).toMatchObject({
+      command: [process.execPath, expect.stringContaining("xcodebuildmcp"), "mcp"],
+      env: expect.objectContaining({
+        XCODEBUILDMCP_SENTRY_DISABLED: "true",
+        XCODEBUILDMCP_ENABLED_WORKFLOWS: "simulator,simulator-management,ui-automation",
+        XCODEBUILDMCP_DISABLE_SESSION_DEFAULTS: "true",
+      }),
+    })
+    expect(calls).toEqual([
+      { name: "snapshot_ui", arguments: { simulatorId: "device-1" } },
+      { name: "snapshot_ui", arguments: { simulatorId: "device-1" } },
+      { name: "tap", arguments: { simulatorId: "device-1", elementRef: "e1" } },
+    ])
     await service.dispose()
+    expect(closes()).toBe(1)
   })
 
   test("coordinate, key, and simulator display actions invalidate the current snapshot token", async () => {
@@ -272,7 +249,7 @@ describe("iOS simulator service", () => {
     await service.dispose()
   })
 
-  test("device-point taps invalidate the current semantic snapshot token", async () => {
+  test("device-point taps at the left and bottom limits invalidate the current semantic snapshot token", async () => {
     const calls: string[] = []
     const { service, pointTaps } = simulator({
       call: async (name) => {
@@ -296,7 +273,7 @@ describe("iOS simulator service", () => {
       workflow: "ui-automation",
       action: "tap-point",
       mcpName: "flywheel_tap_point",
-      arguments: { simulatorId: "F9CD63C0-F6CE-49FD-9434-AC90845999CD", x: 31, y: 88 },
+      arguments: { simulatorId: "F9CD63C0-F6CE-49FD-9434-AC90845999CD", x: 0, y: 3_000 },
     })
     await expect(service.execute({
       kind: "call",

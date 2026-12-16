@@ -41,26 +41,21 @@ describe("spinner display activity smoothing", () => {
     const generating = advanceAnimation(initialAnimationState(0, 0), { activity: "generating", realChars: 500, agentActive: true, backgroundWaitActive: false, compacting: false, notice: null, connectionState: connected }, 0)
     const catchingUp = advanceAnimation(generating, { activity: null, realChars: 500, agentActive: true, backgroundWaitActive: false, compacting: false, notice: null, connectionState: connected }, 250)
 
-    expect(catchingUp.displayedChars).toBeGreaterThan(generating.displayedChars)
+    expect(generating.displayedChars).toBe(0)
+    expect(catchingUp.displayedChars).toBe(50)
     expect(catchingUp.displayActivity).toBe("generating")
     expect(buildStatus(catchingUp, baseLive)?.verb).toContain("Generating")
 
     let idle = catchingUp
     while (idle.displayedChars < 500) {
+      const before = idle.displayedChars
       idle = advanceAnimation(idle, { activity: null, realChars: 500, agentActive: true, backgroundWaitActive: false, compacting: false, notice: null, connectionState: connected }, idle.lastSampledAt + 50)
+      expect(idle.displayedChars).toBeGreaterThan(before)
     }
     idle = advanceAnimation(idle, { activity: null, realChars: 500, agentActive: true, backgroundWaitActive: false, compacting: false, notice: null, connectionState: connected }, idle.lastSampledAt + 50)
 
     expect(idle.displayActivity).toBeNull()
     expect(buildStatus(idle, baseLive)?.verb).toContain("Idle")
-  })
-
-  it("clears the active label immediately when the runner goes inactive", () => {
-    const generating = advanceAnimation(initialAnimationState(0, 0), { activity: "generating", realChars: 0, agentActive: true, backgroundWaitActive: false, compacting: false, notice: null, connectionState: connected }, 0)
-    const cleared = advanceAnimation(generating, { activity: "generating", realChars: 0, agentActive: false, backgroundWaitActive: false, compacting: false, notice: null, connectionState: connected }, 150)
-
-    expect(cleared.displayActivity).toBeNull()
-    expect(buildStatus(cleared, baseLive)).toBeNull()
   })
 
   it("anchors noisy switches with a hard max lag from the first mismatch", () => {

@@ -28,22 +28,20 @@ describe("transcript store: opening around a chat entry", () => {
 
   // A message from another session takes its delivery key as its entry id,
   // and that key holds colons of its own.
-  test.each([
-    ["an entry of the agent", "e3", "text:e3:0"],
-    ["a message from another session", "msg:sender:call_1", "userMessage:msg:sender:call_1"],
-  ])("installs the window around %s as history and names the block it holds", async (_kind, entryId, blockId) => {
+  test("opens history at a sender message, locates resident entries without reading and follows live output after paging back", async () => {
     const message: FrontendOutputBlock = { kind: "userMessage", id: "msg:sender:call_1", content: "Which file?", timestamp: 1, pending: false, injected: false, from: { sessionId: "sender", name: "Sender", relation: "child" } }
     const middle = [textBlock("e3:0", "three"), message, textBlock("e5", "five")]
-    const fake = fakeConnection({ windows: [
-      { blocks: [textBlock("e8"), textBlock("e9")], startBlockIndex: 8, totalBlocks: 10, hasBefore: true },
-      { blocks: middle, startBlockIndex: 3, totalBlocks: 10, hasBefore: true, hasAfter: true },
-    ] })
-    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION })
+    const tail = { blocks: [textBlock("e8"), textBlock("e9")], startBlockIndex: 8, totalBlocks: 10, hasBefore: true, snapshotPosition: 100 }
+    const fake = fakeConnection({
+      windows: [tail, { blocks: middle, startBlockIndex: 3, totalBlocks: 10, hasBefore: true, hasAfter: true }, tail],
+      ranges: [{ blocks: [textBlock("e5", "five"), textBlock("e6"), textBlock("e7"), ...tail.blocks], startBlockIndex: 5, hasBefore: true, hasAfter: false }],
+    })
+    const diagnostics: string[] = []
+    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION, onDiagnostic: (diagnostic) => diagnostics.push(diagnostic) })
     try {
       await settle()
       expect(store.view.atTail).toBe(true)
-      const found = await store.openAround(entryId)
-      expect(found).toBe(blockId)
+      expect(await store.openAround("msg:sender:call_1")).toBe("userMessage:msg:sender:call_1")
       expect(store.view.blocks.map((block) => "id" in block ? block.id : "")).toEqual(["e3:0", "msg:sender:call_1", "e5"])
       expect(store.view.startBlockIndex).toBe(3)
       expect(store.view.atTail).toBe(false)
@@ -55,10 +53,22 @@ describe("transcript store: opening around a chat entry", () => {
       const reads = fake.calls.filter((call) => call === "read outputWindow").length
       const window = store.view
       const generation = store.windowGeneration
+      expect(await store.openAround("e3")).toBe("text:e3:0")
       expect(await store.openAround("e5")).toBe("text:e5")
       expect(fake.calls.filter((call) => call === "read outputWindow")).toHaveLength(reads)
       expect(store.view).toBe(window)
       expect(store.windowGeneration).toBe(generation)
+
+      await store.loadNewer()
+      await settle()
+      fake.emit({ type: "patch", patch: deltaPatch(101, 100, 10, textBlock("e10")) })
+      expect(store.view.atTail, "the reader who paged down to the end follows the live end again").toBe(true)
+      expect(store.view.hasNewer).toBe(false)
+      expect(store.view.blocks.map((block) => "id" in block ? block.id : "")).toEqual(["e3:0", "msg:sender:call_1", "e5", "e6", "e7", "e8", "e9", "e10"])
+      expect(diagnostics.filter((diagnostic) => diagnostic.includes("live end")), "each crossing is recorded once").toEqual([
+        "transcript window detached from the live end",
+        "transcript window rejoined the live end",
+      ])
     } finally {
       store.dispose()
     }
@@ -81,32 +91,6 @@ describe("transcript store: opening around a chat entry", () => {
 })
 
 describe("transcript store: paging from history back to the live end", () => {
-  test("a newer page that reaches the live end reattaches the window to live output", async () => {
-    const tail = { blocks: [textBlock("e8"), textBlock("e9")], startBlockIndex: 8, totalBlocks: 10, hasBefore: true, snapshotPosition: 100 }
-    const fake = fakeConnection({
-      windows: [tail, { blocks: [textBlock("e5"), textBlock("e6")], startBlockIndex: 5, totalBlocks: 10, hasBefore: true, hasAfter: true }, tail],
-      ranges: [{ blocks: [textBlock("e6"), textBlock("e7"), textBlock("e8"), textBlock("e9")], startBlockIndex: 6, hasBefore: true, hasAfter: false }],
-    })
-    const diagnostics: string[] = []
-    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION, onDiagnostic: (message) => diagnostics.push(message) })
-    await settle()
-    await store.openAround("e5")
-    expect(store.view.atTail).toBe(false)
-
-    await store.loadNewer()
-    await settle()
-    fake.emit({ type: "patch", patch: deltaPatch(101, 100, 10, textBlock("e10")) })
-
-    expect(store.view.atTail, "the reader who paged down to the end follows the live end again").toBe(true)
-    expect(store.view.hasNewer).toBe(false)
-    expect(store.view.blocks.map((block) => "id" in block ? block.id : "")).toEqual(["e5", "e6", "e7", "e8", "e9", "e10"])
-    expect(diagnostics.filter((message) => message.includes("live end")), "each crossing is recorded once").toEqual([
-      "transcript window detached from the live end",
-      "transcript window rejoined the live end",
-    ])
-    store.dispose()
-  })
-
   for (const { refusal, page } of [
     { refusal: "disagrees with the window", page: { blocks: [textBlock("x6"), textBlock("x7")], startBlockIndex: 6, hasBefore: true } },
     { refusal: "holds no later blocks", page: { blocks: [textBlock("e6")], startBlockIndex: 6, hasBefore: true, hasAfter: false } },

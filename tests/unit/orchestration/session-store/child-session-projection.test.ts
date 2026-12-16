@@ -1,26 +1,13 @@
 import { expect, test } from "bun:test"
 
 import type { AnyBlock } from "../../../../src/infra/substrate/events/output-blocks.js"
-import { asAsyncEventReadSurface, type EventStoreReadSurface } from "../../../../src/infra/substrate/store/event-store-types.js"
+import { asAsyncEventReadSurface } from "../../../../src/infra/substrate/store/event-store-types.js"
 import { createRuntimeEvent } from "../../../../src/infra/substrate/runtime-facts/runtime-event-factory.js"
 import { childSessionProjectionAttachment } from "../../../../src/orchestration/session-store/child-session-projection.js"
 import type { SessionStore } from "../../../../src/orchestration/session-store/types.js"
 import { inMemoryEventReader } from "../../../helpers/in-memory-event-reader.js"
 
-const emptyEventStore: EventStoreReadSurface = {
-  read: () => [],
-  readTolerant: () => [],
-  readLatestPayloadByAggregateAndType: () => null,
-  readLatestByAggregateAndTypes: () => [],
-  readInFlight: () => [],
-  sessionsWithInFlight: () => [],
-  inFlightProfileKeys: () => [],
-  currentPosition: () => 0,
-  countByAggregate: () => 0,
-  aggregateSeq: () => -1,
-  foldEvidence: () => ({ head: 0, generation: 0, anchor: null }),
-  toolContent: { resolveSessionContent: () => null, resolve: () => null },
-}
+const emptyEventStore = inMemoryEventReader([])
 
 test("a child's own transcript includes unanchored unreadable session facts", async () => {
   let blocks: readonly AnyBlock[] = []
@@ -76,7 +63,7 @@ test("a workflow member opens its ordinary session and keeps reconnect and compa
     expect(states.get("a")?.kind).toBe("workflow-agent")
     members[0]!.lifecycle.onConnectionState?.("reconnecting")
     members[0]!.onEvent(createRuntimeEvent("agent.compaction.started", {}))
-    expect(states.get("a")).toMatchObject({ compactionStartedAt: expect.any(Number) })
+    expect(states.get("a")).toMatchObject({ connectionState: "reconnecting", compactionStartedAt: expect.any(Number) })
     expect(states.get("b")).not.toHaveProperty("compactionStartedAt")
     expect(states.get("b")).not.toHaveProperty("connectionState")
   } finally { await Promise.all(members.map((member) => member.dispose())) }

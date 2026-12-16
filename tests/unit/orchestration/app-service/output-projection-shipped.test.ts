@@ -58,7 +58,7 @@ describe("output projection shipped copies", () => {
       () => fake.changeBlocks([answer, tool("cat <<EOF")], [upsertChange(1, tool("cat <<EOF"))]),
       () => fake.changeStreamingToolText({ w: { content: "ab", filetype: "ts" } }, ["w"]),
       () => fake.changeStreamingToolText({ w: { content: "abcd", filetype: "ts" } }, ["w"]),
-      () => fake.changeBlocks([{ ...answer, content: "answer more" }, tool("cat <<EOF\nhello")], [appendChange(0, answer.id, 6, " more"), upsertChange(1, tool("cat <<EOF\nhello"))]),
+      () => fake.changeBlocks([{ ...answer, content: "answer more" }, tool("cat <<EOF\nhello")], [appendChange(0, answer.id, 6, " m"), appendChange(0, answer.id, 8, "ore"), upsertChange(1, tool("cat <<EOF\nhello"))]),
       () => fake.changeBlocks([{ ...answer, content: "answer more" }, tool("cat <<EOF\nhello", "completed")], [upsertChange(1, tool("cat <<EOF\nhello", "completed"))]),
       () => fake.rewrite([{ ...answer, content: "answer more" }], {}),
     ]
@@ -70,7 +70,13 @@ describe("output projection shipped copies", () => {
     for (const delta of deltas(s.patches, "chat-long")) expect(applyOutputDelta(client, delta, blockIndex)).toBe(true)
     expect(client.blocks).toEqual([{ ...answer, content: "answer more" }])
     expect(client.streamingToolText).toEqual({})
-    expect(deltas(s.patches, "chat-long").flatMap((delta) => delta.blocks.map((change) => change.kind))).toEqual(["insert", "insert", "edit", "append-content", "edit", "edit"])
+    const changes = deltas(s.patches, "chat-long").flatMap((delta) => delta.blocks)
+    expect(changes.map((change) => change.kind)).toEqual(["insert", "insert", "edit", "append-content", "edit", "edit"])
+    expect(changes.slice(1, 4)).toEqual([
+      { kind: "insert", index: 1, blockId: "tool:call-1", block: tool("cat") },
+      { kind: "edit", index: 1, blockId: "tool:call-1", edits: [{ kind: "append", path: ["presentation", "detail"], offset: 3, text: " <<EOF" }] },
+      { kind: "append-content", index: 0, blockId: "text:t-answer", contentOffset: 6, text: " more" },
+    ])
     expect(deltas(s.patches, "chat-long").at(-1)).toEqual({ visibleMessageCount: 0, blocks: [], truncateTo: 1, streamingToolTextOps: [{ toolUseId: "w", kind: "remove" }] })
     projection.dispose()
   })
@@ -124,33 +130,17 @@ describe("output projection shipped copies", () => {
     projection.dispose()
   })
 
-  test("a streaming bash command ships its growing header as appends, never the whole block", async () => {
+  test("identical upserts ship nothing for every block kind, and a changed agent group ships whole", async () => {
     const fake = fakeOutputStore([])
     const s = sink()
     const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: fake.store, shipped: s.shipped })
-    const bash = (detail: string): AnyBlock => ({ kind: "tool", id: "call-1", name: "bash", presentation: { name: "Bash", detail }, status: "streaming", timestamp: 1 })
-    fake.changeBlocks([bash("cat")], [insertChange(0, bash("cat"))])
-    await projection.flush("chat-long")
-    fake.changeBlocks([bash("cat <<EOF")], [upsertChange(0, bash("cat <<EOF"))])
-    await projection.flush("chat-long")
-
-    expect(deltas(s.patches, "chat-long").map((delta) => delta.blocks)).toEqual([
-      [{ kind: "insert", index: 0, blockId: "tool:call-1", block: bash("cat") }],
-      [{ kind: "edit", index: 0, blockId: "tool:call-1", edits: [{ kind: "append", path: ["presentation", "detail"], offset: 3, text: " <<EOF" }] }],
-    ])
-    projection.dispose()
-  })
-
-  test("an upsert identical to the copy clients hold is not sent again, for every block kind", async () => {
-    const fake = fakeOutputStore([])
-    const s = sink()
-    const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: fake.store, shipped: s.shipped })
+    const group: AnyBlock = { kind: "agentGroup", containerKind: "subagent", id: "agent-1", toolUseId: "tu-agent-1", label: "Explorer", description: "Searching", status: "active", children: [], totalToolCount: 0, timestamp: 1 }
     const blocks: AnyBlock[] = [
+      group,
       textBlock("said"),
       { kind: "thinking", id: "th-1", content: "pondered", status: "completed", timestamp: 1 },
       { kind: "userMessage", id: "u-1", content: "asked", timestamp: 1, pending: false, injected: false },
       { kind: "tool", id: "call-1", name: "bash", presentation: { name: "Bash", detail: "ls" }, status: "completed", content: "a\nb\n", timestamp: 1 },
-      { kind: "agentGroup", containerKind: "subagent", id: "agent-1", toolUseId: "tu-agent-1", label: "Explorer", description: "Searching", status: "active", children: [], totalToolCount: 0, timestamp: 1 },
     ]
     fake.changeBlocks(blocks, blocks.map((block, index) => insertChange(index, block)))
     await projection.flush("chat-long")
@@ -159,21 +149,11 @@ describe("output projection shipped copies", () => {
     fake.changeBlocks(blocks, blocks.map((block, index) => upsertChange(index, structuredClone(block))))
     await projection.flush("chat-long")
     expect(deltas(s.patches, "chat-long")).toEqual([])
-    projection.dispose()
-  })
 
-  test("an agent group change ships whole, never as edits", async () => {
-    const fake = fakeOutputStore([])
-    const s = sink()
-    const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: fake.store, shipped: s.shipped })
-    const group = (totalToolCount: number): AnyBlock => ({ kind: "agentGroup", containerKind: "subagent", id: "agent-1", toolUseId: "tu-agent-1", label: "Explorer", description: "Searching", status: "active", children: [], totalToolCount, timestamp: 1 })
-    fake.changeBlocks([group(0)], [insertChange(0, group(0))])
+    const changed = { ...group, totalToolCount: 1 }
+    fake.changeBlocks([changed, ...blocks.slice(1)], [upsertChange(0, changed)])
     await projection.flush("chat-long")
-    s.patches.length = 0
-
-    fake.changeBlocks([group(1)], [upsertChange(0, group(1))])
-    await projection.flush("chat-long")
-    expect(deltas(s.patches, "chat-long").map((delta) => delta.blocks)).toEqual([[{ kind: "upsert", index: 0, blockId: "tool:agent-1", block: group(1) }]])
+    expect(deltas(s.patches, "chat-long").map((delta) => delta.blocks)).toEqual([[{ kind: "upsert", index: 0, blockId: "tool:agent-1", block: changed }]])
     projection.dispose()
   })
 
@@ -196,21 +176,6 @@ describe("output projection shipped copies", () => {
     projection.dispose()
   })
 
-  test("contiguous appends to one block within one drain ship as one append", async () => {
-    const said = textBlock("said")
-    const fake = fakeOutputStore([])
-    const s = sink()
-    const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: fake.store, shipped: s.shipped })
-    fake.changeBlocks([said], [insertChange(0, said)])
-    await projection.flush("chat-long")
-    s.patches.length = 0
-
-    fake.changeBlocks([{ ...said, content: "said a b" }], [appendChange(0, said.id, 4, " a"), appendChange(0, said.id, 6, " b")])
-    await projection.flush("chat-long")
-    expect(deltas(s.patches, "chat-long").map((delta) => delta.blocks)).toEqual([[{ kind: "append-content", index: 0, blockId: "text:t-said", contentOffset: 4, text: " a b" }]])
-    projection.dispose()
-  })
-
   test("a settle ships the removal of its streaming entry and its settled block in one delta", async () => {
     const tool = (status: "streaming" | "completed"): AnyBlock => ({ kind: "tool", id: "call-1", name: "bash", presentation: { name: "Bash", detail: "ls" }, status, timestamp: 1 })
     const fake = fakeOutputStore([])
@@ -230,21 +195,6 @@ describe("output projection shipped copies", () => {
     projection.dispose()
   })
 
-  test("a full resync whose tail matches what clients hold, with no read run ahead, sends no blocks and no truncate", async () => {
-    const [a, b] = [textBlock("a"), textBlock("b")]
-    const fake = fakeOutputStore([])
-    const s = sink()
-    const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: fake.store, shipped: s.shipped })
-    fake.changeBlocks([a, b], [insertChange(0, a), insertChange(1, b)])
-    await projection.flush("chat-long")
-    s.patches.length = 0
-
-    fake.rewrite([a, b])
-    await projection.flush("chat-long")
-    expect(deltas(s.patches, "chat-long")).toEqual([])
-    projection.dispose()
-  })
-
   test("a full resync truncates at the first block whose identity differs", async () => {
     const [a, b, c, x] = [textBlock("a"), textBlock("b"), textBlock("c"), textBlock("x")]
     const fake = fakeOutputStore([])
@@ -253,6 +203,9 @@ describe("output projection shipped copies", () => {
     fake.changeBlocks([a, b, c], [insertChange(0, a), insertChange(1, b), insertChange(2, c)])
     await projection.flush("chat-long")
     s.patches.length = 0
+    fake.rewrite([a, b, c])
+    await projection.flush("chat-long")
+    expect(deltas(s.patches, "chat-long")).toEqual([])
 
     fake.rewrite([a, x, c])
     await projection.flush("chat-long")
@@ -361,49 +314,31 @@ describe("output projection shipped copies", () => {
     projection.dispose()
   })
 
-  test("a change after a read that ran ahead of the shipped copy leaves no field the read added", async () => {
+  test("a read ahead of the shipped copy leaves no stale tool fields or streaming metadata", async () => {
     const tool = (detail: string, linkUri?: string): Extract<FrontendOutputBlock, { kind: "tool" }> => ({ kind: "tool", id: "call-1", name: "bash", presentation: { name: "Bash", detail }, status: "streaming", timestamp: 1, ...(linkUri ? { linkUri } : {}) })
     for (const inFlight of [false, true]) {
       const fake = fakeOutputStore([])
       const s = sink()
       const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: fake.store, shipped: s.shipped })
       fake.changeBlocks([tool("ls")], [insertChange(0, tool("ls"))])
+      fake.changeStreamingToolText({ "call-1": { content: "ab" } }, ["call-1"])
       await projection.flush("chat-long")
 
       // The read served a version the projection never shipped, and the
       // store moved past it before the next drain.
       const read = Promise.withResolvers<HydratedOutputRange>()
       const reading = clientRead(s, () => read.promise)
-      if (!inFlight) read.resolve(servedRange([tool("ls", "flywheel://session/child")]))
+      const ahead = servedRange([tool("ls", "flywheel://session/child")], { "call-1": { content: "ab", filetype: "ts" } })
+      if (!inFlight) read.resolve(ahead)
       const reader = inFlight ? undefined : await reading
       fake.changeBlocks([tool("ls -la")], [upsertChange(0, tool("ls -la"))])
+      fake.changeStreamingToolText({ "call-1": { content: "abc" } }, ["call-1"])
       await projection.flush("chat-long")
-      if (inFlight) read.resolve(servedRange([tool("ls", "flywheel://session/child")]))
+      if (inFlight) read.resolve(ahead)
       const done = reader ?? await reading
       done.applyLater()
       expect(done.client.blocks).toEqual([tool("ls -la")])
-      projection.dispose()
-    }
-  })
-
-  test("a streaming entry a read ran ahead on changes whole, during the read or after it", async () => {
-    for (const inFlight of [false, true]) {
-      const fake = fakeOutputStore([])
-      const s = sink()
-      const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: fake.store, shipped: s.shipped })
-      fake.changeStreamingToolText({ w: { content: "ab" } }, ["w"])
-      await projection.flush("chat-long")
-
-      const read = Promise.withResolvers<HydratedOutputRange>()
-      const reading = clientRead(s, () => read.promise)
-      if (!inFlight) read.resolve(servedRange([], { w: { content: "ab", filetype: "ts" } }))
-      const reader = inFlight ? undefined : await reading
-      fake.changeStreamingToolText({ w: { content: "abc" } }, ["w"])
-      await projection.flush("chat-long")
-      if (inFlight) read.resolve(servedRange([], { w: { content: "ab", filetype: "ts" } }))
-      const done = reader ?? await reading
-      done.applyLater()
-      expect(done.client.streamingToolText).toEqual({ w: { content: "abc" } })
+      expect(done.client.streamingToolText).toEqual({ "call-1": { content: "abc" } })
       projection.dispose()
     }
   })

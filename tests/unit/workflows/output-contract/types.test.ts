@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { Schema } from "effect";
 import { compileOutput } from "../../../../src/workflows/output-contract/compile.js";
 import type { OutputObject } from "../../../../src/workflows/output-contract/grammar.js";
@@ -38,55 +38,47 @@ type ReviewPayload = PayloadOf<typeof reviewContract>;
 /** One command-run record of a payload. */
 type CommandRun = ReviewPayload["commands_run"][number];
 
-describe("PayloadOf", () => {
-  test("maps a TS-literal contract to its payload type", () => {
-    assertType<Equal<ReviewPayload, {
-      readonly summary: string;
-      readonly files_modified?: readonly string[];
-      readonly commands_run: readonly CommandRun[];
-      readonly verdict: "pass" | "fail";
-      readonly reason: string | null;
-      readonly report: string;
-      readonly findings: readonly (
-        | { readonly kind: "bug"; readonly file: string }
-        | { readonly kind: "style"; readonly note: string; readonly blocking: boolean }
-      )[];
-      readonly score?: number;
-      readonly meta?: { readonly tags: readonly string[] };
-    }>>();
-    assertType<Equal<CommandRun, {
-      readonly toolUseId: string;
-      readonly exitCode: number;
-      readonly observation: string;
-      readonly command: string;
-      readonly cwd?: string;
-      readonly changedAfter?: readonly string[];
-    }>>();
-    expect(true).toBe(true);
-  });
+assertType<Equal<ReviewPayload, {
+  readonly summary: string;
+  readonly files_modified?: readonly string[];
+  readonly commands_run: readonly CommandRun[];
+  readonly verdict: "pass" | "fail";
+  readonly reason: string | null;
+  readonly report: string;
+  readonly findings: readonly (
+    | { readonly kind: "bug"; readonly file: string }
+    | { readonly kind: "style"; readonly note: string; readonly blocking: boolean }
+  )[];
+  readonly score?: number;
+  readonly meta?: { readonly tags: readonly string[] };
+}>>();
+assertType<Equal<CommandRun, {
+  readonly toolUseId: string;
+  readonly exitCode: number;
+  readonly observation: string;
+  readonly command: string;
+  readonly cwd?: string;
+  readonly changedAfter?: readonly string[];
+}>>();
 
-  test("gives the envelope alone to an absent contract, and summary plus fields to a file contract", () => {
-    const absent = {} as const satisfies OutputObject;
-    assertType<Equal<PayloadOf<typeof absent>, { readonly summary: string; readonly files_modified?: readonly string[]; readonly commands_run?: readonly CommandRun[] }>>();
-    const fileContract = { submit: "file", fields: { phases: { type: "list", of: { type: "string" }, description: "Phases." } } } as const satisfies OutputObject;
-    assertType<Equal<PayloadOf<typeof fileContract>, { readonly summary: string; readonly phases: readonly string[] }>>();
-    assertType<Equal<PayloadOf<OutputObject>, StepPayload>>();
-    expect(true).toBe(true);
-  });
+const absent = {} as const satisfies OutputObject;
+assertType<Equal<PayloadOf<typeof absent>, { readonly summary: string; readonly files_modified?: readonly string[]; readonly commands_run?: readonly CommandRun[] }>>();
+const fileContract = { submit: "file", fields: { phases: { type: "list", of: { type: "string" }, description: "Phases." } } } as const satisfies OutputObject;
+assertType<Equal<PayloadOf<typeof fileContract>, { readonly summary: string; readonly phases: readonly string[] }>>();
+assertType<Equal<PayloadOf<OutputObject>, StepPayload>>();
 
-  test("the compiled schema decodes to PayloadOf with no cast at the use site", () => {
-    const compiled = compileOutput(reviewContract);
-    const payload = Schema.decodeUnknownSync(compiled.schema)({
-      summary: "Reviewed.",
-      commands_run: [{ toolUseId: "toolu_1", exitCode: 0, observation: "ok", command: "bun test" }],
-      verdict: "fail",
-      reason: null,
-      report: "docs/review.md",
-      findings: [{ kind: "style", note: "rename", blocking: false }],
-    });
-    assertType<Equal<typeof payload, ReviewPayload>>();
-    const blocking = payload.findings.flatMap((finding) => (finding.kind === "style" ? [finding.blocking] : []));
-    expect(payload.verdict).toBe("fail");
-    expect(blocking).toEqual([false]);
+test("the compiled schema decodes to PayloadOf with no cast at the use site", () => {
+  const compiled = compileOutput(reviewContract);
+  const payload = Schema.decodeUnknownSync(compiled.schema)({
+    summary: "Reviewed.",
+    commands_run: [{ toolUseId: "toolu_1", exitCode: 0, observation: "ok", command: "bun test" }],
+    verdict: "fail",
+    reason: null,
+    report: "docs/review.md",
+    findings: [{ kind: "style", note: "rename", blocking: false }],
   });
+  assertType<Equal<typeof payload, ReviewPayload>>();
+  const blocking = payload.findings.flatMap((finding) => (finding.kind === "style" ? [finding.blocking] : []));
+  expect(payload.verdict).toBe("fail");
+  expect(blocking).toEqual([false]);
 });

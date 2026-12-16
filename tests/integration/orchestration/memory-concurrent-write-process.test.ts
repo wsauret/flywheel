@@ -70,7 +70,7 @@ describe("two processes writing one memory store", () => {
 
     // The worker reports a refused mutation on stderr, so its exit code is the
     // outcome and a failure surfaces the refusal.
-    for (const run of runs) expect(run.code === 0 ? "" : run.err).toBe("");
+    for (const run of runs) expect(run.code, run.err).toBe(0);
 
     const expected = ["alpha", "beta"].flatMap((label) =>
       Array.from({ length: WRITES_PER_PROCESS }, (_, index) => `${label} entry ${index}`));

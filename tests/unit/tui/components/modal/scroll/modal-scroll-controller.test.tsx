@@ -43,15 +43,13 @@ async function renderRows(rowHeights: readonly number[], viewportHeight: number)
 }
 
 describe("modal scroll controller", () => {
-  it("reveals a row exactly as tall as a one-row viewport", async () => {
-    const view = await renderRows(Array.from({ length: 8 }, () => 1), 1)
-    view.controller.scrollIntoView(view.row(5))
-    await view.settle()
-    expect(view.scrollTop()).toBe(5)
-  })
-
-  it("aligns the bottom of a tall element that starts above the viewport", async () => {
+  it("leaves a covering element in place until its bottom enters the viewport, then aligns it", async () => {
     const view = await renderRows([10, 1, 1, 1, 1, 1], 4)
+    view.controller.scrollTo(3)
+    await view.settle()
+    view.controller.scrollIntoView(view.row(0))
+    await view.settle()
+    expect(view.scrollTop()).toBe(3)
     view.controller.scrollTo(8)
     await view.settle()
     view.controller.scrollIntoView(view.row(0))
@@ -59,33 +57,21 @@ describe("modal scroll controller", () => {
     expect(view.scrollTop()).toBe(6)
   })
 
-  it("leaves an element that covers the whole viewport where it is", async () => {
-    const view = await renderRows([10, 1, 1], 4)
-    view.controller.scrollTo(3)
+  it("reveals an exact-height row and restores the heading on resize only while the target fits below it", async () => {
+    const view = await renderRows([3, 1, 1, 1, 1, 1, 1, 1, 1], 1)
+    view.controller.scrollIntoView(view.row(3))
     await view.settle()
-    view.controller.scrollIntoView(view.row(0))
+    expect(view.scrollTop()).toBe(5)
+    view.controller.scrollIntoView(view.row(1), { preferTop: true })
     await view.settle()
     expect(view.scrollTop()).toBe(3)
-  })
-
-  it("keeps the first row in view when the revealed element fits below it", async () => {
-    const view = await renderRows([3, 1, 1, 1, 1, 1, 1, 1, 1], 6)
-    view.controller.scrollTo(2)
-    await view.settle()
-    view.controller.scrollIntoView(view.row(2), { preferTop: true })
+    view.setHeight(6)
     await view.settle()
     expect(view.scrollTop()).toBe(0)
     view.controller.scrollIntoView(view.row(6), { preferTop: true })
     await view.settle()
     expect(view.scrollTop()).toBe(3)
-  })
-
-  it("applies the reveal again when the viewport grows after the first layout", async () => {
-    const view = await renderRows([3, 1, 1, 1, 1, 1], 1)
-    view.controller.scrollIntoView(view.row(1), { preferTop: true })
-    await view.settle()
-    expect(view.scrollTop()).toBe(3)
-    view.setHeight(6)
+    view.controller.scrollIntoView(view.row(2), { preferTop: true })
     await view.settle()
     expect(view.scrollTop()).toBe(0)
   })

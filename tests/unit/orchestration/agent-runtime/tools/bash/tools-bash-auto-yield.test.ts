@@ -8,7 +8,7 @@ import { createBackgroundWorkRegistry } from "../../../../../../src/orchestratio
 import { createBashDefinition, parseBashResultDetails } from "../../../../../../src/orchestration/agent-runtime/tools/bash/bash.js";
 import { createForegroundBashHoldController, type ForegroundBashHoldController } from "../../../../../../src/orchestration/session/control/background-work/foreground-bash-hold.js";
 import { loadBashParser } from "../../../../../../src/orchestration/agent-runtime/tools/bash/policy/bash-parser.js";
-import { bashExecution, makeMockOps, makeMockOwnedProcess, ownedSpawnProbe, type OwnedExit } from "./_bash-fixtures.js";
+import { bashExecution, commandOutputOps, makeMockOps, makeMockOwnedProcess, ownedSpawnProbe, type OwnedExit } from "./_bash-fixtures.js";
 import { capabilityAccessHolding, makeContext } from "../_fixtures.js";
 
 beforeAll(loadBashParser);
@@ -30,10 +30,6 @@ async function waitUntil(predicate: () => boolean, timeoutMs = 5_000): Promise<v
     if (Date.now() > deadline) throw new Error("condition not met in time");
     await Bun.sleep(10);
   }
-}
-
-function deferred<T>(): PromiseWithResolvers<T> {
-  return Promise.withResolvers<T>();
 }
 
 describe("bash result details", () => {
@@ -58,20 +54,14 @@ describe("bash result details", () => {
 
 describe("bash automatic yield", () => {
   it("transfers a foreground command at the runtime cap and ignores turn abort after transfer", async () => {
-    const exit = deferred<OwnedExit>();
+    const exit = Promise.withResolvers<OwnedExit>();
     const turn = new AbortController();
     const notifications: string[] = [];
     const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: (text) => notifications.push(text) });
     const spawn = ownedSpawnProbe(() => makeMockOwnedProcess({ pid: 8080, exited: exit.promise }));
     const def = createBashDefinition({
-      ...bashExecution(registry, createForegroundBashHoldController(() => {})),
-      operations: makeMockOps({
-        writeScript: async (_path, content) => {
-          const logPath = backgroundLogPath(content);
-          if (logPath) await Bun.write(logPath, "");
-          return content.length;
-        },
-      }),
+      ...bashExecution(registry),
+      operations: commandOutputOps(""),
       totalYieldMs: 5,
     });
 
@@ -83,69 +73,23 @@ describe("bash automatic yield", () => {
     }));
 
     expect(result).toMatchObject({ details: { background: true, releaseReason: "runtime_cap" } });
+    expect(result.content).toContain("reached the runtime cap");
     expect(spawn.launches[0]).toMatchObject({ stdin: "ignore", handover: true });
     expect(registry.activeTaskCount()).toBe(1);
     // A finite command that outran its call still owes its result: a bounded
     // run waits for it before it completes.
     expect(registry.awaitedTaskCount()).toBe(1);
     turn.abort();
+    await Promise.resolve();
     expect(spawn.terminated).toEqual([]);
-    exit.resolve({ code: 0, signal: null, statusOf: "payload", ownership: "surrendered" });
-  });
-
-  it("tracks an explicit background launch, a server included, as owed work that a bounded run awaits", async () => {
-    const exit = deferred<OwnedExit>();
-    const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification() {} });
-    const spawn = ownedSpawnProbe(() => makeMockOwnedProcess({ pid: 8081, exited: exit.promise }));
-    const def = createBashDefinition({
-      ...bashExecution(registry),
-      operations: makeMockOps({
-        writeScript: async (_path, content) => {
-          const logPath = backgroundLogPath(content);
-          if (logPath) await Bun.write(logPath, "");
-          return content.length;
-        },
-      }),
-      postExitDrainGraceMs: 0,
-    });
-
-    const result = await def.execute({ command: "python3 server.py", background: true }, backgroundContext({
-      toolUseId: "toolu_server",
-      spawnOwned: spawn.spawnOwned,
-    }));
-
-    expect(result.details).toMatchObject({ background: true });
     expect(registry.activeTaskCount()).toBe(1);
-    expect(registry.awaitedTaskCount()).toBe(1);
     exit.resolve({ code: 0, signal: null, statusOf: "payload", ownership: "surrendered" });
     await waitUntil(() => registry.activeTaskCount() === 0);
   });
 
-  it("transfers a held foreground command when the user releases its raw tool call ID", async () => {
-    const exit = deferred<OwnedExit>();
-    const activeIds: (readonly string[])[] = [];
-    const foregroundBashHold = createForegroundBashHoldController((ids) => activeIds.push(ids));
-    const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification() {} });
-    const def = createBashDefinition({ ...bashExecution(registry, foregroundBashHold), operations: makeMockOps(), totalYieldMs: 60_000 });
-
-    const execution = def.execute({ command: "bun slow-task.ts" }, backgroundContext({
-      toolUseId: "toolu_detach",
-      spawnOwned: ownedSpawnProbe(() => makeMockOwnedProcess({ exited: exit.promise })).spawnOwned,
-    }));
-    await waitUntil(() => activeIds.length === 1);
-
-    expect(activeIds).toEqual([["toolu_detach"]]);
-    expect(foregroundBashHold.release("toolu_detach")).toBe(true);
-    const result = await execution;
-    expect(activeIds).toEqual([["toolu_detach"], []]);
-    expect(result.details).toMatchObject({ background: true, releaseReason: "user_detach", durationMs: expect.any(Number) });
-    expect(registry.activeTaskCount()).toBe(1);
-    exit.resolve({ code: 0, signal: null, statusOf: "payload", ownership: "surrendered" });
-  });
-
   it("shows Detach while its launch has not started, and moves the command to the background once it runs", async () => {
-    const exit = deferred<OwnedExit>();
-    const launched = deferred<void>();
+    const exit = Promise.withResolvers<OwnedExit>();
+    const launched = Promise.withResolvers<void>();
     const activeIds: (readonly string[])[] = [];
     const foregroundBashHold = createForegroundBashHoldController((ids) => activeIds.push(ids));
     const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification() {} });
@@ -172,7 +116,7 @@ describe("bash automatic yield", () => {
   });
 
   it("moves a held command to the background for a replacement and settles the move once the registry tracks it", async () => {
-    const exit = deferred<OwnedExit>();
+    const exit = Promise.withResolvers<OwnedExit>();
     const activeIds: (readonly string[])[] = [];
     const backgroundToolUseIds: (readonly (string | undefined)[])[] = [];
     const registry = createBackgroundWorkRegistry({
@@ -211,7 +155,7 @@ describe("bash automatic yield", () => {
   });
 
   it("keeps an explicit deadline after user Detach transfer", async () => {
-    const exit = deferred<OwnedExit>();
+    const exit = Promise.withResolvers<OwnedExit>();
     const activeIds: (readonly string[])[] = [];
     const notifications: string[] = [];
     const foregroundBashHold = createForegroundBashHoldController((ids) => activeIds.push(ids));
@@ -244,8 +188,8 @@ describe("bash automatic yield", () => {
   });
 
   it("terminates and settles an aborted candidate before background transfer", async () => {
-    const exit = deferred<OwnedExit>();
-    const launched = deferred<void>();
+    const exit = Promise.withResolvers<OwnedExit>();
+    const launched = Promise.withResolvers<void>();
     const turn = new AbortController();
     const notifications: string[] = [];
     const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: (text) => notifications.push(text) });
@@ -273,32 +217,9 @@ describe("bash automatic yield", () => {
     expect(notifications).toEqual([]);
   });
 
-  it("does not terminate session-owned work when abort follows transfer", async () => {
-    const exit = deferred<OwnedExit>();
-    const turn = new AbortController();
-    const notifications: string[] = [];
-    const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: (text) => notifications.push(text) });
-    const spawn = ownedSpawnProbe(() => makeMockOwnedProcess({ pid: 8083, exited: exit.promise }));
-    const def = createBashDefinition({ ...bashExecution(registry, createForegroundBashHoldController(() => {})), operations: makeMockOps(), totalYieldMs: 1 });
-
-    const result = await def.execute({ command: "bun slow-task.ts" }, backgroundContext({
-      signal: turn.signal,
-      toolUseId: "toolu_post_transfer_abort",
-      spawnOwned: spawn.spawnOwned,
-    }));
-    expect(result.content).toContain("reached the runtime cap");
-    expect(registry.activeTaskCount()).toBe(1);
-
-    turn.abort();
-    await Promise.resolve();
-    expect(spawn.terminated).toEqual([]);
-    expect(registry.activeTaskCount()).toBe(1);
-    exit.resolve({ code: 0, signal: null, statusOf: "payload", ownership: "surrendered" });
-  });
-
   it("settles a natural exit observed with an abort as the exit, with no termination and no transfer", async () => {
-    const exit = deferred<OwnedExit>();
-    const launched = deferred<void>();
+    const exit = Promise.withResolvers<OwnedExit>();
+    const launched = Promise.withResolvers<void>();
     const turn = new AbortController();
     const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification() {} });
     const spawn = ownedSpawnProbe(() => {
@@ -321,7 +242,7 @@ describe("bash automatic yield", () => {
   });
 
   it("keeps an explicit deadline after automatic transfer", async () => {
-    const exit = deferred<OwnedExit>();
+    const exit = Promise.withResolvers<OwnedExit>();
     const notifications: string[] = [];
     const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: (text) => notifications.push(text) });
     const spawn = ownedSpawnProbe(() => makeMockOwnedProcess({
@@ -351,13 +272,14 @@ describe("bash automatic yield", () => {
   // A command whose deadline is inside the hold window holds for its whole
   // run, never transferring at the cap.
   it("holds a command whose deadline is inside the hold window for its whole run", async () => {
-    const exit = deferred<OwnedExit>();
+    const exit = Promise.withResolvers<OwnedExit>();
     const activeIds: (readonly string[])[] = [];
     const foregroundBashHold = createForegroundBashHoldController((ids) => activeIds.push(ids));
     const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification() {} });
     const def = createBashDefinition({ ...bashExecution(registry, foregroundBashHold), operations: makeMockOps(), totalYieldMs: 60_000 });
 
     const execution = def.execute({ command: "sleep 15; echo step-1", timeout: 30 }, backgroundContext({
+      handoff: { onContent() {}, readCommandEvidence: async () => [] },
       toolUseId: "toolu_short_deadline",
       spawnOwned: ownedSpawnProbe(() => makeMockOwnedProcess({ exited: exit.promise })).spawnOwned,
     }));
@@ -368,11 +290,18 @@ describe("bash automatic yield", () => {
     const result = await execution;
     expect(activeIds).toEqual([["toolu_short_deadline"], []]);
     expect(result.details).toMatchObject({ background: false, exitCode: 0 });
+    expect(result.content).toContain("[exit code: 0]");
+    expect(result.content).toContain("[toolUseId: toolu_short_deadline]");
+    // A script reads the command's output without the exit line or the citation, which follow it.
+    const value = JSON.parse(def.codeModeOutput!.encode(result).content); // SAFETY: bash carries its script transport.
+    expect(value).toMatchObject({ exit_code: 0, truncated: false });
+    expect(value.output).not.toContain("[exit code:");
+    expect(value.output).not.toContain("[toolUseId:");
     expect(registry.activeTaskCount()).toBe(0);
   });
 
   it("transfers a held command whose deadline is inside the hold window when the user releases it", async () => {
-    const exit = deferred<OwnedExit>();
+    const exit = Promise.withResolvers<OwnedExit>();
     const activeIds: (readonly string[])[] = [];
     const foregroundBashHold = createForegroundBashHoldController((ids) => activeIds.push(ids));
     const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification() {} });
@@ -383,58 +312,14 @@ describe("bash automatic yield", () => {
       spawnOwned: ownedSpawnProbe(() => makeMockOwnedProcess({ exited: exit.promise })).spawnOwned,
     }));
     await waitUntil(() => activeIds.length === 1);
+    expect(activeIds).toEqual([["toolu_short_detach"]]);
     expect(foregroundBashHold.release("toolu_short_detach")).toBe(true);
 
     const result = await execution;
-    expect(result.details).toMatchObject({ background: true, releaseReason: "user_detach" });
+    expect(activeIds).toEqual([["toolu_short_detach"], []]);
+    expect(result.details).toMatchObject({ background: true, releaseReason: "user_detach", durationMs: expect.any(Number) });
     expect(registry.activeTaskCount()).toBe(1);
     exit.resolve({ code: 0, signal: null, statusOf: "payload", ownership: "surrendered" });
-  });
-
-  it("keeps a deadline before the yield threshold in the foreground", async () => {
-    const exit = deferred<OwnedExit>();
-    const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification() {} });
-    const spawn = ownedSpawnProbe(() => makeMockOwnedProcess({
-      exited: exit.promise,
-      terminate: async () => {
-        const settled: OwnedExit = { code: 143, signal: "SIGTERM", statusOf: "payload", ownership: "surrendered" };
-        exit.resolve(settled);
-        return settled;
-      },
-    }));
-    const def = createBashDefinition({ ...bashExecution(registry), operations: makeMockOps(), totalYieldMs: 25 });
-
-    const result = await def.execute({ command: "bun bounded.ts", timeout: 0.005 }, backgroundContext({
-      spawnOwned: spawn.spawnOwned,
-    }));
-
-    expect(result.outcome).toBe("error");
-    expect(result.content).toContain("timed out");
-    expect(registry.activeTaskCount()).toBe(0);
-  });
-
-  it("returns a natural exit before the explicit deadline as foreground-complete", async () => {
-    const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification() {} });
-    // The mock exits immediately; the deadline and yield threshold only need
-    // their ordering (deadline inside the foreground window), and generous
-    // values keep a slow CI runner from firing the deadline first.
-    const def = createBashDefinition({ ...bashExecution(registry), operations: makeMockOps(), totalYieldMs: 10_000 });
-
-    const result = await def.execute({ command: "bun quick.ts", timeout: 2 }, backgroundContext({
-      handoff: { onContent() {}, readCommandEvidence: async () => [] },
-      spawnOwned: ownedSpawnProbe().spawnOwned,
-      toolUseId: "toolu_quick",
-    }));
-
-    expect(result.content).toContain("[exit code: 0]");
-    expect(result.content).toContain("[toolUseId: toolu_quick]");
-    expect(result.details).not.toMatchObject({ background: true });
-    // A script reads the command's output without the exit line or the citation, which follow it.
-    const value = JSON.parse(def.codeModeOutput!.encode(result).content); // SAFETY: bash carries its script transport.
-    expect(value).toMatchObject({ exit_code: 0, truncated: false });
-    expect(value.output).not.toContain("[exit code:");
-    expect(value.output).not.toContain("[toolUseId:");
-    expect(registry.activeTaskCount()).toBe(0);
   });
 
   it("omits the command citation when the handoff has no command-evidence reader", async () => {
@@ -459,14 +344,8 @@ describe("bash automatic yield", () => {
     const output = Array.from({ length: 4_000 }, (_, index) => `line ${index + 1}`).join("\n");
     const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification() {} });
     const def = createBashDefinition({
-      ...bashExecution(registry, createForegroundBashHoldController(() => {})),
-      operations: makeMockOps({
-        writeScript: async (_path, content) => {
-          const logPath = backgroundLogPath(content);
-          if (logPath) await Bun.write(logPath, output);
-          return content.length;
-        },
-      }),
+      ...bashExecution(registry),
+      operations: commandOutputOps(output),
       totalYieldMs: 25,
     });
 
@@ -489,7 +368,7 @@ describe("bash automatic yield", () => {
 
 describe("bash live output in the foreground hold", () => {
   it("streams a held command's tail live before it exits and records only its settled output", async () => {
-    const exit = deferred<OwnedExit>();
+    const exit = Promise.withResolvers<OwnedExit>();
     const streamed: string[] = [];
     const recorded: string[] = [];
     let logPath = "";
@@ -535,12 +414,8 @@ describe("bash live output in the foreground hold", () => {
 /** A held command settles in its tool call through the same result, spool,
  *  and drain rules as any foreground command. */
 describe("bash held foreground settlement", () => {
-  function heldContext(overrides: Parameters<typeof makeContext>[0] & { readonly toolUseId: string }): ReturnType<typeof makeContext> {
-    return backgroundContext(overrides);
-  }
-
   it("ends a held command at its deadline and reports the timeout", async () => {
-    const exit = deferred<OwnedExit>();
+    const exit = Promise.withResolvers<OwnedExit>();
     const spawn = ownedSpawnProbe(() => makeMockOwnedProcess({
       pid: 8090,
       exited: exit.promise,
@@ -550,15 +425,17 @@ describe("bash held foreground settlement", () => {
         return settled;
       },
     }));
-    const def = createBashDefinition({ ...bashExecution(), operations: makeMockOps(), totalYieldMs: 60_000 });
+    const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification() {} });
+    const def = createBashDefinition({ ...bashExecution(registry), operations: makeMockOps(), totalYieldMs: 60_000 });
 
-    const result = await def.execute({ command: "sleep 15", timeout: 0.02 }, heldContext({ toolUseId: "toolu_held_deadline", spawnOwned: spawn.spawnOwned }));
+    const result = await def.execute({ command: "sleep 15", timeout: 0.02 }, backgroundContext({ toolUseId: "toolu_held_deadline", spawnOwned: spawn.spawnOwned }));
 
     expect(spawn.terminated).toEqual([8090]);
     expect(result.outcome).toBe("error");
     expect(result.content).toContain("[Command timed out after 0.02s; killed]");
     expect(result.content).toContain("[exit code: 124]");
     expect(result.details).toMatchObject({ background: false, exitCode: 124 });
+    expect(registry.activeTaskCount()).toBe(0);
   });
 
   it("waits for a launch's stderr that arrives after the exit", async () => {
@@ -573,7 +450,7 @@ describe("bash held foreground settlement", () => {
     });
     const def = createBashDefinition({ ...bashExecution(), operations: makeMockOps(), totalYieldMs: 60_000 });
 
-    const result = await def.execute({ command: "failing-launch" }, heldContext({
+    const result = await def.execute({ command: "failing-launch" }, backgroundContext({
       toolUseId: "toolu_held_stderr",
       spawnOwned: ownedSpawnProbe(() => makeMockOwnedProcess({
         stderr,
@@ -588,7 +465,7 @@ describe("bash held foreground settlement", () => {
   it("settles within the post-exit grace when stderr never ends", async () => {
     const def = createBashDefinition({ ...bashExecution(), operations: makeMockOps(), totalYieldMs: 60_000, postExitDrainGraceMs: 10 });
 
-    const result = await def.execute({ command: "leaves-stderr-open" }, heldContext({
+    const result = await def.execute({ command: "leaves-stderr-open" }, backgroundContext({
       toolUseId: "toolu_held_open_stderr",
       spawnOwned: ownedSpawnProbe(() => makeMockOwnedProcess({ stderr: new ReadableStream<Uint8Array>() })).spawnOwned,
     }));
@@ -614,7 +491,7 @@ describe("bash held foreground settlement", () => {
           fs.rmSync(scriptPath);
         },
       }),
-    }).execute({ command: "print-output", raw_output: true }, heldContext({ toolUseId, scratchDir, spawnOwned: ownedSpawnProbe().spawnOwned }));
+    }).execute({ command: "print-output", raw_output: true }, backgroundContext({ toolUseId, scratchDir, spawnOwned: ownedSpawnProbe().spawnOwned }));
 
     const small = await run("small output\n", "toolu_held_small");
     expect(small.content).toContain("small output");

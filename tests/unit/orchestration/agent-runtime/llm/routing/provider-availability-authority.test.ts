@@ -83,8 +83,8 @@ describe("durable availability authority", () => {
         return commits.length;
       },
       commit: (observation) => {
-        if (failWith) throw failWith;
         commits.push(observation);
+        if (failWith) throw failWith;
         return {
           kind: "committed",
           row: { ...observation, generation: observation.readGeneration + 1, fence: observation.fence ?? 0, leaseExpiresAtMs: 0 },
@@ -134,25 +134,6 @@ describe("durable availability authority", () => {
     };
   };
 
-  test("the first projection refresh hydrates a stored exhaustion with a future reset", () => {
-    const { authority } = seeded([exhaustedRow({})]);
-    const { availability } = harness([], authority, [subscription("openai_api", SUBJECT)]);
-
-    availability.refreshProjection();
-
-    expect(availability.quotaExhaustion(OPENAI))
-      .toEqual({ exhaustedAtMs: 500_000, resetsAtMs: FUTURE_RESET_MS, hold: { kind: "usage_limit", stated: true } });
-  });
-
-  test("a stored live row leaves the provider available", () => {
-    const { authority } = seeded([exhaustedRow({ state: "live", resetsAtMs: undefined })]);
-    const { availability } = harness([], authority, [subscription("openai_api", SUBJECT)]);
-
-    availability.refreshProjection();
-
-    expect(availability.quotaExhaustion(OPENAI)).toBeUndefined();
-  });
-
   test("stored suppressions whose reset or safe recheck has passed leave the provider available", () => {
     const { authority } = seeded([
       exhaustedRow({ resetsAtMs: PAST_RESET_MS }),
@@ -164,18 +145,6 @@ describe("durable availability authority", () => {
 
     expect(availability.quotaExhaustion(OPENAI)).toBeUndefined();
     expect(availability.chatGptStanding(CHATGPT)).toEqual({ kind: "probe_due" });
-  });
-
-  test("a stored ChatGPT window with a future reset hydrates the window as exhausted", () => {
-    const { authority } = seeded([exhaustedRow({ provider: "chatgpt", window: "primary" })]);
-    const { availability } = harness([], authority, [subscription("chatgpt", SUBJECT)]);
-
-    availability.refreshProjection();
-
-    expect(availability.chatGptStanding(CHATGPT)).toMatchObject({
-      kind: "suppressed",
-      exhaustion: { resetsAtMs: FUTURE_RESET_MS },
-    });
   });
 
   test("two accounts active at once read and commit only under their own key", () => {
@@ -190,7 +159,7 @@ describe("durable availability authority", () => {
 
     one.refreshProjection();
     two.refreshProjection();
-    expect(one.quotaExhaustion(OPENAI)?.resetsAtMs).toBe(FUTURE_RESET_MS);
+    expect(one.quotaExhaustion(OPENAI)).toEqual({ exhaustedAtMs: 500_000, resetsAtMs: FUTURE_RESET_MS, hold: { kind: "usage_limit", stated: true } });
     expect(two.quotaExhaustion(OTHER_OPENAI)).toBeUndefined();
 
     // A suppression the second account hits never holds the first one back.
@@ -289,19 +258,6 @@ describe("durable availability authority", () => {
     availability.observeChatGptRateHeaders(CHATGPT, busyHeaders);
     expect(commits).toHaveLength(3);
     expect(commits[2]).toMatchObject({ state: "live", readGeneration: 2 });
-  });
-
-  test("a terminal ChatGPT frame with no reported reset is durable under a bounded safe recheck", () => {
-    const { authority, commits } = recordingAuthority();
-    const { availability } = harness([], authority, [subscription("chatgpt", SUBJECT)]);
-
-    availability.observeChatGptQuotaExhausted(CHATGPT, undefined);
-
-    expect(availability.chatGptStanding(CHATGPT)).toMatchObject({ kind: "suppressed" });
-    expect(commits).toEqual([expect.objectContaining({
-      state: "exhausted",
-      nextProbeAtMs: NOW_MS + SAFE_RECHECK_MS,
-    })]);
   });
 
   test("a rejected commit adopts the row another process committed", () => {
@@ -466,13 +422,17 @@ describe("durable availability authority", () => {
   });
 
 
-  test("an explicit zero-minute window is a live observation the other owner recovers from", () => {
+  test("missing headers preserve suppression but an explicit zero-minute window reopens it for other owners", () => {
     const { authority, other } = seeded([exhaustedRow({ provider: "chatgpt", window: "primary" })]);
     const a = harness([], authority, [subscription("chatgpt", SUBJECT)]);
     const b = harness([], other, [subscription("chatgpt", SUBJECT)]);
     a.availability.refreshProjection();
     b.availability.refreshProjection();
-    expect(b.availability.chatGptStanding(CHATGPT)).toMatchObject({ kind: "suppressed" });
+    expect(b.availability.chatGptStanding(CHATGPT)).toMatchObject({ kind: "suppressed", exhaustion: { resetsAtMs: FUTURE_RESET_MS } });
+
+    a.availability.observeChatGptRateHeaders(CHATGPT, new Headers({ "content-type": "application/json" }));
+    expect(a.availability.chatGptStanding(CHATGPT)).toMatchObject({ kind: "suppressed" });
+    expect(rowsFor(other, SUBJECT)).toEqual([expect.objectContaining({ state: "exhausted", generation: 1 })]);
 
     // The backend states the window is zero minutes long: it holds the account
     // back no longer, which every other owner must be able to read.
@@ -487,18 +447,6 @@ describe("durable availability authority", () => {
     expect(nextRequest.chatGptStanding(CHATGPT)).toEqual({ kind: "live" });
     expect(rowsFor(other, SUBJECT)).toEqual([expect.objectContaining({ window: "primary", state: "live", generation: 2 })]);
   });
-
-  test("a response that describes no window states nothing, so the suppression stands", () => {
-    const { authority, other } = seeded([exhaustedRow({ provider: "chatgpt", window: "primary" })]);
-    const a = harness([], authority, [subscription("chatgpt", SUBJECT)]);
-    a.availability.refreshProjection();
-
-    a.availability.observeChatGptRateHeaders(CHATGPT, new Headers({ "content-type": "application/json" }));
-
-    expect(a.availability.chatGptStanding(CHATGPT)).toMatchObject({ kind: "suppressed" });
-    expect(rowsFor(other, SUBJECT)).toEqual([expect.objectContaining({ state: "exhausted", generation: 1 })]);
-  });
-
 
   test("confirmed corruption fails closed: the owner stops using the authority and never rebuilds it", () => {
     const corrupt = new AvailabilityCorruptError({
@@ -515,7 +463,7 @@ describe("durable availability authority", () => {
     expect(() => { availability.markQuotaExhausted(GOOGLE, FUTURE_RESET_MS) })
       .toThrow(QuotaCoordinationError);
 
-    expect(commits).toHaveLength(0);
+    expect(commits).toEqual([expect.objectContaining({ provider: "openai_api" })]);
     expect(availability.quotaExhaustion(OPENAI)?.resetsAtMs).toBe(FUTURE_RESET_MS);
   });
 
@@ -544,6 +492,8 @@ describe("durable availability authority", () => {
     const { authority, other } = seeded([]);
     const h = harness([], authority, [subscription("chatgpt", SUBJECT)]);
     h.availability.observeChatGptQuotaExhausted(CHATGPT, undefined);
+    expect(h.availability.chatGptStanding(CHATGPT).kind).toBe("suppressed");
+    expect(rowsFor(other, SUBJECT)).toEqual([expect.objectContaining({ state: "exhausted", nextProbeAtMs: NOW_MS + SAFE_RECHECK_MS })]);
 
     h.advance(SAFE_RECHECK_MS);
     h.availability.observeChatGptQuotaExhausted(CHATGPT, undefined);
@@ -561,14 +511,16 @@ describe("the selection linearization point", () => {
   const SUBJECT = "account-one";
   const OPENAI = subscription("openai_api", SUBJECT);
 
-  test("reloads bound rows only when the authority revision changes", () => {
+  test("each binding reads only its own rows once and a new binding sees peer commits", () => {
     const dbFile = tempDbFile();
     const backing = createAvailabilityAuthority({ dbFile });
     let snapshots = 0;
+    let asked: readonly AvailabilityKey[] = [];
     const counting: AvailabilityAuthority = {
       ...backing,
       snapshotFor: (keys) => {
         snapshots += 1;
+        asked = keys;
         return backing.snapshotFor(keys);
       },
     };
@@ -580,27 +532,6 @@ describe("the selection linearization point", () => {
     availability.refreshProjection();
     expect(snapshots).toBe(1);
 
-    createAvailabilityAuthority({ dbFile }).commit({
-      scope: "account",
-      profileId: "default",
-      provider: "openai_api",
-      candidateKey: accessProviderCandidateKey(OPENAI),
-      window: "account",
-      state: "exhausted",
-      observedAtMs: NOW_MS,
-      resetsAtMs: NOW_MS + 3_600_000,
-      source: "terminal-quota-error",
-      readGeneration: 0,
-    });
-
-    const nextRequest = harness([], counting, [subscription("openai_api", SUBJECT)]).availability;
-    nextRequest.refreshProjection();
-    expect(snapshots).toBe(2);
-    expect(nextRequest.quotaExhaustion(OPENAI)?.resetsAtMs).toBe(NOW_MS + 3_600_000);
-  });
-
-  test("a refresh reads the accounts this binding spends from and no others", () => {
-    const dbFile = tempDbFile();
     const other = createAvailabilityAuthority({ dbFile });
     for (const instanceId of [SUBJECT, "an-unrelated-account"]) {
       other.commit({
@@ -616,18 +547,9 @@ describe("the selection linearization point", () => {
         readGeneration: 0,
       });
     }
-    const backing = createAvailabilityAuthority({ dbFile });
-    let asked: readonly AvailabilityKey[] = [];
-    const watching: AvailabilityAuthority = {
-      ...backing,
-      snapshotFor: (keys) => {
-        asked = keys;
-        return backing.snapshotFor(keys);
-      },
-    };
-    const { availability } = harness([], watching, [subscription("openai_api", SUBJECT)]);
-
-    availability.refreshProjection();
+    const nextRequest = harness([], counting, [OPENAI]).availability;
+    nextRequest.refreshProjection();
+    expect(snapshots).toBe(2);
 
     // The unrelated account is another client's business: this binding neither
     // queries nor decodes its row. Its own account reads both the quota
@@ -636,7 +558,7 @@ describe("the selection linearization point", () => {
       { scope: "account", profileId: "default", provider: "openai_api", candidateKey: accessProviderCandidateKey(OPENAI), window: "account" },
       { scope: "provider", provider: "openai_api", window: "service" },
     ]);
-    expect(availability.quotaExhaustion(OPENAI)?.resetsAtMs).toBe(NOW_MS + 3_600_000);
+    expect(nextRequest.quotaExhaustion(OPENAI)?.resetsAtMs).toBe(NOW_MS + 3_600_000);
   });
 });
 

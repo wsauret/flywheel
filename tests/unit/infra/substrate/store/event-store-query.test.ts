@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test"
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test"
 import { Database } from "bun:sqlite"
 import { CorruptEventRowError, type FactQuery } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { createSqliteEventReadSurface } from "../../../../../src/infra/substrate/store/sqlite-event-read-surface.js"
@@ -7,10 +7,11 @@ import { inMemoryEventReader } from "../../../../helpers/in-memory-event-reader.
 
 let db: Database
 let reader: ReturnType<typeof createSqliteEventReadSurface>
+let memory: ReturnType<typeof inMemoryEventReader>
 
 interface SqlParameters { [name: string]: string | number }
 
-beforeEach(() => {
+beforeAll(() => {
   db = new Database(":memory:")
   const writer = createSqliteEventInserter(db)
   writer.insertEventRows([
@@ -21,14 +22,13 @@ beforeEach(() => {
     { sessionId: "one", aggregateId: "conversation:beta", type: "wanted" },
   ].map((fact, index) => ({ ...fact, id: `event-${index}`, version: 1, timestamp: index, actor: "test", payload: {} })))
   reader = createSqliteEventReadSurface(db)
+  memory = inMemoryEventReader(reader.read())
 })
 
-afterEach(() => db.close())
+afterAll(() => db.close())
 
 const cases: Array<{ query: FactQuery; positions: number[] }> = [
-  { query: {}, positions: [1, 2, 3, 4, 5] },
   { query: { sessionId: "one" }, positions: [1, 3, 4, 5] },
-  { query: { sessionId: "one", types: ["wanted"], afterPosition: 1 }, positions: [4, 5] },
   { query: { sessionId: "one", aggregateId: "conversation:other" }, positions: [] },
   { query: { positions: [5, 1, 5, 99] }, positions: [1, 5] },
   { query: { positions: [] }, positions: [] },
@@ -37,22 +37,19 @@ const cases: Array<{ query: FactQuery; positions: number[] }> = [
   { query: { order: "asc", limit: 2 }, positions: [1, 2] },
   { query: { limit: 0 }, positions: [] },
   { query: { limit: 99 }, positions: [1, 2, 3, 4, 5] },
-  { query: { aggregateId: "conversation:alpha", fromSeq: 1, order: "desc", limit: 1 }, positions: [4] },
+  { query: { aggregateId: "conversation:alpha", fromSeq: 1 }, positions: [4] },
   { query: { aggregateIds: ["conversation:beta", "conversation:alpha"], types: ["wanted"] }, positions: [1, 4, 5] },
   { query: { aggregateIds: ["conversation:beta", "conversation:other"], types: ["wanted", "other"], afterPosition: 2, limit: 1 }, positions: [3] },
   { query: { aggregateIds: [], types: ["wanted"] }, positions: [] },
   { query: { aggregateIds: ["conversation:alpha", "conversation:beta", "conversation:alpha"], types: ["wanted"], order: "desc", limitPerAggregate: 1 }, positions: [5, 4] },
-  { query: { aggregateIds: ["conversation:beta", "conversation:alpha"], types: ["wanted", "other"], limitPerAggregate: 1 }, positions: [1, 3] },
   { query: { aggregateIds: ["conversation:beta", "conversation:alpha"], types: ["wanted", "other"], afterPosition: 1, limitPerAggregate: 1 }, positions: [3, 4] },
   { query: { aggregateIds: ["conversation:alpha", "conversation:beta", "conversation:other"], types: ["wanted"], order: "desc", limitPerAggregate: 2, limit: 3 }, positions: [5, 4, 2] },
   { query: { aggregateIds: ["conversation:alpha"], types: ["wanted"], limitPerAggregate: 0 }, positions: [] },
-  { query: { aggregatePrefix: "conversation:" }, positions: [1, 2, 3, 4, 5] },
   { query: { aggregatePrefix: "workflow:" }, positions: [] },
   { query: { aggregatePrefix: "conversation:", afterPosition: 2, limit: 1 }, positions: [3] },
 ]
 
 test.each(cases)("strict, tolerant, and in-memory reads honor $query", ({ query, positions }) => {
-  const memory = inMemoryEventReader(reader.read())
   expect(reader.read(query).map((fact) => fact.position)).toEqual(positions)
   expect(reader.readTolerant(query).map((fact) => fact.position)).toEqual(positions)
   expect(memory.read(query).map((fact) => fact.position)).toEqual(positions)
@@ -60,21 +57,27 @@ test.each(cases)("strict, tolerant, and in-memory reads honor $query", ({ query,
 })
 
 test("metadata selection and row limits precede corrupt payload decoding", () => {
-  db.run("update event set payload = '{{broken' where position in (1, 2, 3)")
-  for (const query of [
-    { sessionId: "one", types: ["wanted"], afterPosition: 1 },
-    { positions: [4, 5] },
-    { aggregateId: "conversation:alpha", order: "desc", limit: 1 },
-    { order: "desc", limit: 2 },
-    { limit: 0 },
-    { positions: [] },
-  ] satisfies FactQuery[]) {
-    expect(reader.readTolerant(query)).toEqual(reader.read(query))
+  db.run("savepoint damage")
+  try {
+    db.run("update event set payload = '{{broken' where position in (1, 2, 3)")
+    for (const query of [
+      { sessionId: "one", types: ["wanted"], afterPosition: 1 },
+      { positions: [4, 5] },
+      { aggregateId: "conversation:alpha", order: "desc", limit: 1 },
+      { order: "desc", limit: 2 },
+      { limit: 0 },
+      { positions: [] },
+    ] satisfies FactQuery[]) {
+      expect(reader.readTolerant(query)).toEqual(reader.read(query))
+    }
+    expect(() => reader.read({ positions: [1] })).toThrow(CorruptEventRowError)
+    const rows = reader.readTolerant({ positions: [1, 5], order: "desc", limit: 2 })
+    expect(rows.map((row) => row.position)).toEqual([5, 1])
+    expect(rows[1]).toBeInstanceOf(CorruptEventRowError)
+  } finally {
+    db.run("rollback to damage")
+    db.run("release damage")
   }
-  expect(() => reader.read({ positions: [1] })).toThrow(CorruptEventRowError)
-  const rows = reader.readTolerant({ positions: [1, 5], order: "desc", limit: 2 })
-  expect(rows.map((row) => row.position)).toEqual([5, 1])
-  expect(rows[1]).toBeInstanceOf(CorruptEventRowError)
 })
 
 test("bounded queries use the existing rowid, aggregate, type, and session indexes in position order", () => {

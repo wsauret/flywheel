@@ -66,34 +66,19 @@ async function recordedFields(footprints: readonly (number | undefined)[], heldP
   return info.mock.calls.map(([, fields]) => fields);
 }
 
-/** The steps the sampler recorded for the scripted footprints. */
-async function recordedSteps(footprints: readonly (number | undefined)[]): Promise<unknown[]> {
-  return (await recordedFields(footprints)).map((fields) => ({ footprintBytes: fields?.footprintBytes, previousFootprintBytes: fields?.previousFootprintBytes }));
-}
-
 describe("process memory step sampler", () => {
-  test("keeps the first footprint as the level without a record, and records nothing below a step", async () => {
-    expect(await recordedSteps([2048 * MIB, 2970 * MIB, 1126 * MIB])).toEqual([]);
-  });
-
-  test("records a rise of a whole step, then a fall of a whole step from the new level", async () => {
-    expect(await recordedSteps([2 * GIB, 3 * GIB, 2.5 * GIB, 1.5 * GIB])).toEqual([
-      { footprintBytes: 3 * GIB, previousFootprintBytes: 2 * GIB },
-      { footprintBytes: 1.5 * GIB, previousFootprintBytes: 3 * GIB },
+  test("records whole steps from the last recorded level, not each drift sample, with held projections", async () => {
+    const records = await recordedFields([2 * GIB, 2.5 * GIB, 3 * GIB, 2.5 * GIB, 1.5 * GIB], new Map([["memory-step", 3]]));
+    expect(records).toHaveLength(2);
+    expect(records).toMatchObject([
+      { footprintBytes: 3 * GIB, previousFootprintBytes: 2 * GIB, heldProjections: { "memory-step": 3 } },
+      { footprintBytes: 1.5 * GIB, previousFootprintBytes: 3 * GIB, heldProjections: { "memory-step": 3 } },
     ]);
   });
 
-  test("moves the level only on a record, so drift records once it adds up to a step", async () => {
-    expect(await recordedSteps([2048 * MIB, 2662 * MIB, 3277 * MIB])).toEqual([{ footprintBytes: 3277 * MIB, previousFootprintBytes: 2048 * MIB }]);
-  });
-
-  test("names the count of held projections per family in the step record it already writes", async () => {
-    const records = await recordedFields([2 * GIB, 3 * GIB], new Map([["memory-step", 3]]));
+  test("skips unanswered samples without losing the first valid level or logging sub-step changes", async () => {
+    const records = await recordedFields([undefined, 2 * GIB, 2970 * MIB, undefined, 1126 * MIB, 3 * GIB]);
     expect(records).toHaveLength(1);
-    expect(records[0]?.heldProjections).toMatchObject({ "memory-step": 3 });
-  });
-
-  test("skips a sample the platform did not answer, including the first", async () => {
-    expect(await recordedSteps([undefined, 2 * GIB, undefined, 3 * GIB])).toEqual([{ footprintBytes: 3 * GIB, previousFootprintBytes: 2 * GIB }]);
+    expect(records).toMatchObject([{ footprintBytes: 3 * GIB, previousFootprintBytes: 2 * GIB }]);
   });
 });

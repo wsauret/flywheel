@@ -66,10 +66,17 @@ async function renderSuggestions(count: number, options = makeOptions(count)) {
 const BAR_X = WIDTH - 1
 
 describe("slash suggestions scrollbar", () => {
-  it("shows no scrollbar when all matches fit", async () => {
+  it("highlights the selection and leaves the full row clickable when all matches fit", async () => {
     const { result, activations } = await renderSuggestions(5)
     try {
       expect(result.captureCharFrame()).not.toMatch(/[█▀▄]/)
+      const spans = result.captureSpans().lines.flatMap((line) => line.spans)
+      const selected = spans.find((span) => span.text.includes("/cmd-00"))
+      const unselected = spans.find((span) => span.text.includes("/cmd-01"))
+      expect(selected).toBeDefined()
+      expect(unselected).toBeDefined()
+      expect(selected?.fg).not.toEqual(unselected?.fg)
+      expect(selected?.attributes).not.toBe(unselected?.attributes)
       await result.mockMouse.pressDown(BAR_X, 2)
       await result.mockMouse.release(BAR_X, 2)
       expect(activations).toEqual([2])
@@ -78,10 +85,18 @@ describe("slash suggestions scrollbar", () => {
     }
   })
 
-  it("jumps the window when the bar is pressed, without activating the row", async () => {
+  it("reserves the scrollbar columns for window jumps, not row text or activation", async () => {
     const { result, hook, activations } = await renderSuggestions(20)
     try {
-      expect(result.captureCharFrame()).toMatch(/[█▀▄]/)
+      const frame = result.captureCharFrame()
+      expect(frame).toMatch(/[█▀▄]/)
+      for (const line of frame.split("\n").slice(0, 5)) {
+        // Two gap columns before the track cell belong to the bar; rows are
+        // clipped so their text never renders under them.
+        expect(line[BAR_X - 2]).toBe(" ")
+        expect(line[BAR_X - 1]).toBe(" ")
+        expect(line[BAR_X]).toMatch(/[ ▀▄]/)
+      }
       // The blank gap column left of the track cell is part of the bar's hit
       // area: it must jump the selection, never activate the row under it.
       await result.mockMouse.pressDown(BAR_X - 2, 4)
@@ -118,8 +133,8 @@ describe("slash suggestions scrollbar", () => {
     }
   })
 
-  it("windows five rows and recenters the window on the selection", async () => {
-    const { result, hook } = await renderSuggestions(20)
+  it("centers five rows on the selection and activates the absolute index after scrolling", async () => {
+    const { result, hook, activations } = await renderSuggestions(20)
     try {
       const frame = result.captureCharFrame()
       expect(frame).toContain("/cmd-00")
@@ -132,21 +147,9 @@ describe("slash suggestions scrollbar", () => {
       expect(centered).toContain("/cmd-12")
       expect(centered).not.toContain("/cmd-07")
       expect(centered).not.toContain("/cmd-13")
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
-  it("colors the selected row differently from unselected rows", async () => {
-    const { result } = await renderSuggestions(5)
-    try {
-      const spans = result.captureSpans().lines.flatMap((line) => line.spans)
-      const selected = spans.find((span) => span.text.includes("/cmd-00"))
-      const unselected = spans.find((span) => span.text.includes("/cmd-01"))
-      expect(selected).toBeDefined()
-      expect(unselected).toBeDefined()
-      expect(selected?.fg).not.toEqual(unselected?.fg)
-      expect(selected?.attributes).not.toBe(unselected?.attributes)
+      await result.mockMouse.pressDown(2, 0)
+      await result.mockMouse.release(2, 0)
+      expect(activations).toEqual([8])
     } finally {
       result.renderer.destroy()
     }
@@ -177,38 +180,6 @@ describe("slash suggestions scrollbar", () => {
       expect(hook.selected()).toBe(2)
       await result.mockMouse.scroll(10, 2, "up")
       expect(hook.selected()).toBe(1)
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
-  it("activates the absolute row index on row press", async () => {
-    const { result, hook, activations } = await renderSuggestions(20)
-    try {
-      await result.mockMouse.pressDown(2, 3)
-      await result.mockMouse.release(2, 3)
-      expect(activations).toEqual([3])
-      hook.select(10)
-      await result.renderOnce()
-      await result.mockMouse.pressDown(2, 0)
-      await result.mockMouse.release(2, 0)
-      expect(activations).toEqual([3, 8])
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
-  it("keeps the scrollbar's reserved cells free of row text", async () => {
-    const { result } = await renderSuggestions(20)
-    try {
-      const lines = result.captureCharFrame().split("\n").slice(0, 5)
-      for (const line of lines) {
-        // Two gap columns before the track cell belong to the bar; rows are
-        // clipped so their text never renders under them.
-        expect(line[BAR_X - 2]).toBe(" ")
-        expect(line[BAR_X - 1]).toBe(" ")
-        expect(line[BAR_X]).toMatch(/[ ▀▄]/)
-      }
     } finally {
       result.renderer.destroy()
     }

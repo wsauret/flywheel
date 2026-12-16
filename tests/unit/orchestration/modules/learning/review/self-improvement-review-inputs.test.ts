@@ -22,19 +22,15 @@ describe("review route resolution", () => {
     expect(route.routed).toBe(true);
   });
 
-  it("uses an explicit Learning Review role without routing when it names the parent model", () => {
-    const aux: ResolvedRole = { roleId: "learning-review", model: "main-model", effort: "low" };
-    const route = resolveReviewRoute(roles([parent, orchestrator, aux]), parent);
-    expect(route.role).toBe(aux);
-    expect(route.routed).toBe(false);
-  });
-
   it("replays the identical full history on the parent model and the digest with its recent tail on a routed model", async () => {
     const history: ConversationMessage[] = Array.from({ length: 30 }, (_, index) =>
       index % 2 === 0 ? { kind: "user", content: `question-${index}` } : { kind: "assistant", content: `answer-${index}` });
-    const sameModel = resolveReviewRoute(roles([parent, orchestrator, { roleId: "learning-review", model: "main-model", effort: "low" }]), parent);
+    const aux: ResolvedRole = { roleId: "learning-review", model: "main-model", effort: "low" };
+    const sameModel = resolveReviewRoute(roles([parent, orchestrator, aux]), parent);
     const alternateModel = resolveReviewRoute(roles([parent, orchestrator, { roleId: "learning-review", model: "review-model", effort: "medium" }]), parent);
 
+    expect(sameModel.role).toBe(aux);
+    expect(sameModel.routed).toBe(false);
     expect(await reviewReplay(sameModel, history)).toBe(history);
     const routed = await reviewReplay(alternateModel, history);
     expect(routed[0]).toMatchObject({ kind: "user", content: expect.stringContaining("USER: question-0") });
@@ -56,8 +52,8 @@ describe("the digest a routed review replays", () => {
       ],
     };
   }
-  function toolResult(text: string): ConversationMessage {
-    return { kind: "toolResult", toolUseId: "use-x", content: [{ type: "text", text }] };
+  function toolResult(text: string, tool = "bash"): ConversationMessage {
+    return { kind: "toolResult", toolUseId: `use-${tool}`, content: [{ type: "text", text }] };
   }
 
   it("returns short conversations verbatim", async () => {
@@ -65,8 +61,8 @@ describe("the digest a routed review replays", () => {
     expect(await routedReplay(messages)).toEqual(messages);
   });
 
-  it("keeps the recent tail verbatim and collapses older turns into one synthetic user digest", async () => {
-    const older = [user("first question"), assistant("first answer", ["bash"]), toolResult("old tool output")];
+  it("keeps the tail verbatim and bounds older text without leaking tool arguments or results", async () => {
+    const older = [user("u".repeat(500)), assistant("a".repeat(500), ["bash"]), toolResult("old tool output")];
     const tail: ConversationMessage[] = [];
     for (let i = 0; i < 24; i++) tail.push(i % 2 === 0 ? user(`recent-${i}`) : assistant(`reply-${i}`));
 
@@ -76,9 +72,11 @@ describe("the digest a routed review replays", () => {
     expect(digest.slice(1)).toEqual(tail);
     const head = digest[0];
     if (head?.kind !== "user" || typeof head.content !== "string") throw new Error("expected synthetic user digest");
-    expect(head.content).toContain("USER: first question");
     expect(head.content).toContain("ASSISTANT[tools: bash]");
-    expect(head.content).toContain("ASSISTANT: first answer");
+    expect(head.content).toContain(`USER: ${"u".repeat(300)}\n`);
+    expect(head.content).not.toContain("u".repeat(301));
+    expect(head.content).toContain(`ASSISTANT: ${"a".repeat(200)}`);
+    expect(head.content).not.toContain("a".repeat(201));
     // Tool arguments and old tool results never enter the digest.
     expect(head.content).not.toContain("argument");
     expect(head.content).not.toContain("old tool output");
@@ -86,7 +84,7 @@ describe("the digest a routed review replays", () => {
 
   it("extends the tail past leading tool results so the replay never opens mid-tool-exchange", async () => {
     const older = [user("ancient")];
-    const boundary = [assistant("calling", ["bash"]), toolResult("tool output"), toolResult("more output")];
+    const boundary = [assistant("calling", ["bash", "read"]), toolResult("tool output"), toolResult("more output", "read")];
     const tail: ConversationMessage[] = [];
     for (let i = 0; i < 22; i++) tail.push(i % 2 === 0 ? user(`recent-${i}`) : assistant(`reply-${i}`));
 
@@ -94,28 +92,13 @@ describe("the digest a routed review replays", () => {
     // stretch to include their assistant tool_use message.
     const digest = await routedReplay([...older, ...boundary, ...tail]);
 
-    expect(digest[0]?.kind).toBe("user");
-    expect(digest[1]).toEqual(boundary[0]);
-    expect(digest[2]).toEqual(boundary[1]);
+    expect(digest[0]).toMatchObject({ kind: "user", content: expect.stringContaining("USER: ancient") });
+    expect(digest.slice(1)).toEqual([...boundary, ...tail]);
   });
 
   it("returns everything verbatim when tail extension reaches the start of the conversation", async () => {
-    const messages: ConversationMessage[] = [assistant("calling", ["bash"])];
-    for (let i = 0; i < 25; i++) messages.push(toolResult(`output-${i}`));
+    const tools = Array.from({ length: 24 }, (_, index) => `tool-${index}`);
+    const messages = [assistant("calling", tools), ...tools.map(name => toolResult("output", name))];
     expect(await routedReplay(messages)).toEqual(messages);
-  });
-
-  it("truncates collapsed user lines to 300 chars and assistant lines to 200", async () => {
-    const older = [user("u".repeat(500)), assistant("a".repeat(500))];
-    const tail: ConversationMessage[] = [];
-    for (let i = 0; i < 24; i++) tail.push(user(`recent-${i}`));
-
-    const digest = await routedReplay([...older, ...tail]);
-    const head = digest[0];
-    if (head?.kind !== "user" || typeof head.content !== "string") throw new Error("expected synthetic user digest");
-    expect(head.content).toContain(`USER: ${"u".repeat(300)}\n`);
-    expect(head.content).not.toContain("u".repeat(301));
-    expect(head.content).toContain(`ASSISTANT: ${"a".repeat(200)}`);
-    expect(head.content).not.toContain("a".repeat(201));
   });
 });

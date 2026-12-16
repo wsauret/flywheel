@@ -59,9 +59,11 @@ describe("Chat family shared campaign", () => {
     });
     expect(captures).toBe(status === "failed" ? 0 : 1);
     expect(artifacts.grade).toEqual(status === "failed" ? null : grade);
-    const owned: typeof artifacts = { grade: null, report: null, diff: null };
-    await captureCampaignResult(directory, artifactRoot, execution, owned, async () => ({ grade: { grade }, diff: "captured diff" }), true);
-    expect(owned.grade).toEqual(grade);
+    if (status === "failed") {
+      const owned: typeof artifacts = { grade: null, report: null, diff: null };
+      await captureCampaignResult(directory, artifactRoot, execution, owned, async () => ({ grade: { grade }, diff: "captured diff" }), true);
+      expect(owned.grade).toEqual(grade);
+    }
     const store = await chatLedger.open(directory, manifest);
     const attempt = { kind: "attempt" as const, attemptId: "first", cell: { treatment: "a", task: "task", repeat: 0 }, at: "now", directory: "cells/first" };
     await store.append(attempt);
@@ -194,15 +196,15 @@ describe("Chat family shared campaign", () => {
     const root = join(directory, `compare-${basename(directory)}-${CHAT_AB_JUDGE.model}`);
     await mkdir(root);
     const calls = [0, 1].flatMap((repeat) => [0, 1].map((order) => ({
-      task: "task", repeat, order, baselineFirst: true,
-      verdict: { correctA: "yes", correctB: "yes", winner: "B", rationale: "candidate wins" }, error: null, usd: null,
+      task: "task", repeat, order, baselineFirst: order === repeat,
+      verdict: { correctA: "yes", correctB: "yes", winner: order === repeat ? "B" : "A", rationale: "candidate wins" }, error: null, usd: null,
     })));
     await writeFile(join(root, "judge-calls.jsonl"), calls.map((call) => JSON.stringify(call)).join("\n") + "\n");
     const result = await compareChatCampaigns({ baseline: directory, candidate: directory, authProfile: "Personal", differ: "arm", rule: { minWinRatio: 2, maxCostIncrease: 0.3 } });
     expect(result.json.tally).toEqual({ candidate: 2, baseline: 0, tie: 0, incomplete: 0 });
     expect(result.json.costIncrease).toBeNull();
     expect(result.json.decision?.adopt).toBe(false);
-    expect(result.json.decision?.reasons).toContain("paired cost evidence is unavailable, so the cost rise is unknown");
+    expect(result.json.decision?.reasons).toEqual(["paired cost evidence is unavailable, so the cost rise is unknown"]);
     expect(result.json.roleComparisons[0]?.changes).toEqual([{ kind: "normal", role: "workflow-agent", before: { model: "before-model", effort: "medium" }, after: { model: "after-model", effort: "medium" } }]);
     expect(result.markdown).toContain("before-model / medium");
     expect(result.markdown).toContain("after-model / medium");

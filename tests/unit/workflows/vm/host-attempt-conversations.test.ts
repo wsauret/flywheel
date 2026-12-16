@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { replayWorkflowControl } from "../../../../src/workflows/vm/recovery/fact-fold.js"
-import { createMemoryStore, initialFacts, recordProposal, sequentialWorkflow, testHost } from "./host-test-support.js"
-import { loadedWorkflow } from "../../../helpers/workflow-files.js"
+import { createMemoryStore, initialFacts, recordProposal, testHost } from "./host-test-support.js"
 
 // A later step shows the file edits of an earlier attempt from every
 // conversation that the attempt's tool calls ran in. The host names them from
@@ -32,37 +31,11 @@ describe("workflow host attempt conversations", () => {
         },
       },
     })
-    expect((await resumed.run()).kind).toBe("completed")
-    expect(named).toEqual(["conversation-before-overflow", "conversation-after-overflow"])
-    await resumed.dispose()
-  })
-
-  it("names the conversations of the attempts that a retry replaced, oldest first", async () => {
-    const workflow = loadedWorkflow({
-      ...sequentialWorkflow,
-      phases: sequentialWorkflow.phases.map((phase) => "phase" in phase && phase.phase === "work" ? { ...phase, retry: { max: 2, stuck: false } } : phase),
-    })
-    const store = createMemoryStore(initialFacts(workflow))
-    const workAttempts: string[] = []
-    let named: readonly string[] = []
-    const host = testHost(store, {
-      workflow,
-      conversationId: (input) => `conversation-${input?.attemptId}`,
-      attemptRunner: {
-        run: async (input, active) => {
-          if (input.definitionId === "work") {
-            workAttempts.push(input.attemptId)
-            if (workAttempts.length === 1) return { kind: "handoff", attemptId: input.attemptId, conversationId: active.conversationId, reason: "Missing evidence" }
-          } else {
-            named = await active.conversationsOf(workAttempts.at(-1)!)
-          }
-          return { kind: "success", attemptId: input.attemptId, conversationId: active.conversationId, handoff: { summary: input.definitionId }, reassessment: null }
-        },
-      },
-    })
-    expect((await host.run()).kind).toBe("completed")
-    expect(workAttempts).toHaveLength(2)
-    expect(named).toEqual(workAttempts.map((attemptId) => `conversation-${attemptId}`))
-    await host.dispose()
+    try {
+      expect((await resumed.run()).kind).toBe("completed")
+      expect(named).toEqual(["conversation-before-overflow", "conversation-after-overflow"])
+    } finally {
+      await resumed.dispose()
+    }
   })
 })

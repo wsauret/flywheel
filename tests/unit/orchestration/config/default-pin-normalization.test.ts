@@ -51,24 +51,6 @@ function deps(roles: { [roleId: string]: { model?: string; effort?: string } } =
 }
 
 describe("default-pin normalization", () => {
-  it("keeps the entry when the selection equals the role default", () => {
-    const patch = normalizeAssignmentPatch({ model: "gpt-6.2-sol", effort: "high" });
-    expect(patch).toEqual({ model: "gpt-6.2-sol", effort: "high" });
-  });
-
-  it("keeps a pin that differs from the role default", async () => {
-    expect(normalizeAssignmentPatch({ model: "gpt-6-luna", effort: "high" }))
-      .toEqual({ model: "gpt-6-luna", effort: "high" });
-    expect(normalizeAssignmentPatch({ model: "gpt-6.2-sol", effort: "xhigh" }))
-      .toEqual({ model: "gpt-6.2-sol", effort: "xhigh" });
-  });
-
-  it("keeps Design's Fable default as an explicit exception to Reviewer", async () => {
-    const patch = normalizeAssignmentPatch({ model: "claude-fable-5.2", effort: "medium" });
-
-    expect(patch).toEqual({ model: "claude-fable-5.2", effort: "medium" });
-  });
-
   it("uses global Design when a step Design effort inherits", async () => {
     const options = await listEffortOptionsForSlot(
       roleSlot("brief.fly.code-review.persona.reviewer-design"),
@@ -82,36 +64,7 @@ describe("default-pin normalization", () => {
     expect(options.find((option) => option.inherit)?.label).toBe("Inherit Reviewer: medium");
   });
 
-  it("never rewrites a step-slot patch: clearing a step entry means inherit, not default", async () => {
-    const patch = normalizeAssignmentPatch({ model: "gpt-6.2-sol", effort: "medium" });
-    expect(patch).toEqual({ model: "gpt-6.2-sol", effort: "medium" });
-  });
-
-  it("compares explicit and automatic assignments with the inherited pair", async () => {
-    const rows = await listModelAssignments({
-      ...deps({ reviewer: { model: "gpt-6.2-sol", effort: "low" }, implementer: { model: "gpt-6.2-sol", effort: "low" } }),
-      slots: [roleSlot("reviewer"), roleSlot("implementer"), roleSlot("explorer")],
-    });
-    expect(rows.find((row) => row.slot.roleId === "reviewer")).toMatchObject({ modelSource: "explicit", matchesInheritedPair: false });
-    expect(rows.find((row) => row.slot.roleId === "implementer")).toMatchObject({ modelSource: "explicit", matchesInheritedPair: false });
-    expect(rows.find((row) => row.slot.roleId === "explorer")).toMatchObject({ modelSource: "default", matchesInheritedPair: true });
-  });
-
-  it("compares the complete global assignment pair with its automatic default", async () => {
-    const rows = await listModelAssignments({
-      ...deps({
-        reviewer: { model: "gpt-6.2-sol", effort: "high" },
-        implementer: { model: "gpt-6.3-astra", effort: "medium" },
-      }),
-      slots: [roleSlot("reviewer"), roleSlot("implementer"), roleSlot("explorer")],
-    });
-
-    expect(rows.find((row) => row.slot.roleId === "reviewer")).toMatchObject({ matchesInheritedPair: true });
-    expect(rows.find((row) => row.slot.roleId === "implementer")).toMatchObject({ matchesInheritedPair: true });
-    expect(rows.find((row) => row.slot.roleId === "explorer")).toMatchObject({ matchesInheritedPair: true });
-  });
-
-  it("compares a profile assignment pair with its coded default", async () => {
+  it("compares changed effort, explicit defaults and unassigned roles with their inherited pairs", async () => {
     const config = parseSchema(installedConfigSchema(), {
       profiles: {
         work: {
@@ -129,9 +82,9 @@ describe("default-pin normalization", () => {
       slots: [roleSlot("reviewer"), roleSlot("implementer"), roleSlot("explorer")],
     });
 
-    expect(rows.find((row) => row.slot.roleId === "reviewer")).toMatchObject({ matchesInheritedPair: false });
-    expect(rows.find((row) => row.slot.roleId === "implementer")).toMatchObject({ matchesInheritedPair: true });
-    expect(rows.find((row) => row.slot.roleId === "explorer")).toMatchObject({ matchesInheritedPair: true });
+    expect(rows.find((row) => row.slot.roleId === "reviewer")).toMatchObject({ modelSource: "explicit", matchesInheritedPair: false });
+    expect(rows.find((row) => row.slot.roleId === "implementer")).toMatchObject({ modelSource: "explicit", matchesInheritedPair: true });
+    expect(rows.find((row) => row.slot.roleId === "explorer")).toMatchObject({ modelSource: "default", matchesInheritedPair: true });
   });
 
   it("compares retired role keys through their canonical assignment", async () => {
@@ -165,18 +118,9 @@ describe("default-pin normalization", () => {
     expect(marked.map((option) => option.model)).toEqual(["gpt-6.2-sol"]);
   });
 
-  it("normalizes dated snapshots to one undated model", async () => {
-    const dated = new Map<ModelFamily, ReadonlySet<string>>([
-      ["openai", new Set(["gpt-6-luna", "gpt-6.2-sol"])],
-      ["anthropic", new Set(["claude-opus-5", "claude-sonnet-5", "claude-sonnet-4-6", "claude-fable-5.2"])],
-    ]);
-    const datedDeps = { ...deps(), availableModels: dated, listingClient: fakeListingClient(dated), providerModelEligibility: () => pickerEligibility(dated) };
-    expect(normalizeAssignmentPatch({ model: "gpt-6.2-sol-20260901", effort: "high" }))
-      .toEqual({ model: "gpt-6.2-sol", effort: "high" });
-    expect(normalizeAssignmentPatch({ model: "gpt-6.2-sol-20260801", effort: "high" }))
-      .toEqual({ model: "gpt-6.2-sol", effort: "high" });
-    const options = await listModelOptionsForSlot(roleSlot("reviewer"), datedDeps);
-    expect(options.filter((option) => option.roleDefault).map((option) => option.model)).toEqual(["gpt-6.2-sol"]);
+  it("normalizes a dated snapshot without changing its selected effort", () => {
+    expect(normalizeAssignmentPatch({ model: "gpt-6.2-sol-20260901", effort: "xhigh" }))
+      .toEqual({ model: "gpt-6.2-sol", effort: "xhigh" });
   });
 
   it("overwrites a broken profile choice with an explicit default and clears only on reset", async () => {

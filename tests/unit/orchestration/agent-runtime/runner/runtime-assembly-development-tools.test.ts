@@ -11,7 +11,7 @@ import type { ProviderRequestAuditWriter } from "../../../../../src/orchestratio
 import { createAgentRuntime } from "../../../../../src/orchestration/agent-runtime/runner/factory.js"
 import type { StreamingEditValidationService } from "../../../../../src/orchestration/agent-runtime/tools/edit/streaming-edit-validation.js"
 import type { GitAiAttributionService } from "../../../../../src/orchestration/agent-runtime/git-ai-attribution-service.js"
-import type { AgentOptions, RunnableAgentOptions } from "../../../../../src/orchestration/agent-runtime/types.js"
+import type { AgentOptions, HeadlessPrompt, RunnableAgentOptions } from "../../../../../src/orchestration/agent-runtime/types.js"
 import type { AgentOptionsOverride } from "../_runner-options.js"
 import type { RequestProviderRuntime, RequestToolSurfaceOwner } from "../../../../../src/orchestration/agent-runtime/request/request-tool-surface.js"
 import { fixtureDefinitions, repoDefinitions } from "../../../../helpers/project-definitions.js"
@@ -76,20 +76,6 @@ describe("request model ownership", () => {
 })
 
 describe("model interaction profile admission order", () => {
-  it("admits after environment preparation completes", async () => {
-    const events: string[] = []
-    const base = modelClient()
-    const client = { ...base, admitRequest: async () => { events.push("admit"); return base.admitRequest() } }
-    await assembledRuntime("headless", {
-      resolveEnvSnapshot: async () => {
-        await Promise.resolve()
-        events.push("environment")
-        return { envBlock: "environment" }
-      },
-    }, repoDefinitions(), client)
-    expect(events).toEqual(["environment", "admit"])
-  })
-
   it.each(["assembled", "literal"] as const)("uses one admission from %s prompt assembly through the first provider request", async (promptKind) => {
     let admissions = 0
     let requests = 0
@@ -113,13 +99,11 @@ describe("model interaction profile admission order", () => {
 
     expect(admissions).toBe(1)
     await runAgentLoop({ ...assembled, instruction: "Reply once." })
-    const initialSurface = assembled.tools.current()
 
     // The composition is one value per selection, so the first request finds
     // the assembly capture unchanged and reuses its admission.
     expect(requests).toBe(1)
     expect(admissions).toBe(1)
-    expect(assembled.tools.current()).toBe(initialSurface)
 
     await assembled.tools.resolve()
     expect(admissions).toBe(2)
@@ -192,7 +176,7 @@ describe("model interaction profile admission order", () => {
     expect(second.providerRuntime?.mainRoute.providerOptions).toEqual({ anthropic: { thinking_display: "omitted" } })
   })
 
-  it("resolves the serving client profile before immutable admission and planning", async () => {
+  it("prepares the environment and serving client profile before immutable admission and planning", async () => {
     const events: string[] = []
     let admitted = false
     const base = modelClient("gpt-5")
@@ -215,27 +199,56 @@ describe("model interaction profile admission order", () => {
       },
     }
 
-    const assembled = await assembledRuntime("chat", {}, repoDefinitions(), client)
+    const assembled = await assembledRuntime("chat", {
+      resolveEnvSnapshot: async () => {
+        await Promise.resolve()
+        events.push("environment")
+        return { envBlock: "environment" }
+      },
+    }, repoDefinitions(), client)
 
     expect(assembled.initialInteractionProfile?.fileEditContract).toBe("apply_patch")
-    expect(events).toEqual(["admit", "plan"])
+    expect(events).toEqual(["environment", "admit", "plan"])
   })
 })
 
 describe("direct headless system prompt override", () => {
-  it("uses the historical headless core with normal guidance unless the complete prompt is overridden", async () => {
-    const production = await assembledRuntime("headless", { purpose: { kind: "headless-task", prompt: { kind: "assembled", corePrompt: "You are a helpful AI Agent." } }, engineeringDoctrine: false })
-    const overridden = await assembledRuntime("headless", { purpose: { kind: "headless-task", prompt: { kind: "literal", systemPrompt: "literal\nbytes" } }, engineeringDoctrine: false })
-    await production.tools.resolve()
-    await overridden.tools.resolve()
-    if (typeof production.systemPrompt !== "function" || typeof overridden.systemPrompt !== "function") throw new Error("expected request-local system prompts")
+  it("replaces the whole headless prompt without changing the native tools sent to gpt-6-luna", async () => {
+    const background = createBackgroundExecutionOwner(createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} }))
+    const foregroundBashHold = createForegroundBashHoldController(() => {})
+    const prepare = async (prompt: HeadlessPrompt) => {
+      const assembled = await assembledRuntime("headless", {
+        model: "gpt-6-luna",
+        purpose: { kind: "headless-task", prompt },
+        engineeringDoctrine: false,
+        runtimeSurfaces: { background, foregroundBashHold },
+      })
+      const surface = await assembled.tools.resolve()
+      const runtime = providerRuntime(surface)
+      const systemPrompt = assembled.systemPrompt
+      if (typeof systemPrompt !== "function") throw new Error("expected request-local system prompt")
+      await surface.prepareStablePrompt(
+        () => systemPrompt(runtime.plannedAttempt, runtime.interactionProfile, []),
+        runtime.interactionProfile,
+      )
+      return surface.prepareAttempt(runtime.plannedAttempt)
+    }
+    try {
+      const production = await prepare({ kind: "assembled", corePrompt: "You are a helpful AI Agent." })
+      const productionPrompt = renderSystemPrompt(production.systemPrompt)
+      expect(productionPrompt).toStartWith("You are a helpful AI Agent.")
+      expect(productionPrompt).toContain("Guidelines:")
+      expect(productionPrompt).not.toContain("Universal Principles of Elegant Code")
 
-    const productionPrompt = renderSystemPrompt(await production.systemPrompt(await modelClient().plannedAttempt(), providerRuntime(production.tools.current()).interactionProfile, []))
-    expect(productionPrompt).toStartWith("You are a helpful AI Agent.")
-    expect(productionPrompt).toContain("Guidelines:")
-    expect(productionPrompt).not.toContain("Universal Principles of Elegant Code")
-    expect(renderSystemPrompt(await overridden.systemPrompt(await modelClient().plannedAttempt(), providerRuntime(overridden.tools.current()).interactionProfile, []))).toBe("literal\nbytes")
-    expect((await preparedTools(overridden.tools.current())).map((tool) => tool.name)).toEqual((await preparedTools(production.tools.current())).map((tool) => tool.name))
+      const overridden = await prepare({ kind: "literal", systemPrompt: "literal\nbytes" })
+      expect(renderSystemPrompt(overridden.systemPrompt)).toBe("literal\nbytes")
+      const names = overridden.tools.map((tool) => tool.name)
+      expect(names).toContain("bash")
+      expect(names).toEqual(production.tools.map((tool) => tool.name))
+    } finally {
+      await background.close()
+      foregroundBashHold.dispose()
+    }
   })
 })
 
@@ -326,9 +339,6 @@ describe("universal scoped notes assembly", () => {
       sessionDir, conversation: conversation("literal"), requestContext: "caller context", toolNames: [],
       captureRuntimeConfig: () => testRuntimeConfigCapture(),
     }, repoDefinitions(), modelClient("test", (request) => requests.push(request)))
-    const surface = await assembled.tools.resolve()
-    if (typeof assembled.systemPrompt !== "function") throw new Error("expected literal prompt")
-    expect(renderSystemPrompt(await assembled.systemPrompt(providerRuntime(surface).plannedAttempt, providerRuntime(surface).interactionProfile, []))).toBe("literal\nbytes\n")
     expect(assembled.initialRequestContext).toStartWith("caller context")
     expect(assembled.initialRequestContext).toContain("with the checkpoint tools")
     let queued = false
@@ -426,29 +436,6 @@ describe("model interaction profile provider boundary", () => {
       }))
     expect(auditRequests[0]?.tools.every((tool) => tool.registrationId.length > 0 && tool.executableId === tool.name)).toBe(true)
   })
-
-  it("preserves literal headless prompt bytes while exposing native bash to gpt-6-luna", async () => {
-    const background = createBackgroundExecutionOwner(createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} }))
-    const literalPrompt = "literal\nheadless\nbytes"
-    const assembled = await assembledRuntime("headless", {
-      model: "gpt-6-luna",
-      purpose: { kind: "headless-task", prompt: { kind: "literal", systemPrompt: literalPrompt } },
-      engineeringDoctrine: false,
-      runtimeSurfaces: { background, foregroundBashHold: createForegroundBashHoldController(() => {}) },
-    })
-    const surface = await assembled.tools.resolve()
-    const runtime = providerRuntime(surface)
-    const systemPrompt = assembled.systemPrompt
-    if (typeof systemPrompt !== "function") throw new Error("expected request-local system prompt")
-    await surface.prepareStablePrompt(
-      () => systemPrompt(runtime.plannedAttempt, runtime.interactionProfile, []),
-      runtime.interactionProfile,
-    )
-
-    const prepared = await surface.prepareAttempt(runtime.plannedAttempt)
-    expect(renderSystemPrompt(prepared.systemPrompt)).toBe(literalPrompt)
-    expect(prepared.tools.some((tool) => tool.name === "bash")).toBe(true)
-  })
 })
 
 describe("read-only runner shell", () => {
@@ -456,19 +443,23 @@ describe("read-only runner shell", () => {
   // the same bytes as every other agent's and shares its prompt-cache prefix.
   it("gives a runner marked read-only the same shell schema and description as a writer", async () => {
     const background = createBackgroundExecutionOwner(createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} }))
-    const shellOf = async (model: string, readOnly: boolean) => {
-      const assembled = await assembledRuntime("headless", { model, ...(readOnly ? { readOnly } : {}), runtimeSurfaces: { background, foregroundBashHold: createForegroundBashHoldController(() => {}) } })
+    const foregroundBashHold = createForegroundBashHoldController(() => {})
+    const shellOf = async (readOnly: boolean) => {
+      const assembled = await assembledRuntime("headless", { model: "gpt-6-luna", readOnly, runtimeSurfaces: { background, foregroundBashHold } })
       const tools = (await assembled.tools.resolve()).tools
       const shell = tools.get("bash")
-      if (!shell) throw new Error(`expected a shell tool for ${model}`)
+      if (!shell) throw new Error("expected a shell tool")
       return shell
     }
-    for (const model of ["test", "gpt-6-luna"]) {
-      const reader = await shellOf(model, true)
-      const writer = await shellOf(model, false)
+    try {
+      const reader = await shellOf(true)
+      const writer = await shellOf(false)
       expect(reader.description).toBe(writer.description)
       expect(reader.inputSchema).toEqual(writer.inputSchema)
       expect(reader.description).not.toContain("read-only")
+    } finally {
+      await background.close()
+      foregroundBashHold.dispose()
     }
   })
 })

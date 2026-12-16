@@ -658,10 +658,12 @@ describe("Process initiation off", () => {
     const setup = fixture("darwin", new Map([[print.join("\0"), ok(printedJob(undefined))]]), new Map([[plistPath, await currentPlist()]]))
     const { installation, onDisk } = tracing(setup, plistPath)
 
+    expect(await installation.installed()).toBe(true)
     await installation.uninstall()
-
-    expect(setup.commands).toEqual([print, removeHelper, submitHelper])
-    expect(onDisk).toEqual([false, false, false])
+    // The helper can still be unloading the job. No new print is needed.
+    expect(await installation.installed()).toBe(false)
+    expect(setup.commands).toEqual([print, print, removeHelper, submitHelper])
+    expect(onDisk).toEqual([true, false, false, false])
   })
 
   test("macOS submits no helper for a label launchd does not hold", async () => {
@@ -683,16 +685,6 @@ describe("Process initiation off", () => {
 
     expect(setup.files.has(plistPath)).toBe(false)
     expect(setup.commands).not.toContainEqual(["launchctl", "bootout", service])
-  })
-
-  test("reads Process initiation off once the registration file is gone, whatever launchd still holds", async () => {
-    const withFile = fixture("darwin", new Map([[print.join("\0"), ok(printedJob(undefined))]]), new Map([[plistPath, await currentPlist()]]))
-    expect(await withFile.installation.installed()).toBe(true)
-
-    // The helper that Off submitted can still be unloading the job.
-    const withoutFile = fixture("darwin", new Map([[print.join("\0"), ok(printedJob(undefined))]]))
-    expect(await withoutFile.installation.installed()).toBe(false)
-    expect(withoutFile.commands).toEqual([])
   })
 
   const disable = ["systemctl", "--user", "disable", "--no-reload", SERVICE_NAMES.installed.systemdUnit]

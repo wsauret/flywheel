@@ -36,65 +36,7 @@ async function openExistingTree(): Promise<ConversationTree> {
 }
 
 describe("ConversationTreeWriterController reset compaction", () => {
-  it("records tokensAfter as the prompt prefix plus reset history", async () => {
-    await tree.dispose();
-    let recordedTokensAfter = 0;
-    const controller = createController();
-    try {
-      await controller.commitUserTurn("first");
-      const result = await controller.recordCompaction({
-        tokensBefore: 30_000,
-        additions: [],
-        after: "continue",
-        measureTokensAfter: measureWithPrefix(25_000),
-      });
-      expect(result).not.toBeNull();
-      expect(result?.messages).toEqual([]);
-      expect(result?.tokensAfter).toBe(25_000);
-      recordedTokensAfter = result?.tokensAfter ?? 0;
-    } finally {
-      await controller.dispose();
-    }
-    const reopened = await openExistingTree();
-    try {
-      const compaction = (await reopened.getBranch()).find((entry): entry is CompactionEntry => entry.kind === "compaction");
-      expect(compaction).toMatchObject({ mode: "reset", tokensAfter: recordedTokensAfter });
-    } finally {
-      await reopened.dispose();
-    }
-  });
-
-  it("records sourceLeafId at the post-flush leaf", async () => {
-    await tree.dispose();
-    const controller = createController();
-    try {
-      await controller.commitUserTurn("first");
-      controller.beginTurn();
-      controller.recordCanonicalMessage(assistantMessage("queued-reply"));
-      const result = await controller.recordCompaction({
-        tokensBefore: 10_000,
-        additions: [],
-        after: "continue",
-        measureTokensAfter: measureWithPrefix(0),
-      });
-      expect(result?.entryId).toEqual(expect.any(String));
-      expect(result?.messages).toEqual([]);
-    } finally {
-      await controller.dispose();
-    }
-    const reopened = await openExistingTree();
-    try {
-      const branch = await reopened.getBranch();
-      const compaction = branch.find((entry): entry is CompactionEntry => entry.kind === "compaction");
-      const messages = branch.filter((entry): entry is MessageEntry => entry.kind === "message");
-      expect(messages).toHaveLength(2);
-      expect(compaction).toMatchObject({ mode: "reset", sourceLeafId: messages[1]?.id });
-    } finally {
-      await reopened.dispose();
-    }
-  });
-
-  it("returns null when the tree has no entry to anchor against", async () => {
+  it("requires a leaf, then anchors the counted reset to the post-flush leaf", async () => {
     await tree.dispose();
     const controller = createController();
     try {
@@ -104,8 +46,31 @@ describe("ConversationTreeWriterController reset compaction", () => {
         after: "continue",
         measureTokensAfter: measureWithPrefix(0),
       })).toBeNull();
+
+      await controller.commitUserTurn("first");
+      controller.beginTurn();
+      await controller.recordCanonicalMessage(assistantMessage("queued-reply"));
+      const result = await controller.recordCompaction({
+        tokensBefore: 30_000,
+        additions: [],
+        after: "continue",
+        measureTokensAfter: measureWithPrefix(25_000),
+      });
+      expect(result?.entryId).toEqual(expect.any(String));
+      expect(result?.messages).toEqual([]);
+      expect(result?.tokensAfter).toBe(25_000);
     } finally {
       await controller.dispose();
+    }
+    const reopened = await openExistingTree();
+    try {
+      const branch = await reopened.getBranch();
+      const compaction = branch.find((entry): entry is CompactionEntry => entry.kind === "compaction");
+      const messages = branch.filter((entry): entry is MessageEntry => entry.kind === "message");
+      expect(messages).toHaveLength(2);
+      expect(compaction).toMatchObject({ mode: "reset", tokensAfter: 25_000, sourceLeafId: messages[1]?.id });
+    } finally {
+      await reopened.dispose();
     }
   });
 });

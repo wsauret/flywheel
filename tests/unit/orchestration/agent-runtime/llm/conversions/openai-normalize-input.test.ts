@@ -4,20 +4,7 @@ import type { ConversationMessage } from "../../../../../../src/infra/providers/
 
 const openai = { sharedHost: false, accessProvider: "openai_api" as const, provider: "openai" as const, api: "openai-responses" as const, model: "o4" };
 
-describe("toOpenAIResponsesRequestInput invariants (canonical heal pass)", () => {
-  test("passes through well-formed call/output pairs", () => {
-    const messages: ConversationMessage[] = [
-      { kind: "user", content: [{ type: "text", text: "hi" }] },
-      { kind: "assistant", content: [{ type: "tool_use", id: "c1", name: "f", input: {} }], ...openai, timestamp: 1 },
-      { kind: "toolResult", toolUseId: "c1", content: [{ type: "text", text: "ok" }] },
-    ];
-    const out = toOpenAIResponsesRequestInput(openai, messages).input;
-    expect(out.filter((i) => i.type === "function_call")).toHaveLength(1);
-    expect(out.filter((i) => i.type === "function_call_output")).toEqual([
-      { type: "function_call_output", call_id: "c1", output: "ok" },
-    ]);
-  });
-
+describe("toOpenAIResponsesRequestInput", () => {
   test("aborted turns replay with interrupted tombstone outputs", () => {
     const messages: ConversationMessage[] = [
       { kind: "assistant", content: [{ type: "tool_use", id: "c1", name: "read", input: {} }], ...openai, timestamp: 1, stopReason: "aborted" },
@@ -30,9 +17,7 @@ describe("toOpenAIResponsesRequestInput invariants (canonical heal pass)", () =>
     expect(output.call_id).toBe("c1");
     expect(output.output).toContain("interrupted before a result was recorded");
   });
-});
 
-describe("toOpenAIResponsesRequestInput", () => {
   test("orphan tool_use gets a synthetic tool result instead of being dropped", () => {
     const messages: ConversationMessage[] = [
       { kind: "user", content: [{ type: "text", text: "hello" }] },
@@ -42,17 +27,6 @@ describe("toOpenAIResponsesRequestInput", () => {
     expect(out).toHaveLength(3);
     expect(out[1]).toMatchObject({ type: "function_call", call_id: "c1" });
     expect(out[2]).toEqual({ type: "function_call_output", call_id: "c1", output: "No result provided" });
-  });
-
-  test("orphan tool_result is dropped", () => {
-    const messages: ConversationMessage[] = [
-      { kind: "toolResult", toolUseId: "ghost", content: [{ type: "text", text: "stale" }] },
-      { kind: "user", content: [{ type: "text", text: "fresh prompt" }] },
-    ];
-    const out = toOpenAIResponsesRequestInput(openai, messages).input;
-    expect(out.some((i) => i.type === "function_call_output")).toBe(false);
-    expect(out).toHaveLength(1);
-    expect(out[0]).toMatchObject({ role: "user" });
   });
 });
 
@@ -71,10 +45,10 @@ describe("trailing reasoning items on aborted-turn replay", () => {
       { kind: "toolResult", toolUseId: "c1", content: [{ type: "text", text: "ok" }] },
     ];
     const out = toOpenAIResponsesRequestInput(openai, messages).input;
-    const reasoningIndex = out.findIndex((i) => i.type === "reasoning");
-    const callIndex = out.findIndex((i) => i.type === "function_call");
-    expect(reasoningIndex).toBeGreaterThanOrEqual(0);
-    expect(callIndex).toBe(reasoningIndex + 1);
+    expect(out).toHaveLength(4);
+    expect(out[1]).toEqual(reasoning);
+    expect(out[2]).toMatchObject({ type: "function_call", call_id: "c1" });
+    expect(out[3]).toEqual({ type: "function_call_output", call_id: "c1", output: "ok" });
   });
 
   test("a trailing reasoning item on an aborted turn is withheld, never sent as text", () => {

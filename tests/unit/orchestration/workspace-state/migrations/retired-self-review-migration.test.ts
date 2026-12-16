@@ -45,8 +45,11 @@ interface SeededRow {
 }
 
 describe("migrateRetiredSelfReview", () => {
-  it("drops the retired key from every family that recorded it and advances each to its current version", () => {
+  it("leaves an unreadable queue intact and drops the retired key once from every readable family", () => {
+    // The strict queue reader rejects this tool scope even after selfReview is removed.
+    const refused = { queue: { steps: [{ ...STEP, selfReview: true, toolScoping: { read: true, replace: false } }], cursor: 0, status: "paused", mutationLog: [] } }
     const dbFile = seed([
+      { type: "queue.created", version: 5, payload: refused },
       { type: "queue.created", version: 5, payload: { queue: { steps: [{ ...STEP, selfReview: false }], cursor: 0, status: "paused", mutationLog: [] } } },
       { type: "queue.mutated", version: 5, payload: { mutation: { timestamp: 1, action: "insert", actor: "authored", reason: "insert", stepIds: [STEP.id] }, insertedSteps: [{ ...STEP, selfReview: true }], insertIndex: 0 } },
       { type: "workflow.compiled", version: 3, payload: compiledPayload([{ ...STEP, selfReview: true }]) },
@@ -58,32 +61,19 @@ describe("migrateRetiredSelfReview", () => {
 
     const rows = readRows(dbFile)
     expect(rows.map(({ type, version }) => `${type}@${version}`)).toEqual([
-      "queue.created@9", "queue.mutated@9", "workflow.compiled@5", "definition.loaded@6", "definition.loaded@6",
+      "queue.created@5", "queue.created@9", "queue.mutated@9", "workflow.compiled@5", "definition.loaded@6", "definition.loaded@6",
     ])
-    expect(rows.some(({ payload }) => payload.includes("selfReview"))).toBe(false)
-    const [created, mutated, compiled, workflow, binding] = rows
+    const [kept, created, mutated, compiled, workflow, binding] = rows
+    expect(JSON.parse(kept?.payload ?? "null")).toEqual(refused)
+    expect(rows.slice(1).some(({ payload }) => payload.includes("selfReview"))).toBe(false)
     expect(parseWorkflowQueueFact(fact(created)).payload).toEqual({ queue: { steps: [CURRENT_STEP], cursor: 0, status: "paused", mutationLog: [] } })
     expect(parseWorkflowQueueFact(fact(mutated)).payload).toMatchObject({ insertedSteps: [CURRENT_STEP] })
     expect(parseDefinitionProvenanceFact(fact(compiled)).payload).toMatchObject({ steps: [STEP] })
     expect(parseDefinitionProvenanceFact(fact(workflow)).payload).toMatchObject({ definition: { bindings: { work: { skill: "work", writes: [] } } } })
     expect(parseDefinitionProvenanceFact(fact(binding)).payload).toEqual({ kind: "binding", id: "work", definition: { bindingId: "work", skill: "work", writes: [] } })
-  })
 
-  it("leaves a row the strict reader already refused unchanged and still converts the rest", () => {
-    // A binding snapshot is loose history now, so a queue step, which current
-    // readers still parse strictly, carries the unreadable key.
-    const refused = { queue: { steps: [{ ...STEP, selfReview: true, toolScoping: { read: true, replace: false } }], cursor: 0, status: "paused", mutationLog: [] } }
-    const dbFile = seed([
-      { type: "queue.created", version: 5, payload: refused },
-      { type: "queue.created", version: 5, payload: { queue: { steps: [{ ...STEP, selfReview: false }], cursor: 0, status: "paused", mutationLog: [] } } },
-    ])
-
-    expect(migrateRetiredSelfReview(dbFile)).toEqual({ repaired: 1 })
-
-    const [kept, converted] = readRows(dbFile)
-    expect(kept?.version).toBe(5)
-    expect(JSON.parse(kept?.payload ?? "null")).toEqual(refused)
-    expect(converted?.version).toBe(9)
+    expect(migrateRetiredSelfReview(dbFile)).toEqual({ repaired: 0 })
+    expect(readRows(dbFile)).toEqual(rows)
   })
 
   it("converts a binding snapshot that an earlier run of the pass refused and left below its watermark", () => {
@@ -108,15 +98,6 @@ describe("migrateRetiredSelfReview", () => {
     expect(converted?.version).toBe(6)
     expect(converted?.payload.includes("selfReview")).toBe(false)
     expect(parseDefinitionProvenanceFact(fact(converted)).type).toBe("definition.loaded")
-  })
-
-  it("is a no-op on a second run", () => {
-    const dbFile = seed([{ type: "queue.created", version: 5, payload: { queue: { steps: [{ ...STEP, selfReview: false }], cursor: 0, status: "paused", mutationLog: [] } } }])
-    migrateRetiredSelfReview(dbFile)
-    const migrated = readRows(dbFile)
-
-    expect(migrateRetiredSelfReview(dbFile)).toEqual({ repaired: 0 })
-    expect(readRows(dbFile)).toEqual(migrated)
   })
 })
 

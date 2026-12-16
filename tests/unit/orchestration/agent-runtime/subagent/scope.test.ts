@@ -1,18 +1,15 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import * as os from "node:os";
-import * as path from "node:path";
 
 import { createSubagentDispatch } from "../../../../../src/orchestration/modules/subagents/execution/tool.js";
 import { renderSubagentRoster } from "../../../../../src/orchestration/modules/subagents/execution/prompts.js";
 import { scopedAgentRegistry } from "../../../../../src/orchestration/modules/subagents/execution/dispatch/dispatch-configuration.js";
 import type { SubagentDispatchDeps } from "../../../../../src/orchestration/modules/subagents/execution/dispatch/dispatch-deps.js";
-import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js";
-import { createChildSlotRegistry } from "../../../../../src/orchestration/agent-runtime/request/module-services/child-slot-registry.js";
 import type { AgentDefinition } from "../../../../../src/infra/definitions/agent-definition.js";
 import type { AgentRunResult, Agent, AgentOptions } from "../../../../../src/orchestration/agent-runtime/types.js";
 import { composeFirstPartyModules } from "../../../../../src/orchestration/module-contract/module-composition.js";
 import { fixedAvailability } from "../../../../helpers/project-definitions.js";
-import { grantOf, makeCapabilityAccess, makeDeps } from "./_fixtures.js";
+import { grantOf, makeCapabilityAccess, makeDeps, settleDispatchedWork } from "./_fixtures.js";
 
 function agent(name: string, tools: readonly string[], role = name): AgentDefinition {
   return {
@@ -48,19 +45,7 @@ function deps(calls: AgentOptions[], allowedSubagentTypes?: ReadonlySet<string>)
 
   return makeDeps({
     agentRegistry: registry,
-    capabilityRequirements: ["subagents"],
     ...(allowedSubagentTypes ? { allowedSubagentTypes } : {}),
-    modelFamily: "anthropic",
-    parentModel: "claude-opus-4-7",
-    resolveRoles: async () => new Map([
-      ["explorer", { roleId: "explorer", model: "claude-sonnet-4-6", effort: "medium" }],
-      ["implementer", { roleId: "implementer", model: "claude-opus-4-6", effort: "high" }],
-    ]),
-    onRenderEvent: () => {},
-    backgroundTasks: createBackgroundWorkRegistry({ kind: "workflow", enqueueNotification: () => {} }),
-    childSlots: createChildSlotRegistry(),
-    sessionDir: path.join(os.tmpdir(), `subagent-scope-${Date.now()}`),
-    inheritableRuntimeSurfaces: {},
     createRunner: (options: AgentOptions): Agent => {
       calls.push(options);
       const { promise, resolve } = Promise.withResolvers<AgentRunResult>();
@@ -74,6 +59,8 @@ function deps(calls: AgentOptions[], allowedSubagentTypes?: ReadonlySet<string>)
 }
 
 describe("subagent scope enforcement", () => {
+  afterEach(settleDispatchedWork);
+
   test("admits a granted implementer from a parent that lacks mutation tools, with the implementer's own tools", async () => {
     const calls: AgentOptions[] = [];
     const tool = createSubagentDispatch(deps(calls));
@@ -83,6 +70,7 @@ describe("subagent scope enforcement", () => {
     expect(result.outcome).toBe("ok");
     expect(calls).toHaveLength(1);
     expect(calls[0]!.toolGrant).toEqual(expect.arrayContaining(["edit", "write"]));
+    expect(calls[0]!.maxLLMCalls).toBe(10);
   });
 
   test("allows read-only subagents when parent step lacks mutation tools", async () => {
@@ -98,13 +86,15 @@ describe("subagent scope enforcement", () => {
 
   test("hides subagents not declared for the active step", async () => {
     const calls: AgentOptions[] = [];
-    const tool = createSubagentDispatch(deps(calls, new Set(["explorer"])));
+    const allowed = new Set(["explorer"]);
+    const scoped = deps(calls, allowed);
+    const tool = createSubagentDispatch(scoped);
     const mutationContext = {
       ...context(),
       availableTools: new Set(["read", "search", "list", "bash", "write", "edit", "subagent"]),
     };
 
-    const roster = renderSubagentRoster(scopedAgentRegistry(deps(calls).agentRegistry, new Set(["explorer"])), () => true, false);
+    const roster = renderSubagentRoster(scopedAgentRegistry(scoped.agentRegistry, allowed), () => true, false);
     expect(roster).toContain("explorer");
     expect(roster).not.toContain("implementer");
 
@@ -130,7 +120,10 @@ describe("subagent scope enforcement", () => {
     });
     const input = { persona: "planner", rationale: "test fixture: an unknown name is refused with the dispatchable names", prompt: "plan" };
 
-    expect((await dispatchWith([]).execute(input, context())).content).toContain("Available persona values: explorer, advisor, reviewer-code-quality.");
+    const unknown = await dispatchWith([]).execute(input, context());
+    expect(unknown.outcome).toBe("error");
+    expect(unknown.content).toContain("subagent failed due to the following issue:");
+    expect(unknown.content).toContain("No subagent registered as 'planner'. Available persona values: explorer, advisor, reviewer-code-quality.");
     const refused = await dispatchWith(["advisor", "reviewer"]).execute(input, context());
     expect(refused.content).toContain("Available persona values: explorer.");
     expect(refused.content).not.toContain("advisor");

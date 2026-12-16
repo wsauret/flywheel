@@ -33,9 +33,10 @@ test("installed owner migrations retain the historical semantic order across cat
   ])
 })
 
-test("overlay migration remains a separate pre-reader phase", () => {
-  expect(installedWorkspaceMigrations("definition-overlays", false, catalog).map(({ label }) => label))
-    .toEqual(["legacy step catalog"])
+test("overlay migration remains a separate pre-reader phase even with a live peer", () => {
+  const overlays = installedWorkspaceMigrations("definition-overlays", false, catalog)
+  expect(overlays.map(({ label }) => label)).toEqual(["legacy step catalog"])
+  expect(installedWorkspaceMigrations("definition-overlays", true, catalog)).toEqual(overlays)
 })
 
 test("a live peer excludes only the migration that requires exclusive ownership", () => {
@@ -45,7 +46,6 @@ test("a live peer excludes only the migration that requires exclusive ownership"
   expect(exclusive.filter((migration) => !shared.includes(migration)).map(({ label }) => label))
     .toEqual(["remove obsolete workflow prune evidence"])
   expect(shared.map(({ order }) => order)).toEqual([10, 15, 16, 17, 18, 19, 20, 30, 40, 50, 70, 75, 76, 77, 78, 79, 87, 90, 100, 110])
-  expect(installedWorkspaceMigrations("definition-overlays", true, catalog)).toEqual(installedWorkspaceMigrations("definition-overlays", false, catalog))
 })
 
 test("required adoption refuses shared migration admission rather than silently filtering", () => {

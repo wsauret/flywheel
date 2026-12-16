@@ -11,35 +11,7 @@ import { createKeymap } from "../../../../../../src/tui/terminal/keymap/keymap.j
 import { HELP_SHORTCUT_SECTIONS, helpShortcuts } from "../../../../../../src/tui/components/modal/help/modal-help-shortcuts.js"
 
 describe("ModalHelp shortcuts", () => {
-  it("documents currently wired global and prompt shortcuts under default bindings", () => {
-    const { keymap } = createKeymap()
-    const labels = helpShortcuts(keymap.chordFor).map(([key]) => key)
-
-    for (const expected of [
-      "ctrl+p",
-      "ctrl+n",
-      "ctrl+s",
-      "ctrl+w",
-      "tab / shift+tab",
-      "ctrl+1 .. ctrl+9",
-      "pageup / pagedown",
-      "right arrow",
-      "esc",
-      "/help",
-    ]) {
-      expect(labels).toContain(expected)
-    }
-    expect(labels).not.toContain("? (empty prompt)")
-
-    const undo = helpShortcuts(keymap.chordFor).find(([, description]) => description === "Undo text edit")?.[0]
-    const redo = helpShortcuts(keymap.chordFor).find(([, description]) => description === "Redo text edit")?.[0]
-    expect(undo).toContain("ctrl+z")
-    expect(undo).toContain("super+z")
-    expect(redo).toContain("ctrl+y")
-    expect(redo).toContain("shift+super+z")
-  })
-
-  it("renders every row under its section in the established order", () => {
+  it("lists every default shortcut under its section in order", () => {
     const { keymap } = createKeymap()
     const shortcuts = helpShortcuts(keymap.chordFor)
     const rendered = HELP_SHORTCUT_SECTIONS.map((section) => [section, shortcuts.filter((shortcut) => shortcut[2] === section).map(([key, label]) => `${key} - ${label}`)])
@@ -120,14 +92,6 @@ describe("ModalHelp shortcuts", () => {
     ])
   })
 
-  it("renders the effective chord after a remap", () => {
-    const { keymap } = createKeymap({ help: "ctrl+g" })
-    const labels = helpShortcuts(keymap.chordFor).map(([key]) => key)
-
-    expect(labels).toContain("ctrl+g")
-    expect(labels).not.toContain("ctrl+p")
-  })
-
   it("shows a remapped chord in the open sheet's mounted row", async () => {
     const [config, publish] = createSignal(configView())
     const rendered = await testRender(() => createComponent(ThemeProvider, { mode: "dark", get children() {
@@ -135,18 +99,20 @@ describe("ModalHelp shortcuts", () => {
         return createComponent(ModalHelp, { onClose: () => {}, scroll: createModalScrollController() })
       } })
     } }), { width: 80, height: 30 })
-    const closeTabRow = () => {
+    const shortcutRows = () => {
       const nodes: Renderable[] = [rendered.renderer.root]
       for (let index = 0; index < nodes.length; index++) nodes.push(...nodes[index]!.getChildren())
-      return nodes.find((node): node is TextRenderable => node instanceof TextRenderable && node.plainText.endsWith(" - Close tab"))
+      return nodes.filter((node): node is TextRenderable => node instanceof TextRenderable)
     }
     try {
       await rendered.renderOnce()
-      const row = closeTabRow()
+      const row = shortcutRows().find((node) => node.plainText.endsWith(" - Close tab"))
       expect(row?.plainText.startsWith("ctrl+w ")).toBe(true)
-      publish(configView({ keybindings: { "tab.close": "ctrl+q" } }))
+      publish(configView({ keybindings: { "tab.close": "ctrl+q", help: "ctrl+g" } }))
       await rendered.renderOnce()
-      expect(closeTabRow()).toBe(row)
+      const rows = shortcutRows()
+      expect(rows.find((node) => node.plainText.endsWith(" - Close tab"))).toBe(row)
+      expect(rows.map((node) => node.plainText.replace(/\s+/g, " "))).toContain("ctrl+g - Commands")
       expect(row?.plainText.startsWith("ctrl+q ")).toBe(true)
     } finally {
       rendered.renderer.destroy()

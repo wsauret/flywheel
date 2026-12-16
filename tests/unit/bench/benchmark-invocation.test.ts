@@ -31,10 +31,19 @@ function options(onEvent: AgentOptions["onEvent"] = () => undefined): OmitAgentO
 }
 
 describe("benchmark usage accounting", () => {
-  it("deduplicates identical committed entries and accounts estimated, billed, token, and provider values", () => {
+  it("reports no usage until the first commit and counts only distinct attempts in the totals", () => {
     const accounting = createBenchmarkAccounting();
+    expect(accounting.observe()).toEqual({
+      estimatedUsd: { kind: "unavailable", reason: expect.any(String) },
+      billedUsd: { kind: "unavailable", reason: expect.any(String) },
+      tokens: { kind: "unavailable", reason: expect.any(String) },
+      providers: { kind: "unavailable", reason: expect.any(String) },
+      pricedEntryCount: 0,
+      unpricedEntryCount: 0,
+    });
     accounting.commit(BASE_USAGE);
     accounting.commit(BASE_USAGE);
+    expect(() => accounting.commit({ ...BASE_USAGE, model: "different" })).toThrow("conflicts with its existing ledger entry");
     accounting.commit({
       ...BASE_USAGE,
       attemptId: "00000000-0000-4000-8000-000000000003",
@@ -54,29 +63,12 @@ describe("benchmark usage accounting", () => {
     });
   });
 
-  it("rejects conflicting bytes for one attempt id", () => {
-    const accounting = createBenchmarkAccounting();
-    accounting.commit(BASE_USAGE);
-    expect(() => accounting.commit({ ...BASE_USAGE, model: "different" })).toThrow("conflicts with its existing ledger entry");
-  });
-
-  it("reports unavailable values instead of fabricating observations", () => {
-    const accounting = createBenchmarkAccounting();
-    expect(accounting.observe()).toEqual({
-      estimatedUsd: { kind: "unavailable", reason: expect.any(String) },
-      billedUsd: { kind: "unavailable", reason: expect.any(String) },
-      tokens: { kind: "unavailable", reason: expect.any(String) },
-      providers: { kind: "unavailable", reason: expect.any(String) },
-      pricedEntryCount: 0,
-      unpricedEntryCount: 0,
-    });
-  });
-
   it("keeps billed spend observed when only included-value pricing is unavailable", () => {
     const accounting = createBenchmarkAccounting();
     accounting.commit({ ...BASE_USAGE, price: { kind: "unavailable", reason: "no rate card" } });
-    expect(accounting.observe().estimatedUsd.kind).toBe("unavailable");
-    expect(accounting.observe().billedUsd).toEqual({ kind: "observed", value: 0 });
+    const observed = accounting.observe();
+    expect(observed.estimatedUsd.kind).toBe("unavailable");
+    expect(observed.billedUsd).toEqual({ kind: "observed", value: 0 });
   });
 
   it("reports a lower bound and names the attempt when a served attempt reported no usage", () => {
@@ -128,22 +120,22 @@ describe("benchmark Agent invocation", () => {
   });
 
   it("requests deadline cancellation but waits for an abort-ignoring Agent to settle", async () => {
-    let settle!: (result: AgentRunResult) => void;
-    let aborted = false;
+    const result = Promise.withResolvers<AgentRunResult>();
+    const aborted = Promise.withResolvers<void>();
     let invocationSettled = false;
     const createAgent: AgentFactory = () => ({
       send: () => undefined,
-      abort: () => { aborted = true; },
-      done: new Promise((resolve) => { settle = resolve; }),
+      abort: () => aborted.resolve(),
+      done: result.promise,
     } satisfies Agent);
 
     const invocation = invokeBenchmarkAgent({ createAgent, runtimeSurfaces: {}, agentOptions: options(), prompt: "hello", deadlineMs: 1 });
     void invocation.then(() => { invocationSettled = true; });
-    await Bun.sleep(10);
-    expect(aborted).toBe(true);
+    await aborted.promise;
+    await new Promise<void>((resolve) => setImmediate(resolve));
     expect(invocationSettled).toBe(false);
 
-    settle({ servedRequests: 0, durationMs: 10, terminal: { kind: "aborted" } });
+    result.resolve({ servedRequests: 0, durationMs: 10, terminal: { kind: "aborted" } });
     expect(await invocation).toEqual({ servedRequests: 0, durationMs: 10, terminal: { kind: "aborted" } });
   });
 });

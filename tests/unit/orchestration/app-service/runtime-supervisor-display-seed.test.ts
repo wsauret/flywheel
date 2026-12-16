@@ -100,12 +100,20 @@ describe("runtime supervisor display seed", () => {
     }
   })
 
-  test("derived display replacement refreshes the shell and its attach-time runner seed with one full resync", () => {
+  test("one full resync publishes blocks and count together and seeds the attached runner", async () => {
     const sessionId = "replace-derived-seed"
     ctx.sessionStore.openSessionRuntime({ sessionId, conversationId: "replace-derived-conversation" })
     const replacement = [{ kind: "text" as const, id: "durable-result", content: "Done", timestamp: 1 }]
 
+    let observed: { blocks: readonly AnyBlock[]; count: number } | undefined
+    const unsubscribe = ctx.sessionStore.onChange(() => {
+      const entry = ctx.sessionStore.get(sessionId)
+      if (entry) observed = { blocks: entry.outputBlocks(), count: entry.visibleMessageCountSuffix }
+    })
     expect(ctx.sessionStore.replaceChatDisplaySeed(sessionId, replacement, 4, 2, 1)).toBe(true)
+    await Promise.resolve()
+    unsubscribe()
+    expect(observed).toEqual({ blocks: replacement, count: 1 })
 
     let runnerSeed: readonly AnyBlock[] = []
     const runner = mockRunner(sessionId, { seedDisplayBlocks: (blocks) => { runnerSeed = blocks } })
@@ -117,26 +125,6 @@ describe("runtime supervisor display seed", () => {
     expect(ctx.sessionStore.get(sessionId)?.visibleMessageCountSuffix).toBe(1)
     expect(runnerSeed).toEqual(replacement)
     expect(ctx.sessionStore.drainOutputChanges(sessionId)).toBe(FULL_RESYNC_OUTPUT_CHANGE_BATCH)
-  })
-
-  test("full resync updates blocks and visible suffix count together before observers", async () => {
-    const sessionId = "replace-count"
-    ctx.sessionStore.openSessionRuntime({ sessionId, conversationId: "replace-count-conversation" })
-    let observed: { blocks: readonly AnyBlock[]; count: number } | undefined
-    ctx.sessionStore.onChange(() => {
-      const entry = ctx.sessionStore.get(sessionId)
-      if (entry) observed = { blocks: entry.outputBlocks(), count: entry.visibleMessageCountSuffix }
-    })
-
-    ctx.sessionStore.replaceChatDisplaySeed(sessionId, [
-      { kind: "text", id: "durable-result", content: "Done", timestamp: 1 },
-    ], 4, 2, 1)
-    await Promise.resolve()
-
-    expect(observed).toEqual({
-      blocks: [{ kind: "text", id: "durable-result", content: "Done", timestamp: 1 }],
-      count: 1,
-    })
   })
 })
 

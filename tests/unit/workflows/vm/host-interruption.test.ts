@@ -146,7 +146,7 @@ describe("workflow VM host SQLite interruption", () => {
       recoveryIds.push(active.conversationId)
       recoveryDefinitions.push(input.definitionId)
       return success(input, active.conversationId)
-    }).run()
+    }, "new-after-crash").run()
     expect(recovered.kind).toBe("completed")
     expect(recoveryIds[0]).toBe("conversation-durable")
     expect(recoveryDefinitions).toEqual(["work", "review"])
@@ -184,7 +184,7 @@ describe("workflow VM host SQLite interruption", () => {
     const recovered = await host(vm, "operator_resume", base, async (input, active) => {
       recovery.push({ definitionId: input.definitionId, conversationId: active.conversationId })
       return success(input, active.conversationId)
-    }).run()
+    }, "new-after-crash").run()
     expect(recovered.kind).toBe("completed")
     expect(recovery.map(({ definitionId }) => definitionId)).toEqual(["work", "review"])
     expect(recovery[0]?.conversationId).toBe("conversation-durable")
@@ -259,6 +259,7 @@ describe("workflow VM host SQLite interruption", () => {
       "conversation-retry-fresh",
     ).run()
 
+    expect(retry).toMatchObject({ conversationId: null, provenance: { _tag: "retry" } })
     expect(recovered.kind).toBe("completed")
     expect(calls[0]).toEqual({ attemptId: retry.id, conversationId: "conversation-retry-fresh" })
     expect(calls.some(({ attemptId }) => attemptId === failed.id)).toBe(false)

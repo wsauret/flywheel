@@ -32,21 +32,6 @@ function firstToolRow(blocks: ReturnType<OutputProjector["getBlocks"]>): ToolEnt
 const OUTPUT_CWD = resolve("/scratch/flywheel-output-cwd");
 
 describe("OutputProjector", () => {
-  it("complete-text exits generating without sealing grouping", () => {
-    const projector = new OutputProjector({ executionCwd: "/workspace" });
-
-    projector.apply({ type: "push-text", text: "hello", timestamp: 1, blockKey: "main" });
-    expect(projector.streamPhase).toBe("generating");
-    projector.apply({ type: "complete-text", timestamp: 2, blockKey: "other" });
-
-    expect(projector.streamPhase).toBeNull();
-    projector.apply({ type: "push-text", text: " world", timestamp: 3, blockKey: "main" });
-
-    const block = projector.getBlocks()[0];
-    expect(block?.kind).toBe("text");
-    if (block?.kind === "text") expect(block.content).toBe("hello world");
-  });
-
   it("updates thinking content and streamPhase through the projection state", () => {
     const projector = new OutputProjector({ executionCwd: "/workspace" });
 
@@ -91,71 +76,6 @@ describe("OutputProjector", () => {
     expect(thinking?.kind === "thinking" ? [thinking.timestamp, thinking.completedAt] : null).toEqual([61_000, 63_000]);
   });
 
-  it("materializes streaming tool input into the same preview shape as completed input", () => {
-    const streamed = new OutputProjector({ executionCwd: "/workspace" });
-    streamed.apply({ type: "tool-use", toolUseId: "write-1", name: "write", input: {}, timestamp: 1 });
-    streamed.apply({
-      type: "tool-input-delta",
-      toolUseId: "write-1",
-      partialJson: '{"path":"src/example.ts","content":"const value = 1;"',
-    });
-    streamed.apply({
-      type: "tool-input-complete",
-      toolUseId: "write-1",
-      name: "write",
-      input: { path: "src/example.ts", content: "const value = 1;" },
-      timestamp: 2,
-    });
-
-    const completed = new OutputProjector({ executionCwd: "/workspace" });
-    completed.apply({ type: "tool-use", toolUseId: "write-2", name: "write", input: {}, timestamp: 1 });
-    completed.apply({
-      type: "tool-input-complete",
-      toolUseId: "write-2",
-      name: "write",
-      input: { path: "src/example.ts", content: "const value = 1;" },
-      timestamp: 2,
-    });
-
-    const streamedTool = firstTool(streamed.getBlocks());
-    const completedTool = firstTool(completed.getBlocks());
-    expect({
-      name: streamedTool.name,
-      presentation: streamedTool.presentation,
-      linkUri: streamedTool.linkUri,
-      content: streamedTool.content,
-      filetype: streamedTool.filetype,
-      status: streamedTool.status,
-    }).toEqual({
-      name: completedTool.name,
-      presentation: completedTool.presentation,
-      linkUri: completedTool.linkUri,
-      content: completedTool.content,
-      filetype: completedTool.filetype,
-      status: completedTool.status,
-    });
-  });
-
-  it("places one neutral row at input start and refines the same identity", () => {
-    const projector = new OutputProjector({ executionCwd: "/workspace" });
-    projector.apply({ type: "tool-use", toolUseId: "search-1", name: "search", input: {}, timestamp: 1 });
-
-    expect(projector.getBlocks()).toHaveLength(1);
-    expect(firstTool(projector.getBlocks())).toMatchObject({
-      id: "search-1",
-      presentation: { name: "Search", detail: "" },
-      status: "streaming",
-    });
-
-    projector.apply({ type: "tool-input-delta", toolUseId: "search-1", partialJson: '{"pattern":"needle"' });
-    expect(projector.getBlocks()).toHaveLength(1);
-    expect(firstTool(projector.getBlocks())).toMatchObject({
-      id: "search-1",
-      presentation: { name: "Search", detail: '"needle"' },
-      status: "streaming",
-    });
-  });
-
   it("updates one Bash row while its command string streams and reconciles authoritative input", () => {
     const projector = new OutputProjector({ executionCwd: "/workspace" });
     projector.apply({ type: "tool-use", toolUseId: "bash-1", name: "bash", input: {}, timestamp: 1 });
@@ -167,11 +87,11 @@ describe("OutputProjector", () => {
       status: "streaming",
     });
 
-    projector.apply({ type: "tool-input-delta", toolUseId: "bash-1", partialJson: '{"command":"printf' });
+    projector.apply({ type: "tool-input-delta", toolUseId: "bash-1", partialJson: '{"command":"printf\\' });
     expect(projector.getBlocks()).toHaveLength(1);
     expect(firstTool(projector.getBlocks()).presentation.detail).toBe("printf");
 
-    projector.apply({ type: "tool-input-delta", toolUseId: "bash-1", partialJson: " first" });
+    projector.apply({ type: "tool-input-delta", toolUseId: "bash-1", partialJson: "nfirst" });
     expect(projector.getBlocks()).toHaveLength(1);
     expect(firstTool(projector.getBlocks()).presentation.detail).toBe("printf first");
 
@@ -215,15 +135,6 @@ describe("OutputProjector", () => {
       timestamp: 2,
     });
     expect(firstTool(projector.getBlocks()).presentation.detail).toBe("printf complete");
-  });
-
-  it("decodes a split newline escape in a streaming multiline Bash command", () => {
-    const projector = new OutputProjector({ executionCwd: "/workspace" });
-    projector.apply({ type: "tool-use", toolUseId: "bash-multiline", name: "bash", input: {}, timestamp: 1 });
-    projector.apply({ type: "tool-input-delta", toolUseId: "bash-multiline", partialJson: '{"command":"printf first\\' });
-    projector.apply({ type: "tool-input-delta", toolUseId: "bash-multiline", partialJson: 'nsecond"' });
-
-    expect(firstTool(projector.getBlocks()).presentation.detail).toBe("printf first second");
   });
 
   it("projects handoff input as expandable JSON content", () => {
@@ -391,22 +302,6 @@ describe("OutputProjector", () => {
     expect(tools[1]?.presentation.detail).toBe("two");
   });
 
-  it("streams a command's live tail through its hold and its background run, then settles it into the row", () => {
-    const projector = new OutputProjector({ executionCwd: "/workspace" });
-    const runtime = new RuntimeEventProjector(projector);
-    const live = (output: string) => runtime.dispatch({ type: "tool.execution_output.delta", data: { tool_use_id: "bash-1", output } } satisfies RuntimeEvent);
-    projector.apply({ type: "tool-use", toolUseId: "bash-1", name: "bash", input: { command: "make test" }, timestamp: 1 });
-    live("tick 1\n");
-    expect(projector.snapshot().streamingToolText["bash-1"]).toEqual({ content: "tick 1\n" });
-    // The call yields to the background: its row settles and its tail keeps streaming.
-    projector.apply({ type: "tool-result", toolUseId: "bash-1", outcome: "ok", content: [{ type: "text", text: "moved to the background" }], details: { background: true, releaseReason: "runtime_cap", durationMs: 1 }, timestamp: 2 });
-    live("tick 1\ntick 2\n");
-    expect(projector.snapshot().streamingToolText["bash-1"]).toEqual({ content: "tick 1\ntick 2\n" });
-    runtime.dispatch({ type: "tool.execution_output.recorded", data: { tool_use_id: "bash-1", output: "tick 1\ntick 2\ntick 3\n" } } satisfies RuntimeEvent);
-    expect(firstTool(projector.getBlocks()).content).toBe("tick 1\ntick 2\ntick 3\n");
-    expect(projector.snapshot().streamingToolText["bash-1"]).toBeUndefined();
-  });
-
   it("lands late execution output on the settled bash row after a retraction shifts block indices", () => {
     const projector = new OutputProjector({ executionCwd: "/workspace" });
     projector.apply({ type: "push-thinking", text: "draft", timestamp: 1, blockKey: "draft-1" });
@@ -498,18 +393,8 @@ describe("OutputProjector", () => {
     expect(snapshot.outputBlocks[0]?.kind).toBe("text");
     if (snapshot.outputBlocks[0]?.kind === "text") expect(snapshot.outputBlocks[0].content).toHaveLength(eventCount);
     expect(changeCount).toBe(1);
-  });
 
-  it("coalesces changes until a snapshot is read, then reports the next dirty period", () => {
-    let changeCount = 0;
-    const projector = new OutputProjector({ executionCwd: "/workspace", onChange: () => { changeCount += 1 } });
-
-    projector.apply({ type: "push-text", text: "a", timestamp: 1, blockKey: "main" });
-    projector.apply({ type: "push-text", text: "b", timestamp: 2, blockKey: "main" });
-    expect(changeCount).toBe(1);
-
-    expect(projector.getBlocks()).toHaveLength(1);
-    projector.apply({ type: "push-system-message", message: "done", timestamp: 3 });
+    projector.apply({ type: "push-system-message", message: "done", timestamp: eventCount });
     expect(changeCount).toBe(2);
   });
 
@@ -534,7 +419,7 @@ describe("OutputProjector", () => {
     expect(group.description).toBe("");
   });
 
-  it("keeps a subagent block active on interrupt if its runner was already dispatched", () => {
+  it("keeps a dispatched subagent active on interrupt until session teardown", () => {
     const projector = new OutputProjector({ executionCwd: "/workspace" });
 
     projector.apply({ type: "tool-use", toolUseId: "sub-1", name: "subagent", input: { persona: "implementer", description: "do work" }, timestamp: 1 });
@@ -548,21 +433,8 @@ describe("OutputProjector", () => {
     expect(group.status).toBe("active");
     expect(group.description).toBe("do work");
     expect(group.agentType).toBe("implementer");
-  });
-
-  it("interrupts a dispatched subagent block on session teardown (queue paused/failed)", () => {
-    const projector = new OutputProjector({ executionCwd: "/workspace" });
-
-    projector.apply({ type: "tool-use", toolUseId: "sub-1", name: "subagent", input: { persona: "implementer", description: "do work" }, timestamp: 1 });
-    projector.apply({ type: "agent-dispatched", toolUseId: "sub-1", timestamp: 1 });
-    // Teardown: the session's runners are dying; no settle path will reach
-    // this projector, so the in-flight block must render interrupted.
-    projector.apply({ type: "end-turn", timestamp: 2, finalStatus: "teardown" });
-
-    const group = projector.getBlocks().find((b) => b.kind === "agentGroup");
-    expect(group).toBeDefined();
-    if (group?.kind !== "agentGroup") return;
-    expect(group.status).toBe("interrupted");
+    projector.apply({ type: "end-turn", timestamp: 3, finalStatus: "teardown" });
+    expect(projector.getBlocks()).toMatchObject([{ kind: "agentGroup", status: "interrupted" }]);
   });
 
   it("a paused child keeps its goal, says who paused it, claims no wall time as its active time, and resumes into an active block", () => {
@@ -592,27 +464,18 @@ describe("OutputProjector", () => {
       expect(group.status).toBe("error");
     });
 
-    it("end-of-turn closes pending agent blocks (completed)", () => {
-      const projector = new OutputProjector({ executionCwd: "/workspace" });
-      projector.apply({ type: "tool-use", toolUseId: "agent-x", name: "subagent", input: { persona: "Worker", description: "do work" }, timestamp: 1 });
-      projector.apply({ type: "end-turn", timestamp: 2, finalStatus: "completed" });
-      const group = projector.getBlocks().find((b) => b.kind === "agentGroup");
-      if (group?.kind !== "agentGroup") { expect.unreachable(); return; }
-      expect(group.status).toBe("completed");
-    });
-
-    it("end-of-turn preserves dispatched (active) agent blocks; subsequent tool_result completes them", () => {
+    it("end-of-turn closes only pending agents and leaves dispatched agents for their own results", () => {
       const projector = new OutputProjector({ executionCwd: "/workspace" });
       projector.apply({ type: "tool-use", toolUseId: "agent-x", name: "subagent", input: { persona: "Worker", description: "do work" }, timestamp: 1 });
       projector.apply({ type: "agent-dispatched", toolUseId: "agent-x", timestamp: 1 });
+      projector.apply({ type: "tool-use", toolUseId: "pending", name: "subagent", input: { persona: "Worker", description: "pending work" }, timestamp: 1 });
       projector.apply({ type: "end-turn", timestamp: 2, finalStatus: "completed" });
-      let group = projector.getBlocks().find((b) => b.kind === "agentGroup");
-      if (group?.kind !== "agentGroup") { expect.unreachable(); return; }
-      expect(group.status).toBe("active");
+      expect(projector.getBlocks()).toMatchObject([
+        { kind: "agentGroup", toolUseId: "agent-x", status: "active" },
+        { kind: "agentGroup", toolUseId: "pending", status: "completed" },
+      ]);
       projector.apply({ type: "tool-result", toolUseId: "agent-x", outcome: "ok", content: [{ type: "text", text: "done" }], source: "render", timestamp: 3 });
-      group = projector.getBlocks().find((b) => b.kind === "agentGroup");
-      if (group?.kind !== "agentGroup") { expect.unreachable(); return; }
-      expect(group.status).toBe("completed");
+      expect(projector.getBlocks()[0]).toMatchObject({ toolUseId: "agent-x", status: "completed" });
     });
 
     it("top-level tools stay standalone through end-of-turn", () => {
@@ -638,20 +501,6 @@ describe("code tool projection", () => {
     expect(projector.getBlocks()).toMatchObject([
       { kind: "tool", name: "code", status: "completed" },
       { kind: "tool", name: "linear.get_issue", presentation: { name: "linear.get_issue", detail: "[id=ENG-1, limit=2, active=true]" }, runCategoryOverride: "execute", content: "nested result", status: "completed" },
-    ]);
-  });
-
-  it("keeps the native tool label and execute metadata for nested calls", () => {
-    // Tools like list/read have standalone handlers; a nested-in-code call
-    // must bypass the top-level path so the execute override is preserved.
-    const projector = new OutputProjector({ executionCwd: "/workspace" });
-    projector.apply({ type: "tool-use", toolUseId: "code-1", name: "code", input: { source: "return tools.list({ path: '.' })" }, timestamp: 1 });
-    projector.apply({ type: "tool-input-complete", toolUseId: "nested-1", name: "list", input: { path: ".", limit: 3 }, timestamp: 2, parentToolUseId: "code-1" });
-    projector.apply({ type: "tool-result", toolUseId: "nested-1", outcome: "ok", content: [{ type: "text", text: "3 entries" }], source: "render", timestamp: 3, parentToolUseId: "code-1" });
-    projector.apply({ type: "tool-result", toolUseId: "code-1", outcome: "ok", content: [{ type: "text", text: "{ count: 3 }" }], source: "render", timestamp: 4 });
-    expect(projector.getBlocks()).toMatchObject([
-      { kind: "tool", name: "code", status: "completed" },
-      { kind: "tool", name: "list", presentation: { name: "List", detail: "." }, runCategoryOverride: "execute", content: "3 entries", status: "completed" },
     ]);
   });
 

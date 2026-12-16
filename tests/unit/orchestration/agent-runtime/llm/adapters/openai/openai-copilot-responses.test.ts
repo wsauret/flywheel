@@ -34,52 +34,6 @@ const GPT_INFO: ModelInfo = {
 };
 
 describe("OpenAI Responses Copilot compatibility", () => {
-  test("replays encrypted reasoning while preserving tool output", () => {
-    const history: ConversationMessage[] = [
-      { kind: "user", content: [{ type: "text", text: "inspect files" }] },
-      {
-        kind: "assistant",
-        content: [
-          {
-            type: "reasoning",
-            id: "opaque-copilot-reasoning-id",
-            encrypted_content: "opaque-encrypted-content",
-            summary: [{ type: "summary_text", text: "visible summary" }],
-          },
-          { type: "tool_use", id: "call_1", name: "list", input: { path: "." }, providerCallId: "call_1" },
-        ],
-        ...openai,
-        timestamp: 1,
-      },
-      { kind: "toolResult", toolUseId: "call_1", content: [{ type: "text", text: "package.json" }] },
-    ];
-
-    const converted = toOpenAIResponsesRequestInput(openai, history).input;
-    const wire = JSON.stringify(converted);
-
-    expect(wire).toContain("opaque-encrypted-content");
-    expect(converted).toContainEqual({
-      type: "reasoning",
-      id: "opaque-copilot-reasoning-id",
-      summary: [{ type: "summary_text", text: "visible summary" }],
-      encrypted_content: "opaque-encrypted-content",
-    });
-    expect(converted.some((item) => item.type === "function_call_output" && item.call_id === "call_1")).toBe(true);
-  });
-
-  test("replays Copilot reasoning identically to the direct OpenAI path", () => {
-    const turn: Extract<ConversationMessage, { kind: "assistant" }> = {
-      kind: "assistant",
-      content: [{ type: "reasoning", id: "rs_copilot", encrypted_content: "copilot-encrypted", summary: [{ type: "summary_text", text: "visible summary" }] }, { type: "text", text: "answer" }],
-      ...openai,
-      timestamp: 1,
-    };
-    const copilotItems = toOpenAIResponsesRequestInput(openai, [turn]).input;
-    const directItems = toOpenAIResponsesRequestInput({ ...openai, accessProvider: "openai_api" }, [{ ...turn, accessProvider: "openai_api" }]).input;
-    expect(copilotItems).toEqual(directItems);
-    expect(JSON.stringify(copilotItems)).toContain("copilot-encrypted");
-  });
-
   test("gates Copilot reasoning-off on model metadata alone", () => {
     const declaresNone = { ...GPT_INFO, reasoningEfforts: ["none", "low", "medium"] as const };
     const offCapable = buildOpenAIParams("gpt-5.5", [], [], false, "off", declaresNone, streamOptions(), "github_copilot");
@@ -116,11 +70,12 @@ describe("OpenAI Responses Copilot compatibility", () => {
     expect(converted).toContainEqual({ type: "function_call_output", call_id: "call_canonical-call_93bbf9905d7c6b29", output: "package.json" });
   });
 
-  test("retains native wire identity for the same access provider", () => {
+  test("replays encrypted reasoning and native message and tool identities on Copilot", () => {
     const history: ConversationMessage[] = [
       {
         kind: "assistant",
         content: [
+          { type: "reasoning", id: "rs_copilot", encrypted_content: "copilot-encrypted", summary: [{ type: "summary_text", text: "visible reason" }] },
           { type: "text", text: "use the tool", signature: JSON.stringify({ v: 1, id: "msg_copilot" }) },
           { type: "tool_use", id: "canonical-call", providerCallId: "copilot-call", providerItemId: "item_copilot", name: "list", input: {} },
         ],
@@ -130,8 +85,9 @@ describe("OpenAI Responses Copilot compatibility", () => {
       { kind: "toolResult", toolUseId: "canonical-call", content: [{ type: "text", text: "package.json" }] },
     ];
 
-    const converted = toOpenAIResponsesRequestInput({ ...openai, accessProvider: "github_copilot" }, history).input;
+    const converted = toOpenAIResponsesRequestInput(openai, history).input;
 
+    expect(converted[0]).toEqual({ type: "reasoning", id: "rs_copilot", encrypted_content: "copilot-encrypted", summary: [{ type: "summary_text", text: "visible reason" }] });
     expect(converted).toContainEqual({ type: "function_call", id: "item_copilot", call_id: "copilot-call", name: "list", arguments: "{}" });
     expect(converted).toContainEqual({ type: "function_call_output", call_id: "copilot-call", output: "package.json" });
     expect(converted.some((item) => item.type === "message" && item.role === "assistant" && item.id === "msg_copilot")).toBe(true);

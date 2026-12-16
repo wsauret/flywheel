@@ -8,11 +8,35 @@ import { loadBashParser } from "../../../../../../src/orchestration/agent-runtim
 import { makeContext } from "../../../../../unit/orchestration/agent-runtime/tools/_fixtures.js";
 import { bashExecution } from "../../../../../unit/orchestration/agent-runtime/tools/bash/_bash-fixtures.js";
 import { createPersistentProcessManager } from "../../../../../../src/infra/supervision/persistent/persistent-process-manager.js";
+import { MAX_FILE_EDIT_BYTES } from "../../../../../../src/orchestration/agent-runtime/tools/file-edits/retained-file-edit-host.js";
+import { temporaryDirectories } from "../../../../../helpers/directories.js";
+import { bashMutationHarness } from "../../../../../unit/orchestration/agent-runtime/tools/bash/private-copy/_bash-mutations-harness.js";
 
 const bashDefinition = createBashDefinition(bashExecution());
 
 beforeAll(async () => {
   await loadBashParser();
+});
+
+describe("bash tool: large project files", () => {
+  const { project, runMutation } = bashMutationHarness(temporaryDirectories());
+
+  it("updates and deletes files one byte above the text edit limit and retains both patches", async () => {
+    // Short lines at both ends keep the retained patches small. Change the byte beyond the edit limit.
+    const rows = "row\n".repeat(1024);
+    const prefix = rows + "x".repeat(MAX_FILE_EDIT_BYTES - 2 * rows.length) + rows;
+    const root = project([["big.bin", prefix + "a"], ["huge.log", prefix + "b"]]);
+    const updated = Buffer.from(prefix + "c");
+    const { result } = await runMutation(root, (cwd) => {
+      fs.writeFileSync(path.join(cwd, "big.bin"), updated);
+      fs.rmSync(path.join(cwd, "huge.log"));
+    });
+
+    expect(fs.readFileSync(path.join(root, "big.bin")).equals(updated)).toBe(true);
+    expect(fs.existsSync(path.join(root, "huge.log"))).toBe(false);
+    expect(result.content).toContain("Applied to the project:\nUpdated big.bin\nDeleted huge.log");
+    expect(result.details).toMatchObject({ mutationEvidence: { applied: 2, retainedFiles: 2, notApplied: 0 } });
+  }, 15_000);
 });
 
 describe("bash tool: real subprocess", () => {
@@ -26,19 +50,13 @@ describe("bash tool: real subprocess", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it("executes command and returns stdout + exit code", async () => {
+  it("reports stdout and exit code but keeps the duration of fast commands in details", async () => {
     const ctx = makeContext({ executionCwd: tmpDir });
     // Quoted, so it is one argument in either shell: PowerShell's `echo` is
     // `Write-Output`, which prints one line per object it is handed.
     const result = await bashDefinition.execute({ command: 'echo "hello world"' }, ctx);
     expect(result.outcome).toBe("ok");
     expect(result.content).toContain("hello world");
-    expect(result.content).toContain("[exit code: 0]");
-  });
-
-  it("omits the duration suffix for fast commands and carries durationMs in details", async () => {
-    const ctx = makeContext({ executionCwd: tmpDir });
-    const result = await bashDefinition.execute({ command: "echo quick" }, ctx);
     expect(result.content).toContain("[exit code: 0]");
     expect(result.content).not.toContain("[exit code: 0 in");
     expect(result.details).toMatchObject({ exitCode: 0, durationMs: expect.any(Number) });
@@ -58,18 +76,9 @@ describe("bash tool: real subprocess", () => {
     expect(result.content).toContain("timed out");
   }, 5_000);
 
-  it("refuses an ambiguous shell-level background job", async () => {
-    const bash = createBashDefinition({ ...bashExecution(), postExitDrainGraceMs: 150 });
-    const ctx = makeContext({ executionCwd: tmpDir });
-    const result = await bash.execute({ command: "sleep 5 & echo done" }, ctx);
-    expect(result.outcome).toBe("error");
-    expect(result.content).toContain("Shell-level backgrounding was not executed");
-  });
-
   it("refuses shell-level backgrounding before applying an explicit timeout", async () => {
-    const bash = createBashDefinition({ ...bashExecution(), postExitDrainGraceMs: 150 });
     const ctx = makeContext({ executionCwd: tmpDir });
-    const result = await bash.execute({ command: "sleep 5 & sleep 5", timeout: 0.2 }, ctx);
+    const result = await bashDefinition.execute({ command: "sleep 5 & sleep 5", timeout: 0.2 }, ctx);
     expect(result.outcome).toBe("error");
     expect(result.content).toContain("Shell-level backgrounding was not executed");
   });
@@ -87,14 +96,6 @@ describe("bash tool: real subprocess", () => {
     expect(result.outcome).toBe("ok");
     expect(result.content).toContain("line one\n[RUN]");
     expect(result.content).not.toContain("\u001b");
-  });
-
-  it("rejects interactive commands", async () => {
-    const ctx = makeContext({ executionCwd: tmpDir });
-
-    for (const command of ["vim file.txt", "less output.log", "python"]) {
-      expect(await bashDefinition.executionPolicy?.({ command }, ctx)).toContain("Interactive command detected");
-    }
   });
 
   it("rejects interactive command after shell separator", async () => {

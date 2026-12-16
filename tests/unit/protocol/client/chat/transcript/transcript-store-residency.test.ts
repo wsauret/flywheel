@@ -352,11 +352,14 @@ describe("transcript resident window", () => {
       })
       await settle()
       const loading = store.loadOlder()
+      assert.equal(store.loadOlder(), loading, "overlapping reads coalesce before dispatch")
       await settle()
       assert.deepEqual(fake.anchors, ["text:b4"])
       for (let i = 0; i < appended; i++) {
         fake.emit({ type: "patch", patch: deltaPatch(101 + i, 100 + i, 8 + i, textBlock(`b${8 + i}`)) })
       }
+      assert.equal(store.loadOlder(), loading, "live eviction does not start another page read")
+      assert.deepEqual(fake.anchors, ["text:b4"])
       const current = store.view
       assert.deepEqual(current.blocks, blocks(currentStart, 4))
       assert.equal(current.startBlockIndex, currentStart)
@@ -399,35 +402,8 @@ describe("transcript resident window", () => {
     })
   }
 
-  test("coalesces overlapping older-page reads before dispatch and while live output arrives", async () => {
-    const response = Promise.withResolvers<{ blocks: FrontendOutputBlock[]; startBlockIndex: number; hasBefore: boolean }>()
-    const fake = fakeConnection({
-      windows: [{ blocks: blocks(4, 4), startBlockIndex: 4, totalBlocks: 8, hasBefore: true }],
-      ranges: [response.promise, { blocks: blocks(0, 3), startBlockIndex: 0 }],
-    })
-    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION, maxResidentBlocks: 4 })
-    await settle()
-
-    const first = store.loadOlder()
-    const beforeDispatch = store.loadOlder()
-    assert.equal(beforeDispatch, first)
-    await settle()
-    assert.equal(fake.anchors.length, 1)
-
-    fake.emit({ type: "patch", patch: deltaPatch(101, 100, 8, textBlock("b8")) })
-    const afterLivePatch = store.loadOlder()
-    assert.equal(afterLivePatch, first)
-    assert.equal(fake.anchors.length, 1)
-
-    response.resolve({ blocks: blocks(2, 3), startBlockIndex: 2, hasBefore: true })
-    await first
-    await store.loadOlder()
-    assert.equal(fake.anchors.length, 2)
-    store.dispose()
-  })
-
   for (const outcome of ["rejected", "empty", "no-op"] as const) {
-    test(`clears an older-page coalescing promise after a ${outcome} settlement`, async () => {
+    test(`allows a fresh older-page request after the first returns ${outcome}`, async () => {
       const rejected = Promise.withResolvers<{ blocks: FrontendOutputBlock[]; startBlockIndex: number; hasBefore: boolean }>()
       const firstRange = outcome === "rejected"
         ? rejected.promise
@@ -436,15 +412,19 @@ describe("transcript resident window", () => {
         windows: [{ blocks: blocks(4, 4), startBlockIndex: 4, totalBlocks: 8, hasBefore: outcome !== "no-op" }],
         ranges: [firstRange, { blocks: blocks(2, 3), startBlockIndex: 2 }],
       })
-      const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION, maxResidentBlocks: 4 })
+      const diagnostics: string[] = []
+      const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION, maxResidentBlocks: 4, onDiagnostic: (message) => diagnostics.push(message) })
       await settle()
 
+      const current = store.view
       const settled = store.loadOlder()
       if (outcome === "rejected") {
         await settle()
         rejected.reject(new Error("read failed"))
       }
-      await settled
+      assert.equal(await settled, false)
+      assert.equal(store.view, current)
+      if (outcome === "empty") assert.deepEqual(diagnostics, ["older transcript page came back empty"])
       if (outcome === "no-op") {
         fake.emit({ type: "patch", patch: deltaPatch(101, 100, 8, textBlock("b8")) })
       }
@@ -503,6 +483,7 @@ describe("transcript resident window", () => {
       const retainedGroup = store.view.groups.retained
       assert.ok(retainedBody)
       assert.ok(retainedGroup)
+      if (lane === "truncate") assert.equal(store.view.totalBlocks, 2)
       if (lane === "live") {
         fake.emit({ type: "patch", patch: deltaPatch(101, 100, 2, newBlocks[0]!) })
         fake.emit({ type: "patch", patch: deltaPatch(102, 101, 3, newBlocks[1]!) })
@@ -518,6 +499,11 @@ describe("transcript resident window", () => {
           cursor: outputCursor(SESSION), position: 101, prevPosition: 100,
           payload: { kind: "output.delta", delta: { visibleMessageCount: 1, blocks: [], truncateTo: 1 } },
         } })
+      }
+      if (lane === "truncate") {
+        assert.deepEqual(store.view.blocks, [retained])
+        assert.equal(store.view.totalBlocks, 1)
+        assert.equal(store.view.visibleMessageCount, 1)
       }
       assert.equal(store.view.bodies.evicted, undefined)
       assert.equal(store.view.groups.evicted, undefined)

@@ -19,23 +19,19 @@ const baseEntry: UsageEntry = {
 };
 
 describe("model.usage.measured emission", () => {
-  test("raw cumulative provider usage updates final totals without publishing money", () => {
-    const events: RuntimeEvent[] = [];
-    const tracker = createTurnUsageTracker({ emit: (event) => events.push(event), budgetStreamId: "session:one" });
-    tracker.beginAttempt();
-    tracker.handleUsage({ inputTokens: 10, outputTokens: 5, cacheReadTokens: 2, cacheCreateTokens: 1, reasoningTokens: 3 });
-    tracker.handleUsage({ inputTokens: 20, outputTokens: 7, cacheReadTokens: 2, cacheCreateTokens: 1, reasoningTokens: 4 });
-
-    expect(events).toEqual([]);
-    expect(tracker.getTotals()).toMatchObject({ cost: 0, billedCost: 0, inputTokens: 20, outputTokens: 7 });
-  });
-
-  test("only a committed entry emits one idempotent fully attributed mirror", () => {
+  test("updates cumulative tokens without publishing money until the first commit of the attempt", () => {
     const events: RuntimeEvent[] = [];
     const tracker = createTurnUsageTracker({ emit: (event) => events.push(event), budgetStreamId: "session:one", parentToolUseId: "parent-1" });
+    tracker.beginAttempt();
+    tracker.handleUsage({ inputTokens: 5, outputTokens: 2, cacheReadTokens: 2, cacheCreateTokens: 1, reasoningTokens: 1 });
+    tracker.handleUsage({ inputTokens: 10, outputTokens: 5, cacheReadTokens: 2, cacheCreateTokens: 1, reasoningTokens: 3 });
+
+    expect(events).toEqual([]);
+    expect(tracker.getTotals()).toMatchObject({ cost: 0, billedCost: 0, inputTokens: 10, outputTokens: 5 });
 
     expect(tracker.commitEntry(baseEntry)).toBe(true);
     expect(tracker.commitEntry(baseEntry)).toBe(false);
+    expect(tracker.getTotals()).toMatchObject({ cost: 0.25, billedCost: 0.25 });
     expect(events).toEqual([{
       type: "model.usage.measured",
       data: {
@@ -46,12 +42,12 @@ describe("model.usage.measured emission", () => {
     }]);
   });
 
-  test("included and unknown-price entries publish correct money deltas", () => {
+  test("includes a subscription estimate without billing it and charges nothing for an unavailable price", () => {
     const events: RuntimeEvent[] = [];
     const tracker = createTurnUsageTracker({ emit: (event) => events.push(event), budgetStreamId: "session:one" });
     tracker.commitEntry({ ...baseEntry, attemptId: "00000000-0000-4000-8000-000000000003", spendMode: "included", classification: "subscription_equivalent" });
     tracker.commitEntry({ ...baseEntry, attemptId: "00000000-0000-4000-8000-000000000004", price: { kind: "unavailable", reason: "missing-rate-card" } });
-
+    expect(tracker.getTotals()).toMatchObject({ cost: 0.25, billedCost: 0 });
     expect(events[0]?.data).toMatchObject({ usage_entry: { spendMode: "included", price: { estimatedUsd: 0.25 } } });
     expect(events[1]?.data).toMatchObject({ usage_entry: { price: { kind: "unavailable" } } });
   });

@@ -109,17 +109,17 @@ describe.if(process.platform === "darwin")("chat A/B cell isolation", () => {
     expect(profile[hidden + 1]).toBe(`(allow file-read-data file-write* (subpath "${join(results, "block", "claude-code")}") (subpath "${join(cells, "sandbox")}"))`);
     const readonly = join(cells, "shared-runtime");
     mkdirSync(readonly);
-    const readProfile = (await isolation.confine({ hidden: [cells], own: [join(cells, "sandbox")], readonly: [readonly] })).wrap(["true"])[2]!.split("\n");
-    expect(readProfile).toContain(`(allow file-read-data (subpath "${readonly}"))`);
-    const writes = readProfile.filter(line => line.startsWith("(allow file-write") || line.startsWith("(allow file-read-data file-write*"));
-    expect(writes.every(line => !line.includes(readonly))).toBe(true);
     const hiddenTasks = join(readonly, "tasks");
     mkdirSync(hiddenTasks);
     const controllerCache = join(root, "node_modules", ".cache");
     const campaignProfile = (await isolation.confine({
       hidden: [cells, hiddenTasks], own: [join(cells, "sandbox")], readonly: [readonly], writeDenied: [controllerCache],
     })).wrap(["true"])[2]!.split("\n");
-    expect(campaignProfile.indexOf(`(deny file-read-data file-write* (subpath "${hiddenTasks}"))`)).toBeGreaterThan(campaignProfile.indexOf(`(allow file-read-data (subpath "${readonly}"))`));
+    const readAllowance = campaignProfile.indexOf(`(allow file-read-data (subpath "${readonly}"))`);
+    expect(readAllowance).toBeGreaterThan(-1);
+    const writes = campaignProfile.filter(line => line.startsWith("(allow file-write") || line.startsWith("(allow file-read-data file-write*"));
+    expect(writes.every(line => !line.includes(readonly))).toBe(true);
+    expect(campaignProfile.indexOf(`(deny file-read-data file-write* (subpath "${hiddenTasks}"))`)).toBeGreaterThan(readAllowance);
     expect(campaignProfile).toContain(`(deny file-write* (subpath "${controllerCache}"))`);
     // Configuration allowances precede confinement; private store and keychain denials remain last.
     const keychainDenial = profile.indexOf(claudeCodeRules(isolation.accountHome)[1]!);

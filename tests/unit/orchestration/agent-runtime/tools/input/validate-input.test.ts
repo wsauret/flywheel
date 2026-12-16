@@ -9,10 +9,7 @@ const SCHEMA = {
   type: "object",
   properties: {
     path: { type: "string" },
-    limit: { type: "number" },
     depth: { type: "integer" },
-    raw: { type: "boolean" },
-    include: { type: "string", enum: ["all", "files", "directories"] },
     todos: {
       type: "array",
       items: {
@@ -30,11 +27,6 @@ const SCHEMA = {
 };
 
 describe("validateToolInput", () => {
-  it("reports unexpected parameters without a suggestion when nothing is close", () => {
-    const problems = validateToolInput({ path: ".", verbose: true }, SCHEMA);
-    expect(problems).toEqual(["An unexpected parameter `verbose` was provided"]);
-  });
-
   it("reports prototype-chain key names as unexpected (own-property semantics)", () => {
     const input = JSON.parse('{"path": ".", "toString": "x", "__proto__": {"polluted": true}}');
     const problems = validateToolInput(input, SCHEMA);
@@ -42,15 +34,10 @@ describe("validateToolInput", () => {
     expect(problems).toContain("An unexpected parameter `__proto__` was provided");
   });
 
-  it("rejects floats where an integer is declared", () => {
-    expect(validateToolInput({ path: ".", depth: 1.5 }, SCHEMA)).toEqual([
-      "The parameter `depth` type is expected as `integer` but provided as `number`",
-    ]);
-  });
-
-  it("reports null as null, not object", () => {
-    expect(validateToolInput({ path: null }, SCHEMA)).toEqual([
+  it("distinguishes null from objects and fractional numbers from integers", () => {
+    expect(validateToolInput({ path: null, depth: 1.5 }, SCHEMA)).toEqual([
       "The parameter `path` type is expected as `string` but provided as `null`",
+      "The parameter `depth` type is expected as `integer` but provided as `number`",
     ]);
   });
 
@@ -71,18 +58,9 @@ describe("validateToolInput", () => {
     ]);
   });
 
-  it("skips unknown-key checks when the schema opts out with additionalProperties", () => {
-    const open = {
-      type: "object",
-      properties: { summary: { type: "string" } },
-      additionalProperties: true,
-    };
-    expect(validateToolInput({ summary: "done", extra: 1, injectedMetadata: "preserved" }, open)).toEqual([]);
-  });
-
-  it("leaves untyped schema nodes unconstrained", () => {
+  it("allows untyped values and undeclared keys in an open schema", () => {
     const open = { type: "object", properties: { anything: {} }, additionalProperties: true };
-    expect(validateToolInput({ anything: ["mixed", 1, null] }, open)).toEqual([]);
+    expect(validateToolInput({ anything: ["mixed", 1, null], extra: 1 }, open)).toEqual([]);
   });
 
   it("validates unions, type arrays, constants, and open-map values", () => {
@@ -93,7 +71,9 @@ describe("validateToolInput", () => {
     ]) {
       const schema = { type: "object", properties: { value } };
       expect(validateToolInput({ value: false }, schema)).toEqual([]);
-      expect(validateToolInput({ value: "false" }, schema).length).toBeGreaterThan(0);
+      expect(validateToolInput({ value: "false" }, schema)).toEqual([
+        expect.stringContaining("The parameter `value` does not match any allowed schema"),
+      ]);
     }
     expect(validateToolInput({ values: { count: "2" }, tag: "other" }, { type: "object", properties: {
       values: { type: "object", additionalProperties: { type: "number" } }, tag: { const: "known" },

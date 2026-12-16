@@ -41,9 +41,13 @@ describe("remote access against a relay", () => {
   const remotes: RemoteAccess[] = []
   const registries: ReturnType<typeof createAccountProjectRegistry>[] = []
 
-  const createRemote = (overrides: Partial<Parameters<typeof createRemoteAccess>[0]> = {}) => {
-    const projectRegistry = createAccountProjectRegistry({ userDataRoot })
-    registries.push(projectRegistry)
+  const createRemote = ({ projectRegistry: borrowedRegistry, ...overrides }: Partial<Parameters<typeof createRemoteAccess>[0]> = {}) => {
+    let projectRegistry = borrowedRegistry
+    if (projectRegistry === undefined) {
+      const ownedRegistry = createAccountProjectRegistry({ userDataRoot })
+      registries.push(ownedRegistry)
+      projectRegistry = ownedRegistry
+    }
     const remote = createRemoteAccess({
       projectRegistry,
       userDataRoot,
@@ -107,13 +111,6 @@ describe("remote access against a relay", () => {
     expect(remote.view().lastError).toContain("is not valid JSON")
   })
 
-  test("makes no connection until a pairing window opens", async () => {
-    const remote = createRemote()
-    await new Promise((resolve) => setTimeout(resolve, 30))
-    expect(remote.view().connection).toBe("off")
-    expect(stub.runtimes.size).toBe(0)
-  })
-
   test("a pairing window that ends with no paired device ends the relay connection", async () => {
     // An identity that already exists, so no store reload follows the open
     // and stands in for the window's own end.
@@ -124,17 +121,6 @@ describe("remote access against a relay", () => {
     await remote.cancelPairing()
     await viewWhere(remote, (view) => view.connection === "off", 1_000)
     await waitFor(() => stub.runtimes.size === 0)
-  })
-
-  test("a source run pairs as a second machine: its label says so and its store is its own", async () => {
-    const remote = createRemote({ lane: "dev" })
-    const { result } = await pairDevice(stub.url, remote)
-    if (result.type !== "pair.accepted") throw new Error(`pairing was ${result.type}`)
-    expect(result.runtimeLabel).toBe(`dev (${hostname().replace(/\.local$/, "")})`)
-    expect((await remote.notificationAddress()).machine).toBe(`dev (${hostname().replace(/\.local$/, "")})`)
-    await viewWhere(remote, (current) => current.devices.length === 1 && current.pairing === null)
-    expect(readRemotePairingStore(userDataRoot, "dev").devices).toHaveLength(1)
-    expect(readRemotePairingStore(userDataRoot, "installed").devices).toEqual([])
   })
 
   test.each(["installed", "dev"] as const)("pairs a device in %s through the sealed pairing channel and keeps its subscription when paired again", async (lane) => {
@@ -150,6 +136,7 @@ describe("remote access against a relay", () => {
     expect(view.devices[0]!.id).toBe(device.id)
     expect(view.devices[0]!.label).toBe(label)
     expect(readRemotePairingStore(userDataRoot, lane).devices[0]!.publicKey).toBe(toBase64Url(device.publicKey))
+    if (lane === "dev") expect(readRemotePairingStore(userDataRoot, "installed").devices).toEqual([])
     // The relay's allowlist learned the device without a reconnect.
     await waitFor(() => stub.runtimes.get(runtimeId)?.data.devices?.has(device.id) === true)
     await waitFor(() => stub.pairingWindows.size === 0)
@@ -302,16 +289,6 @@ describe("remote access against a relay", () => {
     await channel.close()
   })
 
-  test("a paired device can be renamed on the machine", async () => {
-    const remote = createRemote()
-    const { device } = await pairDevice(stub.url, remote)
-    await viewWhere(remote, (view) => view.devices.length === 1)
-    expect(await remote.renameDevice(device.id, "Alice's iPhone")).toBe(true)
-    expect(remote.view().devices[0]?.label).toBe("Alice's iPhone")
-    expect(readRemotePairingStore(userDataRoot, "installed").devices[0]?.label).toBe("Alice's iPhone")
-    expect(await remote.renameDevice("not-a-device", "x")).toBe(false)
-  })
-
   test("a revoked device is refused by the relay", async () => {
     const remote = createRemote()
     const { device, runtimeId } = await pairDevice(stub.url, remote)
@@ -427,26 +404,14 @@ describe("remote access against a relay", () => {
     expect(notifications.some((operation) => operation.type === "raise" && operation.occurrence.title === "Remote relay unreachable")).toBe(false)
   })
 
-  test("a second placement of the same account shares the identity and the devices", async () => {
-    const first = createRemote()
-    const { device } = await pairDevice(stub.url, first)
-    await viewWhere(first, (view) => view.devices.length === 1)
-    const otherProject = mkdtempSync(join(tmpdir(), "flywheel-remote-project2-"))
-    try {
-      const second = createRemote({ projectRoot: otherProject })
-      const view = await viewWhere(second, (current) => current.connection === "connected")
-      expect(view.devices.map((paired) => paired.id)).toEqual([device.id])
-    } finally {
-      rmSync(otherProject, { recursive: true, force: true })
-    }
-  })
-  test("a device revoked through one placement loses its channel to every other placement of the process at once", async () => {
+  test("a second placement shares the first's devices and loses the channel when the first revokes one", async () => {
     const first = createRemote()
     const { device, runtimeId } = await pairDevice(stub.url, first)
     const otherProject = mkdtempSync(join(tmpdir(), "flywheel-remote-project2-"))
     try {
       const second = createRemote({ projectRoot: otherProject })
-      await viewWhere(second, (view) => view.connection === "connected" && view.devices.length === 1)
+      const connected = await viewWhere(second, (view) => view.connection === "connected" && view.devices.length === 1)
+      expect(connected.devices.map((paired) => paired.id)).toEqual([device.id])
       second.acceptChannels((socket) => Effect.runPromise(Stream.runDrain(Socket.toStream(socket)).pipe(Effect.ignore)))
       const runtimePublicKey = fromBase64Url(readRemotePairingStore(userDataRoot, "installed").identity!.publicKey)
       const ws = await attachDeviceChannel(stub.url, runtimeId, await placementId(otherProject), { ...device, deviceId: device.id })
@@ -474,7 +439,9 @@ describe("remote access against a relay", () => {
     await viewWhere(installed, (view) => view.devices[0]?.notifies === true)
     expect(installed.pushTargets()[0]?.subscription).toEqual(subscription)
     expect(dev.view().devices[0]?.notifies).toBe(true)
-    await dev.renameDevice(device.id, "renamed phone")
+    expect(await dev.renameDevice(device.id, "renamed phone")).toBe(true)
+    expect(readRemotePairingStore(userDataRoot, "dev").devices[0]?.label).toBe("renamed phone")
+    expect(await dev.renameDevice("not-a-device", "x")).toBe(false)
     expect(dev.pushTargets()[0]?.subscription).toEqual(subscription)
     expect(dev.view().devices[0]?.label).toBe("renamed phone")
     await pairDevice(stub.url, dev, "paired again", device)
@@ -545,18 +512,20 @@ describe("remote access against a relay", () => {
     await registry.dispose()
   })
 
-  test("a lane that never paired lists the projects the account recorded and forgets one, with no identity made for it", async () => {
+  test("an unpaired lane lists and forgets the account's project without creating an identity or connecting", async () => {
     const registry = createAccountProjectRegistry({ userDataRoot })
     registries.push(registry)
     await registry.record({ projectRoot, label: "project" })
     const remote = createRemote({ projectRegistry: registry })
     const view = await viewWhere(remote, (current) => current.projects.length === 1)
+    expect(view.connection).toBe("off")
+    expect(stub.runtimes.size).toBe(0)
     expect(await remote.forgetProject(view.projects[0]!.placementId)).toBe(true)
     expect(remote.view().projects).toEqual([])
     expect(readRemotePairingStore(userDataRoot, "installed").identity).toBeUndefined()
   })
 
-  test("shows a project the account forgets at once", async () => {
+  test("removes a forgotten project from the view as soon as the account registry changes", async () => {
     const registry = createAccountProjectRegistry({ userDataRoot })
     registries.push(registry)
     await registry.record({ projectRoot, label: "project" })

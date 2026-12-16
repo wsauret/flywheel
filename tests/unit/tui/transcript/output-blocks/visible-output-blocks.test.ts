@@ -48,7 +48,6 @@ describe("terminal presentation: runs", () => {
   it("folds reads, searches, and commands into one run and splits it at a call that joins no run", () => {
     const runsOf = (blocks: readonly FrontendOutputBlock[]) => rows(blocks).map((row) => row.kind === "toolRun" ? `run:${row.children.map((child) => child.name).join(",")}` : row.kind)
     expect(runsOf([tool("read", 1), tool("search", 2), tool("bash", 3), tool("Edit", 4), tool("bash", 5), tool("list", 6)])).toEqual(["run:read,search,bash", "tool", "run:bash,list"])
-    expect(runsOf([tool("read", 1), tool("code", 2), tool("mcp.call", 3, { runCategoryOverride: "execute" }), tool("bash", 4)])).toEqual(["run:read,mcp.call,bash"])
   })
 
   it("yields the same grouping and group ids on a window as on the sliced full transcript", () => {
@@ -83,10 +82,10 @@ describe("terminal presentation: runs", () => {
 
   it("hides code rows and folds their nested rows into one run", () => {
     const nested = tool("linear.get_issue", 2, { runCategoryOverride: "execute" })
-    const projected = terminalTranscript([tool("code", 1), nested, tool("code", 3), tool("read", 4, { runCategoryOverride: "execute" })], false)
+    const projected = terminalTranscript([tool("code", 1), nested, tool("code", 3), tool("read", 4, { runCategoryOverride: "execute" }), tool("bash", 5)], false)
     expect(projected.timelineBlocks).toHaveLength(1)
-    expect(run(projected.timelineBlocks[0]).children.map((child) => child.name)).toEqual(["linear.get_issue", "read"])
-    expect(projected.zeroHeightBlockIndices).toEqual([0, 2, 3])
+    expect(run(projected.timelineBlocks[0]).children.map((child) => child.name)).toEqual(["linear.get_issue", "read", "bash"])
+    expect(projected.zeroHeightBlockIndices).toEqual([0, 2, 3, 4])
   })
 
   it("hides a failed script entirely; the error lives in the durable fact, not the transcript", () => {
@@ -156,18 +155,16 @@ describe("terminal presentation: runs", () => {
 })
 
 describe("terminal presentation: thoughts", () => {
-  it("filters hidden thinking before deriving runs, and keeps visible thinking as a row that splits them", () => {
-    expect(rows([tool("read", 1), thinking("reasoning", 2), tool("search", 3)], false)).toMatchObject([{ kind: "toolRun", children: [{ name: "read" }, { name: "search" }] }])
-    const visible = rows([tool("read", 1), thinking("reasoning", 2), tool("search", 3)], true)
-    expect(visible.map((row) => row.kind)).toEqual(["toolRun", "thinking", "toolRun"])
-    expect(visible[0]).toMatchObject({ kind: "toolRun", children: [{ name: "read" }] })
-    expect(visible[2]).toMatchObject({ kind: "toolRun", children: [{ name: "search" }] })
-  })
-
-  it("closes a run at a visible thought but not a hidden one", () => {
-    const blocks = [tool("read", 10), thinking("reasoning", 20)]
-    expect(run(rows(blocks, false)[0]).closed).toBe(false)
-    expect(run(rows(blocks, true)[0]).closed).toBe(true)
+  it("splits and closes the first run only when the intervening thought is visible", () => {
+    const blocks = [tool("read", 1), thinking("reasoning", 2), tool("search", 3)]
+    expect(rows(blocks, false)).toMatchObject([
+      { kind: "toolRun", closed: false, children: [{ name: "read" }, { name: "search" }] },
+    ])
+    expect(rows(blocks, true)).toMatchObject([
+      { kind: "toolRun", closed: true, children: [{ name: "read" }] },
+      { kind: "thinking" },
+      { kind: "toolRun", closed: false, children: [{ name: "search" }] },
+    ])
   })
 
   it("closes even an active run at an edit without changing its row identity or closing the next run", () => {
@@ -192,22 +189,18 @@ describe("tool run identity across re-presentations", () => {
     expect(changed).not.toBe(first!)
     expect(run(changed).children[0]?.invocationBody?.content).toBe("Second")
   })
-  it("returns the same run object when it is unchanged, so streaming flushes do not re-render headers", () => {
-    const blocks = [tool("read", 10), tool("search", 11), text("after", 20)]
-    const first = rows(blocks)[0]
-    expect(first?.kind).toBe("toolRun")
-    expect(rows(blocks)[0]).toBe(first!)
-  })
 
-  it("makes a fresh run when a child's status changes or the run grows", () => {
+  it("reuses a run until a child's status changes or the run grows", () => {
     const read = tool("read", 10)
     const running: FrontendToolEntry = { ...tool("search", 11), status: "streaming" }
     const before = run(rows([read, running])[0])
     expect(before.status).toBe("active")
-    const settled = run(rows([read, tool("search", 11)])[0])
+    expect(run(rows([read, running])[0])).toBe(before)
+    const completed = tool("search", 11)
+    const settled = run(rows([read, completed])[0])
     expect(settled).not.toBe(before)
     expect(settled.status).toBe("completed")
-    const grown = run(rows([read, tool("search", 11), tool("list", 12)])[0])
+    const grown = run(rows([read, completed, tool("list", 12)])[0])
     expect(grown).not.toBe(settled)
     expect(grown.children).toHaveLength(3)
   })

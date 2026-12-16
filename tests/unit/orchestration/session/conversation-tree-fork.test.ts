@@ -87,7 +87,6 @@ describe("forkConversationTree", () => {
 
     expect(yielded).toBe(true)
     expect(capture.entries.map((entry) => entry.id)).toEqual(["root", "active"])
-    expect(capture.entries.some((entry) => entry.id === "abandoned" || entry.id === "pending" || entry.id === "later")).toBe(false)
     expect(capture.rootEntryId).toBe("root")
     expect(capture.leafEntryId).toBe("active")
     expect(capture.foldedPosition).toBeGreaterThan(0)

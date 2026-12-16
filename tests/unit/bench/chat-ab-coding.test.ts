@@ -18,17 +18,19 @@ describe("coding task", () => {
     expect(codingMessage({ summary: "Repair the lock.", constraints: ["Do not change tests."], workflow: "review" })).toContain("test outside the repository");
   });
 
-  test("asks a task of several independent problems for one lane for each problem", async () => {
+  test("fans out independent problems and selects each acceptance file once", async () => {
     const task = await findCodingTask("multi-site-battery-01");
     expect(task?.workflow).toBe("fan-out");
+    expect(acceptanceTestPaths(task!.testIds)).toEqual([
+      "./acceptance/truncate-field.test.ts",
+      "./acceptance/repeat-coalescer.test.ts",
+      "./acceptance/session-fair-admission.test.ts",
+      "./acceptance/skill-id.test.ts",
+    ]);
     expect((await findCodingTask("config-lock-first-write"))?.workflow).toBe("review");
     const message = codingMessage(task!);
     expect(message).toContain("one lane for each independent problem");
     expect(message).not.toContain("two independent reviewers");
-  });
-
-  test("runs every file a declared test id names, once", () => {
-    expect(acceptanceTestPaths(["a.test.ts > x", "acceptance/b.test.ts > y", "acceptance/b.test.ts > z"])).toEqual(["./a.test.ts", "./acceptance/b.test.ts"]);
   });
 
   test.each(["capture-refusal", "test-failure"] as const)("captures %s through the shared sandbox boundary", async (mode) => {
@@ -37,27 +39,31 @@ describe("coding task", () => {
     await writeFile(join(acceptanceDir, "test.ts"), "// synthetic\n");
     const task: CodingTask = {
       id: "synthetic", role: "development", tasksDir: directory, taskDir: directory, acceptanceDir,
-      sandbox: { commit: "fixture", paths: ["."] }, timeoutMs: 1000, summary: "Synthetic", constraints: [], workflow: "review", testIds: ["acceptance/test.ts > fails"],
+      sandbox: { commit: "fixture", paths: ["."] }, timeoutMs: 1000, summary: "Synthetic", constraints: [], workflow: "review",
+      testIds: ["a.test.ts > missing", "acceptance/test.ts > fails", "acceptance/test.ts > passes"],
       contentIdentity: "", qualificationIdentity: "", referencePatch: "",
     };
-    let acceptanceRan = false;
+    const testPaths: string[][] = [];
     const run: OwnedCommandRunner = async (command) => {
       let stdout = "";
       if (command.includes("diff") && !command.includes("--numstat")) stdout = mode === "capture-refusal" ? `+example = sk-${"a".repeat(40)}\n` : "+ordinary edit\n";
       if (command[0] === "bun") {
-        acceptanceRan = true;
+        testPaths.push(command.filter((arg) => arg.startsWith("./")));
         const report = command.find((arg) => arg.startsWith("--reporter-outfile="))!.slice("--reporter-outfile=".length);
-        await writeFile(report, '<testsuites><testsuite name="acceptance/test.ts" file="acceptance/test.ts"><testcase name="fails"><failure message="synthetic"/></testcase></testsuite></testsuites>');
+        await writeFile(report, '<testsuites><testsuite name="acceptance/test.ts" file="acceptance/test.ts"><testcase name="fails"><failure message="synthetic"/></testcase><testcase name="passes"/></testsuite></testsuites>');
       }
       return { exitCode: command[0] === "bun" ? 1 : 0, stdout, stdoutBytes: new TextEncoder().encode(stdout), stderr: "", timedOut: false };
     };
     const sandbox = { dir: directory, home: directory, baseline: "baseline", dispose: async () => {} };
     if (mode === "capture-refusal") {
       await expect(captureCodingCell(task, sandbox, run)).rejects.toThrow("captured diff contains recognized credential bytes");
-      expect(acceptanceRan).toBe(false);
+      expect(testPaths).toEqual([]);
     } else {
-      expect((await captureCodingCell(task, sandbox, run)).acceptance).toMatchObject({ allPass: false, passed: 0, total: 1 });
-      expect(acceptanceRan).toBe(true);
+      expect((await captureCodingCell(task, sandbox, run)).acceptance).toEqual({
+        allPass: false, passed: 1, total: 3,
+        tests: { "a.test.ts > missing": "missing", "acceptance/test.ts > fails": "fail", "acceptance/test.ts > passes": "pass" },
+      });
+      expect(testPaths).toEqual([["./a.test.ts", "./acceptance/test.ts"]]);
     }
   });
 

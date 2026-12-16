@@ -33,23 +33,11 @@ const BUILD: readonly TarEntrySpec[] = [
   { name: "flywheel-darwin-arm64/build/build.json", typeflag: "0", mode: 0o644, content: "{}" },
 ];
 
-const accepting: ShippedRunner = async () => ({ accepted: true, lines: ["accepted darwin-arm64"] });
-
 describe("the release's own bounds", () => {
-  test("a release inside every bound breaks none", async () => {
-    expect(await releaseBoundViolations(stage(BUILD))).toEqual([]);
-  });
-
-  test("an archive stated past the archive bound is refused by name, without reading a byte of it", async () => {
-    const release = stage(BUILD, () => ({ version: "0.2.0", assets: [{ name: ASSET, size: 600 * 1024 * 1024 }] }));
-
-    expect(await releaseBoundViolations(release)).toEqual([`${ASSET} states 629145600 bytes; the release bound for one archive is ${RELEASE_BOUNDS.archiveBytes}`]);
-  });
-
   test("an archive whose bytes are not the size release.json states is refused", async () => {
     const release = stage(BUILD, (size) => ({ version: "0.2.0", assets: [{ name: ASSET, size: size + 1 }] }));
 
-    expect(await releaseBoundViolations(release)).toEqual([expect.stringContaining("not the")]);
+    expect(await releaseBoundViolations(release)).toEqual([expect.stringMatching(/^flywheel-darwin-arm64\.tar\.gz is \d+ bytes, not the \d+ release\.json states$/)]);
   });
 
   test("a release.json past its bound is refused", async () => {
@@ -97,10 +85,6 @@ function served(published: readonly PublishedRelease[], options: GateOptions = {
 }
 
 describe("the served clients' acceptance", () => {
-  test("a release every served client accepts passes the gate", async () => {
-    expect((await gateRelease(stage(BUILD), served([{ tag: "v0.1.0" }], { runShipped: accepting }))).violations).toEqual([]);
-  });
-
   test("a rule a served client refuses fails the gate with that client's own words", async () => {
     const refusing: ShippedRunner = async () => ({ accepted: false, lines: ["accepted darwin-arm64", "refused win32-x64: The archive is not safe to extract: an entry of type \"symbolic link\" is not a regular file or a directory"] });
 
@@ -115,7 +99,7 @@ describe("the served clients' acceptance", () => {
 
   test("the served clients are the published releases from v0.1.0 on, never a draft or the release itself, each updater generation run once on its oldest tag", async () => {
     const ran: string[] = [];
-    const recording: ShippedRunner = async (tag) => { ran.push(tag); return { accepted: true, lines: [] }; };
+    const recording: ShippedRunner = async (tag) => { ran.push(tag); return { accepted: true, lines: ["accepted darwin-arm64"] }; };
     // A full first page, so the listing is read past it.
     const filler = Array.from({ length: 100 }, (_unused, index) => ({ tag: `v0.1.${109 - index}` }));
     const published = [{ tag: "v0.2.0" }, ...filler, { tag: "v0.1.2", draft: true }, { tag: "v0.1.0" }, { tag: "v0.0.9" }];
@@ -130,7 +114,7 @@ describe("the served clients' acceptance", () => {
   test("a listing that cannot be read fails the gate rather than serving no client", async () => {
     const failing = fakeFetch(async () => new Response(null, { status: 502 }));
 
-    await expect(gateRelease(stage(BUILD), served([], { runShipped: accepting, fetch: failing }))).rejects.toThrow("HTTP 502");
+    await expect(gateRelease(stage(BUILD), served([], { fetch: failing, runShipped: async () => { throw new Error("unexpected client launch"); } }))).rejects.toThrow("HTTP 502");
   });
 
   test("a release outside its own bounds or its contracts is refused before any served client runs", async () => {
@@ -140,7 +124,7 @@ describe("the served clients' acceptance", () => {
     const outside = await gateRelease(stage(BUILD, () => ({ version: "0.2.0", assets: [{ name: ASSET, size: 600 * 1024 * 1024 }] })), served([{ tag: "v0.1.0" }], { runShipped: counting }));
     const broken = await gateRelease(stage(BUILD), served([{ tag: "v0.1.0" }], { runShipped: counting, checkContracts: async () => ["a contract"] }));
 
-    expect(outside.violations).toHaveLength(1);
+    expect(outside.violations).toEqual([`${ASSET} states 629145600 bytes; the release bound for one archive is ${RELEASE_BOUNDS.archiveBytes}`]);
     expect(broken.violations).toEqual(["a contract"]);
     expect(runs).toBe(0);
   });
@@ -199,16 +183,12 @@ function contracts(release: ReturnType<typeof contractRelease>, answer: VersionA
 }
 
 describe.skipIf(process.platform === "win32")("the release contracts later clients depend on", () => {
-  test("a release that keeps every contract breaks none", async () => {
-    expect(await contracts(contractRelease([{ target: HOST }, { target: WINDOWS }]))).toEqual([]);
-  });
-
   test("a target the release does not publish is refused by its asset name", async () => {
     expect(await contracts(contractRelease([{ target: HOST }]))).toEqual(["release.json publishes no flywheel-win32-x64.tar.gz, the only archive a client on win32-x64 asks for"]);
   });
 
   test("a version that is not strict major.minor.patch is refused before any archive is read", async () => {
-    expect(await contracts(contractRelease([{ target: HOST }, { target: WINDOWS }], "2027.1"))).toEqual([expect.stringContaining("is not a strict major.minor.patch release")]);
+    expect(await contracts(contractRelease([], "2027.1"))).toEqual([expect.stringContaining("is not a strict major.minor.patch release")]);
   });
 
   test("a build.json that names another version or a build id that is not the tree's 64-digit digest is refused", async () => {
@@ -235,8 +215,9 @@ describe.skipIf(process.platform === "win32")("the release contracts later clien
     expect(await contracts(release, { kind: "no answer" })).toEqual(["flywheel-darwin-arm64.tar.gz holds a build that did not answer --version within 30000ms"]);
   });
 
-  test("an archive no client can place is refused", async () => {
+  test("a valid release is refused after one of its archives is corrupted", async () => {
     const release = contractRelease([{ target: HOST }, { target: WINDOWS }]);
+    expect(await contracts(release)).toEqual([]);
     writeFileSync(join(release.dist, "flywheel-win32-x64.tar.gz"), "not gzip");
 
     expect(await contracts(release)).toEqual([expect.stringMatching(/^flywheel-win32-x64\.tar\.gz is not an archive a client can place: /)]);

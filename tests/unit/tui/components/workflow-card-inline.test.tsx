@@ -13,10 +13,11 @@ import { ThemeProvider } from "../../../../src/tui/context/theme.js"
 const renders: Awaited<ReturnType<typeof testRender>>[] = []
 afterEach(() => { for (const render of renders.splice(0)) render.renderer.destroy() })
 
-it.each([100, 70])("aligns inline rows and styles their exact cells at %i columns", async (width) => {
+it.each([100, 70])("aligns and styles inline rows, dropping a crowded model column at 70 columns (width %i)", async (width) => {
   const card = workflowCard(timedFanoutOutline(FANOUT.lanes), { settled: false })
   const render = await testRender(() => <ThemeProvider mode="dark"><WorkflowCardBox card={card} status="active"
     live={[{ attemptId: "lanes:1:probe-1", sessionId: "probe-session", operations: 1, duration: 0, revision: 1, activity: { name: "Read", detail: "model-access.md" } }]}
+    modelLabel={width === 70 ? () => "claude-opus-4-1-20250805 high" : undefined}
     width={width} now={() => 302_000} hovered={false} theme={resolvedTheme} /></ThemeProvider>, { width, height: 20 })
   renders.push(render)
   await render.flush()
@@ -130,18 +131,6 @@ it("names each started agent's serving model in its own column and follows a cha
   const edited = rows().find((row) => row.includes("● api")) ?? ""
   expect(edited).toContain("├ ● api    edited-model low  Read model-access.md")
   expect(edited.endsWith("1m 51s │")).toBe(true)
-})
-
-it("drops a model column that would crowd the sentences before it cuts a name or a time", async () => {
-  const card = workflowCard(timedFanoutOutline(FANOUT.lanes), { settled: false })
-  const render = await testRender(() => <ThemeProvider mode="dark"><WorkflowCardBox card={card} status="active"
-    live={[{ attemptId: "lanes:1:probe-1", sessionId: "probe-session", operations: 1, duration: 0, revision: 1, activity: { name: "Read", detail: "model-access.md" } }]}
-    modelLabel={() => "claude-opus-4-1-20250805 high"}
-    width={70} now={() => 302_000} hovered={false} theme={resolvedTheme} /></ThemeProvider>, { width: 70, height: 20 })
-  renders.push(render)
-  await render.flush()
-  const agent = render.captureCharFrame().split("\n").map((row) => row.trimEnd()).find((row) => row.includes("● api")) ?? ""
-  expect(agent).toBe(`${"│   ├ ● api    Read model-access.md".padEnd(62)}1m 51s │`)
 })
 
 it("hovers and opens an agent only inside the box, though the frame is wider than the card", async () => {

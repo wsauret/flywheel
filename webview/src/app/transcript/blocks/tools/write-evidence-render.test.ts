@@ -34,7 +34,7 @@ describe("Write syntax component scope", () => {
     assertWritePalette(renderBlock(tool(), { streaming: { proposedDiff } }))
   })
 
-  test("scopes settled, reopened, and hydrated Write bodies", async () => {
+  test("scopes settled and hydrated Write bodies", async () => {
     const fixture = await mutationEvidenceFixture({
       version: 1,
       files: [{ path: "src/example.ts", change: "added", unifiedDiff: "@@ -0,0 +1 @@\n+const answer = 42" }],
@@ -44,7 +44,6 @@ describe("Write syntax component scope", () => {
       await fixture.reader.open("write-1", fixture.evidence.manifest, { previews: true }).loadFiles()
       const settled = tool({ status: "completed", mutationEvidence: fixture.evidence })
       assertWritePalette(renderBlock(settled, { mutationEvidence: fixture.reader }))
-      assertWritePalette(renderBlock(settled, { reopened: true, mutationEvidence: fixture.reader }))
       assertWritePalette(renderBlock(tool({ status: "completed" }), {
         body: { blockId: "tool:write-1", mutationEvidence: fixture.evidence },
         mutationEvidence: fixture.reader,
@@ -54,8 +53,8 @@ describe("Write syntax component scope", () => {
 
   test("does not scope edits, patches, other tools, or chat fenced code", () => {
     const writeContent = { content: "const answer = 42", filetype: "ts" }
-    assert.doesNotMatch(renderBlock(tool({ fileChangeKind: "replace" }), { streaming: writeContent }), /write-syntax/)
-    assert.doesNotMatch(renderBlock(tool({ fileChangeKind: "patch" }), { streaming: writeContent }), /write-syntax/)
+    assert.doesNotMatch(renderBlock(tool({ name: "edit", fileChangeKind: "replace" }), { streaming: writeContent }), /write-syntax/)
+    assert.doesNotMatch(renderBlock(tool({ name: "apply_patch", fileChangeKind: "patch" }), { streaming: writeContent }), /write-syntax/)
     assert.doesNotMatch(renderBlock(tool({ name: "bash", fileChangeKind: undefined }), { streaming: writeContent }), /write-syntax/)
     assert.doesNotMatch(renderBlock({
       kind: "text",

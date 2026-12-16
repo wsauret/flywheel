@@ -49,6 +49,7 @@ describe("tool exposure of a tree-hosted agent", () => {
     });
     expect(hosted.omitted.map(({ name }) => name)).not.toContain("handoff");
     expect(chat.omitted).toContainEqual({ name: "checkpoint_read", reason: "no owning conversation checkpoint available" });
+    expect(chat.omitted).toContainEqual({ name: "handoff", reason: "no handoff capture configured" });
   });
 
   it("advertises a tree-hosted agent's surface-less module tools with a surfaced agent's bytes and refuses their calls", async () => {
@@ -81,9 +82,10 @@ describe("tool exposure of a tree-hosted agent", () => {
     expect(advertised(hosted.tools.get("ask_user"))).toBe(advertised(askingWithoutDecisions.tools.get("ask_user")));
     // The catalog guidelines render the skill revision, which the system prompt carries.
     expect(advertised(hosted.tools.get("skill"), false)).toBe(advertised(surfaced.tools.get("skill"), false));
+    const context = makeContext();
     for (const [name, reason] of Object.entries(reasons)) {
       expect(hosted.usable.has(name), name).toBe(false);
-      expect(await hosted.tools.get(name)?.execute({}, makeContext()), name).toEqual({
+      expect(await hosted.tools.get(name)?.execute({}, context), name).toEqual({
         content: `The ${name} tool is unavailable to this agent now: ${reason}. Do not call ${name} again.`,
         outcome: "error",
       });

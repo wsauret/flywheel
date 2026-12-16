@@ -19,10 +19,11 @@ describe("limitOutput", () => {
     rmSync(testDir, { recursive: true, force: true });
   });
 
-  test("returns original output when under 30KB", async () => {
+  test("returns short output unchanged without writing a file", async () => {
     const output = "short output";
     const result = await limitOutput({ content: output, executionCwd: testDir, projectRoot: testDir, artifactScopeId: "sess-short" });
     expect(result.text).toBe(output);
+    expect(readdirSync(testDir)).toEqual([]);
     expect(result.truncated).toBe(false);
     expect(result.semanticTruncated).toBe(false);
     expect(result.byteTruncated).toBe(false);
@@ -55,51 +56,22 @@ describe("limitOutput", () => {
     const full = readFileSync(join(directory, files[0]!), "utf8");
     const [savedReturn, logs] = full.split("\n\nLogs:\n");
     expect(savedReturn).toBe(returned);
-    expect(logs?.length).toBeLessThan(200);
     expect(logs).toBe("retained\n[2 more console lines dropped after the 51200-byte retention budget]");
   });
 
-  test("keeps the first and last portions of large output around a bytes-omitted marker", async () => {
-    const large = "A".repeat(15_000) + "MIDDLE".repeat(5_000) + "Z".repeat(15_000);
-    const result = await limitOutput({ content: large, executionCwd: testDir, projectRoot: testDir, artifactScopeId: "sess-large" });
-    expect(result.truncated).toBe(true);
-    expect(result.text).toContain("A".repeat(100));
-    expect(result.text).toContain("Z".repeat(100));
-    expect(result.text).toContain("bytes omitted");
-  });
-
-  test("saves full output to per-session subdirectory when truncated", async () => {
-    const output = "B".repeat(50_000);
-    const artifactScopeId = "test-session-123";
-    const result = await limitOutput({ content: output, executionCwd: testDir, projectRoot: testDir, artifactScopeId });
-    expect(result.truncated).toBe(true);
-
-    const sessionDir = join(testDir, ".flywheel", "agent-outputs", artifactScopeId);
-    expect(existsSync(sessionDir)).toBe(true);
-    const files = readdirSync(sessionDir);
-    expect(files.length).toBe(1);
-    expect(files[0]).toMatch(/^output_.*\.txt$/);
-  });
-
-  test("truncated message includes cwd-relative path to saved file", async () => {
-    const output = "C".repeat(50_000);
-    const result = await limitOutput({ content: output, executionCwd: testDir, projectRoot: testDir, artifactScopeId: "sess-1" });
-    expect(result.text).toContain("Full output saved to .flywheel/agent-outputs/sess-1/");
-    expect(result.text).not.toContain(testDir);
-  });
-
-  test("stores breadcrumbs under the project root when tools run in a nested directory", async () => {
-    const output = "P".repeat(50_000);
-    const projectRoot = join(testDir, "project");
-    const executionCwd = join(projectRoot, "package");
-    const artifactScopeId = "sess-project-root";
-    mkdirSync(executionCwd, { recursive: true });
-
-    const result = await limitOutput({ content: output, executionCwd, projectRoot, artifactScopeId });
-
-    const sessionDir = join(projectRoot, ".flywheel", "agent-outputs", artifactScopeId);
-    expect(existsSync(sessionDir)).toBe(true);
-    expect(result.text).toContain("Full output saved to ../.flywheel/agent-outputs/sess-project-root/");
+  test("byte truncation keeps both ends and points from a nested directory to the full output under the project root", async () => {
+    const content = "A".repeat(15_000) + "MIDDLE".repeat(5_000) + "Z".repeat(15_000);
+    const artifactScopeId = "sess-large";
+    const executionCwd = join(testDir, "package");
+    mkdirSync(executionCwd);
+    const result = await limitOutput({ content, executionCwd, projectRoot: testDir, artifactScopeId });
+    expect(result).toMatchObject({ truncated: true, byteTruncated: true, semanticTruncated: false });
+    expect(result.text).toMatch(/^A{100,}\n\[\.\.\. \d+ bytes omitted \.\.\.\]\nZ{100,}\n/);
+    const dir = join(testDir, ".flywheel", "agent-outputs", artifactScopeId);
+    const files = readdirSync(dir);
+    expect(files).toEqual([expect.stringMatching(/^output_.*\.txt$/)]);
+    expect(result.text).toEndWith(`[Full output saved to ../.flywheel/agent-outputs/${artifactScopeId}/${files[0]}]`);
+    expect(readFileSync(join(dir, files[0]!), "utf8")).toBe(content);
   });
 
   test("keeps the whole result, notice included, within maxBytes when the saved path is long", async () => {
@@ -115,18 +87,6 @@ describe("limitOutput", () => {
     expect(await notice(["read"])).toEndWith("; read it with offset and limit if you need the removed content]");
     expect(await notice(["bash"])).toEndWith("; inspect it with a shell command if you need the removed content]");
     expect(await notice([])).toEndWith("[Output was truncated. The rest of the output is not available with your tools.]");
-    // A reader whose tools are unknown, such as crash recovery, is told where the file is and no tool.
-    const unknown = (await limitOutput({ content: "U".repeat(50_000), executionCwd: testDir, projectRoot: testDir, artifactScopeId: "sess-unknown" })).text;
-    expect(unknown).toMatch(/\n\[Full output saved to \.flywheel\/agent-outputs\/sess-unknown\/[^;\]]+\]$/);
-  });
-
-  test("uses toolName as breadcrumb filename prefix", async () => {
-    const output = "E".repeat(50_000);
-    const result = await limitOutput({ content: output, executionCwd: testDir, projectRoot: testDir, artifactScopeId: "sess-tool", toolName: "bash" });
-    expect(result.truncated).toBe(true);
-    const sessionDir = join(testDir, ".flywheel", "agent-outputs", "sess-tool");
-    const files = readdirSync(sessionDir);
-    expect(files[0]).toMatch(/^bash_.*\.txt$/);
   });
 
   test("writes breadcrumb with fullContent verbatim even when content is small", async () => {
@@ -150,8 +110,8 @@ describe("limitOutput", () => {
     expect(files[0]).toMatch(/^search_.*\.txt$/);
     const savedName = files[0];
     if (!savedName) throw new Error("expected saved output");
-    const savedPath = join(sessionDir, savedName);
-    expect(readFileSync(savedPath, "utf8")).toBe("FULL_RAW_PAYLOAD");
+    expect(result.text).toEndWith(`[Full output saved to .flywheel/agent-outputs/${sessionId}/${savedName}]`);
+    expect(readFileSync(join(sessionDir, savedName), "utf8")).toBe("FULL_RAW_PAYLOAD");
   });
 
   test("names a file the tool already retained and writes no breadcrumb", async () => {

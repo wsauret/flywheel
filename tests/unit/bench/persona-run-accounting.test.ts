@@ -30,48 +30,32 @@ const PERSONA: PersonaDefinition = {
 };
 
 describe("direct persona benchmark scheduling", () => {
-  it("runs lanes concurrently while serializing the durable appends", async () => {
-    let active = 0;
-    let peakActive = 0;
-    let activeAppends = 0;
-    let peakAppends = 0;
-    const run = async (cell: string): Promise<string> => {
-      active++;
-      peakActive = Math.max(peakActive, active);
-      await Bun.sleep(20);
-      active--;
-      return cell;
-    };
-    const persist = async (): Promise<void> => {
-      activeAppends++;
-      peakAppends = Math.max(peakAppends, activeAppends);
-      await Bun.sleep(5);
-      activeAppends--;
-    };
-
-    await runGroups([["a"], ["b"], ["c"]], run, persist, () => {});
-
-    expect(peakActive).toBe(3);
-    expect(peakAppends).toBe(1);
-  });
-
-  it("never overlaps two cells from the same lane", async () => {
-    const activeLanes = new Set<string>();
-    let overlapped = false;
+  it("runs serial lanes concurrently but serializes durable appends", async () => {
+    const active = new Set<string>();
     const started: string[] = [];
-    const run = async (cell: string): Promise<string> => {
+    let peak = 0;
+    let appending = false;
+    const appended: string[] = [];
+    const failed = await runGroups([["a1", "a2"], ["b1", "b2"], ["c1"]], async (cell) => {
       const lane = cell.charAt(0);
-      if (activeLanes.has(lane)) overlapped = true;
-      activeLanes.add(lane);
+      expect(active.has(lane)).toBeFalse();
+      active.add(lane);
+      peak = Math.max(peak, active.size);
       started.push(cell);
-      await Bun.sleep(5);
-      activeLanes.delete(lane);
+      await Promise.resolve();
+      active.delete(lane);
       return cell;
-    };
+    }, async (cell) => {
+      expect(appending).toBeFalse();
+      appending = true;
+      await Promise.resolve();
+      appended.push(cell);
+      appending = false;
+    }, (_cell, error) => { throw error; });
 
-    await runGroups([["a1", "a2"], ["b1", "b2"]], run, async () => {}, () => {});
-
-    expect(overlapped).toBe(false);
+    expect(failed).toBe(0);
+    expect(peak).toBe(3);
+    expect(appended.sort()).toEqual(["a1", "a2", "b1", "b2", "c1"]);
     expect(started.filter((cell) => cell.startsWith("a"))).toEqual(["a1", "a2"]);
     expect(started.filter((cell) => cell.startsWith("b"))).toEqual(["b1", "b2"]);
   });
@@ -127,17 +111,6 @@ describe("direct persona timeout", () => {
     expect(outcomeSettled).toBe(false);
     settleDone({ servedRequests: 0, durationMs: 1, terminal: { kind: "aborted" } });
     await expect(outcome).rejects.toThrow("implementer/task/0 timed out after 20 ms");
-  });
-
-  it("rejects typed runner failures even after a handoff", async () => {
-    const deps = runtimeOf((options) => ({
-      send: () => { options.runtimeSurfaces?.handoff?.onContent({ summary: "partial work" }); },
-      abort: () => {},
-      done: Promise.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "api_error" as const, message: "provider failed", recovery: { kind: "none" } } }),
-    }));
-    const persona = { kind: "persona", name: "implementer", description: "implement", role: "implementer", systemPrompt: "prompt", tools: [], maxTurns: 1 } satisfies PersonaDefinition;
-
-    await expect(runPersonaTask(deps, { persona, seat: { model: "m", effort: "medium" }, prompt: "do it", label: "implementer/task/failure", workspace: process.cwd() })).rejects.toThrow("implementer/task/failure failed:");
   });
 });
 
@@ -253,9 +226,10 @@ describe("persona cell accounting", () => {
     expect(captured?.runtimeSurfaces?.handoff?.schema).toBeDefined();
   });
 
-  it("reports the live usage totals of a failed run that completed no turn", async () => {
+  it("rejects an API failure after handoff and keeps the usage of the unfinished turn", async () => {
     const failure = await failureOf(runtimeOf((options) => ({
       send: () => {
+        options.runtimeSurfaces?.handoff?.onContent({ summary: "partial work" });
         options.onEvent(usageEvent(0.02, 100, 20, 1));
         options.onEvent(usageEvent(0.05, 300, 40, 2));
       },
@@ -264,26 +238,11 @@ describe("persona cell accounting", () => {
     })));
 
     expect(failure.terminal.kind).toBe("failed");
+    expect(failure.message).toContain("provider failed");
     expect(failure.accounting.accounting.estimatedUsd).toEqual({ kind: "observed", value: 0.07 });
     expect(failure.accounting.accounting.billedUsd).toEqual({ kind: "observed", value: 0.07 });
     expect(failure.accounting.accounting.tokens).toEqual({ kind: "observed", value: 460 });
     expect(failure.accounting.accounting.providers.kind).toBe("unavailable");
-  });
-
-  it("runs the trial with its workspace as both the project root and the execution directory", async () => {
-    let runnerOptions: AgentOptions | undefined;
-    const failure = await failureOf(runtimeOf((options) => {
-      runnerOptions = options;
-      return {
-        send: () => {},
-        abort: () => {},
-        done: Promise.resolve({ terminal: { kind: "api_error", message: "stop", recovery: { kind: "none" } } }),
-      };
-    }));
-
-    expect(failure.terminal.kind).toBe("failed");
-    expect(runnerOptions?.projectRoot).toBe(join(tmpdir(), "flywheel-persona-workspace"));
-    expect(runnerOptions?.executionCwd).toBe(join(tmpdir(), "flywheel-persona-workspace"));
   });
 
   it("keeps the partial usage of a run that was cancelled mid-stream", async () => {
@@ -303,18 +262,6 @@ describe("persona cell accounting", () => {
     expect(failure.terminal).toEqual({ kind: "cancelled" });
     expect(failure.accounting.accounting.estimatedUsd).toEqual({ kind: "observed", value: 0.011 });
     expect(failure.accounting.accounting.tokens).toEqual({ kind: "observed", value: 100 });
-    expect(failure.accounting.accounting.providers.kind).toBe("unavailable");
-  });
-
-  it("reports a run that measured nothing as unavailable rather than zero", async () => {
-    const failure = await failureOf(runtimeOf(() => ({
-      send: () => {},
-      abort: () => {},
-      done: Promise.resolve({ terminal: { kind: "api_error", message: "provider failed", recovery: { kind: "none" } } }),
-    })));
-
-    expect(failure.accounting.accounting.estimatedUsd.kind).toBe("unavailable");
-    expect(failure.accounting.accounting.tokens.kind).toBe("unavailable");
     expect(failure.accounting.accounting.providers.kind).toBe("unavailable");
   });
 });

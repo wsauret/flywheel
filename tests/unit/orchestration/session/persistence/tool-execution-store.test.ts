@@ -39,44 +39,6 @@ afterEach(() => {
 })
 
 describe("tool execution store", () => {
-  it("emits trace tool events from stored tool facts", async () => {
-    const sessionId = "tool-trace-1"
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
-    const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(store) })
-    const bus = new EventBus()
-    const emit = createEmit(bus)
-    const events: FlywheelEvent[] = []
-    bus.subscribe((event) => events.push(event))
-
-    const toolStore = createSessionToolExecutionStore({ sessionId, projectionReader: asAsyncEventReadSurface(store), emitter: emit })
-
-    await recordFact(writer, toolStore, toolCalledFact("tool-1", "read", { path: "a.ts" }))
-    await recordFact(writer, toolStore, toolCompletedFact("tool-1", "ok"))
-
-    toolStore.dispose()
-    writer.dispose()
-    store.close()
-
-    const toolStarted = events.find((event) => event.type === "trace.tool.started")
-    const toolCompleted = events.find((event) => event.type === "trace.tool.completed")
-    expect(toolStarted).toMatchObject({
-      type: "trace.tool.started",
-      sessionId,
-      data: {
-        toolUseId: "tool-1",
-        toolName: "read",
-      },
-    })
-    expect(toolCompleted).toMatchObject({
-      type: "trace.tool.completed",
-      sessionId,
-      data: {
-        toolUseId: "tool-1",
-        isError: false,
-      },
-    })
-  })
-
   it("emits a tool's start once when a replay folds its fact while the store applies it", async () => {
     const sessionId = "tool-trace-replay-race"
     const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
@@ -107,9 +69,15 @@ describe("tool execution store", () => {
       const applying = toolStore.applyStoredFact(called)
       released.resolve()
       await Promise.all([applying, replaying])
+      await recordFact(writer, toolStore, toolCompletedFact("tool-race", "ok"))
       expect(await bus.drain()).toEqual({ kind: "drained" })
-      expect(events.filter((event) => event.type === "trace.tool.started")).toHaveLength(1)
+      expect(events).toHaveLength(2)
+      expect(events).toMatchObject([
+        { type: "trace.tool.started", sessionId, data: { toolUseId: "tool-race", toolName: "read" } },
+        { type: "trace.tool.completed", sessionId, data: { toolUseId: "tool-race", isError: false } },
+      ])
     } finally {
+      await bus.dispose()
       toolStore.dispose()
       writer.dispose()
       store.close()
@@ -159,41 +127,6 @@ describe("tool execution store", () => {
       data: {
         toolUseId: "tool-blocked",
         isError: true,
-      },
-    })
-  })
-
-  it("classifies subagent tools from stored runtime execution metadata", async () => {
-    const sessionId = "subagent-trace-1"
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
-    const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(store) })
-    const bus = new EventBus()
-    const emit = createEmit(bus)
-    const events: FlywheelEvent[] = []
-    bus.subscribe((event) => events.push(event))
-
-    const toolStore = createSessionToolExecutionStore({ sessionId, projectionReader: asAsyncEventReadSurface(store), emitter: emit })
-
-    await recordFact(writer, toolStore, toolCalledFact("tool-sub", "subagent", {
-      description: "write tests",
-      prompt: "add coverage",
-    }))
-    await recordFact(writer, toolStore, toolCompletedFact("tool-sub", "tests written"))
-
-    toolStore.dispose()
-    writer.dispose()
-    store.close()
-
-    expect(events.map((event) => event.type)).toEqual([
-      "trace.subagent.started",
-      "trace.subagent.completed",
-    ])
-    expect(events[0]).toMatchObject({
-      type: "trace.subagent.started",
-      data: {
-        toolUseId: "tool-sub",
-        agentType: "subagent",
-        description: "write tests",
       },
     })
   })
@@ -308,7 +241,7 @@ describe("tool execution store", () => {
       await toolStore.loadTimeline()
       expect(activeChanges).toEqual([])
       expect(events).toEqual([])
-      const called = await writer.record(toolCalledFact("live", "subagent", {}))
+      const called = await writer.record(toolCalledFact("live", "subagent", { description: "write tests", prompt: "add coverage" }))
       if (!called) throw new Error("expected stored input")
       await toolStore.applyStoredFact(called)
       expect(activeChanges).toEqual([["historical", "live"]])
@@ -321,11 +254,13 @@ describe("tool execution store", () => {
       await toolStore.loadTimeline()
       expect(activeChanges).toHaveLength(2)
       expect(await bus.drain()).toEqual({ kind: "drained" })
-      expect(events.map((event) => event.type)).toEqual([
-        "trace.subagent.started",
-        "trace.subagent.completed",
+      expect(events).toHaveLength(2)
+      expect(events).toMatchObject([
+        { type: "trace.subagent.started", data: { toolUseId: "live", agentType: "subagent", description: "write tests" } },
+        { type: "trace.subagent.completed" },
       ])
     } finally {
+      await bus.dispose()
       toolStore.dispose()
       writer.dispose()
       store.close()

@@ -54,26 +54,12 @@ describe("search tool", () => {
     expect(searchDefinition.promptExamples).toBeUndefined();
   });
 
-  it("records matched lines as seen in the read ledger without a content hash", async () => {
-    const target = path.join(tmpDir, "one.txt");
-    fs.writeFileSync(target, "alpha needle\nbeta\ngamma\n");
-    const readLedger = new FileReadLedger();
-    const result = await searchDefinition.execute(
-      { pattern: "needle", path: ".", output_mode: "content" },
-      makeContext({ executionCwd: tmpDir, readLedger }),
-    );
-    expect(result.outcome).toBe("ok");
-    const canonical = canonicalMutationPath(target);
-    expect(readLedger.staleness(canonical, fs.readFileSync(target), { start: 1, end: 1 })).toBeUndefined();
-    expect(readLedger.staleness(canonical, fs.readFileSync(target), { start: 3, end: 3 })).toEqual({ kind: "uncovered", lines: { start: 3, end: 3 } });
-  });
-
   it("shows and records matches below a subdirectory root by their execution-directory paths", async () => {
     const older = path.join(tmpDir, "src", "sub", "a-old.ts");
     const newer = path.join(tmpDir, "src", "sub", "b-new.ts");
     fs.mkdirSync(path.dirname(older), { recursive: true });
     fs.writeFileSync(older, "needle\nbeta\n");
-    fs.writeFileSync(newer, "needle\n");
+    fs.writeFileSync(newer, "needle\nneedle\nneedle\n");
     fs.utimesSync(older, new Date("2026-01-01"), new Date("2026-01-01"));
     fs.utimesSync(newer, new Date("2026-06-01"), new Date("2026-06-01"));
     const readLedger = new FileReadLedger();
@@ -84,26 +70,17 @@ describe("search tool", () => {
     expect(files.content).toEndWith("\n\nsrc/sub/b-new.ts\nsrc/sub/a-old.ts");
 
     const content = await searchDefinition.execute({ pattern: "needle", path: "src", output_mode: "content" }, context);
-    expect(content.content).toContain("# src/sub/a-old.ts");
-    expect(readLedger.staleness(canonicalMutationPath(older), fs.readFileSync(older), { start: 1, end: 1 })).toBeUndefined();
+    expect(content.content).toContain("# src/sub/a-old.ts\n*1|needle");
+    const canonical = canonicalMutationPath(older);
+    const bytes = fs.readFileSync(older);
+    expect(readLedger.staleness(canonical, bytes, { start: 1, end: 1 })).toBeUndefined();
+    expect(readLedger.staleness(canonical, bytes, { start: 2, end: 2 })).toEqual({ kind: "uncovered", lines: { start: 2, end: 2 } });
+    expect(readLedger.versionStaleness(canonical, bytes)).toBe("unread");
 
     const counts = await searchDefinition.execute({ pattern: "needle", path: "src/sub", output_mode: "count" }, context);
-    expect(counts.content).toContain("src/sub/a-old.ts: 1");
-  });
-
-  it("returns content matches with file headings and line numbers", async () => {
-    fs.writeFileSync(path.join(tmpDir, "one.txt"), "alpha needle\nbeta\n");
-    fs.writeFileSync(path.join(tmpDir, "two.txt"), "gamma\n");
-
-    const result = await searchDefinition.execute(
-      { pattern: "needle", path: ".", output_mode: "content" },
-      makeContext({ executionCwd: tmpDir }),
-    );
-
-    expect(result.outcome).toBe("ok");
-    expect(result.content).toContain("1 match(es) in 1 file(s)");
-    expect(result.content).toContain("# one.txt");
-    expect(result.content).toContain("*1|alpha needle");
+    expect(counts.outcome).toBe("ok");
+    expect(counts.content).toContain("4 match(es) in 2 file(s)");
+    expect(counts.content).toContain("src/sub/b-new.ts: 3\nsrc/sub/a-old.ts: 1");
   });
 
   it("merges overlapping context windows so each line renders once", async () => {
@@ -251,7 +228,7 @@ describe("search tool", () => {
     }
   });
 
-  it("names the files holding matches the visible window dropped", async () => {
+  it("names omitted matches by file and retains them in fullContent", async () => {
     fs.writeFileSync(path.join(tmpDir, "a.txt"), "needle 1\nneedle 2\nneedle 3\n");
     fs.writeFileSync(path.join(tmpDir, "b.txt"), "needle 4\nneedle 5\n");
 
@@ -260,26 +237,15 @@ describe("search tool", () => {
       makeContext({ executionCwd: tmpDir }),
     );
 
+    expect(result.outcome).toBe("ok");
     expect(result.content).toContain("showing 2");
     expect(result.content).toContain("Matches not shown:");
-    expect(result.content).toMatch(/[ab]\.txt \(\d+\)/);
-  });
-
-  it("count mode returns exact per-file match counts (grep -c analogue)", async () => {
-    fs.writeFileSync(path.join(tmpDir, "a.txt"), "needle\nfiller\nneedle\nneedle\n");
-    fs.writeFileSync(path.join(tmpDir, "b.txt"), "needle\nfiller\n");
-
-    const result = await searchDefinition.execute(
-      { pattern: "needle", path: ".", output_mode: "count" },
-      makeContext({ executionCwd: tmpDir }),
-    );
-
-    expect(result.outcome).toBe("ok");
-    expect(result.content).toContain("4 match(es) in 2 file(s)");
-    // Per-file counts, highest first.
-    if (typeof result.content !== "string") throw new Error("expected text search output");
-    expect(result.content.indexOf("a.txt: 3")).toBeGreaterThan(-1);
-    expect(result.content.indexOf("b.txt: 1")).toBeGreaterThan(result.content.indexOf("a.txt: 3"));
+    expect(result.content).toContain("a.txt (2)");
+    expect(result.content).toContain("b.txt (1)");
+    expect(result.content).toContain("# a.txt\n*1|needle 1");
+    expect(result.content).toContain("# b.txt\n*1|needle 4");
+    expect(result.fullContent).toContain("# a.txt\n*1|needle 1\n*2|needle 2\n*3|needle 3");
+    expect(result.fullContent).toContain("# b.txt\n*1|needle 4\n*2|needle 5");
   });
 
   it("tail returns the last N matches with an exact total (grep | tail analogue)", async () => {
@@ -352,7 +318,6 @@ describe("search tool", () => {
   });
 
   it("rejects tail combined with non-content output modes", async () => {
-    fs.writeFileSync(path.join(tmpDir, "a.txt"), "needle\n");
     const ctx = makeContext({ executionCwd: tmpDir });
 
     for (const mode of ["matching_files", "count"]) {
@@ -377,8 +342,6 @@ describe("search tool", () => {
   });
 
   it("reports invalid output_mode", async () => {
-    fs.writeFileSync(path.join(tmpDir, "one.txt"), "alpha needle\n");
-
     const result = await searchDefinition.execute(
       { pattern: "needle", path: ".", output_mode: "file_paths" },
       makeContext({ executionCwd: tmpDir }),
@@ -420,28 +383,13 @@ describe("search tool", () => {
     expect(pathological.content).toContain("match limit exceeded");
   });
 
-  it("sets fullContent on the result when match limit is hit", async () => {
-    fs.writeFileSync(path.join(tmpDir, "one.txt"), "needle one\n");
-    fs.writeFileSync(path.join(tmpDir, "two.txt"), "needle two\n");
-
-    const result = await searchDefinition.execute(
-      { pattern: "needle", path: ".", output_mode: "content", limit: 1 },
-      makeContext({ executionCwd: tmpDir, sessionId: "search-session" }),
-    );
-
-    expect(result.outcome).toBe("ok");
-    expect(typeof result.fullContent).toBe("string");
-    // Visible content is truncated to limit=1; fullContent has both matches.
-    expect(result.fullContent).toContain("needle one");
-    expect(result.fullContent).toContain("needle two");
-  });
-
-  it("returns an error when the only file searched is binary", async () => {
+  it("rejects a targeted binary file but counts it as skipped alongside a text match", async () => {
     fs.writeFileSync(path.join(tmpDir, "blob.bin"), Buffer.from([0x00, 0x4e, 0x65, 0x65, 0x64, 0x6c, 0x65, 0x00]));
+    const context = makeContext({ executionCwd: tmpDir });
 
     const result = await searchDefinition.execute(
       { pattern: "Needle", path: "blob.bin", output_mode: "content" },
-      makeContext({ executionCwd: tmpDir }),
+      context,
     );
 
     expect(result.outcome).toBe("error");
@@ -455,6 +403,13 @@ describe("search tool", () => {
     );
     expect(readOnly.content).toContain("If you need to inspect this file, read it via the read tool.");
     expect(readOnly.content).not.toContain("bash");
+
+    fs.writeFileSync(path.join(tmpDir, "text.txt"), "alpha Needle\n");
+    const directory = await searchDefinition.execute({ pattern: "Needle", path: ".", output_mode: "content" }, context);
+    expect(directory.outcome).toBe("ok");
+    expect(directory.content).toContain("1 match(es) in 1 file(s)");
+    expect(directory.content).toContain("# text.txt\n*1|alpha Needle");
+    expect(directory.content).toContain("1 file(s) were skipped");
   });
 
   it("composes skipped-file and traversal diagnostics once when no file matches", async () => {
@@ -490,23 +445,7 @@ describe("search tool", () => {
     expect(result.content).toContain("linked directory branch");
   });
 
-  it("appends skip count to the summary when matches are found alongside skipped files", async () => {
-    fs.writeFileSync(path.join(tmpDir, "text.txt"), "alpha needle\n");
-    fs.writeFileSync(path.join(tmpDir, "blob.bin"), Buffer.from([0x00, 0x4e, 0x65, 0x65, 0x64, 0x6c, 0x65, 0x00]));
-
-    const result = await searchDefinition.execute(
-      { pattern: "needle", path: ".", output_mode: "content" },
-      makeContext({ executionCwd: tmpDir }),
-    );
-
-    expect(result.outcome).toBe("ok");
-    expect(result.content).toContain("1 match(es) in 1 file(s)");
-    expect(result.content).toContain("1 file(s) were skipped");
-  });
-
   it("rejects a zero limit instead of silently returning no matches", async () => {
-    fs.writeFileSync(path.join(tmpDir, "f.txt"), "alpha needle\n");
-
     const result = await searchDefinition.execute(
       { pattern: "needle", path: ".", output_mode: "content", limit: 0 },
       makeContext({ executionCwd: tmpDir }),
@@ -517,8 +456,6 @@ describe("search tool", () => {
   });
 
   it("rejects a negative skip", async () => {
-    fs.writeFileSync(path.join(tmpDir, "f.txt"), "alpha needle\n");
-
     const result = await searchDefinition.execute(
       { pattern: "needle", path: ".", skip: -2 },
       makeContext({ executionCwd: tmpDir }),
@@ -666,7 +603,7 @@ describe("search tool", () => {
         makeContext({ executionCwd: tmpDir }),
       );
       expect(result.outcome).toBe("ok");
-      expect(result.content).toContain("best: c-definition.ts [def]");
+      expect(result.content).toStartWith("Found matches in 3 file(s); best: c-definition.ts [def]");
       if (typeof result.content !== "string") throw new Error("expected text search output");
       expect(result.content.split("\n\n")[1]?.split("\n")).toEqual([
         "c-definition.ts", "b-sparse.ts", "a-dense.ts",

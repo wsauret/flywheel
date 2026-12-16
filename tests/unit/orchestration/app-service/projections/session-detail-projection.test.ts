@@ -93,23 +93,6 @@ function subagentMetadata(lifecycleState: "active" | "inactive") {
   }
 }
 
-/** The executor's detail of one chat, whose runtime summary states settled
- *  totals. */
-function projection(lifecycleState: "active" | "inactive", liveEntry?: ChatSessionEntry) {
-  const row = {
-    id: "chat-1", kind: "chat" as const, title: "Chat", lifecycleState, notices: [], inputMode: { kind: "chat" as const },
-    lastUpdated: "2026-01-01T00:00:00.000Z", executionCwd: FIXTURE_EXECUTION_CWD, totalsLoading: false as const,
-    totalCost: 0, totalBilledCost: 0, priceUnavailable: false, totalTokens: 0, contextPercent: 0, contextPromptTokens: 0, durationMs: 0,
-  }
-  return createSessionDetailProjection({
-    projectRoot: FIXTURE_EXECUTION_CWD,
-    sessionStore: { get: () => liveEntry },
-    manager: { read: async () => metadata(lifecycleState) },
-    reader: inMemoryEventReader([]),
-    summaries: { admit: async () => {}, view: () => ({ totalsLoading: false, row }), subscribe: () => () => {}, settled: async () => {}, dispose() {} },
-  })
-}
-
 /** The account history's detail of one chat whose totals the summary
  *  index states. */
 function backgroundDetail(lifecycleState: "active" | "inactive", readImmediate: SessionSummaryIndex["readImmediate"]) {
@@ -274,42 +257,42 @@ describe("history query status projection", () => {
     expect(await counted(() => history.outputRange("s1", range))).toBe(1)
     expect(await counted(() => history.outputGroupChildren("s1", { groupBlockIds: [], maxBytes: 10_000 }))).toBe(1)
     expect(await counted(() => history.outputBlockBody("s1", { blockId: "missing" }))).toBe(1)
+    await history.dispose()
   })
 
-  test("live active history projects its foreground Bash tool call IDs", async () => {
-    const history = projection("active", entry(["toolu_1", "toolu_2"]))
+  test("a chat without a short title exposes foreground Bash IDs only while active and live", async () => {
+    let liveEntry: ChatSessionEntry | undefined = entry(["toolu_1", "toolu_2"])
+    let lifecycleState: ReturnType<typeof metadata>["lifecycleState"] = "active"
+    const row = {
+      id: "chat-1", kind: "chat" as const, title: "Chat", notices: [], inputMode: { kind: "chat" as const },
+      lastUpdated: "2026-01-01T00:00:00.000Z", executionCwd: FIXTURE_EXECUTION_CWD, totalsLoading: false as const,
+      totalCost: 0, totalBilledCost: 0, priceUnavailable: false, totalTokens: 0, contextPercent: 0, contextPromptTokens: 0, durationMs: 0,
+    }
+    const history = createSessionDetailProjection({
+      projectRoot: FIXTURE_EXECUTION_CWD,
+      sessionStore: { get: () => liveEntry },
+      manager: { read: async () => metadata(lifecycleState) },
+      reader: inMemoryEventReader([]),
+      summaries: { admit: async () => {}, view: () => ({ totalsLoading: false, row: { ...row, lifecycleState } }), subscribe: () => () => {}, settled: async () => {}, dispose() {} },
+    })
 
     const result = await history.sessionDetail("chat-1")
 
-    expect(result.view?.status.activeForegroundBashToolCallIds).toEqual(["toolu_1", "toolu_2"])
-    expect(result.view?.status.settledOutputPosition).toBeNull()
-    expect(result.view?.budget).toMatchObject({ priceUnavailable: false })
+    if (result.view?.kind !== "chat") throw new Error("expected a live chat view")
+    expect(result.view.status.activeForegroundBashToolCallIds).toEqual(["toolu_1", "toolu_2"])
+    expect(result.view.status.settledOutputPosition).toBeNull()
+    expect(result.view.budget).toMatchObject({ priceUnavailable: false })
+    expect(result.view.row).not.toHaveProperty("shortTitle")
+    expect(Schema.decodeUnknownSync(SessionCatalogRowSchema)(result.view.row)).toEqual(result.view.row)
+    const expected = {
+      status: { activeForegroundBashToolCallIds: [], settledOutputPosition: null },
+      budget: { priceUnavailable: false },
+    }
+    lifecycleState = "inactive"
+    expect((await history.sessionDetail("chat-1")).view).toMatchObject(expected)
+    liveEntry = undefined
+    expect((await history.sessionDetail("chat-1")).view).toMatchObject(expected)
     await history.dispose()
-  })
-
-  test("a live chat with no short title yet sends a row the client's strict schema accepts", async () => {
-    const history = projection("active", entry([]))
-
-    const row = (await history.sessionDetail("chat-1")).view?.row
-
-    expect(row).toBeDefined()
-    expect(Object.hasOwn(row ?? {}, "shortTitle")).toBe(false)
-    expect(() => Schema.decodeUnknownSync(SessionCatalogRowSchema)(row)).not.toThrow()
-    await history.dispose()
-  })
-
-  test("inactive live and durable history expose no foreground Bash tool call IDs", async () => {
-    const inactiveLive = projection("inactive", entry(["toolu_stale"]))
-    const durable = projection("inactive")
-
-    expect((await inactiveLive.sessionDetail("chat-1")).view?.status.activeForegroundBashToolCallIds).toEqual([])
-    expect((await durable.sessionDetail("chat-1")).view?.status.activeForegroundBashToolCallIds).toEqual([])
-    expect((await inactiveLive.sessionDetail("chat-1")).view?.status.settledOutputPosition).toBeNull()
-    expect((await durable.sessionDetail("chat-1")).view?.status.settledOutputPosition).toBeNull()
-    expect((await inactiveLive.sessionDetail("chat-1")).view?.budget).toMatchObject({ priceUnavailable: false })
-    expect((await durable.sessionDetail("chat-1")).view?.budget).toMatchObject({ priceUnavailable: false })
-    await inactiveLive.dispose()
-    await durable.dispose()
   })
 
 
@@ -354,13 +337,14 @@ describe("history query status projection", () => {
 
   test("durable detail distinguishes loading totals from a settled budget-scope error", async () => {
     const loading = backgroundDetail("inactive", async () => ({ status: "loading", throughPosition: 0, summaries: new Map() }))
-    await expect(loading.sessionDetail("chat-1")).resolves.toMatchObject({
+    const pending = await loading.sessionDetail("chat-1")
+    expect(pending).toMatchObject({
       view: {
         budget: { totalsLoading: true },
         row: { id: "chat-1" },
       },
     })
-    expect((await loading.sessionDetail("chat-1")).view?.row.totalCost).toBeUndefined()
+    expect(pending.view?.row.totalCost).toBeUndefined()
 
     const failedBudget = backgroundDetail("inactive", async (sessionIds) => ({
       status: "ready",
@@ -371,16 +355,16 @@ describe("history query status projection", () => {
         errors: { budget: "damaged usage" },
       }])),
     }))
-    await expect(failedBudget.sessionDetail("chat-1")).resolves.toMatchObject({
+    const failed = await failedBudget.sessionDetail("chat-1")
+    expect(failed).toMatchObject({
       view: {
         budget: null,
         row: { totalsLoading: true },
         status: { accumulatedActiveMs: 9 },
       },
     })
-    const failedRow = (await failedBudget.sessionDetail("chat-1")).view?.row
-    expect(failedRow?.durationMs).toBeUndefined()
-    expect(failedRow?.diffStats).toBeUndefined()
+    expect(failed.view?.row.durationMs).toBeUndefined()
+    expect(failed.view?.row.diffStats).toBeUndefined()
     await loading.dispose()
     await failedBudget.dispose()
   })
@@ -554,7 +538,7 @@ describe("controls of a session a successor owes its continuation", () => {
     }
   })
 
-  test("a chat an unexpected exit cut while it waited for model capacity shows working and offers its Interrupt, not its Resume, until the wait is withdrawn", async () => {
+  test("a chat an unexpected exit cut while it waited for model capacity shows waiting and offers its Interrupt, not its Resume, until the wait is withdrawn", async () => {
     const { store, writer } = openStore()
     try {
       const options = { conversationId: "conv-1", sessionId: "chat-1", store: asAsyncEventReadSurface(store), writer }

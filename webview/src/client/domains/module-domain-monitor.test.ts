@@ -206,39 +206,31 @@ describe("module domain monitor", () => {
       for (const open of gates.splice(0)) open()
     }
   })
-  test("seeds from the selected session's snapshot through the registry binding, null when the session has no view", async () => {
-    const fake = fakeConnection({ s1: [{ view: view("alpha", 2) }], s2: [{ view: null }] })
+  test("seeds each session from its own snapshot and replaces the held view on reconnect", async () => {
+    const fake = fakeConnection({ s1: [{ view: view("alpha", 2) }, { view: view("alpha", 4), position: 200 }], s2: [{ view: null }] })
     const first = createModuleDomainMonitor({ binding, connection: fake.connection, ownerId: "s1" })
-    const second = createModuleDomainMonitor({ binding, connection: fake.connection, ownerId: "s2" })
-    await settle()
-    assert.equal(first.view?.name, "alpha")
-    assert.equal(first.view?.runs.length, 2)
-    assert.equal(second.view, null)
-    first.dispose()
-    second.dispose()
+    try {
+      const second = createModuleDomainMonitor({ binding, connection: fake.connection, ownerId: "s2" })
+      try {
+        await settle()
+        assert.equal(first.view?.name, "alpha")
+        assert.equal(first.view?.runs.length, 2)
+        assert.equal(fake.calls("s2"), 1)
+        assert.equal(second.view, null)
+      } finally {
+        second.dispose()
+      }
+      fake.reconnect()
+      await settle()
+      assert.equal(fake.calls("s2"), 1, "a disposed monitor must not reconnect")
+      assert.equal(fake.calls("s1"), 2)
+      assert.equal(first.view?.runs.length, 4)
+    } finally {
+      first.dispose()
+    }
   })
 
-  test("clears the view when the runtime removes it", async () => {
-    const fake = fakeConnection({ s1: [{ view: view("alpha", 1) }] })
-    const monitor = createModuleDomainMonitor({ binding, connection: fake.connection, ownerId: "s1" })
-    await settle()
-    fake.emit({ type: "patch", patch: { cursor: experimentViewCursor("s1"), position: 101, prevPosition: 100, payload: { kind: "experiment_view.removed" } } })
-    assert.equal(monitor.view, null)
-    monitor.dispose()
-  })
-
-  test("reseeds on reconnect rather than trusting what it held", async () => {
-    const fake = fakeConnection({ s1: [{ view: view("alpha", 1) }, { view: view("alpha", 4), position: 200 }] })
-    const monitor = createModuleDomainMonitor({ binding, connection: fake.connection, ownerId: "s1" })
-    await settle()
-    fake.reconnect()
-    await settle()
-    assert.equal(fake.calls("s1"), 2)
-    assert.equal(monitor.view?.runs.length, 4)
-    monitor.dispose()
-  })
-
-  test("never applies another session's patches or a foreign domain", async () => {
+  test("only a removal on the selected cursor clears its view", async () => {
     const fake = fakeConnection({ s1: [{ view: view("alpha", 1) }] })
     const monitor = createModuleDomainMonitor({ binding, connection: fake.connection, ownerId: "s1" })
     await settle()
@@ -249,6 +241,8 @@ describe("module domain monitor", () => {
     })
     assert.equal(monitor.view?.name, "alpha")
     assert.equal(monitor.view?.runs.length, 1)
+    fake.emit({ type: "patch", patch: { cursor: experimentViewCursor("s1"), position: 101, prevPosition: 100, payload: { kind: "experiment_view.removed" } } })
+    assert.equal(monitor.view, null)
     monitor.dispose()
   })
 

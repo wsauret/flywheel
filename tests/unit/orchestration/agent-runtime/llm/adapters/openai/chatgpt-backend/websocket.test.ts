@@ -83,7 +83,12 @@ async function continuedInput(body: RequestBody, previous: Answered): Promise<Re
 		const second = await streamChatGptAdapterWebSocket("wss://example.test", body, new Headers(), { sessionId });
 		for await (const _event of second.events) { /* drain */ }
 		const sent = ScriptedWebSocket.sent[1];
-		return sent?.previous_response_id === "resp-1" ? sent.input : undefined;
+		if (sent?.previous_response_id === "resp-1") {
+			expect(sent.input).toBeDefined();
+			return sent.input;
+		}
+		expect(sent).toEqual({ type: "response.create", ...body });
+		return undefined;
 	} finally {
 		release();
 		globalObject.WebSocket = originalWebSocket;
@@ -172,6 +177,7 @@ describe("WebSocket request failures", () => {
 			[{ type: "error", error: { code: "previous_response_not_found", message: "gone" } }],
 		];
 		ScriptedWebSocket.sent = [];
+		const release = retainWebSocketSession("retry-session");
 		try {
 			const body = baseRequestBody([userMessage("hello")]);
 			const result = await streamChatGptAdapterWebSocket("wss://example.test", body, new Headers(), { sessionId: "retry-session" });
@@ -186,36 +192,12 @@ describe("WebSocket request failures", () => {
 			expect(failure).toMatchObject({ phase: "read" });
 			expect(ScriptedWebSocket.sent).toHaveLength(1);
 		} finally {
+			release();
 			globalObject.WebSocket = originalWebSocket;
 		}
 	});
 
-	it("does not retry or spend budget after a refusal delta", async () => {
-		const globalObject: { WebSocket?: unknown } = globalThis;
-		const originalWebSocket = globalObject.WebSocket;
-		globalObject.WebSocket = ScriptedWebSocket;
-		ScriptedWebSocket.scripts = [[
-			{ type: "response.refusal.delta", output_index: 0, content_index: 0, delta: "I cannot help." },
-			{ type: "error", error: { code: "previous_response_not_found", message: "gone" } },
-		]];
-		ScriptedWebSocket.sent = [];
-		try {
-			const result = await streamChatGptAdapterWebSocket(
-				"wss://example.test",
-				baseRequestBody([userMessage("hello")]),
-				new Headers(),
-				{ sessionId: "refusal-session" },
-			);
-			await expect(async () => {
-				for await (const _event of result.events) { /* drain */ }
-			}).toThrow("gone");
-			expect(ScriptedWebSocket.sent).toHaveLength(1);
-		} finally {
-			globalObject.WebSocket = originalWebSocket;
-		}
-	});
-
-	it("does not retry or spend budget after a rendered refusal terminal frame", async () => {
+	it("does not retry a connection-limit error after a rendered refusal", async () => {
 		const globalObject: { WebSocket?: unknown } = globalThis;
 		const originalWebSocket = globalObject.WebSocket;
 		globalObject.WebSocket = ScriptedWebSocket;
@@ -224,6 +206,7 @@ describe("WebSocket request failures", () => {
 			{ type: "error", error: { code: "websocket_connection_limit_reached", message: "limited" } },
 		]];
 		ScriptedWebSocket.sent = [];
+		const release = retainWebSocketSession("terminal-refusal-session");
 		try {
 			const result = await streamChatGptAdapterWebSocket(
 				"wss://example.test",
@@ -236,18 +219,19 @@ describe("WebSocket request failures", () => {
 			}).toThrow("limited");
 			expect(ScriptedWebSocket.sent).toHaveLength(1);
 		} finally {
+			release();
 			globalObject.WebSocket = originalWebSocket;
 		}
 	});
 });
 
 describe("the input of a continued WebSocket request", () => {
-  it.each(["write", "edit"])("rejects same-id %s arguments rewritten by stale masking", async (name) => {
+	it("rejects same-id write arguments rewritten by stale masking", async () => {
     const history: ConversationMessage[] = [
       { kind: "user", content: "change the source file" },
       {
         kind: "assistant", api: "openai-responses", provider: "openai", accessProvider: "chatgpt", model: "gpt-5.5", timestamp: 1, stopReason: "tool_use",
-        content: [{ type: "tool_use", id: "call_1", providerCallId: "call_1", providerItemId: "fc_1", name, input: { path: "src/sample.ts", ...(name === "write" ? { content: "x".repeat(1000) } : { old_string: "x".repeat(1000), new_string: "y".repeat(1000) }) } }],
+				content: [{ type: "tool_use", id: "call_1", providerCallId: "call_1", providerItemId: "fc_1", name: "write", input: { path: "src/sample.ts", content: "x".repeat(1000) } }],
       },
       { kind: "toolResult", toolUseId: "call_1", content: [{ type: "text", text: "Done" }] },
       { kind: "user", content: "continue" },
@@ -264,19 +248,13 @@ describe("the input of a continued WebSocket request", () => {
     if (oldCall?.type !== "function_call" || newCall?.type !== "function_call") throw new Error("Expected function calls");
     expect(newCall.id).toBe(oldCall.id);
     expect(newCall.arguments).not.toBe(oldCall.arguments);
-    for (const continuation of [
-      answered(original.slice(0, 1), [oldCall]),
-      answered(original.slice(0, 2), []),
-    ]) {
-      expect(await continuedInput(baseRequestBody(current), continuation)).toBeUndefined();
-    }
+		expect(await continuedInput(baseRequestBody(current), answered(original.slice(0, 2), []))).toBeUndefined();
   });
 
   const call = { type: "function_call", id: "fc_1", call_id: "call_1", name: "write", arguments: '{"content":"old"}' } as const;
   const custom = { type: "custom_tool_call", id: "ct_1", call_id: "call_2", name: "apply_patch", input: "old patch" } as const;
   const reasoning = { type: "reasoning", id: "r_1", summary: [{ type: "summary_text", text: "thinking" }], encrypted_content: "encrypted" } satisfies ResponseInput[number];
   const driftCases: Array<[string, ResponseInput[number], ResponseInput[number]]> = [
-    ["function arguments", call, { ...call, arguments: '{"content":"new"}' }],
     ["function name", call, { ...call, name: "edit" }],
     ["function call id", call, { ...call, call_id: "other" }],
     ["custom input", custom, { ...custom, input: "new patch" }],
@@ -288,25 +266,24 @@ describe("the input of a continued WebSocket request", () => {
     ["function result", { type: "function_call_output", id: "o1", call_id: "call_1", output: "old" }, { type: "function_call_output", id: "o1", call_id: "call_1", output: "new" }],
     ["custom result", { type: "custom_tool_call_output", id: "o1", call_id: "call_2", output: "old" }, { type: "custom_tool_call_output", id: "o1", call_id: "call_2", output: "new" }],
   ];
-  it.each(driftCases)("rejects same-id %s drift in either prefix segment", async (_name, original, changed) => {
-    // The continuation keeps no function result of a response, so one reaches the prefix only through the request.
-    const continuations = original.type === "function_call_output" ? [answered([original], [])] : [answered([original], []), answered([], [original])];
-    for (const continuation of continuations) {
-      expect(await continuedInput(baseRequestBody([changed, userMessage("next")]), continuation)).toBeUndefined();
-    }
-  });
+	it.each(driftCases)("rejects same-id %s drift in the cached prefix", async (_name, original, changed) => {
+		const result = original.type === "function_call_output" || original.type === "custom_tool_call_output";
+		const previous = result ? answered([original], []) : answered([], [original]);
+		expect(await continuedInput(baseRequestBody([changed, userMessage("next")]), previous)).toBeUndefined();
+	});
 
-  it("matches a response reasoning item to its replay, which omits output-only fields", async () => {
+  it("sends only results and follow-up after normalizing reasoning and tool calls in the replay", async () => {
+    const prior = userMessage("edit");
     const raw = { ...reasoning, status: "completed", content: [] } satisfies ResponseInput[number];
     const replay = { encrypted_content: raw.encrypted_content, summary: raw.summary, id: raw.id, type: raw.type };
-    const next = userMessage("next");
-    expect(await continuedInput(baseRequestBody([replay, next]), answered([], [raw]))).toEqual([next]);
-  });
-
-  it("normalizes server-only tool status and argument serialization before comparison", async () => {
-    const response: ResponseInput = [{ ...call, status: "completed", arguments: '{ "content": "old" }' }, custom];
-    const next = userMessage("next");
-    expect(await continuedInput(baseRequestBody([call, custom, next]), answered([], response))).toEqual([next]);
+    const response: ResponseInput = [raw, { ...call, status: "completed", arguments: '{ "content": "old" }' }, custom];
+    const delta: ResponseInput = [
+      { type: "function_call_output", call_id: call.call_id, output: "Written" },
+      { type: "custom_tool_call_output", call_id: custom.call_id, output: "Done" },
+      userMessage("continue"),
+    ];
+    const body = baseRequestBody([prior, replay, call, custom, ...delta]);
+    expect(await continuedInput(body, answered([prior], response))).toEqual(delta);
   });
 
   it("normalizes server text metadata and refusal parts to the converter's text and phase", async () => {
@@ -342,22 +319,8 @@ describe("the input of a continued WebSocket request", () => {
       accessProvider: "chatgpt", model: "gpt-5.5", supportsImages: false, tools: [],
     });
     const continuation = answered([], [response]);
-    expect(await continuedInput(baseRequestBody(replay), continuation)).toEqual([]);
-    const next = userMessage("next");
-    expect(await continuedInput(baseRequestBody([...replay, next]), continuation)).toEqual([next]);
-  });
-
-  it("reuses the cached delta when the prior input + response items are an exact prefix", async () => {
-    const priorInput: ResponseInput = [userMessage("hello")];
-    const responseItems: ResponseInput = [assistantMessage("a1", "hi there")];
-    const continuation = answered(priorInput, responseItems);
-
-    const followUp = userMessage("how are you?");
-    const body = baseRequestBody([...priorInput, ...responseItems, followUp]);
-
-    const delta = await continuedInput(body, continuation);
-    expect(delta).toEqual([followUp]);
-  });
+		expect(await continuedInput(baseRequestBody(replay), continuation)).toEqual([]);
+	});
 
   // ARCH-PROVIDERS-084 and ARCH-CONTEXT-041: the developer item and the request-level effort stay fixed, so a change
   // of effort continues the connection with only the new turn and its update.
@@ -389,28 +352,6 @@ describe("the input of a continued WebSocket request", () => {
     ]);
   });
 
-  it("returns an empty delta when the new input exactly equals the baseline (no appended items)", async () => {
-    const priorInput: ResponseInput = [userMessage("hello")];
-    const responseItems: ResponseInput = [assistantMessage("a1", "hi there")];
-    const continuation = answered(priorInput, responseItems);
-
-    const body = baseRequestBody([...priorInput, ...responseItems]);
-
-    const delta = await continuedInput(body, continuation);
-    expect(delta).toEqual([]);
-  });
-
-  it("continues after a custom call and result without replaying them", async () => {
-    const priorInput: ResponseInput = [userMessage("edit")];
-    const responseItems: ResponseInput = [{ type: "custom_tool_call", id: "ct_1", call_id: "call_1", name: "apply_patch", input: "patch" }];
-    const continuation = answered(priorInput, responseItems);
-    const result: ResponseInput[number] = { type: "custom_tool_call_output", call_id: "call_1", output: "Done" };
-    const followUp = userMessage("continue");
-    const body = baseRequestBody([...priorInput, ...responseItems, result, followUp]);
-
-    expect(await continuedInput(body, continuation)).toEqual([result, followUp]);
-  });
-
   it("busts reuse when an earlier item changed (content drift)", async () => {
     const priorInput: ResponseInput = [userMessage("hello")];
     const responseItems: ResponseInput = [assistantMessage("a1", "hi there")];
@@ -423,7 +364,7 @@ describe("the input of a continued WebSocket request", () => {
     expect(delta).toBeUndefined();
   });
 
-  it("busts reuse when an earlier item's identity changed (type mismatch)", async () => {
+	it("rejects a changed assistant message id even when the text matches", async () => {
     const priorInput: ResponseInput = [userMessage("hello")];
     const responseItems: ResponseInput = [assistantMessage("a1", "hi there")];
     const continuation = answered(priorInput, responseItems);

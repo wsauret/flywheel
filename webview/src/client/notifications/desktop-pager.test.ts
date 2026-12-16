@@ -132,6 +132,8 @@ describe("desktop pager", () => {
       { sessionId: AGENT, key: "question:ask-1", title: "Flywheel has a question", body: "Build" },
     ])
     assert.deepEqual(page.runtime.detailReads, [AGENT], "a session the page holds a row for reads nothing")
+    page.desktop.click(AGENT)
+    assert.deepEqual(page.attended, [AGENT])
     page.runtime.answer(AGENT)
     page.runtime.ask(AGENT, "ask-3")
     await settle()
@@ -153,12 +155,12 @@ describe("desktop pager", () => {
     page.dispose()
   })
 
-  test("pages no one while the setting is off or the browser does not allow it", async () => {
-    for (const [permission, on] of [["granted", false], ["denied", true], ["default", true], ["unsupported", true]] as const) {
-      const page = pagerFor(permission, on)
+  test("pages no one without browser permission", async () => {
+    for (const permission of ["denied", "default", "unsupported"] as const) {
+      const page = pagerFor(permission, true)
       page.runtime.ask(CHAT, "ask-1")
       await settle()
-      assert.deepEqual(page.desktop.shown, [], `${permission}, setting ${on ? "on" : "off"}`)
+      assert.deepEqual(page.desktop.shown, [], permission)
       page.dispose()
     }
   })
@@ -166,6 +168,8 @@ describe("desktop pager", () => {
   test("a question asked while paging is off does not page once paging turns on", async () => {
     const page = pagerFor("granted", false)
     page.runtime.ask(CHAT, "ask-1")
+    await settle()
+    assert.equal(page.desktop.shown.length, 0)
     page.turn(true)
     await settle()
     assert.equal(page.desktop.shown.length, 0)
@@ -185,13 +189,6 @@ describe("desktop pager", () => {
     assert.deepEqual(page.desktop.shown, [{ sessionId: CHAT, key: "stop:chat-1:stop:3", title: "Flywheel", body: "Plan the release stopped on an error" }])
     page.desktop.click(CHAT)
     assert.deepEqual(page.attended, [CHAT])
-    page.dispose()
-  })
-
-  test("a click on a notice attends the session that asks", () => {
-    const page = pagerFor("granted", true)
-    page.desktop.click(AGENT)
-    assert.deepEqual(page.attended, [AGENT])
     page.dispose()
   })
 })
@@ -247,7 +244,7 @@ describe("desktop notifier", () => {
     assert.deepEqual(opened, [CHAT], "a page that stopped listening opens nothing")
   })
 
-  test("asks the browser once, and shows one notice for each question or stop only while it is allowed", async () => {
+  test("prompts only once and shows a tagged question only after permission is granted", async () => {
     const browser = browserApi("default", "granted")
     const notifier = browserDesktopNotifier({ Notification: browser.api })
     let changes = 0

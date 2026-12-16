@@ -13,9 +13,9 @@ import { chain, expectSafeRecheck, fakeClient, requestEvents, singletonCandidate
 describe("a spent model window on one account", () => {
   // The answer observed when one account spent the weekly window of one model: a 429 whose retry-after is the reset.
   const WEEKLY_RETRY_AFTER_S = 278_946;
-  const spentWindow = () => classifyAnthropicError(Anthropic.APIError.generate(429,
+  const spentWindow = (retryAfter = WEEKLY_RETRY_AFTER_S) => classifyAnthropicError(Anthropic.APIError.generate(429,
     { type: "error", error: { type: "rate_limit_error", message: "This request would exceed your account's rate limit. Please try again later." } },
-    undefined, new Headers({ "retry-after": String(WEEKLY_RETRY_AFTER_S) })));
+    undefined, new Headers({ "retry-after": String(retryAfter) })));
   const loginA = subscriptionCandidate("claude_agent_sdk", "login-a");
   const loginB = subscriptionCandidate("claude_agent_sdk", "login-b");
   /** One chain of `model` on both logins, on the shared owner, whose login A has spent `spentOnA`. `attempts` names
@@ -71,12 +71,15 @@ describe("a spent model window on one account", () => {
       candidates: [loginA, loginB],
       availability: owner.forCandidates("profile", [loginA, loginB], () => ["fable"]),
       build: async (provider, attribution) => {
-        built.push(attribution.candidate.kind === "subscription" ? attribution.candidate.instanceId : provider);
-        return fakeClient(provider, throwingStream(spentWindow()));
+        const login = attribution.candidate.kind === "subscription" ? attribution.candidate.instanceId : provider;
+        built.push(login);
+        const retryAfter = login === "login-a" ? WEEKLY_RETRY_AFTER_S + 3_600 : WEEKLY_RETRY_AFTER_S;
+        return fakeClient(provider, throwingStream(spentWindow(retryAfter)));
       },
     });
     const before = Date.now();
     const error = await requestEvents(spentEverywhere).then(() => { throw new Error("expected the request to reject") }, (thrown: unknown) => thrown);
+    const after = Date.now();
     expect(built).toEqual(["login-a", "login-b"]);
     expect(error).toBeInstanceOf(AllCandidatesExhaustedError);
     if (!(error instanceof AllCandidatesExhaustedError)) return;
@@ -84,7 +87,7 @@ describe("a spent model window on one account", () => {
     expect(error.recovery).toMatchObject({ kind: "at", hold: { kind: "usage_limit", stated: true } });
     if (error.recovery.kind !== "at") return;
     expect(error.recovery.atMs).toBeGreaterThanOrEqual(before + WEEKLY_RETRY_AFTER_S * 1000);
-    expect(error.recovery.atMs).toBeLessThan(before + WEEKLY_RETRY_AFTER_S * 1000 + 60_000);
+    expect(error.recovery.atMs).toBeLessThanOrEqual(after + WEEKLY_RETRY_AFTER_S * 1000);
     // The agent's recovery waits for that reset (`unattended-recovery.ts` waits on a stated usage limit).
     expect(toFailureReason(error)).toMatchObject({ kind: "api_error", recovery: { kind: "at", atMs: error.recovery.atMs, hold: { kind: "usage_limit", stated: true } }, unserved: { model: "fable", reason: "spent" } });
     expect(owner.forCandidates("profile", [loginA]).serviceStanding("claude_agent_sdk").kind).toBe("live");

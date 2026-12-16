@@ -72,11 +72,11 @@ function pagesWith(options: {
 }
 
 describe("question pages", () => {
-  test("a live question pages once, named by the row the client holds, and reads a row only for a session it holds none for", async () => {
+  test("pages each new question once by identity, reading only missing titles", async () => {
     const { change, shown, reads } = pagesWith({ held: new Map([["chat", "Plan the release"]]) })
-    change("chat", question("ask-1"))
+    change("chat", question("ask-1", 1))
     change("agent", question("ask-2"))
-    change("chat", question("ask-1"))
+    change("chat", question("ask-1", 2))
     change("agent", question("ask-2"))
     await settle()
     expect(shown).toEqual([
@@ -84,19 +84,13 @@ describe("question pages", () => {
       { sessionId: "agent", key: "question:ask-2", title: "Flywheel has a question", body: "Row agent" },
     ])
     expect(reads).toEqual(["agent"])
-  })
 
-  test("each new question of one session pages again, after an answer or in place of the last, and the runtime's clock decides nothing", async () => {
-    const { change, shown } = pagesWith({ held: new Map([["chat", "Chat"]]) })
-    // A question stamped long before, or long after, this client's clock pages all the same.
-    change("chat", question("ask-1", 1))
     change("chat", null)
-    change("chat", question("ask-2", Number.MAX_SAFE_INTEGER))
-    change("chat", question("ask-3", 2))
-    // The same question with a new stamp is not a new question.
-    change("chat", question("ask-3", 3))
+    change("chat", question("ask-3", Number.MAX_SAFE_INTEGER))
+    change("chat", question("ask-4", 2))
+    change("chat", question("ask-4", 3))
     await settle()
-    expect(shown.map((notice) => notice.key)).toEqual(["question:ask-1", "question:ask-2", "question:ask-3"])
+    expect(shown.map((notice) => notice.key)).toEqual(["question:ask-1", "question:ask-2", "question:ask-3", "question:ask-4"])
   })
 
   test("a question answered or replaced while its title is read pages nothing for it, and a row that cannot be read still pages", async () => {

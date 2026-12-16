@@ -6,7 +6,7 @@ import { createCommandKeeper } from "../../../../../../src/orchestration/app-ser
 import { composeExecutorCommandHandover } from "../../../../../../src/orchestration/app-service/executor/execution/executor-command-handover.js"
 import { createMutationAdmission } from "../../../../../../src/orchestration/app-service/mutations/mutation-admission.js"
 import { serveProjectExecutorLifecycle } from "../../../../../../src/orchestration/app-service/executor/execution/project-executor-lifecycle.js"
-import { projectExecutorReattachDelayMs, PROJECT_EXECUTOR_REATTACH_DEADLINE_MS } from "../../../../../../src/orchestration/app-service/executor/project-executor-protocol.js"
+import { projectExecutorReattachDelayMs } from "../../../../../../src/orchestration/app-service/executor/project-executor-protocol.js"
 import { createReplacementReport, type ReplacementBlocker } from "../../../../../../src/orchestration/app-service/executor/replacement-blockers.js"
 import { makeMockOwnedProcess } from "../../../agent-runtime/tools/bash/_bash-fixtures.js"
 import { temporaryDirectories } from "../../../../../helpers/directories.js"
@@ -241,18 +241,7 @@ describe("executor capacity wake reports", () => {
 })
 
 describe("executor channel reattach walk", () => {
-  test("keeps trying until the account's reattach deadline has passed", () => {
-    // The account ends the generation once a channel has stayed detached for
-    // the deadline; a walk that gave up earlier would waste the rest of it.
-    let elapsed = 0
-    let lastAttemptAt = 0
-    for (let attempt = 0; ; attempt++) {
-      elapsed += projectExecutorReattachDelayMs(attempt)
-      lastAttemptAt = elapsed
-      if (elapsed >= PROJECT_EXECUTOR_REATTACH_DEADLINE_MS) break
-    }
-    expect(lastAttemptAt).toBeGreaterThanOrEqual(PROJECT_EXECUTOR_REATTACH_DEADLINE_MS)
-    // No wait is longer than the walk's cap, so a reattach is never far behind a returning account.
-    expect(projectExecutorReattachDelayMs(40)).toBe(8_000)
+  test("retries immediately, then doubles the wait up to eight seconds", () => {
+    expect([0, 1, 2, 3, 4, 5, 40].map(projectExecutorReattachDelayMs)).toEqual([0, 1_000, 2_000, 4_000, 8_000, 8_000, 8_000])
   })
 })

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { beforeAll, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -160,21 +160,21 @@ function casePath(testCase: RuleCase, index: number): string {
   return testCase.path ?? `case-${index}.ts`;
 }
 
-function lintRule(rule: string, cases: readonly RuleCase[], extraArgs: readonly string[] = []): Diagnostic[] {
+function lintRules(fixtures: RuleCases, extraArgs: readonly string[] = []): Diagnostic[] {
   const dir = mkdtempSync(join(tmpdir(), "fw-anti-slop-"));
   try {
-    const files = cases.map((testCase, index) => {
-      const file = join(dir, `${index}`, casePath(testCase, index));
+    const files = Object.entries(fixtures).flatMap(([rule, cases]) => cases.map((testCase, index) => {
+      const file = join(dir, rule, `${index}`, casePath(testCase, index));
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, `${testCase.source}\n`);
       return file;
-    });
+    }));
     const config = join(dir, "oxlint.json");
     writeFileSync(config, JSON.stringify({
       jsPlugins,
       plugins: [],
       categories: { correctness: "off" },
-      rules: { [rule]: ruleOptions.get(rule) ?? "error" },
+      rules: Object.fromEntries(Object.keys(fixtures).map((rule) => [rule, ruleOptions.get(rule) ?? "error"])),
     }));
     const result = spawnSync(oxlint, ["-c", config, "--format", "json", ...extraArgs, ...files], {
       cwd: repoRoot,
@@ -194,18 +194,19 @@ function firesPerCase(rule: string, cases: readonly RuleCase[], diagnostics: rea
   const code = `${plugin}(${name})`;
   for (const [index, testCase] of cases.entries()) {
     // oxlint reports `/` separators on every platform.
-    const file = posix.join(`${index}`, casePath(testCase, index));
+    const file = posix.join(rule, `${index}`, casePath(testCase, index));
     const count = diagnostics.filter((diagnostic) => diagnostic.code === code && diagnostic.filename.endsWith(file)).length;
     expect({ source: testCase.source, fires: count > 0 }).toEqual({ source: testCase.source, fires: testCase.expect === "fires" });
   }
 }
 
 describe("anti-slop oxlint plugins", () => {
-  for (const [rule, cases] of Object.entries(ruleCases)) {
-    it(`${rule}: fires and stays silent per fixture`, () => {
-      firesPerCase(rule, cases, lintRule(rule, cases));
-    });
-  }
+  let diagnostics: Diagnostic[];
+  beforeAll(() => { diagnostics = lintRules(ruleCases); });
+
+  it.each(Object.entries(ruleCases))("%s: fires and stays silent per fixture", (rule, cases) => {
+    firesPerCase(rule, cases, diagnostics);
+  });
 
   // One thread lints both files with the same rule instance, so an Effect
   // alias imported by the first file must not leak into the second.
@@ -215,6 +216,6 @@ describe("anti-slop oxlint plugins", () => {
       { source: "import { Effect as E } from 'effect'; declare const Service: any; declare const request: any; export const make = E.gen(function* () { const service = yield* Service; return request.pipe(E.provideService(Service, service)); });", expect: "fires" },
       { source: "declare const E: any; declare const Service: any; declare const request: any; export function* make() { const service = yield* Service; return request.pipe(E.provideService(Service, service)); }", expect: "silent" },
     ];
-    firesPerCase(rule, cases, lintRule(rule, cases, ["--threads", "1"]));
+    firesPerCase(rule, cases, lintRules({ [rule]: cases }, ["--threads", "1"]));
   });
 });

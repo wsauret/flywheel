@@ -16,20 +16,20 @@ const REQUESTED_AT = 1_800_000_000_000
 const REFUSAL = { kind: "address-access", path: "/Users/me/.flywheel/serve/serve.sock", code: "EACCES" } as const
 
 /** A client of the installed lane whose registered service never listens,
- *  on a clock that only its own waits move. `onRequest` runs at each start
- *  request, before the manager answers. */
-function registeredServiceThatNeverListens(onRequest: (userDataRoot: string) => void) {
+ *  on a clock that only its own waits move. `onFirstRequest` runs before
+ *  the manager answers. Retries leave that start's evidence intact. */
+function registeredServiceThatNeverListens(onFirstRequest: (userDataRoot: string) => void) {
   const root = directory("flywheel-attach-start-failure-")
   const userDataRoot = join(root, ".flywheel")
   let now = REQUESTED_AT
-  let requests = 0
+  const requests: number[] = []
   const seams: RuntimeAttachSeams = {
     isRuntimeListening: async () => false,
     readRuntimeIdentity: () => undefined,
     installedBuildId: () => "current",
     startRegisteredService: async () => {
-      requests += 1
-      onRequest(userDataRoot)
+      requests.push(now)
+      if (requests.length === 1) onFirstRequest(userDataRoot)
       return true
     },
     sleep: async (milliseconds) => { now += milliseconds },
@@ -40,7 +40,7 @@ function registeredServiceThatNeverListens(onRequest: (userDataRoot: string) => 
   return {
     userDataRoot,
     failure: () => attach.ensure(() => {}).then(() => undefined, (error: unknown) => error),
-    requests: () => requests,
+    requests,
     waitedMs: () => now - REQUESTED_AT,
   }
 }
@@ -53,10 +53,8 @@ function recordFailure(userDataRoot: string, { parkedAt, ...failure }: { readonl
 
 describe("a start the client asked the service manager for", () => {
   test("ends the wait at once with the recorded cause and refusal when the lane parked after the request", async () => {
-    let first = true
     const client = registeredServiceThatNeverListens((userDataRoot) => {
-      if (first) recordFailure(userDataRoot, { lastAt: REQUESTED_AT, cause: "X", refusal: REFUSAL, parkedAt: REQUESTED_AT })
-      first = false
+      recordFailure(userDataRoot, { lastAt: REQUESTED_AT, cause: "X", refusal: REFUSAL, parkedAt: REQUESTED_AT })
     })
 
     const failure = await client.failure()
@@ -65,7 +63,7 @@ describe("a start the client asked the service manager for", () => {
     expect(failure).toMatchObject({ message: "X", refusal: REFUSAL })
     // A parked service runs only the start a request asks for, so the client
     // asks no second time.
-    expect(client.requests()).toBe(1)
+    expect(client.requests).toEqual([REQUESTED_AT])
     expect(client.waitedMs()).toBeLessThan(ACCOUNT_DRAIN_HARD_EXIT_MS)
   })
 
@@ -93,7 +91,7 @@ describe("a start the client asked the service manager for", () => {
     expect(client.waitedMs()).toBeGreaterThanOrEqual(ACCOUNT_DRAIN_HARD_EXIT_MS)
   })
 
-  test("ignores a failure recorded before the request, even a parked one, and names the build the manager runs", async () => {
+  test("retries a silent registered job from the outset and ignores a park before the request", async () => {
     const client = registeredServiceThatNeverListens(() => {})
     recordFailure(client.userDataRoot, { lastAt: REQUESTED_AT - 30_000, cause: "an earlier failure", refusal: REFUSAL, parkedAt: REQUESTED_AT - 30_000 })
 
@@ -102,6 +100,8 @@ describe("a start the client asked the service manager for", () => {
     expect(failure).not.toBeInstanceOf(ServeStartupFailure)
     expect(failure).toMatchObject({ message: "the registered account service did not start listening within 75 seconds; the service manager runs build current" })
     expect(client.waitedMs()).toBeGreaterThanOrEqual(ACCOUNT_DRAIN_HARD_EXIT_MS)
+    expect(client.requests[0]).toBe(REQUESTED_AT)
+    expect(client.requests.length).toBeGreaterThan(2)
   })
 
   test("adds what the service's error log received after the request when nothing is recorded", async () => {
@@ -170,7 +170,7 @@ describe("a start the service manager did not answer", () => {
     const failure = await client.failure()
 
     expect(failure).toMatchObject({ message: "launchctl kickstart failed (exit 5)" })
-    expect(client.requests()).toBe(1)
+    expect(client.requests).toEqual([REQUESTED_AT])
   })
 })
 

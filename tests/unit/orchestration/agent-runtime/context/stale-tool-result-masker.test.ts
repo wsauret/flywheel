@@ -57,63 +57,49 @@ function maskBefore(messages: ConversationMessage[], cutoffIndex: number) {
 }
 
 describe("the masker's cutoff (static, frozen between zone advances)", () => {
-  test("below all thresholds nothing is masked", () => {
-    expect(createStaleToolResultMasker().mask(conversation(49), 0.29)).toBeNull();
-  });
-
-  test("a zone freezes the cutoff at its entry coverage, lower usage never retreats it, and a higher zone advances it once", () => {
+  test("a zone freezes the cutoff at its entry coverage, lower usage never retreats it, and higher zones advance it until compaction resets it", () => {
     const masker = createStaleToolResultMasker();
     const messages = conversation(49); // 100 messages
     const grow = (turns: number) => { for (let turn = 0; turn < turns; turn += 1) messages.push(...toolTurn(`late-${messages.length}`, "bash", { command: "late" }, BIG)); };
-    expect(masker.mask(messages, 0.31)!.cutoffIndex).toBe(60);
+    expect(masker.mask(messages, 0.29)).toBeNull();
+    const first = masker.mask(messages, 0.3)!;
+    expect(first.cutoffIndex).toBe(60);
     // Same zone, more messages: the cutoff does not drift.
     grow(40);
-    expect(masker.mask(messages, 0.35)!.cutoffIndex).toBe(60);
+    const second = maskStaleForTurn({ masker, messages, estimatedContextTokens: 35, contextLimit: 100 });
+    expect(second.staleMasking?.cutoffIndex).toBe(60);
+    expect(second.staleMasking?.maskedToolUseIds).toEqual(first.maskedToolUseIds);
+    expect(second.messages[2]).toBe(first.messages[2]);
+    expect(first.messages).toHaveLength(100);
+    expect(second.messages).toEqual([...first.messages, ...messages.slice(100)]);
     expect(masker.mask(messages, 0.1)!.cutoffIndex).toBe(60);
     grow(10);
     expect(masker.mask(messages, 0.46)!.cutoffIndex).toBe(160);
     grow(1);
     expect(masker.mask(messages, 0.5)!.cutoffIndex).toBe(160);
+    expect(masker.mask(messages, 0.65)!.cutoffIndex).toBe(Math.floor(messages.length * 0.95));
+    // Compaction replaces the history array and drops usage below every zone.
+    expect(masker.mask(conversation(2), 0.1)).toBeNull();
   });
 });
 
 describe("masking before the cutoff", () => {
-  test("masks eligible tool results before the cutoff with a recover handle", () => {
-    const messages = conversation(5);
-    const result = maskBefore(messages, messages.length);
-    expect(result).not.toBeNull();
-    expect(result!.masksApplied).toBe(5);
-    expect(result!.bytesSaved).toBeGreaterThan(0);
-    const masked = result!.messages[2];
-    expect(masked).toEqual({
+  test("the recorded mask replays only stale results and leaves the original history intact", () => {
+    const messages = conversation(3);
+    const snapshot = structuredClone(messages);
+    expect(maskToolResultsById(messages, [])).toEqual(snapshot);
+    const result = maskBefore(messages, 5)!;
+    expect(messages).toEqual(snapshot);
+    expect(result.maskedToolUseIds).toEqual(["tu-0", "tu-1"]);
+    expect(result.masksApplied).toBe(2);
+    expect(result.bytesSaved).toBeGreaterThan(0);
+    expect(result.messages[2]).toEqual({
       kind: "toolResult",
       toolUseId: "tu-0",
       content: [{ type: "text", text: expect.stringContaining("[stale-masked bash] command=echo turn 0") }],
     });
-  });
-
-  test("never mutates the input messages", () => {
-    const messages = conversation(3);
-    const snapshot = structuredClone(messages);
-    maskBefore(messages, messages.length);
-    expect(messages).toEqual(snapshot);
-  });
-
-  test("tool results older than the cutoff are masked once and stay masked", () => {
-    const masker = createStaleToolResultMasker();
-    const messages = conversation(4);
-    const first = masker.mask(messages, 0.31)!;
-    messages.push(...toolTurn("tu-late", "bash", { command: "late" }, BIG));
-    const second = maskStaleForTurn({ masker, messages, estimatedContextTokens: 35, contextLimit: 100 });
-    expect(second.staleMasking?.maskedToolUseIds).toEqual(first.maskedToolUseIds);
-    expect(second.messages.slice(0, first.cutoffIndex)).toEqual(first.messages.slice(0, first.cutoffIndex));
-  });
-
-  test("messages at or after the cutoff are untouched", () => {
-    const messages = conversation(4);
-    const result = maskBefore(messages, 3);
-    expect(result!.maskedToolUseIds).toEqual(["tu-0"]);
-    expect(result!.messages.slice(3)).toEqual(messages.slice(3));
+    expect(result.messages.slice(5)).toEqual(snapshot.slice(5));
+    expect(maskToolResultsById(messages, result.maskedToolUseIds)).toEqual(result.messages);
   });
 
   test("reference reads, loaded skill instructions, short-form tool contracts, and the person's answers are never masked", () => {
@@ -184,13 +170,6 @@ describe("masking before the cutoff", () => {
 });
 
 describe("maskToolResultsById (audit reconstruction parity)", () => {
-  test("replaying the recorded id set reproduces the masked messages byte-for-byte", () => {
-    const messages = conversation(6);
-    const live = maskBefore(messages, 9);
-    const replayed = maskToolResultsById(messages, live!.maskedToolUseIds);
-    expect(replayed).toEqual(live!.messages);
-  });
-
   test("a recorded skill load or ask_user id still replays its original placeholder", () => {
     const messages: ConversationMessage[] = [
       { kind: "user", content: "q" },
@@ -203,11 +182,6 @@ describe("maskToolResultsById (audit reconstruction parity)", () => {
       "[stale-masked skill] (1 lines, 500B); result masked as stale, re-run the tool if needed",
       "[stale-masked ask_user] (1 lines, 500B); result masked as stale, re-run the tool if needed",
     ]);
-  });
-
-  test("an empty id set is a copy of the input", () => {
-    const messages = conversation(2);
-    expect(maskToolResultsById(messages, [])).toEqual(messages);
   });
 });
 
@@ -280,72 +254,24 @@ describe("createStaleToolResultMasker (per-conversation state)", () => {
     expect(advanced.cutoffIndex).toBeGreaterThanOrEqual(cutoffIndex);
     expect(advanced.zone).toBe(2);
   });
-
-  test("cutoff freezes across turns within a zone and advances on the next zone", () => {
-    const masker = createStaleToolResultMasker();
-    const messages = conversation(10); // 22 messages
-
-    const first = masker.mask(messages, 0.32);
-    expect(first!.cutoffIndex).toBe(Math.floor(messages.length * 0.6));
-
-    // Conversation grows in place; usage stays in zone 0: cutoff frozen.
-    messages.push(...toolTurn("tu-late", "bash", { command: "late" }, BIG));
-    const second = masker.mask(messages, 0.4);
-    expect(second!.cutoffIndex).toBe(first!.cutoffIndex);
-    expect(second!.messages[2]).toBe(first!.messages[2]);
-    expect(second).toMatchObject(maskBefore(messages, first!.cutoffIndex)!);
-    expect(first!.messages).toHaveLength(22);
-    expect(second!.messages).toHaveLength(24);
-
-    // Zone 1 entered: cutoff advances against the current length.
-    const third = masker.mask(messages, 0.5);
-    expect(third!.cutoffIndex).toBe(Math.floor(messages.length * 0.8));
-  });
-
-  test("below all zones nothing is masked", () => {
-    const masker = createStaleToolResultMasker();
-    expect(masker.mask(conversation(5), 0.1)).toBeNull();
-  });
-
-  test("a history rewrite (new array identity) resets the cutoff state", () => {
-    const masker = createStaleToolResultMasker();
-    const before = conversation(10);
-    expect(masker.mask(before, 0.65)!.cutoffIndex).toBe(Math.floor(before.length * 0.95));
-
-    // Compaction replaced the array; usage fell back below every zone.
-    const after = conversation(2);
-    expect(masker.mask(after, 0.1)).toBeNull();
-  });
 });
 
 describe("tool-use input masking (mutation payloads)", () => {
-  function writeTurn(id: string, path: string): ConversationMessage[] {
-    return toolTurn(id, "write", { path, content: BIG }, `wrote ${path}`);
-  }
-
-  test("a stale write payload masks while its live sibling stays intact", () => {
+  test("a cutoff between a write and its result masks only the stale payload and replays it byte-for-byte", () => {
     const messages: ConversationMessage[] = [
       { kind: "user", content: "write files" },
-      ...writeTurn("w-1", "src/a.ts"),
-      ...writeTurn("w-2", "src/b.ts"),
+      ...toolTurn("w-1", "write", { path: "src/a.ts", content: BIG }, BIG),
+      ...toolTurn("w-2", "write", { path: "src/b.ts", content: BIG }, "wrote src/b.ts"),
     ];
-    const result = maskBefore(messages, 3);
-    expect(result).not.toBeNull();
-    expect(result!.maskedToolUseInputIds).toEqual(["w-1"]);
-
-    const staleAssistant = result!.messages[1];
-    if (staleAssistant?.kind !== "assistant" || !Array.isArray(staleAssistant.content)) throw new Error("expected assistant");
-    const staleBlock = staleAssistant.content[0];
-    if (staleBlock?.type !== "tool_use") throw new Error("expected tool_use");
-    expect(staleBlock.input.content).toContain("[stale-masked write.content]");
-    // The recover handle survives: the path is untouched.
-    expect(staleBlock.input.path).toBe("src/a.ts");
-
-    const liveAssistant = result!.messages[3];
-    if (liveAssistant?.kind !== "assistant" || !Array.isArray(liveAssistant.content)) throw new Error("expected assistant");
-    const liveBlock = liveAssistant.content[0];
-    if (liveBlock?.type !== "tool_use") throw new Error("expected tool_use");
-    expect(liveBlock.input.content).toBe(BIG);
+    const result = maskBefore(messages, 2)!;
+    expect(result.maskedToolUseInputIds).toEqual(["w-1"]);
+    expect(result.maskedToolUseIds).toEqual([]);
+    expect(result.messages[1]).toMatchObject({
+      kind: "assistant",
+      content: [{ type: "tool_use", input: { path: "src/a.ts", content: expect.stringContaining("[stale-masked write.content]") } }],
+    });
+    expect(result.messages.slice(2)).toEqual(messages.slice(2));
+    expect(maskToolResultsById(messages, result.maskedToolUseIds, result.maskedToolUseInputIds)).toEqual(result.messages);
   });
 
   test("edit payloads of every input shape mask and reconstruct while small and reference writes stay intact", () => {
@@ -402,32 +328,5 @@ describe("tool-use input masking (mutation payloads)", () => {
 
     const replayed = maskToolResultsById(messages, result!.maskedToolUseIds, result!.maskedToolUseInputIds);
     expect(replayed).toEqual(result!.messages);
-  });
-
-  test("masked bytes are deterministic across calls", () => {
-    const messages: ConversationMessage[] = [
-      { kind: "user", content: "go" },
-      ...writeTurn("w-1", "src/a.ts"),
-      { kind: "user", content: "more" },
-    ];
-    const first = maskBefore(messages, messages.length);
-    const second = maskBefore(messages, messages.length);
-    expect(second).toEqual(first);
-  });
-
-  test("replay reproduces a mask whose cutoff splits a tool_use from its result", () => {
-    const messages: ConversationMessage[] = [
-      { kind: "user", content: "go" },
-      ...writeTurn("w-1", "src/a.ts"),
-      ...toolTurn("b-1", "bash", { command: "make" }, BIG),
-    ];
-    // Cutoff at index 2: the write's tool_use (index 1) is stale, its result
-    // (index 2) is not; the bash turn is live.
-    const live = maskBefore(messages, 2);
-    expect(live).not.toBeNull();
-    expect(live!.maskedToolUseInputIds).toEqual(["w-1"]);
-    expect(live!.maskedToolUseIds).toEqual([]);
-    const replayed = maskToolResultsById(messages, live!.maskedToolUseIds, live!.maskedToolUseInputIds);
-    expect(replayed).toEqual(live!.messages);
   });
 });

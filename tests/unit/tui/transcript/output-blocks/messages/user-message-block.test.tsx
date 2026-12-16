@@ -92,6 +92,7 @@ describe("a sent message's words", () => {
           expect(cells[columns - 1]?.bg.equals(colors.backgroundElement)).toBe(true)
         }
         const spans = lines.flatMap((line) => line.spans).filter((item) => item.text.trim().length > 0)
+        expect(spans.find((item) => item.text.includes("┃"))?.fg.equals(colors.secondary)).toBe(true)
         expect(spans.every((item) => (item.attributes & ITALIC) === 0)).toBe(true)
       }
     } finally { result.renderer.destroy() }
@@ -224,21 +225,6 @@ describe("message from another session", () => {
       expect(span("From Plan the release (parent)").fg.equals(colors.sessionMessage)).toBe(true)
       expect(span("From the person").fg.equals(colors.textMuted)).toBe(true)
       expect(span("Use main.ts").fg.equals(colors.textMuted)).toBe(false)
-    } finally { result.renderer.destroy() }
-  })
-
-  it("keeps the person's own message on the secondary bar", async () => {
-    let colors: ReturnType<typeof useTheme>["theme"] | undefined
-    function Harness() {
-      colors = useTheme().theme
-      return <UserMessageBlock block={{ kind: "userMessage", id: "mine", content: "Ship it", timestamp: 1, pending: false, injected: false }} />
-    }
-    const result = await testRender(() => <ThemeProvider mode="dark"><Harness /></ThemeProvider>, { width: 90, height: 6 })
-    try {
-      await result.renderOnce()
-      if (!colors) throw new Error("Missing theme")
-      const bar = result.captureSpans().lines.flatMap((line) => line.spans).find((item) => item.text.includes("┃"))
-      expect(bar?.fg.equals(colors.secondary)).toBe(true)
     } finally { result.renderer.destroy() }
   })
 })

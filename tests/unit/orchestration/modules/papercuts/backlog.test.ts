@@ -56,34 +56,25 @@ describe("papercut facts", () => {
 })
 
 describe("projectPapercutBacklog", () => {
-  it("folds mixed sessions in workspace position order and ignores unrelated facts", () => {
+  it("orders live observations across sessions and excludes unrelated and terminal facts", () => {
     const unrelated = { ...recorded("other", 2, "s0"), type: "session.created", payload: {} }
     const backlog = projectPapercutBacklog([
       recorded("p2", 3, "s2", "second"),
       unrelated,
       recorded("p1", 1, "s1", "first"),
+      recorded("p3", 4, "s1"),
+      recorded("p4", 5, "s2"),
+      recorded("p5", 6, "s3"),
+      disposed("d3", 9, "p5", "promoted"),
+      disposed("d1", 7, "p3", "fixed"),
+      disposed("d2", 8, "p4", "dismissed"),
     ])
 
     expect(backlog.live.map((entry) => [entry.recordedFactId, entry.owningSessionId, entry.observation])).toEqual([
       ["p1", "s1", "first"],
       ["p2", "s2", "second"],
     ])
-    expect(backlog.count).toBe(backlog.live.length)
-  })
-
-  it("folds every disposition and preserves terminal state on replay", () => {
-    const events = [
-      recorded("p1", 1, "s1"),
-      recorded("p2", 2, "s2"),
-      recorded("p3", 3, "s3"),
-      recorded("p4", 4, "s4"),
-      disposed("d3", 7, "p3", "promoted"),
-      disposed("d1", 5, "p1", "fixed"),
-      disposed("d2", 6, "p2", "dismissed"),
-    ]
-
-    expect(projectPapercutBacklog(events).live.map((entry) => entry.recordedFactId)).toEqual(["p4"])
-    expect(projectPapercutBacklog([...events]).live.map((entry) => entry.recordedFactId)).toEqual(["p4"])
+    expect(backlog.count).toBe(2)
   })
 
   it("rejects dispositions for unknown or already terminal recorded facts", () => {

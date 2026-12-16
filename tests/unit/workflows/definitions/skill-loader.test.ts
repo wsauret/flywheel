@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { POSIX_FAILURE_STAGING } from "../../../helpers/posix-failure-staging.js";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createProjectDefinitionRegistry, type ProjectDefinitionRegistry } from "../../../../src/workflows/definitions/definition-registry.js";
@@ -22,6 +22,7 @@ const PROJECT_ROOT = join(TMP, "project");
 
 /** One short-lived owner per test: reloads publish for it alone. */
 function registryFor(root: string): ProjectDefinitionRegistry {
+  mkdirSync(PROJECT_ROOT, { recursive: true });
   return createProjectDefinitionRegistry({ bundles: [],
     ...testDirectories(PROJECT_ROOT),
     skillRoots: [{ dir: root, owned: true, reach: "global" }],
@@ -40,7 +41,6 @@ function external(...dirs: string[]) {
 function loadExternal(...dirs: string[]) {
   return loadSkillDefinitions(external(...dirs)).skills;
 }
-
 
 /** The source an external package must carry: the configured paths plus the
  *  canonical root identity a resource read is bound to. */
@@ -62,12 +62,8 @@ function expectedSource(root: string, dirName: string): Extract<SkillSource, { k
 
 const VALID_SKILL = "---\ndescription: Process PDF files\n---\nRead the PDF.";
 
-
 beforeEach(() => {
   mkdirSync(USER_ROOT, { recursive: true });
-  mkdirSync(SHARED_ROOT, { recursive: true });
-  mkdirSync(BUNDLED_ROOT, { recursive: true });
-  mkdirSync(PROJECT_ROOT, { recursive: true });
 });
 
 afterEach(() => {
@@ -77,18 +73,12 @@ afterEach(() => {
 describe("skill store roots", () => {
   const directories = testDirectories("/some/project");
 
-  it("puts the project store first, then the user store, then the shared root", () => {
-    expect(skillStoreRoots(directories).map(({ dir }) => dir)).toEqual([
-      join("/some/project", ".flywheel", "skills"),
-      join(directories.userDataRoot, "skills"),
-      join(directories.accountHome, ".agents", "skills"),
+  it("orders stores by precedence and gives each its ownership and reach", () => {
+    expect(skillStoreRoots(directories)).toEqual([
+      { dir: join("/some/project", ".flywheel", "skills"), owned: true, reach: "project" },
+      { dir: join(directories.userDataRoot, "skills"), owned: true, reach: "global" },
+      { dir: join(directories.accountHome, ".agents", "skills"), owned: false, reach: "global" },
     ]);
-  });
-
-  it("marks the flywheel stores owned, the shared cross-harness root foreign, and each root's reach", () => {
-    const roots = skillStoreRoots(directories);
-    expect(roots.map(({ owned }) => owned)).toEqual([true, true, false]);
-    expect(roots.map(({ reach }) => reach)).toEqual(["project", "global", "global"]);
   });
 });
 
@@ -106,7 +96,7 @@ describe("loadSkillDefinitions", () => {
     expect(load.unreadableRoots).toEqual([]);
   });
 
-  it("normalizes the managed write marker and carries provenance", () => {
+  it("carries managed write provenance and leaves malformed markers unmanaged", () => {
     writeSkill(USER_ROOT, "review-owned", [
       "---",
       "description: Managed by the review",
@@ -118,27 +108,23 @@ describe("loadSkillDefinitions", () => {
       "Body.",
     ].join("\n"));
     writeSkill(USER_ROOT, "user-pinned", "---\ndescription: Pinned by the user\nmanaged: user\n---\nBody.");
+    writeSkill(USER_ROOT, "odd-managed", "---\ndescription: Odd marker\nmanaged: true\nprovenance: someone\n---\nBody.");
 
     const skills = loadExternal(USER_ROOT);
     expect(skills.get("review-owned")?.managed).toBe("flywheel");
     expect(skills.get("review-owned")?.provenance).toEqual({ createdBy: "sess-1", updatedBy: "sess-2" });
     expect(skills.get("user-pinned")?.managed).toBe("user");
     expect(skills.get("user-pinned")?.provenance).toBeUndefined();
-  });
-
-  it("degrades a malformed write marker to unmanaged instead of refusing the package", () => {
     // Hand edits are legal, so a broken marker must not unpublish the package;
     // an unmanaged package refuses writes, so the degradation fails closed.
-    writeSkill(USER_ROOT, "odd-managed", "---\ndescription: Odd marker\nmanaged: true\nprovenance: someone\n---\nBody.");
-
-    const def = loadExternal(USER_ROOT).get("odd-managed");
+    const def = skills.get("odd-managed");
     expect(def?.trigger).toBe("Odd marker");
     expect(def?.managed).toBeUndefined();
     expect(def?.provenance).toBeUndefined();
   });
 
-  it("loads an external package into a skill definition keyed by package name", () => {
-    writeSkill(USER_ROOT, "pdf-processing", VALID_SKILL);
+  it("keys a package by lowercase id but preserves its source path and body evidence", () => {
+    writeSkill(USER_ROOT, "PDF-Processing", VALID_SKILL);
 
     const skills = loadExternal(USER_ROOT);
     expect(skills.size).toBe(1);
@@ -147,10 +133,13 @@ describe("loadSkillDefinitions", () => {
     expect(def?.name).toBe("pdf-processing");
     expect(def?.trigger).toBe("Process PDF files");
     expect(def?.modelInvocable).toBe(true);
+    expect(def?.body).toBe("Read the PDF.");
+    expect(def?.evidence.bytes).toBe(Buffer.byteLength("Read the PDF.", "utf8"));
+    expect(def?.evidence.sha256).toBe(createHash("sha256").update("Read the PDF.").digest("hex"));
     // The filesystem identity is compared by shape, not by value: a fixture tree
     // recreated at the same path gets a new file id, and POSIX only matches here
     // when the kernel happens to reuse the inode.
-    const { canonicalId, ...source } = expectedSource(USER_ROOT, "pdf-processing");
+    const { canonicalId, ...source } = expectedSource(USER_ROOT, "PDF-Processing");
     if (def?.source.kind !== "filesystem") throw new Error("expected the package to load from the filesystem");
     const { canonicalId: loadedId, ...loadedSource } = def.source;
     expect(loadedSource).toEqual(source);
@@ -165,15 +154,6 @@ describe("loadSkillDefinitions", () => {
     const load = loadSkillDefinitions(external(USER_ROOT));
     expect([...load.skills.keys()]).toEqual(["fly.spec-create"]);
     expect([...load.failedSelectionIds]).toEqual(["not_an_id"]);
-  });
-
-  it("keeps the body verbatim and identifies it by sha256 and byte count", () => {
-    writeSkill(USER_ROOT, "pdf-processing", VALID_SKILL);
-
-    const def = loadExternal(USER_ROOT).get("pdf-processing");
-    expect(def?.body).toBe("Read the PDF.");
-    expect(def?.evidence.bytes).toBe(Buffer.byteLength("Read the PDF.", "utf8"));
-    expect(def?.evidence.sha256).toBe(createHash("sha256").update("Read the PDF.").digest("hex"));
   });
 
   it("normalizes metadata variation and ignores unknown frontmatter fields", () => {
@@ -334,20 +314,13 @@ describe("loadSkillDefinitions", () => {
     const records: DebugLogRecordInput[] = [];
     await Log.init({ forward: (record) => { records.push(record); } });
     try {
-      const loads = [1, 2, 3].map(() => loadExternal(USER_ROOT));
+      const loads = [loadExternal(USER_ROOT), loadExternal(USER_ROOT)];
       expect(loads.every((skills) => !skills.has("malformed"))).toBe(true);
     } finally {
       await Log.closeGlobal();
     }
     const warnings = records.filter((record) => record.type === "log.warn" && JSON.stringify(record.payload).includes("malformed"));
     expect(warnings).toHaveLength(1);
-  });
-
-  it("lowercases mixed-case package directory names into the skill id", () => {
-    writeSkill(USER_ROOT, "PDF-Tools", VALID_SKILL);
-
-    const def = loadExternal(USER_ROOT).get("pdf-tools");
-    expect(def?.source.kind === "filesystem" && def.source.packageDir).toContain("PDF-Tools");
   });
 
   it("prefers the first source and retains every package candidate identity", () => {
@@ -363,8 +336,9 @@ describe("loadSkillDefinitions", () => {
       join(SHARED_ROOT, "dup", "SKILL.md"),
       join(BUNDLED_ROOT, "dup", "SKILL.md"),
     ]);
-    expect(resolution?.candidates.map(({ source }) => source.identity)).toHaveLength(3);
-    expect(new Set(resolution?.candidates.map(({ source }) => source.identity)).size).toBe(3);
+    const identities = resolution?.candidates.map(({ source }) => source.identity);
+    expect(identities).toEqual([expect.any(String), expect.any(String), expect.any(String)]);
+    expect(new Set(identities).size).toBe(3);
   });
 
   it("declares only contained regular files as resources", () => {
@@ -434,64 +408,38 @@ describe("loadSkillDefinitions", () => {
     expect([...load.failedSelectionIds]).toEqual(["huge-file"]);
   });
 
-  it("refuses a package whose files together are over the one package byte limit", () => {
-    // The per-file limits bound what one file may be; this one bounds what a
-    // package adds up to, so a body inside its own limit is refused with the
-    // resources beside it.
-    writeSkill(USER_ROOT, "over-limit", VALID_SKILL);
+  it("admits the exact package byte limit but rejects one more resource byte", () => {
+    writeSkill(USER_ROOT, "limit", VALID_SKILL);
     const room = SKILL_LIMITS.packageBytes - Buffer.byteLength(VALID_SKILL, "utf8");
-    writeFileSync(join(USER_ROOT, "over-limit", "big.md"), "x".repeat(room + 1));
+    const resource = join(USER_ROOT, "limit", "big.md");
+    writeFileSync(resource, "x".repeat(room));
+    expect(loadExternal(USER_ROOT).get("limit")?.packageIdentity.bytes).toBe(SKILL_LIMITS.packageBytes);
 
+    appendFileSync(resource, "x");
     const load = loadSkillDefinitions(external(USER_ROOT));
-
     expect(load.skills.size).toBe(0);
-    expect([...load.failedSelectionIds]).toEqual(["over-limit"]);
+    expect([...load.failedSelectionIds]).toEqual(["limit"]);
   });
 
-  it("admits a package of exactly the package byte limit and identifies it by that total", () => {
-    writeSkill(USER_ROOT, "at-limit", VALID_SKILL);
-    const room = SKILL_LIMITS.packageBytes - Buffer.byteLength(VALID_SKILL, "utf8");
-    writeFileSync(join(USER_ROOT, "at-limit", "big.md"), "x".repeat(room));
-
-    const def = loadExternal(USER_ROOT).get("at-limit");
-
-    expect(def?.packageIdentity.bytes).toBe(SKILL_LIMITS.packageBytes);
-  });
-
-  it("identifies the same installed package the same way on every load", () => {
-    writeSkill(USER_ROOT, "identified", VALID_SKILL);
-    writeFileSync(join(USER_ROOT, "identified", "note.md"), "alpha");
-
-    const first = loadExternal(USER_ROOT).get("identified")?.packageIdentity;
-
-    expect(first?.bytes).toBe(Buffer.byteLength(VALID_SKILL, "utf8") + 5);
-    expect(loadExternal(USER_ROOT).get("identified")?.packageIdentity).toEqual(first);
-  });
-
-  it("identifies a resource edit that keeps the file's length", () => {
+  it("keeps package identity stable until a same-length resource edit or rename", () => {
     // A digest over lengths alone, or over the body alone, would call these two
     // installs one package.
     writeSkill(USER_ROOT, "edited", VALID_SKILL);
     writeFileSync(join(USER_ROOT, "edited", "note.md"), "alpha");
     const before = loadExternal(USER_ROOT).get("edited")?.packageIdentity;
+    expect(before?.bytes).toBe(Buffer.byteLength(VALID_SKILL, "utf8") + 5);
+    expect(loadExternal(USER_ROOT).get("edited")?.packageIdentity).toEqual(before);
 
     writeFileSync(join(USER_ROOT, "edited", "note.md"), "omega");
     const after = loadExternal(USER_ROOT).get("edited")?.packageIdentity;
 
     expect(after?.bytes).toBe(before?.bytes);
     expect(after?.sha256).not.toBe(before?.sha256);
-  });
 
-  it("identifies the same bytes under another path as another package", () => {
-    writeSkill(USER_ROOT, "moved", VALID_SKILL);
-    writeFileSync(join(USER_ROOT, "moved", "note.md"), "alpha");
-    const before = loadExternal(USER_ROOT).get("moved")?.packageIdentity;
-
-    renameSync(join(USER_ROOT, "moved", "note.md"), join(USER_ROOT, "moved", "other.md"));
-    const after = loadExternal(USER_ROOT).get("moved")?.packageIdentity;
-
-    expect(after?.bytes).toBe(before?.bytes);
-    expect(after?.sha256).not.toBe(before?.sha256);
+    renameSync(join(USER_ROOT, "edited", "note.md"), join(USER_ROOT, "edited", "other.md"));
+    const renamed = loadExternal(USER_ROOT).get("edited")?.packageIdentity;
+    expect(renamed?.bytes).toBe(after?.bytes);
+    expect(renamed?.sha256).not.toBe(after?.sha256);
   });
 
   it("identifies a compiled package and the same files installed on disk alike", () => {
@@ -564,11 +512,6 @@ describe("loadSkillDefinitions", () => {
     expect([...load.failedSelectionIds]).toEqual(["bulk"]);
   });
 
-
-
-
-
-
   it("fails the load when a bundled manifest key carries a character a path may not hold", () => {
     const entries: Array<readonly [string, string]> = [
       ["pkg/SKILL.md", VALID_SKILL],
@@ -598,11 +541,14 @@ describe("the skill registry revision", () => {
     expect(after.skills.has("pdf-processing")).toBe(true);
   });
 
-  it("keeps the published package when its SKILL.md is replaced with a malformed one", () => {
+  it("skips a malformed newcomer but keeps a published package through a broken edit", () => {
     writeSkill(USER_ROOT, "edited-probe", VALID_SKILL);
+    writeSkill(USER_ROOT, "broken-newcomer", "no frontmatter here");
     const registry = registryFor(USER_ROOT);
     const published = registry.skills();
     expect(published.skills.has("edited-probe")).toBe(true);
+    expect(published.skills.has("broken-newcomer")).toBe(false);
+    rmSync(join(USER_ROOT, "broken-newcomer"), { recursive: true });
 
     // An in-place editor save observed mid-write must never delete the package
     // the current revision already serves.
@@ -618,16 +564,7 @@ describe("the skill registry revision", () => {
     expect(registry.skills().skills.get("edited-probe")?.body).toBe("Edited body.");
   });
 
-  it("still publishes when a package that was never installed fails to load", () => {
-    writeSkill(USER_ROOT, "healthy-probe", VALID_SKILL);
-    writeSkill(USER_ROOT, "broken-newcomer", "no frontmatter here");
-    const registry = registryFor(USER_ROOT);
-
-    expect(registry.skills().skills.has("healthy-probe")).toBe(true);
-    expect(registry.skills().skills.has("broken-newcomer")).toBe(false);
-  });
-
-  it("keeps the published external package instead of falling back to the bundled copy it shadows", () => {
+  it("keeps both the external winner and its bundled audit copy through a broken edit", () => {
     // The bundled copy is still readable, so the reload would compose a
     // different procedure under the same id. Publication is the winner's, not
     // the id's.
@@ -635,11 +572,19 @@ describe("the skill registry revision", () => {
     const registry = registryFor(USER_ROOT);
     const published = registry.skills();
     expect(published.skills.get("implementation")?.body).toBe("External body.");
+    expect(published.skills.get("implementation")?.source.authority).toBe("external");
+    const canonical = published.bundledCorpus.get("implementation");
+    expect(canonical?.authority).toBe("bundled");
+    expect(canonical?.files[0]?.path).toBe("SKILL.md");
+    expect(canonical?.files[0]?.content).not.toContain("External body.");
+    expect(canonical?.packageIdentity).toEqual(published.skills.get("implementation")?.shadowed?.packageIdentity);
+    expect("set" in published.bundledCorpus).toBe(false);
 
     writeSkill(USER_ROOT, "implementation", "half-written, no frontmatter yet");
     registry.reload();
 
     expect(registry.skills()).toBe(published);
+    expect(registry.skills().bundledCorpus).toBe(published.bundledCorpus);
     expect(registry.skills().skills.get("implementation")?.body).toBe("External body.");
 
     // Uninstalling the shadow is a deliberate change a readable root reports, so
@@ -700,26 +645,4 @@ describe("the skill registry revision", () => {
     revision.skills.forEach((_skill, _id, catalog) => { visited = catalog; });
     expect(visited).toBe(revision.skills);
   });
-});
-
-describe("bundled audit corpus", () => {
-  it("publishes exact bundled bytes even when an external package wins and retains them with an incomplete revision", () => {
-    writeSkill(USER_ROOT, "implementation", "---\ndescription: External implementation\n---\nExternal body.");
-    const registry = registryFor(USER_ROOT);
-    const published = registry.skills();
-    const canonical = published.bundledCorpus.get("implementation");
-
-    expect(published.skills.get("implementation")?.source.authority).toBe("external");
-    expect(canonical?.authority).toBe("bundled");
-    expect(canonical?.files[0]?.path).toBe("SKILL.md");
-    expect(canonical?.files[0]?.content).not.toContain("External body.");
-    expect(canonical?.packageIdentity).toEqual(published.skills.get("implementation")?.shadowed?.packageIdentity);
-    expect("set" in published.bundledCorpus).toBe(false);
-
-    writeSkill(USER_ROOT, "implementation", "incomplete");
-    registry.reload();
-    expect(registry.skills()).toBe(published);
-    expect(registry.skills().bundledCorpus).toBe(published.bundledCorpus);
-  });
-
 });

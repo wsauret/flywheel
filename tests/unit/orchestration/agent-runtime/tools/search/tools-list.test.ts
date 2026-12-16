@@ -38,36 +38,6 @@ describe("list tool", () => {
     expect(ambiguous.content).toContain("can name different path lists");
   });
 
-  it("returns directories first, then files, with directory suffixes", async () => {
-    fs.mkdirSync(path.join(tmpDir, "zeta"));
-    fs.mkdirSync(path.join(tmpDir, "alpha"));
-    fs.writeFileSync(path.join(tmpDir, "b.txt"), "b");
-    fs.writeFileSync(path.join(tmpDir, "a.txt"), "a");
-
-    const result = await listDefinition.execute({ path: "." }, makeContext({ executionCwd: tmpDir }));
-
-    expect(result.outcome).toBe("ok");
-    expect(pathLines(result.content)).toEqual(["alpha/", "zeta/", "a.txt", "b.txt"]);
-  });
-
-  it("discovers matching paths recursively without file contents", async () => {
-    fs.mkdirSync(path.join(tmpDir, "src"), { recursive: true });
-    fs.mkdirSync(path.join(tmpDir, "tests"), { recursive: true });
-    fs.writeFileSync(path.join(tmpDir, "src", "a.ts"), "SECRET_A");
-    fs.writeFileSync(path.join(tmpDir, "src", "b.js"), "SECRET_B");
-    fs.writeFileSync(path.join(tmpDir, "tests", "c.ts"), "SECRET_C");
-
-    const result = await listDefinition.execute(
-      { path: ".", pattern: "**/*.ts" },
-      makeContext({ executionCwd: tmpDir }),
-    );
-
-    expect(result.outcome).toBe("ok");
-    expect(pathLines(result.content)).toEqual(["src/a.ts", "tests/c.ts"]);
-    expect(result.content).not.toContain("SECRET_A");
-    expect(result.content).not.toContain("SECRET_C");
-  });
-
   it("lists the nearest existing parent of a missing path inside the execution directory and says so", async () => {
     fs.mkdirSync(path.join(tmpDir, "src", "tui"), { recursive: true });
     fs.mkdirSync(path.join(tmpDir, "web", "tui"), { recursive: true });
@@ -80,13 +50,17 @@ describe("list tool", () => {
     expect(await listDefinition.prepareAdmission?.({ path: "../outside-the-root" }, ctx)).toEqual({});
   });
 
-  it("shows paths below a subdirectory root relative to the execution directory", async () => {
+  it("lists subdirectory paths relative to the execution directory and filters recursively without contents", async () => {
     fs.mkdirSync(path.join(tmpDir, "src", "tui", "hooks"), { recursive: true });
-    fs.writeFileSync(path.join(tmpDir, "src", "tui", "app.ts"), "a");
+    fs.writeFileSync(path.join(tmpDir, "src", "tui", "app.ts"), "SECRET_A");
+    fs.writeFileSync(path.join(tmpDir, "src", "tui", "hooks", "b.js"), "SECRET_B");
+    fs.writeFileSync(path.join(tmpDir, "src", "tui", "hooks", "c.ts"), "SECRET_C");
     const ctx = makeContext({ executionCwd: tmpDir });
 
     expect(pathLines((await listDefinition.execute({ path: "src/tui" }, ctx)).content)).toEqual(["src/tui/hooks/", "src/tui/app.ts"]);
-    expect(pathLines((await listDefinition.execute({ path: "src", pattern: "**/*.ts" }, ctx)).content)).toEqual(["src/tui/app.ts"]);
+    const result = await listDefinition.execute({ path: "src", pattern: "**/*.ts" }, ctx);
+    expect(result.outcome).toBe("ok");
+    expect(result.content).toBe("src/tui/app.ts\nsrc/tui/hooks/c.ts");
   });
 
   it("filters include modes", async () => {
@@ -101,7 +75,7 @@ describe("list tool", () => {
     expect(pathLines(all.content)).toEqual(["dir/", "file.txt"]);
     expect(pathLines(files.content)).toEqual(["file.txt"]);
     expect(pathLines(directories.content)).toEqual(["dir/"]);
-    for (const include of ["directories,files", "files directories", "directories, files"]) {
+    for (const include of ["files directories", "directories, files"]) {
       const call = prepareToolCall({ id: "list", name: "list", input: { path: ".", include } }, new Map([["list", listDefinition]]), admitEveryTool);
       const result = await executePreparedTool(call, ctx);
       expect(result.outcome).toBe("ok");
@@ -179,19 +153,19 @@ describe("list tool", () => {
     expect(pathLines(clamped.content)).not.toContain("one/two/three/four/five/six/seven/eight/nine/ten/eleven/twelve/file.ts");
   });
 
-  it("paginates stably with continuation guidance", async () => {
-    for (const name of ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"]) {
-      fs.writeFileSync(path.join(tmpDir, name), name);
-    }
-
-    const result = await listDefinition.execute(
-      { path: ".", limit: 2, offset: 1 },
-      makeContext({ executionCwd: tmpDir }),
-    );
-
-    expect(pathLines(result.content)).toEqual(["b.txt", "c.txt"]);
-    expect(result.content).toContain("Results truncated");
-    expect(result.content).toContain("offset=3");
+  it("pages directories before files in name order and gives the next offset", async () => {
+    fs.mkdirSync(path.join(tmpDir, "zeta"));
+    fs.mkdirSync(path.join(tmpDir, "alpha"));
+    fs.writeFileSync(path.join(tmpDir, "b.txt"), "b");
+    fs.writeFileSync(path.join(tmpDir, "a.txt"), "a");
+    const ctx = makeContext({ executionCwd: tmpDir });
+    const first = await listDefinition.execute({ path: ".", limit: 3 }, ctx);
+    expect(first.outcome).toBe("ok");
+    expect(pathLines(first.content)).toEqual(["alpha/", "zeta/", "a.txt"]);
+    expect(first.content).toContain("Results truncated");
+    expect(first.content).toContain("offset=3");
+    const next = await listDefinition.execute({ path: ".", limit: 3, offset: 3 }, ctx);
+    expect(pathLines(next.content)).toEqual(["b.txt"]);
   });
 
   it("sorts newest-first with sort mtime and paginates coherently (ls -lat | head analogue)", async () => {
@@ -210,17 +184,13 @@ describe("list tool", () => {
     const sorted = await listDefinition.execute({ path: ".", sort: "mtime" }, ctx);
     expect(pathLines(sorted.content)).toEqual(["new.txt", "mid.txt", "old.txt"]);
 
-    const newest = await listDefinition.execute({ path: ".", sort: "mtime", limit: 1 }, ctx);
-    expect(pathLines(newest.content)).toEqual(["new.txt"]);
-    expect(newest.content).toContain("Results truncated");
-
     // Pagination happens after the sort, so offsets stay coherent.
     const second = await listDefinition.execute({ path: ".", sort: "mtime", limit: 1, offset: 1 }, ctx);
     expect(pathLines(second.content)).toEqual(["mid.txt"]);
+    expect(second.content).toContain("Results truncated");
   });
 
   it("rejects invalid sort values", async () => {
-    fs.writeFileSync(path.join(tmpDir, "a.txt"), "a");
     const result = await listDefinition.execute({ path: ".", sort: "size" }, makeContext({ executionCwd: tmpDir }));
     expect(result.outcome).toBe("error");
     expect(result.content).toContain("sort must be one of: name, mtime.");
@@ -301,10 +271,10 @@ describe("list tool", () => {
 
     expect(result.outcome).toBe("error");
     expect(result.content).toContain("not a directory");
+    expect(result.content).toContain("use read");
   });
 
   it("rejects a non-positive depth instead of forwarding nonsense to the native walk", async () => {
-    fs.writeFileSync(path.join(tmpDir, "a.txt"), "a");
     const result = await listDefinition.execute(
       { path: ".", pattern: "**/*.txt", depth: 0 },
       makeContext({ executionCwd: tmpDir }),
@@ -314,7 +284,6 @@ describe("list tool", () => {
   });
 
   it("rejects a zero limit and a negative offset", async () => {
-    fs.writeFileSync(path.join(tmpDir, "a.txt"), "a");
     const ctx = makeContext({ executionCwd: tmpDir });
 
     const zeroLimit = await listDefinition.execute({ path: ".", limit: 0 }, ctx);

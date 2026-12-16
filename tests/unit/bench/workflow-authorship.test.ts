@@ -20,10 +20,11 @@ import { codingRedaction } from "../../../bench/chat-ab/block-judge.js";
 const temporary = temporaryDirectories();
 const identity = "a".repeat(64);
 
-test("counts agents and repeat rounds from recorded VM evidence and classifies exact frozen bytes", async () => {
-  // Recorded from the current compiler and XState START/start/success commit path, with two real repeat expansions.
-  const facts = await readFile(new URL("../../fixtures/workflow-authorship-evidence.jsonl", import.meta.url), "utf8");
-  const source = await readFile(new URL("../../fixtures/workflow-authorship-source.workflow.yaml", import.meta.url), "utf8");
+// Recorded from the current compiler and XState START/start/success commit path, with two real repeat expansions.
+const facts = await readFile(new URL("../../fixtures/workflow-authorship-evidence.jsonl", import.meta.url), "utf8");
+const source = await readFile(new URL("../../fixtures/workflow-authorship-source.workflow.yaml", import.meta.url), "utf8");
+
+test("counts agents and repeat rounds from recorded VM evidence and classifies exact frozen bytes", () => {
   const frozen = new Map([[bytesIdentity(source), "frozen.workflow.yaml"]]);
   const metrics = extractWorkflowAuthorship("probe-run", facts, source, frozen);
   expect(metrics.phases).toEqual(["verify"]);
@@ -51,8 +52,7 @@ test("counts agents and repeat rounds from recorded VM evidence and classifies e
 test("family captures immutable launch evidence and recovers completed metrics once after interruption", async () => {
   const directory = temporary("workflow-source-");
   const sourcePath = join(directory, "source.workflow.yaml");
-  const source = await readFile(new URL("../../fixtures/workflow-authorship-source.workflow.yaml", import.meta.url), "utf8");
-  const rows = (await readFile(new URL("../../fixtures/workflow-authorship-evidence.jsonl", import.meta.url), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+  const rows = facts.trim().split("\n").map((line) => JSON.parse(line));
   rows.at(-1).payload.provenance = { layer: "session", filePath: sourcePath, id: "evidence-probe" };
   await writeFile(sourcePath, source);
   await utimes(sourcePath, 0, 0);
@@ -127,14 +127,15 @@ test("family captures immutable launch evidence and recovers completed metrics o
 
 test("Wilson intervals include uncertainty at zero and all successes, and bootstrap resamples tasks", () => {
   expect(wilson95(0, 0)).toBeNull();
-  expect(wilson95(0, 3)![0]).toBeCloseTo(0, 10);
-  expect(wilson95(0, 3)![1]).toBeCloseTo(0.561497, 5);
-  expect(wilson95(3, 3)![0]).toBeCloseTo(0.438503, 5);
-  expect(wilson95(3, 3)![1]).toBeCloseTo(1, 10);
+  const none = wilson95(0, 3)!;
+  const all = wilson95(3, 3)!;
+  expect(none[0]).toBeCloseTo(0, 10);
+  expect(none[1]).toBeCloseTo(0.561497, 5);
+  expect(all[0]).toBeCloseTo(0.438503, 5);
+  expect(all[1]).toBeCloseTo(1, 10);
   expect(taskBootstrap95([])).toBeNull();
   expect(taskBootstrap95([0.5])).toEqual({ mean: 0.5, interval: [0.5, 0.5], tasks: 1 });
   expect(taskBootstrap95([-1, 1])).toEqual({ mean: 0, interval: [-1, 1], tasks: 2 });
-  expect(taskBootstrap95([0, 0.5, 1])?.mean).toBe(0.5);
   expect(tQuantile95(7)).toBe(1.895);
   expect(tQuantile95(30)).toBe(1.697);
   expect(tQuantile95(60)).toBeCloseTo(1.671, 3);
@@ -192,7 +193,7 @@ test("reports task-cluster effects without pooling unequal trial counts or dropp
   expect(calibrationReport).not.toContain("Paired task effects");
 });
 
-test("requires explicit workflow-agent assignments and pins Workflows On without changing task messages", () => {
+test("requires explicit workflow-agent assignments and pins Workflows On for paired and calibration runs", () => {
   const base = { name: "pilot", tasks: ["task"], repeats: 3, model: "model", effort: "medium", authProfile: "Personal", treatments: { authored: "HEAD", handcrafted: "HEAD" } };
   expect(() => workflowAuthorshipFamily(parseCodingDesign(base))).toThrow("Pin workflow-agent");
   const family = workflowAuthorshipFamily(parseCodingDesign({ ...base, roles: { "workflow-agent": { model: "model", effort: "medium" } } }));
@@ -201,14 +202,7 @@ test("requires explicit workflow-agent assignments and pins Workflows On without
   expect(calibration.workflowsMode).toBe("on");
 });
 
-test("reads and redacts the task's reference patch as the judge reference", async () => {
-  const tasksDir = temporary("workflow-reference-");
-  await mkdir(join(tasksDir, "patch-task"), { recursive: true });
-  await writeFile(join(tasksDir, "patch-task", "reference.patch"), "+claude-sonnet-5-5\n");
-  expect(await referenceFix("patch-task", codingRedaction(["claude-sonnet-5-5"]), tasksDir)).toBe("+<model>\n");
-});
-
-test("plan and run task loading refuse an unjudgeable task before any cell starts", async () => {
+test("preflight requires the reference patch and the judge reads it with model names redacted", async () => {
   const tasksDir = temporary("workflow-preflight-");
   const id = "missing-reference";
   const taskDir = join(tasksDir, id);
@@ -225,10 +219,12 @@ test("plan and run task loading refuse an unjudgeable task before any cell start
     treatments: { authored: "HEAD" }, roles: { "workflow-agent": { model: "model", effort: "medium" } },
   });
   const family = workflowAuthorshipFamily(design, tasksDir);
+  const options = { results: tasksDir, reservedEvaluation: false, keepSandboxes: false, dryRun: false };
   for (const action of ["plan", "run"] as const) {
-    await expect(family.loadTasks([id], { action, results: tasksDir, reservedEvaluation: false, keepSandboxes: false, dryRun: false }))
+    await expect(family.loadTasks([id], { ...options, action }))
       .rejects.toThrow("Task missing-reference is incomplete: reference.patch");
   }
-  await writeFile(join(taskDir, "reference.patch"), "reference");
-  expect(await family.loadTasks([id], { action: "plan", results: tasksDir, reservedEvaluation: false, keepSandboxes: false, dryRun: false })).toHaveLength(1);
+  await writeFile(join(taskDir, "reference.patch"), "+claude-sonnet-5-5\n");
+  expect(await family.loadTasks([id], { ...options, action: "plan" })).toHaveLength(1);
+  expect(await referenceFix(id, codingRedaction(["claude-sonnet-5-5"]), tasksDir)).toBe("+<model>\n");
 });

@@ -42,14 +42,15 @@ describe("terminal chat submissions", () => {
       expect(serialized).not.toContain("private message")
       expect(serialized).not.toContain("private bytes")
 
-      const healthy = createTerminalChatSubmissions({ lanes: NO_LANES, dispatch: async () => ({ ok: true }), report: () => {}, now: () => clock })
-      await healthy.send("s", { text: "healthy" })
-      healthy.frame()
-      healthy.observe("s", [{ kind: "userMessage", id: "healthy", content: "healthy", timestamp: 2, pending: false, injected: false, submissionIds: [healthy.pending("s")[0]!.id] }], WHOLE, "deltas")
-      healthy.frame()
-      healthy.dispose()
+      await submissions.send("s", { text: "healthy" })
+      const healthyId = submissions.pending("s").at(-1)!.id
+      submissions.frame()
+      submissions.observe("s", [{ kind: "userMessage", id: "healthy", content: "healthy", timestamp: 2, pending: false, injected: false, submissionIds: [healthyId] }], WHOLE, "deltas")
+      submissions.frame()
+      expect(submissions.pending("s").map((entry) => entry.id)).not.toContain(healthyId)
       expect(report).toHaveBeenCalledTimes(1)
     } finally {
+      submissions.dispose()
       report.mockRestore()
     }
   })

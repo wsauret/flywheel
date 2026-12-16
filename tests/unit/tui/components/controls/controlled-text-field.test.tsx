@@ -3,65 +3,33 @@
 import { describe, expect, it } from "bun:test"
 import { createTextAttributes, RGBA } from "@opentui/core"
 import { testRender } from "@opentui/solid"
+import { createSignal } from "solid-js"
 import { ControlledTextField } from "../../../../../src/tui/components/controls/controlled-text-field.js"
 
 describe("ControlledTextField", () => {
-  it("renders one line from caller-owned value and marks the focused cursor", async () => {
+  it("replaces the placeholder with the caller's text and moves the focused caret", async () => {
+    const [focused, setFocused] = createSignal(false)
+    const [value, setValue] = createSignal("")
     const result = await testRender(() => (
-      <ControlledTextField presentation={{ value: "abc", cursor: 1, selection: null, preferredVisualColumn: null }} focused placeholder="Search" width={8} />
+      <ControlledTextField presentation={{ value: value(), cursor: value() ? 1 : 0, selection: null, preferredVisualColumn: null }} focused={focused()} placeholder="Search" width={8} />
     ), { width: 8, height: 1 })
-
-    try {
-      await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("abc")
-      expect(result.captureCharFrame()).not.toContain("Search")
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
-  it("renders a placeholder without storing text", async () => {
-    const result = await testRender(() => (
-      <ControlledTextField presentation={{ value: "", cursor: 0, selection: null, preferredVisualColumn: null }} focused={false} placeholder="Search" width={8} />
-    ), { width: 8, height: 1 })
-
+    const inverse = createTextAttributes({ inverse: true })
+    const caret = () => result.captureSpans().lines[0]?.spans.find((span) => (span.attributes & inverse) !== 0)
     try {
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("Search")
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
-  it("renders a caret when an empty field is focused", async () => {
-    const result = await testRender(() => (
-      <ControlledTextField presentation={{ value: "", cursor: 0, selection: null, preferredVisualColumn: null }} focused placeholder="Search" width={8} />
-    ), { width: 8, height: 1 })
-
-    try {
+      expect(caret()).toBeUndefined()
+      setFocused(true)
       await result.renderOnce()
-      const inverse = createTextAttributes({ inverse: true })
-      expect(result.captureSpans().lines.flatMap((line) => line.spans).some((span) => (span.attributes & inverse) !== 0)).toBe(true)
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
-  it("renders resolver-owned selection colors", async () => {
-    const foreground = RGBA.fromHex("#ffffff")
-    const background = RGBA.fromHex("#0055aa")
-    const result = await testRender(() => (
-      <ControlledTextField presentation={{ value: "alpha", cursor: 5, selection: { start: 1, end: 5 }, preferredVisualColumn: null }} focused width={8} selectionForeground={foreground} selectionBackground={background} />
-    ), { width: 8, height: 1 })
-    try {
+      expect(caret()).toBeDefined()
+      setValue("abc")
       await result.renderOnce()
-      const selected = result.captureSpans().lines.flatMap((line) => line.spans).filter((span) => span.bg.equals(background))
-      expect(selected.map((span) => span.text).join("")).toContain("lpha")
-      expect(selected.every((span) => span.fg.equals(foreground))).toBe(true)
+      expect(result.captureCharFrame().trim()).toBe("abc")
+      expect(caret()?.text).toBe("b")
     } finally { result.renderer.destroy() }
   })
 
-  it("keeps a leftward selection contiguous at its cursor edge", async () => {
+  it("keeps the theme selection colors contiguous over the left cursor edge", async () => {
     const foreground = RGBA.fromHex("#ffffff")
     const background = RGBA.fromHex("#0055aa")
     const result = await testRender(() => (
@@ -70,15 +38,21 @@ describe("ControlledTextField", () => {
     try {
       await result.renderOnce()
       const selected = result.captureSpans().lines.flatMap((line) => line.spans).filter((span) => span.bg.equals(background))
-      expect(selected.map((span) => span.text).join("")).toContain("lpha")
+      expect(selected.map((span) => span.text).join("")).toBe("lpha")
+      expect(selected.every((span) => span.fg.equals(foreground))).toBe(true)
     } finally { result.renderer.destroy() }
   })
 
   it("keeps either end caret visible for over-width values and does not split wide graphemes", async () => {
-    for (const [cursor, expected] of [[0, "ab"], [10, "ij"]] as const) {
-      const result = await testRender(() => <ControlledTextField presentation={{ value: "abcdefghij", cursor, selection: null, preferredVisualColumn: null }} focused width={3} />, { width: 3, height: 1 })
-      try { await result.renderOnce(); expect(result.captureCharFrame()).toContain(expected) } finally { result.renderer.destroy() }
-    }
+    const [cursor, setCursor] = createSignal(0)
+    const result = await testRender(() => <ControlledTextField presentation={{ value: "abcdefghij", cursor: cursor(), selection: null, preferredVisualColumn: null }} focused width={3} />, { width: 3, height: 1 })
+    try {
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("ab")
+      setCursor(10)
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("ij")
+    } finally { result.renderer.destroy() }
     const wide = await testRender(() => <ControlledTextField presentation={{ value: "ab👩‍💻cd", cursor: 2, selection: null, preferredVisualColumn: null }} focused width={4} />, { width: 4, height: 1 })
     try { await wide.renderOnce(); expect(wide.captureCharFrame()).toContain("👩‍💻") } finally { wide.renderer.destroy() }
   })

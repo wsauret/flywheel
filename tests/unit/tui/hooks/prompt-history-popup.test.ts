@@ -8,41 +8,33 @@ function withHook(
 ): void {
   createRoot((dispose) => {
     const [entries, setEntries] = createSignal(initial)
-    run(createComposerHistoryPopup({ entries }), setEntries)
-    dispose()
+    try {
+      run(createComposerHistoryPopup({ entries }), setEntries)
+    } finally {
+      dispose()
+    }
   })
 }
 
 describe("createComposerHistoryPopup", () => {
-  it("starts closed and opens on the newest (last) entry", () => {
-    withHook(["a", "b", "c"], (hook) => {
+  it("stays closed until history arrives and reopens on the newest exact entry", () => {
+    withHook([], (hook, setEntries) => {
+      hook.open()
+      expect(hook.visible()).toBe(false)
+      const multiline = "line one\n  line two"
+      setEntries(["oldest", multiline])
       expect(hook.visible()).toBe(false)
       hook.open()
       expect(hook.visible()).toBe(true)
-      expect(hook.selectedIndex()).toBe(2)
-      expect(hook.rows()[2]).toBe("c")
-    })
-  })
-
-  it("stays closed when the history is empty", () => {
-    withHook([], (hook) => {
-      hook.open()
-      expect(hook.visible()).toBe(false)
-    })
-  })
-
-  it("derives rows oldest-first with the original exact text", () => {
-    const multiline = "line one\n  line two"
-    withHook(["oldest", multiline], (hook) => {
       expect(hook.rows()).toEqual(["oldest", multiline])
-    })
-  })
-
-  it("rows are reactive: a new entry appears at the end", () => {
-    withHook(["a"], (hook, setEntries) => {
-      expect(hook.rows()).toEqual(["a"])
-      setEntries(["a", "b"])
-      expect(hook.rows()).toEqual(["a", "b"])
+      expect(hook.selectedIndex()).toBe(1)
+      hook.moveSelection(-1)
+      hook.close()
+      expect(hook.visible()).toBe(false)
+      setEntries(["oldest", multiline, "newest"])
+      hook.open()
+      expect(hook.selectedIndex()).toBe(2)
+      expect(hook.rows()[2]).toBe("newest")
     })
   })
 
@@ -59,33 +51,15 @@ describe("createComposerHistoryPopup", () => {
     })
   })
 
-  it("select sets an absolute index and ignores out-of-range indices", () => {
-    withHook(["a", "b", "c"], (hook) => {
-      hook.open()
-      hook.select(2)
-      expect(hook.selectedIndex()).toBe(2)
-      hook.select(3)
-      expect(hook.selectedIndex()).toBe(2)
-      hook.select(-1)
-      expect(hook.selectedIndex()).toBe(2)
-    })
-  })
-
-  it("close resets the selection and reopening starts at the newest entry", () => {
-    withHook(["a", "b", "c"], (hook) => {
-      hook.open()
-      hook.moveSelection(-1)
-      hook.close()
-      expect(hook.visible()).toBe(false)
-      hook.open()
-      expect(hook.selectedIndex()).toBe(2)
-    })
-  })
-
-  it("clamps the selection when entries shrink while open", () => {
+  it("ignores invalid selections and clamps a valid selection when rows shrink", () => {
     withHook(["a", "b", "c"], (hook, setEntries) => {
       hook.open()
-      hook.select(2)
+      hook.select(1)
+      expect(hook.selectedIndex()).toBe(1)
+      hook.select(3)
+      expect(hook.selectedIndex()).toBe(1)
+      hook.select(-1)
+      expect(hook.selectedIndex()).toBe(1)
       setEntries(["a"])
       expect(hook.selectedIndex()).toBe(0)
     })

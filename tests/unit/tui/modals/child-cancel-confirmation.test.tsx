@@ -59,7 +59,8 @@ it("asks before a child Cancel, says it is final, and answers only the person's 
   expect(confirmed.dialog.stack).toHaveLength(0)
 
   // A dialog that another overlay closes never cancels.
-  const withdrawn = await renderDialog("Explorer")
-  withdrawn.dialog.clear()
-  expect(await withdrawn.answer).toBe(false)
+  const dialog = createModalStack()
+  const withdrawn = confirmChildCancel(dialog, "Explorer")
+  dialog.clear()
+  expect(await withdrawn).toBe(false)
 })

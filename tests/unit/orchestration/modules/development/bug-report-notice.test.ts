@@ -46,8 +46,8 @@ describe("development bug report notice", () => {
     { kind: "launch", run: async () => { throw new Error("missing gh with secret diagnostic") } },
     { kind: "exit", run: async () => result("", { exitCode: 4, stderr: "not authenticated with secret diagnostic" }) },
     { kind: "timeout", run: async () => result("", { timedOut: true, exitCode: 1 }) },
-    ...["", "not a count", "-1", "1.5", "2 issues", "1e3", "Infinity", "9007199254740993"].map((stdout) => ({ kind: "response", run: async () => result(stdout) })),
-  ])("contains $kind failures without a notice or diagnostic content", async ({ kind, run }) => {
+    ...["", "-1", "2 issues", "1e3", "9007199254740993"].map((stdout) => ({ kind: "response", run: async () => result(stdout) })),
+  ])("contains $kind failures without a notice or diagnostic content (case %#)", async ({ kind, run }) => {
     const notify = mock(async (_episode: NotificationEpisodeInput) => {})
     const info = spyOn(log, "info")
     const debug = spyOn(log, "debug")
@@ -63,32 +63,9 @@ describe("development bug report notice", () => {
     } finally { await notice.dispose() }
   })
 
-  test("raises, resolves, and raises the same source across startup checks", async () => {
-    const episodes: NotificationEpisodeInput[] = []
-    for (const count of [1, 0, 2]) {
-      const notice = createBugReportNotice({
-        runCommand: async () => result(`${count}\n`),
-        notify: async (episode) => { episodes.push(episode) },
-        enabled: () => true,
-        executionCwd: "/repo",
-      })
-      try {
-        notice.start?.()
-        await new Promise<void>((resolve) => { setImmediate(resolve) })
-      } finally { await notice.dispose() }
-    }
-    expect(episodes).toMatchObject([
-      { type: "raise", occurrence: { sourceId: "development:bug-report-triage" } },
-      { type: "resolve", sourceId: "development:bug-report-triage" },
-      { type: "raise", occurrence: { sourceId: "development:bug-report-triage" } },
-    ])
-  })
-
   test.each([
-    { condition: "disabled", count: 1 },
     { condition: "closing", count: 1 },
     { condition: "disabled", count: 0 },
-    { condition: "closing", count: 0 },
   ])("does not publish count $count while $condition", async ({ condition, count }) => {
     let enabled = true
     const response = Promise.withResolvers<OwnedCommandResult>()

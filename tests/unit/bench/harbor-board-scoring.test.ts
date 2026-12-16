@@ -38,12 +38,10 @@ describe("board trial outcome", () => {
     ["a received answer key fails a passing trial", { answerKeyReceived: true }, "fail"],
     ["a cancel is neither scored nor an error", { exception: "CancelledError" }, "cancelled"],
     ["a provider failure on the last call is infrastructure", { meter: { nCalls: 3, lastStatus: 429, lastUnfinished: false, input: 1, cached: 0, output: 1 } }, "infra"],
-    ["a last stream that the provider ended without its answer is infrastructure", { meter: { nCalls: 3, lastStatus: 200, lastUnfinished: true, input: 1, cached: 0, output: 1 } }, "infra"],
     ["a broken sandbox command stream is infrastructure", { sandboxStreamBroke: true }, "infra"],
     ["an agent that never started is infrastructure", { agentStarted: false }, "infra"],
     ["a negative reward is the grader's crash", { reward: -1 }, "infra"],
     ["a timeout with no metered call keeps its reward", { exception: "AgentTimeoutError", meter: null, reward: 1 }, "pass"],
-    ["a reward below 1 fails", { reward: 0.99 }, "fail"],
   ] as const)("%s", (_name, overrides, expected) => {
     expect(outcome(fact({ id: "t", task: "a", ...overrides }))).toBe(expected);
   });
@@ -52,13 +50,14 @@ describe("board trial outcome", () => {
 describe("public board cells", () => {
   it("scores the earliest three scored attempts per task and leaves out what an invalid rule covers", () => {
     const facts = [
-      fact({ id: "a1", task: "a" }), fact({ id: "a2", task: "a", reward: 0 }), fact({ id: "a3", task: "a" }), fact({ id: "a4", task: "a", reward: 0 }),
+      fact({ id: "a1", task: "a" }), fact({ id: "a2", task: "a", reward: 0.99 }), fact({ id: "a3", task: "a" }), fact({ id: "a4", task: "a", reward: 0 }),
       fact({ id: "b1", task: "b" }), fact({ id: "b2", task: "b", meter: { nCalls: 2, lastStatus: 503, lastUnfinished: false, input: 1, cached: 0, output: 1 } }),
       fact({ id: "b3", task: "b", trial: "b3-trial" }),
+      fact({ id: "b4", task: "b", meter: { nCalls: 3, lastStatus: 200, lastUnfinished: true, input: 1, cached: 0, output: 1 } }),
     ];
     const cell = publicCells(inputs(facts, {}, { "run-1": [{ trials: ["b3-trial"] }] })).get("org/Model-1|full|high|h1")!;
     expect([...cell.tally]).toEqual([["a", [2, 3]], ["b", [1, 1]]]);
-    expect(cell.nInfra).toBe(1);
+    expect(cell.nInfra).toBe(2);
     expect(cell.rate).toBeCloseTo((2 / 3 + 1) / 2, 12);
   });
 

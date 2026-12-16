@@ -1,8 +1,5 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import * as abort from "../../../../../src/infra/timing/abort.js";
-import * as os from "node:os";
-import * as path from "node:path";
-import { rmSync } from "node:fs";
 import { createSubagentDispatch } from "../../../../../src/orchestration/modules/subagents/execution/tool.js";
 import { createBackgroundWorkRegistry, type BackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js";
 import type { BackgroundWorkResult } from "../../../../../src/orchestration/session/control/background-work/background-work-types.js";
@@ -113,7 +110,7 @@ describe("child execution liveness and interruption", () => {
     });
 
     it("an unowned AbortError pauses without completing or notifying the parent", async () => {
-      const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
+      const sessionDir = temporary("subagent-test-");
       const notification = createNotificationCapture();
       const facts: SessionFact[] = [];
       const inactive = Promise.withResolvers<string>();
@@ -162,11 +159,9 @@ describe("child execution liveness and interruption", () => {
       expect(facts.filter((fact) => fact.type === "subagent.paused").map((fact) => fact.payload)).toEqual([expect.objectContaining({ pausedBy: "runtime" })]);
       expect(facts.some((fact) => fact.type === "subagent.completed")).toBe(false);
       expect(notification.read()).toBe("");
-
-      rmSync(sessionDir, { recursive: true, force: true });
     });
 
-    it("feeds the stall watchdog while a child tool call is in flight and stops when it resolves or the run settles", async () => {
+    it("keeps the child alive through background work and foreground tools, then stops on completion or settlement", async () => {
       const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
       let bumps = 0;
       const fakeRegistry = createBackgroundWorkRegistry({
@@ -188,7 +183,7 @@ describe("child execution liveness and interruption", () => {
         background = options.runtimeSurfaces?.background?.tasks;
         return { send() {}, abort() {}, done: promise };
       };
-      const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
+      const sessionDir = temporary("subagent-test-");
       const deps = makeDeps({
         sessionDir,
         createRunner: factory,
@@ -267,12 +262,10 @@ describe("child execution liveness and interruption", () => {
       bumps = 0;
       await delay(30);
       expect(bumps).toBe(0);
-
       } finally {
         work.resolve({ status: "completed", content: "done" });
         resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "completed" } });
         await delay(10);
-        rmSync(sessionDir, { recursive: true, force: true });
       }
     });
 
@@ -322,7 +315,7 @@ describe("child execution liveness and interruption", () => {
     });
 
     it("closes the nested dispatch owner before the child's result reaches the parent", async () => {
-      const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
+      const sessionDir = temporary("subagent-test-");
       const agentRegistry = new Map(buildRegistry());
       agentRegistry.set("worker", {
         kind: "persona",
@@ -379,12 +372,10 @@ describe("child execution liveness and interruption", () => {
       grandchild.resolve({ status: "failed", content: "settled" });
       await notified.promise;
       expect(order).toEqual(["grandchild killed", "parent notification"]);
-
-      rmSync(sessionDir, { recursive: true, force: true });
     });
 
     it("reports a child's settled background command on the child's own stream", async () => {
-      const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
+      const sessionDir = temporary("subagent-test-");
       const agentRegistry = new Map(buildRegistry());
       agentRegistry.set("worker", { kind: "persona", name: "worker", description: "Worker.", role: "implementer", tools: ["read"], maxTurns: 5, systemPrompt: "You are a worker.", subagentRoles: ["explorer"] });
       let childOptions: AgentOptions | undefined;
@@ -419,7 +410,6 @@ describe("child execution liveness and interruption", () => {
       expect(childRecorded?.event.data).toEqual({ tool_use_id: "child-bash", model_request_id: "child-request", output: "tail" });
 
       finishChild();
-      rmSync(sessionDir, { recursive: true, force: true });
     });
 });
 

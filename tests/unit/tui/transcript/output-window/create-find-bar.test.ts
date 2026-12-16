@@ -46,7 +46,7 @@ describe("createFindBar", () => {
   beforeEach(() => { jest.useFakeTimers() })
   afterEach(() => { jest.useRealTimers() })
 
-  it("opens focused, counts the runtime's matches, and moves through them with wrap", async () => {
+  it("wraps through matches and restores the selected query after Escape", async () => {
     const h = harness(() => result([match(1), match(1, 1), match(4)], 5, 6))
     h.bar.open()
     expect(h.bar.focused()).toBe(true)
@@ -67,6 +67,15 @@ describe("createFindBar", () => {
     expect(h.bar.status()).toBe("3/3")
     h.key("up")
     expect(h.bar.landing()).toMatchObject({ blockId: "text:b1", occurrence: 1 })
+
+    expect(h.key("escape")).toBe(true)
+    expect(h.bar.isOpen()).toBe(false)
+    expect(h.bar.focused()).toBe(false)
+    expect(h.bar.landing()).toBeUndefined()
+    expect(h.key("a")).toBe(false)
+
+    h.bar.open()
+    expect(h.bar.presentation()).toMatchObject({ value: "needle", selection: { start: 0, end: 6 } })
     h.dispose()
   })
 
@@ -110,23 +119,6 @@ describe("createFindBar", () => {
     expect(h.requests.at(-1)?.pattern).toBe("needle")
     expect(h.reports).toEqual([])
     expect(h.bar.status()).toBe("0/6")
-    h.dispose()
-  })
-
-  it("closes on Escape and reopens with the last pattern selected", async () => {
-    const h = harness(() => result([match(0)], 0, 1))
-    h.bar.open()
-    h.type("abc")
-    await settle()
-    h.key("return")
-    expect(h.key("escape")).toBe(true)
-    expect(h.bar.isOpen()).toBe(false)
-    expect(h.bar.focused()).toBe(false)
-    expect(h.bar.landing()).toBeUndefined()
-    expect(h.key("a")).toBe(false)
-
-    h.bar.open()
-    expect(h.bar.presentation()).toMatchObject({ value: "abc", selection: { start: 0, end: 3 } })
     h.dispose()
   })
 

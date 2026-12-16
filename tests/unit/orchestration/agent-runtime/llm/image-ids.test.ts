@@ -55,15 +55,14 @@ describe("served image ids", () => {
       ok: false, error: expect.stringContaining("No image with id img-ffffffffffff is in your conversation"),
     });
     expect(reads).toBe(1);
-    serve(served, attachments(1));
+    // The next request has no history reader and drops the result without its call.
+    serve(served, [...attachments(1), result]);
     expect(served.resolve(IMAGE_ID)).toBeUndefined();
   });
 
-  test("an image that the request withholds does not resolve: a model without image input, or a tool result that pairing drops", () => {
+  test("an image withheld from a model without image input does not resolve", () => {
     const served = createServedImages();
     serve(served, [{ kind: "user", content: [{ type: "text", text: "look" }, IMAGE] }], false);
-    expect(served.resolve(IMAGE_ID)).toBeUndefined();
-    serve(served, [{ kind: "user", content: "look" }, { kind: "toolResult", toolUseId: "orphan", content: [IMAGE] }]);
     expect(served.resolve(IMAGE_ID)).toBeUndefined();
   });
 });

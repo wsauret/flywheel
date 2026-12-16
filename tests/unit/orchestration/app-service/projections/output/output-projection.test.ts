@@ -58,7 +58,8 @@ describe("output projection", () => {
       submissions.dispose()
     }
   })
-  test.each(["x".repeat(4096), "😀é".repeat(682) + "abcd"])("partitions live execution output losslessly after preview (%#. case)", async (content) => {
+  test("partitions multibyte live output losslessly after preview and reset", async () => {
+    const content = "\u{1D11E}é".repeat(682) + "abcd"
     const f = fakeOutputStore([])
     const s = sink()
     const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: f.store, shipped: s.shipped })
@@ -122,7 +123,7 @@ describe("output projection", () => {
     }
   })
 
-  test("mints an output.delta on the session's output cursor when store output mutates", async () => {
+  test("publishes only block and text changes on the output cursor until disposal", async () => {
     const store = createSessionStore(runtime, runtime.runSync(EventReaderService))
     const s = sink()
     const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: store, shipped: s.shipped })
@@ -138,25 +139,23 @@ describe("output projection", () => {
     expect(outputDeltas[0]!.visibleMessageCount).toBe(1)
     expect(outputDeltas[0]!.blocks).toEqual([{ kind: "upsert", index: 0, blockId: "text:t-hi", block: textBlock("hi") }])
     expect(s.patches[0]!.cursor).toEqual({ scope: "session", domain: "output", sessionId: "chat-1" })
-    projection.dispose()
-  })
-
-
-  test("text growth publishes append-content instead of a whole view", async () => {
-    const store = createSessionStore(runtime, runtime.runSync(EventReaderService))
-    const s = sink()
-    const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: store, shipped: s.shipped })
-    store.openSessionRuntime({ sessionId: "chat-append", conversationId: "conv-append" })
-    store.updateChatEntry("chat-append", { outputBlocks: [textBlock("h")], visibleMessageCountSuffix: 1, outputChanges: batch([upsertChange(0, textBlock("h"))]) })
-    await flush()
     s.patches.length = 0
+    store.updateChatEntry("chat-1", { tokens: 42, cost: 0.01 })
+    await flush()
+    expect(s.patches).toEqual([])
 
-    store.updateChatEntry("chat-append", { outputBlocks: [{ ...textBlock("h"), content: "hello" }], visibleMessageCountSuffix: 1, outputChanges: batch([appendChange(0, "t-h", 1, "ello")]) })
+    store.updateChatEntry("chat-1", { outputBlocks: [{ ...textBlock("hi"), content: "hi there" }], visibleMessageCountSuffix: 1, outputChanges: batch([appendChange(0, "t-hi", 2, " there")]) })
     await flush()
 
-    expect(deltas(s.patches, "chat-append")[0]!.blocks).toEqual([{ kind: "append-content", index: 0, blockId: "text:t-h", contentOffset: 1, text: "ello" }])
-    expect(deltas(s.patches, "chat-append")[0]!.visibleMessageCount).toBe(1)
+    expect(deltas(s.patches, "chat-1")).toEqual([{
+      blocks: [{ kind: "append-content", index: 0, blockId: "text:t-hi", contentOffset: 2, text: " there" }],
+      visibleMessageCount: 1,
+    }])
     projection.dispose()
+    s.patches.length = 0
+    store.updateChatEntry("chat-1", { outputBlocks: [textBlock("after dispose")], visibleMessageCountSuffix: 1, outputChanges: batch([upsertChange(0, textBlock("after dispose"))]) })
+    await flush()
+    expect(s.patches).toEqual([])
   })
 
   test.each([3, 30])("a burst of stream deltas ships one patch per session that ends at the final text (%i sessions)", async (sessionCount) => {
@@ -284,39 +283,6 @@ describe("output projection", () => {
     expect(s.patches.indexOf(invalidations[0]!)).toBeLessThan(s.patches.findIndex((patch) => patch.payload.kind === "output.delta"))
     expect(deltas(s.patches, "chat-long")).toHaveLength(1)
     projection.dispose()
-  })
-
-  test("a metric-only mutation does not republish output", async () => {
-    const store = createSessionStore(runtime, runtime.runSync(EventReaderService))
-    const s = sink()
-    const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: store, shipped: s.shipped })
-    store.openSessionRuntime({ sessionId: "chat-2", conversationId: "conv-2" })
-    store.updateChatEntry("chat-2", { outputBlocks: [textBlock("a")], visibleMessageCountSuffix: 1, outputChanges: batch([upsertChange(0, textBlock("a"))]) })
-    await flush()
-    s.patches.length = 0
-
-    // tokens/cost carry no outputChanges, so nothing is queued to drain -- no
-    // output delta is minted.
-    store.updateChatEntry("chat-2", { tokens: 42, cost: 0.01 })
-    await flush()
-
-    expect(deltas(s.patches, "chat-2")).toHaveLength(0)
-    projection.dispose()
-  })
-
-  test("stops publishing after dispose", async () => {
-    const store = createSessionStore(runtime, runtime.runSync(EventReaderService))
-    const s = sink()
-    const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: store, shipped: s.shipped })
-    store.openSessionRuntime({ sessionId: "chat-3", conversationId: "conv-3" })
-    await flush()
-    projection.dispose()
-    s.patches.length = 0
-
-    store.updateChatEntry("chat-3", { outputBlocks: [textBlock("after dispose")], visibleMessageCountSuffix: 1, outputChanges: batch([upsertChange(0, textBlock("after dispose"))]) })
-    await flush()
-
-    expect(deltas(s.patches, "chat-3")).toHaveLength(0)
   })
 
   test("flush drains only the requested session and forgets a requested missing entry", async () => {
@@ -548,16 +514,6 @@ describe("output projection", () => {
     projection.dispose()
   })
 
-  test("does not reconstruct an initial delta without write-site changes", async () => {
-    const fake = fakeOutputStore([textBlock("hi")])
-    const s = sink()
-    const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: fake.store, shipped: s.shipped })
-    await projection.flush("chat-long")
-
-    expect(deltas(s.patches, "chat-long")).toEqual([])
-    projection.dispose()
-  })
-
   test("publishes streaming tool text as the changes from the entry clients hold", async () => {
     const fake = fakeOutputStore([])
     const s = sink()
@@ -580,7 +536,7 @@ describe("output projection", () => {
     projection.dispose()
   })
 
-  test("one drain ships each block once, as the last copy it wrote", async () => {
+  test("one drain coalesces repeated writes while preserving insert and append order", async () => {
     const first = { kind: "text", id: "t-first", content: "first", timestamp: 1 } as const satisfies AnyBlock
     const fake = fakeOutputStore([first])
     const s = sink()

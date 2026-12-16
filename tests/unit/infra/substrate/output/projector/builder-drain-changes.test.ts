@@ -23,31 +23,23 @@ describe("StructuredOutputBuilder — drainChanges (write-site delta minting)", 
     expect(unwired.drainChanges()).toBe(EMPTY_OUTPUT_CHANGE_BATCH);
   });
 
-  it("a new text block mints one insert", () => {
+  it("drains each text insert and append once with its original offset", () => {
     builder.pushText("hello", 1, "text-1");
-    const batch = builder.drainChanges();
-    expect(batch.fullResync).toBe(false);
-    expect(batch.changes).toEqual([{ kind: "insert", index: 0, block: { kind: "text", id: "text-1", content: "hello", timestamp: 1 } }]);
-  });
-
-  it("appending to a tracked text block mints append-content with the correct offset", () => {
-    builder.pushText("hello", 1, "text-1");
-    builder.drainChanges();
-
+    const first = builder.drainChanges();
+    expect(first.fullResync).toBe(false);
+    expect(first.changes).toEqual([{ kind: "insert", index: 0, block: { kind: "text", id: "text-1", content: "hello", timestamp: 1 } }]);
     builder.pushText(" world", 2, "text-1");
-    const batch = builder.drainChanges();
-    expect(batch.changes).toEqual([{ kind: "append-content", index: 0, identity: { kind: "text", id: "text-1" }, contentOffset: 5, text: " world" }]);
-  });
-
-  it("drain clears the queue -- a second drain with no new activity is empty", () => {
-    builder.pushText("hello", 1, "text-1");
-    builder.drainChanges();
+    expect(builder.drainChanges().changes).toEqual([{ kind: "append-content", index: 0, identity: { kind: "text", id: "text-1" }, contentOffset: 5, text: " world" }]);
     expect(builder.drainChanges()).toBe(EMPTY_OUTPUT_CHANGE_BATCH);
   });
 
   it("agent lifecycle transitions mint an upsert at the agent's own index", () => {
-    builder.startAgent("agent-1", { containerKind: "subagent", label: "Explore", description: "Searching" }, 1, "tu-agent-1");
+    builder.pushUserMessage("queued while busy", 1, true);
     builder.drainChanges();
+    builder.startAgent("agent-1", { containerKind: "subagent", label: "Explore", description: "Searching" }, 2, "tu-agent-1");
+    const insert = builder.drainChanges();
+    expect(insert.fullResync).toBe(false);
+    expect(insert.changes).toEqual([{ kind: "insert", index: 0, block: expect.objectContaining({ kind: "agentGroup", id: "agent-1" }) }]);
 
     builder.completeAgent("agent-1", 100);
     const batch = builder.drainChanges();
@@ -80,26 +72,11 @@ describe("StructuredOutputBuilder — drainChanges (write-site delta minting)", 
     expect(builder.getBlocks()[0]).toMatchObject({ id: "keep", status: "completed" });
   });
 
-  it("withdrawing a queued message degrades to a full resync", () => {
-    builder.pushUserMessage("queued while busy", 1, true, false, undefined, undefined, undefined, ["cell-1"]);
-    builder.drainChanges();
-
-    expect(builder.withdrawQueued(["cell-1"])).not.toBeNull();
-    expect(builder.getBlocks()).toEqual([]);
-    expect(builder.drainChanges().fullResync).toBe(true);
-  });
-
-  it("drain returns only the person's queued rows", () => {
+  it("upserts all delivered messages but returns only the person's queued text", () => {
     const from = { sessionId: "child-1", name: "Reviewer", relation: "child" as const };
-    builder.pushUserMessage("from the child", 2, true, false, undefined, undefined, from);
-    builder.pushUserMessage("person B", 3, true);
-    expect(builder.drainQueued()).toEqual(["person B"]);
-    expect(builder.getBlocks().every((block) => block.kind !== "userMessage" || !block.pending)).toBe(true);
-  });
-
-  it("draining queued messages mints an upsert per drained message, not a structural change", () => {
     builder.pushUserMessage("one", 1, true);
-    builder.pushUserMessage("two", 2, true);
+    builder.pushUserMessage("from the child", 2, true, false, undefined, undefined, from);
+    builder.pushUserMessage("two", 3, true);
     builder.drainChanges();
 
     const drained = builder.drainQueued();
@@ -108,7 +85,8 @@ describe("StructuredOutputBuilder — drainChanges (write-site delta minting)", 
     expect(batch.fullResync).toBe(false);
     expect(batch.changes).toEqual([
       { kind: "upsert", index: 0, block: expect.objectContaining({ content: "one", pending: false }) },
-      { kind: "upsert", index: 1, block: expect.objectContaining({ content: "two", pending: false }) },
+      { kind: "upsert", index: 1, block: expect.objectContaining({ content: "from the child", pending: false }) },
+      { kind: "upsert", index: 2, block: expect.objectContaining({ content: "two", pending: false }) },
     ]);
   });
 
@@ -124,18 +102,6 @@ describe("StructuredOutputBuilder — drainChanges (write-site delta minting)", 
     expect(batch.fullResync).toBe(false);
     expect(batch.changes).toEqual([
       { kind: "insert", index: 0, block: expect.objectContaining({ kind: "tool", name: "Bash" }) },
-    ]);
-  });
-
-  it("starting an agent above a queued message mints one insert", () => {
-    builder.pushUserMessage("queued while busy", 1, true);
-    builder.drainChanges();
-
-    builder.startAgent("agent-1", { containerKind: "subagent", label: "Explore", description: "Searching" }, 2, "tu-agent-1");
-    const batch = builder.drainChanges();
-    expect(batch.fullResync).toBe(false);
-    expect(batch.changes).toEqual([
-      { kind: "insert", index: 0, block: expect.objectContaining({ kind: "agentGroup", id: "agent-1" }) },
     ]);
   });
 
@@ -168,10 +134,12 @@ describe("StructuredOutputBuilder — drainChanges (write-site delta minting)", 
     expect(builder.drainChanges().changes).toEqual([{ kind: "upsert", index: 1, block: question }]);
   });
 
-  it("once fullResync fires, further changes in the same batch are dropped until the next drain", () => {
+  it("withdrawing a queued message forces a full resync until the next drain", () => {
     builder.pushUserMessage("queued", 1, true, false, undefined, undefined, undefined, ["cell-1"]);
-    builder.withdrawQueued(["cell-1"]) // structural: sets needsFullResync
-    builder.pushText("more", 2, "text-1")
+    builder.drainChanges();
+    expect(builder.withdrawQueued(["cell-1"])).not.toBeNull();
+    expect(builder.getBlocks()).toEqual([]);
+    builder.pushText("more", 2, "text-1");
 
     const batch = builder.drainChanges();
     expect(batch.fullResync).toBe(true);

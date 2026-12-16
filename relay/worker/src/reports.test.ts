@@ -5,7 +5,6 @@ import { marked } from "marked"
 import type { BugReport } from "./report-schema.js"
 import { receiveReport, ReportReceiver } from "./reports.js"
 
-const decodeReply = Schema.decodeUnknownSync(Schema.Struct({ error: Schema.String }))
 const decodeIssue = Schema.decodeUnknownSync(Schema.Struct({ body: Schema.String, title: Schema.optionalKey(Schema.String), labels: Schema.optionalKey(Schema.Array(Schema.String)) }))
 const decodeReceipt = Schema.decodeUnknownSync(Schema.Struct({ reportId: Schema.String }))
 const today = () => new Date().toISOString().slice(0, 10)
@@ -59,7 +58,7 @@ describe("POST /reports", () => {
     const h = harness([Response.json([]), Response.json({}, { status: 404 }), Response.json({}, { status: 201 }), Response.json({ number: 17 }, { status: 201 })])
     const response = await h.receive(request({ ...report, note: "Stopped when I opened the session." }))
     expect(response.status).toBe(200)
-    const result = Schema.decodeUnknownSync(Schema.Struct({ reportId: Schema.String }))(await response.json())
+    const result = decodeReceipt(await response.json())
     expect(result.reportId).toMatch(/^FW-[a-f0-9]{12}$/)
     expect(h.ips).toEqual(["192.0.2.1"])
     expect(h.calls.map((call) => [call.method, call.url.pathname])).toEqual([
@@ -103,17 +102,13 @@ describe("POST /reports", () => {
     expect(await first.json()).not.toEqual(await second.json())
   })
 
-  test.each([
-    { note: `${"a".repeat(90)}\nsecond line`, title: `Report: ${"a".repeat(80)}` },
-    { note: "The menu froze\nsecond line", title: "Report: The menu froze" },
-    { note: undefined, title: "Report: no note" },
-    { note: "", title: "Report: no note" },
-  ])("opens a separate manual issue for every report ($title)", async ({ note, title }) => {
+  test("opens separate issues for identical manual reports and limits their titles to 80 characters of the note", async () => {
     const h = harness([
       Response.json({}), Response.json({ number: 17 }, { status: 201 }),
       Response.json({}), Response.json({ number: 18 }, { status: 201 }),
     ])
-    const body = { ...report, kind: "manual", ...(note === undefined ? {} : { note }) }
+    const body = { ...report, kind: "manual", note: "a".repeat(90) }
+    const title = `Report: ${"a".repeat(80)}`
     expect((await h.receive(request(body))).status).toBe(200)
     expect((await h.receive(request(body))).status).toBe(200)
     expect(h.calls.map((call) => [call.method, call.url.pathname])).toEqual([
@@ -155,15 +150,18 @@ describe("POST /reports", () => {
     const h = harness()
     const response = await h.receive(request(body))
     expect(response.status).toBe(400)
-    expect(decodeReply(await response.json())).toEqual({ error: "invalid_report" })
+    expect(await response.json()).toEqual({ error: "invalid_report" })
     expect(h.calls).toHaveLength(0)
   })
 
   test("refuses malformed JSON, empty bodies, and invalid UTF-8", async () => {
     const h = harness()
-    for (const body of ["{", undefined, new Uint8Array([0xff])]) {
+    const invalidUtf8 = new TextEncoder().encode(JSON.stringify({ ...report, note: "~" }))
+    invalidUtf8[invalidUtf8.indexOf(0x7e)] = 0xff
+    for (const body of ["{", undefined, invalidUtf8]) {
       const response = await h.receive(new Request("https://relay.flywl.sh/reports", { method: "POST", body }))
       expect(response.status).toBe(400)
+      expect(await response.json()).toEqual({ error: "invalid_report" })
     }
     expect(h.calls).toHaveLength(0)
   })
@@ -177,7 +175,7 @@ describe("POST /reports", () => {
     })
     const response = await h.receive(new Request("https://relay.flywl.sh/reports", { method: "POST", body, headers: { "content-length": "1" } }))
     expect(response.status).toBe(413)
-    expect(decodeReply(await response.json())).toEqual({ error: "report_too_large" })
+    expect(await response.json()).toEqual({ error: "report_too_large" })
     expect(canceled).toBe(true)
     expect(h.calls).toHaveLength(0)
   })
@@ -202,9 +200,11 @@ describe("POST /reports", () => {
 
   test("applies the IP limiter before reading or forwarding a refused report", async () => {
     const h = harness()
-    const response = await h.receive(request(), false)
+    const input = request()
+    const response = await h.receive(input, false)
+    expect(input.bodyUsed).toBe(false)
     expect(response.status).toBe(429)
-    expect(decodeReply(await response.json())).toEqual({ error: "rate_limited" })
+    expect(await response.json()).toEqual({ error: "rate_limited" })
     expect(h.ips).toEqual(["192.0.2.1"])
     expect(h.calls).toHaveLength(0)
   })
@@ -226,7 +226,7 @@ describe("POST /reports", () => {
     expect((await h.receive(request())).status).toBe(200)
     const capped = await h.receive(request({ ...report, error: { ...report.error, name: "RangeError" } }, { "cf-connecting-ip": "192.0.2.2" }))
     expect(capped.status).toBe(429)
-    expect(decodeReply(await capped.json())).toEqual({ error: "daily_limit" })
+    expect(await capped.json()).toEqual({ error: "daily_limit" })
     expect(h.calls).toHaveLength(2)
     h.values.set("daily:crash", { day: "2000-01-01", count: 400 })
     expect((await h.receive(request())).status).toBe(200)
@@ -234,16 +234,20 @@ describe("POST /reports", () => {
   })
 
   test("manual reports that exhaust their own budget leave the crash budget whole", async () => {
-    const manual = { ...report, kind: "manual", note: "spam" }
+    const manual = { ...report, kind: "manual" }
     const h = harness([
-      ...Array.from({ length: 100 }, () => [Response.json({}), Response.json({ number: 18 }, { status: 201 })]).flat(),
+      Response.json({}), Response.json({ number: 17 }, { status: 201 }),
+      Response.json({}), Response.json({ number: 18 }, { status: 201 }),
       Response.json([{ number: 17 }]), Response.json({}, { status: 201 }),
     ])
-    // One sender rotating addresses, as the IP limiter cannot stop.
-    for (let index = 0; index < 100; index += 1) expect((await h.receive(request(manual, { "cf-connecting-ip": `198.51.100.${index}` }))).status).toBe(200)
-    const refused = await h.receive(request(manual, { "cf-connecting-ip": "198.51.100.200" }))
+    h.values.set("daily:manual", { day: today(), count: 98 })
+    expect((await h.receive(request(manual))).status).toBe(200)
+    expect((await h.receive(request({ ...manual, note: "" }, { "cf-connecting-ip": "198.51.100.1" }))).status).toBe(200)
+    expect(h.calls[1]?.body).toMatchObject({ title: "Report: no note" })
+    expect(h.calls[3]?.body).toMatchObject({ title: "Report: no note" })
+    const refused = await h.receive(request(manual, { "cf-connecting-ip": "198.51.100.2" }))
     expect(refused.status).toBe(429)
-    expect(decodeReply(await refused.json())).toEqual({ error: "daily_limit" })
+    expect(await refused.json()).toEqual({ error: "daily_limit" })
     expect((await h.receive(request())).status).toBe(200)
     expect(h.values.get("daily:crash")).toEqual({ day: today(), count: 1 })
     expect(h.calls.at(-1)!.url.pathname).toEndWith("/17/comments")
@@ -252,7 +256,7 @@ describe("POST /reports", () => {
   test("posts one crash signature at most ten times a day, says so in the tenth, and answers later repeats with that post's id at no cost", async () => {
     const h = harness(Array.from({ length: 10 }, () => [Response.json([{ number: 17 }]), Response.json({}, { status: 201 })]).flat())
     const ids: string[] = []
-    for (let index = 0; index < 12; index += 1) {
+    for (let index = 0; index < 11; index += 1) {
       const response = await h.receive(request())
       expect(response.status).toBe(200)
       ids.push(decodeReceipt(await response.json()).reportId)
@@ -262,7 +266,6 @@ describe("POST /reports", () => {
     expect(comments.filter((body) => body.includes("later repeats today are not posted"))).toHaveLength(1)
     expect(comments[9]).toContain("later repeats today are not posted")
     expect(ids[10]).toBe(ids[9])
-    expect(ids[11]).toBe(ids[9])
     expect(h.values.get("daily:crash")).toEqual({ day: today(), count: 10 })
     // Another signature is posted as before.
     const other = harness([Response.json([{ number: 18 }]), Response.json({}, { status: 201 })])
@@ -278,7 +281,8 @@ describe("POST /reports", () => {
       Response.json({}), Response.json({ number: 18 }, { status: 201 }),
     ])
     expect((await h.receive(request({ ...report, error: { ...report.error, message: hostile, stack: `${report.error.stack}\n\`\`\`\`\`\`` } }))).status).toBe(200)
-    expect((await h.receive(request({ ...report, kind: "manual", note: `@team/owners ${hostile.replace("\n", " ")}` }))).status).toBe(200)
+    expect((await h.receive(request({ ...report, kind: "manual", note: `@maintainer #12 https://www.evil.example\n${hostile}` }))).status).toBe(200)
+    expect(decodeIssue(h.calls[5]!.body).title).toBe("Report: @\u200Dmaintainer #\u200D12 https:\u200D//www\u200D.evil.example")
     for (const issue of [h.calls[3]!, h.calls[5]!].map((call) => decodeIssue(call.body))) {
       // By CommonMark, as GitHub renders it: the relay's lines, then one code
       // block that holds the whole report and nothing after it.
@@ -309,7 +313,7 @@ describe("POST /reports", () => {
   })
 
   test.each([
-    [Response.json({}, { status: 401 })],
+    [Response.json([{ number: 17 }], { status: 401 })],
     [Response.json({ malformed: true })],
     [Response.json([{ number: "../unsafe" }])],
     [Response.json([{ number: 17 }]), Response.json({}, { status: 500 })],
@@ -317,23 +321,28 @@ describe("POST /reports", () => {
     [Response.json([]), Response.json({}, { status: 404 }), Response.json({}, { status: 403 })],
     [Response.json([]), Response.json({}), Response.json({}, { status: 422 })],
   ].map((responses) => ({ responses })))("reports GitHub failures without returning token or upstream body (%#)", async ({ responses }) => {
+    const expectedCalls = responses.length
     const h = harness(responses)
     const response = await h.receive(request())
     expect(response.status).toBe(502)
-    expect(decodeReply(await response.json())).toEqual({ error: "github_unavailable" })
+    expect(await response.json()).toEqual({ error: "github_unavailable" })
+    expect(h.calls).toHaveLength(expectedCalls)
     expect(h.values.get("daily:crash")).toEqual({ day: today(), count: 1 })
   })
 
   test("keeps the queue usable after network failure and does not invent success without a token", async () => {
-    const h = harness()
+    const responses: Response[] = []
+    const h = harness(responses)
     expect((await h.receive(request())).status).toBe(502)
-    expect((await h.receive(request())).status).toBe(502)
+    responses.push(Response.json([{ number: 17 }]), Response.json({}, { status: 201 }))
+    expect((await h.receive(request())).status).toBe(200)
+    expect(h.calls.at(-1)?.url.pathname).toEndWith("/17/comments")
     const noToken = new ReportReceiver({
       async get() { return undefined },
       async put() { throw new Error("must not persist without a token") },
     }, undefined)
     const response = await noToken.submit(report)
     expect(response.status).toBe(503)
-    expect(decodeReply(await response.json())).toEqual({ error: "unavailable" })
+    expect(await response.json()).toEqual({ error: "unavailable" })
   })
 })

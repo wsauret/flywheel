@@ -6,17 +6,18 @@ import {
 } from "../../../../src/workflows/schema/artifact-contracts.js";
 
 describe("artifact contract codecs", () => {
-  it("normalizes transient frontmatter forms to exact canonical contracts", () => {
-    for (const authored of ["review", { id: "review", lifetime: "transient" }, { id: "review", lifetime: "transient", supersedes: [] }]) {
-      const decoded = Schema.decodeUnknownSync(ArtifactContractsFrontmatterSchema)([authored]);
-      expect(decoded).toEqual([{ id: "review", lifetime: "transient" }]);
-      expect(Schema.encodeSync(ArtifactContractsFrontmatterSchema)(decoded)).toEqual(["review"]);
-    }
-  });
-
-  it("accepts canonical durable frontmatter contracts", () => {
-    const writes: typeof ArtifactContractsFrontmatterSchema.Type = [{ id: "reviewed-plan", lifetime: "durable", supersedes: ["plan"] }];
-    expect(Schema.decodeUnknownSync(ArtifactContractsFrontmatterSchema)(writes)).toEqual(writes);
+  it("round-trips durable writes and normalizes transient forms to bare ids", () => {
+    const durable = { id: "plan", lifetime: "durable", supersedes: ["draft"] } as const;
+    const decoded = Schema.decodeUnknownSync(ArtifactContractsFrontmatterSchema)([
+      "review", { id: "notes", lifetime: "transient" }, { id: "report", lifetime: "transient", supersedes: [] }, durable,
+    ]);
+    expect(decoded).toEqual([
+      { id: "review", lifetime: "transient" },
+      { id: "notes", lifetime: "transient" },
+      { id: "report", lifetime: "transient" },
+      durable,
+    ]);
+    expect(Schema.encodeSync(ArtifactContractsFrontmatterSchema)(decoded)).toEqual(["review", "notes", "report", durable]);
   });
 
   it.each([

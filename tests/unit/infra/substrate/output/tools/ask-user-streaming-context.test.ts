@@ -109,10 +109,13 @@ describe("ask_user streaming context", () => {
     });
   });
 
-  test("keeps only the provisional identity without context", () => {
+  test("without context the provisional row becomes one question with the same identity", () => {
     const projector = new OutputProjector({ executionCwd: "/workspace" });
     const parser = new RuntimeEventProjector(projector);
     parser.dispatch(assistantEvent([{ type: "tool_use", id: "ask-no-context", name: "ask_user", input: {} }]));
+    expect(projector.getBlocks()).toEqual([
+      expect.objectContaining({ kind: "tool", id: "ask-no-context", presentation: { name: "Ask User", detail: "" } }),
+    ]);
     parser.dispatch(toolInputCompleteEvent("ask-no-context", "ask_user", {
       question: "Continue?",
       options: ["Yes", "No"],
@@ -120,6 +123,15 @@ describe("ask_user streaming context", () => {
 
     expect(projector.getBlocks()).toEqual([
       expect.objectContaining({ kind: "tool", id: "ask-no-context", status: "streaming" }),
+    ]);
+    projector.apply({
+      type: "push-question",
+      toolUseId: "ask-no-context",
+      questions: [{ question: "Continue?", choices: [], multiSelect: false }],
+      timestamp: 1,
+    });
+    expect(projector.getBlocks()).toEqual([
+      expect.objectContaining({ kind: "question", toolUseId: "ask-no-context" }),
     ]);
   });
 });

@@ -15,7 +15,7 @@ afterEach(() => {
 })
 
 describe("contained notify", () => {
-  test("a refusing channel records once, counts the repeats until a delivery lands, and never rejects", async () => {
+  test("contains delivery failures and reports repeat counts separately at recovery and shutdown", async () => {
     let refusing = true
     const contained = containNotifyFailures(async () => { if (refusing) throw new Error("Notification capacity exceeded") })
 
@@ -33,16 +33,10 @@ describe("contained notify", () => {
     refusing = true
     await contained.notify(episode)
     expect(records.map(({ message }) => message).at(-1)).toBe("notification delivery failed")
+    await contained.notify(episode)
+    contained.end()
     expect(JSON.stringify(records)).not.toContain(secret)
-    contained.end()
-  })
-
-  test("shutdown reports the repeats still counted", async () => {
-    const contained = containNotifyFailures(async () => { throw new Error("notification admission is closed") })
-    await contained.notify(episode)
-    await contained.notify(episode)
-    contained.end()
-    expect(records.map(({ message, fields }) => [message, fields?.count])).toEqual([
+    expect(records.slice(2).map(({ message, fields }) => [message, fields?.count])).toEqual([
       ["notification delivery failed", undefined],
       ["notification delivery failed again", 1],
     ])

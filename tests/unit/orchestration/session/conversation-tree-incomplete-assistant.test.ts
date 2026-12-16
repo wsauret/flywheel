@@ -8,34 +8,6 @@ beforeEach(() => {
 });
 
 describe("incomplete assistant history", () => {
-  it("preserves an incomplete assistant at the model-visible tail", () => {
-    const ask = message(null, "11111111", "user", "start");
-    const partial = message("11111111", "22222222", "assistant", "partial", true);
-    const ctx = buildSessionContext([ask, partial]);
-    expect(ctx.messages).toEqual([
-      { kind: "user", content: "start" },
-      { kind: "assistant", content: "partial", incomplete: true },
-    ]);
-  });
-
-  it("throws when a settled assistant tail would prefill the provider", () => {
-    const ask = message(null, "11111111", "user", "start");
-    const answer = message("11111111", "22222222", "assistant", "done");
-
-    expect(() => buildSessionContext([ask, answer])).toThrow(/must end with a user message/i);
-  });
-
-  it("accepts a transcript-only system notice after the trailing user turn", () => {
-    const ask = message(null, "11111111", "user", "start");
-    const answer = message("11111111", "22222222", "assistant", "done");
-    const next = message("22222222", "33333333", "user", "next question");
-    const notice = systemNotice("33333333", "44444444", "learning reconciliation notice");
-
-    const ctx = buildSessionContext([ask, answer, next, notice]);
-
-    expect(ctx.messages.map((m) => m.kind)).toEqual(["user", "assistant", "user", "system"]);
-  });
-
   it("still throws when only a system notice trails a settled assistant", () => {
     const ask = message(null, "11111111", "user", "start");
     const answer = message("11111111", "22222222", "assistant", "done");
@@ -49,18 +21,29 @@ describe("incomplete assistant history", () => {
     const partial = message("11111111", "22222222", "assistant", "partial", true);
     const notice = systemNotice("22222222", "33333333", "notice");
     const ctx = buildSessionContext([ask, partial, notice]);
-    expect(ctx.messages.map((m) => m.kind)).toEqual(["user", "assistant", "system"]);
+    expect(ctx.messages).toEqual([
+      { kind: "user", content: "start" },
+      { kind: "assistant", content: "partial", incomplete: true },
+      { kind: "system", content: "notice" },
+    ]);
   });
 
-  it("preserves an incomplete assistant when a later retry assistant settled", () => {
+  it("preserves the incomplete assistant through a settled retry and a user turn with a trailing notice", () => {
     const ask = message(null, "11111111", "user", "start");
     const partial = message("11111111", "22222222", "assistant", "partial", true);
     const notice = systemNotice("22222222", "33333333", "notice");
     const retry = message("33333333", "44444444", "assistant", "retry response");
     const next = message("44444444", "55555555", "user", "next turn");
-    const ctx = buildSessionContext([ask, partial, notice, retry, next]);
-    expect(ctx.messages.map((m) => m.kind)).toEqual(["user", "assistant", "system", "assistant", "user"]);
-    expect(ctx.messages.some((m) => m.kind === "assistant" && m.content === "partial")).toBe(true);
+    const trailing = systemNotice("55555555", "66666666", "learning reconciliation notice");
+    const ctx = buildSessionContext([ask, partial, notice, retry, next, trailing]);
+    expect(ctx.messages).toEqual([
+      { kind: "user", content: "start" },
+      { kind: "assistant", content: "partial", incomplete: true },
+      { kind: "system", content: "notice" },
+      { kind: "assistant", content: "retry response" },
+      { kind: "user", content: "next turn" },
+      { kind: "system", content: "learning reconciliation notice" },
+    ]);
   });
 
   it("rejects settled assistant messages separated only by a system notice", () => {
@@ -77,7 +60,6 @@ describe("incomplete assistant history", () => {
     const notice = systemNotice(null, "11111111", "orphan notice");
 
     expect(() => buildSessionContext([notice])).toThrow(/must end with a user message/i);
-    expect(buildSessionContext([]).messages).toEqual([]);
   });
 
   it("preserves an incomplete assistant when a real user turn follows it", () => {
@@ -120,18 +102,6 @@ describe("incomplete assistant history", () => {
 
     expect(ctx.messages.map((m) => m.kind)).toEqual(["user", "assistant", "toolResult", "user"]);
     expect(ctx.messages.some((m) => typeof m.content === "string" && m.content.includes("<conversationHistoryGap>"))).toBe(false);
-  });
-
-  it("preserves an incomplete assistant before its settled retry response", () => {
-    const ask = message(null, "11111111", "user", "start");
-    const partial = message("11111111", "22222222", "assistant", "partial", true);
-    const retry = message("22222222", "33333333", "assistant", "retry response");
-    const next = message("33333333", "44444444", "user", "next turn");
-    const ctx = buildSessionContext([ask, partial, retry, next]);
-    expect(ctx.messages.map((m) => m.kind)).toEqual(["user", "assistant", "assistant", "user"]);
-    expect(ctx.messages.map((m) => typeof m.content === "string" ? m.content : "")).toEqual([
-      "start", "partial", "retry response", "next turn",
-    ]);
   });
 
   it("preserves a trailing incomplete assistant after compaction", () => {

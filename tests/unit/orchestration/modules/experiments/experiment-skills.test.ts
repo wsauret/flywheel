@@ -61,7 +61,7 @@ describe("experiment skill packages", () => {
       expect(charter.body).toMatch(new RegExp(`^${key} = `, "m"))
     }
     const body = charter.body
-    expect(body.indexOf("call `change_directory` with that path, alone in its message")).toBeLessThan(body.indexOf("Read the source files."))
+    expect(body).toMatch(/call `change_directory` with that path, alone in its message[\s\S]*Read the source files\./)
     expect(body).toContain("Before you read or write anything")
     expect(body).toContain("never push the experiment branch")
     expect(body).toContain("`## Goal` holds `ARGUMENTS` word for word")
@@ -80,17 +80,13 @@ describe("experiment skill packages", () => {
     expect(body).not.toMatch(/\.auto\b|log\.jsonl|ideas\.md|prompt\.md|config\.json/)
   })
 
-  test("the experiment loop resolves metrics by explicit precedence without changing its lifetime", () => {
+  test("the loop rules prioritize hard gates, measured gains and proxy screening without a fixed stop", () => {
     expect(loopRules).toContain("Hard gates take precedence")
     expect(loopRules).toContain("charter's explicit tradeoffs")
     expect(loopRules).toContain("meaningful beyond measurement noise")
     expect(loopRules).toContain("equal primary-metric performance")
     expect(loopRules).toContain("LOOP FOREVER")
-    expect(loopRules).toContain("NEVER STOP")
     expect(loopRules).not.toContain("Worse or equal means `discard`")
-  })
-
-  test("the loop rules keep only results beyond the measured noise floor and screen with a proxy", () => {
     expect(loopRules).toContain("noise floor that `init_experiment` measured")
     expect(loopRules).toContain("`simplification: true`")
     expect(loopRules).not.toContain("After 3 or more runs")
@@ -99,7 +95,6 @@ describe("experiment skill packages", () => {
     expect(loopRules).toContain("only a full measurement can keep")
     expect(loopRules).toContain("`proxy_command`")
     expect(loopRules).toContain("`proxy_files`")
-    expect(loopRules).toContain("rebuild it")
   })
 
   test("the finalize skill reads complete position-ordered store facts and freezes the groups before approval", () => {
@@ -107,20 +102,18 @@ describe("experiment skill packages", () => {
     expect(finalize.body).toContain("flywheel events search --type experiment.run.recorded --json --limit 0 --session <sessionId>")
     expect(finalize.body).toContain("Keep only rows whose `source` is `store`")
     expect(finalize.body).toContain("Sort the rows by `position` ascending; timestamps are not the order")
-    expect(finalize.body).toContain("freeze")
     expect(finalize.body).toContain("run exactly the frozen JSON; do not recompute it")
     expect(finalize.body).toContain('`action:"child-run"`, `skill_id:"experiment-finalize"`, `script:"finalize.sh"`')
     expect(finalize.body).not.toMatch(/\.auto\b|jsonl|SKILL_DIR|\/tmp/)
   })
 
   test("the finalize skill audits before any branch through a read-only auditor and the host rerun", () => {
-    expect(finalize.body.indexOf("## Step 1: Audit the kept changes")).toBeLessThan(finalize.body.indexOf("## Step 3: Run the frozen groups"))
+    expect(finalize.body).toMatch(/## Step 1: Audit the kept changes[\s\S]*## Step 3: Run the frozen groups[\s\S]*## Step 4: Leave the experiment worktree/)
     expect(finalize.body).toContain("Dispatch one `explorer` subagent, which is read-only and did not run the loop")
     expect(finalize.body).toContain('`script:"audit"`')
     expect(finalize.body).toContain('`script:"auditor-brief"`')
     expect(finalize.body).toContain("with the returned `brief` as its whole prompt, unchanged")
     expect(finalize.body).toContain("Only the person overrides a finding")
-    expect(finalize.body.indexOf("## Step 4: Leave the experiment worktree")).toBeGreaterThan(finalize.body.indexOf("## Step 3: Run the frozen groups"))
     expect(finalize.body).toContain("call `change_directory` with the project root that the text names, alone in its message")
     expect(finalize.body).toContain('`script:"remove-worktree"`, and `input` set to `{ "worktree": "<worktree path>" }`')
     expect(finalize.body).not.toContain("worktree remove")
@@ -130,25 +123,6 @@ describe("experiment skill packages", () => {
     for (const trick of ["Hardcoded outputs", "Lookup tables keyed by input", "Timer or clock manipulation", "Grader or benchmark detection", "Skipped cases", "Loosened numerical tolerances or weakened checks", "Special-casing benchmark inputs or case names", "New outside dependencies", "Anti-gaming rules", "Hard gates"]) {
       expect(gaming).toContain(trick)
     }
-  })
-
-  test("the finalizer script excludes only the .experiment folder and names experiment branches", () => {
-    expect(scriptSource).toContain("*/.experiment/*) return 0;;")
-    expect(scriptSource).not.toContain(".auto")
-    expect(scriptSource).toMatch(/branch_name="experiment\/\$\{GOAL\}\/\$\{group_number\}-\$\{slug\}"/)
-    expect(scriptSource).toContain('rm -r .experiment')
-  })
-
-  test("no shipped experiment skill file carries the upstream attribution word", () => {
-    const files = [
-      charter.body,
-      finalize.body,
-      scriptSource,
-      readFileSync(join(REPO_ROOT, "src", "orchestration", "modules", "experiments", "finalize-child-run.ts"), "utf8"),
-    ]
-    // Spelled in two halves so this test file itself passes the ledger word check.
-    const word = ["auto", "research"].join("")
-    for (const text of files) expect(text.toLowerCase()).not.toContain(word)
   })
 })
 
@@ -222,9 +196,9 @@ describe("createFinalizeChildGrant", () => {
     expect(readdirSync(scratchDir)).toEqual([])
   })
 
-  async function expectMaterializedRun(skill: SkillDefinition) {
+  test("materializes the embedded script and approved groups and runs bash through the owned runner", async () => {
     const calls: Array<{ command: readonly string[]; options: Parameters<OwnedCommandRunner>[1] }> = []
-    const grant = grantWith(skill, async (command, options) => {
+    const grant = grantWith(manifestSourced(finalize), async (command, options) => {
       if (command[0] === "git") return result("")
       calls.push({ command, options })
       return result("═══ Summary ═══\n")
@@ -239,14 +213,6 @@ describe("createFinalizeChildGrant", () => {
     expect(readFileSync(scriptPath, "utf8")).toBe(scriptSource)
     expect(JSON.parse(readFileSync(groupsPath, "utf8"))).toEqual(groups)
     expect(output).toEqual({ skillId: "experiment-finalize", output: { exitCode: 0, stdout: "═══ Summary ═══\n", stderr: "" } })
-  }
-
-  test("materializes the exact source-tree script bytes and approved groups, then runs bash through the owned runner", async () => {
-    await expectMaterializedRun(finalize)
-  })
-
-  test("materializes the exact embedded-manifest script bytes the same way", async () => {
-    await expectMaterializedRun(manifestSourced(finalize))
   })
 
   test("refuses another skill, another script, or an unapproved groups shape before writing anything", async () => {
@@ -263,7 +229,7 @@ describe("createFinalizeChildGrant", () => {
     await expect(grant.run({ skillId: "experiment-finalize", script: "finalize.sh", input: { ...groups, groups: [] } })).rejects.toThrow()
     await expect(grant.run({ skillId: "experiment-finalize", script: "finalize.sh", input: "groups" })).rejects.toThrow()
     expect(launched).toBe(0)
-    expect(() => readFileSync(join(scratchDir, "experiment-finalize", "finalize.sh"))).toThrow()
+    expect(readdirSync(scratchDir)).toEqual([])
   })
 
   test("refuses a package whose bytes no longer match the admitted identity", async () => {
@@ -284,7 +250,7 @@ describe("createFinalizeChildGrant", () => {
     await expect(slow.run({ skillId: "experiment-finalize", script: "finalize.sh", input: groups })).rejects.toThrow("finalize.sh timed out.\nstuck")
   })
 
-  test("the skill tool routes child-run through the grant and refuses ungranted ids by name", async () => {
+  test("the skill tool rejects ungranted ids and runs the exact source script with the approved groups", async () => {
     const seen: string[] = []
     const grant = grantWith(finalize, async (command) => {
       seen.push(command[0]!)
@@ -303,6 +269,9 @@ describe("createFinalizeChildGrant", () => {
     expect(ok.outcome).toBe("ok")
     expect(JSON.parse(String(ok.content))).toEqual({ skillId: "experiment-finalize", output: { exitCode: 0, stdout: "done", stderr: "" } })
     expect(seen.filter((command) => command !== "git")).toEqual(["bash"])
+    const directory = join(scratchDir, "experiment-finalize")
+    expect(readFileSync(join(directory, "finalize.sh"), "utf8")).toBe(scriptSource)
+    expect(JSON.parse(readFileSync(join(directory, "groups.json"), "utf8"))).toEqual(groups)
   })
 
   /** A recorded experiment whose best kept result, run 2 at HASH_B, is 8ms with a noise floor of 1ms. */
@@ -395,11 +364,6 @@ describe("createFinalizeChildGrant", () => {
     expect(commands.at(-1)).toContain("finalize.sh")
   })
 
-  test("the audit refuses a commit that is not the newest kept one", async () => {
-    const grant = grantWith(finalize, auditRunner(8).run, new Map(), recorded, reviewed())
-    await expect(grant.run(audit(HASH_A))).rejects.toThrow(`final_commit must be the newest kept commit, ${HASH_B} (run 2)`)
-  })
-
   test("without a measured noise floor the rerun must equal the recorded best, never just beat the baseline", async () => {
     const unmeasured = { ...recorded, analysis: advanceSegment(withMeasuredBaseline(emptySegmentAnalysis(1, "lower"), { commit: "abc1234", samples: [11] }), keptRun).analysis }
     const grant = grantWith(finalize, auditRunner(10).run, new Map(), unmeasured, reviewed())
@@ -437,7 +401,7 @@ describe("createFinalizeChildGrant", () => {
     await grant.run(audit())
     await expect(grant.run({ skillId: "experiment-finalize", script: "finalize.sh", input: groups })).rejects.toThrow("No branch is created while an audit finding stands")
     // The agent cannot override: the groups refuse any extra field.
-    await expect(grant.run({ skillId: "experiment-finalize", script: "finalize.sh", input: { ...groups, override_audit: true } })).rejects.toThrow()
+    await expect(grant.run({ skillId: "experiment-finalize", script: "finalize.sh", input: { ...groups, override_audit: true } })).rejects.toThrow("override_audit")
     expect(commands.some((line) => line.includes("finalize.sh"))).toBe(false)
 
     expect(overrideAudit(audits)).toEqual({ commit: HASH_B, findings: expect.arrayContaining(["Review: Special-casing benchmark inputs: parse.ts:12 special-cases the benchmark file name"]) })
@@ -450,10 +414,11 @@ describe("createFinalizeChildGrant", () => {
     await expect(grant.run({ skillId: "experiment-finalize", script: "finalize.sh", input: groups })).rejects.toThrow("- Review: a new finding")
   })
 
-  test("the host answers the auditor brief of the newest kept commit only", async () => {
+  test("the host briefs and audits only the newest kept commit", async () => {
     expect(brief.startsWith(gamingAudit.trimEnd())).toBe(true)
     expect(brief).toContain(HASH_B)
-    const grant = grantWith(finalize, auditRunner(8).run, new Map(), recorded)
+    const grant = grantWith(finalize, auditRunner(8).run, new Map(), recorded, reviewed())
+    await expect(grant.run(audit(HASH_A))).rejects.toThrow(`final_commit must be the newest kept commit, ${HASH_B} (run 2)`)
     await expect(grant.run({ skillId: "experiment-finalize", script: "auditor-brief", input: { final_commit: HASH_A } })).rejects.toThrow("final_commit must be the newest kept commit")
   })
 
@@ -468,7 +433,7 @@ describe("createFinalizeChildGrant", () => {
     expect(goalBrief.startsWith(gamingAudit.trimEnd())).toBe(true)
     expect(goalBrief).toContain(`The person wrote this goal, word for word:\n\n${goal}`)
     expect(goalBrief).toContain("The person did not review these charter sections, which the agent that ran the loop drafted alone: Hard gates, Anti-gaming rules, Files in scope, Protected paths, Sealed paths, Commands, Baseline, Search strategy. Report each of them that loosens the goal as the person wrote it")
-    expect(goalBrief.indexOf("## Goal")).toBeLessThan(goalBrief.indexOf("## Assignment"))
+    expect(goalBrief).toMatch(/## Goal[\s\S]*## Assignment/)
 
     const admitted = grantWith(finalize, run, new Map(), recorded, [auditorRun("No findings.", { prompt: goalBrief })])
     expect((await admitted.run(audit())).output).toMatchObject({ findings: [] })

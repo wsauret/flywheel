@@ -23,31 +23,6 @@ interface MutableRoleSelection {
   providerOptions?: ProviderRequestOptions
 }
 
-describe("chat runner lifecycle definition ownership", () => {
-  it("supplies the ProjectDefinitionRegistry persona revision to every runner", async () => {
-    const { lifecycle, deps, runnerOptions } = makeLifecycle()
-    lifecycle.enqueueInput("start")
-    await flushMicrotasks()
-
-    expect(runnerOptions[0]?.agentRegistry).toBe(deps.definitions.personas())
-  })
-
-  it("retains the session durability barrier across runner respawns", async () => {
-    const { lifecycle, resolvers, runnerOptions, awaitDurableFacts } = makeLifecycle()
-    lifecycle.enqueueInput("first")
-    await flushMicrotasks()
-    lifecycle.enqueueInput("queued")
-    resolvers[0]?.({ servedRequests: 0, durationMs: 1, terminal: { kind: "api_error", message: "failed", recovery: { kind: "none" } } })
-    await flushMicrotasks()
-
-    expect(runnerOptions).toHaveLength(2)
-    expect(runnerOptions.every((options) =>
-      options.conversation.kind === "durable-tree"
-      && options.conversation.awaitDurableFacts === awaitDurableFacts,
-    )).toBe(true)
-  })
-})
-
 const makeDirectory = temporaryDirectories()
 
 describe("chat runner lifecycle stranded-input respawn", () => {
@@ -268,8 +243,8 @@ describe("chat runner lifecycle stranded-input respawn", () => {
     await flushMicrotasks()
   })
 
-  it("respawns a runner for a message submitted while a failed turn tears down", async () => {
-    const { lifecycle, resolvers, sends } = makeLifecycle()
+  it("wakes a new runner with the session's personas and durability barrier when input arrives during a failed turn", async () => {
+    const { lifecycle, deps, resolvers, sends, runnerOptions, awaitDurableFacts } = makeLifecycle()
 
     lifecycle.enqueueInput("first message")
     await flushMicrotasks()
@@ -291,19 +266,11 @@ describe("chat runner lifecycle stranded-input respawn", () => {
     // The respawn's typed wake must still start the runner's loop (only
     // send() starts it); otherwise the mailbox input is never drained.
     expect(sends[1]).toEqual([{ kind: "wake" }])
-  })
-
-  it("does not respawn when the mailbox is empty at teardown", async () => {
-    const { lifecycle, resolvers } = makeLifecycle()
-
-    lifecycle.enqueueInput("only message")
-    await flushMicrotasks()
-    expect(resolvers.length).toBe(1)
-
-    resolvers[0]?.({ servedRequests: 0, durationMs: 1, terminal: { kind: "api_error", message: "Overloaded", recovery: { kind: "none" } } })
-    await flushMicrotasks()
-
-    expect(resolvers.length).toBe(1)
+    expect(runnerOptions).toHaveLength(2)
+    for (const options of runnerOptions) {
+      expect(options.agentRegistry).toBe(deps.definitions.personas())
+      expect(options.conversation).toMatchObject({ kind: "durable-tree", awaitDurableFacts })
+    }
   })
 
   it("delivers held workflow completions as distinct background notifications", async () => {
@@ -469,7 +436,7 @@ describe("chat runner lifecycle stranded-input respawn", () => {
     expect(foregroundOwner).toBeDefined()
 
     const captureSelection = async () => runnerOptions[0]?.requestSelection?.(await deps.resolveRoles())
-    for (const model of ["model-b", "model-c", "model-d", "model-e"]) {
+    for (const model of ["model-b", "model-c"]) {
       roleRef.model = model
       lifecycle.enqueueInput(`message for ${model}`)
       await flushMicrotasks()

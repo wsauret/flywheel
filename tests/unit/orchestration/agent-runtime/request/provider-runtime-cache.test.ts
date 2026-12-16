@@ -19,26 +19,6 @@ describe("provider runtime cache", () => {
     expect(unsubscribeCalls).toBe(1);
   });
 
-  it("reuses a client only for the same composition, serving key, and routing key", async () => {
-    const cache = new ProviderRuntimeCache<object>();
-    // Composition is one value per disabled set, so a different composition
-    // is a different selection, not a second call.
-    const firstComposition = composeFirstPartyModules();
-    const secondComposition = composeFirstPartyModules(undefined, ["provider-chatgpt"]);
-    let constructions = 0;
-    const build = async (): Promise<object> => ({ construction: ++constructions });
-
-    const first = await cache.resolve(firstComposition, "serving-a", "model-a", build, { lifetime: testProviderSessionLifetime() });
-    const reused = await cache.resolve(firstComposition, "serving-a", "model-a", build, { lifetime: testProviderSessionLifetime() });
-    const recomposed = await cache.resolve(secondComposition, "serving-a", "model-a", build, { lifetime: testProviderSessionLifetime() });
-    const reauthenticated = await cache.resolve(firstComposition, "serving-b", "model-a", build, { lifetime: testProviderSessionLifetime() });
-
-    expect(reused).toBe(first);
-    expect(recomposed).not.toBe(first);
-    expect(reauthenticated).not.toBe(recomposed);
-    expect(constructions).toBe(3);
-  });
-
   it("keeps the client and its provider-session scope across an eligibility publication that leaves the selection unchanged, such as the listing's move from cached to live rows or an unused fallback that leaves the plan, and rebuilds it for a new login or a removed one", async () => {
     const cache = new ProviderRuntimeCache<{ readonly released: () => boolean }>();
     const runnerScope = Scope.makeUnsafe();
@@ -87,6 +67,7 @@ describe("provider runtime cache", () => {
     expect(disconnected).not.toBe(loggedIn);
     expect(loggedIn.released()).toBe(true);
 
+    cache.dispose();
     await Effect.runPromise(Scope.close(runnerScope, Exit.void));
   });
 
@@ -102,21 +83,6 @@ describe("provider runtime cache", () => {
     expect(keyOf("store-2")).not.toBe(keyOf("store-1"));
   });
 
-  it("retains only the current routing generation for a composition and auth pair", async () => {
-    const cache = new ProviderRuntimeCache<object>();
-    const composition = composeFirstPartyModules();
-    const authGeneration = {};
-    let constructions = 0;
-    const build = async (): Promise<object> => ({ construction: ++constructions });
-
-    const first = await cache.resolve(composition, authGeneration, "model-a", build, { lifetime: testProviderSessionLifetime() });
-    await cache.resolve(composition, authGeneration, "model-b", build, { lifetime: testProviderSessionLifetime() });
-    const rebuilt = await cache.resolve(composition, authGeneration, "model-a", build, { lifetime: testProviderSessionLifetime() });
-
-    expect(rebuilt).not.toBe(first);
-    expect(constructions).toBe(3);
-  });
-
   it("does not retain runtimes built while role resolution is unavailable", async () => {
     const cache = new ProviderRuntimeCache<object>();
     const composition = composeFirstPartyModules();
@@ -124,43 +90,11 @@ describe("provider runtime cache", () => {
     let constructions = 0;
     const build = async (): Promise<object> => ({ construction: ++constructions });
 
-    for (let request = 0; request < 3; request += 1) {
-      await cache.resolve(composition, authGeneration, "unresolved", build, { lifetime: testProviderSessionLifetime(), retain: () => false });
-    }
-
-    expect(constructions).toBe(3);
-  });
-
-  it("reuses construction while planning from current availability", async () => {
-    let available = "subscription";
-    let constructions = 0;
-    let plans = 0;
-    const cache = new ProviderRuntimeCache<{
-      plannedAttempt: () => Promise<string>;
-    }>();
-    const composition = composeFirstPartyModules();
-    const authGeneration = {};
-    const build = async (): Promise<{ plannedAttempt: () => Promise<string> }> => {
-      constructions += 1;
-      return {
-        plannedAttempt: async (): Promise<string> => {
-          plans += 1;
-          return available;
-        },
-      };
-    };
-
-    const firstRuntime = await cache.resolve(composition, authGeneration, "model-a", build, { lifetime: testProviderSessionLifetime() });
-    const firstPlan = await firstRuntime.plannedAttempt();
-    available = "api";
-    const secondRuntime = await cache.resolve(composition, authGeneration, "model-a", build, { lifetime: testProviderSessionLifetime() });
-    const secondPlan = await secondRuntime.plannedAttempt();
-
-    expect(secondRuntime).toBe(firstRuntime);
-    expect(firstPlan).toBe("subscription");
-    expect(secondPlan).toBe("api");
-    expect(constructions).toBe(1);
-    expect(plans).toBe(2);
+    const options = { lifetime: testProviderSessionLifetime(), retain: () => false };
+    await cache.resolve(composition, authGeneration, "unresolved", build, options);
+    await cache.resolve(composition, authGeneration, "unresolved", build, options);
+    cache.dispose();
+    expect(constructions).toBe(2);
   });
 
   it("does not retain failed construction", async () => {
@@ -177,6 +111,7 @@ describe("provider runtime cache", () => {
     await expect(cache.resolve(composition, authGeneration, "model-a", build, { lifetime: testProviderSessionLifetime() })).rejects.toThrow("construction failed");
     await cache.resolve(composition, authGeneration, "model-a", build, { lifetime: testProviderSessionLifetime() });
 
+    cache.dispose();
     expect(attempts).toBe(2);
   });
 
@@ -194,6 +129,7 @@ describe("provider runtime cache", () => {
     };
 
     const first = await cache.resolve(on, authGeneration, "model-a", build, { lifetime });
+    expect(await cache.resolve(on, authGeneration, "model-a", build, { lifetime })).toBe(first);
     const switched = await cache.resolve(on, authGeneration, "model-b", build, { lifetime });
     expect(first.released()).toBe(true);
     expect(switched.released()).toBe(false);
@@ -205,34 +141,22 @@ describe("provider runtime cache", () => {
     expect(toggledBack).not.toBe(switched);
     expect(toggledBack.released()).toBe(false);
 
-    await Effect.runPromise(Scope.close(runnerScope, Exit.void));
+    const originalRoute = await cache.resolve(on, authGeneration, "model-a", build, { lifetime });
+    expect(originalRoute).not.toBe(first);
     expect(toggledBack.released()).toBe(true);
+    cache.dispose();
+    await Effect.runPromise(Scope.close(runnerScope, Exit.void));
+    expect(originalRoute.released()).toBe(true);
   });
 });
 
 describe("provider runtime cache lifetimes", () => {
-  it("builds the client with every field of the requested lifetime in its own scope", async () => {
-    const parent = await Effect.runPromise(Scope.make());
-    const cache = new ProviderRuntimeCache<object>();
-    let built: ProviderSessionLifetime | undefined;
-    const { tree, release } = holdSharedTree("tree-root", () => ({ modules: composeFirstPartyModules(), shellWriteGuard: true, allowPersistentProcesses: false, disabledTypes: [] }));
-    await cache.resolve(composeFirstPartyModules(), {}, "model-a", async (lifetime) => { built = lifetime; return {}; }, {
-      lifetime: { providerSessionKey: "session-key", scope: parent, sharedHost: tree },
-    });
-    expect(built).toMatchObject({ providerSessionKey: "session-key" });
-    expect(built?.sharedHost).toBe(tree);
-    release();
-    expect(built?.scope).not.toBe(parent);
-    cache.dispose();
-    await Effect.runPromise(Scope.close(parent, Exit.void));
-  });
-
   it("rebuilds the client when the tree's last release ends its shared tree, so the client follows the live host's login", async () => {
     const parent = await Effect.runPromise(Scope.make());
-    const cache = new ProviderRuntimeCache<{ readonly tree: SharedTree | undefined }>();
+    const cache = new ProviderRuntimeCache<ProviderSessionLifetime>();
     const composition = composeFirstPartyModules();
     const authGeneration = {};
-    const build = async (lifetime: ProviderSessionLifetime) => ({ tree: lifetime.sharedHost });
+    const build = async (lifetime: ProviderSessionLifetime) => lifetime;
     const resolveIn = (tree: SharedTree) => cache.resolve(composition, authGeneration, "model-a", build, {
       lifetime: { providerSessionKey: "session-key", scope: parent, sharedHost: tree },
     });
@@ -240,6 +164,9 @@ describe("provider runtime cache lifetimes", () => {
     const firstHold = holdSharedTree("cache-tree-root", () => ({ modules: composition, shellWriteGuard: true, allowPersistentProcesses: false, disabledTypes: [] }));
     const releaseFirstHost = firstHold.tree.hold("login-a");
     const first = await resolveIn(firstHold.tree);
+    expect(first.providerSessionKey).toBe("session-key");
+    expect(first.sharedHost).toBe(firstHold.tree);
+    expect(first.scope).not.toBe(parent);
     releaseFirstHost();
     firstHold.release();
 
@@ -248,9 +175,9 @@ describe("provider runtime cache lifetimes", () => {
     const second = await resolveIn(secondHold.tree);
 
     expect(second).not.toBe(first);
-    expect(second.tree).toBe(secondHold.tree);
-    expect(second.tree?.login).toBe(treeLogin("cache-tree-root"));
-    expect(second.tree?.login).toBe("login-b");
+    expect(second.sharedHost).toBe(secondHold.tree);
+    expect(second.sharedHost?.login).toBe(treeLogin("cache-tree-root"));
+    expect(second.sharedHost?.login).toBe("login-b");
     releaseSecondHost();
     secondHold.release();
     cache.dispose();

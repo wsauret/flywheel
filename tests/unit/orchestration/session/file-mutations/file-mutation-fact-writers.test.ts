@@ -19,7 +19,7 @@ import type { InFlightPayload, InFlightWrite } from "../../../../../src/infra/su
 import type { SessionFact } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 
 describe("file mutation operation evidence", () => {
-  it.each(["string", "bytes"] as const)("redacts full %s previews before normalization and truncation without changing byte evidence", async kind => {
+  it("redacts snapshot bytes and replacement text without changing byte evidence", async () => {
     const credential = `ghp_${"SyntheticCredential".repeat(3)}`
     const keyBody = "SyntheticPrivateKeyMaterial".repeat(20)
     const unchanged = `TOKEN=${credential}\n-----BEGIN PRIVATE KEY-----\n${keyBody}\n-----END PRIVATE KEY-----\n`
@@ -40,8 +40,7 @@ describe("file mutation operation evidence", () => {
     const [prepared] = await prepareFileMutationOperation(context, [{
       change: {
         path: "/repo/config.env", displayPath: "config.env", changeKind: "modified",
-        beforeContent: kind === "string" ? before : Buffer.from(before),
-        afterContent: kind === "string" ? after : Buffer.from(after),
+        beforeContent: before, afterContent: after,
       },
       evidence: { beforeSnapshot: mutationSnapshot(before) },
     }])
@@ -63,13 +62,12 @@ describe("file mutation operation evidence", () => {
     }))
   })
 
-  it.each(["string", "bytes"] as const)("previews large %s content as the whole text previews, past a long key and long whitespace", async kind => {
+  it("previews a long key and long whitespace past the initial prefix", async () => {
     const credential = `ghp_${"SyntheticCredential".repeat(3)}`
     const keyed = `TOKEN=${credential}\n-----BEGIN PRIVATE KEY-----\n${"SyntheticPrivateKeyMaterial".repeat(4_000)}\n-----END PRIVATE KEY-----\n${"setting=value\n".repeat(5_000)}`
     const spaced = `${" \n".repeat(50_000)}alpha${"\t".repeat(90_000)}beta\n`
-    const content = (text: string) => kind === "string" ? text : Buffer.from(text)
-    const prepared = await prepareFileMutationOperation({ origin: { kind: "tool_call", toolUseId: "large-preview" } }, [keyed, spaced].map((text, index) => ({
-      change: { path: `/repo/${index}`, displayPath: `${index}`, changeKind: "created" as const, beforeContent: null, afterContent: content(text) },
+    const prepared = await prepareFileMutationOperation({ origin: { kind: "tool_call", toolUseId: "large-preview" } }, [Buffer.from(keyed), spaced].map((text, index) => ({
+      change: { path: `/repo/${index}`, displayPath: `${index}`, changeKind: "created" as const, beforeContent: null, afterContent: text },
       evidence: { beforeSnapshot: null },
     })))
     expect(prepared.map(({ fact }) => fact.payload.after?.preview)).toEqual([
@@ -78,52 +76,7 @@ describe("file mutation operation evidence", () => {
     ])
   })
 
-  it("uses the admitted snapshot without reopening the mutation pathname", async () => {
-    const prepared: unknown[] = []
-    const writer = {
-      stageSessionContentNodes: async () => {},
-      record: async () => null,
-      transaction: async (run: () => void) => { run() },
-      swapInFlight: async (_kind: string, _key: string, _expected: string | null, payload: InFlightPayload) => {
-        prepared.push(payload)
-        return true
-      },
-    }
-    const snapshot: ContainedFileSnapshot = {
-      content: Buffer.from("before"),
-      identity: "held-object",
-      linkCount: 1,
-      executable: true,
-      metadata: { kind: "posix", mode: 0o754 },
-    }
-
-    const mutations = await prepareFileMutationOperation(
-      { sessionEventWriter: writer, origin: { kind: "tool_call", toolUseId: "edit-proof" } },
-      [{
-        change: { path: "not-an-absolute-path", displayPath: "file.txt", changeKind: "modified", beforeContent: "before", afterContent: "after" },
-        evidence: { beforeSnapshot: snapshot, postconditionAccess: snapshot.metadata },
-      }],
-    )
-
-    expect(mutations[0]?.state).toMatchObject({
-      items: [{
-        precondition: { identity: "held-object", sha256: expect.any(String), access: { kind: "posix", mode: 0o754 } },
-        postcondition: { identity: { kind: "new", replaced: "held-object" }, access: { kind: "posix", mode: 0o754 } },
-      }],
-    })
-  })
-
-  it("derives executable state from publication access instead of the replaced destination", async () => {
-    const prepared: unknown[] = []
-    const writer = {
-      stageSessionContentNodes: async () => {},
-      record: async () => null,
-      transaction: async (run: () => void) => { run() },
-      swapInFlight: async (_kind: string, _key: string, _expected: string | null, payload: InFlightPayload) => {
-        prepared.push(payload)
-        return true
-      },
-    }
+  it("uses the admitted destination snapshot without reopening it and takes executable access from publication", async () => {
     const destinationSnapshot: ContainedFileSnapshot = {
       content: Buffer.from("destination"),
       identity: "destination-object",
@@ -133,15 +86,16 @@ describe("file mutation operation evidence", () => {
     }
 
     const mutations = await prepareFileMutationOperation(
-      { sessionEventWriter: writer, origin: { kind: "tool_call", toolUseId: "move-proof" } },
+      { sessionEventWriter: createRecordingFileMutationStore().writer, origin: { kind: "tool_call", toolUseId: "move-proof" } },
       [{
-        change: { path: "/physical/destination", displayPath: "destination", changeKind: "modified", beforeContent: "destination", afterContent: "source" },
+        change: { path: "not-an-absolute-path", displayPath: "destination", changeKind: "modified", beforeContent: "destination", afterContent: "source" },
         evidence: { beforeSnapshot: destinationSnapshot, postconditionAccess: { kind: "posix", mode: 0o754 } },
       }],
     )
 
     expect(mutations[0]?.state).toMatchObject({
       items: [{
+        precondition: { identity: "destination-object", sha256: expect.any(String), executable: false, access: { kind: "posix", mode: 0o600 } },
         postcondition: {
           identity: { kind: "new", replaced: "destination-object" },
           linkCount: 1,
@@ -221,16 +175,18 @@ describe("batch mutation preparation", () => {
 })
 
 describe("publication-owned mutation evidence", () => {
-  it.each(["creation", "edit", "deletion", "move"] as const)("settles each %s item with its evidence, endpoint access and cursor together", async kind => {
+  it("settles each creation, deletion and edit with its evidence and cursor before notifying observers", async () => {
     await withStore(async ({ root, store, writer, sessionId }) => {
       const source = join(root, "source.txt")
-      if (kind !== "creation") writeFileSync(source, "before\n")
-      const paths = kind === "move" ? ["destination.txt", "source.txt"] : ["source.txt"]
+      writeFileSync(source, "before\n")
+      writeFileSync(join(root, "edit.txt"), "one\ntwo\nthree\nfour\n")
+      const paths = ["destination.txt", "source.txt", "edit.txt"]
+      const replacements = new Map([["destination.txt", "before\n"], ["edit.txt", "one\nTWO\nthree\nfour\nfive\n"]])
       let settled = 0
       const outcome = await publishFileEdits({ ...mutationContext(writer), executionCwd: root }, {
         paths,
         admit: path => RetainedFileEditAuthority.admitWritable(path),
-        plan: admitted => admitted.map(entry => ({ admitted: entry, after: kind === "deletion" || (kind === "move" && entry.path === "source.txt") ? undefined : "after\n" })),
+        plan: admitted => admitted.map(entry => ({ admitted: entry, after: replacements.get(entry.path) })),
         onSettled: publication => {
           settled += 1
           const facts = mutationFacts(store, sessionId)
@@ -247,9 +203,16 @@ describe("publication-owned mutation evidence", () => {
           else expect(rows[0]?.payload).toMatchObject({ version: 3, cursor: settled })
         },
       })
+      if (outcome.status === "uncertain") throw outcome.error
       expect(outcome.status).toBe("completed")
       expect(settled).toBe(paths.length)
-      expect(existsSync(source)).toBe(kind !== "deletion" && kind !== "move")
+      expect(existsSync(source)).toBe(false)
+      expect(readFileSync(join(root, "destination.txt"), "utf8")).toBe("before\n")
+      expect(readFileSync(join(root, "edit.txt"), "utf8")).toBe("one\nTWO\nthree\nfour\nfive\n")
+      const [changed, artifact] = mutationFacts(store, sessionId).slice(-2)
+      expect(changed).toMatchObject({ type: "file.changed", payload: { changeKind: "modified" } })
+      expect(changed!.payload).not.toHaveProperty("lineStats")
+      expect(artifact).toMatchObject({ payload: { evidence: { addedLines: 2, removedLines: 1 } } })
     })
   })
 
@@ -329,22 +292,6 @@ describe("publication-owned mutation evidence", () => {
       expect(createHash("sha256").update(patch).digest("hex")).toBe(reference.sha256)
       expect(patch.toString("utf8")).toContain(`-${before}\n`)
       expect(patch.toString("utf8")).toContain(`+${after}\n`)
-    })
-  })
-
-  it("editing an existing file records no lineStats on file.changed and records addedLines and removedLines in the artifact evidence", async () => {
-    await withStore(async ({ root, store, writer, sessionId }) => {
-      writeFileSync(join(root, "source.txt"), "one\ntwo\nthree\nfour\n")
-      const outcome = await publishFileEdits({ ...mutationContext(writer), executionCwd: root }, {
-        paths: ["source.txt"],
-        admit: path => RetainedFileEditAuthority.admitWritable(path),
-        plan: admitted => admitted.map(entry => ({ admitted: entry, after: "one\nTWO\nthree\nfour\nfive\n" })),
-      })
-      expect(outcome.status).toBe("completed")
-      const [changed, artifact] = mutationFacts(store, sessionId)
-      expect(changed).toMatchObject({ type: "file.changed", payload: { changeKind: "modified" } })
-      expect(changed!.payload).not.toHaveProperty("lineStats")
-      expect(artifact).toMatchObject({ type: "file.artifact.recorded", version: 4, payload: { evidence: { addedLines: 2, removedLines: 1 } } })
     })
   })
 

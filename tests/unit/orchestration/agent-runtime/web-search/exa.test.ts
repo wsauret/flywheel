@@ -50,14 +50,17 @@ const CONTENTS_BODY = {
 };
 
 describe("exa web search provider", () => {
-  it("is available exactly when an API key is present", () => {
-    expect(createExaWebSearch(() => undefined).available()).toBe(false);
-    expect(createExaWebSearch(() => Redacted.make("k")).available()).toBe(true);
+  it("tracks API key availability without recreating the provider", () => {
+    const keys: Redacted.Redacted<string>[] = [];
+    const exa = createExaWebSearch(() => keys[0]);
+    expect(exa.available()).toBe(false);
+    keys.push(Redacted.make("k"));
+    expect(exa.available()).toBe(true);
   });
 
-  it("maps search_query to /search with domains, recency, and highlight contents", async () => {
+  it("requests filtered search highlights and opens the returned ref with lines and links", async () => {
     const seen: SeenRequest[] = [];
-    const exa = exaWith({ search: SEARCH_BODY }, seen);
+    const exa = exaWith({ search: SEARCH_BODY, contents: CONTENTS_BODY }, seen);
     const response = await exa.run({ search_query: [{ q: "alpha", domains: ["a.com"], recency: 7 }] }, { retrievalSessionId: "s1" });
     expect(seen[0]?.url).toBe("https://api.exa.ai/search");
     expect(seen[0]?.headers["x-api-key"]).toBe("test-key");
@@ -69,34 +72,22 @@ describe("exa web search provider", () => {
     expect(response.results).toHaveLength(2);
     expect(response.results[0]).toMatchObject({ refId: "search1", url: "https://a/", title: "A" });
     expect(response.results[0]?.snippet).toBe("alpha content here ... second alpha passage");
-  });
-
-  it("opens a search ref via /contents, renders lines, and lists links", async () => {
-    const exa = exaWith({ search: SEARCH_BODY, contents: CONTENTS_BODY });
-    await exa.run({ search_query: [{ q: "alpha" }] }, { retrievalSessionId: "s2" });
-    const opened = await exa.run({ open: [{ ref_id: "search1" }] }, { retrievalSessionId: "s2" });
+    const opened = await exa.run({ open: [{ ref_id: "search1" }] }, { retrievalSessionId: "s1" });
+    expect(seen[1]?.url).toBe("https://api.exa.ai/contents");
+    expect(seen[1]?.body.urls).toEqual(["https://a/"]);
     expect(opened.output).toContain("Total lines: 3");
     expect(opened.output).toContain("L1: line one has needle");
     expect(opened.output).toContain("[0] https://linked-0/");
   });
 
-  it("opens a raw URL without a prior search", async () => {
-    const exa = exaWith({ contents: CONTENTS_BODY });
-    const opened = await exa.run({ open: [{ ref_id: "https://a/" }] }, { retrievalSessionId: "s3" });
-    expect(opened.output).toContain("L0: line zero");
-  });
-
-  it("find scans the cached document and reports line numbers", async () => {
-    const exa = exaWith({ contents: CONTENTS_BODY });
-    await exa.run({ open: [{ ref_id: "https://a/" }] }, { retrievalSessionId: "s4" });
-    const found = await exa.run({ find: [{ ref_id: "view1", pattern: "NEEDLE" }] }, { retrievalSessionId: "s4" });
-    expect(found.output).toContain("L1: line one has needle");
-  });
-
-  it("click follows a numbered link from an opened page", async () => {
+  it("finds text and follows a numbered link from a raw URL's cached view", async () => {
     const seen: SeenRequest[] = [];
     const exa = exaWith({ contents: CONTENTS_BODY }, seen);
-    await exa.run({ open: [{ ref_id: "https://a/" }] }, { retrievalSessionId: "s5" });
+    const opened = await exa.run({ open: [{ ref_id: "https://a/" }] }, { retrievalSessionId: "s5" });
+    expect(opened.output).toContain("L0: line zero");
+    const found = await exa.run({ find: [{ ref_id: "view1", pattern: "NEEDLE" }] }, { retrievalSessionId: "s5" });
+    expect(found.output).toContain("L1: line one has needle");
+    expect(seen).toHaveLength(1);
     await exa.run({ click: [{ ref_id: "view1", id: 1 }] }, { retrievalSessionId: "s5" });
     const clickFetch = seen.at(-1);
     expect(clickFetch?.url).toBe("https://api.exa.ai/contents");
@@ -105,17 +96,17 @@ describe("exa web search provider", () => {
 
   it("refuses an unknown ref with an actionable error", async () => {
     const exa = exaWith({ contents: CONTENTS_BODY });
-    expect(exa.run({ open: [{ ref_id: "search99" }] }, { retrievalSessionId: "s6" })).rejects.toThrow('unknown ref_id "search99"');
+    await expect(exa.run({ open: [{ ref_id: "search99" }] }, { retrievalSessionId: "s6" })).rejects.toThrow('unknown ref_id "search99"');
   });
 
   it("maps a rejected key to a clear error", async () => {
     const exa = exaWith({ status: 401 });
-    expect(exa.run({ search_query: [{ q: "x" }] }, { retrievalSessionId: "s7" })).rejects.toThrow("Exa API key was rejected");
+    await expect(exa.run({ search_query: [{ q: "x" }] }, { retrievalSessionId: "s7" })).rejects.toThrow("Exa API key was rejected");
   });
 
   it("throws on a 2xx search body without a results collection", async () => {
     const exa = exaWith({ search: { data: [] } });
-    expect(exa.run({ search_query: [{ q: "x" }] }, { retrievalSessionId: "s8" })).rejects.toThrow("without a results collection");
+    await expect(exa.run({ search_query: [{ q: "x" }] }, { retrievalSessionId: "s8" })).rejects.toThrow("without a results collection");
   });
 
   it("find on an unopened search ref fetches the page once and reuses it for click", async () => {
@@ -134,33 +125,25 @@ describe("exa web search provider", () => {
     expect(seen.at(-1)?.body.urls).toEqual(["https://linked-0/"]);
   });
 
-  it("response_length selects the returned window size", async () => {
+  it("renders different windows of a cached page without refetching", async () => {
+    const seen: SeenRequest[] = [];
     const longPage = { results: [{ url: "https://long/", title: "Long", text: Array.from({ length: 2000 }, (_, index) => `line ${index}`).join("\n") }] };
-    const exa = exaWith({ contents: longPage });
+    const exa = exaWith({ contents: longPage }, seen);
     const short = await exa.run({ open: [{ ref_id: "https://long/" }], response_length: "short" }, { retrievalSessionId: "s10" });
     expect(short.output).toContain("showing L0-L119");
-    const long = await exa.run({ open: [{ ref_id: "https://long/" }], response_length: "long" }, { retrievalSessionId: "s10" });
-    expect(long.output).toContain("showing L0-L1199");
+    const long = await exa.run({ open: [{ ref_id: "https://long/", lineno: 1 }], response_length: "long" }, { retrievalSessionId: "s10" });
+    expect(long.output).toContain("showing L1-L1200");
     const defaulted = await exa.run({ open: [{ ref_id: "https://long/" }] }, { retrievalSessionId: "s10" });
     expect(defaulted.output).toContain("showing L0-L399");
-  });
-
-  it("reopening a cached page renders without another network call", async () => {
-    const seen: SeenRequest[] = [];
-    const exa = exaWith({ contents: CONTENTS_BODY }, seen);
-    await exa.run({ open: [{ ref_id: "https://a/" }] }, { retrievalSessionId: "s11" });
-    const count = seen.length;
-    const reopened = await exa.run({ open: [{ ref_id: "https://a/", lineno: 1 }] }, { retrievalSessionId: "s11" });
-    expect(reopened.output).toContain("L1: line one has needle");
-    expect(seen.length).toBe(count);
+    expect(seen).toHaveLength(1);
   });
 });
 
 describe("web search provider selection", () => {
-  function provider(id: "chatgpt" | "exa", available: boolean, ran: string[]): WebSearchProvider {
+  function provider(id: "chatgpt" | "exa", available: () => boolean, ran: string[]): WebSearchProvider {
     return {
       id,
-      available: () => available,
+      available,
       run: async () => {
         ran.push(id);
         return { results: [] };
@@ -168,38 +151,32 @@ describe("web search provider selection", () => {
     };
   }
 
-  it("uses the preferred provider when available", async () => {
+  it("uses the preferred provider until it loses credentials, then falls back", async () => {
     const ran: string[] = [];
+    let connected = true;
     const capability = createWebSearch({
       preference: "exa",
-      providers: [provider("chatgpt", true, ran), provider("exa", true, ran)],
+      providers: [provider("chatgpt", () => true, ran), provider("exa", () => connected, ran)],
     });
     await capability.run({ search_query: [{ q: "x" }] }, { retrievalSessionId: "s" });
     expect(ran).toEqual(["exa"]);
-  });
-
-  it("falls back to the other provider when the preferred one is unavailable", async () => {
-    const ran: string[] = [];
-    const capability = createWebSearch({
-      preference: "exa",
-      providers: [provider("chatgpt", true, ran), provider("exa", false, ran)],
-    });
+    connected = false;
     expect(capability.available()).toBe(true);
     await capability.run({ search_query: [{ q: "x" }] }, { retrievalSessionId: "s" });
-    expect(ran).toEqual(["chatgpt"]);
+    expect(ran).toEqual(["exa", "chatgpt"]);
   });
 
   it("is unavailable and refuses to run when no provider has credentials", async () => {
     const capability = createWebSearch({
-      providers: [provider("chatgpt", false, []), provider("exa", false, [])],
+      providers: [provider("chatgpt", () => false, []), provider("exa", () => false, [])],
     });
     expect(capability.available()).toBe(false);
-    expect(capability.run({ search_query: [{ q: "x" }] }, { retrievalSessionId: "s" })).rejects.toThrow("no web search provider is available: connect ChatGPT or Exa in /auth");
+    await expect(capability.run({ search_query: [{ q: "x" }] }, { retrievalSessionId: "s" })).rejects.toThrow("no web search provider is available: connect ChatGPT or Exa in /auth");
   });
 
   it("names only the captured providers when it refuses to run", async () => {
-    const capability = createWebSearch({ providers: [provider("exa", false, [])] });
-    expect(capability.run({ search_query: [{ q: "x" }] }, { retrievalSessionId: "s" })).rejects.toThrow("no web search provider is available: connect Exa in /auth");
+    const capability = createWebSearch({ providers: [provider("exa", () => false, [])] });
+    await expect(capability.run({ search_query: [{ q: "x" }] }, { retrievalSessionId: "s" })).rejects.toThrow("no web search provider is available: connect Exa in /auth");
   });
 });
 

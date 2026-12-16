@@ -15,23 +15,6 @@ describe("file read ledger", () => {
     expect(lineRangeOfByteSpans(bytes, [])).toBeUndefined()
   })
 
-  it("reports unread, changed, and uncovered evidence and nothing after a full read", () => {
-    const ledger = new FileReadLedger()
-    const content = text("a\nb\nc\nd\n")
-    expect(ledger.staleness("/repo/a", content)).toEqual({ kind: "unread" })
-
-    ledger.recordRead("/repo/a", hash(content), [{ start: 1, end: 2 }], 10)
-    expect(ledger.staleness("/repo/a", content, { start: 2, end: 2 })).toBeUndefined()
-    expect(ledger.staleness("/repo/a", content, { start: 3, end: 4 })).toEqual({ kind: "uncovered", lines: { start: 3, end: 4 } })
-    expect(ledger.staleness("/repo/a", text("a\nB\nc\nd\n"), { start: 2, end: 2 })).toEqual({ kind: "changed", sincePosition: 10 })
-
-    ledger.recordRead("/repo/a", hash(content), [{ start: 3, end: 4 }], 11)
-    expect(ledger.staleness("/repo/a", content, { start: 1, end: 4 })).toBeUndefined()
-
-    ledger.recordRead("/repo/a", hash(content), "full", 12)
-    expect(ledger.staleness("/repo/a", content, { start: 1, end: 4 })).toBeUndefined()
-  })
-
   it("treats search matches as seen lines without a content hash", () => {
     const ledger = new FileReadLedger()
     const content = text("a\nb\nc\n")
@@ -41,25 +24,23 @@ describe("file read ledger", () => {
     expect(ledger.staleness("/repo/a", content, { start: 1, end: 1 })).toEqual({ kind: "uncovered", lines: { start: 1, end: 1 } })
   })
 
-  it("counts a verified publication as a full read and forgets deleted files", () => {
-    const ledger = new FileReadLedger()
-    ledger.recordPublished("/repo/a", text("new"), 3)
-    expect(ledger.staleness("/repo/a", text("new"), { start: 1, end: 1 })).toBeUndefined()
-    ledger.forget("/repo/a")
-    expect(ledger.staleness("/repo/a", text("new"))).toEqual({ kind: "unread" })
-  })
-
-  it("replaces coverage on a new fingerprint and merges only matching fingerprints", () => {
+  it("tracks coverage and version changes from first read through publication and deletion", () => {
     const ledger = new FileReadLedger()
     const before = text("a\nb\nc")
     const after = text("a\nb\nC")
+    expect(ledger.staleness("/repo/a", before)).toEqual({ kind: "unread" })
     ledger.recordRead("/repo/a", hash(before), "full", 1)
+    expect(ledger.staleness("/repo/a", before, { start: 1, end: 3 })).toBeUndefined()
     ledger.recordRead("/repo/a", hash(after), [{ start: 1, end: 1 }], 2)
+    expect(ledger.staleness("/repo/a", after, { start: 1, end: 1 })).toBeUndefined()
     expect(ledger.staleness("/repo/a", after, { start: 2, end: 2 })).toEqual({ kind: "uncovered", lines: { start: 2, end: 2 } })
     ledger.recordRead("/repo/a", hash(after), [{ start: 2, end: 3 }], 3)
     expect(ledger.staleness("/repo/a", after, { start: 1, end: 3 })).toBeUndefined()
     expect(ledger.staleness("/repo/a", before)).toEqual({ kind: "changed", sincePosition: 3 })
     ledger.recordPublished("/repo/a", before, 4)
     expect(ledger.staleness("/repo/a", after)).toEqual({ kind: "changed", sincePosition: 4 })
+    expect(ledger.staleness("/repo/a", before, { start: 1, end: 3 })).toBeUndefined()
+    ledger.forget("/repo/a")
+    expect(ledger.staleness("/repo/a", before)).toEqual({ kind: "unread" })
   })
 })

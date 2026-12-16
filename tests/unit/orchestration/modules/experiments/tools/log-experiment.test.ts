@@ -56,23 +56,7 @@ async function pending(status: PendingExperimentResult["status"] = "passed", res
   return operation
 }
 
-test("rejects keep when candidate content changed after measurement and preserves pending", async () => {
-  const state = await pending()
-  const tool = createLogExperimentTool({
-    replay: async () => snapshot,
-    operation: state,
-    captureTree: async () => "edited-tree",
-    settle: async () => { throw new Error("must not settle") },
-  })
-
-  expect(await tool.execute({ metric: 8, status: "keep", description: "stale result" }, context)).toEqual({
-    outcome: "error",
-    content: "Cannot keep experiment: candidate tree changed after measurement (measured-tree != edited-tree). Restore the captured tree before settling the pending result.",
-  })
-  expect(state.snapshot().status).toBe("pending")
-})
-
-test("refuses to settle while the chat's current directory is not the experiment worktree, and captures the tree in that worktree", async () => {
+test("settles a pending result only once and only in the experiment worktree", async () => {
   const state = await pending()
   const captured: string[] = []
   const tool = createLogExperimentTool({
@@ -88,6 +72,8 @@ test("refuses to settle while the chat's current directory is not the experiment
   })
   expect(state.snapshot().status).toBe("pending")
   expect((await tool.execute({ metric: 8, status: "discard", description: "here" }, context)).outcome).toBe("ok")
+  expect(await tool.execute({ commit: "ignored", metric: 8, status: "discard", description: "none" }, context))
+    .toEqual({ outcome: "error", content: "No experiment result is pending." })
   expect(captured).toEqual(["/worktree"])
 })
 
@@ -100,15 +86,14 @@ test("rejects keep when measurement or checks changed candidate content", async 
     settle: async () => { throw new Error("must not settle") },
   })
 
-  expect((await tool.execute({ metric: 8, status: "keep", description: "mutated" }, context)).outcome).toBe("error")
+  expect(await tool.execute({ metric: 8, status: "keep", description: "mutated" }, context)).toEqual({
+    outcome: "error",
+    content: "Cannot keep experiment: measurement or checks changed candidate content (measured-tree != checks-mutated-tree). Discard the pending result explicitly.",
+  })
   expect(state.snapshot().status).toBe("pending")
 })
 
-test("requires a pending result and refuses keep after failed checks", async () => {
-  const idleTool = createLogExperimentTool({ replay: async () => snapshot, operation: testExperimentOperation(), captureTree: async () => "measured-tree", settle: async () => {} })
-  expect(await idleTool.execute({ commit: "ignored", metric: 8, status: "discard", description: "none" }, context))
-    .toEqual({ outcome: "error", content: "No experiment result is pending." })
-
+test("refuses keep after failed checks", async () => {
   const failed = await pending("checks_failed")
   const tool = createLogExperimentTool({ replay: async () => snapshot, operation: failed, captureTree: async () => "measured-tree", settle: async () => {} })
   const response = await tool.execute({ commit: "ignored", metric: 8, status: "keep", description: "unsafe" }, context)
@@ -218,7 +203,7 @@ test("a restart after measurement refuses log without deleting or replaying the 
   const tool = createLogExperimentTool({
     replay: async () => snapshot,
     operation: createExperimentOperation({
-      dropInFlight: async () => {},
+      dropInFlight: async () => { throw new Error("must not delete checkpoint") },
       listInFlight: async () => [checkpoint],
       putInFlight: async () => { throw new Error("must not redispatch") },
       record: async () => { throw new Error("must not record") },
@@ -230,7 +215,6 @@ test("a restart after measurement refuses log without deleting or replaying the 
   expect(await tool.execute({ metric: 8, status: "discard", description: "unknown" }, context))
     .toEqual({ outcome: "error", content: experimentInterruptionMessage })
   expect(settled).toBe(false)
-  expect(checkpoint.kind).toBe(EXPERIMENT_OPERATION_KIND)
 })
 
 test("a pre-settlement tree mismatch keeps pending and refuses destructive discard", async () => {
@@ -243,7 +227,11 @@ test("a pre-settlement tree mismatch keeps pending and refuses destructive disca
     settle: async (_cwd, fact) => { settlements.push(fact.payload.status) },
   })
 
-  expect((await tool.execute({ metric: 8, status: "keep", description: "stale" }, context)).outcome).toBe("error")
+  expect(await tool.execute({ metric: 8, status: "keep", description: "stale" }, context)).toEqual({
+    outcome: "error",
+    content: "Cannot keep experiment: candidate tree changed after measurement (measured-tree != edited-tree). Restore the captured tree before settling the pending result.",
+  })
+  expect(operation.snapshot().status).toBe("pending")
   expect(await operation.blocker()).toBeUndefined()
   expect(await tool.execute({ metric: 8, status: "discard", description: "discard stale result" }, context)).toEqual({
     outcome: "error",

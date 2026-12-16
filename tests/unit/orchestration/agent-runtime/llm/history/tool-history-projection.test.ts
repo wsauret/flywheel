@@ -90,23 +90,6 @@ describe("tool history projection", () => {
     expect(serialized).toContain("completed");
   });
 
-  test.each([
-    ["edit", "edit", "apply_patch", "apply_patch"],
-    ["apply_patch", "apply_patch", "edit", "edit"],
-    ["exec", "exec", "bash", "bash"],
-  ])("lowers %s (%s) history when the current presentation is %s (%s)", (oldName, oldRegistration, currentName, currentRegistration) => {
-    const messages: ConversationMessage[] = [{
-      kind: "assistant",
-      content: [{ type: "tool_use", id: "changed", name: oldName, registrationId: oldRegistration, input: { value: "old input" } }],
-    }, result("changed", "useful result")];
-
-    const projected = project(messages, new Map([[currentName, currentRegistration]]));
-
-    expect(projected.projection).toEqual({ loweredToolUseIds: ["changed"] });
-    expect(JSON.stringify(projected.messages)).not.toContain(oldName);
-    expect(JSON.stringify(projected.messages)).toContain("useful result");
-  });
-
   test("preserves legacy calls only when historical evidence resolves to the current registration", () => {
     const legacyCall = (name: string): ConversationMessage[] => [{
       kind: "assistant",
@@ -119,35 +102,27 @@ describe("tool history projection", () => {
       .toEqual({ loweredToolUseIds: ["legacy"] });
   });
 
-  test("lowers an unresolved legacy call when no current registration exists", () => {
-    const messages: ConversationMessage[] = [{
-      kind: "assistant",
-      content: [{ type: "tool_use", id: "removed", name: "retired_tool", input: { value: "obsolete" } }],
-    }, result("removed", "useful result")];
-
-    const projected = project(messages, new Map());
-    const serialized = JSON.stringify(projected.messages);
-
-    expect(projected.projection).toEqual({ loweredToolUseIds: ["removed"] });
-    expect(serialized).not.toContain("retired_tool");
-    expect(serialized).not.toContain("obsolete");
-    expect(serialized).toContain("removed");
-    expect(serialized).toContain("useful result");
-  });
-
-  test("keeps neutral call and result linkage for parallel lowered operations", () => {
+  test("keeps parallel result links without leaking retired or unresolved legacy calls", () => {
     const messages: ConversationMessage[] = [{
       kind: "assistant",
       content: [
         { type: "tool_use", id: "operation-a", name: "exec", registrationId: "exec", input: { command: "first" } },
-        { type: "tool_use", id: "operation-b", name: "exec", registrationId: "exec", input: { command: "second" } },
+        { type: "tool_use", id: "operation-b", name: "retired_tool", input: { value: "obsolete" } },
       ],
     }, result("operation-a", "first result"), result("operation-b", "second result")];
 
-    const serialized = JSON.stringify(project(messages, new Map([["bash", "bash"]])).messages);
+    const projected = project(messages, new Map([["bash", "bash"]]));
+    const serialized = JSON.stringify(projected.messages);
 
+    expect(projected.projection).toEqual({ loweredToolUseIds: ["operation-a", "operation-b"] });
+    expect(projected.messages.slice(1)).toMatchObject([
+      { kind: "user", content: [{ text: expect.stringContaining("operation-a") }, { text: "first result" }] },
+      { kind: "user", content: [{ text: expect.stringContaining("operation-b") }, { text: "second result" }] },
+    ]);
     expect(serialized.match(/operation-a/g)).toHaveLength(2);
     expect(serialized.match(/operation-b/g)).toHaveLength(2);
+    expect(serialized).not.toContain("retired_tool");
+    expect(serialized).not.toContain("obsolete");
     expect(serialized).not.toContain("\"exec\"");
     expect(serialized).not.toContain("\"command\"");
   });

@@ -42,35 +42,42 @@ describe("chat session with agent runtime request-owned recovery", () => {
     session = null
   })
 
-  it.each(["terminal", "teardown"] as const)("keeps one local persistence transcript record when %s meets a failed durability end", async (source) => {
+  it.each(["refused save point before a provider retry", "clean exit"] as const)("keeps one local persistence transcript record when a %s meets a failed durability end", async (source) => {
     const error = new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 }, "final-result")
-    const detached = Promise.withResolvers<void>()
-    let launched = false
-    const view = captureBlocks((patch) => {
-      if (launched && patch.runnerState === "absent") detached.resolve()
-    })
+    const retryable = source !== "clean exit"
+    const failures: unknown[] = []
+    let sends = 0
+    const view = captureBlocks()
     const deps = createTestChatSessionDeps({
       sessionId: "local-refusal",
-      createAgent: () => {
-        launched = true
-        return { send() {}, abort() {}, done: Promise.resolve({ servedRequests: 0,
-          durationMs: 0,
-          terminal: source === "terminal" ? { kind: "local_persistence_error", error } : { kind: "completed" },
-        }) }
-      },
+      createAgent: () => ({
+        send() { sends++ },
+        abort() {},
+        done: Promise.resolve<AgentRunResult>({
+          servedRequests: 0, durationMs: 0,
+          terminal: retryable && sends === 0
+            ? { kind: "api_error", message: "rate limited", recovery: { kind: "at", atMs: Date.now(), hold: { kind: "rate_limit" } } }
+            : { kind: "completed" },
+        }),
+      }),
+      onTreeFailure: (err) => { failures.push(err) },
       updateEntry: view.updateEntry,
     })
-    const endTurn = deps.treeWriter.endTurn
-    deps.treeWriter.endTurn = async () => { throw error }
+    const { endTurn, flushSavePoint } = deps.treeWriter
+    if (retryable) deps.treeWriter.flushSavePoint = async () => { throw error }
+    deps.treeWriter.endTurn = async () => { throw retryable ? new PersistenceWriteRefused(error.refusal) : error }
     try {
       session = createChatSession({ onError() {}, onEnded() {} }, deps)
       await session.send("work")
-      await detached.promise
+      await session.awaitTurnSettlement()
+      if (retryable) expect(failures[0]).toBe(error)
+      expect(sends).toBe(1)
       expect(view.blocks().filter((block) => block.kind === "system").map((block) => block.message)).toEqual([
         "Local persistence limit exceeded. Flywheel could not save this operation: its encoded request is 129 bytes; the limit is 128 bytes. The file changes already settled. Their final tool result could not be saved.",
       ])
     } finally {
       deps.treeWriter.endTurn = endTurn
+      deps.treeWriter.flushSavePoint = flushSavePoint
     }
   })
 

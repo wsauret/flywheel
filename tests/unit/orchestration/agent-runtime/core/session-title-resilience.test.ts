@@ -56,14 +56,7 @@ describe("generateSessionTitle — resilience", () => {
     expect(title).toEqual({ full: "fixed title", short: "Fixed Result" })
   })
 
-  it("truncates a persistently over-limit title instead of discarding it", async () => {
-    const longTitle = "Exhaustively Long Title That Never Ever Shrinks Below The Character Budget"
-    const turn = `TITLE: ${longTitle}\nSHORT: Long`
-    const title = await titleFrom(realRunnerFactory([turn, turn, turn]))
-    expect(title).toEqual({ full: longTitle.slice(0, 46), short: "Long" })
-  })
-
-  it("records the model and title lengths but never the title text", async () => {
+  it("truncates a persistently over-limit title and logs lengths without its text", async () => {
     const longTitle = "Confidential Merger Codename Bluebird Review Of The Acquisition Terms"
     const turn = `TITLE: ${longTitle}\nSHORT: Bluebird`
     const records: DebugLogRecordInput[] = []

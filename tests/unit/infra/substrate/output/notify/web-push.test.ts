@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
 import { Redacted } from "effect";
 
 import { sendWebPush, type PushPost } from "../../../../../../src/infra/substrate/output/notify/web-push.js";
@@ -61,42 +61,33 @@ async function vapidKeys() {
   };
 }
 
-/** Sends one notification to the RFC subscription and keeps the request. */
-async function captureSend(message: { title: string; body: string; url: string }) {
-  const { keys, verify } = await vapidKeys();
-  const posted: Array<{ authorization: string; body: Uint8Array<ArrayBuffer> }> = [];
-  const post: PushPost = async (_url, init) => {
-    posted.push({ authorization: init.headers["Authorization"]!, body: init.body });
-    return new Response("", { status: 201 });
-  };
-  await sendWebPush({ subscription: RFC_8291.subscription, vapid: keys, subject: "https://flywl.sh", message, post });
-  return { keys, verify, request: posted[0]! };
-}
-
-describe("web push encryption", () => {
-  test("an encrypted payload decrypts with the subscription keys to the original message", async () => {
-    expect(await decryptAsBrowser(bytesOf(RFC_8291.body), browser)).toBe(RFC_8291.plaintext);
-    const message = { title: "Turn finished", body: RFC_8291.plaintext, url: "https://remote.flywl.sh/#session=abc" };
-    const { request } = await captureSend(message);
-    expect(JSON.parse(await decryptAsBrowser(request.body, browser))).toEqual(message);
-  });
-
-  test("refuses a payload the push service would refuse", async () => {
-    const { keys } = await vapidKeys();
-    let posts = 0;
-    const post: PushPost = async () => { posts++; return new Response("", { status: 201 }); };
-    const message = { title: "Turn finished", body: "x".repeat(4096), url: "https://remote.flywl.sh" };
-    await expect(sendWebPush({ subscription: RFC_8291.subscription, vapid: keys, subject: "https://flywl.sh", message, post })).rejects.toThrow(/at most/);
-    expect(posts).toBe(0);
-  });
+let vapid: Awaited<ReturnType<typeof vapidKeys>>;
+beforeAll(async () => {
+  vapid = await vapidKeys();
 });
 
-describe("VAPID authorization", () => {
-  test("signs a JWT for the push service origin that verifies under the public key", async () => {
+describe("web push encryption", () => {
+  test("posts one decryptable notification with a valid VAPID signature for the service origin", async () => {
+    expect(await decryptAsBrowser(bytesOf(RFC_8291.body), browser)).toBe(RFC_8291.plaintext);
+    const message = { title: "Turn finished", body: RFC_8291.plaintext, url: "https://remote.flywl.sh/#session=abc" };
+    const { keys, verify } = vapid;
+    const posted: Parameters<PushPost>[] = [];
+    const post: PushPost = async (...args) => {
+      posted.push(args);
+      return new Response("", { status: 201 });
+    };
     const before = Math.floor(Date.now() / 1000);
-    const { keys, verify, request } = await captureSend({ title: "Turn finished", body: "Done", url: "https://remote.flywl.sh" });
+    const result = await sendWebPush({ subscription: RFC_8291.subscription, vapid: keys, subject: "https://flywl.sh", message, post });
     const after = Math.floor(Date.now() / 1000);
-    const match = /^vapid t=([^,]+), k=(.+)$/.exec(request.authorization);
+    expect(result).toEqual({ kind: "delivered", status: 201 });
+    expect(posted).toHaveLength(1);
+    const [url, request] = posted[0]!;
+    expect(url).toBe(RFC_8291.subscription.endpoint);
+    expect(request.method).toBe("POST");
+    const headers = new Headers(request.headers);
+    expect(headers.get("content-encoding")).toBe("aes128gcm");
+    expect(JSON.parse(await decryptAsBrowser(request.body, browser))).toEqual(message);
+    const match = /^vapid t=([^,]+), k=(.+)$/.exec(headers.get("authorization") ?? "");
     expect(match).not.toBeNull();
     const [, token, publicKey] = match!;
     expect(publicKey).toBe(keys.publicKey);
@@ -110,11 +101,20 @@ describe("VAPID authorization", () => {
     const verified = await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, verify, bytesOf(encodedSignature!), new TextEncoder().encode(`${encodedHeader}.${encodedClaims}`));
     expect(verified).toBe(true);
   });
+
+  test("refuses a payload the push service would refuse", async () => {
+    const { keys } = vapid;
+    let posts = 0;
+    const post: PushPost = async () => { posts++; return new Response("", { status: 201 }); };
+    const message = { title: "Turn finished", body: "x".repeat(4096), url: "https://remote.flywl.sh" };
+    await expect(sendWebPush({ subscription: RFC_8291.subscription, vapid: keys, subject: "https://flywl.sh", message, post })).rejects.toThrow(/at most/);
+    expect(posts).toBe(0);
+  });
 });
 
 describe("sending", () => {
   test("refuses pre-aborted delivery and carries cancellation through the HTTP boundary", async () => {
-    const { keys } = await vapidKeys();
+    const { keys } = vapid;
     const controller = new AbortController();
     const reason = new Error("delivery retired");
     const message = { title: "Turn finished", body: "Done", url: "https://remote.example.test" };
@@ -132,20 +132,11 @@ describe("sending", () => {
     expect(posts).toBe(1);
   });
 
-  test("posts an aes128gcm body with the VAPID header and classifies the answer", async () => {
-    const { keys } = await vapidKeys();
-    const requests: Array<{ url: string; headers: Headers; bytes: number }> = [];
-    const respond = (status: number): PushPost => async (url, init) => {
-      requests.push({ url, headers: new Headers(init.headers), bytes: init.body.byteLength });
-      return new Response(status === 410 ? "gone" : "", { status });
-    };
-    const message = { title: "Turn finished", body: "Reply with exactly the word PHONE", url: "https://remote.flywl.sh/#session=abc" };
-    expect(await sendWebPush({ subscription: RFC_8291.subscription, vapid: keys, subject: "https://flywl.sh", message, post: respond(201) })).toEqual({ kind: "delivered", status: 201 });
-    expect(await sendWebPush({ subscription: RFC_8291.subscription, vapid: keys, subject: "https://flywl.sh", message, post: respond(410) })).toEqual({ kind: "gone", status: 410 });
-    expect((await sendWebPush({ subscription: RFC_8291.subscription, vapid: keys, subject: "https://flywl.sh", message, post: respond(500) })).kind).toBe("failed");
-    expect(requests[0]!.url).toBe(RFC_8291.subscription.endpoint);
-    expect(requests[0]!.headers.get("content-encoding")).toBe("aes128gcm");
-    expect(requests[0]!.headers.get("authorization")).toMatch(/^vapid t=/);
-    expect(requests[0]!.bytes).toBeGreaterThan(86);
+  test("distinguishes an expired subscription from a service failure", async () => {
+    const { keys } = vapid;
+    const message = { title: "Turn finished", body: "Done", url: "https://remote.flywl.sh" };
+    const input = { subscription: RFC_8291.subscription, vapid: keys, subject: "https://flywl.sh", message };
+    expect(await sendWebPush({ ...input, post: async () => new Response("gone", { status: 410 }) })).toEqual({ kind: "gone", status: 410 });
+    expect(await sendWebPush({ ...input, post: async () => new Response("offline", { status: 500 }) })).toEqual({ kind: "failed", status: 500, detail: "offline" });
   });
 });

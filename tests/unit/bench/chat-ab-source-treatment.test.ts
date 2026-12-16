@@ -46,12 +46,16 @@ async function fixture(beforePreparation?: (repo: string, harness: string) => Pr
   return { repo, harness, source, prepared, run, calls, directory };
 }
 
-test("pins source and a fixed harness, excludes results, and reuses only the exact preparation", async () => {
+test("reuses pinned source and harness despite generated locks and caches, but rejects a changed harness", async () => {
   const f = await fixture();
   expect(f.calls).toContainEqual(["git", "worktree", "add", "--detach", f.directory, "commit"]);
   expect(f.calls).toContainEqual(["bun", "install", "--frozen-lockfile"]);
   expect(await readFile(join(f.directory, "src/value.ts"), "utf8")).toContain("pinned");
   await expect(readFile(join(f.directory, "bench/chat-ab/results/private.txt"))).rejects.toThrow();
+  for (const path of ["src/skill/.locks/holder", "node_modules/.cache/compiled"]) {
+    await mkdir(join(f.directory, path, ".."), { recursive: true });
+    await writeFile(join(f.directory, path), "generated");
+  }
   expect(await prepareSourceTreatment({ repoRoot: f.repo, harnessRoot: f.harness, source: f.source, directory: f.directory, run: f.run })).toEqual(f.prepared);
   await writeFile(join(f.harness, "bench/chat-ab/probe.ts"), "changed harness");
   await expect(prepareSourceTreatment({ repoRoot: f.repo, harnessRoot: f.harness, source: f.source, directory: f.directory, run: f.run })).rejects.toThrow("different source treatment");
@@ -88,15 +92,6 @@ test.each([
   const f = await fixture();
   await writeFile(join(f.directory, path), "mutation");
   await expect(validatePreparedTreatment(f.prepared, f.run)).rejects.toThrow(reason);
-});
-
-test("ignores generated skill locks and compiler caches", async () => {
-  const f = await fixture();
-  for (const path of ["src/skill/.locks/holder", "node_modules/.cache/compiled"]) {
-    await mkdir(join(f.directory, path, ".."), { recursive: true });
-    await writeFile(join(f.directory, path), "generated");
-  }
-  await validatePreparedTreatment(f.prepared, f.run);
 });
 
 test.each(["bench", "bench/shared", "tsconfig.bench.json"])(

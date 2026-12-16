@@ -59,21 +59,17 @@ function check(platform: NodeJS.Platform, answer: Partial<OwnedCommandResult> = 
 }
 
 describe("the release login status", () => {
-  test("is present when a login of the live profile has its token file and the engine still renews its sign-in", async () => {
-    const present = check("linux");
-    expect(await releaseLoginStatus(await homeWithLogin({ token: true }), ROOT, PROFILE, present)).toEqual({ kind: "present", store: "file" });
-    expect(present.asked).toEqual([expect.stringContaining(join(LOGIN_ACCOUNTS_DIRECTORY, "login"))]);
-    // An engine that states no end date for the sign-in, such as one before 2.1.318, leaves the token's status.
-    expect(await releaseLoginStatus(await homeWithLogin({ token: true }), ROOT, PROFILE, check("linux", authStatus(true, null)))).toEqual({ kind: "present", store: "file" });
-  });
-
-  test("is ending when the login has its token file but the engine can stop renewing its sign-in at any time", async () => {
+  test("marks a file login as ending only when its stated expiry is within three days or past", async () => {
     const home = await homeWithLogin({ token: true });
+    // Engines before 2.1.318 can omit the sign-in end date.
+    expect(await releaseLoginStatus(home, ROOT, PROFILE, check("linux", authStatus(true, null)))).toEqual({ kind: "present", store: "file" });
+    const present = check("linux", authStatus(true, "2026-11-22T13:00:00.000Z"));
+    expect(await releaseLoginStatus(home, ROOT, PROFILE, present)).toEqual({ kind: "present", store: "file" });
+    expect(present.asked).toEqual([expect.stringContaining(join(LOGIN_ACCOUNTS_DIRECTORY, "login"))]);
     // The Windows release login that refused every live request: its sign-in had reached its time limit.
     expect(await releaseLoginStatus(home, ROOT, PROFILE, check("win32", authStatus(true, "2026-11-18T08:16:10.836Z")))).toEqual({ kind: "ending", endsAt: "2026-11-18T08:16:10.836Z" });
     // The engine can end a sign-in up to three days before the date that it states.
     expect(await releaseLoginStatus(home, ROOT, PROFILE, check("linux", authStatus(true, "2026-11-22T11:00:00.000Z")))).toEqual({ kind: "ending", endsAt: "2026-11-22T11:00:00.000Z" });
-    expect(await releaseLoginStatus(home, ROOT, PROFILE, check("linux", authStatus(true, "2026-11-22T13:00:00.000Z")))).toEqual({ kind: "present", store: "file" });
   });
 
   test("is absent when the home has no login of the live profile, a login whose token is gone, or a token in which the engine finds no login", async () => {

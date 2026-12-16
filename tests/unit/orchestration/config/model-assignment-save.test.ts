@@ -32,24 +32,6 @@ async function withTempDir(run: (dir: string) => Promise<void>): Promise<void> {
 }
 
 describe("saveModelAssignment", () => {
-  test("saves chat model and effort without requiring provider listings", async () => {
-    await withTempDir(async (dir) => {
-      await writeFile(join(dir, "flywheel.toml"), "");
-
-      await expect(saveModelAssignment(
-        roleSlot("chat"),
-        { model: "claude-opus-4-6", effort: "high" },
-        { kind: "absent" },
-        saveDeps(join(dir, "flywheel.toml"), "work"),
-      )).resolves.toBeUndefined();
-
-      const text = await readFile(join(dir, "flywheel.toml"), "utf8");
-      expect(text).toContain("[profiles.work.roles.chat]");
-      expect(text).toContain('model = "claude-opus-4-6"');
-      expect(text).toContain('effort = "high"');
-    });
-  });
-
   test("scrubs a legacy provider line from the section it rewrites", async () => {
     await withTempDir(async (dir) => {
       await writeFile(join(dir, "flywheel.toml"), `[profiles.work.roles.chat]\nmodel = "gpt-5.5"\nprovider = "openai_api"\n`);
@@ -69,15 +51,20 @@ describe("saveModelAssignment", () => {
     });
   });
 
-  test("clears one profile's assignment without changing another profile", async () => {
+  test("saves and clears a pair without listings or changes to another profile", async () => {
     await withTempDir(async (dir) => {
       const configPath = join(dir, "flywheel.toml");
-      await writeFile(configPath, `[profiles.personal.roles.chat]\nmodel = "gpt-5.5"\n\n[profiles.work.roles.chat]\nmodel = "gpt-5-mini"\neffort = "low"\n`);
+      const personal = '[profiles.personal.roles.chat]\nmodel = "gpt-5.5"\n';
+      await writeFile(configPath, personal);
+      const options = saveDeps(configPath, "work");
+      const pair = { model: "gpt-5-mini", effort: "low" } as const;
 
-      await saveModelAssignment(roleSlot("chat"), { model: null, effort: null }, { kind: "value", value: { model: "gpt-5-mini", effort: "low" } }, saveDeps(configPath, "work"));
+      await saveModelAssignment(roleSlot("chat"), pair, { kind: "absent" }, options);
+      expect(Bun.TOML.parse(await readFile(configPath, "utf8"))).toMatchObject({ profiles: { work: { roles: { chat: pair } } } });
 
+      await saveModelAssignment(roleSlot("chat"), { model: null, effort: null }, { kind: "value", value: pair }, options);
       const text = await readFile(configPath, "utf8");
-      expect(text).toContain('[profiles.personal.roles.chat]\nmodel = "gpt-5.5"');
+      expect(text).toContain(personal);
       expect(text).not.toContain("[profiles.work.roles.chat]");
     });
   });

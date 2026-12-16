@@ -48,7 +48,7 @@ describe("the account service address", () => {
     }
   })
 
-  test("an address that does not exist answers absent in the caller's own turn, so a client launches its service while the interface loads", async () => {
+  test("an absent address answers in the caller's turn, then reads as listening even when every pipe instance is taken", async () => {
     // The interface load that follows a client's first probe settles only
     // promises until it ends. A connect that answers through the event loop,
     // as a Windows named pipe does, would wait for the whole load.
@@ -58,10 +58,7 @@ describe("the account service address", () => {
     for (let hop = 0; hop < 100; hop++) await Promise.resolve()
 
     expect(answer).toEqual({ kind: "absent", code: "ENOENT" })
-  })
 
-  test("a service whose every pipe instance is taken reads as listening, never absent, so a client does not start a second service", async () => {
-    const { socketPath } = accountHome()
     const listener = Bun.listen({ unix: socketPath, socket: { data() {} } })
     try {
       // On Windows each open of a named pipe takes one of the listener's

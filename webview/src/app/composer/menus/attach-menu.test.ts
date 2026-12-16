@@ -30,33 +30,26 @@ test("attachment menu presses retain focus and run each action only on click", (
   } finally { mounted.dispose() }
 })
 
-test("Enter, Space and Tab activate the selected attachment menu row", () => {
+test("keyboard activation follows arrow and focus selection, and Escape releases the menu", () => {
   const mounted = mountAttachMenu()
   try {
-    for (const key of ["Enter", " ", "Tab"]) {
-      mounted.open()
-      assert.equal(mounted.key("ArrowDown"), true)
-      assert.equal(mounted.key(key), true)
-      assert.equal(mounted.isOpen(), false)
-    }
-    assert.deepEqual(mounted.ran, ["mention", "mention", "mention"])
-  } finally { mounted.dispose() }
-})
-
-test("focused attachment rows own Enter and Space, and navigation stays inside the menu", () => {
-  const mounted = mountAttachMenu()
-  try {
-    for (const key of ["Enter", " "]) {
-      mounted.open()
-      mounted.press(1, "onFocus")
-      assert.equal(mounted.key(key), true)
-      assert.equal(mounted.isOpen(), false)
-    }
+    mounted.open()
+    assert.equal(mounted.key("ArrowDown"), true)
+    assert.equal(mounted.key("Tab"), true)
+    assert.equal(mounted.isOpen(), false)
+    mounted.open()
+    mounted.press(1, "onFocus")
+    assert.equal(mounted.key(" "), true)
+    assert.equal(mounted.isOpen(), false)
     assert.deepEqual(mounted.ran, ["mention", "mention"])
     mounted.open()
     assert.equal(mounted.key("ArrowUp"), true)
+    assert.equal(mounted.key("Enter"), true)
+    assert.equal(mounted.isOpen(), false)
+    mounted.open()
     assert.equal(mounted.key("Escape"), true)
     assert.equal(mounted.isOpen(), false)
     assert.equal(mounted.key("Enter"), false)
+    assert.deepEqual(mounted.ran, ["mention", "mention", "mention"])
   } finally { mounted.dispose() }
 })

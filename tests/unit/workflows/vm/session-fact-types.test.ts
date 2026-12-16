@@ -103,7 +103,7 @@ describe("workflow session facts", () => {
       initialized,
       ...drafts,
       buildWorkflowControlCommittedFact("proposal", { type: "START" }),
-    ].map(parseWorkflowSessionFact);
+    ];
     expect(initialized.version).toBe(14);
     expect(drafts.find(({ type }) => type === "workflow.reassessed")?.version).toBe(3);
     expect(facts.at(-1)?.version).toBe(15);
@@ -160,10 +160,6 @@ describe("workflow session facts", () => {
     expect(parseWorkflowSessionFact(v1)).toEqual<unknown>(v1);
     expect(parseWorkflowSessionFact(attempt)).toEqual(attempt);
     expect(() => parseWorkflowSessionFact({
-      ...root, version: 1,
-      payload: { ...root.payload, control: { ...controlBeforePhases(paused), issues: [], seals: [], status: "executing" } },
-    })).toThrow();
-    expect(() => parseWorkflowSessionFact({
       ...root,
       payload: { ...root.payload, runtimeIdentity: undefined },
     })).toThrow();
@@ -186,17 +182,17 @@ describe("workflow session facts", () => {
       const fact = { ...root, payload: { ...root.payload, control: recovered } };
       expect(parseWorkflowSessionFact(fact)).toEqual(fact);
     }
-    for (const rejectedV1 of [
-      initial,
-      multiPending,
-      { ...paused, followUp },
-      { ...paused, frontier: ["node"] },
-      { ...paused, status: "completed" },
-      { ...paused, attempts: [{ ...first, state: { _tag: "running" } }] },
+    const pending = controlBeforePhases(initial).attempts[0]!;
+    for (const invalid of [
+      { status: "executing" },
+      { attempts: [pending, { ...pending, id: "second", sequence: 2 }] },
+      { followUp: { conversationId: "follow-up", requestSequence: 2, pendingPrompt: "Explain the result" } },
+      { frontier: ["node"] },
+      { attempts: [{ ...pending, state: { _tag: "running" } }] },
     ]) {
       expect(() => parseWorkflowSessionFact({
-        ...root, version: 1, payload: { ...root.payload, control: { ...rejectedV1, issues: [], seals: [] } },
-      })).toThrow();
+        ...v1, payload: { ...v1.payload, control: { ...v1.payload.control, ...invalid } },
+      })).toThrow("recovered control must be paused with at most one pending continuation");
     }
   });
 
@@ -213,17 +209,6 @@ describe("workflow session facts", () => {
       adopted,
       evidence: [{ component: "skill", skillId: "implementation", recorded: "<missing>", current: "c".repeat(64) }],
     });
-    expect(parseWorkflowSessionFact(fact)).toEqual(fact);
-  });
-
-  it("records an adoption with empty evidence when the bridged prior already equals the adopted identity", () => {
-    const prior = control().definitionIdentity;
-    const fact = buildDefinitionIdentityMigratedFact(DEFINITION_IDENTITY_CONTEXT_MIGRATION_ID, prior, { ...prior });
-    if (fact.type !== "workflow.definition_identity.migrated") throw new Error("Migration fact type is wrong");
-
-    expect(fact.payload.prior).toEqual(prior);
-    expect(fact.payload.adopted).toEqual(prior);
-    expect(fact.payload.evidence).toEqual([]);
     expect(parseWorkflowSessionFact(fact)).toEqual(fact);
   });
 
@@ -284,22 +269,23 @@ describe("workflow session facts", () => {
       "definition.loaded", "definition.hash_recorded",
       "workflow.compiled",
     ]);
-    expect([...compilation, ...handoffs].map(parseWorkflowSessionFact)).toEqual([...compilation, ...handoffs]);
+    const facts = [...compilation, ...handoffs];
+    expect(facts.map(parseWorkflowSessionFact)).toEqual(facts);
   });
 
   it("rejects invalid actors across owned workflow fact families", () => {
     expect(() => parseWorkflowSessionFact({
       type: "queue.deleted", version: 1, actor: "worker", payload: {},
-    })).toThrow();
+    })).toThrow('["actor"]');
     expect(() => parseWorkflowSessionFact({
-      type: "context.accumulated", version: 3, actor: "worker",
+      type: "context.accumulated", version: 6, actor: "worker",
       payload: {
         entry: {
-          stepId: "attempt", stepName: "Step", definitionId: "step", workflowDefinitionId: "workflow",
+          entryId: "attempt", agentName: "Step", definitionId: "step", workflowDefinitionId: "workflow", recipientAttemptId: null,
           writes: [], timestamp: 1, handoff: {},
         },
       },
-    })).toThrow();
+    })).toThrow('["actor"]');
 
     expect(() => parseWorkflowSessionFact({
       type: "definition.drift_rejected", version: 1, actor: "worker",
@@ -307,21 +293,21 @@ describe("workflow session facts", () => {
         workflowId: "workflow", latestSeq: 1,
         changes: [{ component: "version", recorded: "1", current: "2" }],
       },
-    })).toThrow();
+    })).toThrow('["actor"]');
     expect(() => parseWorkflowSessionFact({
       ...buildHandoffWrittenFact({
         attemptId: "attempt", agentName: "Step", definitionId: "step", workflowDefinitionId: "workflow",
         content: {},
       }),
       actor: "flywheel",
-    })).toThrow();
+    })).toThrow('["actor"]');
     expect(() => parseWorkflowSessionFact({
       ...buildHandoffValidatedFact({
         attemptId: "attempt", agentName: "Step", definitionId: "step", workflowDefinitionId: "workflow",
         status: "passed", issues: [],
       }),
       actor: "worker",
-    })).toThrow();
+    })).toThrow('["actor"]');
   });
 
   it("reads previous attempt failures and writes each failure kind at its proposal encoding", () => {
@@ -407,24 +393,12 @@ describe("workflow session facts", () => {
     expect(() => parseWorkflowSessionFact({ ...failed, version: 3 })).toThrow();
   });
 
-  it("rejects the retired context fact version", () => {
-    expect(() => parseWorkflowSessionFact({
-      type: "context.accumulated", version: 2, actor: "flywheel",
-      payload: {
-        entry: {
-          stepId: "attempt", stepName: "Step", definitionId: "step", workflowDefinitionId: "workflow",
-          writes: [], timestamp: 1, handoff: {},
-        },
-      },
-    })).toThrow();
-  });
-
-  it("admits current facts and rejects malformed or incompatible versions", () => {
+  it("admits queue deletion but rejects excess properties and unregistered fact versions", () => {
     expect(parseWorkflowSessionFact({ type: "queue.deleted", version: 1, actor: "flywheel", payload: {} }).type).toBe("queue.deleted");
-    expect(() => parseWorkflowSessionFact({ type: "unknown", version: 1, actor: "flywheel", payload: {} })).toThrow("unknown fact unknown@1; not registered");
+
     expect(() => parseWorkflowSessionFact({
       type: "attempt.started", version: 1, actor: "flywheel", payload: { attemptId: "attempt", excess: true },
-    })).toThrow();
+    })).toThrow('["excess"]');
     const malformedStep = {
       id: "attempt", definitionId: "step", contentId: "step", workflowDefinitionId: "workflow", name: "Step",
       status: "pending", writes: [], resumeRevertCount: 0, reads: ["legacy"],
@@ -454,7 +428,7 @@ describe("workflow session facts", () => {
       },
       {
         type: "workflow.control.initialized", version: 2, actor: "flywheel",
-        payload: { control: { ...control(), reads: ["legacy"] } },
+        payload: { control: { ...controlBeforePhases(control()), issues: [], seals: [], reads: ["legacy"] } },
       },
       {
         type: "workflow.control.committed", version: 2, actor: "flywheel",
@@ -465,19 +439,15 @@ describe("workflow session facts", () => {
         payload: { proposalId: "proposal", changes: [{ kind: "skip", targetAttemptId: "attempt", reason: "obsolete", reads: ["legacy"] }] },
       },
     ] as const) {
-      expect(() => parseWorkflowSessionFact(fact)).toThrow();
+      expect(() => parseWorkflowSessionFact(fact)).toThrow(/\["(?:retired|userDescription|reads)"\]/);
     }
-    for (const { type, version, payload } of [
-      { type: "definition.loaded", version: 1, payload: { definition: { steps: [{ step: "work", reads: ["legacy"] }] } } },
-      { type: "definition.loaded", version: 2, payload: { kind: "step", id: "work", definition: { id: "work", name: "Work", promptBody: "Work.", writes: [], handoffFilename: "spec.json" } } },
-      { type: "workflow.compiled", version: 1, payload: { steps: [{ reads: ["legacy"] }] } },
-      { type: "queue.created", version: 3, payload: { queue: { steps: [{ reads: ["legacy"] }] } } },
-      { type: "queue.mutated", version: 3, payload: { insertedSteps: [{ reads: ["legacy"] }] } },
-      { type: "workflow.control.initialized", version: 1, payload: { control: { attempts: [{ reads: ["legacy"] }] } } },
-      { type: "workflow.control.committed", version: 1, payload: { event: { proposal: { changes: [{ reads: ["legacy"] }] } } } },
-      { type: "workflow.reassessed", version: 1, payload: { changes: [{ reads: ["legacy"] }] } },
+    for (const [type, version] of [
+      ["unknown", 1], ["context.accumulated", 2], ["context.accumulated", 3],
+      ["definition.loaded", 1], ["definition.loaded", 2], ["workflow.compiled", 1],
+      ["queue.created", 3], ["queue.mutated", 3], ["workflow.control.initialized", 1],
+      ["workflow.control.committed", 1], ["workflow.reassessed", 1],
     ] as const) {
-      expect(() => parseWorkflowSessionFact({ type, version, actor: "flywheel", payload }))
+      expect(() => parseWorkflowSessionFact({ type, version, actor: "flywheel", payload: {} }))
         .toThrow(`unknown fact ${type}@${version}; not registered`);
     }
   });

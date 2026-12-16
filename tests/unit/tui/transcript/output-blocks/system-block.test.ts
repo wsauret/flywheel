@@ -229,14 +229,17 @@ describe("system block", () => {
     }
   })
 
-  it("hides a reloaded review notice's diff until disclosure", async () => {
+  it("loads a review diff only on disclosure through byte windows, without whole-body hydration", async () => {
+    const hydrate = mock((_blockId: string) => {})
     const { block, fixture } = await retainedNotice(4)
-    const result = await renderSystemBlock(block, { height: 32, evidenceReader: fixture.reader })
+    const result = await renderSystemBlock(block, { height: 32, evidenceReader: fixture.reader, onHydrateBody: hydrate })
     try {
       expect(await restingFrameLines(result, 32)).toEqual([
         "• Updated skill: provider-quirks. ▸",
       ])
 
+      expect(hydrate).not.toHaveBeenCalled()
+      expect(fixture.calls).toHaveLength(0)
       await result.mockMouse.moveTo(2, 0)
       await result.renderOnce()
       expect(result.captureSpans().lines[0]?.spans.find(span => span.text.includes("Updated skill:"))?.bg.equals(theme.backgroundElement)).toBe(true)
@@ -250,6 +253,9 @@ describe("system block", () => {
         "     3 +quirk 2",
         "     4 +quirk 3",
       ])
+
+      expect(hydrate).not.toHaveBeenCalled()
+      expect(fixture.calls.map(call => call.type)).toEqual(["mutationFiles", "mutationPatchWindow"])
 
       // The header takes only its text; the shown diff takes every cell,
       // including the space after its short last line.
@@ -281,30 +287,6 @@ describe("system block", () => {
       const expanded = await restingFrameLines(result, 64)
       expect(expanded).toContain("     23 +quirk 22")
       expect(expanded.at(-1)).toBe("      (click to collapse)")
-    } finally {
-      result.renderer.destroy(); fixture.reader.dispose()
-    }
-  })
-
-  it("reads notice byte windows only after disclosure without whole-body hydration", async () => {
-    const hydrate = mock((_blockId: string) => {})
-    const { block, fixture } = await retainedNotice(4)
-    const result = await renderSystemBlock(block, {
-      height: 32,
-      onHydrateBody: hydrate,
-      evidenceReader: fixture.reader,
-    })
-    try {
-      await result.renderOnce()
-      expect(hydrate).not.toHaveBeenCalled()
-      expect(fixture.calls).toHaveLength(0)
-
-      await result.mockMouse.moveTo(2, 0)
-      await result.renderOnce()
-      await result.mockMouse.click(2, 0)
-      for (let frame = 0; frame < 3; frame++) { await result.renderOnce(); await fixture.settle() }
-      expect(hydrate).not.toHaveBeenCalled()
-      expect(fixture.calls.map(call => call.type)).toEqual(["mutationFiles", "mutationPatchWindow"])
     } finally {
       result.renderer.destroy(); fixture.reader.dispose()
     }

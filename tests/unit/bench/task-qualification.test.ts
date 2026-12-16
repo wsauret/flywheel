@@ -21,31 +21,27 @@ describe("native fixture qualification", () => {
   });
 
   it("rejects duplicate controls, tests, patches and unsafe answer paths", () => {
-    for (const bad of [
-      { ...metadata, cases: [reference, reference] },
-      { ...metadata, testIds: [...testIds, testIds[0]] },
-      { ...metadata, cases: [{ ...reference, patches: [...reference.patches, ...reference.patches] }] },
-      ...["../outside.patch", "project/answer.patch", "acceptance/answer.patch", "qualification/../answer.patch", "/answer.patch", "qualification\\answer.patch"].map(patch => ({ ...metadata, cases: [{ ...reference, patches: [patch] }] })),
-      { ...metadata, cases: [{ ...mutant, expectedFailures: ["unknown test"] }] },
-      { ...metadata, cases: [{ ...reference, expectedFailures: [testIds[0]] }] },
-      { ...metadata, cases: [{ ...mutant, expectedFailures: [] }] },
-    ]) expect(() => parseQualification(bad, "identity")).toThrow();
-  });
-
-  it("qualifies both reference and a valid alternative without judging patch style", () => {
-    for (const control of [reference, { ...reference, id: "alternative", patches: ["qualification/alternative.patch"] }]) {
-      expect(checkQualification(control, testIds, evidence(report(undefined))).qualified).toBe(true);
+    expect(() => parseQualification({ ...metadata, cases: [reference, reference] }, "identity")).toThrow("case IDs");
+    expect(() => parseQualification({ ...metadata, testIds: [...testIds, testIds[0]] }, "identity")).toThrow("test IDs");
+    expect(() => parseQualification({ ...metadata, cases: [{ ...reference, patches: [...reference.patches, ...reference.patches] }] }, "identity")).toThrow("reference patches");
+    for (const patch of ["../outside.patch", "acceptance/answer.patch", "qualification/../answer.patch", "/answer.patch", "qualification\\answer.patch"]) {
+      expect(() => parseQualification({ ...metadata, cases: [{ ...reference, patches: [patch] }] }, "identity"), patch).toThrow("directly under qualification/");
     }
+    expect(() => parseQualification({ ...metadata, cases: [{ ...mutant, expectedFailures: ["unknown test"] }] }, "identity")).toThrow("unknown failing test");
+    expect(() => parseQualification({ ...metadata, cases: [{ ...reference, expectedFailures: [testIds[0]] }] }, "identity")).toThrow("label disagrees");
+    expect(() => parseQualification({ ...metadata, cases: [{ ...mutant, expectedFailures: [] }] }, "identity")).toThrow("label disagrees");
   });
 
-  it("requires the exact behavioral failure set and the corresponding exit status", () => {
+  it("requires the exact behavioral failure set and exit status for passing and failing controls", () => {
+    const alternative = { ...reference, id: "alternative", patches: ["qualification/alternative.patch"] };
+    expect(checkQualification(alternative, testIds, evidence(report(undefined))).qualified).toBe(true);
     expect(checkQualification(mutant, testIds, evidence(report(testIds[1]), 1)).qualified).toBe(true);
     for (const observation of [
       evidence(report(testIds[0]), 1),
       evidence(report(undefined), 1),
       evidence(report(testIds[1]), 0),
       evidence(report(testIds[1], "TypeError"), 1),
-      evidence(report(testIds[1]).replace("<failure", "<error").replace("</failure", "</error"), 1),
+      evidence(report(testIds[1]).replace("<failure", "<error"), 1),
       { ...evidence(report(testIds[1]), 1), timedOut: true },
       { ...evidence(report(testIds[1]), 1), output: "# Unhandled error between tests\nerror: Cannot find module './missing.ts'" },
       { ...evidence(report(testIds[1]), 1), outputTruncated: true },
@@ -54,7 +50,7 @@ describe("native fixture qualification", () => {
 
   it("refuses missing, incomplete, unexpected and skipped test evidence", () => {
     for (const xml of [
-      null, "", "<testsuites/>",
+      null, "<testsuites/>",
       report(undefined).replace('<testcase name="consumes once"/>', ""),
       report(undefined).replace("consumes once", "unexpected test"),
       report(undefined).replace('<testcase name="consumes once"/>', '<testcase name="consumes once"><skipped/></testcase>'),

@@ -1,9 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { fileURLToPath } from "node:url"
 import type { FrontendToolEntry } from "../../../../../../src/protocol/runtime/app-service-types.js"
-import { importBuiltModule } from "../../../../test-support/import-built-module.js"
-import { loadSolidFixture } from "../../../../test-support/solid-transform.js"
+import { buildMemoryHostFixture } from "../../../../test-support/budget-render-test-loader.js"
 import { afterAll } from "bun:test"
 import { mutationEvidenceFixture } from "../../../../../../tests/fixtures/mutation-evidence-fixture.js"
 
@@ -25,23 +23,7 @@ async function retained(diff: Parameters<typeof mutationEvidenceFixture>[0], opt
   return stored
 }
 
-const build = await Bun.build({
-  entrypoints: [fileURLToPath(new URL("tool-settlement-fixture.tsx", import.meta.url))],
-  target: "bun",
-  conditions: ["browser"],
-  format: "esm",
-  plugins: [{
-    name: "tool-settlement-memory-host",
-    setup(builder) {
-      builder.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }))
-      builder.onLoad({ filter: /\.tsx$/ }, loadSolidFixture("memory-host"))
-    },
-  }],
-})
-if (!build.success) throw new Error(build.logs.map(String).join("\n"))
-const output = build.outputs.find((candidate) => candidate.kind === "entry-point")
-if (!output) throw new Error("Tool settlement fixture build produced no JavaScript")
-const fixture: typeof import("./tool-settlement-fixture.js") = await importBuiltModule(output)
+const fixture: typeof import("./tool-settlement-fixture.js") = await buildMemoryHostFixture(new URL("tool-settlement-fixture.tsx", import.meta.url))
 
 const command: FrontendToolEntry = {
   kind: "tool",

@@ -49,12 +49,16 @@ async function step(address: string, conversationId: string, invocationNum = 0, 
 }
 
 describe("antigravity step gate", () => {
-  test("one grant admits exactly one step of its session", async () => {
+  test("only a matching login and session can consume a grant, and only once", async () => {
     const { gate, address, events } = await open()
     gate.grant("S")
+    expect(await step(address, "T")).toBe(TERMINATE)
+    expect(await step(address, "S", 0, "gate-login-2")).toBe(TERMINATE)
     expect(await step(address, "S", 1)).toBe(ALLOW)
     expect(await step(address, "S", 2)).toBe(TERMINATE)
     expect(events).toEqual([
+      { sessionId: "T", invocationNum: 0, kind: "refused" },
+      { sessionId: "S", invocationNum: 0, kind: "refused" },
       { sessionId: "S", invocationNum: 1, kind: "consumed" },
       { sessionId: "S", invocationNum: 2, kind: "refused" },
     ])
@@ -67,14 +71,6 @@ describe("antigravity step gate", () => {
     gate.revoke(first)
     expect(await step(address, "S")).toBe(ALLOW)
     expect(await step(address, "S")).toBe(TERMINATE)
-  })
-
-  test("a step of a session that holds no admission is refused while another session holds one", async () => {
-    const { gate, address, events } = await open()
-    gate.grant("S")
-    expect(await step(address, "T")).toBe(TERMINATE)
-    expect(events).toEqual([{ sessionId: "T", invocationNum: 0, kind: "refused" }])
-    expect(await step(address, "S")).toBe(ALLOW)
   })
 
   test("the primer of a session is refused as the canary, and a grant after the refusal admits the real step", async () => {
@@ -109,14 +105,6 @@ describe("antigravity step gate", () => {
     expect(await step(address, "S")).toBe(ALLOW)
     gate.grant("S")
     gate.revoke(used)
-    expect(await step(address, "S")).toBe(ALLOW)
-  })
-
-  test("a query with another login's gate id is refused", async () => {
-    const { gate, address, events } = await open()
-    gate.grant("S")
-    expect(await step(address, "S", 0, "gate-login-2")).toBe(TERMINATE)
-    expect(events.map((event) => event.kind)).toEqual(["refused"])
     expect(await step(address, "S")).toBe(ALLOW)
   })
 

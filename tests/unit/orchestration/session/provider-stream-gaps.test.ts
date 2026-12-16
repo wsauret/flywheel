@@ -51,7 +51,7 @@ function appendStreamEvent(overrides: {
 }
 
 describe("stream gap analysis", () => {
-  test("folds raw stream telemetry into warmup, inter-delta, and watchdog stats", () => {
+  test("folds raw stream gaps and isolates requests by id and time", () => {
     // message_start tags the provider; two visible deltas drive warmup and a
     // single inter-delta gap; a watchdog fact contributes a stall sample.
     appendStreamEvent({ sequence: 1, source: "provider", kind: "message_start", elapsedMs: 0 })
@@ -59,7 +59,10 @@ describe("stream gap analysis", () => {
     appendStreamEvent({ sequence: 3, source: "normalized", kind: "text_delta", elapsedMs: 6_300 })
     appendStreamEvent({ sequence: 4, source: "watchdog", kind: "thinking_stall", elapsedMs: 9_000, sincePreviousMs: 9_000 })
 
-    const report = analyzeStreamGaps({ baseDir: tmpDir })
+    appendStreamEvent({ requestId: "req-b", sequence: 11, source: "normalized", kind: "text_delta", elapsedMs: 700 })
+
+    expect(analyzeStreamGaps({ baseDir: tmpDir }).requests).toBe(2)
+    const report = analyzeStreamGaps({ baseDir: tmpDir, requestId: "req-raw" })
 
     expect(report.requests).toBe(1)
     expect(report.rawRequests).toBe(1)
@@ -70,14 +73,7 @@ describe("stream gap analysis", () => {
     expect(report.interDelta).toMatchObject({ count: 1, mean: 6_000, ge5s: 1 })
     expect(report.bigGapTransitions).toEqual([{ transition: "text_delta->text_delta", count: 1 }])
     expect(report.watchdogStalls).toMatchObject({ count: 1, max: 9_000 })
-  })
 
-  test("counts only the requests that the request and time filters select", () => {
-    appendStreamEvent({ requestId: "req-a", sequence: 1, source: "normalized", kind: "text_delta", elapsedMs: 300 })
-    appendStreamEvent({ requestId: "req-b", sequence: 11, source: "normalized", kind: "text_delta", elapsedMs: 700 })
-
-    expect(analyzeStreamGaps({ baseDir: tmpDir }).requests).toBe(2)
-    expect(analyzeStreamGaps({ baseDir: tmpDir, requestId: "req-a" })).toMatchObject({ requests: 1, warmup: { count: 1, p50: 300 } })
     expect(analyzeStreamGaps({ baseDir: tmpDir, sinceTimestamp: 1_010 })).toMatchObject({ requests: 1, warmup: { count: 1, p50: 700 } })
     expect(analyzeStreamGaps({ baseDir: tmpDir, untilTimestamp: 1_010 })).toMatchObject({ requests: 1, warmup: { count: 1, p50: 300 } })
   })

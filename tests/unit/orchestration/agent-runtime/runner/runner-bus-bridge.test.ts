@@ -29,72 +29,36 @@ function parkedContext(overrides: Partial<TurnParkedContext> = {}): TurnParkedCo
 }
 
 describe("createRunnerBusBridge", () => {
-  it("forwards a runtime event as its semantic bus event with the configured sessionId", () => {
+  it("forwards model and lifecycle events in turn order with the configured session id", () => {
     const { bridge, events } = harness()
-    const ev = createRuntimeEvent("model.text.completed", { type: "model.text.completed" })
-    bridge.onEvent(ev)
-    expect(events).toEqual([
-      expect.objectContaining({ type: "model.text.completed", sessionId: "s1", data: ev.data }),
-    ])
-  })
-
-  it("onTurnParked emits agent.turn.parked with lifecycle data in the envelope", () => {
-    const { bridge, events } = harness()
+    const start = { origin: "user", reason: "queued_input" } as const
     const parked = parkedContext({ handoffWritten: true, turnCount: 2, activeBackgroundCount: 1, park: "waiting_on_work" })
+    const completed = createRuntimeEvent("model.text.completed", { type: "model.text.completed" })
+    bridge.lifecycle.onLogicalTurnStarted(start)
+    bridge.onEvent(completed)
     bridge.lifecycle.onTurnParked(parked)
+    bridge.lifecycle.onTurnResumed()
     expect(events).toEqual([
-      expect.objectContaining({
-        type: "agent.turn.parked",
-        sessionId: "s1",
-        data: parked,
-        timestamp: expect.any(Number),
-      }),
+      expect.objectContaining({ type: "agent.logical_turn.started", sessionId: "s1", data: start, timestamp: expect.any(Number) }),
+      expect.objectContaining({ type: "model.text.completed", sessionId: "s1", data: completed.data }),
+      expect.objectContaining({ type: "agent.turn.parked", sessionId: "s1", data: parked, timestamp: expect.any(Number) }),
+      expect.objectContaining({ type: "agent.turn.resumed", sessionId: "s1", data: {} }),
     ])
     expect(events.some((event) => "ctx" in event)).toBe(false)
   })
 
-  it("onTurnResumed emits an empty data envelope", () => {
-    const { bridge, events } = harness()
-    bridge.lifecycle.onTurnResumed()
-    expect(events).toEqual([
-      expect.objectContaining({ type: "agent.turn.resumed", sessionId: "s1", data: {} }),
-    ])
-  })
-
-  it("onLogicalTurnStarted emits agent.logical_turn.started with origin and reason", () => {
-    const { bridge, events } = harness()
-    bridge.lifecycle.onLogicalTurnStarted({ origin: "user", reason: "queued_input" })
-    expect(events).toHaveLength(1)
-    expect(events[0]).toEqual(
-      expect.objectContaining({
-        type: "agent.logical_turn.started",
-        sessionId: "s1",
-        data: { origin: "user", reason: "queued_input" },
-        timestamp: expect.any(Number),
-      }),
-    )
-  })
-
-  it("isLive returning false short-circuits all callbacks", () => {
-    const { bridge, events } = harness(() => false)
-    bridge.onEvent(createRuntimeEvent("model.text.completed", { type: "model.text.completed" }))
-    bridge.lifecycle.onTurnParked(parkedContext())
-    bridge.lifecycle.onTurnResumed()
-    bridge.lifecycle.onLogicalTurnStarted({ origin: "user", reason: "queued_input" })
-    expect(events.length).toBe(0)
-  })
-
-  it("isLive is re-evaluated per call (lazy)", () => {
+  it("suppresses events from stale runners and checks liveness on each call", () => {
     let live = false
     const { bridge, events } = harness(() => live)
     bridge.onEvent(createRuntimeEvent("model.text.completed", { type: "model.text.completed" }))
-    expect(events.length).toBe(0)
+    bridge.lifecycle.onTurnParked(parkedContext())
+    bridge.lifecycle.onTurnResumed()
+    bridge.lifecycle.onLogicalTurnStarted({ origin: "user", reason: "queued_input" })
+    expect(events).toEqual([])
     live = true
     bridge.lifecycle.onTurnParked(parkedContext())
-    expect(events.length).toBe(1)
     live = false
     bridge.lifecycle.onTurnResumed()
-    expect(events.length).toBe(1)
+    expect(events.map(({ type }) => type)).toEqual(["agent.turn.parked"])
   })
-
 })

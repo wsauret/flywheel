@@ -220,7 +220,7 @@ effort = "low"
       expect(owner.snapshot().config.idle_compaction).toBe(false);
     } finally { await unsubscribe(); await owner.dispose(); }
   });
-  it("retains the last valid config across a malformed edit and recovers", async () => {
+  it("retains the last valid config and publishes status changes through repair", async () => {
     const test = fixture();
     writeFileSync(test.configPath, "show_thinking = true\n");
     const owner = await createRuntimeConfigOwner({ configPath: test.configPath, watch: false });
@@ -228,17 +228,21 @@ effort = "low"
       expect(owner.snapshot().config.show_thinking).toBe(true);
       expect(owner.snapshot().status).toEqual({ kind: "valid" });
       const revision = owner.snapshot().revision;
+      const statuses: string[] = [];
+      owner.subscribeAll((next) => { statuses.push(next.status.kind); });
       writeFileSync(test.configPath, "show_thinking = [\n");
       await owner.refresh();
       expect(owner.snapshot().revision).toBe(revision + 1);
       expect(owner.snapshot().config.show_thinking).toBe(true);
-      expect(owner.snapshot().status.kind).toBe("malformed");
       expect(owner.snapshot().status).toEqual({ kind: "malformed", fallback: "last-valid", message: "Config text is malformed." });
-      writeFileSync(test.configPath, "show_thinking = false\n");
+      writeFileSync(test.configPath, "show_thinking = true\n");
       await owner.refresh();
-      expect(owner.snapshot().config.show_thinking).toBe(false);
+      expect(statuses).toEqual(["malformed", "valid"]);
+      expect(owner.snapshot().config.show_thinking).toBe(true);
       expect(owner.snapshot().status.kind).toBe("valid");
       expect(owner.snapshot().diagnostics).toEqual([]);
+      writeFileSync(test.configPath, "show_thinking = false\n");
+      expect((await owner.refresh()).config.show_thinking).toBe(false);
     } finally {
       await owner.dispose();
     }
@@ -338,18 +342,6 @@ effort = "low"
       if (!reset.ok) expect(reset.kind).toBe("stale");
       expect(readFileSync(test.configPath, "utf8")).toBe(edited);
       expect(owner.snapshot()).toBe(beforeReset);
-    } finally {
-      await owner.dispose();
-    }
-  });
-
-  it("matches a projected default when the setting is not authored", async () => {
-    const test = fixture();
-    const owner = await createRuntimeConfigOwner({ configPath: test.configPath, watch: false });
-    try {
-      const result = await owner.mutate("webSearchProvider", "chatgpt", "exa");
-      expect(result.ok).toBe(true);
-      expect(owner.snapshot().config.web_search.provider).toBe("exa");
     } finally {
       await owner.dispose();
     }
@@ -455,7 +447,7 @@ effort = "low"
     }
   });
 
-  it("does not publish an array-table assignment as the owner of a regular table path", async () => {
+  it("matches the projected default and writes the regular table without touching an array table", async () => {
     const test = fixture();
     writeFileSync(test.configPath, '[web_search]\ntimeout=5\n[[other]]\nprovider="private"\n');
     const owner = await createRuntimeConfigOwner({ configPath: test.configPath, watch: false });
@@ -482,23 +474,6 @@ effort = "low"
       expect(next.revision).toBe(warned.revision + 1);
       expect(next.config).toEqual(warned.config);
       expect(next.warnings).not.toEqual(warned.warnings);
-    } finally {
-      await owner.dispose();
-    }
-  });
-
-  it("publishes every non-deduplicated revision to snapshot subscribers", async () => {
-    const test = fixture();
-    writeFileSync(test.configPath, "show_thinking = true\n");
-    const owner = await createRuntimeConfigOwner({ configPath: test.configPath, watch: false });
-    const statuses: string[] = [];
-    owner.subscribeAll((next) => { statuses.push(next.status.kind); });
-    try {
-      writeFileSync(test.configPath, "show_thinking = [\n");
-      await owner.refresh();
-      writeFileSync(test.configPath, "show_thinking = true\n");
-      await owner.refresh();
-      expect(statuses).toEqual(["malformed", "valid"]);
     } finally {
       await owner.dispose();
     }

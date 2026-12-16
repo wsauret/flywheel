@@ -41,16 +41,12 @@ function harness() {
 }
 
 describe("FlywheelAppService while a replacement waits", () => {
-  test("a chat send and a workflow resume are admitted and run on the current runtime", async () => {
+  test("a pending replacement admits sends and workflow resumes until shutdown closes admission", async () => {
     const { service, replacement, resumes } = harness()
     expect(await service.dispatch({ type: "session.send", sessionId: "chat-1", input: "hello" })).toMatchObject({ ok: true })
     expect(await service.dispatch({ type: "workflow.resume", workflowId: "wf-1" })).toEqual({ ok: true })
     expect(resumes).toEqual(["wf-1"])
-    replacement.stop()
-  })
 
-  test("a closed gate still refuses as a shutdown", async () => {
-    const { service, replacement } = harness()
     replacement.stop()
     await runRuntimeShutdownBarrier(service.shutdown)
     expect(await service.dispatch({ type: "session.send", sessionId: "chat-1", input: "hello" })).toEqual({ ok: false, error: "Flywheel is shutting down" })

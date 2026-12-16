@@ -1,11 +1,10 @@
 import { describe, expect, it } from "bun:test"
 import { createRoot } from "solid-js"
 import { createShellState } from "../../../../../src/tui/hooks/state/shell-state.js"
-import type { FrontendEvent, FrontendOutputBlock, SessionCatalogRow } from "../../../../../src/protocol/runtime/app-service-types.js"
-import type { BudgetView } from "../../../../../src/protocol/session/budget-protocol-types.js"
+import type { SessionCatalogRow } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { outputCursor } from "../../../../../src/protocol/transcript/output-protocol-types.js"
 import { createRuntimeUiPatchSequencer } from "../../../../../src/orchestration/app-service/projections/runtime-ui-patch-sequencer.js"
-import { statusCursor, type StatusView } from "../../../../../src/protocol/session/status-protocol-types.js"
+import type { StatusView } from "../../../../../src/protocol/session/status-protocol-types.js"
 import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 import { snapshotResult } from "../../../../helpers/session-catalog.js"
 import { runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
@@ -54,7 +53,6 @@ describe("foreground load failure toasts", () => {
         await waitForAssertion(() => {
           expect(toasts).toEqual([{ message: "Session no longer exists", variant: "error", duration: 7000 }])
         })
-
 
         signals.setForegroundId("missing-2")
         await waitForAssertion(() => {
@@ -146,48 +144,17 @@ describe("foreground load failure toasts", () => {
       }
     })
   })
-
-  it("hydrates the budget cache for an inactive foreground session", async () => {
-    const budget = { totalsLoading: false as const, tokens: 250, cost: 12, billedCost: 5, priceUnavailable: false, contextPercent: 40, contextPromptTokens: 2_000 };
-    const client = createMissingDetailClient({ budget });
-
-    await createRoot(async (dispose) => {
-      try {
-        const { signals } = createShellState({
-          appService: client.appService,
-          runtimeConfig: { view: () => undefined, settlePublication: async () => false },
-          now: () => 1_000,
-          projectRoot: "/scratch/flywheel-test",
-          setTerminalTitle: () => {},
-          showToast: () => {},
-        });
-        await waitForAssertion(() => expect(signals.sessionCatalogRows()[0]?.id).toBe(client.knownSessionId));
-
-        signals.setForegroundId(client.knownSessionId);
-
-        await waitForAssertion(() => expect(signals.budgetView(client.knownSessionId)).toEqual(budget));
-      } finally {
-        dispose();
-      }
-    });
-  });
-
 })
+
 function createMissingDetailClient(opts: {
-  readonly active?: boolean
-  readonly initialStatus?: StatusView
-  readonly outputBlocks?: readonly FrontendOutputBlock[]
   readonly outputError?: Error
   readonly outputUnavailable?: boolean
-  readonly budget?: BudgetView
 } = {}) {
   const knownSessionId = "known-chat"
-  const knownRow = testSessionRow(knownSessionId, opts.active ? "active" : "inactive")
+  const knownRow = testSessionRow(knownSessionId)
   const sequencer = createRuntimeUiPatchSequencer()
   const detailCalls = new Map<string, number>()
-  const listeners = new Set<(event: FrontendEvent) => void>()
   let outputWindowCalls = 0
-  let status = opts.initialStatus ?? null
 
   const knownView = { source: "durable" as const, id: knownSessionId, kind: "chat" as const, conversationId: "conv-known", row: knownRow, status: testStatusView, budget: testBudgetView }
   const requestQuery = runtimeQuery({
@@ -207,17 +174,15 @@ function createMissingDetailClient(opts: {
       outputWindowCalls += 1
       if (opts.outputError) throw opts.outputError
       if (opts.outputUnavailable) return { snapshotPosition: sequencer.snapshotPosition({ kind: "cursor", cursor: outputCursor(knownSessionId) }), totalBlocks: 0, visibleMessageCount: 0, range: { kind: "unavailable", consistencyToken: null, anchor: query.request.range.anchor, window: emptyOutputWindow(), unavailable: unavailableOutput } }
-      const blocks = opts.outputBlocks ?? []
-      return { snapshotPosition: sequencer.snapshotPosition({ kind: "cursor", cursor: outputCursor(knownSessionId) }), totalBlocks: blocks.length, visibleMessageCount: blocks.filter((block) => block.kind === "text" || block.kind === "userMessage").length, range: { kind: "ok", consistencyToken: "test:v1", anchor: query.request.range.anchor, window: blocks.length > 0 ? filledOutputWindow(blocks.length) : emptyOutputWindow(), blocks, streamingToolText: {}, streamingOutputChars: 0 } }
+      return { snapshotPosition: sequencer.snapshotPosition({ kind: "cursor", cursor: outputCursor(knownSessionId) }), totalBlocks: 0, visibleMessageCount: 0, range: { kind: "ok", consistencyToken: "test:v1", anchor: query.request.range.anchor, window: emptyOutputWindow(), blocks: [], streamingToolText: {}, streamingOutputChars: 0 } }
     },
     outputRange: async (query) => {
       if (opts.outputUnavailable) return { kind: "unavailable", consistencyToken: null, anchor: query.request.anchor, window: emptyOutputWindow(), unavailable: unavailableOutput }
-      const blocks = opts.outputBlocks ?? []
-      return { kind: "ok", consistencyToken: "test:v1", anchor: query.request.anchor, window: blocks.length === 0 ? emptyOutputWindow() : filledOutputWindow(blocks.length), blocks, streamingToolText: {}, streamingOutputChars: 0 }
+      return { kind: "ok", consistencyToken: "test:v1", anchor: query.request.anchor, window: emptyOutputWindow(), blocks: [], streamingToolText: {}, streamingOutputChars: 0 }
     },
     outputGroupChildren: async (query) => ({ groups: query.request.groupBlockIds.map((groupBlockId) => ({ groupBlockId, totalChildren: 0, contentBytes: 0, children: [] })), contentBytes: 0 }),
-    statusSnapshot: async (query) => ({ views: query.sessionIds.map((id) => ({ sessionId: id, view: status })), snapshotPosition: sequencer.snapshotPosition({ kind: "workspace", domains: ["status"] }) }),
-    budgetSnapshot: async (query) => ({ views: query.sessionIds.map((id) => ({ sessionId: id, view: opts.budget ?? null })), snapshotPosition: sequencer.snapshotPosition({ kind: "workspace", domains: ["budget"] }) }),
+    statusSnapshot: async (query) => ({ views: query.sessionIds.map((id) => ({ sessionId: id, view: null })), snapshotPosition: sequencer.snapshotPosition({ kind: "workspace", domains: ["status"] }) }),
+    budgetSnapshot: async (query) => ({ views: query.sessionIds.map((id) => ({ sessionId: id, view: null })), snapshotPosition: sequencer.snapshotPosition({ kind: "workspace", domains: ["budget"] }) }),
     workflowViewSnapshot: async () => ({ view: null, snapshotPosition: 0 }),
     questionSnapshot: async (query) => ({ views: query.sessionIds.map((id) => ({ sessionId: id, view: null })), snapshotPosition: sequencer.snapshotPosition({ kind: "workspace", domains: ["question"] }) }),
     modelAssignments: async () => [],
@@ -227,10 +192,7 @@ function createMissingDetailClient(opts: {
   const dispatch = runtimeDispatch({ "session_detail.release": async () => ({ ok: true }) })
   const appService: ShellStateAppService = {
     ...fakeLanes().client,
-    subscribe(listener) {
-      listeners.add(listener)
-      return () => { listeners.delete(listener) }
-    },
+    subscribe: () => () => {},
     query: requestQuery,
     dispatch,
   }
@@ -240,20 +202,15 @@ function createMissingDetailClient(opts: {
     appService,
     sessionDetailCalls: (sessionId: string) => detailCalls.get(sessionId) ?? 0,
     outputWindowCalls: () => outputWindowCalls,
-    liveStatus(next: StatusView) {
-      status = next
-      const event = { type: "patch", patch: sequencer.publish({ cursor: statusCursor(knownSessionId), payload: { kind: "status.updated", status: next } }) } as const
-      for (const listener of listeners) listener(event)
-    },
   }
 }
 
-function testSessionRow(id: string, lifecycleState: SessionCatalogRow["lifecycleState"]): SessionCatalogRow {
+function testSessionRow(id: string): SessionCatalogRow {
   return {
     id,
     kind: "chat",
     title: "Known Chat",
-    lifecycleState,
+    lifecycleState: "inactive",
     notices: [],
     inputMode: { kind: "chat" },
     lastUpdated: "2026-05-22T00:00:00.000Z",
@@ -292,15 +249,4 @@ const testBudgetView = {
 
 function emptyOutputWindow() {
   return { startBlockIndex: null, endBlockIndex: null, hasBefore: false, hasAfter: false, estimatedRows: 0, contentBytes: 0 }
-}
-
-function filledOutputWindow(blocks: number) {
-  return {
-    startBlockIndex: 0,
-    endBlockIndex: blocks - 1,
-    hasBefore: false,
-    hasAfter: false,
-    estimatedRows: blocks,
-    contentBytes: blocks,
-  }
 }

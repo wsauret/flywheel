@@ -1,6 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import * as ffi from "bun:ffi";
-import { mkdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, realpathSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import {
   createWindowsPrivateDirectoryAclAsyncPort,
@@ -163,31 +163,27 @@ describe("Windows private directory ACLs", () => {
 
   test.each(["sync", "async"] as const)("protects fresh and existing %s roots with one lazy native factory and an ACL per admission", async (mode) => {
     const workspace = realpathSync(temporaryDirectory("private-path-win32-"));
-    try {
-      const root = join(workspace, "root");
-      const applications: string[] = [];
-      let initializations = 0;
-      const nativeAcl = () => {
-        initializations++;
-        return (directory: string) => { applications.push(directory); };
-      };
-      if (mode === "sync") {
-        const acl = createWindowsPrivateDirectoryAclPort({ platform: "win32", nativeAcl });
-        expect(initializations).toBe(0);
-        ensurePrivateRootDirectory(root, { platform: "win32", windowsAcl: acl });
-        ensurePrivateRootDirectory(root, { platform: "win32", windowsAcl: acl });
-      } else {
-        const acl = createWindowsPrivateDirectoryAclAsyncPort({ platform: "win32", nativeAcl });
-        expect(initializations).toBe(0);
-        await ensurePrivateRootDirectoryAsync(root, { platform: "win32", windowsAcl: acl });
-        await ensurePrivateRootDirectoryAsync(root, { platform: "win32", windowsAcl: acl });
-      }
-
-      expect(initializations).toBe(1);
-      expect(applications).toEqual([root, root]);
-    } finally {
-      rmSync(workspace, { recursive: true, force: true });
+    const root = join(workspace, "root");
+    const applications: string[] = [];
+    let initializations = 0;
+    const nativeAcl = () => {
+      initializations++;
+      return (directory: string) => { applications.push(directory); };
+    };
+    if (mode === "sync") {
+      const acl = createWindowsPrivateDirectoryAclPort({ platform: "win32", nativeAcl });
+      expect(initializations).toBe(0);
+      ensurePrivateRootDirectory(root, { platform: "win32", windowsAcl: acl });
+      ensurePrivateRootDirectory(root, { platform: "win32", windowsAcl: acl });
+    } else {
+      const acl = createWindowsPrivateDirectoryAclAsyncPort({ platform: "win32", nativeAcl });
+      expect(initializations).toBe(0);
+      await ensurePrivateRootDirectoryAsync(root, { platform: "win32", windowsAcl: acl });
+      await ensurePrivateRootDirectoryAsync(root, { platform: "win32", windowsAcl: acl });
     }
+
+    expect(initializations).toBe(1);
+    expect(applications).toEqual([root, root]);
   });
 
   test("async root creation waits for its private ACL before returning the directory", async () => {
@@ -207,7 +203,6 @@ describe("Windows private directory ACLs", () => {
       expect(ready).toBe(true);
     } finally {
       release.resolve();
-      rmSync(workspace, { recursive: true, force: true });
     }
   });
 
@@ -247,31 +242,26 @@ describe("Windows private directory ACLs", () => {
     root.close();
 
     expect(aclCalls).toEqual([join(base, "one")]);
-    rmSync(workspace, { recursive: true, force: true });
   });
 
   test.each(["sync", "async"] as const)("refuses %s admission on identity or native ACL failure, including existing roots", async (mode) => {
     const workspace = realpathSync(temporaryDirectory("private-path-win32-"));
-    try {
-      const root = join(workspace, "root");
-      for (const failure of ["identity", "native"] as const) {
-        const nativeAcl = () => {
-          if (failure === "identity") throw new Error("Cannot open current process token");
-          return () => { throw new Error("ACL denied"); };
-        };
-        for (let admission = 0; admission < 2; admission++) {
-          const message = failure === "identity" ? "current process token" : "ACL denied";
-          if (mode === "sync") {
-            const acl = createWindowsPrivateDirectoryAclPort({ platform: "win32", nativeAcl });
-            expect(() => ensurePrivateRootDirectory(root, { platform: "win32", windowsAcl: acl })).toThrow(message);
-          } else {
-            const acl = createWindowsPrivateDirectoryAclAsyncPort({ platform: "win32", nativeAcl });
-            await expect(ensurePrivateRootDirectoryAsync(root, { platform: "win32", windowsAcl: acl })).rejects.toThrow(message);
-          }
+    const root = join(workspace, "root");
+    for (const failure of ["identity", "native"] as const) {
+      const nativeAcl = () => {
+        if (failure === "identity") throw new Error("Cannot open current process token");
+        return () => { throw new Error("ACL denied"); };
+      };
+      for (let admission = 0; admission < 2; admission++) {
+        const message = failure === "identity" ? "current process token" : "ACL denied";
+        if (mode === "sync") {
+          const acl = createWindowsPrivateDirectoryAclPort({ platform: "win32", nativeAcl });
+          expect(() => ensurePrivateRootDirectory(root, { platform: "win32", windowsAcl: acl })).toThrow(message);
+        } else {
+          const acl = createWindowsPrivateDirectoryAclAsyncPort({ platform: "win32", nativeAcl });
+          await expect(ensurePrivateRootDirectoryAsync(root, { platform: "win32", windowsAcl: acl })).rejects.toThrow(message);
         }
       }
-    } finally {
-      rmSync(workspace, { recursive: true, force: true });
     }
   });
 });

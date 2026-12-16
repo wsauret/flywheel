@@ -1,6 +1,6 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import { InvariantViolation } from "../../../../src/infra/guards/invariant.js"
-import { logCompletion, loggedOperation, recordBackgroundFailure, type OperationLogger } from "../../../../src/infra/diagnostics/operation-log.js"
+import { loggedOperation, recordBackgroundFailure, type OperationLogger } from "../../../../src/infra/diagnostics/operation-log.js"
 
 type LogFields = { [key: string]: unknown } | undefined
 
@@ -41,14 +41,14 @@ describe("operation log", () => {
     expect(typeof calls[1]?.extra?.durationMs).toBe("number")
   })
 
-  it("logs operation failures with structured error detail", async () => {
+  it("logs failures at error with structured cause detail even below the slow threshold", async () => {
     const { calls, log } = recordingLogger()
     const cause = new Error("inner")
     const failure = new Error("outer", { cause })
 
-    await expect(loggedOperation({ log, operation: "read rows", fields: { aggregateId: "a1" } }, async () => {
+    await expect(loggedOperation({ log, operation: "read rows", slowMs: 60_000, fields: { aggregateId: "a1" } }, async () => {
       throw failure
-    })).rejects.toThrow("outer")
+    })).rejects.toBe(failure)
 
     expect(calls.map((call) => [call.level, call.message])).toEqual([
       ["debug", "read rows start"],
@@ -123,11 +123,17 @@ describe("operation log", () => {
     ])
   })
 
-  it("records a completion under its slow threshold at debug and one past it at info", async () => {
+  it("records a completion below its slow threshold at debug and at the threshold at info", async () => {
     const { calls, log } = recordingLogger()
-
-    await loggedOperation({ log, operation: "flush", slowMs: 60_000 }, async () => 1)
-    await loggedOperation({ log, operation: "flush", slowMs: 0 }, async () => 1)
+    let now = 0
+    const clock = spyOn(performance, "now").mockImplementation(() => now)
+    try {
+      const options = { log, operation: "flush", slowMs: 10, fields: { tool: "bash" } }
+      await loggedOperation(options, async () => { now += 9 })
+      await loggedOperation(options, async () => { now += 10 })
+    } finally {
+      clock.mockRestore()
+    }
 
     expect(calls.map((call) => [call.level, call.message])).toEqual([
       ["debug", "flush start"],
@@ -135,30 +141,7 @@ describe("operation log", () => {
       ["debug", "flush start"],
       ["info", "flush done"],
     ])
-    expect(calls[1]?.extra).not.toHaveProperty("slowMs")
-    expect(calls[3]?.extra).toMatchObject({ slowMs: 0 })
-  })
-
-  it("records a slow operation's failure at error whatever its threshold", async () => {
-    const { calls, log } = recordingLogger()
-
-    await expect(loggedOperation({ log, operation: "flush", slowMs: 60_000 }, async () => { throw new Error("disk full") })).rejects.toThrow("disk full")
-
-    expect(calls.map((call) => [call.level, call.message])).toEqual([
-      ["debug", "flush start"],
-      ["error", "flush failed"],
-    ])
-  })
-
-  it("records one completion with its duration and names the threshold only when slow", () => {
-    const { calls, log } = recordingLogger()
-
-    logCompletion(log, "tool execution done", { tool: "bash" }, { durationMs: 12, slowMs: 60_000 })
-    logCompletion(log, "tool execution done", { tool: "bash" }, { durationMs: 61_000, slowMs: 60_000 })
-
-    expect(calls).toEqual([
-      { level: "debug", message: "tool execution done", extra: { tool: "bash", durationMs: 12 } },
-      { level: "info", message: "tool execution done", extra: { tool: "bash", durationMs: 61_000, slowMs: 60_000 } },
-    ])
+    expect(calls[1]?.extra).toEqual({ tool: "bash", durationMs: 9 })
+    expect(calls[3]?.extra).toEqual({ tool: "bash", durationMs: 10, slowMs: 10 })
   })
 })

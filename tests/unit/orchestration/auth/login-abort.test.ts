@@ -14,7 +14,6 @@ import { supergrokModule } from "../../../../src/orchestration/modules/provider-
 import type { FirstPartyModule } from "../../../../src/orchestration/module-contract/module-catalog.js";
 import { temporaryDirectories } from "../../../helpers/directories.js";
 import { refusingLauncher } from "../../../helpers/launcher-fake.js";
-import { FREE_PLAN_REPLACE_QUESTION } from "../../../../src/infra/providers/llm/access/free-plan-accounts.js";
 import { createUsageAuthority } from "../../../../src/infra/providers/llm/usage/usage-authority.js";
 import { installedCredentialSlotClassifier } from "../../../../src/orchestration/module-contract/module-composition.js";
 
@@ -87,19 +86,14 @@ describe("oauth login abort", () => {
   it("returns the committed login when cancellation arrives after the credential is stored", async () => {
     const authDir = makeAuthDir("login-abort-");
     const controller = new AbortController();
-    const settle = async () => { controller.abort(); };
+    const storedAtSettlement: (readonly string[])[] = [];
+    const settle = async () => {
+      storedAtSettlement.push(storedIdentities(authDir, "chatgpt"));
+      controller.abort();
+    };
 
     await expect(flowOf(chatgptModule, async () => chatgptResult).login({ ...optionsFor(authDir), settle, signal: controller.signal })).resolves.toBeDefined();
     expect(storedIdentities(authDir, "chatgpt")).toEqual(["acct_1"]);
-  });
-
-  it("settles the catalog only after credential commit", async () => {
-    const authDir = makeAuthDir("login-abort-");
-    const storedAtSettlement: (readonly string[])[] = [];
-    const settle = async () => { storedAtSettlement.push(storedIdentities(authDir, "chatgpt")); };
-
-    await flowOf(chatgptModule, async () => chatgptResult).login({ ...optionsFor(authDir), settle });
-
     expect(storedAtSettlement).toEqual([["acct_1"]]);
   });
 
@@ -128,9 +122,14 @@ describe("OAuth reconnect identity", () => {
 
   it("replaces the selected account's credential and the identity the flow reports", async () => {
     const authDir = makeAuthDir("copilot-reconnect-test-");
-    await appendCredentialInstanceWithReceipt("github_copilot", { id, identity: "old-account", credential: original }, authDir, slots);
+    await appendCredentialInstanceWithReceipt("github_copilot", { id, identity: "old-account", credential: { ...original, enterpriseDomain: "company.ghe.com" } }, authDir, slots);
 
-    const replaced = await flowOf(githubCopilotModule, async () => ({ ...copilotResult, identity: "alice" })).reconnect(id, optionsFor(authDir));
+    let previousDomain: string | undefined;
+    const replaced = await flowOf(githubCopilotModule, async (ports) => {
+      previousDomain = ports.previous?.enterpriseDomain;
+      return { ...copilotResult, identity: "alice" };
+    }).reconnect(id, optionsFor(authDir));
+    expect(previousDomain).toBe("company.ghe.com");
     const credentials = loadAuthStoreWithDiagnostics(authDir, undefined, slots).store.github_copilot;
 
     expect(replaced).toBe(true);
@@ -150,16 +149,6 @@ describe("OAuth reconnect identity", () => {
     expect(isCredentialCollection(credentials) ? credentials[0]?.credential : undefined).toMatchObject({ access: "cop_test", refresh: "gho_test" });
   });
 
-  it("hands the previous credential to the flow so a reconnect keeps its enterprise domain", async () => {
-    const authDir = makeAuthDir("copilot-reconnect-test-");
-    await appendCredentialInstanceWithReceipt("github_copilot", { id, identity: "alice", credential: { ...original, enterpriseDomain: "company.ghe.com" } }, authDir, slots);
-    let previousDomain: string | undefined;
-
-    await flowOf(githubCopilotModule, async (ports) => { previousDomain = ports.previous?.enterpriseDomain; return copilotResult; }).reconnect(id, optionsFor(authDir));
-
-    expect(previousDomain).toBe("company.ghe.com");
-  });
-
   it("restores the old OAuth identity, label, and credential when settlement rejects", async () => {
     const authDir = makeAuthDir("copilot-reconnect-test-");
     await appendCredentialInstanceWithReceipt("github_copilot", { id, identity: "old-account", label: "Work", credential: original }, authDir, slots);
@@ -177,6 +166,7 @@ describe("OAuth reconnect identity", () => {
 });
 
 describe("free-plan sign-in (PI-MODEL-069)", () => {
+  const replacementQuestion = "This will replace your attached free subscription because we only allow multiple copies of paid subscriptions.";
   const makeFreePlanAuthDir = (): string => makeAuthDir("free-plan-login-test-");
   const storeCredential = (authDir: string, id: string, identity: string) =>
     appendCredentialInstanceWithReceipt("chatgpt", { id, identity, credential: { type: "oauth", access: "at_stored", refresh: "rt_stored", expires: Date.now() + 60_000 } }, authDir, installedCredentialSlotClassifier());
@@ -225,15 +215,17 @@ describe("free-plan sign-in (PI-MODEL-069)", () => {
     expect(withAuthority(authDir, (authority) => authority.current({ providerId: "chatgpt", instanceId: stored?.id ?? "", identity: "new@example.com" })?.plan)).toBe("guest");
   });
 
-  it("asks before a paid account replaces the free-plan account, and a confirmation replaces it", async () => {
+  it("keeps the free account after a decline and replaces it only on a confirmed retry", async () => {
     const authDir = makeFreePlanAuthDir();
     await storeAccount(authDir, "11111111-0000-4000-8000-000000000002", "free@example.com", "free");
     const questions: string[] = [];
 
-    await signIn(authDir, usageReader({ "new@example.com": "plus" }), async (question) => { questions.push(question); return true; });
+    const reader = usageReader({ "new@example.com": "plus" });
+    await expect(signIn(authDir, reader, async () => false)).rejects.toThrow("Nothing was stored");
+    expect(chatgptIdentities(authDir)).toEqual(["free@example.com"]);
+    await signIn(authDir, reader, async (question) => { questions.push(question); return true; });
 
-    expect(questions).toEqual([FREE_PLAN_REPLACE_QUESTION]);
-    expect(FREE_PLAN_REPLACE_QUESTION).toBe("This will replace your attached free subscription because we only allow multiple copies of paid subscriptions.");
+    expect(questions).toEqual([replacementQuestion]);
     expect(chatgptIdentities(authDir)).toEqual(["new@example.com"]);
   });
 
@@ -244,7 +236,7 @@ describe("free-plan sign-in (PI-MODEL-069)", () => {
 
     await signIn(authDir, usageReader({ "new@example.com": "plus", "free@example.com": "free" }), async (question) => { questions.push(question); return true; });
 
-    expect(questions).toEqual([FREE_PLAN_REPLACE_QUESTION]);
+    expect(questions).toEqual([replacementQuestion]);
     expect(chatgptIdentities(authDir)).toEqual(["new@example.com"]);
   });
 
@@ -259,14 +251,6 @@ describe("free-plan sign-in (PI-MODEL-069)", () => {
 
     expect(confirmReplace).not.toHaveBeenCalled();
     expect(chatgptIdentities(authDir).toSorted()).toEqual(["new@example.com", "reconnected@example.com"]);
-  });
-
-  it("stores nothing when the person declines the replacement", async () => {
-    const authDir = makeFreePlanAuthDir();
-    await storeAccount(authDir, "11111111-0000-4000-8000-000000000003", "free@example.com", "free");
-
-    await expect(signIn(authDir, usageReader({ "new@example.com": "plus" }), async () => false)).rejects.toThrow("Nothing was stored");
-    expect(chatgptIdentities(authDir)).toEqual(["free@example.com"]);
   });
 
   it("refuses a confirmed replacement when the accounts changed while the question was open, and deletes nothing", async () => {

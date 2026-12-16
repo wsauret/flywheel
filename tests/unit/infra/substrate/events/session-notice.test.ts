@@ -15,25 +15,19 @@ function notice(id: string, scope: string): SessionNotice {
 }
 
 describe("applySessionNoticeOperation", () => {
-  test("resolve drops the named notice", () => {
-    const current = [notice("a", "scope-a"), notice("b", "scope-b")]
-    expect(applySessionNoticeOperation(current, { type: "resolve", id: "a" })).toEqual([notice("b", "scope-b")])
+  test("resolving an id leaves its peers and repeating it preserves the array", () => {
+    const peer = notice("a2", "scope-a")
+    const resolved = applySessionNoticeOperation([notice("a", "scope-a"), peer], { type: "resolve", id: "a" })
+    expect(resolved).toEqual([peer])
+    expect(applySessionNoticeOperation(resolved, { type: "resolve", id: "a" })).toBe(resolved)
   })
 
-  test("resolve-scope drops every notice in the scope", () => {
-    const current = [notice("a", "scope-a"), notice("a2", "scope-a"), notice("b", "scope-b")]
-    expect(applySessionNoticeOperation(current, { type: "resolve-scope", scope: "scope-a" }))
-      .toEqual([notice("b", "scope-b")])
-  })
-
-  test("resolve returns the same array when no notice matches", () => {
-    const current: readonly SessionNotice[] = [notice("a", "scope-a")]
-    expect(applySessionNoticeOperation(current, { type: "resolve", id: "b" })).toBe(current)
-  })
-
-  test("resolve-scope returns the same array when no notice is in the scope", () => {
-    const current: readonly SessionNotice[] = [notice("a", "scope-a")]
-    expect(applySessionNoticeOperation(current, { type: "resolve-scope", scope: "scope-b" })).toBe(current)
+  test("resolving a scope drops all its notices and repeating it preserves the array", () => {
+    const other = notice("b", "scope-b")
+    const current = [notice("a", "scope-a"), notice("a2", "scope-a"), other]
+    const resolved = applySessionNoticeOperation(current, { type: "resolve-scope", scope: "scope-a" })
+    expect(resolved).toEqual([other])
+    expect(applySessionNoticeOperation(resolved, { type: "resolve-scope", scope: "scope-a" })).toBe(resolved)
   })
 
 })

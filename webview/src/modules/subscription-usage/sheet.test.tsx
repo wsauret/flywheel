@@ -8,13 +8,18 @@ import { buildMemoryHostFixture } from "../../test-support/budget-render-test-lo
 const fixture: Promise<typeof import("./usage-render-fixture.js")> = buildMemoryHostFixture(new URL("usage-render-fixture.tsx", import.meta.url))
 const time = new Date(usageAccounts.asOf).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
 
-test("Usage keeps its reading through a failed refresh and says how the refresh went", async () => {
-  let read: () => Promise<UsageAccountsResult> = async () => usageAccounts
+test("Usage waits for the next lane for its first reading and keeps that reading through failed or delayed refreshes", async () => {
   const { mountUsageSheet, laneLost } = await fixture
+  let read: () => Promise<UsageAccountsResult> = async () => { throw laneLost() }
   const mounted = mountUsageSheet({ accounts: () => read() })
   try {
     await mounted.settle()
+    assert.deepEqual(mounted.status(), { text: "Reading…", warn: false })
+    assert.doesNotMatch(mounted.text(), /lane closed/)
+    read = async () => usageAccounts
+    mounted.openLane(); await mounted.settle()
     assert.deepEqual(mounted.status(), { text: `As of ${time}`, warn: false })
+    assert.match(mounted.text(), /ChatGPT Work/)
     read = async () => { throw new Error("Usage ledger is locked") }
     mounted.refresh(); await mounted.settle()
     assert.deepEqual(mounted.status(), { text: `As of ${time} · refresh failed`, warn: true })
@@ -84,19 +89,8 @@ test("Usage keeps the spend reading of the earlier range when a new range fails,
   } finally { mounted.dispose() }
 })
 
-test("Usage without a reading keeps waiting through a delay, reads again on the next lane, and names a failure's cause in the body", async () => {
-  const { mountUsageSheet, laneLost } = await fixture
-  let read: () => Promise<UsageAccountsResult> = async () => { throw laneLost() }
-  const delayed = mountUsageSheet({ accounts: () => read() })
-  try {
-    await delayed.settle()
-    assert.deepEqual(delayed.status(), { text: "Reading…", warn: false })
-    assert.doesNotMatch(delayed.text(), /lane closed/)
-    read = async () => usageAccounts
-    delayed.openLane(); await delayed.settle()
-    assert.deepEqual(delayed.status(), { text: `As of ${time}`, warn: false })
-    assert.match(delayed.text(), /ChatGPT Work/)
-  } finally { delayed.dispose() }
+test("Usage names the cause of an initial failure without showing the stack", async () => {
+  const { mountUsageSheet } = await fixture
   const failed = mountUsageSheet({ accounts: async () => { throw new Error("Usage ledger is locked\n    at read (ledger.ts:1)") } })
   try {
     await failed.settle()

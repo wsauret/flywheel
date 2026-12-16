@@ -198,7 +198,7 @@ test("a session message that a running turn reads raises the hop of what the tur
 test("a person's Resume after an interrupt cut a turn that read a session message keeps the hop that a resumed loop reads", () => {
   // An interrupt cut the next model request after the turn read the message,
   // so the message is the first of the inputs that end the history.
-  for (const [read, expected] of [[0, 4], [4, 4]] as const) {
+  for (const [read, expected] of [[0, 4], [5, 5]] as const) {
     const woke = fromSession("a", 3)
     const history: ConversationMessage[] = [{ kind: "user", content: "count", producer: woke }]
     const hop = trackTurnHop(() => history)
@@ -253,14 +253,13 @@ test("a parent that talks with its children while it waits on them keeps its hop
   const parent = answeredWhileWorkRuns()
   readMessage(parent, related("other", "peer", 2, "peer-1"))
   expect(parent.hop.current()).toBe(3)
-  // The child's running turn reads each message of its parent.
+  // The child's turn is running before the parent's message arrives.
   const child = trackTurnHop(() => [])
-  for (let round = 0; round < 6; round += 1) {
-    child.observe(messageInput({ text: "revise", producer: related("parent", "parent", parent.hop.current(), `revise-${round}`) }, { origin: "session" }), false)
-    readMessage(parent, related("child", "child", child.current(), `report-${round}`))
-    expect(parent.hop.current()).toBe(3)
-  }
+  expect(child.current()).toBe(0)
+  child.observe(messageInput({ text: "revise", producer: related("parent", "parent", parent.hop.current(), "revise") }, { origin: "session" }), false)
   expect(child.current()).toBe(3)
+  readMessage(parent, related("child", "child", child.current(), "report"))
+  expect(parent.hop.current()).toBe(3)
   readMessage(parent, fromSession("old", 4, "old-1"))
   expect(parent.hop.current()).toBe(4)
 })

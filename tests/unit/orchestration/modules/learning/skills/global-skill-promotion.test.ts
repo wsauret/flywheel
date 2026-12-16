@@ -97,38 +97,22 @@ afterEach(() => {
 });
 
 describe("promotion is an interactive global mutation", () => {
-  it("promotes in one call without a question", async () => {
+  it("records both sides of an interactive promotion without a question and refuses a second promotion", async () => {
     installProjectPackage();
-
-    const result = await skillManage().execute({ action: "promote", name: NAME }, context("call-1"));
-
+    const config = { projectRoot: CWD, userDataRoot: DIRS.userDataRoot, registry };
+    const planned = planSkillMutation(config, AGENT, { kind: "promote", name: NAME });
+    if (planned.kind === "refused") throw new Error(planned.error);
+    const result = await skillManage().execute({ action: "promote", name: NAME }, context("call-promote"));
     expect(result.outcome).toBe("ok");
     expect(result.content).toContain("Reach: global");
-    expect(existsSync(join(roots().project, NAME))).toBe(false);
-    expect(packageDirOf(NAME)).toBe(join(roots().user, NAME));
     expect((await loadAgentInputProjection(asAsyncEventReadSurface(store), SESSION)).size).toBe(0);
-  });
-
-  it("publishes the global package and leaves no project copy", async () => {
-    installProjectPackage();
-    const result = await skillManage().execute({ action: "promote", name: NAME }, context("call-commit"));
-
-    expect(result.outcome).toBe("ok");
     const globalDir = join(roots().user, NAME);
     expect(readFileSync(join(globalDir, SKILL_FILE), "utf8")).toContain('createdBy: "sess-origin"');
     expect(readFileSync(join(globalDir, "references", "note.md"), "utf8")).toBe("Reference note.\n");
     expect(existsSync(join(roots().project, NAME))).toBe(false);
     expect(packageDirOf(NAME)).toBe(globalDir);
     await writer.flush?.();
-    expect(JSON.stringify(writtenFacts())).toContain('"action":"promoted"');
-  });
-
-  it("retains the promotion diff in the operation as a source deletion and a destination addition", async () => {
-    installProjectPackage();
-    const config = { projectRoot: CWD, userDataRoot: DIRS.userDataRoot, registry };
-    const planned = planSkillMutation(config, AGENT, { kind: "promote", name: NAME });
-    if (planned.kind === "refused") throw new Error(planned.error);
-    expect((await skillManage().execute({ action: "promote", name: NAME }, context("call-promote"))).outcome).toBe("ok");
+    expect(writtenFacts()).toMatchObject([{ payload: { action: "promoted" } }]);
     const read = readOperationManifest(roots().user, operationIdentity({ sessionId: SESSION, interactionId: "call-promote" }, planned.plan.proposalId));
     if (read.kind !== "ok") throw new Error(`expected a usable operation: ${JSON.stringify(read)}`);
 
@@ -143,6 +127,10 @@ describe("promotion is an interactive global mutation", () => {
       [join(roots().project, NAME, "references/note.md"), "removed"],
       [join(roots().user, NAME, "references/note.md"), "added"],
     ]);
+
+    const repeat = await skillManage().execute({ action: "promote", name: NAME }, context("call-repeat"));
+    expect(repeat.outcome).toBe("error");
+    expect(repeat.content).toContain("already a global package");
   });
 
   it("refuses publication when a package byte changed after planning", async () => {
@@ -182,15 +170,6 @@ describe("promotion refuses every same-id conflict", () => {
     expect(result.outcome).toBe("error");
     expect(result.content).toContain("shadows");
     expect(existsSync(join(roots().user, NAME))).toBe(false);
-  });
-
-  it("refuses a source that is not a project package", async () => {
-    installPackage(roots().user, NAME, "Global step.");
-
-    const result = await skillManage().execute({ action: "promote", name: NAME }, context("call-1"));
-
-    expect(result.outcome).toBe("error");
-    expect(result.content).toContain("already a global package");
   });
 
   it("refuses a promotion from the background review origin", async () => {

@@ -46,16 +46,6 @@ describe("resolveSubagentResult — status derives from the typed result, not pr
     expect(out.content).not.toContain("Tool calls:");
   });
 
-  it("returns a captured handoff as the same pretty JSON the parent previously read from disk", async () => {
-    const result: AgentRunResult = { servedRequests: 0, durationMs: 5, terminal: { kind: "completed" } };
-    const out = await resolveSubagentResult(
-      result,
-      baseCtx({ end: { kind: "handed_off", payload: { summary: "done", files_modified: ["src/app.ts"] } } }),
-    );
-    expect(out.status).toBe("completed");
-    expect(out.content).toBe(JSON.stringify({ summary: "done", files_modified: ["src/app.ts"] }, null, 2));
-  });
-
   it("reports a budget-capped run with a handoff as partial, not completed", async () => {
     // Five children hitting maxTurns must not read as five completions: the
     // status is the parent's only runtime signal that the work stopped early.
@@ -76,7 +66,7 @@ describe("resolveSubagentResult — status derives from the typed result, not pr
     const result: AgentRunResult = { servedRequests: 0, durationMs: 5, terminal: { kind: "completed" } };
     const out = await resolveSubagentResult(result, baseCtx({ end: { kind: "handed_off", payload: legacy } }));
     expect(out.status).toBe("completed");
-    expect(out.content).toContain("the credential is missing");
+    expect(out.content).toBe(JSON.stringify(legacy, null, 2));
   });
 
   it("reports a budget-capped run with text as partial and leaves the text unprefixed", async () => {
@@ -141,23 +131,16 @@ describe("resolveSubagentResult — status derives from the typed result, not pr
   });
 
   it("completes a run whose handoff correction ran out with its last handoff, led by the problems that remain", async () => {
-    const dir = temporaryDirectory("flywheel-result-resolver-");
     const out = await deliveredHandoffResult(
       { payload: { summary: "Found the cause." }, issues: [{ path: "summary", message: "holds collapsed tool-call markup (`</summary>`)" }] },
-      baseCtx({ budget: { cap: CAP, executionCwd: dir, projectRoot: dir, artifactScopeId: "session-1", agentType: "general-purpose" } }),
+      baseCtx(),
     );
     expect(out.status).toBe("completed");
     expect(out.content).toStartWith("This handoff did not pass its contract after the subagent's last correction, so it is delivered as the subagent last sent it. Problems that remain:\n- summary: holds collapsed tool-call markup (`</summary>`)\n\n");
     expect(out.content).toContain("Found the cause.");
   });
 
-  it("marks a run failed when the typed result carries a failure", async () => {
-    const result: AgentRunResult = { servedRequests: 0, durationMs: 5, terminal: { kind: "api_error", message: "boom", recovery: { kind: "none" } } };
-    const out = await resolveSubagentResult(result, baseCtx({ textState: { finalAssistantText: "irrelevant" } }));
-    expect(out.status).toBe("failed");
-  });
-
-  it("returns failure details without retry advice", async () => {
+  it("returns the typed failure instead of assistant text, without retry advice", async () => {
     const cases = [
       { kind: "api_overloaded", message: "persistent overload" },
       { kind: "transient_disconnect", message: "socket reset" },
@@ -169,6 +152,7 @@ describe("resolveSubagentResult — status derives from the typed result, not pr
       const result = await resolveSubagentResult(
         { servedRequests: 0, durationMs: 5, terminal },
         baseCtx({
+          textState: { finalAssistantText: "This looks successful." },
           toolUseId: `tool-${terminal.kind}`,
           model: "review-model",
         }),

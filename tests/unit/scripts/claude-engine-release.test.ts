@@ -39,18 +39,15 @@ describe("the Claude engine pin's freshness", () => {
     ] });
   });
 
-  test("newer releases pass until the oldest of them is older than 21 days", async () => {
-    const within = await check("0.3.296", registry([["0.3.296", 30], ["0.3.297", 21], ["0.3.298", 2]]));
+  test("counts only stable releases through latest and fails after 21 days behind", async () => {
+    const within = await check("0.3.296", registry([
+      ["0.3.296", 30], ["0.3.297-beta.1", 25], ["0.3.297", 21], ["0.3.298", 2], ["0.3.299", 1],
+    ], "0.3.298"));
     expect(within.status).toBe("pass");
     expect(within.lines[1]).toBe("newest 0.3.298 (engine 2.1.298), 2 releases behind; 0.3.297 superseded the pin 21 days ago, and readiness fails after 21");
     const stale = await check("0.3.296", registry([["0.3.296", 30], ["0.3.297", 22], ["0.3.298", 2]]));
     expect(stale.status).toBe("fail");
     expect(stale.lines.at(-1)).toContain("bump the SDK and qualify it, or record a dated reason in scripts/claude-engine-hold.json");
-  });
-
-  test("prereleases and versions that no tag reached do not count", async () => {
-    const fetch = registry([["0.3.296", 30], ["0.3.297-beta.1", 25], ["0.3.297", 5]]);
-    expect((await check("0.3.296", fetch)).lines[1]).toStartWith("newest 0.3.297 (engine 2.1.297), 1 release behind");
   });
 
   test("a hold for the pinned version, recorded within 21 days, passes a stale pin and names its reason", async () => {

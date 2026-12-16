@@ -192,26 +192,14 @@ describe("RuntimeEventProjector — assistant draft reconciliation", () => {
 
   // The runner publishes a response's terminal event only after its assistant
   // message settles, so completion ends a response whose rows are already settled.
-  it("keeps the settled text row when turn completion follows the final assistant content", () => {
-    parser.dispatch(makeTextDelta("FW_DRAFT_SMOKE", "main"), 1000);
-    parser.dispatch(makeAssistantEvent([
-      { type: "text", text: "FW_DRAFT_SMOKE" },
-    ]), 1001);
-    parser.dispatch(makeTurnCompleted(), 1002);
-
-    const textBlocks = projector.getBlocks().filter((block) => block.kind === "text");
-    expect(textBlocks).toHaveLength(1);
-    expect(textBlocks[0]).toMatchObject({ kind: "text", content: "FW_DRAFT_SMOKE" });
-  });
-
-  it("does not duplicate final text when final block boundaries differ from streamed boundaries", () => {
+  it("keeps one settled row through turn completion when final text boundaries differ", () => {
     parser.dispatch(makeTextDelta("Hello world", "main"), 1000);
 
     parser.dispatch(makeAssistantEvent([
       { type: "text", text: "Hello " },
       { type: "text", text: "world" },
     ]), 1001);
-
+    parser.dispatch(makeTurnCompleted(), 1002);
     const textBlocks = projector.getBlocks().filter((block) => block.kind === "text");
     expect(textBlocks).toHaveLength(1);
     expect(textBlocks[0]).toMatchObject({ kind: "text", content: "Hello world" });
@@ -296,14 +284,11 @@ describe("RuntimeEventProjector — assistant draft reconciliation", () => {
     ]), 1002);
 
     expect(projector.streamPhase).toBe("tool_executing");
+    expect(projector.getBlocks().filter((block) => block.kind === "thinking")).toMatchObject([{ id: "entry:0", content: "Let me run the gates." }]);
     expect(projector.getBlocks().filter((block) => block.kind === "text")).toMatchObject([{ id: "entry:1", content: "Running the gates." }]);
   });
 
-  it.each([
-    ["streamed live", true],
-    ["never streamed", false],
-  ])("renders settled thinking that %s without leaving tool execution", (_label, streamed) => {
-    if (streamed) parser.dispatch(makeThinkingDelta("Plan the run.", "entry:0"), 999);
+  it("renders previously unstreamed thinking without leaving tool execution", () => {
     parser.dispatch(makeToolInputCompleted("tool-1", "entry:1"), 1000);
 
     parser.dispatch(makeAssistantEvent([
@@ -358,11 +343,16 @@ describe("RuntimeEventProjector — assistant draft reconciliation", () => {
     };
   }
 
-  it("stream retry preserves emitted text but removes unfinished thinking", () => {
-    // Attempt 1 streams partial thinking + text, then the stream fails.
-    parser.dispatch(makeThinkingDelta("half a thought", "run1:think"), 1000);
-    parser.dispatch(makeTextDelta("partial ans", "run1:text"), 1001);
+  it("only the parent's own retry removes its unfinished thinking and keeps its text", () => {
+    parser.dispatch(makeThinkingDelta("half a thought", "run1:think"), 998);
+    parser.dispatch(makeTextDelta("partial ans", "run1:text"), 999);
+    parser.dispatch(makeStreamRetried("tool-123"), 1000);
+    expect(projector.getBlocks()).toMatchObject([
+      { kind: "thinking", content: "half a thought" },
+      { kind: "text", content: "partial ans" },
+    ]);
     parser.dispatch(makeStreamRetried(), 1002);
+    expect(projector.getBlocks()).toMatchObject([{ kind: "text", content: "partial ans" }]);
 
     // Attempt 2 regenerates under fresh blockKeys (new runId).
     parser.dispatch(makeTextDelta("The full answer", "run2:text"), 1003);
@@ -375,30 +365,7 @@ describe("RuntimeEventProjector — assistant draft reconciliation", () => {
     expect(blocks.filter((block) => block.kind === "thinking")).toEqual([]);
   });
 
-  it("does not retract independent emitted text blocks", () => {
-    parser.dispatch(makeTextDelta("partial ", "run1:text:1"), 1000);
-    parser.dispatch(makeTextDelta("answer", "run1:text:2"), 1001);
-    expect(projector.getBlocks()).toHaveLength(1);
-    projector.drainChanges();
-
-    parser.dispatch(makeStreamRetried(), 1002);
-    expect(projector.drainChanges()).toBe(EMPTY_OUTPUT_CHANGE_BATCH);
-    parser.dispatch(makeStreamRetried(), 1003);
-    expect(projector.drainChanges()).toBe(EMPTY_OUTPUT_CHANGE_BATCH);
-
-    expect(projector.getBlocks().filter((block) => block.kind === "text").map((block) => block.content)).toEqual(["partial answer"]);
-  });
-
-  it("a subagent's stream retry does not retract the parent's draft", () => {
-    parser.dispatch(makeTextDelta("parent text", "parent:text"), 1000);
-    parser.dispatch(makeStreamRetried("tool-123"), 1001);
-
-    const textBlocks = projector.getBlocks().filter((block) => block.kind === "text");
-    expect(textBlocks).toHaveLength(1);
-    expect(textBlocks[0]).toMatchObject({ kind: "text", content: "parent text" });
-  });
-
-  it("retraction keeps committed blocks from before the failed attempt", () => {
+  it("repeated retries leave committed and newly emitted text unchanged", () => {
     // A committed assistant message from an earlier response.
     parser.dispatch(makeTextDelta("earlier turn", "run0:text"), 1000);
     parser.dispatch(makeAssistantEvent([{ type: "text", text: "earlier turn" }]), 1001);
@@ -407,10 +374,18 @@ describe("RuntimeEventProjector — assistant draft reconciliation", () => {
     parser.dispatch({ type: "agent.provider_response.started", data: {} }, 1002);
     turn.assistantContent = [];
     turn.entryId = "next";
-    parser.dispatch(makeTextDelta("doomed draft", "run1:text"), 1003);
-    parser.dispatch(makeStreamRetried(), 1004);
+    parser.dispatch(makeTextDelta("partial ", "run1:text:1"), 1003);
+    parser.dispatch(makeTextDelta("answer", "run1:text:2"), 1004);
+    expect(projector.getBlocks()).toHaveLength(2);
+    projector.drainChanges();
 
-    const textBlocks = projector.getBlocks().filter((block) => block.kind === "text");
-    expect(textBlocks.map((block) => block.content)).toEqual(["earlier turn", "doomed draft"]);
+    parser.dispatch(makeStreamRetried(), 1005);
+    expect(projector.drainChanges()).toBe(EMPTY_OUTPUT_CHANGE_BATCH);
+    parser.dispatch(makeStreamRetried(), 1006);
+    expect(projector.drainChanges()).toBe(EMPTY_OUTPUT_CHANGE_BATCH);
+    expect(projector.getBlocks()).toMatchObject([
+      { kind: "text", content: "earlier turn" },
+      { kind: "text", content: "partial answer" },
+    ]);
   });
 });

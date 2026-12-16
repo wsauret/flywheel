@@ -1,139 +1,54 @@
 import { describe, expect, it } from "bun:test";
 import { tmpdir } from "node:os";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { bandFileArguments, classifyBunTestArgs, createShardProgress, defaultHangGuardSeconds, failureOutput, fitsWindowsCommandLine, maxHangGuardSeconds, maxShardCount, parseHangGuardSeconds, parseShardCount, planRequestedTests, planTestBands, runFails, runTestBands, waitForShardExits } from "../../../scripts/test-parallel.js";
+import { temporaryDirectories } from "../../helpers/directories.js";
 
-function args(...tokens: string[]): string[] {
-  return tokens;
-}
+const temporary = temporaryDirectories();
 
 describe("classifyBunTestArgs", () => {
-  it("treats the value of a separated value option as an option token", () => {
-    expect(classifyBunTestArgs(args("--timeout", "20000", "a.test.ts"))).toEqual([
-      { arg: "--timeout", kind: "option" },
-      { arg: "20000", kind: "option" },
-      { arg: "a.test.ts", kind: "positional" },
-    ]);
-  });
-
-  it("keeps a test-suffixed separated option value out of the positionals", () => {
-    expect(classifyBunTestArgs(args("-t", "renders.test.ts"))).toEqual([
-      { arg: "-t", kind: "option" },
-      { arg: "renders.test.ts", kind: "option" },
-    ]);
-  });
-
-  it("consumes no following token for the equals form", () => {
-    expect(classifyBunTestArgs(args("--test-name-pattern=x.test.ts", "a.test.ts"))).toEqual([
-      { arg: "--test-name-pattern=x.test.ts", kind: "option" },
-      { arg: "a.test.ts", kind: "positional" },
-    ]);
-  });
-
-  it("consumes no following token for a flag that takes no value", () => {
-    expect(classifyBunTestArgs(args("--todo", "a.test.ts"))).toEqual([
-      { arg: "--todo", kind: "option" },
-      { arg: "a.test.ts", kind: "positional" },
-    ]);
-  });
-
-  it("does not swallow the next option as a value", () => {
-    expect(classifyBunTestArgs(args("--timeout", "--todo"))).toEqual([
-      { arg: "--timeout", kind: "option" },
-      { arg: "--todo", kind: "option" },
-    ]);
-  });
-
-  it("ends option parsing at -- and keeps the order of later tokens", () => {
-    expect(classifyBunTestArgs(args("--todo", "--", "--timeout", "a.test.ts"))).toEqual([
-      { arg: "--todo", kind: "option" },
+  it("keeps a lone dash and every token after -- positional", () => {
+    expect(classifyBunTestArgs(["-", "--", "--timeout", "a.test.ts"])).toEqual([
+      { arg: "-", kind: "positional" },
       { arg: "--", kind: "option" },
       { arg: "--timeout", kind: "positional" },
       { arg: "a.test.ts", kind: "positional" },
     ]);
   });
 
-  it("treats a lone dash as a positional", () => {
-    expect(classifyBunTestArgs(args("-"))).toEqual([{ arg: "-", kind: "positional" }]);
+  it("does not swallow the next option when a value is missing", () => {
+    expect(classifyBunTestArgs(["--timeout", "--timeout", "20000", "a.test.ts"])).toEqual([
+      { arg: "--timeout", kind: "option" },
+      { arg: "--timeout", kind: "option" },
+      { arg: "20000", kind: "option" },
+      { arg: "a.test.ts", kind: "positional" },
+    ]);
   });
 });
 
-function withRepo(run: (root: string) => void): void {
-  const root = mkdtempSync(join(tmpdir(), "flywheel-test-parallel-"));
-  try {
-    mkdirSync(join(root, "tests/unit/nested"), { recursive: true });
-    writeFileSync(join(root, "tests/unit/nested/present.test.ts"), "export {}\n");
-    writeFileSync(join(root, "tests/unit/other.test.tsx"), "export {}\n");
-    writeFileSync(join(root, "README.md"), "hi\n");
-    run(root);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-}
-
 describe("planRequestedTests", () => {
-  it("reports the missing path when it is mixed with an existing one", () => {
-    withRepo((root) => {
-      const plan = planRequestedTests(args("tests/unit/nested/present.test.ts", "tests/unit/gone.test.ts"), root);
-      expect(plan.missing).toEqual(["tests/unit/gone.test.ts"]);
-      expect(plan.files).toEqual([join(root, "tests/unit/nested/present.test.ts")]);
+  it("separates test paths from missing paths and preserves the order of flags, values and filters", () => {
+    const root = temporary("flywheel-test-parallel-");
+    mkdirSync(join(root, "nested"));
+    writeFileSync(join(root, "present.test.ts"), "");
+    writeFileSync(join(root, "other.test.tsx"), "");
+    writeFileSync(join(root, "README.md"), "");
+
+    expect(planRequestedTests([
+      "--todo", "present.test.ts", "--test-name-pattern=x.test.ts", "other.test.tsx",
+      "nested", "gone.test.ts", "tests/unit/no-such-directory",
+      "README.md", "--coverage-dir", "tests/coverage", "-t", "gone.test.ts", "--", "filter",
+    ], root)).toEqual({
+      files: [join(root, "present.test.ts"), join(root, "other.test.tsx")],
+      dirs: [join(root, "nested")],
+      missing: ["gone.test.ts", "tests/unit/no-such-directory"],
+      passThrough: ["--todo", "--test-name-pattern=x.test.ts", "README.md", "--coverage-dir", "tests/coverage", "-t", "gone.test.ts", "--", "filter"],
     });
   });
 
-  it("reports a missing path-like directory instead of falling back to the full suite", () => {
-    withRepo((root) => {
-      const plan = planRequestedTests(args("tests/unit/no-such-directory"), root);
-      expect(plan.missing).toEqual(["tests/unit/no-such-directory"]);
-      expect(plan.files).toEqual([]);
-      expect(plan.dirs).toEqual([]);
-      expect(plan.passThrough).toEqual([]);
-    });
-  });
-
-  it("collects existing focused files and directories", () => {
-    withRepo((root) => {
-      const plan = planRequestedTests(args("tests/unit/other.test.tsx", "tests/unit/nested"), root);
-      expect(plan.files).toEqual([join(root, "tests/unit/other.test.tsx")]);
-      expect(plan.dirs).toEqual([join(root, "tests/unit/nested")]);
-      expect(plan.missing).toEqual([]);
-      expect(plan.passThrough).toEqual([]);
-    });
-  });
-
-  it("requests nothing when no arguments are given, so the caller runs the full unit suite", () => {
-    withRepo((root) => {
-      expect(planRequestedTests(args(), root)).toEqual({
-        files: [],
-        dirs: [],
-        passThrough: [],
-        missing: [],
-      });
-    });
-  });
-
-  it("never treats an option value as a requested path", () => {
-    withRepo((root) => {
-      const plan = planRequestedTests(args("-t", "gone.test.ts", "--timeout=1000"), root);
-      expect(plan.missing).toEqual([]);
-      expect(plan.passThrough).toEqual(["-t", "gone.test.ts", "--timeout=1000"]);
-    });
-  });
-
-  it("passes through an existing non-test file and an unrecognized name filter", () => {
-    withRepo((root) => {
-      const plan = planRequestedTests(args("README.md", "somefilter"), root);
-      expect(plan.missing).toEqual([]);
-      expect(plan.files).toEqual([]);
-      expect(plan.passThrough).toEqual(["README.md", "somefilter"]);
-    });
-  });
-
-  it("keeps options and positionals in their original order in passThrough", () => {
-    withRepo((root) => {
-      const plan = planRequestedTests(args("--todo", "filter-a", "--", "filter-b"), root);
-      expect(plan.passThrough).toEqual(["--todo", "filter-a", "--", "filter-b"]);
-    });
+  it("requests the default suite with no arguments", () => {
+    expect(planRequestedTests([], tmpdir())).toEqual({ files: [], dirs: [], passThrough: [], missing: [] });
   });
 });
 
@@ -144,14 +59,17 @@ describe("parseShardCount", () => {
     expect(parseShardCount("  ", 6)).toBe(6);
   });
 
+  it("rejects a digit run that overflows to infinity", () => {
+    expect(parseShardCount("9".repeat(400), 6)).toBeNull();
+  });
+
   it("accepts a positive integer override up to the maximum", () => {
     expect(parseShardCount("1", 6)).toBe(1);
-    expect(parseShardCount("12", 6)).toBe(12);
     expect(parseShardCount(" 3 ", 6)).toBe(3);
     expect(parseShardCount(String(maxShardCount), 6)).toBe(maxShardCount);
   });
 
-  it.each(["0", "-1", "2.5", "1e2", "abc", "4x", "+4", "Infinity", "NaN"])(
+  it.each(["0", "-1", "2.5", "1e1", "4x", "+4", String(maxShardCount + 1)])(
     "rejects %s instead of clamping it",
     (override) => {
       expect(parseShardCount(override, 6)).toBeNull();
@@ -170,22 +88,10 @@ describe("parseHangGuardSeconds", () => {
     expect(parseHangGuardSeconds(String(maxHangGuardSeconds))).toBe(maxHangGuardSeconds);
   });
 
-  it.each(["0", "-1", "2.5", "abc", String(maxHangGuardSeconds + 1)])(
-    "rejects %s instead of clamping it",
-    (override) => {
-      expect(parseHangGuardSeconds(override)).toBeNull();
-    },
-  );
-
-  // A digit run this long turns into Infinity or a value no allocation can
-  // serve, so it has to be rejected as an override rather than reaching the
-  // shard array.
-  it.each([String(maxShardCount + 1), "99999999999999999999", "9".repeat(400)])(
-    "rejects the oversized override %s",
-    (override) => {
-      expect(parseShardCount(override, 6)).toBeNull();
-    },
-  );
+  it("rejects guards outside the allowed range instead of clamping them", () => {
+    expect(parseHangGuardSeconds("0")).toBeNull();
+    expect(parseHangGuardSeconds(String(maxHangGuardSeconds + 1))).toBeNull();
+  });
 });
 
 describe("runFails", () => {
@@ -319,26 +225,14 @@ describe("runTestBands", () => {
 });
 
 describe("createShardProgress", () => {
-  it.each([
-    ["crash", "error: process crashed\n", true],
-    ["signal", "", true],
-    ["failed test run", " 1 pass\n 1 fail\nRan 2 tests across 2 files. [150.00ms]\n", false],
-    ["passed test run", " 2 pass\n 0 fail\nRan 2 tests across 2 files. [150.00ms]\n", false],
-  ])("finishes only a normal band result: %s", (_kind, output, running) => {
-    let now = 0;
-    const progress = createShardProgress(() => now);
+  it("leaves the current file unfinished when a signal ends the run", () => {
+    const progress = createShardProgress(() => 0);
     progress.append("tests/unit/first.test.ts:\n");
-    now = 120;
-    progress.append("tests/unit/second.test.ts:\n");
-    now = 150;
-    progress.finish(output);
-    expect(progress.snapshot()).toEqual([
-      { file: "tests/unit/first.test.ts", elapsedMs: 120, running: false },
-      { file: "tests/unit/second.test.ts", elapsedMs: 30, running },
-    ]);
+    progress.finish("");
+    expect(progress.snapshot().at(-1)?.running).toBe(true);
   });
 
-  it("keeps current and completed file wall times across partial stderr chunks", () => {
+  it.each([0, 1])("tracks partial headings and freezes file times with %i failures", (failures) => {
     let now = 0;
     const progress = createShardProgress(() => now);
     progress.append("bun test v1.4.0\n\ntests/unit/first.test.");
@@ -351,7 +245,7 @@ describe("createShardProgress", () => {
       { file: "tests/unit/first.test.ts", elapsedMs: 120, running: false },
       { file: "tests/unit/second.test.tsx", elapsedMs: 30, running: true },
     ]);
-    progress.finish("Ran 2 tests across 2 files. [150.00ms]\n");
+    progress.finish(` ${2 - failures} pass\n ${failures} fail\nRan 2 tests across 2 files. [150.00ms]\n`);
     now = 300;
     expect(progress.snapshot().at(-1)).toEqual({ file: "tests/unit/second.test.tsx", elapsedMs: 30, running: false });
   });

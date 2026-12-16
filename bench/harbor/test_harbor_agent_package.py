@@ -1,7 +1,6 @@
 import hashlib
 import io
 import json
-import lzma
 import os
 import signal
 import subprocess
@@ -133,27 +132,37 @@ class BuildPackageTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, r"runs Claude engine 2\.0\.1 .* bundles another engine .* Pin the claude-agent-sdk release of PyPI that bundles engine 2\.0\.1"):
             self._build("mismatch", runtime=runtime)
 
+
+class PackageFilesTest(unittest.TestCase):
     def test_downloads_a_wheel_once_into_its_cache_and_refuses_one_that_differs_from_its_lock_hash(self) -> None:
-        cache = self.root / "fresh-cache"
-        served = self.root / "served.whl"
-        wheel = {"url": served.as_uri(), "sha256": WHEEL_SHA256}
-        served.write_bytes(_wheel(b"tampered engine"))
-        with self.assertRaisesRegex(RuntimeError, "differs from its uv.lock hash"):
-            package.cached_wheel(wheel, cache)
-        self.assertEqual(list(cache.iterdir()), [])
-        served.write_bytes(WHEEL)
-        self.assertEqual(package.cached_wheel(wheel, cache).read_bytes(), WHEEL)
-        served.unlink()
-        self.assertEqual(package.cached_wheel(wheel, cache).read_bytes(), WHEEL)
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory) / "cache"
+            served = Path(directory) / "served.whl"
+            wheel = {"url": served.as_uri(), "sha256": WHEEL_SHA256}
+            served.write_bytes(_wheel(b"tampered engine"))
+            with self.assertRaisesRegex(RuntimeError, "differs from its uv.lock hash"):
+                package.cached_wheel(wheel, cache)
+            self.assertEqual(list(cache.iterdir()), [])
+            served.write_bytes(WHEEL)
+            self.assertEqual(package.cached_wheel(wheel, cache).read_bytes(), WHEEL)
+            served.unlink()
+            self.assertEqual(package.cached_wheel(wheel, cache).read_bytes(), WHEEL)
 
     def test_limits_refuse_symlinks_and_oversized_packages(self) -> None:
-        output, _ = self._build("limits")
-        self.assertEqual(package.check_package_limits(output, 9, 10_000)["files"], 9)
-        with self.assertRaisesRegex(RuntimeError, "exceeds"):
-            package.check_package_limits(output, 8, 10_000)
-        (output / "link").symlink_to(output / "uv.lock")
-        with self.assertRaisesRegex(RuntimeError, "symlink"):
-            package.check_package_limits(output, 100, 10_000)
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            (output / "uv.lock").write_bytes(b"lock")
+            (output / "runtime").mkdir()
+            (output / "runtime" / "archive").write_bytes(ARCHIVE)
+            size = 4 + len(ARCHIVE)
+            self.assertEqual(package.check_package_limits(output, 2, size), {"files": 2, "bytes": size})
+            with self.assertRaisesRegex(RuntimeError, "exceeds"):
+                package.check_package_limits(output, 1, size)
+            with self.assertRaisesRegex(RuntimeError, "exceeds"):
+                package.check_package_limits(output, 2, size - 1)
+            (output / "link").symlink_to(output / "uv.lock")
+            with self.assertRaisesRegex(RuntimeError, "symlink"):
+                package.check_package_limits(output, 100, 10_000)
 
 
 class StoreAnalyzerBundleTest(unittest.TestCase):
@@ -220,8 +229,6 @@ class ExecutableArchiveTest(unittest.TestCase):
         package.write_executable_archive(first, self.root / "first.tar.xz")
         package.write_executable_archive(second, self.root / "second.tar.xz")
         self.assertEqual((self.root / "first.tar.xz").read_bytes(), (self.root / "second.tar.xz").read_bytes())
-        # The archive is xz throughout, as the shim opens it.
-        lzma.decompress((self.root / "first.tar.xz").read_bytes())
         self.assertEqual(self._members(self.root / "first.tar.xz"), {
             "flywheel-bin": (b"executable", 0o755),
             "native/linux-x64/libopentui.so": (b"library", 0o644),

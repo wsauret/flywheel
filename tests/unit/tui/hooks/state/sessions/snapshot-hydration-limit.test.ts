@@ -50,9 +50,11 @@ async function settle(): Promise<void> {
 }
 
 describe("withSnapshotHydrationLimit", () => {
-  test("caps in-flight snapshot loads across all four domains", async () => {
+  test("caps all four snapshot domains without delaying subscriptions or changing results", async () => {
     const inFlight = new Map<string, Deferred>()
-    const client = withSnapshotHydrationLimit(createFakeClient((id, gate) => inFlight.set(id, gate)), 2)
+    let subscribed = 0
+    const base = createFakeClient((id, gate) => inFlight.set(id, gate))
+    const client = withSnapshotHydrationLimit({ ...base, subscribe: () => { subscribed++; return () => {} } }, 2)
 
     const calls = [
       client.query({ type: "statusSnapshot", sessionIds: ["a"] }),
@@ -62,6 +64,8 @@ describe("withSnapshotHydrationLimit", () => {
     ]
     await settle()
     expect([...inFlight.keys()]).toEqual(["a", "b"])
+    client.subscribe(() => {})
+    expect(subscribed).toBe(1)
 
     gateFor(inFlight, "a").resolve()
     await settle()
@@ -71,7 +75,8 @@ describe("withSnapshotHydrationLimit", () => {
     await settle()
     expect([...inFlight.keys()]).toEqual(["a", "b", "c", "d"])
     gateFor(inFlight, "d").resolve()
-    await Promise.all(calls)
+    const results = await Promise.all(calls)
+    expect(results[2]).toEqual({ view: null, snapshotPosition: 0 })
   })
 
   test("admits waiters in FIFO order and releases permits on failure", async () => {
@@ -101,14 +106,5 @@ describe("withSnapshotHydrationLimit", () => {
 
     gateFor(gates, "next").resolve()
     await second
-  })
-
-  test("passes results and subscribe through untouched", async () => {
-    let subscribed = 0
-    const base = createFakeClient((_, gate) => gate.resolve())
-    const client = withSnapshotHydrationLimit({ ...base, subscribe: () => { subscribed++; return () => {} } }, 4)
-    client.subscribe(() => {})
-    expect(subscribed).toBe(1)
-    expect(await client.query({ type: "workflowViewSnapshot", workflowId: "s" })).toEqual({ view: null, snapshotPosition: 0 })
   })
 })

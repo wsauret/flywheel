@@ -25,24 +25,23 @@ import { WorkflowRowsSchema, WorkflowTreeSchema, WorkflowTreeV1Schema, WorkflowV
 import { experimentViewDomain, type FrontendExperimentView } from "../../../../src/protocol/modules/experiments.js"
 
 const experimentViewCursor = (sessionId: string) => sessionDomainCursor("experiment_view", sessionId)
-const isExperimentViewPayload = Schema.is(experimentViewDomain.patch)
 const workflowDomain = workflowsProtocol.domains[1]
 const papercutsDomain = papercutsProtocol.domains[0]
 const experimentBackground = experimentViewDomain.snapshot.background
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false
 type Assert<T extends true> = T
-type SnapshotCorrelation = Assert<Equal<RuntimeQueryResult<{ readonly type: "moduleSnapshot" }>, RuntimeModuleSnapshotResult>>
+type _SnapshotCorrelation = Assert<Equal<RuntimeQueryResult<{ readonly type: "moduleSnapshot" }>, RuntimeModuleSnapshotResult>>
 type PapercutSnapshot = { readonly snapshotPosition: number; readonly papercuts: RuntimePapercutCountView }
-type PapercutCorrelation = Assert<Equal<RuntimeQueryResult<{ readonly type: "papercutCountSnapshot" }>, PapercutSnapshot>>
-type PapercutIntakeObligation = Assert<Equal<Pick<RuntimeDomainIntakeBindings, "papercuts">, { readonly papercuts: object }>>
+type _PapercutCorrelation = Assert<Equal<RuntimeQueryResult<{ readonly type: "papercutCountSnapshot" }>, PapercutSnapshot>>
+type _PapercutIntakeObligation = Assert<Equal<Pick<RuntimeDomainIntakeBindings, "papercuts">, { readonly papercuts: object }>>
 type NotificationSnapshot = { readonly snapshotPosition: number; readonly notifications: readonly ProjectNotificationEpisode[] }
-type NotificationCorrelation = Assert<Equal<RuntimeQueryResult<{ readonly type: "projectNotificationSnapshot" }>, NotificationSnapshot>>
-type NotificationIntakeObligation = Assert<Equal<Pick<RuntimeDomainIntakeBindings, "project_notifications">, { readonly project_notifications: object }>>
-type WindowCorrelation = Assert<Equal<RuntimeQueryResult<{ readonly type: "outputWindow"; readonly sessionId: string; readonly request: never }>, OutputWindowSnapshot>>
+type _NotificationCorrelation = Assert<Equal<RuntimeQueryResult<{ readonly type: "projectNotificationSnapshot" }>, NotificationSnapshot>>
+type _NotificationIntakeObligation = Assert<Equal<Pick<RuntimeDomainIntakeBindings, "project_notifications">, { readonly project_notifications: object }>>
+type _WindowCorrelation = Assert<Equal<RuntimeQueryResult<{ readonly type: "outputWindow"; readonly sessionId: string; readonly request: never }>, OutputWindowSnapshot>>
 type ExperimentViewSnapshot = { readonly snapshotPosition: number; readonly experimentView: FrontendExperimentView | null }
-type ExperimentViewCorrelation = Assert<Equal<RuntimeQueryResult<{ readonly type: "experimentViewSnapshot"; readonly sessionId: string }>, ExperimentViewSnapshot>>
-type ExperimentViewIntakeObligation = Assert<Equal<Pick<RuntimeDomainIntakeBindings, "experiment_view">, { readonly experiment_view: object }>>
+type _ExperimentViewCorrelation = Assert<Equal<RuntimeQueryResult<{ readonly type: "experimentViewSnapshot"; readonly sessionId: string }>, ExperimentViewSnapshot>>
+type _ExperimentViewIntakeObligation = Assert<Equal<Pick<RuntimeDomainIntakeBindings, "experiment_view">, { readonly experiment_view: object }>>
 
 const experimentView: FrontendExperimentView = {
   name: "Faster tokenizer",
@@ -66,14 +65,6 @@ const experimentView: FrontendExperimentView = {
 }
 
 describe("Runtime protocol RPC mapping", () => {
-  test("production RPC group exposes generic query, dispatch, and event operations", () => {
-    expect(RuntimeProtocolRpc.requests.get("RuntimeQuery")?._tag).toBe("RuntimeQuery")
-    expect(RuntimeProtocolRpc.requests.get("RuntimeDispatch")?._tag).toBe("RuntimeDispatch")
-    expect(RuntimeProtocolRpc.requests.get("RuntimeEvents")?._tag).toBe("RuntimeEvents")
-    const correlations: [SnapshotCorrelation, PapercutCorrelation, PapercutIntakeObligation, NotificationCorrelation, NotificationIntakeObligation, WindowCorrelation, ExperimentViewCorrelation, ExperimentViewIntakeObligation] = [true, true, true, true, true, true, true, true]
-    expect(correlations).toEqual([true, true, true, true, true, true, true, true])
-  })
-
   test("request-selected dispatch codecs preserve each specialized result category", () => {
     const target = { kind: "singleton", providerId: "provider" }
     const view = { profileId: "profile", eligibilityRevision: 2, target, autoEnableNewModels: true, providerDisplayName: "Provider", catalog: { kind: "unavailable", reason: "discovery-pending" }, rows: [], freeRoutes: { enabled: true } }
@@ -96,16 +87,11 @@ describe("Runtime protocol RPC mapping", () => {
     }
   })
 
-  test("experiment view snapshot and patch payloads round-trip through schemas", () => {
+  test("experiment snapshots and background reads decode the published view", () => {
     const snapshot = { snapshotPosition: 7, experimentView }
     expect(Schema.decodeUnknownSync(experimentViewDomain.snapshot.result)(snapshot)).toEqual(snapshot)
     expect(Schema.decodeUnknownSync(experimentViewDomain.snapshot.result)({ snapshotPosition: 8, experimentView: null })).toEqual({ snapshotPosition: 8, experimentView: null })
     expect(Schema.decodeUnknownSync(experimentBackground)({ experimentView })).toEqual({ experimentView })
-    const updated = { kind: "experiment_view.updated", experimentView } as const
-    expect(Schema.decodeUnknownSync(experimentViewDomain.patch)(updated)).toEqual(updated)
-    expect(Schema.decodeUnknownSync(experimentViewDomain.patch)({ kind: "experiment_view.removed" })).toEqual({ kind: "experiment_view.removed" })
-    expect(isExperimentViewPayload(updated)).toBe(true)
-    expect(isExperimentViewPayload({ kind: "workflow_view.removed" })).toBe(false)
   })
 
   test("experiment view patches carry positions on their own session cursor and expose no guard paths", () => {
@@ -257,7 +243,7 @@ describe("Runtime protocol RPC mapping", () => {
     expect(() => decode(patch({ ...queue, attempts: [{ ...queue.attempts[0], status: "conditional" }] }))).toThrow()
   })
 
-  test("question snapshot, patch, and transcript row payloads round-trip through schemas with image metadata and chosen ids", () => {
+  test("question snapshots and patches preserve images, selected choices and cancellations", () => {
     const image = { mediaType: "image/png", width: 800, height: 600 }
     const question = {
       kind: "question",
@@ -274,26 +260,12 @@ describe("Runtime protocol RPC mapping", () => {
       cursor: { scope: "session", domain: "output", sessionId: "s1" },
       position: 2,
       prevPosition: 1,
-      payload: { kind: "output.delta", delta: { visibleMessageCount: 0, blocks: [{ kind: "upsert", index: 0, blockId: "tool-1", block: answered }] } },
+      payload: { kind: "output.delta", delta: { visibleMessageCount: 0, blocks: [
+        { kind: "upsert", index: 0, blockId: "tool-1", block: answered },
+        { kind: "upsert", index: 1, blockId: "tool-2", block: { ...question, toolUseId: "tool-2", cancelled: true } },
+      ] } },
     }
     expect<unknown>(decodeRuntimeUiPatch(row)).toEqual(row)
-  })
-
-  test("a cancelled question block round-trips through the output patch schema", () => {
-    const block = {
-      kind: "question",
-      toolUseId: "tool-1",
-      questions: [{ question: "Continue?", choices: [{ kind: "option", label: "Yes" }], multiSelect: false }],
-      cancelled: true,
-      timestamp: 2,
-    }
-    const patch = {
-      cursor: { scope: "session", domain: "output", sessionId: "s1" },
-      position: 2,
-      prevPosition: 1,
-      payload: { kind: "output.delta", delta: { visibleMessageCount: 0, blocks: [{ kind: "upsert", index: 0, blockId: "tool-1", block }] } },
-    }
-    expect<unknown>(decodeRuntimeUiPatch(patch)).toEqual(patch)
   })
 
   test("a historical question block with the removed errorMessage field still decodes, dropping the field", () => {
@@ -309,27 +281,23 @@ describe("Runtime protocol RPC mapping", () => {
     expect<unknown>(Schema.decodeUnknownSync(runtimeQueryResultSchema("questionSnapshot"))(snapshot)).toEqual({ snapshotPosition: 5, views: [{ sessionId: "s1", view: block }] })
   })
 
-  test("auth status snapshots round-trip through schemas without credential fields", () => {
+  test("strict auth status snapshots accept account metadata but reject credentials", () => {
+    const account = { instanceId: "account", accountCorrelationId: "account-id", identity: "person@example.com", displayLabel: "person@example.com", expired: false, source: "oauth" }
+    const provider = { providerId: "chatgpt", kind: "subscription", source: "oauth", expired: false, modelCapable: true, loginMethod: "browser-auth", statusRank: 10, group: "model", displayName: "ChatGPT", accounts: [account] }
     const snapshot = {
       snapshotPosition: 6,
       auth: {
-        providers: [{ providerId: "anthropic_api", kind: "singleton", source: "stored_key", expired: false, modelCapable: true, loginMethod: "api-key", statusRank: 10, group: "model", displayName: "Anthropic API Key", accounts: [] }],
+        providers: [provider],
         warnings: [],
         profile: { id: "default", displayName: "Default", source: "default", availableProfiles: [{ id: "default", displayName: "Default" }] },
         subscriptionSpendConsent: { kind: "available", profileId: "default", usageGeneration: 0, authorityIncarnation: "test-authority", authorityRevision: 0, accounts: [] },
       },
     }
 
-    expect<unknown>(Schema.decodeUnknownSync(RuntimeAuthStatusSnapshotResultSchema)(snapshot)).toEqual(snapshot)
-    expect(() => Schema.decodeUnknownSync(RuntimeAuthStatusSnapshotResultSchema)({
-      snapshotPosition: 6,
-      auth: {
-        providers: [{ providerId: "anthropic_api", kind: "singleton", source: "stored_key", expired: false, modelCapable: true, loginMethod: "api-key", statusRank: 10, group: "model", displayName: "Anthropic API Key", accounts: [{ instanceId: "account", identity: "person@example.com", displayLabel: "person@example.com", expired: false, source: "oauth", accessToken: "secret" }] }],
-        warnings: [],
-        profile: { id: "default", displayName: "Default", source: "default", availableProfiles: [{ id: "default", displayName: "Default" }] },
-        subscriptionSpendConsent: { kind: "available", profileId: "default", usageGeneration: 0, authorityIncarnation: "test-authority", authorityRevision: 0, accounts: [] },
-      },
-    }, { onExcessProperty: "error" })).toThrow()
+    const decode = Schema.decodeUnknownSync(RuntimeAuthStatusSnapshotResultSchema, { onExcessProperty: "error" })
+    expect<unknown>(decode(snapshot)).toEqual(snapshot)
+    const leaked = { ...provider, accounts: [{ ...account, accessToken: "secret" }] }
+    expect(() => decode({ ...snapshot, auth: { ...snapshot.auth, providers: [leaked] } })).toThrow("accessToken")
   })
 
   test("classifyRuntimeProtocolErrorKind tags our own InvariantViolation, a paused project's refusal, and a read a generation change voided distinctly from any other caught error", () => {

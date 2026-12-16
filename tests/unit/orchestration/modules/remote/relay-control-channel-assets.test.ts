@@ -41,17 +41,10 @@ describe("the client this process serves, through the relay", () => {
     throw new Error("the asset request never settled")
   }
 
-  test("the placement announces the identity of the client this process serves", async () => {
+  test("announces its client and streams that client's phone file between a head and an end", async () => {
     const f = await attached()
     const attach = JSON.parse(f.ws.sent[0]!)
     expect(attach.placement).toEqual({ ...f.options.placement(), clientIdentity: IDENTITY })
-    const closing = f.channel.dispose("done")
-    f.ws.peerClose()
-    await closing
-  })
-
-  test("streams its own phone file in chunk frames between a head and an end", async () => {
-    const f = await attached()
     const requestId = newAssetRequestId()
     f.ws.message({ type: "asset.request", requestId, identity: IDENTITY, file: "webview.js" })
     await settled(f.ws, requestId)

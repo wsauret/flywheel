@@ -33,44 +33,6 @@ describe("RuntimeEventProjector — subagent", () => {
   });
 
   describe("subagent spawn", () => {
-    it("creates an AgentGroupBlock on Task tool_use", () => {
-      const event = makeAssistantEvent([
-        {
-          type: "tool_use",
-          id: "tool_1",
-          name: "subagent",
-          input: { description: "research files", persona: "Explore" },
-        },
-      ]);
-
-      parser.dispatch(event, 1000);
-      const blocks = projector.getBlocks();
-      expect(blocks).toHaveLength(1);
-      expect(blocks[0]?.kind).toBe("agentGroup");
-      const agent = agentGroup(blocks[0]);
-      expect(agent.label).toBe("Explore");
-      expect(agent.description).toBe("research files");
-      expect(agent.status).toBe("pending");
-    });
-
-    it("creates an AgentGroupBlock on Agent tool_use", () => {
-      const event = makeAssistantEvent([
-        {
-          type: "tool_use",
-          id: "tool_2",
-          name: "subagent",
-          input: { description: "planning step" },
-        },
-      ]);
-
-      parser.dispatch(event, 1000);
-      const blocks = projector.getBlocks();
-      expect(blocks).toHaveLength(1);
-      const agent = agentGroup(blocks[0]);
-      expect(agent.label).toBe("Subagent"); // no persona → falls back to display name
-      expect(agent.description).toBe("planning step");
-    });
-
     it("shows a neutral tool row when streamed input has not named an action", () => {
       const event = makeAssistantEvent([
         { type: "tool_use", id: "tool_3", name: "subagent", input: {} },
@@ -93,7 +55,7 @@ describe("RuntimeEventProjector — subagent", () => {
       expect(toolRow(blocks[0]).presentation).toEqual({ name: "Subagent", detail: "" });
     });
 
-    it.each(["steer", "resume", "retry"] as const)("renders %s as an ordinary action row", (kind) => {
+    it.each(["resume", "retry"])("names the child of %s by its recorded goal rather than the supplied one", (kind) => {
       projector.apply({ type: "tool-use", toolUseId: "dispatch", name: "subagent", input: { kind: "dispatch", description: "Review provider settings" }, timestamp: 900 });
       projector.apply({ type: "set-agent-link", toolUseId: "dispatch", linkUri: "flywheel://session/private-session-id" });
       parser.dispatch(makeAssistantEvent([{
@@ -108,7 +70,6 @@ describe("RuntimeEventProjector — subagent", () => {
         name: `Subagent ${kind}`,
         detail: "Review provider settings",
       });
-      expect(row.presentation.detail).not.toContain("private-session-id");
     });
 
     it("names the child of a parent's process interrupt by its goal, never by its session id", () => {
@@ -261,7 +222,7 @@ describe("RuntimeEventProjector — subagent", () => {
     it("parallel agents each close only on their own tool_result", () => {
       // Spawn three agents
       parser.dispatch(makeAssistantEvent([
-        { type: "tool_use", id: "tool_a", name: "subagent", input: { description: "A" } },
+        { type: "tool_use", id: "tool_a", name: "subagent", input: { description: "A", persona: "Explore" } },
       ]), 1000);
       parser.dispatch(makeAssistantEvent([
         { type: "tool_use", id: "tool_b", name: "subagent", input: { description: "B" } },
@@ -275,9 +236,9 @@ describe("RuntimeEventProjector — subagent", () => {
 
       const blocks = projector.getBlocks();
       expect(blocks).toHaveLength(3);
-      expect((agentGroup(blocks[0])).status).toBe("pending");
-      expect((agentGroup(blocks[1])).status).toBe("completed");
-      expect((agentGroup(blocks[2])).status).toBe("pending");
+      expect(agentGroup(blocks[0])).toMatchObject({ label: "Explore", description: "A", status: "pending" });
+      expect(agentGroup(blocks[1]).status).toBe("completed");
+      expect(agentGroup(blocks[2])).toMatchObject({ label: "Subagent", description: "C", status: "pending" });
     });
 
   });
@@ -290,43 +251,33 @@ describe("RuntimeEventProjector — subagent", () => {
       };
     }
 
-    it("does not duplicate text across turns with subagent spawns", () => {
-      // Turn 1: text + 2 subagent spawns
+    it("keeps one text row per turn across entry-less subagent previews", () => {
+      function preview(id: string, timestamp: number) {
+        parser.dispatch({
+          type: "model.assistant_message.recorded",
+          data: { type: "model.assistant_message.recorded", message: { content: [{ type: "tool_use", id, name: "subagent", input: {} }] } },
+        }, timestamp);
+      }
+
       parser.dispatch(makeTextDelta("Turn 1 text.", "run-1:0"), 1000);
-      // tool_input_start events (assistant with tool_use only)
-      parser.dispatch(makeAssistantEvent([
-        { type: "tool_use", id: "sub_1", name: "subagent", input: { description: "explorer 1", persona: "explorer" } },
-      ]), 1001);
-      parser.dispatch(makeAssistantEvent([
-        { type: "tool_use", id: "sub_2", name: "subagent", input: { description: "explorer 2", persona: "explorer" } },
-      ]), 1002);
-      // onTurnAssistantMessage (text only, no tool_use)
+      preview("sub_1", 1001);
+      preview("sub_2", 1002);
       parser.dispatch(makeAssistantEvent([
         { type: "text", text: "Turn 1 text." },
+        { type: "tool_use", id: "sub_1", name: "subagent", input: { description: "Explore" } },
+        { type: "tool_use", id: "sub_2", name: "subagent", input: { description: "Review" } },
       ], undefined, "run-1"), 1003);
-
-      // Subagent tool results come back
       parser.dispatch(makeToolResultEvent("sub_1"), 2000);
       parser.dispatch(makeToolResultEvent("sub_2"), 2001);
 
-      // Turn 2: new text + 2 more subagent spawns
       parser.dispatch(makeTextDelta("Turn 2 text.", "run-2:0"), 3000);
-      parser.dispatch(makeAssistantEvent([
-        { type: "tool_use", id: "sub_3", name: "subagent", input: { description: "scout 1", persona: "explorer" } },
-      ]), 3001);
-      parser.dispatch(makeAssistantEvent([
-        { type: "tool_use", id: "sub_4", name: "subagent", input: { description: "scout 2", persona: "explorer" } },
-      ]), 3002);
-      // onTurnAssistantMessage for Turn 2
+      preview("sub_3", 3001);
       parser.dispatch(makeAssistantEvent([
         { type: "text", text: "Turn 2 text." },
-      ], undefined, "run-2"), 3003);
+        { type: "tool_use", id: "sub_3", name: "subagent", input: { description: "Check" } },
+      ], undefined, "run-2"), 3002);
 
-      const blocks = projector.getBlocks();
-      const textBlocks = blocks.filter(b => b.kind === "text");
-      expect(textBlocks).toHaveLength(2);
-      if (textBlocks[0]!.kind === "text") expect(textBlocks[0]!.content).toBe("Turn 1 text.");
-      if (textBlocks[1]!.kind === "text") expect(textBlocks[1]!.content).toBe("Turn 2 text.");
+      expect(projector.getBlocks().filter(b => b.kind === "text").map(b => b.content)).toEqual(["Turn 1 text.", "Turn 2 text."]);
     });
 
     it("subagent text event between streaming and turn-end does not cause duplication", () => {

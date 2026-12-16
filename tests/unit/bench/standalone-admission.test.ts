@@ -131,9 +131,11 @@ describe("standalone benchmark admission", () => {
         }, seats);
         return admission.runtime.admissionIdentity?.runtimeConfig;
       };
-      expect(await identity(1)).toBe(await identity(2));
-      expect(await identity(2, "-different-route")).toBe(await identity(2));
-      expect(await identity(2, "", true)).toBe(await identity(2));
+      const baseline = await identity(2);
+      expect(baseline).toBeDefined();
+      expect(await identity(1)).toBe(baseline);
+      expect(await identity(2, "-different-route")).toBe(baseline);
+      expect(await identity(2, "", true)).toBe(baseline);
       const roleIdentity = async (model: string) => (await admitBenchmark({
         ...runtime.deps,
         captureProviderConnection: async () => ({ ...capture, runtimeConfig: { ...capture.runtimeConfig, profileRoles: { advisor: { model } } } }),

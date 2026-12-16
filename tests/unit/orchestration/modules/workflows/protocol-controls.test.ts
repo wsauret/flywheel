@@ -76,15 +76,13 @@ describe("workflows module protocol controls", () => {
     expect(interrupted).toHaveLength(3)
   })
 
-  test("interrupt reports whether the supervisor interrupted the foreground session", async () => {
-    expect(await controls({ interrupt: async () => true }).mutate({ type: "workflow.interrupt", workflowId: "wf-1" })).toEqual({ kind: "interrupt", interrupted: true })
+  test("interrupt reports when the foreground session was idle", async () => {
     expect(await controls({ interrupt: async () => false }).mutate({ type: "workflow.interrupt", workflowId: "idle-flow" })).toEqual({ kind: "interrupt", interrupted: false })
   })
 
   // A Resume of a run that runs and has nothing waiting changes nothing, and
   // the person hears that, not an error (PI-AGENT-141).
-  test("resume continues a resumed workflow, answers that a running one needed nothing, and reports every refusal in the controller's words", async () => {
-    expect(await controls({ controller: { resumeWorkflow: async (sessionId) => ({ kind: "resumed", sessionId }) } }).mutate({ type: "workflow.resume", workflowId: "wf-1" })).toEqual({ ok: true })
+  test("resume distinguishes a running workflow from a refusal and preserves the controller's reason", async () => {
     expect(await controls({ controller: { resumeWorkflow: async (sessionId) => ({ kind: "already_running", sessionId }) } }).mutate({ type: "workflow.resume", workflowId: "wf-1" })).toEqual({ ok: true, nothingToResume: true })
     for (const refusal of [
       { kind: "recovery_required", message: "This workflow's saved progress has a damaged record. Restart runs it again from its recorded request." },

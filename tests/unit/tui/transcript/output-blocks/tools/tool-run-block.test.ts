@@ -7,6 +7,7 @@ import { TextAttributes, type CapturedFrame } from "@opentui/core"
 import type { ToolEntry } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import { FrontendOutputBlockSchema } from "../../../../../../src/protocol/transcript/transcript-protocol-schemas.js"
 import { getToolDisplay, resolveToolRowPresentation } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry.js"
+import { nestedExecutePresentation } from "../../../../../../src/infra/substrate/output/projector/execute-presentation.js"
 import { terminalTranscript, toolRunDisclosureKey, type ToolRun, type ToolRunStatus } from "../../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
 import { toolRowBody } from "../../../../../../src/tui/transcript/output-blocks/tools/tool-row-body.js"
 import { reviewNoticeId } from "../../../../../../src/protocol/transcript/review-notice.js"
@@ -52,7 +53,10 @@ const read = (path: string, status: ToolEntry["status"] = "completed"): ToolEntr
   row("read", { path: `${CWD}/${path}` }, status, { linkUri: `file://${CWD}/${path}` })
 const search = (pattern: string, path: string): ToolEntry => row("search", { pattern, path })
 const exec = (command: string, extra: Partial<ToolEntry> = {}): ToolEntry => row("bash", { command }, "completed", extra)
-const execute = (name: string, detail: string, content = ""): ToolEntry => row(name, {}, "completed", { presentation: { name, detail }, runCategoryOverride: "execute", content })
+const execute = (name: string, input: ToolInput, content: string): ToolEntry => {
+  const presentation = nestedExecutePresentation(name, input)
+  return row(name, input, "completed", { ...(presentation === undefined ? {} : { presentation }), runCategoryOverride: "execute", content })
+}
 const loadSkill = (skillId: string, status: ToolEntry["status"] = "completed", extra: Partial<ToolEntry> = {}): ToolEntry =>
   row("skill", { action: "load", skill_id: skillId }, status, extra)
 
@@ -376,6 +380,7 @@ describe("ToolRunBlock", () => {
       await result.mockMouse.click(8, 0)
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("└ Bash false (exit 1) ▸")
+      expect(result.captureCharFrame()).not.toContain("failure output")
       expect(spanContaining(result.captureSpans(), "exit 1")?.fg.equals(theme.textMuted)).toBe(true)
       await result.mockMouse.click(8, 1)
       await result.renderOnce()
@@ -434,18 +439,7 @@ describe("ToolRunBlock", () => {
     expect(shown(await renderToolRun(block, 0))).toEqual(closed)
   })
 
-  it("renders consecutive skill loads under one canonical name", async () => {
-    const frame = await renderToolRun(toolRun([
-      loadSkill("implementation"),
-      loadSkill("typescript-bun"),
-      loadSkill("solid-reactivity"),
-    ], "completed"))
-
-    expect(frame).toContain("Used 3 tools")
-    expect(frame).toContain("└ Load Skill implementation, typescript-bun, solid-reactivity ▸")
-  })
-
-  it("keeps a failed skill load on its canonical name and appends the error", async () => {
+  it("shows a failed skill load with its name and a muted error", async () => {
     const run = toolRun([loadSkill("missing-skill", "error", { errorMessage: "Skill not found" })], "completed")
     const frame = await renderToolRun(run, undefined, 100, undefined, spans => {
       expect(spanContaining(spans, "Skill not found")?.fg.equals(theme.textMuted)).toBe(true)
@@ -454,18 +448,20 @@ describe("ToolRunBlock", () => {
     expect(frame).not.toContain("Failed to load")
   })
 
-  it("marks every row of a multi-row explore run with tree connectors", async () => {
-    const frame = await renderToolRun(toolRun([search("a", "src"), search("b", "src")], "completed"))
-
-    expect(frame).toContain("├ Search \"a\" in src")
-    expect(frame).toContain("└ Search \"b\" in src")
-  })
-
-  it("renders a command run with a counting heading and named command rows", async () => {
-    const frame = await renderToolRun(toolRun([exec("seq 1 30")], "completed"))
-
-    expect(frame).toContain("Ran a command")
-    expect(frame).toContain("└ Bash seq 1 30")
+  it("groups consecutive skill loads and shows each error beside the right skill when opened", async () => {
+    const run = toolRun([
+      loadSkill("implementation"),
+      loadSkill("typescript-bun"),
+      loadSkill("missing-skill", "error", { errorMessage: "Skill not found" }),
+    ], "completed")
+    const frame = await renderToolRun(run, 1)
+    expect(frame.trimEnd().split("\n").map(line => line.trim())).toEqual([
+      "• Used 3 tools (1 failed) ▾",
+      "└ Load Skill implementation, typescript-bun, missing-skill ▾",
+      "implementation",
+      "typescript-bun",
+      "missing-skill Skill not found",
+    ])
   })
 
   it("keeps a reopened run visible as its activity settles without timing its heading", async () => {
@@ -515,42 +511,30 @@ describe("ToolRunBlock", () => {
     } finally { result.renderer.destroy() }
   })
 
-  it("renders execute children with labels, primitive summaries, rails, and expandable results", async () => {
+  it("summarizes external script inputs on one line and keeps the native Read label", async () => {
     const frame = await renderToolRun(toolRun([
-      execute("linear.get_issue", "[id=ENG-1, include=true]", "issue result"),
-      execute("read", "[path=a.ts]", "file result"),
+      execute("linear.get_issue", { id: "ENG-1", description: "one\n two", include: true }, "issue result"),
+      execute("read", { path: "a.ts" }, "file result"),
     ], "completed"))
     expect(frame).toContain("Ran a command, used 1 tool")
-    expect(frame).toContain("├ linear.get_issue [id=ENG-1, include=true] ▸")
-    expect(frame).toContain("└ read [path=a.ts] ▸")
-    expect(frame).not.toContain("issue result")
-  })
-
-  for (const width of [40, 100]) {
-    it(`caps script call summaries at two displayed lines at width ${width}`, async () => {
-      const detail = `[description=${"issue body\nwith more text ".repeat(100)}END]`
-      const entry = execute("linear.save_issue", detail)
-      const frame = await renderToolRun(toolRun([entry], "completed"), undefined, width)
-      const lines = frame.split("\n").filter((line) => line.trim())
-      expect(lines).toHaveLength(3)
-      expect(lines[1]).toContain("linear.save_issue")
-      expect(lines[2]).toContain("…")
-      expect(frame).not.toContain("END")
-      expect(entry.presentation.detail).toBe(detail)
-    })
-  }
-
-  it("folds newlines in short script call input without adding an ellipsis", async () => {
-    const frame = await renderToolRun(toolRun([execute("linear.save_issue", "[description=one\n two]")], "completed"))
-    expect(frame).toContain("[description=one two]")
+    expect(frame).toContain("├ linear.get_issue [id=ENG-1, description=one two, include=true] ▸")
+    expect(frame).toContain("└ Read a.ts ▸")
     expect(frame).not.toContain("…")
+    expect(frame).not.toContain("issue result")
+    expect(frame).not.toContain("file result")
   })
 
   it("preserves the output disclosure and its result when input is capped", async () => {
-    const entry = execute("linear.save_issue", `[description=${"body ".repeat(100)}]`, "saved issue result")
-    const collapsed = await renderToolRun(toolRun([entry], "completed"))
-    expect(collapsed).toContain("… ▸")
-    expect(collapsed.split("\n").filter((line) => line.trim())).toHaveLength(3)
+    const entry = execute("linear.save_issue", { description: `${"issue body\nwith more text ".repeat(8)}END` }, "saved issue result")
+    const detail = entry.presentation.detail
+    expect(detail).toEndWith("END]")
+    const collapsed = await renderToolRun(toolRun([entry], "completed"), undefined, 40)
+    const lines = collapsed.trimEnd().split("\n")
+    expect(lines).toHaveLength(3)
+    expect(lines[1]).toContain("linear.save_issue")
+    expect(lines[2]).toContain("… ▸")
+    expect(collapsed).not.toContain("END")
+    expect(entry.presentation.detail).toBe(detail)
     const expanded = await renderToolRun(toolRun([entry], "completed"), 1)
     expect(expanded).toContain("saved issue result")
     expect(expanded).toContain("… ▾")
@@ -564,18 +548,24 @@ describe("ToolRunBlock", () => {
   })
 
   it("renders a compact Papercut child and reveals its exact observation", async () => {
-    const observation = "Observed repeated spacing failure in the transcript."
+    const observation = `Observed\n${"spacing ".repeat(12)}failure`
+    const invocationBody = getToolDisplay("papercut_log").invocationBody?.({ observation })
+    expect(invocationBody).toEqual({ content: observation, filetype: "text", presentation: "disclosure" })
     const papercut = row("papercut_log", { observation }, "completed", {
-      runCategoryOverride: "execute",
-      invocationBody: { content: observation, filetype: "text", presentation: "disclosure" },
+      runCategoryOverride: "execute", invocationBody,
     })
-    const collapsed = await renderToolRun(toolRun([papercut], "completed"))
+    expect(papercut.presentation.detail.length).toBeLessThanOrEqual(96)
+    expect(papercut.presentation.detail).not.toContain("\n")
+    const run = toolRun([papercut], "completed")
+    const collapsed = await renderToolRun(run, undefined, 140)
     expect(collapsed).toContain("Used 1 tool")
-    expect(collapsed).toContain("└ Papercut Observed repeated spacing failure in the transcript. ▸")
-    expect(collapsed.match(/Observed repeated spacing failure in the transcript\./g)).toHaveLength(1)
+    expect(collapsed).toContain("└ Papercut Observed spacing")
+    expect(collapsed).toContain("… ▸")
+    expect(collapsed).not.toContain("failure")
 
-    const expanded = await renderToolRun(toolRun([papercut], "completed"), 1)
-    expect(expanded.match(/Observed repeated spacing failure in the transcript\./g)).toHaveLength(2)
+    const expanded = await renderToolRun(run, 1, 140)
+    expect(expanded.match(/Observed/g)).toHaveLength(2)
+    expect(expanded).toContain(`${"spacing ".repeat(12)}failure`)
   })
 
   it("gives every command in an exec run one logical row, railing a soft-wrapped continuation", async () => {
@@ -608,13 +598,6 @@ describe("ToolRunBlock", () => {
     expect(lines[afterLine - 1]).toMatch(/^\s*│\s*$/)
   })
 
-  it("shows a disclosure chevron on a command with output", async () => {
-    const frame = await renderToolRun(toolRun([exec("echo hi", { content: "captured output line" })], "completed"))
-
-    expect(frame).toContain("└ Bash echo hi ▸")
-    expect(frame).not.toContain("captured output line")
-  })
-
   it("keeps a paused run's count and adds its failed and interrupted calls", async () => {
     let spans: CapturedFrame | undefined
     const frame = await renderToolRun(toolRun([exec("false", { exitCode: 1 }), read("src/a.ts", "interrupted")], "paused"), undefined, 100, undefined, (captured) => { spans = captured })
@@ -630,6 +613,6 @@ describe("ToolRunBlock", () => {
     const frame = await renderToolRun(toolRunOf([script, read("a.ts"), search("value", "src")]))
     expect(frame).toContain("Used 2 tools Interrupted")
     expect(frame).not.toContain("return 1")
-    expect(frame).toContain("└ Search")
+    expect(frame).toContain('└ Search "value" in src')
   })
 })

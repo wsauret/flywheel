@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { messageInput, type AgentLoopInput } from "../../../../../src/infra/substrate/events/agent-loop-events.js";
+import { messageInput } from "../../../../../src/infra/substrate/events/agent-loop-events.js";
 import { runAgentLoop } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop.js";
 import { createBackgroundExecutionOwner } from "../../../../../src/orchestration/agent-runtime/background-execution/background-execution-owner.js";
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js";
@@ -111,80 +111,18 @@ describe("agent loop silent-system subagent batches", () => {
     )).toBe(true);
   });
 
-  test("drains a silent-system notification enqueued during a tool batch into the very next model call", async () => {
+  test("the next request gets the batch's silent recommendation once, separate from a labeled runtime notice", async () => {
     const { client, capturedMessages } = makeCaptureClient([
-      { events: [
-        { kind: "tool_use", toolCall: { id: "tc_1", name: "noop", input: {} } },
-        { kind: "done", stopReason: "tool_use" },
-      ] },
-      { events: [
-        { kind: "text_delta", text: "Acted on the recommendation.", blockKey: "recommendation" },
-        { kind: "done", stopReason: "end_turn" },
-      ] },
-    ]);
-
-    const queued: AgentLoopInput[] = [];
-    const tool: RuntimeTool = {
-      name: "noop",
-      action: "shell_exec",
-      description: "No-op tool",
-      inputSchema: { type: "object" },
-      isConcurrencySafe: true,
-      execute: async () => {
-        // A background review settles while the batch runs: the host enqueues
-        // one silent-system notification on the loop's input source.
-        queued.push(messageInput("<skill_recommendation>rec-1</skill_recommendation>", { origin: "silent-system" }));
-        return { content: "ok", outcome: "ok" };
-      },
-    };
-
-    const result = await runAgentLoop({
-      client,
-      tools: new RequestToolMap([[tool.name, tool]]),
-      systemPrompt: stableSystemPrompt("test"),
-      instruction: "start work",
-      executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
-      providerSessionKey: "silent-system-tool-batch", promptCacheKey: "silent-system-tool-batch", artifactScopeId: "silent-system-tool-batch",
-      retrievalSessionId: "silent-system-tool-batch",
-      onEvent: () => {},
-      persistence: { history: { append: () => {} } },
-      seed: { kind: "fresh" },
-      inputSource: {
-        drainPending: () => queued.shift() ?? null,
-        prepareWaitForInput: () => ({ commit: async () => null, cancel: async () => {} }),
-      },
-    });
-
-    expect(result.kind).toBe("input_closed");
-    expect(capturedMessages).toHaveLength(2);
-    // The post-tool-batch drain point delivered the notification before the
-    // next model call: it rides in as the trailing user message, after the
-    // tool result, not deferred to turn end.
-    const followUp = capturedMessages[1] ?? [];
-    const last = followUp.at(-1);
-    if (last?.kind !== "user" || typeof last.content !== "string") throw new Error("expected a trailing user message");
-    expect(last.content).toContain("<skill_recommendation>");
-    const deliveries = followUp.filter((message) =>
-      message.kind === "user" &&
-      typeof message.content === "string" &&
-      message.content.includes("<skill_recommendation>"),
-    );
-    expect(deliveries).toHaveLength(1);
-  });
-
-  test("a wait's runtime notice enters history labeled, apart from an unlabeled silent nudge", async () => {
-    const { client } = makeCaptureClient([
       { events: [{ kind: "tool_use", toolCall: { id: "tc_1", name: "noop", input: {} } }, { kind: "done", stopReason: "tool_use" }] },
-      { events: [{ kind: "text_delta", text: "Read the nudge.", blockKey: "a" }, { kind: "done", stopReason: "end_turn" }] },
-      { events: [{ kind: "text_delta", text: "Read the result.", blockKey: "b" }, { kind: "done", stopReason: "end_turn" }] },
+      { events: [{ kind: "text_delta", text: "Read the recommendation.", blockKey: "a" }, { kind: "done", stopReason: "end_turn" }] },
     ]);
+    const recommendation = "<skill_recommendation>rec-1</skill_recommendation>";
     const mailbox = new ChatTurnMailbox();
     const tool: RuntimeTool = {
       name: "noop", action: "shell_exec", description: "No-op tool", inputSchema: { type: "object" }, isConcurrencySafe: true,
       execute: async () => {
-        mailbox.enqueueSilentSystem("<repetition_nudge/>");
         mailbox.enqueueRuntimeNotice("<wait_notification/>");
+        mailbox.enqueueSilentSystem(recommendation);
         return { content: "ok", outcome: "ok" };
       },
     };
@@ -203,10 +141,14 @@ describe("agent loop silent-system subagent batches", () => {
     });
 
     expect(result.kind).toBe("input_closed");
+    expect(capturedMessages).toHaveLength(2);
+    const followUp = capturedMessages[1]!;
+    expect(followUp.at(-1)).toMatchObject({ kind: "user", content: recommendation });
+    expect(followUp.filter((message) => message.kind === "user" && message.content === recommendation)).toHaveLength(1);
     expect(canonical.filter((message) => message.kind === "user")).toEqual([
       { kind: "user", content: "start work", origin: "system" },
-      { kind: "user", content: "<repetition_nudge/>", origin: "system" },
       { kind: "user", content: "<wait_notification/>", origin: "system", runtimeNotice: true },
+      { kind: "user", content: recommendation, origin: "system" },
     ]);
   });
 
@@ -226,7 +168,7 @@ describe("agent loop silent-system subagent batches", () => {
       { events: [{ kind: "tool_use", toolCall: { id: "wait-build", name: "process", input: { action: "wait", soft_timeout: 30 } } }, { kind: "done", stopReason: "tool_use" }] },
       { events: [{ kind: "text_delta", text: "Build settled.", blockKey: "settled" }, { kind: "done", stopReason: "end_turn" }] },
     ]);
-    let settled = false;
+    const parked = Promise.withResolvers<void>();
 
     const resultPromise = runAgentLoop({
       client,
@@ -240,22 +182,21 @@ describe("agent loop silent-system subagent batches", () => {
       seed: { kind: "fresh" },
       onEvent: () => {},
       inputSource: mailbox,
+      lifecycle: { onTurnParked: () => { parked.resolve(); } },
       completeOnIdle: {},
       background,
       tools: new RequestToolMap([["process", createProcessTool(registry)]]),
-    }).finally(() => { settled = true; });
+    });
 
-    await Bun.sleep(0);
+    await parked.promise;
     expect(capturedMessages).toHaveLength(1);
-    expect(settled).toBe(false);
 
     task.resolve({ status: "completed", content: "build complete" });
-    const result = await resultPromise;
+    const result = await resultPromise.finally(() => background.close());
 
     expect(result.kind).toBe("completed");
     expect(capturedMessages).toHaveLength(2);
     expect(JSON.stringify(capturedMessages[1])).toContain("background_command_notification");
-    await background.close();
   });
 
   test("a legacy sleep asks to wait, while text over remaining work needs a fresh explicit estimate before parking", async () => {

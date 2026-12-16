@@ -1,41 +1,27 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Schema } from "effect"
 import type { QuestionBlock } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import { createQuestionProtocolProjection } from "../../../../../../src/orchestration/app-service/projections/catalog/question-protocol-projection.js"
 import { runtimeQueryResultSchema, RuntimeUiPatchPayloadSchema } from "../../../../../../src/protocol/rpc/runtime-protocol-schemas.js"
-import { createRuntimeUiPatchSequencer } from "../../../../../../src/orchestration/app-service/projections/runtime-ui-patch-sequencer.js"
-import type { RuntimeUiPatch, RuntimeUiPatchInput } from "../../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
-import type { SessionEntry } from "../../../../../../src/orchestration/session-store/types.js"
 import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { asAsyncEventReadSurface, type LocalSqliteEventStore } from "../../../../../../src/infra/substrate/store/event-store-types.js"
 
 import { planStoredAttachment } from "../../../../../../src/infra/substrate/stored-images.js"
 import { fakeSessionStore } from "../../app-service-doubles.js"
-import { entry } from "../../_status-projection-fixtures.js"
-// One microtask tick: the projection batches publishes per burst.
-const flush = () => Promise.resolve()
+import { entry, sink } from "../../_status-projection-fixtures.js"
+import { temporaryDirectories } from "../../../../../helpers/directories.js"
 
+const directory = temporaryDirectories()
 let activeReader: LocalSqliteEventStore | undefined
-let activeReaderDir: string | undefined
 
 afterEach(() => {
-  const reader = activeReader
-  const readerDir = activeReaderDir
+  activeReader?.close()
   activeReader = undefined
-  activeReaderDir = undefined
-  try {
-    reader?.close()
-  } finally {
-    if (readerDir) rmSync(readerDir, { recursive: true, force: true })
-  }
 })
 
 function createTestEventStore(): LocalSqliteEventStore {
-  activeReaderDir = mkdtempSync(join(tmpdir(), "flywheel-question-projection-"))
-  activeReader = createSqliteEventStore(join(activeReaderDir, "flywheel.sqlite"))
+  activeReader = createSqliteEventStore(join(directory("flywheel-question-projection-"), "flywheel.sqlite"))
   return activeReader
 }
 
@@ -49,116 +35,58 @@ function question(overrides: Partial<QuestionBlock> = {}): QuestionBlock {
   }
 }
 
-function store(initial: { [key: string]: SessionEntry }) {
-  const entries = new Map(Object.entries(initial))
-  const revisions = new Map(Object.keys(initial).map((id) => [id, 1]))
-  const listeners = new Set<(changed: ReadonlySet<string> | undefined) => void>()
-  const sessionStore = fakeSessionStore(entries)
-  return {
-    store: {
-      ...sessionStore,
-      allIds: () => [...entries.keys()],
-      get: (id: string) => entries.get(id),
-      revision: (id: string) => revisions.get(id) ?? 0,
-      onChange(listener: (changed: ReadonlySet<string> | undefined) => void) {
-        listeners.add(listener)
-        return () => { listeners.delete(listener) }
-      },
-    },
-    set(id: string, next: SessionEntry) {
-      entries.set(id, next)
-      revisions.set(id, (revisions.get(id) ?? 0) + 1)
-      for (const listener of listeners) listener(undefined)
-    },
-  }
-}
-
-function sink() {
-  const sequencer = createRuntimeUiPatchSequencer()
-  const patches: RuntimeUiPatch[] = []
-  return {
-    patches,
-    publish(input: RuntimeUiPatchInput): RuntimeUiPatch {
-      const patch = sequencer.publish(input)
-      patches.push(patch)
-      return patch
-    },
-  }
-}
-
 describe("question protocol projection", () => {
   // Each terminal fact carries the version the strict registry parses; the
   // answered fact records the discriminated answer the dock resolved.
   test.each([
-    ["answer", "agent_input.answered", 3, { interactionId: "tool-1", answers: { "Continue?": { kind: "choice", selections: [{ choiceId: "yes" }], text: "Yes" } } }],
+    ["answer", "agent_input.answered", 3, { interactionId: "tool-1", answers: { "Continue?": { kind: "choice", selections: [{ choiceId: "continue" }], text: "Yes" } } }],
     ["dismiss", "agent_input.cancelled", 1, { interactionId: "tool-1", reason: "user_cancelled" }],
     ["unreadable answer", "agent_input.answered", 3, { interactionId: "tool-1", answers: { "Continue?": 5 } }],
   ] as const)("inactive session snapshot publishes removal after %s", async (_action, type, version, payload) => {
-    const s = store({})
+    const sessionStore = fakeSessionStore(new Map())
     const out = sink()
     const reader = createTestEventStore()
     reader.append({ aggregateId: "session:inactive", sessionId: "inactive", type: "agent_input.requested", version: 3, actor: "agent", timestamp: 2, payload: { interactionId: "tool-1", conversationId: "conv-1", toolUseId: "tool-1", request: question().questions } })
-    const projection = await createQuestionProtocolProjection({ sessionStore: s.store, reader: asAsyncEventReadSurface(reader), onStored: reader.onStored, publish: out.publish })
+    const projection = await createQuestionProtocolProjection({ sessionStore, reader: asAsyncEventReadSurface(reader), onStored: reader.onStored, publish: out.publish })
 
     expect(await projection.snapshot("inactive")).toEqual(question())
     reader.append({ aggregateId: "session:inactive", sessionId: "inactive", type, version, actor: "user", timestamp: 3, payload })
-    await projection.snapshot("inactive")
-    await flush()
+    expect(await projection.snapshot("inactive")).toBeNull()
 
     expect(out.patches).toHaveLength(1)
     expect(out.patches[0]!.payload).toEqual({ kind: "question.removed" })
     projection.dispose()
   })
 
-  test("pending question changes publish question patches", async () => {
-    const s = store({ "chat-1": entry() })
+  test("publishes pending questions in request order and removes the last one when answered", async () => {
+    const first = question({ toolUseId: "tool-b", timestamp: 2 })
+    const second = question({ toolUseId: "tool-a", timestamp: 3 })
+    const sessionStore = fakeSessionStore(new Map([["chat-1", entry({ outputBlocks: () => [first, second] })]]))
     const out = sink()
     const reader = createTestEventStore()
-    const projection = await createQuestionProtocolProjection({ sessionStore: s.store, reader: asAsyncEventReadSurface(reader), onStored: reader.onStored, publish: out.publish })
-    reader.append({ aggregateId: "session:chat-1", sessionId: "chat-1", type: "agent_input.requested", version: 3, actor: "agent", timestamp: 2, payload: { interactionId: "tool-1", conversationId: "conv-1", toolUseId: "tool-1", request: question().questions } })
-    await projection.snapshot("chat-1")
-    await flush()
-
+    const projection = await createQuestionProtocolProjection({ sessionStore, reader: asAsyncEventReadSurface(reader), onStored: reader.onStored, publish: out.publish })
+    const fact = { aggregateId: "session:chat-1", sessionId: "chat-1", version: 3 }
+    reader.append({ ...fact, type: "agent_input.requested", actor: "agent", timestamp: 2, payload: { interactionId: "tool-b", conversationId: "conv-1", toolUseId: "tool-b", request: first.questions } })
+    reader.append({ ...fact, type: "agent_input.requested", actor: "agent", timestamp: 3, payload: { interactionId: "tool-a", conversationId: "conv-1", toolUseId: "tool-a", request: second.questions } })
+    expect(await projection.snapshot("chat-1")).toEqual(first)
     expect(out.patches).toHaveLength(1)
     expect(out.patches[0]!.cursor).toEqual({ scope: "session", domain: "question", sessionId: "chat-1" })
-    expect(out.patches[0]!.payload).toEqual({ kind: "question.updated", question: question() })
-    projection.dispose()
-  })
+    expect(out.patches[0]!.payload).toEqual({ kind: "question.updated", question: first })
 
-  test("answered question removes the pending question view", async () => {
-    const s = store({ "chat-1": entry({ outputBlocks: () => [question()] }) })
-    const out = sink()
-    const reader = createTestEventStore()
-    const projection = await createQuestionProtocolProjection({ sessionStore: s.store, reader: asAsyncEventReadSurface(reader), onStored: reader.onStored, publish: out.publish })
-    reader.append({ aggregateId: "session:chat-1", sessionId: "chat-1", type: "agent_input.requested", version: 3, actor: "agent", timestamp: 2, payload: { interactionId: "tool-1", conversationId: "conv-1", toolUseId: "tool-1", request: question().questions } })
-    await projection.snapshot("chat-1")
-    await flush()
-    out.patches.length = 0
-    reader.append({ aggregateId: "session:chat-1", sessionId: "chat-1", type: "agent_input.answered", version: 3, actor: "user", timestamp: 3, payload: { interactionId: "tool-1", answers: { "Continue?": { kind: "choice", selections: [{ choiceId: "yes" }], text: "Yes" } } } })
-    await projection.snapshot("chat-1")
-    await flush()
-
-    expect(out.patches).toHaveLength(1)
-    expect(out.patches[0]!.payload).toEqual({ kind: "question.removed" })
-    projection.dispose()
-  })
-
-  test("docks pending questions in the order the agent asked them", async () => {
-    const s = store({ "chat-1": entry() })
-    const out = sink()
-    const reader = createTestEventStore()
-    const projection = await createQuestionProtocolProjection({ sessionStore: s.store, reader: asAsyncEventReadSurface(reader), onStored: reader.onStored, publish: out.publish })
-    reader.append({ aggregateId: "session:chat-1", sessionId: "chat-1", type: "agent_input.requested", version: 3, actor: "agent", timestamp: 2, payload: { interactionId: "tool-b", conversationId: "conv-1", toolUseId: "tool-b", request: question().questions } })
-    reader.append({ aggregateId: "session:chat-1", sessionId: "chat-1", type: "agent_input.requested", version: 3, actor: "agent", timestamp: 3, payload: { interactionId: "tool-a", conversationId: "conv-1", toolUseId: "tool-a", request: question().questions } })
-
-    expect(await projection.snapshot("chat-1")).toEqual(question({ toolUseId: "tool-b", timestamp: 2 }))
-    reader.append({ aggregateId: "session:chat-1", sessionId: "chat-1", type: "agent_input.answered", version: 3, actor: "user", timestamp: 4, payload: { interactionId: "tool-b", answers: { "Continue?": { kind: "choice", selections: [{ choiceId: "continue" }], text: "Yes" } } } })
-    expect(await projection.snapshot("chat-1")).toEqual(question({ toolUseId: "tool-a", timestamp: 3 }))
+    const answers = { "Continue?": { kind: "choice", selections: [{ choiceId: "continue" }], text: "Yes" } }
+    reader.append({ ...fact, type: "agent_input.answered", actor: "user", timestamp: 4, payload: { interactionId: "tool-b", answers } })
+    expect(await projection.snapshot("chat-1")).toEqual(second)
+    reader.append({ ...fact, type: "agent_input.answered", actor: "user", timestamp: 5, payload: { interactionId: "tool-a", answers } })
+    expect(await projection.snapshot("chat-1")).toBeNull()
+    expect(out.patches.slice(1).map((patch) => patch.payload)).toEqual([
+      { kind: "question.updated", question: second },
+      { kind: "question.removed" },
+    ])
     projection.dispose()
   })
 
   test("a failed read on a fact push is contained, and a later push still publishes", async () => {
-    const s = store({ "chat-1": entry() })
+    const sessionStore = fakeSessionStore(new Map([["chat-1", entry()]]))
     const out = sink()
     const reader = createTestEventStore()
     const local = asAsyncEventReadSurface(reader)
@@ -173,7 +101,7 @@ describe("question protocol projection", () => {
     const unhandled: unknown[] = []
     const onUnhandled = (reason: unknown) => { unhandled.push(reason) }
     process.on("unhandledRejection", onUnhandled)
-    const projection = await createQuestionProtocolProjection({ sessionStore: s.store, reader: refusing, onStored: reader.onStored, publish: out.publish })
+    const projection = await createQuestionProtocolProjection({ sessionStore, reader: refusing, onStored: reader.onStored, publish: out.publish })
     try {
       refuse = true
       reader.append({ aggregateId: "session:chat-1", sessionId: "chat-1", type: "agent_input.requested", version: 3, actor: "agent", timestamp: 2, payload: { interactionId: "tool-1", conversationId: "conv-1", toolUseId: "tool-1", request: question().questions } })
@@ -195,7 +123,7 @@ describe("question protocol projection", () => {
   // bytes for a pending and an answered question, and answers missing for an
   // address that holds no image or a tree that is gone (PI-INTERACTION-195).
   test("rows carry image metadata only and the image query reads the stored bytes", async () => {
-    const s = store({ "chat-1": entry() })
+    const sessionStore = fakeSessionStore(new Map([["chat-1", entry()]]))
     const reader = createTestEventStore()
     const local = asAsyncEventReadSurface(reader)
     const data = Buffer.from("png bytes of the mockup").toString("base64")
@@ -205,7 +133,7 @@ describe("question protocol projection", () => {
     const request = [{ question: "Which mockup?", image, choices: [{ kind: "option", choiceId: "choice-1", label: "A", image }, { kind: "option", choiceId: "choice-2", label: "B" }, { kind: "freeform", label: "Other" }], multiSelect: false }]
     reader.append({ aggregateId: "session:chat-1", sessionId: "chat-1", type: "agent_input.requested", version: 3, actor: "agent", timestamp: 2, payload: { interactionId: "tool-1", conversationId: "conv-1", toolUseId: "tool-1", request } })
     let treeGone = false
-    const projection = await createQuestionProtocolProjection({ sessionStore: s.store, reader: { ...local, readSessionContentText: async (...args: Parameters<NonNullable<typeof local.readSessionContentText>>) => treeGone ? null : local.readSessionContentText!(...args) }, onStored: reader.onStored, publish: sink().publish })
+    const projection = await createQuestionProtocolProjection({ sessionStore, reader: { ...local, readSessionContentText: async (...args: Parameters<NonNullable<typeof local.readSessionContentText>>) => treeGone ? null : local.readSessionContentText!(...args) }, onStored: reader.onStored, publish: sink().publish })
     const row = { mediaType: "image/png", width: 40, height: 30 }
     const read = (choiceId?: string) => projection.image({ type: "questionImage", sessionId: "chat-1", toolUseId: "tool-1", question: 0, ...(choiceId === undefined ? {} : { choiceId }) })
 

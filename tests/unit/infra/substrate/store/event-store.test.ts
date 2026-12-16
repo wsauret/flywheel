@@ -41,11 +41,6 @@ function appendFact(type: string, aggregateId = "session:txn") {
   })
 }
 
-function eventWithoutId(event: StoredFact): Omit<StoredFact, "id"> {
-  const { id: _id, ...rest } = event
-  return rest
-}
-
 function batchFact(index: number): EventStoreAppend {
   const sessionIndex = index % 2
   return {
@@ -60,18 +55,7 @@ function batchFact(index: number): EventStoreAppend {
 }
 
 describe("EventStore", () => {
-  test("commits multiple appends in one transaction", () => {
-    store.transaction(() => {
-      appendFact("a.one")
-      appendFact("a.two")
-    })
-
-    const events = store.read({ aggregateId: "session:txn" })
-    expect(events.map((event) => event.type)).toEqual(["a.one", "a.two"])
-    expect(store.currentPosition()).toBe(2)
-  })
-
-  test("rejects thenable transaction callbacks, rolls back, and resets transaction state", () => {
+  test("rolls back a thenable callback and commits the next synchronous transaction", () => {
     expect(() =>
       store.transaction(() => {
         appendFact("a.one")
@@ -81,10 +65,15 @@ describe("EventStore", () => {
 
     expect(store.read({ aggregateId: "session:txn" })).toEqual([])
 
-    appendFact("a.after")
-    expect(store.read({ aggregateId: "session:txn" }).map((event) => event.type)).toEqual(["a.after"])
-  })
+    store.transaction(() => {
+      appendFact("a.one")
+      appendFact("a.two")
+    })
 
+    const events = store.read({ aggregateId: "session:txn" })
+    expect(events.map((event) => event.type)).toEqual(["a.one", "a.two"])
+    expect(store.currentPosition()).toBe(2)
+  })
 
   test("an in-memory store leaves no file named for SQLite's memory marker", () => {
     const cwd = process.cwd()
@@ -109,31 +98,6 @@ describe("EventStore", () => {
     }
   })
 
-  test("append delegates through the same single-event batch machinery", () => {
-    const event: EventStoreAppend = {
-      aggregateId: "session:single",
-      type: "single.fact",
-      version: 1,
-      timestamp: 123,
-      actor: "flywheel",
-      sessionId: "single",
-      payload: { fact: true },
-    }
-    const appendStore = createSqliteEventStore(path.join(tmpDir, "append.sqlite"))
-    const batchStore = createSqliteEventStore(path.join(tmpDir, "batch.sqlite"))
-
-    try {
-      const appended = appendStore.append(event)
-      const batched = batchStore.appendBatch([event])
-
-      expect(batched.map(eventWithoutId)).toEqual([eventWithoutId(appended)])
-      expect(batchStore.read({ aggregateId: "session:single" })).toEqual(batched)
-    } finally {
-      appendStore.close()
-      batchStore.close()
-    }
-  })
-
   test("appends a batch with contiguous positions and per-session seq values", () => {
     const stored = store.appendBatch(Array.from({ length: 1_000 }, (_, index) => batchFact(index)))
     const nextSeqByAggregate = new Map<string, number>()
@@ -150,16 +114,7 @@ describe("EventStore", () => {
     expect(store.currentPosition()).toBe(1_000)
     expect(store.countByAggregate("session:batch-0")).toBe(500)
     expect(store.countByAggregate("session:batch-1")).toBe(500)
-  })
-
-  test("counts events by aggregate without materializing rows", () => {
-    appendFact("a.one", "session:count")
-    appendFact("a.two", "session:count")
-    appendFact("b.one", "session:other")
-
-    const events = store.read({ aggregateId: "session:count" })
-    expect(store.countByAggregate("session:count")).toBe(2)
-    expect(store.countByAggregate("session:count")).toBe(events.length)
+    expect(store.read({ aggregateId: "session:batch-0", limit: 1 })).toEqual(stored.slice(0, 1))
   })
 
   test("reads an aggregate suffix by indexed sequence", () => {
@@ -273,26 +228,6 @@ describe("optimistic concurrency guard", () => {
     }
   }
 
-  test("commits a guarded append at the expected seq and strips the guard from the stored event", () => {
-    const result = store.appendGuarded(guardedFact(0))
-    if (result.kind !== "stored") throw new Error("expected stored result")
-    const stored = result.events[0]
-    if (!stored) throw new Error("guarded append returned no fact")
-    expect(stored.seq).toBe(0)
-    expect("expectedSeq" in stored).toBe(false)
-    expect(store.aggregateSeq("session:guarded")).toBe(0)
-  })
-
-  test("refuses a stale guarded append and rolls the batch back", () => {
-    store.appendGuarded(guardedFact(0))
-    expect(store.appendGuarded(guardedFact(0))).toEqual({
-      kind: "conflict",
-      conflict: { aggregateId: "session:guarded", expectedSeq: 0, actualSeq: 1 },
-    })
-    expect(store.read({ aggregateId: "session:guarded" }).length).toBe(1)
-    expect(store.aggregateSeq("session:guarded")).toBe(0)
-  })
-
   test("refuses the loser when two connections race the same expected seq", () => {
     // Two connections to one file are the cross-process shape: both observe
     // an empty aggregate, both derive expectedSeq 0, only one may land.
@@ -300,16 +235,19 @@ describe("optimistic concurrency guard", () => {
     try {
       expect(store.aggregateSeq("session:guarded")).toBe(-1)
       expect(other.aggregateSeq("session:guarded")).toBe(-1)
-      other.appendGuarded(guardedFact(0))
-      expect(store.appendGuarded(guardedFact(0))).toMatchObject({ kind: "conflict" })
-      expect(store.read({ aggregateId: "session:guarded" }).length).toBe(1)
+      const winner = other.appendGuarded(guardedFact(0))
+      if (winner.kind !== "stored") throw new Error("expected stored result")
+      expect(winner.events).toMatchObject([{ seq: 0 }])
+      expect(winner.events[0]).not.toHaveProperty("expectedSeq")
+      expect(store.appendGuarded(guardedFact(0))).toEqual({
+        kind: "conflict",
+        conflict: { aggregateId: "session:guarded", expectedSeq: 0, actualSeq: 1 },
+      })
+      expect(store.read({ aggregateId: "session:guarded" })).toEqual([...winner.events])
+      expect(store.aggregateSeq("session:guarded")).toBe(0)
     } finally {
       other.close()
     }
-  })
-
-  test("aggregateSeq is -1 for an aggregate with no events", () => {
-    expect(store.aggregateSeq("session:none")).toBe(-1)
   })
 })
 
@@ -322,7 +260,7 @@ describe("tool content sidecar", () => {
     }
   }
 
-  function referencingFact(sessionId: string, row: ToolContentRow, expectedSeq?: number): EventStoreAppend {
+  function referencingFact(sessionId: string, row: ToolContentRow): EventStoreAppend {
     return {
       aggregateId: `session:${sessionId}`,
       type: "tool.result.recorded",
@@ -332,7 +270,6 @@ describe("tool content sidecar", () => {
       sessionId,
       payload: { contentSha256: row.sha256 },
       contentRows: [row],
-      ...(expectedSeq !== undefined ? { expectedSeq } : {}),
     }
   }
 
@@ -360,11 +297,6 @@ describe("tool content sidecar", () => {
     expect(store.toolContent.resolve("s1", row.sha256)).toBe(row.content)
     expect(store.toolContent.resolve("s2", row.sha256)).toBe(row.content)
     expect(store.toolContent.resolve("s3", row.sha256)).toBeNull()
-  })
-
-  test("openReadonlyEventReader resolves content rows through the same surface", () => {
-    const row = contentRow("readonly-visible tool output ".repeat(200))
-    store.append(referencingFact("s1", row))
 
     const reader = openReadonlyEventReader(path.join(tmpDir, "flywheel.sqlite"))
     try {
@@ -520,27 +452,6 @@ describe("staged session content", () => {
 })
 
 describe("createRuntimeEventStore", () => {
-  test("funnels the async write surface through its lane and reads its own writes", async () => {
-    const runtimeStore = createRuntimeEventStore(path.join(tmpDir, "runtime.sqlite"))
-    try {
-      const single = await runtimeStore.append({
-        aggregateId: "session:r1",
-        type: "runtime.fact",
-        version: 1,
-        timestamp: Date.now(),
-        actor: "flywheel",
-        sessionId: "r1",
-        payload: { text: "one" },
-      })
-      // Awaited commit precedes the read: the synchronous read surface sees
-      // the fact immediately after the append resolves.
-      expect(runtimeStore.read({ aggregateId: "session:r1" })).toEqual([single])
-      expect(runtimeStore.aggregateSeq("session:r1")).toBe(0)
-    } finally {
-      await runtimeStore.close()
-    }
-  })
-
   test("appendBatch is atomic and guarded appends return typed conflicts", async () => {
     const runtimeStore = createRuntimeEventStore(path.join(tmpDir, "runtime.sqlite"))
     const append = (text: string, expectedSeq?: number): GuardedEventStoreAppend => ({
@@ -563,31 +474,16 @@ describe("createRuntimeEventStore", () => {
     }
   })
 
-  test("notifies onStored subscribers once per committed flush", async () => {
+  test("one committed flush notifies subscribers once and makes both writes immediately readable", async () => {
     const runtimeStore = createRuntimeEventStore(path.join(tmpDir, "runtime.sqlite"))
-    const seen: string[][] = []
-    const unsubscribe = runtimeStore.onStored((events) => { seen.push(events.map((event) => String(event.payload.text))) })
+    const seen: StoredFact[][] = []
+    const unsubscribe = runtimeStore.onStored((events) => { seen.push([...events]) })
     try {
-      const first = runtimeStore.append({
-        aggregateId: "session:r1",
-        type: "runtime.fact",
-        version: 1,
-        timestamp: Date.now(),
-        actor: "flywheel",
-        sessionId: "r1",
-        payload: { text: "one" },
-      })
-      const second = runtimeStore.append({
-        aggregateId: "session:r1",
-        type: "runtime.fact",
-        version: 1,
-        timestamp: Date.now(),
-        actor: "flywheel",
-        sessionId: "r1",
-        payload: { text: "two" },
-      })
-      await Promise.all([first, second])
-      expect(seen).toEqual([["one", "two"]])
+      const stored = await Promise.all([runtimeStore.append(batchFact(0)), runtimeStore.append(batchFact(2))])
+      expect(stored.map((event) => event.payload)).toEqual([{ index: 0 }, { index: 2 }])
+      expect(seen).toEqual([stored])
+      expect(runtimeStore.read({ aggregateId: "session:batch-0" })).toEqual(stored)
+      expect(runtimeStore.aggregateSeq("session:batch-0")).toBe(1)
     } finally {
       unsubscribe()
       await runtimeStore.close()

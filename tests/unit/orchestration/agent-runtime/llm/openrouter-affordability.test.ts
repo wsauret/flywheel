@@ -16,16 +16,16 @@ function attribution(provenance: "live" | "last-known-good" = "live", catalogMet
   return { candidate, wireModelId: "anthropic/claude-fable-5.1", dataUse: "standard", catalogProvenance: provenance, catalogMetadata };
 }
 
-function prepared(_capability: ReturnType<typeof createOpenRouterAffordability>, source = attribution(), promptTokens = 100, lineage = "lineage-a"): PreparedServingRequest {
+function prepared(source = attribution()): PreparedServingRequest {
   const client = fakeClient("openrouter", textStream("unused"));
   return {
-    attempt: Object.freeze({ ...client, candidateAttribution: source, accessProviderCandidate: source.candidate, catalogProvenance: source.catalogProvenance, credentialLineage: lineage, outputLimit: 200 }),
+    attempt: Object.freeze({ ...client, candidateAttribution: source, accessProviderCandidate: source.candidate, catalogProvenance: source.catalogProvenance, credentialLineage: "lineage-a", outputLimit: 200 }),
     messages: [{ kind: "user", content: "hello" }],
     tools: [],
     systemPrompt: stableSystemPrompt(""),
     providerOptions: undefined,
     cacheRetention: "none",
-    tokenClasses: { estimatedPromptTokens: promptTokens, cacheRetention: "none" },
+    tokenClasses: { estimatedPromptTokens: 100, cacheRetention: "none" },
   };
 }
 
@@ -37,19 +37,25 @@ function response(body: unknown): Response {
 }
 
 describe("OpenRouter affordability", () => {
-  test("coalesces and caches finite key balance by credential lineage", async () => {
+  test("coalesces and caches an insufficient balance, then admits the exact request cost after refresh", async () => {
     let calls = 0;
-    const capability = createOpenRouterAffordability(owner, { fetch: async () => { calls++; return response({ data: { limit: 10, limit_remaining: 0.49 } }); }, now: () => 1_000 });
-    const request = prepared(capability);
-    const input = { attribution: attribution(), admission, request };
-    expect(await Promise.all([capability.evaluate(input), capability.evaluate(input)])).toEqual([
-      { kind: "unaffordable", detail: "OpenRouter needs up to $0.5 but $0.49 remain." },
-      { kind: "unaffordable", detail: "OpenRouter needs up to $0.5 but $0.49 remain." },
-    ]);
+    let now = 1_000;
+    let balance = 0.499;
+    const capability = createOpenRouterAffordability(owner, {
+      fetch: async () => { calls++; return response({ data: { limit: 10, limit_remaining: balance } }); },
+      now: () => now,
+    });
+    const input = { attribution: attribution(), admission, request: prepared() };
+    const refused = { kind: "unaffordable", detail: "OpenRouter needs up to $0.5 but $0.499 remain." } as const;
+    expect(await Promise.all([capability.evaluate(input), capability.evaluate(input)])).toEqual([refused, refused]);
     expect(calls).toBe(1);
-    await capability.evaluate(input);
+    balance = 0.5;
+    expect(await capability.evaluate(input)).toEqual(refused);
     expect(calls).toBe(1);
 
+    now += 300_001;
+    expect(await capability.evaluate(input)).toEqual({ kind: "eligible" });
+    expect(calls).toBe(2);
   });
 
   test("keeps same-lineage profiles in separate provider-owned capabilities", async () => {
@@ -63,27 +69,10 @@ describe("OpenRouter affordability", () => {
       { profileId: "profile-b", credentialLineage: "lineage-a", apiKey: Redacted.make("other-key") },
       { fetch, now: () => 1_000 },
     );
-    await first.evaluate({ attribution: attribution(), admission, request: prepared(first) });
-    await second.evaluate({ attribution: attribution(), admission, request: prepared(second) });
+    const input = { attribution: attribution(), admission, request: prepared() };
+    await first.evaluate(input);
+    await second.evaluate(input);
     expect(authorizations).toEqual(["Bearer secret-key", "Bearer other-key"]);
-  });
-
-  test("charges the prepared prompt plus exact transmitted output cap and admits equality", async () => {
-    const balances = [0.499, 0.5];
-    const capability = createOpenRouterAffordability(owner, {
-      fetch: async () => response({ data: { limit: 10, limit_remaining: balances.shift() } }),
-      now: (() => {
-        let now = 0;
-        return () => {
-          now += 300_001;
-          return now;
-        };
-      })(),
-    });
-    const request = prepared(capability);
-    expect(request.attempt.outputLimit).toBe(200);
-    expect(await capability.evaluate({ attribution: attribution(), admission, request })).toEqual({ kind: "unaffordable", detail: "OpenRouter needs up to $0.5 but $0.499 remain." });
-    expect(await capability.evaluate({ attribution: attribution(), admission, request })).toEqual({ kind: "eligible" });
   });
 
   for (const balance of [0.3, 0.2, 0.199]) {
@@ -149,8 +138,7 @@ describe("OpenRouter affordability", () => {
         return response(item.body ?? { data: { limit: 10, limit_remaining: 0 } });
       } });
       const source = attribution(item.provenance ?? "live", item.metadata ?? metadata);
-      const request = prepared(capability, source);
-      expect(await capability.evaluate({ attribution: source, admission, request })).toEqual({ kind: "eligible" });
+      expect(await capability.evaluate({ attribution: source, admission, request: prepared(source) }), JSON.stringify(item)).toEqual({ kind: "eligible" });
     }
   });
 
@@ -165,7 +153,7 @@ describe("OpenRouter affordability", () => {
         }, { once: true });
       }),
     });
-    expect(await capability.evaluate({ attribution: attribution(), admission, request: prepared(capability) })).toEqual({ kind: "eligible" });
+    expect(await capability.evaluate({ attribution: attribution(), admission, request: prepared() })).toEqual({ kind: "eligible" });
     expect(aborted).toBe(true);
   });
 });

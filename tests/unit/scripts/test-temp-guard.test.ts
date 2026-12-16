@@ -20,7 +20,7 @@ function guardIn(root: string) {
 }
 
 describe("test temporary directory guard", () => {
-  test("gives each test process its own empty temporary directory", () => {
+  test("isolates process directories and never reuses a live one after collecting a clean process", () => {
     const guard = guardIn(temporary("flywheel-temp-guard-"));
 
     const first = guard.env("band-1");
@@ -30,6 +30,8 @@ describe("test temporary directory guard", () => {
     expect(first.TEMP).toBe(first.TMPDIR);
     expect(first.TMP).toBe(first.TMPDIR);
     expect(readdirSync(first.TMPDIR)).toEqual([]);
+    expect(guard.collect("band-1")).toBeUndefined();
+    expect(guard.env("band-3").TMPDIR).not.toBe(second.TMPDIR);
   });
 
   test("names each directory by its physical path when the root is reached through a link", () => {
@@ -45,39 +47,17 @@ describe("test temporary directory guard", () => {
     expect(dir.startsWith(join(realpathSync.native(physical), ""))).toBe(true);
   });
 
-  test("reports what a test process left behind and removes it", () => {
+  test("reports loose entries and the contents of persistent roots before removing the process directory", () => {
     const guard = guardIn(temporary("flywheel-temp-guard-"));
     const dir = guard.env("band-1").TMPDIR;
     mkdirSync(join(dir, "auth-store-test-Ab12Cd"));
     writeFileSync(join(dir, "outside-secret.txt"), "");
 
-    expect(guard.collect("band-1")).toEqual({ label: "band-1", names: ["auth-store-test-Ab12Cd", "outside-secret.txt"] });
-    expect(existsSync(dir)).toBe(false);
-  });
-
-  test("a directory made after a collection never reuses a live one", () => {
-    const guard = guardIn(temporary("flywheel-temp-guard-"));
-    guard.env("band-1");
-    const second = guard.env("band-2").TMPDIR;
-    guard.collect("band-1");
-
-    expect(guard.env("band-3").TMPDIR).not.toBe(second);
-  });
-
-  test("reports what is inside a root that Flywheel keeps, not the root", () => {
-    const guard = guardIn(temporary("flywheel-temp-guard-"));
-    const dir = guard.env("band-1").TMPDIR;
     mkdirSync(join(dir, privateTemporaryRootName("fw-ipc")));
     mkdirSync(join(dir, privateTemporaryRootName("flywheel-spools"), "spool-Ab12Cd"), { recursive: true });
 
-    expect(guard.collect("band-1")).toEqual({ label: "band-1", names: [`${privateTemporaryRootName("flywheel-spools")}/spool-Ab12Cd`] });
-  });
-
-  test("a clean test process reports nothing", () => {
-    const guard = guardIn(temporary("flywheel-temp-guard-"));
-    guard.env("band-1");
-
-    expect(guard.collect("band-1")).toBeUndefined();
+    expect(guard.collect("band-1")).toEqual({ label: "band-1", names: ["auth-store-test-Ab12Cd", `${privateTemporaryRootName("flywheel-spools")}/spool-Ab12Cd`, "outside-secret.txt"] });
+    expect(existsSync(dir)).toBe(false);
   });
 
   test("disposal removes every directory the guard made", () => {

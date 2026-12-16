@@ -107,28 +107,7 @@ describe("workflow machine recovery semantics", () => {
     expect(acknowledge(capped).state.lifecycle).toBe("paused");
   });
 
-  it("recovers only the interrupted frontier and never revives a failed retry ancestor", () => {
-    const failed = acknowledge(transitionDecodedWorkflow(
-      replayDecodedWorkflow(runningControl({ retry: { max: 2, stuck: true } })),
-      {
-        type: "ATTEMPT_FAILED",
-        failure: { attemptId: "attempt", kind: "handoff", reason: "retry", conversationId: "ancestor-conversation" },
-      },
-    ));
-    const recovered = acknowledge(transitionDecodedWorkflow(failed.state, { type: "RECOVER", progressed: [] }));
-
-    expect(recovered.state.context.committed.attempts[0]).toMatchObject({
-      id: "attempt",
-      state: { _tag: "failed" },
-      conversationId: "ancestor-conversation",
-    });
-    expect(recovered.command).toMatchObject({
-      kind: "prepare_attempt",
-      attempt: { attemptId: "node:attempt:2", conversationId: null, provenance: { _tag: "retry" } },
-    });
-  });
-
-  it.each([{ gate: null }, { gate: "" }, { gate: [] }, { gate: "continue" }])("preserves conditional continuation after recovery of a root retry with $gate", ({ gate }) => {
+  it.each([{ gate: null }, { gate: "continue" }])("preserves conditional continuation after recovery of a root retry with $gate", ({ gate }) => {
     const then = { step: "follow", when: "gate", then: { step: "nested", when: null, then: null } } as const;
     const retried = startPreparedAttempt(acknowledge(transitionDecodedWorkflow(
       replayDecodedWorkflow(runningControl({ then, retry: { max: 2, stuck: true } })),

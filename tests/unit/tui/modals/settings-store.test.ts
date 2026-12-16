@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { createRoot } from "solid-js"
-import { clearMocks, configValues, COPILOT_CAP, createModal, profileConfig } from "./settings/_settings-modal-fixtures.js"
+import { clearMocks, configValues, createModal, profileConfig } from "./settings/_settings-modal-fixtures.js"
 
 describe("createSettingsStore", () => {
   it.each(["idleCompaction", "shellWriteGuard"] as const)("turns %s off through the generated Settings presentation", async (id) => {
@@ -24,22 +24,6 @@ describe("createSettingsStore", () => {
 
       expect(result).toEqual({ ok: false, error: new Error("The configuration could not be saved.") })
       expect(settings.values.showThinking).toBe(true)
-      dispose()
-    })
-  })
-
-  it("dispatches profile cap mutations and updates only from publication", async () => {
-    clearMocks()
-    await createRoot(async (dispose) => {
-      const { settings, configDispatch } = createModal()
-
-      await settings.update("diffColors", "standard")
-      await settings.updateProfileProviderSetting("default", COPILOT_CAP, 4_100)
-      await settings.updateProfileProviderSetting("default", COPILOT_CAP, 0)
-
-      expect(configDispatch).toHaveBeenNthCalledWith(2, { type: "config.mutate", target: { kind: "profile", profileId: "default" }, setting: { id: "provider", providerId: "github_copilot", key: "monthly_credit_cap", expected: { kind: "value", value: 3900 }, desired: 4100 } })
-      expect(configDispatch).toHaveBeenNthCalledWith(3, { type: "config.mutate", target: { kind: "profile", profileId: "default" }, setting: { id: "provider", providerId: "github_copilot", key: "monthly_credit_cap", expected: { kind: "value", value: 4100 }, desired: 0 } })
-      expect(settings.profileProviderSetting("default", COPILOT_CAP)).toBe(0)
       dispose()
     })
   })
@@ -113,10 +97,6 @@ describe("createSettingsStore", () => {
       committed.resolve({ kind: "committed", revision: 3 })
       expect(await update).toEqual({ ok: true })
       expect(settings.projectSetting("showBuild")).toBe(true)
-
-      configDispatch.mockImplementationOnce(async () => ({ kind: "committed", revision: 4 }))
-      await settings.updateProjectSetting({ id: "autoDeleteSessionDays", value: 14 })
-      expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", target: { kind: "project" }, setting: { id: "autoDeleteSessionDays", expected: { kind: "value", value: 0 }, desired: 14 } })
       dispose()
     })
   })

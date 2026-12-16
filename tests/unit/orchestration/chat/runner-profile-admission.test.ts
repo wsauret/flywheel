@@ -115,25 +115,6 @@ describe("session auth admission", () => {
     } finally { release.resolve(); await admission.dispose() }
   })
 
-  test("admits root work with separate persisted and environment-effective profiles", async () => {
-    const admission = createSessionAuthAdmission({
-      materialize: async () => { throw new Error("unexpected retirement") },
-      manager: { read: async () => null, captureAuthProfileIfAbsent: async () => false },
-      authProfiles: { inspect: () => ({
-        ...authResolution("personal"),
-        persistedId: "work",
-        source: "environment" as const,
-      }) },
-      prepare: async (profileId) => ({ profileId }),
-    })
-
-    const snapshot = await admission.admitDefaults()
-
-    expect(snapshot.profile).toEqual({ persistedId: "work", effectiveId: "personal" })
-    expect(snapshot.workflowDeps.profileId).toBe("personal")
-    await admission.dispose()
-  })
-
   test("coalesces profile preparation while keeping session snapshots distinct", async () => {
     const sessions = new Map<string, ReturnType<typeof session>>([
       ["work-chat", session("work")],
@@ -221,7 +202,7 @@ describe("session auth admission", () => {
     await admission.dispose()
   })
 
-  test("keeps capture A immutable and re-admits every downstream seam on effective profile B", async () => {
+  test("keeps a held admission intact when an environment override changes the session's effective profile", async () => {
     const projectRoot = temporaryDirectory("flywheel-auth-profile-readmission-")
     const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
     const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
@@ -243,14 +224,7 @@ describe("session auth admission", () => {
       authProfiles: { inspect: () => resolution },
       prepare: async (profileId) => {
         prepared.push(profileId)
-        return Object.freeze({
-          chat: profileId,
-          workflow: profileId,
-          providerRoute: profileId,
-          webBinding: profileId,
-          benchmark: profileId,
-          requestAdmission: Object.freeze({ profileRevision: profileId }),
-        })
+        return { profileId }
       },
     })
 
@@ -259,10 +233,10 @@ describe("session auth admission", () => {
       resolution = { ...resolution, id: "profile-b", displayName: "B", source: "environment", directory: join(projectRoot, "profile-b") }
       const captureB = await admission.admit(sessionId)
 
-      expect(captureA.workflowDeps).toEqual({ chat: "profile-a", workflow: "profile-a", providerRoute: "profile-a", webBinding: "profile-a", benchmark: "profile-a", requestAdmission: { profileRevision: "profile-a" } })
+      expect(captureA.profile).toEqual({ persistedId: "profile-a", effectiveId: "profile-a" })
+      expect(captureA.workflowDeps.profileId).toBe("profile-a")
       expect(captureB.profile).toEqual({ persistedId: "profile-a", effectiveId: "profile-b" })
-      expect(captureB.workflowDeps).toEqual({ chat: "profile-b", workflow: "profile-b", providerRoute: "profile-b", webBinding: "profile-b", benchmark: "profile-b", requestAdmission: { profileRevision: "profile-b" } })
-      expect(captureA.workflowDeps.requestAdmission).toEqual({ profileRevision: "profile-a" })
+      expect(captureB.workflowDeps.profileId).toBe("profile-b")
       expect(prepared).toEqual(["profile-a", "profile-b"])
     } finally {
       await admission.dispose()

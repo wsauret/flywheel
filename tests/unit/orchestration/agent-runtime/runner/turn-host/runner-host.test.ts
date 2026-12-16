@@ -43,20 +43,6 @@ function createPreparingHost() {
 }
 
 describe("runner host", () => {
-  it("creates and runs one context", async () => {
-    const messages: string[] = []
-    const host = createAgentGeneration<{ model: string }>({ createRunner: () => completedRunner(messages) })
-
-    const result = await host.runTurn({
-      createContextOptions: () => ({ model: "test", executionCwd: "/scratch", projectRoot: "/scratch", userDataRoot: "/scratch", accountHome: "/scratch", promptKind: "chat", runtimeSurfaces: {} }),
-      message: "hello",
-      resilience: {},
-    })
-
-    expect(messages).toEqual(["hello"])
-    expect(result).toEqual({ servedRequests: 0, durationMs: 1, terminal: { kind: "completed" } } satisfies AgentRunResult)
-  })
-
   it("returns aggregate provider failure after one context", async () => {
     let attempts = 0
     const createRunner = (): Agent => {
@@ -167,14 +153,9 @@ describe("runner host", () => {
     await Promise.resolve()
 
     expect(host.interruptGeneration()).toBe(true)
-    const settledBeforeRelease = await Promise.race([
-      running.then(() => true),
-      Bun.sleep(5).then(() => false),
-    ])
-    contextOptions.resolve({ model: "test" })
-
     expect(await running).toMatchObject({ terminal: { kind: "aborted" } })
-    expect(settledBeforeRelease).toBe(true)
+    contextOptions.resolve({ model: "test" })
+    await host.settle()
     expect(runnersCreated).toBe(0)
   })
 
@@ -239,8 +220,16 @@ describe("runner host", () => {
     await host.settle()
     expect(host.generationState).toBe("idle")
 
-    const next = await host.runTurn({ createContextOptions: () => options, message: "again", resilience: {} })
-    expect(next.terminal).toEqual({ kind: "completed" })
+    let published: Agent | undefined
+    const next = await host.runTurn({
+      createContextOptions: () => options,
+      onContextCreated: (context) => { published = context },
+      message: "again",
+      resilience: {},
+    })
+    expect(runners).toHaveLength(2)
+    expect(published).toBe(runners[1])
+    expect(next).toEqual({ servedRequests: 0, durationMs: 1, terminal: { kind: "completed" } })
     expect(messages).toEqual(["again"])
   })
 })

@@ -267,7 +267,7 @@ describe("session detail publisher", () => {
     expect(p.reads).toEqual(["workflow"])
   })
 
-  test("a snapshot taken for a second holder still delivers the change to the first holder", async () => {
+  test("a second snapshot delivers the change to the first holder and reads continue until the last holder leaves", async () => {
     const p = publisher()
     const terminal = new Rpc.ServerClient(1)
     const phone = new Rpc.ServerClient(2)
@@ -287,15 +287,7 @@ describe("session detail publisher", () => {
     const delivered = p.patches.filter((patch) => patch.cursor.scope === "session" && patch.cursor.sessionId === "child")
     expect(delivered.map((patch) => patch.payload.kind === "session_detail.changed" ? patch.payload.row?.title : undefined)).toEqual(["K2"])
     expect(delivered.every((patch) => patch.position <= snapshot.snapshotPosition)).toBe(true)
-  })
 
-  test("a session stays held until its last holder lets go, and is never read after that", async () => {
-    const p = publisher()
-    const terminal = new Rpc.ServerClient(1)
-    const phone = new Rpc.ServerClient(2)
-    p.titles.set("child", "Child")
-    await p.details.snapshot(terminal, ["child"], async () => {})
-    await p.details.snapshot(phone, ["child"], async () => {})
     p.details.release(terminal, "child", "read")
     p.reads.length = 0
     p.details.refresh(["child"])

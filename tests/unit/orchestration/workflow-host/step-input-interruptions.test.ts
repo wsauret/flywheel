@@ -25,33 +25,31 @@ function fixture(wake: WorkflowWake = WHOLE_WORKFLOW) {
   return { inputs, open, attempts }
 }
 
-test("targeted cuts and hand-back preserve sibling coverage before generation opening", () => {
-  const { inputs, open } = fixture()
+test("targeted Resume leaves the sibling's cut and budget untouched before generation opening", () => {
+  const { inputs, open, attempts } = fixture()
   const a = open(0)
   const b = open(1)
   inputs.interrupt(WHOLE_WORKFLOW, "person")
   expect(a.cut?.by).toBe("person")
   expect(b.cut?.by).toBe("person")
-  expect(inputs.resume(item(2))).toEqual([expect.any(String)])
+  expect(b.turnBudgetOverride()).toBeUndefined()
+  inputs.replaceTurnBudget(inputs.reached(item(2)), 12)
+  expect(inputs.resume(item(2))).toEqual([attempts[1]!.attemptId])
+  expect(b.turnBudgetOverride()).toEqual({ revision: 1, calls: 12 })
+  expect(a.turnBudgetOverride()).toBeUndefined()
   expect(a.cut?.by).toBe("person")
   expect(b.cut).toBeUndefined()
   expect(a.queue.drainPending()).toBeNull()
   expect(b.queue.drainPending()).toMatchObject({ kind: "resume" })
   expect(inputs.resume(item(2))).toEqual([])
-  expect(inputs.resume(WHOLE_WORKFLOW)).toHaveLength(1)
+  expect(inputs.resume(item(1))).toEqual([attempts[0]!.attemptId])
+  expect(a.cut).toBeUndefined()
+  expect(inputs.pendingCut(item(1))).toBeUndefined()
+  expect(inputs.pendingCut(item(2))).toBeUndefined()
   expect(inputs.pendingCut(WHOLE_WORKFLOW)).toBeUndefined()
-})
-
-test("an explicit Resume's budget reaches only the agents it names, and each new budget is adopted once", () => {
-  const { inputs, open, attempts } = fixture()
-  const a = open(0)
-  const b = open(1)
-  expect(a.turnBudgetOverride()).toBeUndefined()
-  inputs.replaceTurnBudget([attempts[0]!.attemptId], 12)
-  expect(a.turnBudgetOverride()).toEqual({ revision: 1, calls: 12 })
-  expect(b.turnBudgetOverride()).toBeUndefined()
-  inputs.replaceTurnBudget([attempts[0]!.attemptId], "none")
-  expect(a.turnBudgetOverride()).toEqual({ revision: 2, calls: undefined })
+  expect(inputs.state).toBe("running")
+  inputs.replaceTurnBudget(inputs.reached(item(2)), "none")
+  expect(b.turnBudgetOverride()).toEqual({ revision: 2, calls: undefined })
 })
 
 test("a handing-off workflow member admits no further direction or control, while its sibling still reads input", () => {
@@ -188,13 +186,12 @@ test("hand-back before either generation exists releases only its pending addres
   expect(open(1).cut).toBeUndefined()
 })
 
-test.each(["grouped", "individual"] as const)("a %s hand-back subtracts the same leaves from a whole cut", (kind) => {
+test("a grouped hand-back subtracts both addressed leaves from a whole cut", () => {
   const { inputs, open } = fixture()
   const a = open(0)
   const b = open(1)
   inputs.interrupt(WHOLE_WORKFLOW, "person")
-  if (kind === "grouped") inputs.resume({ addressedTo: [...item(1).addressedTo, ...item(2).addressedTo], label: "both" })
-  else { inputs.resume(item(1)); inputs.resume(item(2)) }
+  inputs.resume({ addressedTo: [...item(1).addressedTo, ...item(2).addressedTo], label: "both" })
   expect(a.cut).toBeUndefined()
   expect(b.cut).toBeUndefined()
   expect(inputs.pendingCut(item(1))).toBeUndefined()

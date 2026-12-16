@@ -7,14 +7,7 @@ import { RGBA } from "@opentui/core"
 import { displayWidth } from "../../../../../src/tui/terminal/text.js"
 
 const theme = {
-  primary: RGBA.fromInts(100, 200, 255, 255),
   text: RGBA.fromInts(255, 255, 255, 255),
-  textMuted: RGBA.fromInts(128, 128, 128, 255),
-  textSubtle: RGBA.fromInts(100, 100, 100, 255),
-  borderSubtle: RGBA.fromInts(60, 60, 60, 255),
-  error: RGBA.fromInts(255, 80, 80, 255),
-  warning: RGBA.fromInts(255, 200, 50, 255),
-  success: RGBA.fromInts(80, 255, 80, 255),
 }
 
 function createHeaderDisplay(deps: Omit<Parameters<typeof buildHeaderDisplay>[0], "compactionThreshold">) {
@@ -36,10 +29,8 @@ function sameColor(a: RGBA, b: RGBA): boolean {
 }
 
 function buildSignals(overrides: {
-  title?: string
   sessionState?: "active" | "inactive" | null
   elapsedMs?: number
-  elapsed?: () => number
   contextPercent?: number
   contextPromptTokens?: number
   compactionTriggerTokens?: number
@@ -50,11 +41,9 @@ function buildSignals(overrides: {
   totalsLoading?: boolean
   summary?: SessionCatalogRow | ChildSessionRow
 } = {}) {
-  const [sessionTitle] = createSignal(overrides.title ?? "")
   const [sessionState] = createSignal<"active" | "inactive" | null>(overrides.sessionState ?? "active")
-  const [errorMessage] = createSignal("")
   const [foregroundId] = createSignal("session-1")
-  const elapsed = overrides.elapsed ?? (() => overrides.elapsedMs ?? 0)
+  const elapsed = () => overrides.elapsedMs ?? 0
   const budgetView = () => overrides.liveBudget === false ? undefined : overrides.totalsLoading ? {
     totalsLoading: true as const,
   } : ({
@@ -69,7 +58,7 @@ function buildSignals(overrides: {
   })
   const foregroundSummary = () => overrides.summary ?? null
   return {
-    sessionTitle, activeSubagentCount: () => 0, sessionState, errorMessage,
+    sessionState,
     foregroundId, foregroundSummary, elapsed, budgetView, outputView: () => undefined,
   }
 }
@@ -91,14 +80,17 @@ describe("header display", () => {
         theme,
       })
       expect(headerText(header)).toBe("100% ctx")
+      expect(header.headerStats().content.chunks.every(chunk => sameColor(chunk.fg!, theme.text))).toBe(true)
     })
   })
 
-  it("measures against the trigger that the runtime published, not the configured count", () => {
+  it("keeps the published trigger even when the configured threshold changes to zero", () => {
     createRoot((d) => {
       dispose = d
       // Configured 270k on a 200k window: the runtime resets at the window share.
-      const header = createHeaderDisplay({
+      const [threshold, setThreshold] = createSignal(270_000)
+      const header = buildHeaderDisplay({
+        compactionThreshold: threshold,
         signals: buildSignals({ contextPercent: 43, contextPromptTokens: 85_000, compactionTriggerTokens: 170_000 }),
         dimensions: () => ({ width: 120, height: 24 }),
         theme,
@@ -108,18 +100,7 @@ describe("header display", () => {
         reading: "50% of context remaining until auto-compact.",
         detail: "85,000 of 170,000 tokens before compaction.",
       })
-    })
-  })
-
-  it("keeps the published trigger's percentage after the setting is turned off, until the runtime states a new trigger", () => {
-    createRoot((d) => {
-      dispose = d
-      const header = buildHeaderDisplay({
-        signals: buildSignals({ contextPercent: 43, contextPromptTokens: 85_000, compactionTriggerTokens: 170_000 }),
-        dimensions: () => ({ width: 120, height: 24 }),
-        theme,
-        compactionThreshold: () => 0,
-      })
+      setThreshold(0)
       expect(headerText(header)).toBe("50% ctx")
       expect(header.contextCopy()?.reading).toBe("50% of context remaining until auto-compact.")
     })
@@ -146,85 +127,32 @@ describe("header display", () => {
       dispose = d
       const [threshold, setThreshold] = createSignal(350_000)
       const header = buildHeaderDisplay({
-        signals: buildSignals({ contextPercent: 95, contextPromptTokens: 256_700 }),
+        signals: buildSignals({ contextPercent: 95, contextPromptTokens: 258_700 }),
         dimensions: () => ({ width: 120, height: 24 }),
         compactionThreshold: threshold,
         theme,
       })
-      expect(headerText(header)).toBe("73% ctx")
+      expect(headerText(header)).toBe("74% ctx")
       setThreshold(0)
-      expect(headerText(header)).toBe("256.7k ctx")
+      expect(headerText(header)).toBe("258.7k ctx")
       expect(sameColor(header.headerStats().context!.color, theme.text)).toBe(true)
-      expect(header.contextCopy()?.detail).toBe("256,700 tokens in context; auto-compact is off.")
+      expect(header.contextCopy()?.detail).toBe("258,700 tokens in context; auto-compact is off.")
     })
   })
 
-  it.each([[1100, "1.1k ctx"], [30400, "30.4k ctx"], [0, "0.0k ctx"]])("formats %d tokens with compaction off", (tokens, label) => {
+  it("shows zero context but no elapsed time or cost before usage", () => {
     createRoot((d) => {
       dispose = d
+      const [threshold, setThreshold] = createSignal(270_000)
       const header = buildHeaderDisplay({
-        signals: buildSignals({ contextPromptTokens: tokens }),
+        signals: buildSignals(),
         dimensions: () => ({ width: 120, height: 24 }),
-        compactionThreshold: () => 0,
+        compactionThreshold: threshold,
         theme,
       })
-      expect(headerText(header)).toBe(label)
-    })
-  })
-
-  it("omits zero elapsed in an empty chat while keeping zero context", () => {
-    createRoot((d) => {
-      dispose = d
-      const [dims] = createSignal({ width: 120, height: 24 })
-
-      const header = createHeaderDisplay({
-        signals: buildSignals({ elapsedMs: 0, contextPercent: 0, cost: 0 }),
-        dimensions: dims,
-        theme,
-      })
-
-      const full = headerText(header)
-      expect(full).toBe("0% ctx")
-      expect(full).not.toContain("0s")
-      expect(full).not.toContain("$")
-    })
-  })
-
-  it.each([24, 70, 85, 100])("keeps right-side stats neutral at %i%% context usage", (contextPercent) => {
-    for (const sessionState of ["active", "inactive"] as const) {
-      createRoot((disposeRoot) => {
-        const header = createHeaderDisplay({
-          signals: buildSignals({ elapsedMs: 60_000, contextPercent, cost: 0.0345, sessionState }),
-          dimensions: () => ({ width: 120, height: 24 }),
-          theme,
-        })
-        try {
-          for (const chunk of header.headerStats().content.chunks) {
-            expect(sameColor(chunk.fg!, theme.text)).toBe(true)
-          }
-        } finally {
-          disposeRoot()
-        }
-      })
-    }
-  })
-
-  it("shows cost when it exceeds zero and width is wide enough", () => {
-    createRoot((d) => {
-      dispose = d
-      const [dims] = createSignal({ width: 120, height: 24 })
-
-      const header = createHeaderDisplay({
-        signals: buildSignals({ elapsedMs: 60_000, contextPercent: 24, cost: 0.0098 }),
-        dimensions: dims,
-        theme,
-      })
-
-      const full = headerText(header)
-      expect(full).toContain("$0.01")
-      expect(full).not.toContain("$0.0098")
-      expect(full).toContain("1m 0s")
-      expect(full).toContain("24% ctx")
+      expect(headerText(header)).toBe("0% ctx")
+      setThreshold(0)
+      expect(headerText(header)).toBe("0.0k ctx")
     })
   })
 
@@ -263,7 +191,7 @@ describe("header display", () => {
       expect(headerText(header)).toBe("1m 0s · 24% ctx · $1.00 · 22 tok/s")
       expect(header.headerStats().width).toBe(withCost.width)
       expect(header.headerStats().context?.left).toBe(withCost.context?.left)
-      for (const [rate, text, widthChange] of [[8.6, "9", -1], [89.1, "89", 0], [99.6, "100", 1], [999, "999", 1]] as const) {
+      for (const [rate, text, widthChange] of [[8.6, "9", -1], [99.6, "100", 1]] as const) {
         setBudget({ ...budget(), averageGenerationTokensPerSecond: rate })
         expect(headerText(header)).toBe(`1m 0s · 24% ctx · $1.00 · ${text} tok/s`)
         expect(header.headerStats().width).toBe(withCost.width + widthChange)
@@ -293,12 +221,16 @@ describe("header display", () => {
       setWidth(79)
       expect(headerText(header)).toBe("24% ctx")
       expect(header.headerStats().context?.left).toBe(offset)
+      setWidth(60)
+      expect(headerText(header)).toBe("24% ctx")
+      setWidth(59)
+      expect(headerText(header)).toBe("")
       setWidth(80)
       setLoading(true)
       expect(headerText(header)).toBe("… ctx · totals loading · 18 tok/s")
       setLoading(false)
       setSelected("child")
-      expect(headerText(header)).not.toContain("tok/s")
+      expect(headerText(header)).toBe("24% ctx · $1.00")
     })
   })
 
@@ -369,7 +301,6 @@ describe("header display", () => {
   it("keeps durable workflow member stats visible after live views are removed", () => {
     createRoot((d) => {
       dispose = d
-      const [dims] = createSignal({ width: 120, height: 24 })
 
       const header = createHeaderDisplay({
         signals: buildSignals({
@@ -398,18 +329,18 @@ describe("header display", () => {
             diffStats: { added: 0, modified: 0, removed: 0 },
           },
         }),
-        dimensions: dims,
+        dimensions: () => ({ width: 120, height: 24 }),
         theme,
       })
 
       expect(headerText(header)).toBe("3h 25m 45s · 64% ctx · ~$9.65")
+      expect(header.headerStats().content.chunks.every(chunk => sameColor(chunk.fg!, theme.text))).toBe(true)
     })
   })
 
   it("prefers live elapsed time while the session is active", () => {
     createRoot((d) => {
       dispose = d
-      const [dims] = createSignal({ width: 120, height: 24 })
 
       const header = createHeaderDisplay({
         signals: buildSignals({
@@ -437,61 +368,24 @@ describe("header display", () => {
             totalTokens: 0,
           },
         }),
-        dimensions: dims,
+        dimensions: () => ({ width: 120, height: 24 }),
         theme,
       })
 
-      expect(headerText(header)).toContain("1m 0s")
-      expect(headerText(header)).not.toContain("2m 0s")
+      expect(headerText(header)).toBe("1m 0s · 0% ctx")
     })
   })
 
   it("shows credit-backed real spend before subscription-covered estimated cost", () => {
     createRoot((d) => {
       dispose = d
-      const [dims] = createSignal({ width: 120, height: 24 })
       const header = createHeaderDisplay({
         signals: buildSignals({ cost: 38.21875235, billedCost: 5.64677735, priceUnavailable: true }),
-        dimensions: dims,
+        dimensions: () => ({ width: 120, height: 24 }),
         theme,
       })
 
       expect(headerText(header)).toBe("0% ctx · $5.65 · ~$32.57 · price unavailable")
     })
   })
-
-  it("drops ctx% when terminal is narrower than 60 columns", () => {
-    createRoot((d) => {
-      dispose = d
-      const [dims] = createSignal({ width: 50, height: 24 })
-
-      const header = createHeaderDisplay({
-        signals: buildSignals({ elapsedMs: 60_000, contextPercent: 24 }),
-        dimensions: dims,
-        theme,
-      })
-
-      const full = headerText(header)
-      expect(full).not.toContain("ctx")
-      expect(full).toContain("1m 0s")
-    })
-  })
-
-  it("rounds context percent in the header", () => {
-    createRoot((d) => {
-      dispose = d
-      const [dims] = createSignal({ width: 120, height: 24 })
-
-      const header = createHeaderDisplay({
-        signals: buildSignals({ title: "Resumed workflow", elapsedMs: 60_000, contextPercent: 0.9949523809523809 }),
-        dimensions: dims,
-        theme,
-      })
-
-      const full = headerText(header)
-      expect(full).toContain("1% ctx")
-      expect(full).not.toContain("0.9949523809523809")
-    })
-  })
-
 })

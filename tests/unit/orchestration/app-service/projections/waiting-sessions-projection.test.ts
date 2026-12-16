@@ -49,21 +49,6 @@ function project(store: LocalSqliteEventStore, reader: AsyncEventReadSurface = a
 }
 
 describe("waiting sessions projection", () => {
-  test("reads its baseline on the first request, covers a closed chat, and publishes nothing", async () => {
-    const { store } = openStore()
-    requested(store, "closed", "tool-1", 5, ["  Which\n  branch? ", "Which commit?"])
-    requested(store, "answered", "tool-2")
-    answered(store, "answered", "tool-2")
-    const counter = countStateRequests(asAsyncEventReadSurface(store))
-    const { projection, patches, sessions } = project(store, counter.reader)
-    // Construction is on the project's startup path: it reads nothing.
-    expect(counter.take()).toEqual([])
-
-    expect(await sessions()).toEqual([{ sessionId: "closed", openedAt: 5, question: "Which branch?" }])
-    expect(patches).toEqual([])
-    projection.dispose()
-  })
-
   test("each question fact after the baseline publishes the whole set when a session joins, leaves, or docks another question", async () => {
     const { store } = openStore()
     requested(store, "closed", "tool-1", 10)
@@ -159,9 +144,12 @@ describe("waiting sessions projection", () => {
     }
   })
 
-  test("a read that the store does not serve leaves no session out: the next request reads the set again", async () => {
+  test("the first request silently loads closed chats and a refused read rebuilds that baseline on retry", async () => {
     const { store } = openStore()
-    requested(store, "waits", "tool-1", 5)
+    requested(store, "closed", "tool-1", 5, ["  Which\n  branch? ", "Which commit?"])
+    requested(store, "answered", "tool-2")
+    answered(store, "answered", "tool-2")
+    const closed = { sessionId: "closed", openedAt: 5, question: "Which branch?" }
     const base = asAsyncEventReadSurface(store)
     let refuse = false
     const notServed = () => Promise.reject(new StateRequestNotServedError("not served"))
@@ -172,18 +160,21 @@ describe("waiting sessions projection", () => {
     }
     const warn = spyOn(Log.create({ service: "waiting-sessions-projection" }), "warn")
     try {
-      const { projection, sessions } = project(store, reader)
-      await sessions()
+      const counter = countStateRequests(reader)
+      const { projection, patches, sessions } = project(store, counter.reader)
+      expect(counter.take()).toEqual([])
+      expect(await sessions()).toEqual([closed])
+      expect(patches).toEqual([])
 
       refuse = true
       requested(store, "asks", "tool-2", 9)
       await expect(sessions()).rejects.toBeInstanceOf(StateRequestNotServedError)
       refuse = false
 
-      expect(await sessions()).toEqual([{ sessionId: "waits", openedAt: 5, question: "Continue?" }, { sessionId: "asks", openedAt: 9, question: "Continue?" }])
+      expect(await sessions()).toEqual([closed, { sessionId: "asks", openedAt: 9, question: "Continue?" }])
       // The session whose read was refused advances again from its next fact.
       answered(store, "asks", "tool-2", 12)
-      expect(await sessions()).toEqual([{ sessionId: "waits", openedAt: 5, question: "Continue?" }])
+      expect(await sessions()).toEqual([closed])
       expect(warn.mock.calls.flatMap(([, fields]) => Array.isArray(fields?.sessionIds) ? fields.sessionIds : [])).toEqual([])
       projection.dispose()
     } finally {

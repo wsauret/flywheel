@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
+import { temporaryDirectories } from "../../../../helpers/directories.js";
 import { join } from "node:path";
 import {
   enforceTurnBudget,
@@ -139,131 +139,82 @@ describe("context admission budget", () => {
 });
 
 describe("enforceTurnBudget", () => {
+  const temporary = temporaryDirectories();
+
   test("an under-budget batch is untouched", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "flywheel-turn-budget-"));
-    try {
-      const replacements = await enforceTurnBudget(
-        [entry("a", 30_000), entry("b", 30_000)],
-        { budgetChars: turnBudgetChars(100_000), executionCwd: dir, projectRoot: dir, artifactScopeId: "session-under" },
-      );
-      expect(replacements).toEqual([]);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    const dir = temporary("flywheel-turn-budget-");
+    const replacements = await enforceTurnBudget(
+      [entry("a", 30_000), entry("b", 30_000)],
+      { budgetChars: turnBudgetChars(100_000), executionCwd: dir, projectRoot: dir, artifactScopeId: "session-under" },
+    );
+    expect(replacements).toEqual([]);
   });
 
-  test("replaces the largest results with preview-pointers until the batch fits", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "flywheel-turn-budget-"));
-    try {
-      // Budget for a 100k window is 120k chars; three 50k results plus tail
-      // need the two largest persisted to fit.
-      const entries = [
-        entry("big-1", 50_000),
-        entry("big-2", 50_000),
-        entry("big-3", 50_000),
-        entry("small-1", 10_000),
-        entry("small-2", 5_000),
-        entry("small-3", 5_000),
-      ];
-      const replacements = await enforceTurnBudget(entries, {
-        budgetChars: turnBudgetChars(100_000), executionCwd: dir, projectRoot: dir, artifactScopeId: "session-1", capabilities: () => true,
-      });
-      expect(replacements).toHaveLength(2);
-      expect(replacements.map((r) => r.toolUseId).sort()).toEqual(["big-1", "big-2"]);
-      for (const replacement of replacements) {
-        const text = replacement.content[0];
-        if (text?.type !== "text") throw new Error("expected text part");
-        expect(text.text).toContain("<persisted-output>");
-        expect(text.text).toContain("Full output saved to:");
-        expect(text.text).toContain("Preview");
-        expect(text.text).toContain("Read that file with offset/limit, or grep it with the search tool, to access specific sections.");
-        // The full text is recoverable at the named path.
-        const match = text.text.match(/Full output saved to: (.+)/);
-        if (!match?.[1]) throw new Error("expected a saved path");
-        expect(readFileSync(join(dir, match[1]), "utf8")).toContain(`${replacement.toolUseId}-head`);
-      }
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
+  test("persists the largest eligible results until the batch fits, leaving an exempt read intact", async () => {
+    const dir = temporary("flywheel-turn-budget-");
+    // At 150k, one replacement still exceeds 120k by the preview size.
+    const entries = [
+      entry("read-1", 55_000, { toolName: "read", exempt: true }),
+      entry("small", 5_000),
+      entry("big-1", 30_000),
+      entry("big-2", 30_000),
+      entry("big-3", 30_000),
+    ];
+    const replacements = await enforceTurnBudget(entries, {
+      budgetChars: turnBudgetChars(100_000), executionCwd: dir, projectRoot: dir, artifactScopeId: "session-1", capabilities: () => true,
+    });
+    expect(replacements).toHaveLength(2);
+    expect(replacements.map((r) => r.toolUseId).sort()).toEqual(["big-1", "big-2"]);
+    for (const replacement of replacements) {
+      const text = replacement.content[0];
+      if (text?.type !== "text") throw new Error("expected text part");
+      expect(text.text).toContain("<persisted-output>");
+      expect(text.text).toContain("Full output saved to:");
+      expect(text.text).toContain("Preview");
+      expect(text.text).toContain("Read that file with offset/limit, or grep it with the search tool, to access specific sections.");
+      // The full text is recoverable at the named path.
+      const match = text.text.match(/Full output saved to: (.+)/);
+      if (!match?.[1]) throw new Error("expected a saved path");
+      expect(readFileSync(join(dir, match[1]), "utf8")).toContain(`${replacement.toolUseId}-head`);
     }
   });
 
   test("names only the retrieval tools that the reading agent holds", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "flywheel-turn-budget-"));
-    try {
-      const entries = [entry("big-1", 150_000)];
-      const textOf = async (held: readonly string[] | undefined): Promise<string> => {
-        const [replacement] = await enforceTurnBudget(entries, {
-          budgetChars: turnBudgetChars(100_000), executionCwd: dir, projectRoot: dir, artifactScopeId: `session-${held?.join("-") ?? "unknown"}`,
-          ...(held ? { capabilities: (term: string) => held.includes(term) } : {}),
-        });
-        const part = replacement?.content[0];
-        if (part?.type !== "text") throw new Error("expected text part");
-        return part.text;
-      };
-      const readOnly = await textOf(["read"]);
-      expect(readOnly).toContain("Read that file with offset/limit, to access specific sections.");
-      expect(readOnly).not.toContain("search tool");
-      const shellOnly = await textOf(["bash"]);
-      expect(shellOnly).toContain("Inspect it with a shell command, to access specific sections.");
-      const none = await textOf([]);
-      expect(none).toContain("The rest of the output is not available with your tools.");
-      expect(none).not.toMatch(/search tool|offset\/limit/);
-      // Recovery does not know the reader's tools: the block names the file and no tool.
-      const unknown = await textOf(undefined);
-      expect(unknown).toContain("Full output saved to:");
-      expect(unknown).not.toMatch(/search tool|offset\/limit|shell command|not available/);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    const dir = temporary("flywheel-turn-budget-");
+    const entries = [entry("big-1", 150_000)];
+    const textOf = async (held: readonly string[] | undefined): Promise<string> => {
+      const [replacement] = await enforceTurnBudget(entries, {
+        budgetChars: turnBudgetChars(100_000), executionCwd: dir, projectRoot: dir, artifactScopeId: `session-${held?.join("-") ?? "unknown"}`,
+        ...(held ? { capabilities: (term: string) => held.includes(term) } : {}),
+      });
+      const part = replacement?.content[0];
+      if (part?.type !== "text") throw new Error("expected text part");
+      return part.text;
+    };
+    const readOnly = await textOf(["read"]);
+    expect(readOnly).toContain("Read that file with offset/limit, to access specific sections.");
+    expect(readOnly).not.toContain("search tool");
+    const shellOnly = await textOf(["bash"]);
+    expect(shellOnly).toContain("Inspect it with a shell command, to access specific sections.");
+    const none = await textOf([]);
+    expect(none).toContain("The rest of the output is not available with your tools.");
+    expect(none).not.toMatch(/search tool|offset\/limit/);
+    // Recovery does not know the reader's tools: the block names the file and no tool.
+    const unknown = await textOf(undefined);
+    expect(unknown).toContain("Full output saved to:");
+    expect(unknown).not.toMatch(/search tool|offset\/limit|shell command|not available/);
   });
 
-  test("an uncapped result is never persisted, and a read is persisted once headroom binds", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "flywheel-turn-budget-"));
-    try {
-      const entries = [
-        entry("skill-1", 60_000, { toolName: "skill", exempt: true }),
-        entry("read-1", 40_000, { toolName: "read" }),
-      ];
-      const replacements = await enforceTurnBudget(entries, {
-        budgetChars: 70_000, executionCwd: dir, projectRoot: dir, artifactScopeId: "session-headroom",
-      });
-      expect(replacements.map((r) => r.toolUseId)).toEqual(["read-1"]);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("exempt results are never persisted even when they are the largest", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "flywheel-turn-budget-"));
-    try {
-      const entries = [
-        entry("read-1", 100_000, { toolName: "read", exempt: true }),
-        entry("bash-1", 40_000),
-        entry("bash-2", 10_000),
-      ];
-      const replacements = await enforceTurnBudget(entries, {
-        budgetChars: turnBudgetChars(100_000), executionCwd: dir, projectRoot: dir, artifactScopeId: "session-exempt",
-      });
-      expect(replacements.map((r) => r.toolUseId)).toEqual(["bash-1"]);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("already-persisted results are skipped", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "flywheel-turn-budget-"));
-    try {
-      const fresh = entry("p-1", 100_000);
-      const freshText = fresh.content[0];
-      if (freshText?.type !== "text") throw new Error("expected text part");
-      const persisted: TurnBudgetEntry = { ...fresh, content: [{ type: "text", text: `<persisted-output>\n${freshText.text}` }] };
-      const entries = [persisted, entry("bash-1", 40_000)];
-      const replacements = await enforceTurnBudget(entries, {
-        budgetChars: turnBudgetChars(100_000), executionCwd: dir, projectRoot: dir, artifactScopeId: "session-persisted",
-      });
-      expect(replacements.map((r) => r.toolUseId)).toEqual(["bash-1"]);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+  test("when headroom binds, a read is persisted before larger uncapped and already-persisted results", async () => {
+    const dir = temporary("flywheel-turn-budget-");
+    const entries = [
+      entry("skill-1", 60_000, { toolName: "skill", exempt: true }),
+      entry("prior", 50_000, { content: [{ type: "text", text: `<persisted-output>\n${"x".repeat(50_000)}` }] }),
+      entry("read-1", 40_000, { toolName: "read" }),
+    ];
+    const replacements = await enforceTurnBudget(entries, {
+      budgetChars: 120_000, executionCwd: dir, projectRoot: dir, artifactScopeId: "session-headroom",
+    });
+    expect(replacements.map((r) => r.toolUseId)).toEqual(["read-1"]);
   });
 });

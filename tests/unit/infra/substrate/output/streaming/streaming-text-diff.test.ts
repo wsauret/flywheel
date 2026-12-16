@@ -35,17 +35,13 @@ describe("diffStreamingEntry", () => {
     ])
   })
 
-  it("rewrites a line whose identity changed instead of editing a different line", () => {
+  it("rewrites an otherwise identical line only when its identity changes", () => {
     const before = proposal([line(0, "a")])
+    expect(diffStreamingEntry(before, proposal([line(0, "a")]))).toEqual([])
     const after = proposal([{ ...line(0, "a"), id: "file-0:hunk-1:line-0" }])
     expect(diffStreamingEntry(before, after)).toEqual([
       { kind: "assign", path: ["proposedDiff", "files", 0, "hunks", 0, "lines", 0], value: { ...line(0, "a"), id: "file-0:hunk-1:line-0" } },
     ])
-  })
-
-  it("answers nothing when the entry did not change", () => {
-    const entry = proposal([line(0, "a")])
-    expect(diffStreamingEntry(entry, proposal([line(0, "a")]))).toEqual([])
   })
 
   it("ships an entry that changed kind whole", () => {

@@ -149,7 +149,6 @@ describe("session assignment settings", () => {
     expect(await api.saveEffort(roleSlot("chat"), "claude-opus-5.5", "high", ABSENT)).toEqual({ label: "Chat" })
     expect((await manager.read(id))?.roleAssignments?.overrides.chat?.providerOptions).toBeUndefined()
     expect(await api.saveEffort(roleSlot("workflow-agent"), "claude-opus-5.5", "high", ABSENT)).toEqual({ label: "Workflow" })
-    expect(await api.saveEffort(roleSlot("workflow-agent"), "gpt-6-astra", "high", { kind: "value", value: { model: "claude-opus-5.5", effort: "high" } })).toEqual({ label: "Workflow" })
     await expect(api.saveEffort(roleSlot("chat"), null, null, ABSENT)).rejects.toThrow("cannot inherit")
   })
 
@@ -164,14 +163,15 @@ describe("session assignment settings", () => {
   })
 
   // A default model that cannot serve stays the seat, so its agent waits for it (PI-MODEL-087).
-  it.each(["gpt-6-astra", "lost-model"])("keeps a workflow's default effort over %s until a person saves another pair", async (model) => {
+  it("restores the default effort over an unreachable workflow model after reset", async () => {
+    const model = "lost-model"
     const { manager, store, configPath } = setup()
     const authored = { "brief.plan.at.worker.effort": { effort: "low" } }
     const { id, inheritedRoles } = await publishMember(manager, store, { name: "default-effort", workflowDefinitionId: "plan", initialRoles: authored })
     const seat = roleSlot("brief.plan.at.worker")
     const api = controller(manager, id, configPath, { "workflow-agent": { model, effort: "high" } }, models, {}, inheritedRoles)
     expect((await api.loadAssignments([seat]))[0]).toMatchObject({ model, effort: "low" })
-    expect((await api.listModelOptions(seat)).find((row) => row.current)?.effort).toBe(model === "lost-model" ? undefined : "low")
+    expect((await api.listModelOptions(seat)).find((row) => row.current)).toBeUndefined()
     await api.saveEffort(seat, "gpt-6-luna", "high", ABSENT)
     expect(readFileSync(configPath, "utf8")).toBe("")
     expect((await manager.read(id))?.roleAssignments).toEqual({ defaults: {}, overrides: { "brief.plan.at.worker": { model: "gpt-6-luna", effort: "high" } } })
@@ -209,7 +209,9 @@ describe("session assignment settings", () => {
       selectedModelRoutes: new Map([["custom-low", { wireModelId: "custom-low", providerHint: "openai", dataUse: "standard", providers: [], metadata: low }]]),
     }, inheritedRoles)
     const seat = roleSlot("brief.plan.at.worker")
-    const offered = (await api.listModelOptions(seat)).find((row) => row.model === "custom-low")
+    const options = await api.listModelOptions(seat)
+    expect(options.find((row) => row.current)?.effort).toBe("high")
+    const offered = options.find((row) => row.model === "custom-low")
     expect(offered).toMatchObject({ selectable: true, effort: "low", efforts: ["low"] })
     expect(await api.listEffortOptions(seat, "custom-low")).toContainEqual(expect.objectContaining({ selectable: true, effort: "low" }))
     await api.saveEffort(seat, "custom-low", "low", ABSENT)
@@ -233,7 +235,7 @@ describe("session assignment settings", () => {
   })
 
   it.each([
-    ["model", "gpt-6-astra"], ["both", "gpt-6-astra"], ["model", "lost-model"], ["both", "lost-model"],
+    ["model", "gpt-6-astra"], ["both", "lost-model"],
   ] as const)("offers every model and effort over a workflow's default %s of %s, and an inherit returns to the default", async (fields, model) => {
     const { manager, store, configPath } = setup()
     const authored = { [fields === "both" ? "brief.plan.at.worker" : "brief.plan.at.worker.model"]: {
@@ -255,12 +257,13 @@ describe("session assignment settings", () => {
     // A default pair whose model is unreachable stays the seat, and no offered row is current (PI-MODEL-087).
     const authoredPair = { model, effort: fields === "both" ? "high" : "medium" }
     const options = await api.listModelOptions(seat)
-    expect(options.map((row) => row.model)).not.toContain("lost-model")
     expect(options.filter((row) => row.model !== null).map((row) => row.model).toSorted()).toEqual(models.toSorted())
     expect(options.every((row) => row.selectable && row.reason === undefined)).toBe(true)
     if (model === "lost-model") expect(options.find((row) => row.current)).toBeUndefined()
     else expect(options.find((row) => row.current)).toMatchObject(authoredPair)
-    expect((await api.listEffortOptions(seat, "gpt-6-luna")).every((row) => row.selectable)).toBe(true)
+    const efforts = await api.listEffortOptions(seat, "gpt-6-luna")
+    expect(efforts).toContainEqual(expect.objectContaining({ effort: "low", selectable: true }))
+    expect(efforts.every((row) => row.selectable)).toBe(true)
     expect(await serving()).toEqual(authoredPair)
     await api.saveEffort(seat, "gpt-6-luna", "low", ABSENT)
     expect((await manager.read(id))?.roleAssignments).toEqual({ defaults: {}, overrides: { "brief.plan.at.worker": { model: "gpt-6-luna", effort: "low" } } })
@@ -333,14 +336,12 @@ describe("session assignment settings", () => {
 describe("defaults assignment writes compare and swap", () => {
   const chat = roleSlot("chat")
   const shown = { chat: { model: "gpt-6-astra", effort: "high" } } as const
-  const twoClients = () => {
+
+  it("rejects stale saves and resets after another client changes the displayed pair", async () => {
     const { manager, configPath } = setup()
     writeFileSync(configPath, '[profiles.default.roles.chat]\nmodel = "gpt-6-astra"\neffort = "high"\n')
-    return { configPath, first: controller(manager, undefined, configPath, shown), second: controller(manager, undefined, configPath, shown) }
-  }
-
-  it("Two clients that both showed model A: the first save to B commits, the second save to C is refused as stale", async () => {
-    const { configPath, first, second } = twoClients()
+    const first = controller(manager, undefined, configPath, shown)
+    const second = controller(manager, undefined, configPath, shown)
     const [firstRow] = await first.loadAssignments([chat])
     const [secondRow] = await second.loadAssignments([chat])
     expect([firstRow?.configured, secondRow?.configured]).toEqual([
@@ -349,32 +350,19 @@ describe("defaults assignment writes compare and swap", () => {
     ])
     await first.saveEffort(chat, "gpt-6-luna", "low", firstRow!.configured)
     await expect(second.saveEffort(chat, "gpt-6.1-sol", "medium", secondRow!.configured)).rejects.toBeInstanceOf(ConfigStaleWriteError)
-    expect(readFileSync(configPath, "utf8")).toBe('[profiles.default.roles.chat]\nmodel = "gpt-6-luna"\neffort = "low"\n')
-  })
-
-  it("A reset to detected defaults whose expected slot values are stale writes nothing", async () => {
-    const { configPath, first, second } = twoClients()
-    const [firstRow] = await first.loadAssignments([chat])
-    const [secondRow] = await second.loadAssignments([chat])
-    await first.saveEffort(chat, "gpt-6-luna", "low", firstRow!.configured)
-    const after = readFileSync(configPath, "utf8")
     await expect(second.resetDefaults([chat], () => true, { chat: secondRow!.configured })).rejects.toBeInstanceOf(ConfigStaleWriteError)
-    expect(readFileSync(configPath, "utf8")).toBe(after)
-  })
-
-  it("A reset whose map omits a role that holds a value is refused as stale", async () => {
-    const { configPath, first } = twoClients()
-    const before = readFileSync(configPath, "utf8")
-    await expect(first.resetDefaults([chat], () => true, {})).rejects.toBeInstanceOf(ConfigStaleWriteError)
-    expect(readFileSync(configPath, "utf8")).toBe(before)
+    expect(readFileSync(configPath, "utf8")).toBe('[profiles.default.roles.chat]\nmodel = "gpt-6-luna"\neffort = "low"\n')
   })
 
   // The web client lists no parent role such as reviewer, so its reset names
   // only the roles it shows and leaves the parent's saved value.
-  it("A reset that does not name reviewer leaves its saved value", async () => {
+  it("requires the saved pair for the named role and leaves the unnamed reviewer unchanged", async () => {
     const { manager, configPath } = setup()
-    writeFileSync(configPath, '[profiles.default.roles.chat]\nmodel = "gpt-6-astra"\neffort = "high"\n\n[profiles.default.roles.reviewer]\nmodel = "gpt-6-luna"\neffort = "low"\n')
-    const api = controller(manager, undefined, configPath, { chat: { model: "gpt-6-astra", effort: "high" }, reviewer: { model: "gpt-6-luna", effort: "low" } })
+    const before = '[profiles.default.roles.chat]\nmodel = "gpt-6-astra"\neffort = "high"\n\n[profiles.default.roles.reviewer]\nmodel = "gpt-6-luna"\neffort = "low"\n'
+    writeFileSync(configPath, before)
+    const api = controller(manager, undefined, configPath, { ...shown, reviewer: { model: "gpt-6-luna", effort: "low" } })
+    await expect(api.resetDefaults([chat], () => true, {})).rejects.toBeInstanceOf(ConfigStaleWriteError)
+    expect(readFileSync(configPath, "utf8")).toBe(before)
     const [row] = await api.loadAssignments([chat])
     await api.resetDefaults([chat], () => true, { chat: row!.configured })
     expect(Bun.TOML.parse(readFileSync(configPath, "utf8"))).toEqual({ profiles: { default: { roles: { reviewer: { model: "gpt-6-luna", effort: "low" } } } } })

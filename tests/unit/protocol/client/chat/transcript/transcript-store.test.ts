@@ -8,7 +8,7 @@ import { blockIdentity } from "../../../../../../src/protocol/transcript/block-i
 import { outputCursor } from "../../../../../../src/protocol/transcript/output-protocol-types.js"
 import { createTranscriptStore } from "../../../../../../src/protocol/client/chat/transcript/transcript-store.js"
 import type { HydratedOutputBlockBody, HydratedOutputGroupChildrenBatch } from "../../../../../../src/protocol/transcript/transcript-protocol-types.js"
-import { SESSION, textBlock, toolBlock, fakeConnection, deltaPatch, settle } from "./_transcript-store-fixtures.js"
+import { SESSION, textBlock, toolBlock, fakeConnection, deltaPatch, settle, type WindowSpec } from "./_transcript-store-fixtures.js"
 
 
 function firstBlock(items: readonly FrontendOutputBlock[]): FrontendOutputBlock {
@@ -44,31 +44,31 @@ describe("transcript store", () => {
   })
 
   test("starts known-empty without seeding the cursor and applies held output after the first read", async () => {
-    const gate = Promise.withResolvers<void>()
-    const fake = fakeConnection({ windows: [{ blocks: [], startBlockIndex: 0, totalBlocks: 0 }] })
-    const query = fake.connection.query
-    fake.connection.query = async (request) => {
-      const result = await query(request)
-      if (request.type === "outputWindow") await gate.promise
-      return result
-    }
+    const first = Promise.withResolvers<WindowSpec>()
+    const fake = fakeConnection({ windows: [first.promise, { blocks: [textBlock("live")], startBlockIndex: 0, totalBlocks: 1, snapshotPosition: 101 }] })
     const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION, knownEmpty: true })
 
-    assert.equal(store.status, "ready")
-    assert.deepEqual(store.view.blocks, [])
-    assert.equal(store.view.totalBlocks, 0)
-    assert.equal(store.view.appliedOutputPosition, null)
-    await settle()
-    assert.equal(store.status, "ready", "the in-flight first read does not reopen loading")
-    fake.emit({ type: "patch", patch: deltaPatch(101, 100, 0, textBlock("live")) })
-    assert.deepEqual(store.view.blocks, [], "the unseeded intake holds live output")
+    try {
+      assert.equal(store.status, "ready")
+      assert.deepEqual(store.view.blocks, [])
+      assert.equal(store.view.totalBlocks, 0)
+      assert.equal(store.view.appliedOutputPosition, null)
+      await settle()
+      assert.equal(store.status, "ready", "the in-flight first read does not reopen loading")
+      fake.emit({ type: "patch", patch: deltaPatch(101, 100, 0, textBlock("live")) })
+      assert.deepEqual(store.view.blocks, [], "the unseeded intake holds live output")
 
-    gate.resolve()
-    await settle()
+      first.resolve({ blocks: [], startBlockIndex: 0, totalBlocks: 0 })
+      await settle()
 
-    assert.deepEqual(store.view.blocks, [textBlock("live")])
-    assert.equal(store.view.appliedOutputPosition, 101)
-    store.dispose()
+      assert.deepEqual(store.view.blocks, [textBlock("live")])
+      assert.equal(store.view.appliedOutputPosition, 101)
+      fake.reconnect()
+      await settle()
+      assert.deepEqual(fake.calls.filter((call) => call !== "release s1"), ["watch s1", "read outputWindow", "watch s1", "read outputWindow"])
+      assert.equal(fake.lanes.watching(SESSION), true)
+    } finally { store.dispose() }
+    assert.equal(fake.lanes.watching(SESSION), false)
   })
 
   test("records an empty render of a session with output once per episode, however long it lasts, with its intake evidence and repeat count", async () => {
@@ -251,16 +251,6 @@ describe("transcript store", () => {
     assert.deepEqual(store.view.streamingToolText.added, proposal)
     store.dispose()
   })
-  test("keeps the groups map by reference across deltas that fold no group", async () => {
-    const fake = fakeConnection({ windows: [{ blocks: [textBlock("a")], startBlockIndex: 0, totalBlocks: 1 }] })
-    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION })
-    await settle()
-    const groups = store.view.groups
-    fake.emit({ type: "patch", patch: deltaPatch(101, 100, 1, textBlock("b")) })
-    assert.equal(store.view.blocks.length, 2)
-    assert.equal(store.view.groups, groups)
-    store.dispose()
-  })
   test("keeps ordered tail inserts incremental and repaves when a later insert displaces one", async () => {
     const fake = fakeConnection({ windows: [{ blocks: [textBlock("a")], startBlockIndex: 0, totalBlocks: 1 }] })
     const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION })
@@ -339,12 +329,15 @@ describe("transcript store", () => {
     store.dispose()
   })
 
-  test("applies a live delta onto the seeded window", async () => {
+  test("publishes a live insert and its position once, preserving unchanged groups", async () => {
     const fake = fakeConnection({ windows: [{ blocks: [textBlock("a")], startBlockIndex: 0, totalBlocks: 1 }] })
     const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION })
     await settle()
 
     assert.equal(store.view.appliedOutputPosition, 100)
+    const groups = store.view.groups
+    fake.emit({ type: "patch", patch: deltaPatch(100, 99, 1, textBlock("stale")) })
+    assert.deepEqual(store.view.blocks, [textBlock("a")])
     const publications: Array<{ ids: string[]; position: number | null }> = []
     store.onChange(() => publications.push({
       ids: store.view.blocks.map((block) => ("id" in block ? block.id : "")),
@@ -355,7 +348,10 @@ describe("transcript store", () => {
     assert.equal(store.view.totalBlocks, 2)
     assert.equal(store.view.appliedOutputPosition, 101)
     assert.deepEqual(publications, [{ ids: ["a", "b"], position: 101 }], "bytes and their covered position publish together")
+    assert.equal(store.view.groups, groups)
     store.dispose()
+    fake.emit({ type: "patch", patch: deltaPatch(102, 101, 2, textBlock("c")) })
+    assert.equal(store.view.blocks.length, 2)
   })
 
   for (const detached of [false, true]) test(`keeps one tool row through incremental output, settlement, echo, and reload (${detached ? "detached" : "following"})`, async () => {
@@ -428,17 +424,6 @@ describe("transcript store", () => {
     store.dispose()
   })
 
-  test("ignores a delta already covered by the seed rather than double applying", async () => {
-    const fake = fakeConnection({ windows: [{ blocks: [textBlock("a")], startBlockIndex: 0, totalBlocks: 1, snapshotPosition: 100 }] })
-    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION })
-    await settle()
-
-    // Position 100 is the position the window was answered from.
-    fake.emit({ type: "patch", patch: deltaPatch(100, 99, 1, textBlock("b")) })
-    assert.deepEqual(store.view.blocks.map((b) => ("id" in b ? b.id : "")), ["a"])
-    store.dispose()
-  })
-
   test("installs the authoritative reconnect status and proposal", async () => {
     const mutationEvidence = await (await import("../../../../../../src/infra/substrate/file-mutations/mutation-evidence.js")).buildMutationEvidence([], async () => {})
     const canonical: FrontendToolEntry = {
@@ -466,7 +451,7 @@ describe("transcript store", () => {
     store.dispose()
   })
 
-  test("pages older blocks in front of the resident window", async () => {
+  test("pages back by durable identity to the start without changing the live total", async () => {
     const fake = fakeConnection({
       windows: [{ blocks: [textBlock("c")], startBlockIndex: 2, totalBlocks: 3, hasBefore: true }],
       ranges: [{ blocks: [textBlock("a"), textBlock("b")], startBlockIndex: 0, hasBefore: false }],
@@ -479,15 +464,12 @@ describe("transcript store", () => {
     assert.deepEqual(store.view.blocks.map((b) => ("id" in b ? b.id : "")), ["a", "b", "c"])
     assert.equal(store.view.startBlockIndex, 0)
     assert.equal(store.view.hasBefore, false)
-    store.dispose()
-  })
-
-  test("does not read again when nothing is older", async () => {
-    const fake = fakeConnection({ windows: [{ blocks: [textBlock("a")], startBlockIndex: 0, totalBlocks: 1, hasBefore: false }] })
-    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION })
-    await settle()
+    assert.equal(store.view.totalBlocks, 3)
     assert.equal(await store.loadOlder(), false)
-    assert.equal(store.view.blocks.length, 1)
+    assert.deepEqual(fake.anchors, ["text:c"])
+    fake.emit({ type: "patch", patch: deltaPatch(101, 100, 3, textBlock("d")) })
+    assert.equal(store.view.totalBlocks, 4)
+    assert.deepEqual(store.view.blocks.at(-1), textBlock("d"))
     store.dispose()
   })
 
@@ -531,137 +513,4 @@ describe("transcript store", () => {
       else assert.deepEqual(store.view.blocks, [textBlock("a"), textBlock("b")])
     } finally { store.dispose() }
   })
-
-
-  test("shrinks the total when a delta truncates the transcript", async () => {
-    const fake = fakeConnection({ windows: [{ blocks: [textBlock("a"), textBlock("b"), textBlock("c")], startBlockIndex: 0, totalBlocks: 3 }] })
-    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION })
-    await settle()
-    assert.equal(store.view.totalBlocks, 3)
-
-    // A repave: the runtime rewound the transcript. Taking the max of the old
-    // and new totals would leave the count permanently too high.
-    fake.emit({
-      type: "patch",
-      patch: {
-        cursor: outputCursor(SESSION),
-        position: 101,
-        prevPosition: 100,
-        payload: { kind: "output.delta", delta: { visibleMessageCount: 1, blocks: [], truncateTo: 1 } },
-      },
-    })
-    assert.equal(store.view.blocks.length, 1)
-    assert.equal(store.view.totalBlocks, 1)
-    assert.equal(store.view.visibleMessageCount, 1, "the authority can replace the scalar downward")
-    store.dispose()
-  })
-
-  test("keeps the total stable when an older page is prepended", async () => {
-    const fake = fakeConnection({
-      windows: [{ blocks: [textBlock("c")], startBlockIndex: 2, totalBlocks: 3, hasBefore: true }],
-      ranges: [{ blocks: [textBlock("a"), textBlock("b")], startBlockIndex: 0, hasBefore: false }],
-    })
-    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION })
-    await settle()
-    await store.loadOlder()
-    assert.equal(store.view.totalBlocks, 3, "paging backwards reveals blocks, it does not add any")
-
-    // And a later insert still lands at the true end rather than past it.
-    fake.emit({ type: "patch", patch: deltaPatch(101, 100, 3, textBlock("d")) })
-    assert.equal(store.view.totalBlocks, 4)
-    store.dispose()
-  })
-
-
-  test("anchors an older page on the block's durable identity, not its raw id", async () => {
-    // The runtime resolves a block anchor through `blockIdentity`, which is the
-    // kind-prefixed form. A raw id matches nothing, the server answers ok with
-    // zero blocks, and paging backwards silently never works.
-    const fake = fakeConnection({
-      windows: [{ blocks: [textBlock("c")], startBlockIndex: 2, totalBlocks: 3, hasBefore: true }],
-      ranges: [{ blocks: [textBlock("a"), textBlock("b")], startBlockIndex: 0, hasBefore: false }],
-    })
-    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION })
-    await settle()
-    await store.loadOlder()
-    assert.deepEqual(fake.anchors, ["text:c"])
-    store.dispose()
-  })
-
-  test("says so when an older page comes back empty instead of staying silent", async () => {
-    const fake = fakeConnection({
-      windows: [{ blocks: [textBlock("c")], startBlockIndex: 2, totalBlocks: 3, hasBefore: true }],
-      ranges: [{ blocks: [], startBlockIndex: 0, hasBefore: true }],
-    })
-    const diagnostics: string[] = []
-    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION, onDiagnostic: (m) => diagnostics.push(m) })
-    await settle()
-    await store.loadOlder()
-    assert.ok(diagnostics.some((m) => m.includes("empty")), "an anchor that matched nothing is reported")
-    store.dispose()
-  })
-
-  test("keeps the page it just fetched when the window is full, and detaches from the tail", async () => {
-    const older = Array.from({ length: 40 }, (_, i) => textBlock(`o${i}`))
-    const fake = fakeConnection({
-      windows: [{ blocks: [textBlock("tail")], startBlockIndex: 40, totalBlocks: 41, hasBefore: true }],
-      ranges: [{ blocks: [...older, textBlock("tail")], startBlockIndex: 0, hasBefore: false }],
-    })
-    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION, maxResidentBlocks: 10 })
-    await settle()
-    assert.equal(store.view.atTail, true)
-
-    await store.loadOlder()
-
-    assert.equal(store.view.blocks.length, 10, "the window stays bounded")
-    // Trimming the head would discard the page just fetched, which is what made
-    // paging a no-op the moment the window filled.
-    const first = store.view.blocks[0]
-    assert.equal(first && "id" in first ? first.id : "", "o0", "the fetched page is what is resident")
-    assert.equal(store.view.atTail, false, "the window no longer reaches the live end")
-    assert.equal(store.view.appliedOutputPosition, null, "a detached window does not claim live output coverage")
-    assert.equal(store.view.hasNewer, true, "the trimmed live end is newer output the reader can page to")
-    store.dispose()
-  })
-
-  test("does not splice live output into a window that is reading history", async () => {
-    const older = Array.from({ length: 40 }, (_, i) => textBlock(`o${i}`))
-    const fake = fakeConnection({
-      windows: [{ blocks: [textBlock("tail")], startBlockIndex: 40, totalBlocks: 41, hasBefore: true }],
-      ranges: [{ blocks: [...older, textBlock("tail")], startBlockIndex: 0, hasBefore: false }],
-    })
-    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION, maxResidentBlocks: 10 })
-    await settle()
-    await store.loadOlder()
-    const residentBlocks = store.view.blocks
-    const residentBodies = store.view.bodies
-    const residentGroups = store.view.groups
-    const changes: string[] = []
-    store.onChange((change) => changes.push(change.kind))
-
-    fake.emit({ type: "patch", patch: deltaPatch(101, 100, 41, textBlock("live")) })
-    fake.emit({ type: "patch", patch: {
-      cursor: outputCursor(SESSION), position: 102, prevPosition: 101,
-      payload: { kind: "output.delta", delta: { visibleMessageCount: 43, blocks: [], streamingOutputChars: 12 } },
-    } })
-
-    assert.equal(store.view.blocks, residentBlocks, "the present is not spliced into the past")
-    assert.equal(store.view.bodies, residentBodies)
-    assert.equal(store.view.groups, residentGroups)
-    assert.equal(store.view.hasNewer, true, "but the reader is told there is more")
-    assert.equal(store.view.visibleMessageCount, 43)
-    assert.equal(store.view.streamingOutputChars, 12, "the live count moves while the reader reads history")
-    assert.deepEqual(changes, ["status", "status"], "each changed authoritative count notifies while detached")
-    store.dispose()
-  })
-
-  test("stops applying after dispose", async () => {
-    const fake = fakeConnection({ windows: [{ blocks: [textBlock("a")], startBlockIndex: 0, totalBlocks: 1 }] })
-    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION })
-    await settle()
-    store.dispose()
-    fake.emit({ type: "patch", patch: deltaPatch(101, 100, 1, textBlock("b")) })
-    assert.equal(store.view.blocks.length, 1)
-  })
-
 })

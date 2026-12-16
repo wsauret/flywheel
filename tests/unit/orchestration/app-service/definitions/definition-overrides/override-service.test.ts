@@ -40,7 +40,7 @@ test("prepares verified single-file bytes and applies only the complete approved
   service.subscribe(() => { events.push(readFileSync(path, "utf8")) })
   await service.apply(prepared)
 
-  expect(events.at(-1)).toContain("merged")
+  expect(events.at(-1)).toBe("merged\n")
   expect(await readFile(snapshotPath, "utf8")).toBe("theirs\n")
 })
 
@@ -55,13 +55,13 @@ test("returns complete sorted skill package maps and degrades when any snapshot 
   await writeFile(join(packageDir, "references", "z.md"), "mine resource")
   await writeFile(join(snapshotPath, "SKILL.md"), "base skill")
   await writeFile(join(snapshotPath, "references", "z.md"), "tampered resource")
-  const override = { family: "skill" as const, id: "demo", layer: "project" as const, path, catalogPath: "skills/demo/SKILL.md", status: "upstream-changed" as const, valid: true, baseDefaultHash: "0".repeat(64), currentDefaultHash: "1".repeat(64), snapshotPath, snapshotAvailable: true }
+  const override = { family: "skill" as const, id: "demo", layer: "project" as const, path, catalogPath: "skills/demo/SKILL.md", status: "upstream-changed" as const, valid: true, baseDefaultHash: packageIdentity([["references/z.md", "base resource"], ["SKILL.md", "base skill"]]), currentDefaultHash: "1".repeat(64), snapshotPath, snapshotAvailable: true }
   const catalog = { files: { "skills/demo/SKILL.md": file("theirs skill", "1".repeat(64)), "skills/demo/references/a.md": file("theirs resource") } }
   const service = createDefinitionOverrideService({ catalog, baselines, load: async () => ({ overrides: [override], diagnostics: [] }) })
 
   const prepared = await service.prepare(path, "rebase")
-  expect(prepared.source?.kind).toBe("missing-base")
-  if (prepared.source?.kind !== "missing-base") throw new Error("expected missing base")
+  if (prepared.source?.kind !== "missing-base") throw new Error("expected a mismatched snapshot")
+  expect(prepared.source.reason).toContain("does not match the acknowledged baseline")
   expect(Object.keys(prepared.source.mine.kind === "skill-package" ? prepared.source.mine.files : {})).toEqual(["references/z.md", "SKILL.md"])
   expect(Object.keys(prepared.source.theirs.kind === "skill-package" ? prepared.source.theirs.files : {})).toEqual(["references/a.md", "SKILL.md"])
   expect(prepared.source.mineVersusTheirs.files.map((entry) => entry.path)).toEqual(["demo/SKILL.md", "demo/references/a.md", "demo/references/z.md"])
@@ -128,13 +128,14 @@ test("finalizes global adopt after removal and waits for refresh", async () => {
   await expect(readFile(join(snapshotPath, "SKILL.md"), "utf8")).rejects.toThrow()
 })
 
-test("publishes the current snapshot before it commits the baseline and keeps clean user bytes", async () => {
+test("keep-mine preserves legacy-looking fields and publishes the current snapshot before committing its baseline", async () => {
   const root = temporaryDirectory("override-baseline-order-")
   const path = join(root, "system-prompt.md")
   const snapshotPath = `${path}.base`
   const oldHash = hash("old\n")
   const currentHash = hash("current\n")
-  await writeFile(path, "mine\n")
+  const stamped = `---\nbase_default_hash: ${oldHash}\n---\nmine\n`
+  await writeFile(path, stamped)
   await writeFile(snapshotPath, "old\n")
   const override = { family: "system-prompt" as const, id: "system-prompt", layer: "project" as const, path, catalogPath: "system-prompt.md", status: "upstream-changed" as const, valid: true, baseDefaultHash: oldHash, currentDefaultHash: currentHash, snapshotPath, snapshotAvailable: true }
   const commits: string[] = []
@@ -146,25 +147,12 @@ test("publishes the current snapshot before it commits the baseline and keeps cl
     load: async () => ({ overrides: [override], diagnostics: [] })
   })
 
-  await service.apply(await service.prepare(path, "keep-mine"))
-
-  expect(await readFile(path, "utf8")).toBe("mine\n")
-  expect(commits).toEqual([`${currentHash}:current\n`])
-})
-
-test("publishes keep-mine bytes verbatim, including legacy-looking installer fields", async () => {
-  const root = temporaryDirectory("override-raw-bytes-")
-  const path = join(root, "system-prompt.md")
-  const stamped = `---\nbase_default_hash: ${hash("old\n")}\n---\nmine\n`
-  await writeFile(path, stamped)
-  const override = { family: "system-prompt" as const, id: "system-prompt", layer: "project" as const, path, catalogPath: "system-prompt.md", status: "upstream-changed" as const, valid: true, currentDefaultHash: hash("current\n"), snapshotPath: `${path}.base`, snapshotAvailable: false }
-  const service = createDefinitionOverrideService({ catalog: { files: { "system-prompt.md": file("current\n") } }, baselines, load: async () => ({ overrides: [override], diagnostics: [] }) })
-
   const prepared = await service.prepare(path, "keep-mine")
   expect(prepared.proposed).toEqual({ kind: "single-file", content: stamped })
   await service.apply(prepared)
 
   expect(await readFile(path, "utf8")).toBe(stamped)
+  expect(commits).toEqual([`${currentHash}:current\n`])
 })
 
 test("identifies a skill package by its unmodified SKILL.md bytes", async () => {
@@ -184,28 +172,21 @@ test("identifies a skill package by its unmodified SKILL.md bytes", async () => 
   expect(prepared.target.kind === "skill-package" && prepared.target.overridePackageIdentity).toBe(packageIdentity([["SKILL.md", stamped]]))
 })
 
-test("shows adopt-default as the change approval makes: the override's own lines go away", async () => {
+test("adopt-default shows the override removal in the approval diff and its fenced Markdown summary", async () => {
   const root = temporaryDirectory("override-adopt-diff-")
   const path = join(root, "system-prompt.md")
-  await writeFile(path, "default\nproject line\n")
+  await writeFile(path, "default\nproject line\n```ts\nconst fenced = true\n```\n")
   const override = { family: "system-prompt" as const, id: "system-prompt", layer: "project" as const, path, catalogPath: "system-prompt.md", status: "upstream-changed" as const, valid: true, currentDefaultHash: hash("default\n"), snapshotPath: `${path}.base`, snapshotAvailable: false }
   const service = createDefinitionOverrideService({ catalog: { files: { "system-prompt.md": file("default\n") } }, baselines, load: async () => ({ overrides: [override], diagnostics: [] }) })
 
-  const patch = (await service.prepare(path, "adopt-default")).diff?.files[0]?.unifiedDiff ?? ""
+  const prepared = await service.prepare(path, "adopt-default")
+  const patch = prepared.diff?.files[0]?.unifiedDiff ?? ""
 
   expect(patch).toContain("\n-project line")
   expect(patch).not.toContain("\n+project line")
   expect((await service.diff(path)).files[0]?.unifiedDiff).toContain("\n+project line")
-})
 
-test("summarizes a preparation as readable Markdown with the action, the target, and a fenced diff", async () => {
-  const root = temporaryDirectory("override-summary-")
-  const path = join(root, "system-prompt.md")
-  await writeFile(path, "default\n```ts\nconst fenced = true\n```\n")
-  const override = { family: "system-prompt" as const, id: "system-prompt", layer: "project" as const, path, catalogPath: "system-prompt.md", status: "upstream-changed" as const, valid: true, currentDefaultHash: hash("default\n"), snapshotPath: `${path}.base`, snapshotAvailable: false }
-  const service = createDefinitionOverrideService({ catalog: { files: { "system-prompt.md": file("default\n") } }, baselines, load: async () => ({ overrides: [override], diagnostics: [] }) })
-
-  const summary = (await service.prepare(path, "adopt-default")).summary ?? ""
+  const summary = prepared.summary ?? ""
 
   expect(summary.split("\n")[0]).toBe(`**Adopt the default** for the system-prompt \`system-prompt\`. Approval deletes the project override at \`${path}\`, so the bundled default applies.`)
   expect(summary).not.toContain("preparationId")

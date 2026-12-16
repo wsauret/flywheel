@@ -4,7 +4,6 @@ import { Socket } from "effect/socket"
 import type { FrontendMutation, MutationResult, SessionRow } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { StatusView } from "../../../../../src/protocol/session/status-protocol-types.js"
 import { useSessionControls } from "../../../../../src/tui/hooks/sessions/use-session-controls.js"
-import { offeredSessionControls } from "../../../../../src/protocol/client/work/session-controls.js"
 import { runtimeDispatch } from "../../../../helpers/runtime-dispatch.js"
 import { statusView } from "../../../../helpers/runtime-views.js"
 
@@ -32,25 +31,6 @@ function harness(current: ControlledSessionRow | null, answer: (command: Session
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
-
-describe("offered session controls", () => {
-  test("offers Resume or Interrupt, never both: the live status picks when the row admits both", () => {
-    const both = row("chat", ["chat.interrupt", "chat.resume", "session.delete"])
-    expect(offeredSessionControls(both, false)).toEqual({ primary: "resume", stop: false })
-    expect(offeredSessionControls(both, true)).toEqual({ primary: "interrupt", stop: false })
-    // Nothing runs, so nothing is offered to interrupt.
-    expect(offeredSessionControls(row("workflow-agent", ["chat.interrupt"]), false)).toEqual({ primary: null, stop: false })
-    expect(offeredSessionControls(row("workflow-agent", ["chat.resume"]), true)).toEqual({ primary: null, stop: false })
-    expect(offeredSessionControls(null, false)).toEqual({ primary: null, stop: false })
-  })
-
-  test("offers Stop only when the row admits it and names the parent's tool call", () => {
-    const parent = { sessionId: "parent-1", toolUseId: "tool-1" }
-    expect(offeredSessionControls(row("subagent", ["subagent.interrupt", "background.terminate"], parent), true).stop).toBe(true)
-    expect(offeredSessionControls(row("subagent", ["subagent.interrupt", "background.terminate"]), true).stop).toBe(false)
-    expect(offeredSessionControls(row("workflow-agent", ["chat.interrupt"], parent), true).stop).toBe(false)
-  })
-})
 
 describe("session controls hook", () => {
   test("offers Interrupt while the turn waits on background work, and Resume once the interrupt settles it", async () => {

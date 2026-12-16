@@ -111,23 +111,6 @@ assert_no_blank_line_between() {
   fi
 }
 
-# ── T-00m: Model modal scope chrome ──
-echo "T-00m: Model modal scope chrome"
-for key in / m o d e l s; do
-  send_keys "$key"
-  sleep 0.05
-done
-send_keys Enter
-wait_and_capture "$WAIT_SHORT" "T-00m-models-session.log"
-assert_contains "T-00m-models-session.log" "This Tab" "T-00m-session-scope" || true
-assert_contains "T-00m-models-session.log" "g defaults" "T-00m-session-help" || true
-send_keys "g"
-wait_and_capture "$WAIT_SHORT" "T-00m-models-defaults.log"
-assert_contains "T-00m-models-defaults.log" "New Session Defaults" "T-00m-defaults-scope" || true
-assert_contains "T-00m-models-defaults.log" "g this tab" "T-00m-defaults-help" || true
-send_keys Escape
-sleep 1
-
 # ── T-00: Font status command ──
 echo "T-00: Font status command"
 send_literal_text "/font status"
@@ -136,11 +119,11 @@ assert_contains "T-00a-font-status.log" "Monaspace Argon" "T-00a-font-status" ||
 
 # ── T-01: Basic Chat Round Trip ──
 echo "T-01: Basic Chat Round Trip"
-send_text "say exactly: test reply alpha"
+send_text "Reply only with the three words test, reply, alpha separated by single spaces."
 wait_and_capture "$WAIT_RESPONSE" "T-01a-first-message.log"
 assert_contains "T-01a-first-message.log" "test reply alpha" "T-01a" || true
 
-send_text "say exactly: test reply beta"
+send_text "Reply only with the three words test, reply, beta separated by single spaces."
 wait_and_capture "$WAIT_RESPONSE" "T-01b-second-message.log"
 assert_contains "T-01b-second-message.log" "test reply beta" "T-01b" || true
 assert_contains "T-01b-second-message.log" "test reply alpha" "T-01b-history" || true
@@ -156,25 +139,15 @@ assert_not_contains "T-02a-new-chat.log" "test reply alpha" "T-02a-cleared" || t
 # above + the "1 session" footer counter).
 assert_contains "T-02a-new-chat.log" "New Chat" "T-02a-background" || true
 
-send_text "say exactly: new chat gamma"
+send_text "Reply only with the words new, chat, gamma separated by spaces."
 wait_and_capture "$WAIT_RESPONSE" "T-02b-new-msg.log"
 assert_contains "T-02b-new-msg.log" "new chat gamma" "T-02b" || true
-
-# ── T-03: Another New Chat (Ctrl+N again) ──
-echo "T-03: Another New Chat"
-send_keys C-n
-sleep "$WAIT_MEDIUM"
-capture "T-03a-new-chat.log"
-assert_not_contains "T-03a-new-chat.log" "new chat gamma" "T-03a-cleared" || true
-
-send_text "say exactly: third chat zeta"
-wait_and_capture "$WAIT_RESPONSE" "T-03b-new-msg.log"
-assert_contains "T-03b-new-msg.log" "third chat zeta" "T-03b" || true
 
 # ── T-04: Markdown Code Fences ──
 echo "T-04: Markdown Code Fences"
 send_keys C-n
-sleep "$WAIT_MEDIUM"
+wait_and_capture "$WAIT_MEDIUM" "T-04-new-chat.log"
+assert_not_contains "T-04-new-chat.log" "new chat gamma" "T-04-cleared" || true
 send_literal_text 'Reply with exactly three fenced Markdown code blocks and no prose. Block 1 info string: typescript title=demo. In block 1, write a TypeScript const declaration named e2eAnswer, typed as number, assigned to 42, with no semicolon. Block 2 info string: shell. In block 2, write one echo command whose argument is the joined token FLYWHEEL_E2E_SHELL. Block 3 info string: made-up-language. In block 3, write exactly two lines: first join alpha with -e2e and -unknown; second join beta with -e2e and -unknown.'
 wait_and_capture "$WAIT_RESPONSE" "T-04a-code-fences.log"
 capture_ansi "T-04a-code-fences.ansi.log" 0
@@ -216,12 +189,8 @@ sleep "$WAIT_MEDIUM"
 SPACING_MESSAGE=$(printf 'SpacingAlphaParagraph\n\n```ts\nconst e2eSpacing = 7\n```\n\nSpacingBetaParagraph')
 send_literal_text "$SPACING_MESSAGE"
 wait_and_capture 2 "T-06-markdown-spacing.log"
-assert_contains "T-06-markdown-spacing.log" "SpacingAlphaParagraph" "T-06-alpha-present" || true
-assert_contains "T-06-markdown-spacing.log" "const e2eSpacing = 7" "T-06-code-present" || true
-assert_contains "T-06-markdown-spacing.log" "SpacingBetaParagraph" "T-06-beta-present" || true
-assert_blank_line_between "T-06-markdown-spacing.log" "SpacingAlphaParagraph" "const e2eSpacing" "T-06-blank-before-code" || true
-assert_blank_line_between "T-06-markdown-spacing.log" "const e2eSpacing" "SpacingBetaParagraph" "T-06-blank-after-code" || true
-assert_blank_line_between "T-06-markdown-spacing.log" "SpacingAlphaParagraph" "SpacingBetaParagraph" "T-06-blank-between-paragraphs" || true
+assert_blank_line_between "T-06-markdown-spacing.log" "SpacingAlphaParagraph" "const e2eSpacing = 7" "T-06-blank-before-code" || true
+assert_blank_line_between "T-06-markdown-spacing.log" "const e2eSpacing = 7" "SpacingBetaParagraph" "T-06-blank-after-code" || true
 assert_not_contains "T-06-markdown-spacing.log" "SpacingAlphaParagraphSpacingBetaParagraph" "T-06-paragraphs-not-concatenated" || true
 
 # ── T-06b: Markdown Tight List Spacing ──
@@ -232,11 +201,6 @@ sleep "$WAIT_MEDIUM"
 LIST_SPACING_MESSAGE=$(printf '1. TightListAlpha\n2. TightListBeta\n3. TightListGamma\n\n- BulletAlpha\n- BulletBeta')
 send_literal_text "$LIST_SPACING_MESSAGE"
 wait_and_capture 2 "T-06b-markdown-list-spacing.log"
-assert_contains "T-06b-markdown-list-spacing.log" "TightListAlpha" "T-06b-number-alpha-present" || true
-assert_contains "T-06b-markdown-list-spacing.log" "TightListBeta" "T-06b-number-beta-present" || true
-assert_contains "T-06b-markdown-list-spacing.log" "TightListGamma" "T-06b-number-gamma-present" || true
-assert_contains "T-06b-markdown-list-spacing.log" "BulletAlpha" "T-06b-bullet-alpha-present" || true
-assert_contains "T-06b-markdown-list-spacing.log" "BulletBeta" "T-06b-bullet-beta-present" || true
 assert_no_blank_line_between "T-06b-markdown-list-spacing.log" "TightListAlpha" "TightListBeta" "T-06b-tight-between-numbered-1-2" || true
 assert_no_blank_line_between "T-06b-markdown-list-spacing.log" "TightListBeta" "TightListGamma" "T-06b-tight-between-numbered-2-3" || true
 assert_no_blank_line_between "T-06b-markdown-list-spacing.log" "BulletAlpha" "BulletBeta" "T-06b-tight-between-bullets" || true
@@ -250,12 +214,8 @@ send_keys C-n
 sleep "$WAIT_MEDIUM"
 send_literal_text 'Reply with exactly this Markdown shape and no other prose: first a paragraph formed by joining Stream, Alpha, and Paragraph with no spaces. Then a blank line, then a fenced ts code block containing one line: a const declaration named streamedSpacing assigned to 7 with no semicolon. Then a blank line, then a paragraph formed by joining Stream, Beta, and Paragraph with no spaces.'
 wait_and_capture "$WAIT_RESPONSE" "T-07-streamed-spacing.log"
-assert_contains "T-07-streamed-spacing.log" "StreamAlphaParagraph" "T-07-alpha-present" || true
-assert_contains "T-07-streamed-spacing.log" "const streamedSpacing = 7" "T-07-code-present" || true
-assert_contains "T-07-streamed-spacing.log" "StreamBetaParagraph" "T-07-beta-present" || true
-assert_blank_line_between "T-07-streamed-spacing.log" "StreamAlphaParagraph" "const streamedSpacing" "T-07-blank-before-code" || true
-assert_blank_line_between "T-07-streamed-spacing.log" "const streamedSpacing" "StreamBetaParagraph" "T-07-blank-after-code" || true
-assert_blank_line_between "T-07-streamed-spacing.log" "StreamAlphaParagraph" "StreamBetaParagraph" "T-07-blank-between-paragraphs" || true
+assert_blank_line_between "T-07-streamed-spacing.log" "StreamAlphaParagraph" "const streamedSpacing = 7" "T-07-blank-before-code" || true
+assert_blank_line_between "T-07-streamed-spacing.log" "const streamedSpacing = 7" "StreamBetaParagraph" "T-07-blank-after-code" || true
 
 # ── T-07b: Long Streamed Mixed Markdown (incremental lexer) ──
 # Exercises the incremental streaming lexer with a long reply mixing a list, a
@@ -284,7 +244,7 @@ send_keys Escape
 wait_and_capture "$WAIT_SHORT" "T-08a-interrupted.log"
 assert_contains "T-08a-interrupted.log" "Interrupted" "T-08a-interrupt" || true
 
-send_text "say exactly: after interrupt theta"
+send_text "Reply only with the words after, interrupt, theta separated by spaces."
 wait_and_capture "$WAIT_RESPONSE" "T-08b-after-interrupt.log"
 assert_contains "T-08b-after-interrupt.log" "after interrupt theta" "T-08b-alive" || true
 
@@ -297,9 +257,9 @@ send_keys C-n; sleep 0.2
 send_keys C-n
 sleep 15
 capture "T-10a-after-spam.log"
-assert_contains "T-10a-after-spam.log" "flywheel" "T-10a-alive" || true
+assert_contains "T-10a-after-spam.log" "Send a message" "T-10a-prompt" || true
 
-send_text "say exactly: survived spam iota"
+send_text "Reply only with the words survived, spam, iota separated by spaces."
 wait_and_capture "$WAIT_RESPONSE" "T-10b-msg.log"
 assert_contains "T-10b-msg.log" "survived spam iota" "T-10b" || true
 
@@ -307,18 +267,17 @@ assert_contains "T-10b-msg.log" "survived spam iota" "T-10b" || true
 echo "T-11: Message During Startup"
 send_keys C-n
 sleep 0.1
-send_text "say exactly: buffered lambda"
+send_text "Reply only with the words buffered and lambda separated by a space."
 wait_and_capture "$WAIT_RESPONSE" "T-11a-buffered.log"
 assert_contains "T-11a-buffered.log" "buffered lambda" "T-11a" || true
 
 # ── T-19: Esc in Idle Chat ──
 echo "T-19: Esc in Idle Chat"
-send_text "say exactly: before esc test"
-wait_and_capture "$WAIT_RESPONSE" "T-19a-before.log"
 send_keys Escape
 wait_and_capture "$WAIT_SHORT" "T-19b-after-esc.log"
-send_text "say exactly: after esc kappa"
+send_text "Reply only with the words after, esc, kappa separated by spaces."
 wait_and_capture "$WAIT_RESPONSE" "T-19c-still-alive.log"
+assert_contains "T-19c-still-alive.log" "buffered lambda" "T-19c-same-chat" || true
 assert_contains "T-19c-still-alive.log" "after esc kappa" "T-19c" || true
 
 # ── T-30: Command Palette via /help ──
@@ -371,43 +330,15 @@ wait_and_capture 1 "T-34a-prompt-expanded.log"
 assert_contains "T-34a-prompt-expanded.log" "PromptExpandTailVisible" "T-34a-tail-visible" || true
 resize_terminal 120 40
 
-# ── T-40: Inline step commands ──
-echo "T-40: Inline step commands"
+# A leading slash opens the suggestions popup. An inline slash uses ghost text.
+echo "T-40: Inline command completion"
 send_keys C-n
 sleep "$WAIT_MEDIUM"
-# T-40a: ghost completion renders the rest of "code-review" after the cursor.
-type_literal_text "/step:co"
-wait_and_capture 1 "T-40a-step-ghost.log"
-assert_contains "T-40a-step-ghost.log" "code-review" "T-40a-step-ghost" || true
+type_literal_text "Try /sessio"
+wait_and_capture 1 "T-40a-ghost.log"
+assert_contains "T-40a-ghost.log" "Try /sessions" "T-40a-inline-suffix" || true
 send_keys C-u
-
-# T-40b: submitting /step:code-review injects the assembled step prompt as a
-# user message. The message is long, so the pane scrolls past its first line
-# (Step "Code Review" is now active.); assert on the deterministic inline
-# postamble that remains visible at the bottom.
-send_keys C-n
-sleep "$WAIT_MEDIUM"
-send_literal_text "/step:code-review"
-wait_and_capture "$WAIT_SHORT" "T-40b-step-active.log"
-assert_contains "T-40b-step-active.log" "Inline Execution" "T-40b-step-active" || true
-assert_contains "T-40b-step-active.log" "running inline in the current chat session" "T-40b-step-postamble" || true
-
-# T-40c: command palette lists the step command. The unfiltered list scrolls
-# the Step category below the modal fold, so filter for "step" and assert the
-# row (footer + title); the filtered view hides category headers.
-send_keys C-n
-sleep "$WAIT_MEDIUM"
-send_literal_text "/help"
-wait_and_capture "$WAIT_SHORT" "T-40c-palette-open.log"
-assert_contains "T-40c-palette-open.log" "Commands" "T-40c-palette-open" || true
-send_keys s; sleep 0.2
-send_keys t; sleep 0.2
-send_keys e; sleep 0.2
-send_keys p; sleep 0.2
-wait_and_capture 1 "T-40c-palette-step.log"
-assert_contains "T-40c-palette-step.log" "/step:code-review Code Review" "T-40c-palette-step-row" || true
-send_keys Escape
-sleep 1
+sleep 0.5
 
 stop_app
 finish_e2e

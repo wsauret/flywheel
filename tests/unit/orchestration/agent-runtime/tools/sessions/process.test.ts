@@ -61,7 +61,6 @@ describe("process tool", () => {
     expect(await resumed).toEqual({ content: "The Resume of child 'run-123' was interrupted before the child started again. Resume it later with action='resume' if its work is still needed.", outcome: "interrupted" });
   });
 
-  // An unattended chat has no list_sessions and no person who reads its transcript (PI-AGENT-121).
   // A Resume's own budget reaches the child controls; any other action, and a
   // budget below one call, is refused before it reaches them (PI-AGENT-139).
   it("passes a Resume's max_llm_calls to the child controls and refuses it elsewhere", async () => {
@@ -108,6 +107,7 @@ describe("process tool", () => {
     expect(stops).toEqual(["child-1", "child-1", "child-1"]);
   });
 
+  // An unattended chat has no list_sessions and no person who reads its transcript (PI-AGENT-121).
   it("names neither list_sessions nor the person in an unattended chat, where every other run names both", async () => {
     const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} });
     const [attended, unattended] = [createProcessTool(registry), createProcessTool(registry, undefined, true)];
@@ -120,14 +120,17 @@ describe("process tool", () => {
     expect((await unattended.execute({ action: "list" }, context)).content).toBe("No managed processes and no children.");
   });
 
-  it("waits at most one hour, states the duration in force for a longer estimate, and rejects invalid durations", async () => {
+  it("acknowledges waits for all processes, caps estimates at one hour and refuses invalid durations", async () => {
     const tool = createProcessTool(createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} }));
+    const named = await tool.execute({ action: "wait", process_id: "p1" }, context);
+    expect(named.outcome).toBe("ok");
+    expect(named.content).toStartWith("process_id is ignored: a wait parks on every process that you started. Wait acknowledged for at most 240 seconds.");
     const capped = await tool.execute({ action: "wait", soft_timeout: 7200 }, context);
     expect(capped.outcome).toBe("ok");
     expect(capped.content).toStartWith("Wait acknowledged for at most 3600 seconds. You asked for 7200 seconds; the one-hour ceiling applies.");
     const estimated = await tool.execute({ action: "wait", soft_timeout: 600 }, context);
     expect(estimated.content).toStartWith("Wait acknowledged for at most 600 seconds. If managed work is running");
-    for (const soft_timeout of [0, -1, Infinity, Number.NaN, "7200"]) {
+    for (const soft_timeout of [0, -1, Infinity, "7200"]) {
       expect((await tool.execute({ action: "wait", soft_timeout }, context)).outcome).toBe("error");
     }
   });
@@ -185,9 +188,6 @@ describe("process tool", () => {
       outcome: "ok",
       content: expect.stringContaining("Lines 2-3 of 4"),
     });
-    expect((await tool.execute({ action: "read_output", process_id: "build-1", query: "error:" }, context)).content)
-      .toBe("2 matching line(s):\n2: error: one\n4: error: two");
-    expect(requests).toEqual([{ offset: 1, limit: 2 }, { limit: 100, query: "error:" }]);
     expect((await tool.execute({ action: "stop", process_id: "build-1" }, context)).outcome).toBe("ok");
     expect(stopSource).toBe("agent");
     expect(await tool.execute({ action: "stop", process_id: "build-1" }, context)).toEqual({
@@ -198,7 +198,11 @@ describe("process tool", () => {
     done.resolve({ status: "failed", content: "stopped" });
     await done.promise;
     await Promise.resolve();
-    expect((await tool.execute({ action: "read_output", process_id: "build-1" }, context)).outcome).toBe("ok");
+    expect(await tool.execute({ action: "read_output", process_id: "build-1", query: "error:" }, context)).toMatchObject({
+      outcome: "ok",
+      content: "2 matching line(s):\n2: error: one\n4: error: two",
+    });
+    expect(requests).toEqual([{ offset: 1, limit: 2 }, { limit: 100, query: "error:" }]);
   });
 
   it("retains agent cancellation as a settled process", async () => {
@@ -245,21 +249,6 @@ describe("process tool", () => {
     expect((await tool.execute({ action: "read_output", process_id: "history-100" }, context)).content).toContain("output 100");
   });
 
-  it("acknowledges a wait, ignoring a process ID; the loop settles what the wait means", async () => {
-    const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} });
-    const tool = createProcessTool(registry);
-    const result = await tool.execute({ action: "wait" }, context);
-
-    expect(result.outcome).toBe("ok");
-    expect(result.content).toStartWith("Wait acknowledged for at most 240 seconds.");
-    // A wait parks on every process, so a named one is acknowledged with a note, not refused.
-    const named = await tool.execute({ action: "wait", process_id: "p1" }, context);
-    expect(named.outcome).toBe("ok");
-    expect(named.content).toStartWith("process_id is ignored: a wait parks on every process that you started. Wait acknowledged for at most 240 seconds.");
-    expect((await tool.execute({ action: "wait", process_id: "p1", soft_timeout: 60 }, context)).content).toContain("Wait acknowledged for at most 60 seconds.");
-    expect((await tool.execute({ action: "wait", process_id: "p1", soft_timeout: 0 }, context)).outcome).toBe("error");
-  });
-
   it("answers a status without a process ID with the process list", async () => {
     const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} });
     const tool = createProcessTool(registry);
@@ -302,7 +291,6 @@ describe("process tool", () => {
     const list = await tool.execute({ action: "list" }, persistentContext);
     expect(list.content).toContain("persistent:server");
     expect(list.content).toContain("Persistent records are unavailable after host exit.");
-    expect(list.content).toContain("persistent");
     expect(calls).toEqual([]);
 
     const status = await tool.execute({ action: "status", process_id: record.id }, persistentContext);

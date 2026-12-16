@@ -143,23 +143,19 @@ describe("benchmark tool input contract", () => {
     expect(result.content).toContain("action to be 'run' or 'resume'");
   });
 
-  it("rejects a resume field passed to run, and a run field passed to resume", async () => {
-    const crossedRun = await run({ action: "run", persona: "explorer", variants: SEATS, repeats: 1, dryRun: true, resultId: "explorer-2026" });
-    expect(crossedRun.outcome).toBe("error");
-    expect(crossedRun.content).toContain("does not accept: resultId");
-
+  it("rejects a run field passed to resume", async () => {
     const crossedResume = await run({ action: "resume", resultId: "explorer-2026", dryRun: true, persona: "explorer" });
     expect(crossedResume.outcome).toBe("error");
     expect(crossedResume.content).toContain("does not accept: persona");
   });
 
-  it("rejects an unknown field, including a credential, a provider override, a path and a command", async () => {
-    for (const extra of [{ apiKey: "sk-live" }, { provider: "openrouter" }, { resultsDir: "/etc" }, { command: "rm -rf /" }]) {
-      const field = Object.keys(extra)[0];
-      const result = await run({ action: "run", persona: "explorer", variants: SEATS, repeats: 1, dryRun: true, ...extra });
-      expect(result.outcome).toBe("error");
-      expect(result.content).toContain(`does not accept: ${field}`);
-    }
+  it("rejects resume-only and unknown run fields in one diagnostic", async () => {
+    const result = await run({
+      action: "run", persona: "explorer", variants: SEATS, repeats: 1, dryRun: true,
+      resultId: "explorer-2026", apiKey: "fake", provider: "openrouter", resultsDir: "/scratch", command: "echo",
+    });
+    expect(result.outcome).toBe("error");
+    expect(result.content).toContain("does not accept: resultId, apiKey, provider, resultsDir, command");
   });
 
   it("rejects a variant that names anything beyond a model and an effort", async () => {
@@ -174,7 +170,7 @@ describe("benchmark tool input contract", () => {
     expect(result.content).toContain("benchmark variant does not accept: apiKey");
   });
 
-  it("requires a persona and at least one { model, effort } seat for a run", async () => {
+  it("requires a persona and validates explicitly supplied seats", async () => {
     expect((await run({ action: "run", variants: SEATS, repeats: 1, dryRun: true })).content).toContain("requires a non-empty persona string");
     expect((await run({ action: "run", persona: "explorer", variants: [], repeats: 1, dryRun: true })).content).toContain("non-empty array of { model, effort }");
     expect((await run({ action: "run", persona: "explorer", variants: ["gpt-6-astra:medium"], repeats: 1, dryRun: true })).content)
@@ -237,13 +233,13 @@ describe("benchmark tool admission", () => {
     }
   });
 
-  it("plans every candidate and the judge on one capture, and reports the chains it admitted", async () => {
-    const { deps, spy } = toolDeps();
+  it("reports one capture's admitted chains and refuses the next run after the profile loses access", async () => {
+    let auth = AUTH;
+    const { deps, spy } = toolDeps(() => auth);
+    const tool = createBenchmarkTool(deps);
     const { tasks, notifications, settled } = registry();
-    const result = await createBenchmarkTool(deps).execute(
-      { action: "run", persona: "explorer", variants: SEATS, repeats: 2, dryRun: true },
-      context(process.cwd(), tasks),
-    );
+    const input = { action: "run", persona: "explorer", variants: SEATS, repeats: 2, dryRun: true };
+    const result = await tool.execute(input, context(process.cwd(), tasks));
 
     expect(result.outcome).toBe("ok");
     const launch = parseRecord(String(result.content));
@@ -268,6 +264,15 @@ describe("benchmark tool admission", () => {
     expect(spy.captures).toBe(1);
     expect([...(spy.admitted?.keys() ?? [])]).toEqual(["gpt-6-astra", "gpt-6-luna", "gpt-6.2-sol"]);
     expect(String(result.content)).not.toContain("[redacted secret]");
+
+    auth = { ...AUTH, providers: authProviders({ base: AUTH.providers, without: ["openai_api"] }) };
+    spy.admitted = null;
+    const secondTasks = registry();
+    const second = await tool.execute(input, context(process.cwd(), secondTasks.tasks));
+    expect(second).toMatchObject({ outcome: "error", content: expect.stringContaining('Benchmark candidate setting explorer "gpt-6-astra:medium" cannot serve') });
+    expect(spy.captures).toBe(2);
+    expect(spy.admitted).toBeNull();
+    expect(secondTasks.tasks.activeTaskCount()).toBe(0);
 
     await settled;
     expect(notifications).toHaveLength(1);
@@ -307,28 +312,6 @@ describe("benchmark tool admission", () => {
     expect(shared.judgeModelCandidates).toEqual(["gpt-6-astra:medium"]);
   });
 
-  it("keeps one run on capture A and admits the next run from capture B", async () => {
-    let auth = AUTH;
-    const { deps, spy } = toolDeps(() => auth);
-    const firstTasks = registry();
-    const first = await createBenchmarkTool(deps).execute(
-      { action: "run", persona: "explorer", variants: SEATS, repeats: 1, dryRun: true },
-      context(process.cwd(), firstTasks.tasks),
-    );
-
-    auth = { ...AUTH, providers: authProviders({ base: AUTH.providers, without: ["openai_api"] }),};
-    const secondTasks = registry();
-    const second = await createBenchmarkTool(deps).execute(
-      { action: "run", persona: "explorer", variants: SEATS, repeats: 1, dryRun: true },
-      context(process.cwd(), secondTasks.tasks),
-    );
-
-    expect(first.outcome).toBe("ok");
-    expect(second).toMatchObject({ outcome: "error", content: expect.stringContaining('Benchmark candidate setting explorer "gpt-6-astra:medium" cannot serve') });
-    expect(spy.captures).toBe(2);
-    await firstTasks.settled;
-  });
-
   it("loads fixtures and results from the parent execution directory", async () => {
     const projectRoot = temporaryDirectory("flywheel-benchmark-parent-");
     const { deps } = toolDeps();
@@ -365,17 +348,6 @@ describe("benchmark tool admission", () => {
     await settled;
   });
 
-  it("refuses an authored setting that an empty profile cannot serve, without constructing a client", async () => {
-    const { deps, spy } = toolDeps({ ...AUTH, providers: authProviders({ base: AUTH.providers, without: ["openai_api"] }),});
-    const { tasks } = registry();
-    const result = await createBenchmarkTool(deps).execute(
-      { action: "run", persona: "explorer", variants: SEATS, repeats: 1, dryRun: true },
-      context(process.cwd(), tasks),
-    );
-    expect(result).toMatchObject({ outcome: "error", content: expect.stringContaining('Benchmark candidate setting explorer "gpt-6-astra:medium" cannot serve') });
-    expect(spy.admitted).toBeNull();
-    expect(tasks.activeTaskCount()).toBe(0);
-  });
 });
 
 describe("benchmark tool launch", () => {

@@ -158,19 +158,13 @@ describe("bash tool: launch environment", () => {
     });
   });
 
-  it("launches a background command with the full process environment", async () => {
-    const env = await launchEnv("sleep 5", { background: true });
-
-    for (const [name, value] of Object.entries(INHERITED)) expect(env[name]).toBe(value);
-  });
-
-  it("prefixes the scratchpad shim onto PATH and keeps the rest of the environment", async () => {
+  it("prefixes the scratchpad shim onto PATH and keeps the inherited environment for a background command", async () => {
     const scratchDir = "/proj/.flywheel/sessions/s1/scratch";
-    const env = await launchEnv("bun scratch.ts", { scratchDir, execPath: "/opt/flywheel/flywheel" });
+    const env = await launchEnv("bun scratch.ts", { scratchDir, execPath: "/opt/flywheel/flywheel", background: true });
     const pathEntry = Object.entries(env).find(([name]) => name.toUpperCase() === "PATH");
 
     expect(pathEntry?.[1]?.startsWith(path.join(scratchDir, "bin") + path.delimiter)).toBe(true);
-    expect(env.ANTHROPIC_API_KEY).toBe(INHERITED.ANTHROPIC_API_KEY);
+    for (const [name, value] of Object.entries(INHERITED)) expect(env[name]).toBe(value);
   });
 
   /** A login shell PATH whose first folder holds `grep` and `find` and no other search program. */

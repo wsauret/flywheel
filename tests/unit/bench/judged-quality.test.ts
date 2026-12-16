@@ -169,7 +169,8 @@ describe("judged quality calibration", () => {
   });
 
   it("commits at least 12 seeded controls over 4 tasks and every finding kind, each at an added line of its diff, beside clean references, covering every task with a reference patch and a plan task", async () => {
-    const committed = await loadQualityCalibration(createBenchmarkCatalog(process.cwd()));
+    const catalog = createBenchmarkCatalog(process.cwd());
+    const committed = await loadQualityCalibration(catalog);
     const seededControls = committed.controls.filter(({ seeded }) => seeded !== undefined);
     expect(seededControls.length).toBeGreaterThanOrEqual(12);
     expect(new Set(seededControls.map(({ task }) => task)).size).toBeGreaterThanOrEqual(4);
@@ -181,7 +182,7 @@ describe("judged quality calibration", () => {
     for (const control of seededControls) {
       const target = control.seeded;
       // Walk the diff to the new-file line that the control names, and require it to be an added line.
-      const text = await Bun.file(join(createBenchmarkCatalog(process.cwd()).qualityCalibrationDir, control.patch)).text();
+      const text = await Bun.file(join(catalog.qualityCalibrationDir, control.patch)).text();
       let file: string | undefined;
       let line = 0;
       let added: string | undefined;

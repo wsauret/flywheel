@@ -73,21 +73,13 @@ async function serveFrom(
 }
 
 describe("a dev service's source snapshot", () => {
-  test("is named in the service's identity record", async () => {
+  test("publishes its source snapshot before sweeping other snapshots and never waits for the sweep", async () => {
     expect(lane).toBe("dev")
-
-    const { reports, published } = await serveFrom(devHome(), UNCHANGED)
-
-    expect(reports).toBe(1)
-    expect(published?.sourceSnapshot).toEqual(SNAPSHOT)
-  }, 15_000)
-
-  test("has its checkout's other snapshots swept once the service has published its identity record, and the service never waits for the sweep", async () => {
     const home = devHome()
     const sweeps: Array<RuntimeIdentity | undefined> = []
 
     // A sweep that never settles: the service stops on its own regardless.
-    const { exitCode } = await serveFrom(home, {
+    const { exitCode, reports, published } = await serveFrom(home, {
       ...UNCHANGED,
       sweepOthers: () => {
         sweeps.push(readRuntimeIdentity(home.identityPath))
@@ -95,6 +87,8 @@ describe("a dev service's source snapshot", () => {
       },
     })
 
+    expect(reports).toBe(1)
+    expect(published?.sourceSnapshot).toEqual(SNAPSHOT)
     expect(exitCode).toBe(SERVE_EXIT.parked)
     expect(sweeps).toEqual([expect.objectContaining({ pid: process.pid, sourceSnapshot: SNAPSHOT })])
   }, 15_000)
@@ -123,14 +117,6 @@ describe("a dev service's source snapshot", () => {
       installedBuild: undefined,
       buildCheckMs: 5,
     })
-
-    expect(answers).toEqual(["busy"])
-    expect(exitCode).toBe(SERVE_EXIT.parked)
-    expect(requests).toEqual([])
-  }, 15_000)
-
-  test("stays when a new client's cutover request finds that its checkout holds the snapshot's source", async () => {
-    const { answers, exitCode, requests } = await cutoverOf(devHome(), UNCHANGED)
 
     expect(answers).toEqual(["busy"])
     expect(exitCode).toBe(SERVE_EXIT.parked)

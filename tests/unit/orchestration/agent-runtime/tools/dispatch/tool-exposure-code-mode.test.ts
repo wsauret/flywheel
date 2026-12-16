@@ -59,23 +59,7 @@ describe("planToolExposure with Code mode", () => {
     expect(narrowedPaths?.has("edit.lookup")).toBe(true);
   });
 
-  it("never exposes retired MCP meta-tools", async () => {
-    const mcp = ["mcp", mcpRuntimeOver(mcpPortsOver([]))] as const;
-    const wired = await plan({}, [mcp, ["code-mode", codeModeRuntimeOver()]], { selected: new Set(["read", "code"]) });
-    const unwired = await plan({}, [mcp]);
-
-    for (const planned of [wired, unwired]) {
-      expect(planned.tools.has("mcp_search")).toBe(false);
-      expect(planned.tools.has("mcp_call")).toBe(false);
-      expect(planned.eligibleTools.has("mcp_search")).toBe(false);
-      expect(planned.eligibleTools.has("mcp_call")).toBe(false);
-    }
-    expect(wired.tools.has("code")).toBe(true);
-    expect(unwired.tools.has("code")).toBe(false);
-    expect(unwired.omitted).toContainEqual({ name: "code", reason: "code mode is not wired" });
-  });
-
-  it("withholds the code surface and its MCP exclusives from a selected realm that did not name code", async () => {
+  it("withholds MCP tools when code is unwired or excluded by selection", async () => {
     const hit = {
       server: "github",
       name: "issue_get",
@@ -86,16 +70,26 @@ describe("planToolExposure with Code mode", () => {
     const mcp = ["mcp", mcpRuntimeOver(mcpPortsOver([hit]))] as const;
     const codeMode = ["code-mode", codeModeRuntimeOver()] as const;
 
+    const unwired = await plan({}, [mcp]);
+    expect(unwired.omitted).toContainEqual({ name: "code", reason: "code mode is not wired" });
     const scoped = await plan({}, [mcp, codeMode], { selected: new Set(["read"]) });
-    expect(scoped.tools.has("code")).toBe(false);
-    expect(scoped.eligibleTools.has("code")).toBe(false);
-    expect(scoped.eligibleTools.has("github.issue_get")).toBe(false);
     expect(scoped.omitted).toContainEqual({ name: "code", reason: "not in selected allowlist" });
 
     const granted = await plan({}, [mcp, codeMode], { selected: new Set(["read", "code"]) });
     expect(granted.tools.has("code")).toBe(true);
     expect(granted.eligibleTools.has("github.issue_get")).toBe(true);
     expect(granted.tools.has("github.issue_get")).toBe(false);
+    for (const planned of [unwired, scoped]) {
+      expect(planned.tools.has("code")).toBe(false);
+      expect(planned.eligibleTools.has("code")).toBe(false);
+      expect(planned.eligibleTools.has("github.issue_get")).toBe(false);
+    }
+    for (const planned of [granted, unwired]) {
+      expect(planned.tools.has("mcp_search")).toBe(false);
+      expect(planned.tools.has("mcp_call")).toBe(false);
+      expect(planned.eligibleTools.has("mcp_search")).toBe(false);
+      expect(planned.eligibleTools.has("mcp_call")).toBe(false);
+    }
   });
 
   it("materializes MCP tools only in code-mode eligibility and nested execution", async () => {
@@ -127,18 +121,6 @@ describe("planToolExposure with Code mode", () => {
     expect(code?.gateAdmission).toBe("none");
     expect(planned.registrationIdentities.get("github.issue_get")).toBe(planned.registrationIdentities.get("code"));
     expect(await exclusive?.execute({ number: 7 }, makeContext())).toEqual({ content: [{ type: "text", text: "issue_get" }], outcome: "ok" });
-  });
-
-  it("exposes code while keeping native MCP names provider-hidden", async () => {
-    const hit = { server: "github", name: "issue_get", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } };
-    const planned = await plan({}, [["mcp", mcpRuntimeOver(mcpPortsOver([hit]))], ["code-mode", codeModeRuntimeOver()]]);
-
-    expect(planned.tools.has("code")).toBe(true);
-    expect(planned.eligibleTools.has("code")).toBe(true);
-    expect(planned.tools.has("mcp_search")).toBe(false);
-    expect(planned.tools.has("mcp_call")).toBe(false);
-    expect(planned.tools.has("github.issue_get")).toBe(false);
-    expect(planned.eligibleTools.has("github.issue_get")).toBe(true);
   });
 
   it("states what a script call of bash resolves to while code is offered, in the same bytes for an agent that may not call code", async () => {

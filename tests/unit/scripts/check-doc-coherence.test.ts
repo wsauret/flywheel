@@ -36,53 +36,28 @@ describe("check-doc-coherence", () => {
     }]);
   });
 
-  it("resolves a repo-root file like package.json directly", () => {
-    const root = tmpRepo();
-    writeFileSync(join(root, "AGENTS.md"), "Scripts declared in `package.json`.\n");
-    expect(checkDoc(root, "AGENTS.md")).toEqual([]);
-  });
-
-  it("resolves prose shorthand that omits intermediate directories by path suffix", () => {
+  it("reports a missing path once among root files, shorthand paths and symbol calls", () => {
     const root = tmpRepo();
     writeFileSync(join(root, "src", "orchestration", "session", "pid-lock.ts"), "export const lock = 1\n");
-    writeFileSync(join(root, "AGENTS.md"), "The lock lives in `session/pid-lock.ts`.\n");
-    expect(checkDoc(root, "AGENTS.md")).toEqual([]);
+    writeFileSync(join(root, "AGENTS.md"), [
+      "See `package.json` and `session/pid-lock.ts`.",
+      "Call `invokePooled()` in `workflows/shared/invoke-pooled.ts`.",
+      "See `workflows/shared/invoke-pooled.ts` again.",
+    ].join("\n"));
+    expect(checkDoc(root, "AGENTS.md")).toEqual([{
+      doc: "AGENTS.md",
+      ref: "workflows/shared/invoke-pooled.ts",
+      reason: "no file matches this reference under src/ or docs/",
+    }]);
   });
 
-  it("flags a reference to a path that does not exist anywhere", () => {
+  it("checks single lines and range ends against the last line of the cited file", () => {
     const root = tmpRepo();
-    writeFileSync(join(root, "AGENTS.md"), "See `workflows/shared/invoke-pooled.ts` for the pool.\n");
-    const violations = checkDoc(root, "AGENTS.md");
-    expect(violations).toHaveLength(1);
-    expect(violations[0]!.ref).toBe("workflows/shared/invoke-pooled.ts");
-    expect(violations[0]!.reason).toContain("no file matches");
-  });
-
-  it("flags a line citation past the end of the cited file", () => {
-    const root = tmpRepo();
-    writeFileSync(join(root, "src", "small.ts"), "const x = 1\nconst y = 2\n");
-    writeFileSync(join(root, "AGENTS.md"), "See `small.ts:226` for the invariant.\n");
-    const violations = checkDoc(root, "AGENTS.md");
-    expect(violations).toHaveLength(1);
-    expect(violations[0]!.reason).toContain("cites line 226");
-  });
-
-  it("accepts a line citation within range, including a start-end span", () => {
-    const root = tmpRepo();
-    writeFileSync(join(root, "src", "small.ts"), `${"line\n".repeat(10)}`);
-    writeFileSync(join(root, "AGENTS.md"), "See `small.ts:3` and `small.ts:5-8`.\n");
-    expect(checkDoc(root, "AGENTS.md")).toEqual([]);
-  });
-
-  it("ignores a bare symbol call, which is not a path reference", () => {
-    const root = tmpRepo();
-    writeFileSync(join(root, "AGENTS.md"), "Call `invokePooled()` to run the pool.\n");
-    expect(checkDoc(root, "AGENTS.md")).toEqual([]);
-  });
-
-  it("does not double-report the same reference cited twice", () => {
-    const root = tmpRepo();
-    writeFileSync(join(root, "AGENTS.md"), "See `missing.ts`. Also see `missing.ts` again.\n");
-    expect(checkDoc(root, "AGENTS.md")).toHaveLength(1);
+    writeFileSync(join(root, "src", "small.ts"), "const x = 1\nconst y = 2");
+    writeFileSync(join(root, "AGENTS.md"), "See `small.ts:2`, `small.ts:1-2`, `small.ts:3` and `small.ts:1-3`.\n");
+    expect(checkDoc(root, "AGENTS.md").map(({ ref, reason }) => [ref, reason])).toEqual([
+      ["`small.ts:3`", expect.stringContaining("cites line 3")],
+      ["`small.ts:1-3`", expect.stringContaining("cites line 3")],
+    ]);
   });
 });

@@ -3,8 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { createSessionManager } from "../../../../src/orchestration/session/manager";
-import { createStoredSession } from "./_session-metadata-test-helpers";
-import { cleanupTmpRoot, makeDeps, makeDepsWithStore, makeTmpDir, minimalSession, publishTestWorkflow, startTestWorkflowMember } from "./_session-manager-fixtures";
+import { cleanupTmpRoot, makeDeps, makeDepsWithStore, makeTmpDir, publishTestWorkflow, startTestWorkflowMember } from "./_session-manager-fixtures";
 import { workflowRunReader } from "../../../../src/orchestration/module-contract/module-catalog.js";
 import { buildSessionMetadataAppend } from "../../../../src/orchestration/session/metadata/catalog/session-metadata-store";
 import { asAsyncEventReadSurface } from "../../../../src/infra/substrate/store/event-store-types";
@@ -18,34 +17,26 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 
 describe("SessionManager catalog reads", () => {
-  it("returns correct data in summaries", async () => {
+  it("ignores corrupt artifacts and lists only reducer-confirmed active sessions in catalog order", async () => {
     const baseDir = makeTmpDir();
+    const corruptDir = path.join(baseDir, ".flywheel", "sessions", "corrupt");
+    fs.mkdirSync(corruptDir, { recursive: true });
+    fs.writeFileSync(path.join(corruptDir, "session.json"), "NOT VALID JSON");
     const mgr = createSessionManager(makeDeps(baseDir));
+    expect(await mgr.listMetadata()).toMatchObject({ sessions: [], errors: [] });
 
-    await mgr.createChat({ name: "Alpha" });
-    await mgr.createChat({ name: "Beta" });
-
-    const result = await mgr.listMetadata();
-    expect(result.sessions).toHaveLength(2);
-
-    const labels = result.sessions.map((s) => s.label);
-    expect(labels).toContain("Alpha");
-    expect(labels).toContain("Beta");
-
-    const names = result.sessions.map((s) => s.name);
-    expect(names).toContain("Alpha");
-    expect(names).toContain("Beta");
-  });
-
-  it("lists only reducer-confirmed active sessions in catalog order", async () => {
-    const baseDir = makeTmpDir();
-    const mgr = createSessionManager(makeDeps(baseDir));
     const olderActive = await mgr.createChat({ name: "Older active" });
     const inactive = await mgr.createChat({ name: "Inactive" });
     const newerActive = await mgr.createChat({ name: "Newer active" });
     await mgr.updateLifecycleState(inactive, "inactive");
 
     const full = await mgr.listMetadata();
+    expect(full.sessions).toHaveLength(3);
+    expect(full.sessions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: olderActive, label: "Older active", name: "Older active" }),
+      expect.objectContaining({ id: newerActive, label: "Newer active", name: "Newer active" }),
+      expect.objectContaining({ id: inactive, lifecycleState: "inactive" }),
+    ]));
     const active = await mgr.listActive();
     const shared = (row: (typeof full.sessions)[number]) => ({
       id: row.id,
@@ -61,17 +52,6 @@ describe("SessionManager catalog reads", () => {
       full.sessions.filter((row) => row.lifecycleState === "active").map(shared),
     );
     expect(active.sessions.map((row) => row.id).sort()).toEqual([newerActive, olderActive].sort());
-  });
-
-  it("handles sessions without lifecycle state gracefully", async () => {
-    const baseDir = makeTmpDir();
-    await createStoredSession(minimalSession({ label: "Historical chat" }), baseDir);
-
-    const mgr = createSessionManager(makeDeps(baseDir));
-    const result = await mgr.listMetadata();
-
-    expect(result.sessions).toHaveLength(1);
-    expect(result.sessions[0]).toMatchObject({ kind: "chat", label: "Historical chat", lifecycleState: "active" });
   });
 
   it("listForIds includes ordinary members, titled by their phase, without runtime totals and excludes the workflow aggregate", async () => {
@@ -93,6 +73,7 @@ describe("SessionManager catalog reads", () => {
     // The agent of a phase of one agent takes the phase's name, as its agent line does.
     expect(activeSummary).toMatchObject({ kind: "workflow-agent", label: "fixture-step", workflowMembership: { workflowId } });
     expect(summaries.some(row => row.id === workflowId)).toBe(false);
+    expect(idleSummary).toMatchObject({ kind: "chat", id: idle });
     expect(idleSummary?.totalTokens).toBeUndefined();
 
     expect(await workflowRunReader(asAsyncEventReadSurface(store)).read(workflowId)).toMatchObject({ label: "Active" });
@@ -126,35 +107,6 @@ describe("SessionManager catalog reads", () => {
     expect(await mgr.read(id)).toMatchObject({ kind: "workflow-agent", lifecycleState: "inactive" });
   });
 
-  it("ignores corrupt artifact directories because metadata is SQLite-sourced", async () => {
-    const baseDir = makeTmpDir();
-    const sessionsDir = path.join(baseDir, ".flywheel", "sessions");
-
-    // Write a corrupt session directory (directory-per-session layout)
-    const corruptDir = path.join(sessionsDir, "corrupt");
-    fs.mkdirSync(corruptDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(corruptDir, "session.json"),
-      "NOT VALID JSON",
-    );
-
-    const mgr = createSessionManager(makeDeps(baseDir));
-    const result = await mgr.listMetadata();
-
-    expect(result.sessions).toHaveLength(0);
-    expect(result.errors).toEqual([]);
-  });
-
-  it("second manager instance sees sessions from disk", async () => {
-    const baseDir = makeTmpDir();
-    const mgr = createSessionManager(makeDeps(baseDir));
-
-    const id = await mgr.createChat({ name: "Test" });
-
-    // Create a second manager to read from disk
-    const mgr2 = createSessionManager(makeDeps(baseDir));
-    expect((await mgr2.listMetadata()).sessions.find(s => s.id === id)?.lifecycleState).toBe("active");
-  });
 });
 
 // ---------------------------------------------------------------------------

@@ -28,15 +28,25 @@ test("toolbar owns visible and accessible totals loading until complete replacem
     assert.equal(mounted.pill()?.properties["aria-busy"], true)
     assert.equal(mounted.pillText(), "totals loading")
     assert.equal(mounted.generationSpeed(), undefined)
+    const ready = {
+      totalsLoading: false as const, totalTokens: 12345, contextPromptTokens: 4000,
+      cost: 1.25, billedCost: 0.5, priceUnavailable: false, contextPercent: 25, compactionThreshold: 100_000,
+    }
+    const subscription = { ...ready, totalTokens: 1, contextPromptTokens: 1, billedCost: 0, contextPercent: 1 }
+    mounted.setBudget({ ...subscription, totalTokens: 0, contextPromptTokens: 0, cost: 0, contextPercent: 0 })
+    assert.equal(mounted.pill()?.properties["aria-busy"], undefined)
+    assert.equal(mounted.pillText(), "no usage")
+    mounted.setBudget({ ...subscription, priceUnavailable: true })
+    assert.equal(mounted.pillText(), "price unavailable")
+    assert.match(String(mounted.pill()?.properties.title), /known model cost.*total is incomplete/)
+    mounted.setBudget(subscription)
+    assert.equal(mounted.pillText(), "~$1.25")
+    assert.match(String(mounted.pill()?.properties.title), /covered by your subscription/)
     mounted.setReady()
     assert.equal(mounted.pill()?.properties["aria-busy"], undefined)
     assert.equal(mounted.pillText(), "$0.50")
     assert.equal(mounted.stableControl(), stable)
     assert.equal(mounted.gauge(), gauge)
-    const ready = {
-      totalsLoading: false as const, totalTokens: 12345, contextPromptTokens: 4000,
-      cost: 1.25, billedCost: 0.5, priceUnavailable: false, contextPercent: 25, compactionThreshold: 100_000,
-    }
     mounted.setBudget({ ...ready, averageGenerationTokensPerSecond: 18.24 })
     mounted.setBusy(true)
     assert.match(mounted.text(), /\$0\.50.*18\.2 avg tok\/s/)
@@ -82,52 +92,6 @@ test("the toolbar shows context loading and usage, and compacts only through its
     await mounted.answerCompaction()
     assert.equal(mounted.contextButton()?.properties["aria-busy"], undefined)
   } finally { mounted.dispose() }
-})
-
-test("toolbar preserves ready price and subscription wording", async () => {
-  const fixture = await loadBudgetRenderFixture()
-  const mounted = fixture.mountToolbarBudget()
-  try {
-    mounted.setBudget({
-      totalsLoading: false,
-      totalTokens: 1,
-      contextPromptTokens: 1,
-      cost: 1.25,
-      billedCost: 0,
-      priceUnavailable: true,
-      contextPercent: 1,
-      compactionThreshold: 100_000,
-    })
-    assert.equal(mounted.pillText(), "price unavailable")
-    assert.match(String(mounted.pill()?.properties.title), /known model cost.*total is incomplete/)
-
-    mounted.setBudget({
-      totalsLoading: false,
-      totalTokens: 1,
-      contextPromptTokens: 1,
-      cost: 1.25,
-      billedCost: 0,
-      priceUnavailable: false,
-      contextPercent: 1,
-      compactionThreshold: 100_000,
-    })
-    assert.equal(mounted.pillText(), "~$1.25")
-    assert.match(String(mounted.pill()?.properties.title), /covered by your subscription/)
-
-    mounted.setBudget({
-      totalsLoading: false,
-      totalTokens: 0,
-      contextPromptTokens: 0,
-      cost: 0,
-      billedCost: 0,
-      priceUnavailable: false,
-      contextPercent: 0,
-      compactionThreshold: 100_000,
-    })
-    assert.equal(mounted.pillText(), "no usage")
-  } finally {
-    mounted.dispose()
-  }
 })
 
 test("the narrow and phone headers lead with how many chats need the person and show nothing at zero", async () => {

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
-import { createUsageAuthority, UsageEntryConflictError, type UsageLedgerGroup } from "../../../src/infra/providers/llm/usage/usage-authority.js";
+import { createUsageAuthority, UsageEntryConflictError } from "../../../src/infra/providers/llm/usage/usage-authority.js";
 import type { MeasuredUsageEntry, UsageEntry } from "../../../src/infra/providers/llm/usage/usage-entry.js";
 import { subscriptionUsageAuthorityDbFile } from "../../../src/infra/platform/files/paths.js";
 import * as subscriptionUsageMigration from "../../../src/infra/providers/llm/usage/subscription-usage-store-migration.js";
@@ -67,7 +67,7 @@ function authority(now = Date.parse("2025-01-20T00:00:00.000Z")) {
 }
 
 describe("usage authority", () => {
-  test("appends idempotently, rejects conflicts, and aggregates the runtime local month", () => {
+  test("appends idempotently, rejects conflicts, and aggregates the requested UTC month", () => {
     const { store } = authority();
     expect(store.append(entry())).toEqual({ kind: "appended" });
     expect(store.append(entry())).toEqual({ kind: "duplicate" });
@@ -326,7 +326,7 @@ describe("usage authority", () => {
   /** The groups a plain GROUP BY over the given entries yields. Counts are
    *  summed here from the entries; USD is SQLite `sum()` over the group's
    *  ledger rows, which is what the read returned before the hourly summary. */
-  function expectedGroups(dbFile: string, entries: readonly UsageEntry[], startMs: number, endMs: number, hourly: boolean): ExpectedGroup[] {
+  function expectedGroups(ledger: Database, entries: readonly UsageEntry[], startMs: number, endMs: number, hourly: boolean): ExpectedGroup[] {
     const groups = new Map<string, { readonly group: Omit<ExpectedGroup, "estimatedUsd">; readonly attemptIds: string[] }>();
     for (const item of entries) {
       const occurredMs = Date.parse(item.occurredAt);
@@ -353,10 +353,8 @@ describe("usage authority", () => {
       found.group.reasoningTokens += item.tokens.reasoning;
       if (item.price.kind === "unavailable") found.group.priceUnavailable = true;
     }
-    const ledger = new Database(dbFile, { readonly: true });
     const usd = ledger.query<{ usd: number }, [string]>("select coalesce(sum(estimated_usd), 0) usd from usage_ledger where attempt_id in (select value from json_each(?))");
     const expected = [...groups.values()].map(({ group, attemptIds }) => ({ ...group, estimatedUsd: usd.get(JSON.stringify(attemptIds))!.usd }));
-    ledger.close();
     return byKey(expected);
   }
   function byKey(groups: readonly ExpectedGroup[]): ExpectedGroup[] {
@@ -364,11 +362,14 @@ describe("usage authority", () => {
     return groups.toSorted((left, right) => key(left).localeCompare(key(right)));
   }
   function expectReadsMatch(store: ReturnType<typeof createUsageAuthority>, entries: readonly UsageEntry[]) {
-    for (const range of ranges) {
-      const reads: readonly { readonly hourly: boolean; readonly groups: readonly UsageLedgerGroup[] }[] = [{ hourly: false, groups: store.rangeEntries(range).groups }, { hourly: true, groups: store.hourlySpend(range).groups }];
-      for (const read of reads) {
-        expect({ range: range.name, hourly: read.hourly, groups: byKey(read.groups) }).toEqual({ range: range.name, hourly: read.hourly, groups: expectedGroups(store.dbFile, entries, range.startMs, range.endMs, read.hourly) });
+    const ledger = new Database(store.dbFile, { readonly: true });
+    try {
+      for (const range of ranges) {
+        expect(byKey(store.rangeEntries(range).groups), `range: ${range.name}`).toEqual(expectedGroups(ledger, entries, range.startMs, range.endMs, false));
+        expect(byKey(store.hourlySpend(range).groups), `hourly: ${range.name}`).toEqual(expectedGroups(ledger, entries, range.startMs, range.endMs, true));
       }
+    } finally {
+      ledger.close();
     }
   }
 
@@ -427,38 +428,37 @@ describe("usage authority", () => {
     store.dispose();
   });
 
-  test("range and hourly reads equal a plain grouping of the ledger at whole and partial hours", () => {
-    const { store } = authority();
-    for (const item of ledgerEntries) store.append(item);
-    expectReadsMatch(store, ledgerEntries);
-    store.dispose();
-  });
-
-  test("range reads include a ledger row that an older writer inserts directly", () => {
-    const { store } = authority();
-    const [direct, ...appended] = ledgerEntries;
-    for (const item of appended) store.append(item);
-    const older = new Database(store.dbFile);
-    older.query("insert into usage_ledger values ($attempt,$occurred,$profile,'candidate','anthropic_api',null,'direct_api',$lineage,$model,'real_spend',10,5,2,1,0,1,0.25,$json,'complete',0)").run({ $attempt: direct!.attemptId, $occurred: Date.parse(direct!.occurredAt), $profile: direct!.profileId, $lineage: direct!.credentialLineage, $model: direct!.model, $json: JSON.stringify(direct) });
-    older.close();
-    expectReadsMatch(store, ledgerEntries);
-    store.dispose();
-  });
-
-  test("opening an authority whose ledger predates the hourly summary reads every recorded row before and after the summary is built", async () => {
+  test("range and hourly groups retain appends and direct writes before, during and after a summary rebuild", async () => {
     const { root, store } = authority();
-    for (const item of ledgerEntries) store.append(item);
     const file = store.dbFile;
-    store.dispose();
+    const [direct, ...appended] = ledgerEntries;
+    try {
+      for (const item of appended) store.append(item);
+      const older = new Database(file);
+      try {
+        older.query("insert into usage_ledger values ($attempt,$occurred,$profile,'candidate','anthropic_api',null,'direct_api',$lineage,$model,'real_spend',10,5,2,1,0,1,0.25,$json,'complete',0)").run({ $attempt: direct!.attemptId, $occurred: Date.parse(direct!.occurredAt), $profile: direct!.profileId, $lineage: direct!.credentialLineage, $model: direct!.model, $json: JSON.stringify(direct) });
+      } finally {
+        older.close();
+      }
+      expectReadsMatch(store, ledgerEntries);
+    } finally {
+      store.dispose();
+    }
     const prior = new Database(file);
-    prior.exec("drop trigger usage_ledger_hourly_v2_insert; drop table usage_ledger_hourly_v2; drop table usage_ledger_hourly_v2_backlog");
-    prior.close();
+    try {
+      prior.exec("drop trigger usage_ledger_hourly_v2_insert; drop table usage_ledger_hourly_v2; drop table usage_ledger_hourly_v2_backlog");
+    } finally {
+      prior.close();
+    }
 
     const reopened = createUsageAuthority({ profileDir: root, profileId: "default" });
-    expectReadsMatch(reopened, ledgerEntries);
-    await hourlySummaryBuilt(file);
-    expectReadsMatch(reopened, ledgerEntries);
-    reopened.dispose();
+    try {
+      expectReadsMatch(reopened, ledgerEntries);
+      await hourlySummaryBuilt(file);
+      expectReadsMatch(reopened, ledgerEntries);
+    } finally {
+      reopened.dispose();
+    }
   });
 
   test("builds the hourly summary of a ledger larger than one build step to equal the ledger reads", async () => {

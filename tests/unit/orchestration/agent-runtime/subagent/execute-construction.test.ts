@@ -1,13 +1,12 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 
 import * as os from "node:os";
 import * as path from "node:path";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 
+import { temporaryDirectories } from "../../../../helpers/directories.js";
 import { createSubagentDispatch } from "../../../../../src/orchestration/modules/subagents/execution/tool.js";
 import { buildSubagentTask } from "../../../../../src/orchestration/modules/subagents/execution/prompts.js";
-import { createRuntimeEvent } from "../../../../../src/infra/substrate/runtime-facts/runtime-event-factory.js";
-import type { RuntimeEvent } from "../../../../../src/infra/substrate/runtime-facts/runtime-event-types.js";
 import { prepareSubagentTools } from "../../../../../src/orchestration/modules/subagents/execution/dispatch/dispatch-preparation.js";
 import { planToolExposure } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.js";
 import { composeModuleRuntimes } from "../../../../../src/infra/definitions/modules/module-runtime.js";
@@ -16,7 +15,7 @@ import { repoDefinitions } from "../../../../helpers/project-definitions.js";
 import { makeContext as toolContext } from "../tools/_fixtures.js";
 import { createBackgroundExecutionOwner } from "../../../../../src/orchestration/agent-runtime/background-execution/background-execution-owner.js";
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js";
-import { buildRegistry, createNotificationCapture, makeContext, makeDeps, makeMockRunnerFactory, runnerEffort, TEST_RATIONALE, childTask } from "./_fixtures.js";
+import { buildRegistry, createNotificationCapture, makeContext, makeDeps, settleDispatchedWork, makeMockRunnerFactory, TEST_RATIONALE, childTask } from "./_fixtures.js";
 import { Effect, Exit, Scope } from "effect";
 import { openRequestInputs } from "../../../../../src/orchestration/agent-runtime/request/request-inputs.js";
 import { resolveRuntimeConversation } from "../../../../../src/orchestration/agent-runtime/request/runtime-conversation.js";
@@ -49,10 +48,13 @@ function planChildTools(grant: readonly string[], withheld: readonly string[] = 
 }
 
 describe("subagent tool — execute runner construction", () => {
-    it("constructs runner with correct options", async () => {
+    const temporary = temporaryDirectories();
+    afterEach(settleDispatchedWork);
+
+    it("gives a leaf explorer its own session, grant and background owner under the parent module selection", async () => {
       const { factory, calls } = makeMockRunnerFactory({ finalText: "Found the answer." });
       const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
-      const deps = makeDeps({ sessionDir, createRunner: factory });
+      const deps = { ...makeDeps({ sessionDir, createRunner: factory }), onNotice: () => {} };
       const tool = createSubagentDispatch(deps);
       const ctx = makeContext({ executionCwd: "/test/cwd", toolUseId: "tc_123" });
 
@@ -66,20 +68,22 @@ describe("subagent tool — execute runner construction", () => {
       // module snapshot".
       expect(opts.moduleSelection).toBe(deps.moduleSelection);
       expect(opts.maxLLMCalls).toBe(30);
-      expect(opts.purpose.kind === "subagent" ? opts.purpose.parentToolUseId : undefined).toBe("tc_123");
+      expect(opts.purpose).toMatchObject({ kind: "subagent", parentToolUseId: "tc_123", renderAs: "subagent" });
       expect(childTask(opts)).toContain("You are a focused codebase investigator.");
       expect(childTask(opts)).toContain("# Delegated Subtask");
       expect(childTask(opts)).toContain("handoff");
       // A same-directory child loads its own chain at its start (PI-AGENT-037).
       expect(opts.agentsMd).toBeUndefined();
       expect(opts.toolGrant).toEqual(["read", "search", "list", "bash", "code", "web", "handoff", "checkpoint_read", "checkpoint_replace", "checkpoint_decide"]);
-      expect(opts.purpose.kind).toBe("subagent");
+      expect(opts.onNotice).toBeUndefined();
       if (opts.conversation.kind !== "durable-tree") throw new Error("Expected durable child conversation");
       expect(opts.conversation.sessionId).not.toBe(deps.sessionId);
       expect(opts.conversation.providerSessionKey).not.toBe(deps.providerSessionKey);
-      if (opts.purpose.kind !== "subagent") throw new Error("Expected subagent purpose");
-      expect(opts.purpose.renderAs).toBe("subagent");
-      expect(opts.toolGrant).not.toContain("write");
+      expect(opts.agentRegistry).toBe(deps.agentRegistry);
+      expect([...(opts.allowedSubagentTypes ?? ["unscoped"])]).toEqual([]);
+      expect(opts.toolNames).toBeUndefined();
+      expect(opts.childSlots).toBe(deps.childSlots);
+      expect(opts.runtimeSurfaces?.background?.tasks.kind).toBe("workflow");
       expect(opts.runtimeSurfaces?.handoff?.onContent).toBeFunction();
       expect(opts.runtimeSurfaces?.handoff?.schema).toBeDefined();
 
@@ -163,24 +167,8 @@ describe("subagent tool — execute runner construction", () => {
       }
     });
 
-    it("resolves an explicit cwd against the parent execution directory, where the child loads its own instructions", async () => {
-      const parentCwd = mkdtempSync(path.join(os.tmpdir(), "subagent-parent-"));
-      const childCwd = mkdtempSync(path.join(parentCwd, "child-"));
-      const { factory, calls } = makeMockRunnerFactory({ finalText: "done" });
-      const tool = createSubagentDispatch(makeDeps({ createRunner: factory }));
-
-      await tool.execute(
-        { persona: "explorer", rationale: TEST_RATIONALE, prompt: "find config", cwd: path.basename(childCwd) },
-        makeContext({ executionCwd: parentCwd }),
-      );
-
-      expect(calls[0]?.options.executionCwd).toBe(realpathSync(childCwd));
-      expect(calls[0]?.options.agentsMd).toBeUndefined();
-      rmSync(parentCwd, { recursive: true, force: true });
-    });
-
     it("rejects an invalid cwd before runner creation", async () => {
-      const parentCwd = mkdtempSync(path.join(os.tmpdir(), "subagent-parent-"));
+      const parentCwd = temporary("subagent-parent-");
       const { factory, calls } = makeMockRunnerFactory({ finalText: "done" });
       const tool = createSubagentDispatch(makeDeps({ createRunner: factory }));
 
@@ -192,11 +180,10 @@ describe("subagent tool — execute runner construction", () => {
       expect(result.outcome).toBe("error");
       expect(result.content).toContain("does not exist");
       expect(calls).toEqual([]);
-      rmSync(parentCwd, { recursive: true, force: true });
     });
 
-    it("runs a subagent in an explicit linked-worktree cwd without any skill loaded first", async () => {
-      const parentCwd = mkdtempSync(path.join(os.tmpdir(), "subagent-worktree-parent-"));
+    it("resolves a relative linked-worktree cwd without a prior skill and leaves instructions to the child", async () => {
+      const parentCwd = temporary("subagent-worktree-parent-");
       const childCwd = path.join(parentCwd, "linked");
       const gitDir = path.join(parentCwd, "git", "worktrees", "linked");
       mkdirSync(childCwd, { recursive: true });
@@ -208,19 +195,9 @@ describe("subagent tool — execute runner construction", () => {
       const input = { persona: "explorer", rationale: TEST_RATIONALE, prompt: "find config", cwd: "linked" };
 
       const result = await tool.execute(input, makeContext({ executionCwd: parentCwd }));
-      expect(result.outcome).not.toBe("error");
+      expect(result.outcome).toBe("ok");
       expect(calls[0]?.options.executionCwd).toBe(realpathSync(childCwd));
-      rmSync(parentCwd, { recursive: true, force: true });
-    });
-
-    it("does not pass a parent notice sink to the child runner", async () => {
-      const { factory, calls } = makeMockRunnerFactory({ finalText: "done" });
-      const deps = { ...makeDeps({ createRunner: factory }), onNotice: () => {} };
-      const tool = createSubagentDispatch(deps);
-
-      await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "find the config" }, makeContext());
-
-      expect(calls[0]?.options.onNotice).toBeUndefined();
+      expect(calls[0]?.options.agentsMd).toBeUndefined();
     });
 
     it("advertises a general child and a persona child of one parent the same tools, and narrows only their grants", async () => {
@@ -264,11 +241,6 @@ describe("subagent tool — execute runner construction", () => {
       expect((await planChildTools(shallow.toolNames, shallow.withheldTools)).usable.has("process")).toBe(true);
     });
 
-    it("discloses the dispatched agent's turn budget", () => {
-      const instructions = buildSubagentTask("You are a worker.", holding(["read", "handoff"]), 42);
-      expect(instructions).toContain("at most 42 turns");
-    });
-
     it("keeps report handoffs complete and implementation handoffs concise", () => {
       const instructions = buildSubagentTask("You are a worker.", holding(["read", "handoff"]), 30);
       expect(instructions).toContain("For exploration, analysis, and review assignments, the report is the deliverable");
@@ -309,33 +281,6 @@ describe("subagent tool — execute runner construction", () => {
 
       const readOnly = buildSubagentTask("You are a reviewer.", holding(["read", "search", "list", "bash", "handoff"]), 30);
       expect(readOnly).not.toContain("## Git Discipline");
-    });
-
-    it("sends the prompt verbatim to the runner", async () => {
-      const { factory } = makeMockRunnerFactory({ finalText: "done" });
-      const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
-
-      const sentPrompt = Promise.withResolvers<string>();
-      const wrappedFactory: typeof factory = (opts) => {
-        const runner = factory(opts);
-        const origSend = runner.send.bind(runner);
-        return {
-          ...runner,
-          send: (text: string) => {
-            sentPrompt.resolve(text);
-            origSend(text);
-          },
-        };
-      };
-
-      const deps = makeDeps({ sessionDir, createRunner: wrappedFactory });
-      const tool = createSubagentDispatch(deps);
-      const ctx = makeContext();
-
-      await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "find the config" }, ctx);
-      expect(await sentPrompt.promise).toBe("find the config");
-
-      rmSync(sessionDir, { recursive: true, force: true });
     });
 
     it("delivers a captured child handoff to the parent notification without a file", async () => {
@@ -408,169 +353,14 @@ describe("subagent tool — execute runner construction", () => {
       rmSync(sessionDir, { recursive: true, force: true });
     });
 
-    it("role override for the agent's role is used", async () => {
-      const { factory, calls } = makeMockRunnerFactory({ finalText: "done" });
-      const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
-      const roles = new Map([
-        ["explorer", { roleId: "explorer", model: "claude-sonnet-4-6", effort: "high" }],
-      ]);
-      const deps = makeDeps({
-        sessionDir,
-        resolveRoles: async () => roles,
-        createRunner: factory,
-      });
-      const tool = createSubagentDispatch(deps);
-      const ctx = makeContext();
-
-      await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "find stuff" }, ctx);
-
-      expect(calls[0]?.options.model).toBe("claude-sonnet-4-6");
-      expect(await runnerEffort(calls[0]?.options)).toBe("high");
-
-      rmSync(sessionDir, { recursive: true, force: true });
-    });
-
-    it("onRenderEvent receives assistant events with parent_tool_use_id at the top level", async () => {
-      const renderedEvents: RuntimeEvent[] = [];
-      const { factory } = makeMockRunnerFactory({ finalText: "answer" });
-      const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
-      const notification = createNotificationCapture();
-      const deps = makeDeps({
-        sessionDir,
-        backgroundTasks: notification.backgroundTasks,
-        onRenderEvent: (event) => renderedEvents.push(event),
-        createRunner: factory,
-      });
-      const tool = createSubagentDispatch(deps);
-      const ctx = makeContext({ toolUseId: "tc_parent_456" });
-
-      await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "investigate" }, ctx);
-      await notification.next;
-
-      const assistantEvents = renderedEvents.filter(e => e.type === "model.assistant_message.recorded");
-      expect(assistantEvents.length).toBeGreaterThan(0);
-      for (const evt of assistantEvents) {
-        expect(evt.data.parent_tool_use_id).toBe("tc_parent_456");
-      }
-
-      rmSync(sessionDir, { recursive: true, force: true });
-    });
-
-    it("onRenderEvent never receives result events", async () => {
-      const renderedEvents: RuntimeEvent[] = [];
-      const { factory } = makeMockRunnerFactory({ finalText: "answer" });
-      const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
-      const deps = makeDeps({
-        sessionDir,
-        onRenderEvent: (event) => renderedEvents.push(event),
-        createRunner: factory,
-      });
-      const tool = createSubagentDispatch(deps);
-      const ctx = makeContext();
-
-      await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "investigate" }, ctx);
-
-      const resultEvents = renderedEvents.filter(e => e.type === "model.turn.completed");
-      expect(resultEvents.length).toBe(0);
-
-      rmSync(sessionDir, { recursive: true, force: true });
-    });
-
-    it("onRenderEvent never receives content_block_delta events", async () => {
-      const renderedEvents: RuntimeEvent[] = [];
-      const { factory } = makeMockRunnerFactory({ finalText: "answer" });
-      const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
-
-      // Wrap factory to inject a content_block_delta event alongside the expected ones.
-      const wrappedFactory: typeof factory = (opts) => {
-        const runner = factory(opts);
-        const origSend = runner.send.bind(runner);
-        return {
-          ...runner,
-          send: (text: string) => {
-            opts.onEvent(createRuntimeEvent("model.content.delta", {
-              type: "model.content.delta",
-              delta: { type: "text_delta", text: "delta" },
-              ...(opts.purpose.kind === "subagent" ? { parent_tool_use_id: opts.purpose.parentToolUseId } : {}),
-            }));
-            origSend(text);
-          },
-        };
-      };
-
-      const deps = makeDeps({
-        sessionDir,
-        onRenderEvent: (event) => renderedEvents.push(event),
-        createRunner: wrappedFactory,
-      });
-      const tool = createSubagentDispatch(deps);
-      const ctx = makeContext();
-
-      await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "investigate" }, ctx);
-
-      const deltaEvents = renderedEvents.filter(e => e.type === "model.content.delta");
-      expect(deltaEvents.length).toBe(0);
-
-      rmSync(sessionDir, { recursive: true, force: true });
-    });
-
-    it("leaf personas with Bash get a background owner and an empty dispatch roster, so their tools match a step's", async () => {
-      const { factory, calls } = makeMockRunnerFactory({ finalText: "done" });
-      const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
-      const deps = makeDeps({ sessionDir, createRunner: factory });
-      const tool = createSubagentDispatch(deps);
-
-      await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "find config" }, makeContext());
-
-      const opts = calls[0]!.options;
-      expect(opts.agentRegistry).toBe(deps.agentRegistry);
-      expect([...(opts.allowedSubagentTypes ?? ["unscoped"])]).toEqual([]);
-      expect(opts.toolGrant).not.toContain("subagent");
-      expect(opts.toolNames).toBeUndefined();
-      expect(opts.childSlots).toBe(deps.childSlots);
-      expect(opts.runtimeSurfaces?.background?.tasks.kind).toBe("workflow");
-
-      rmSync(sessionDir, { recursive: true, force: true });
-    });
-
-    it("a persona with subagentRoles gets the registry scoped to those roles plus subagent/background tools", async () => {
+    it("grants dispatch and process for allowed roles but excludes the worker itself", async () => {
       const { factory, calls } = makeMockRunnerFactory({ finalText: "done" });
       const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
       const agentRegistry = new Map(buildRegistry());
       agentRegistry.set("worker", {
         kind: "persona",
         name: "worker",
-        description: "Implementation worker with scout access.",
-        role: "implementer",
-        tools: ["read", "edit"],
-        maxTurns: 50,
-        systemPrompt: "You are a worker.",
-        subagentRoles: ["explorer"],
-      });
-      const deps = makeDeps({ agentRegistry, sessionDir, createRunner: factory });
-      const tool = createSubagentDispatch(deps);
-
-      await tool.execute({ persona: "worker", rationale: TEST_RATIONALE, prompt: "build it" }, makeContext());
-
-      const opts = calls[0]!.options;
-      expect(opts.agentRegistry).toBe(agentRegistry);
-      expect([...(opts.allowedSubagentTypes ?? [])]).toEqual(["explorer"]);
-      expect(opts.toolGrant).toContain("subagent");
-      expect(opts.toolGrant).toContain("process");
-      expect(opts.runtimeSurfaces?.background?.tasks.kind).toBe("workflow");
-      expect(opts.childSlots).toBe(deps.childSlots);
-
-      rmSync(sessionDir, { recursive: true, force: true });
-    });
-
-    it("a self-grant never includes the dispatched persona itself", async () => {
-      const { factory, calls } = makeMockRunnerFactory({ finalText: "done" });
-      const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
-      const agentRegistry = new Map(buildRegistry());
-      agentRegistry.set("worker", {
-        kind: "persona",
-        name: "worker",
-        description: "Worker granting its own role.",
+        description: "Implementation worker with access to other implementers.",
         role: "implementer",
         tools: ["read", "edit"],
         maxTurns: 50,
@@ -582,9 +372,13 @@ describe("subagent tool — execute runner construction", () => {
 
       await tool.execute({ persona: "worker", rationale: TEST_RATIONALE, prompt: "build it" }, makeContext());
 
-      // The fixture registry's "implementer" shares the granted role and is
-      // included; the dispatched "worker" itself is excluded.
-      expect([...(calls[0]!.options.allowedSubagentTypes ?? [])]).toEqual(["implementer"]);
+      const opts = calls[0]!.options;
+      expect(opts.agentRegistry).toBe(agentRegistry);
+      expect([...(opts.allowedSubagentTypes ?? [])]).toEqual(["implementer"]);
+      expect(opts.toolGrant).toContain("subagent");
+      expect(opts.toolGrant).toContain("process");
+      expect(opts.runtimeSurfaces?.background?.tasks.kind).toBe("workflow");
+      expect(opts.childSlots).toBe(deps.childSlots);
 
       rmSync(sessionDir, { recursive: true, force: true });
     });

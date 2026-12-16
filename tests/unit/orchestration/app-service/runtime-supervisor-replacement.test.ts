@@ -152,6 +152,9 @@ describe("RuntimeSupervisor planned replacement", () => {
       chat("finished-chat", "streaming", false, calls),
       workflow("running-workflow", "streaming", false, calls),
       workflow("waiting-workflow", "idle", true, calls),
+      // Neither has an agent to interrupt. Only the person's pause retires the row.
+      workflow("between-attempts", "streaming", false, calls, false),
+      workflow("paused-step", "streaming", false, calls, false, { interruption: () => "person" }),
       // A workflow a person interrupted is idle: its turn is left alone.
       workflow("interrupted-workflow", "idle", false, calls),
     ], { "nudging-chat": () => true, "asking-chat": () => false })
@@ -181,7 +184,7 @@ describe("RuntimeSupervisor planned replacement", () => {
     expect([...interrupted].sort()).toEqual(["command-chat", "nudging-chat", "running-child", "running-workflow", "streaming-chat", "waiting-chat", "waiting-workflow"].sort())
     expect(paused).toEqual(["replacement"])
     expect(calls.sort()).toEqual([
-      "command-chat", "finished-chat", "nudging-chat",
+      "between-attempts", "command-chat", "finished-chat", "nudging-chat", "paused-step",
       "running-workflow", "streaming-chat", "waiting-chat", "waiting-workflow",
     ].sort())
     expect(await readPlannedSessionContinuationAsync(asAsyncEventReadSurface(ctx.store), "streaming-chat")).toEqual({ version: 3, target: { sessionId: "streaming-chat", kind: "chat" }, handoffId: "handoff-1" })
@@ -192,26 +195,11 @@ describe("RuntimeSupervisor planned replacement", () => {
     // A step parked on its children is running too: the shutdown pauses the workflow and only a resume continues it.
     expect(await readPlannedSessionContinuationAsync(asAsyncEventReadSurface(ctx.store), "waiting-workflow")).toEqual({ version: 3, target: { workflowId: "waiting-workflow", kind: "workflow" }, handoffId: "handoff-1" })
     expect(await readPlannedSessionContinuationAsync(asAsyncEventReadSurface(ctx.store), "running-child")).toEqual({ version: 3, target: { sessionId: "running-child", kind: "subagent" }, handoffId: "handoff-1", runId: "run-1" })
+    expect(await readPlannedSessionContinuationAsync(asAsyncEventReadSurface(ctx.store), "between-attempts")).toEqual({ version: 3, target: { workflowId: "between-attempts", kind: "workflow" }, handoffId: "handoff-1" })
+    expect(ctx.store.readInFlight("paused-step", PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND)).toEqual([])
     for (const untouched of ["asking-chat", "interrupted-chat", "finished-chat", "interrupted-workflow"]) {
       expect(ctx.store.readInFlight(untouched, PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND)).toEqual([])
     }
-    await supervisor.disposeAll()
-  })
-
-  test("a running workflow that prepares its next attempt keeps its row, and one whose step a person paused loses it", async () => {
-    const calls: string[] = []
-    // Between attempts a running workflow holds no worker: the cut finds no
-    // agent to interrupt while the next attempt's preparation runs.
-    const between = workflow("between-attempts", "streaming", false, calls, false)
-    // A person paused the step's only agent, so its worker is parked and the
-    // cut finds no running turn either.
-    const paused = workflow("paused-step", "streaming", false, calls, false, { interruption: () => "person" })
-    const supervisor = createRuntimeSupervisor(supervisorBaseDeps(ctx, storeWith(ctx, [between, paused])))
-
-    expect(await supervisor.interruptForReplacement("handoff-1")).toEqual([])
-    expect(calls.sort()).toEqual(["between-attempts", "paused-step"])
-    expect(await readPlannedSessionContinuationAsync(asAsyncEventReadSurface(ctx.store), "between-attempts")).toEqual({ version: 3, target: { workflowId: "between-attempts", kind: "workflow" }, handoffId: "handoff-1" })
-    expect(ctx.store.readInFlight("paused-step", PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND)).toEqual([])
     await supervisor.disposeAll()
   })
 

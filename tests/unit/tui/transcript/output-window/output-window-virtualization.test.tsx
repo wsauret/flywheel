@@ -65,12 +65,20 @@ describe("OutputWindow virtualization", () => {
       ? { kind, id, timestamp: 1, status: "completed", content: "DISCLOSED-BODY\nline two\nline three\nline four\nline five\nline six" }
       : kind === "system" ? { kind, id, timestamp: 1, message: "Review notice", mutationEvidence: fixture.evidence }
       : { kind, id, timestamp: 1, injected: true, pending: false, content: "Injected heading\n\nDISCLOSED-BODY" }
-    const blocks = [block("chosen"), ...Array.from({ length: 300 }, (_, i) => textBlock(`filler${i}`, `filler ${i}`)), block("untouched")]
+    // More than the viewport (16), overscan (120) and range rounding (32) together.
+    const blocks = [block("chosen"), ...Array.from({ length: 170 }, (_, i) => textBlock(`filler${i}`, `filler ${i}`)), block("untouched")]
     const disclosure = createBlockDisclosureChannel()
     const view = { ...transcriptOf(blocks), ...disclosure, mutationEvidence: () => fixture.reader }
-    const { result, scrollbox, setCommand } = await renderWindow(view, 16, 80, "workflow-agent", true)
+    const clock = new ManualClock()
+    const { result, scrollbox, setCommand } = await renderWindow(view, 16, 80, "workflow-agent", true, clock)
     let commandId = 0
-    const frames = async () => { for (let frame = 0; frame < 6; frame++) { await result.renderOnce(); await fixture.settle() } }
+    const frames = async () => {
+      await fixture.settle()
+      while (result.renderer.getSchedulerState().hasScheduledRender) {
+        await renderScheduledFrame(result, clock)
+        await fixture.settle()
+      }
+    }
     const navigate = async (type: "top" | "bottom") => { setCommand({ id: ++commandId, type }); await frames() }
     const header = kind === "thinking" ? "Thinking" : kind === "system" ? "Review notice" : "System"
     const assertOpen = (open: boolean) => {
@@ -112,7 +120,7 @@ describe("OutputWindow virtualization", () => {
   it.each(["up", "down"] as const)("settles collapsed diffs from their metadata pages and holds visible lines through %s wheel glide", async direction => {
     // Each edit renders about 29 rows. An open edit takes its rows from the previews in its
     // metadata page, so its height is final when the page settles and no glide reads patch bytes.
-    const { view, settle, patchReads, dispose } = await mutationTranscriptFixture(16)
+    const { view, settle, patchReads, dispose } = await mutationTranscriptFixture(10)
     for (const block of view.visibleRange()!.blocks) {
       if (block.kind === "tool") view.setDisclosure(`tool:${block.id}#body`, true)
     }
@@ -124,9 +132,9 @@ describe("OutputWindow virtualization", () => {
     // wall-clock render timer can slip an unchecked glide frame between checks.
     const frameClock = new ManualClock()
     const { result, scrollbox, setCommand } = await renderWindow(view, 24, 80, "workflow-agent", false, frameClock)
-    const tracked = () => {
+    const tracked = (lines: readonly string[]) => {
       const rows = new Map<string, number>()
-      for (const [row, line] of result.captureCharFrame().split("\n").entries()) {
+      for (const [row, line] of lines.entries()) {
         const key = /(MARKER-\d+|[-+](?:old|new) F\d+L\d+|Edit file\d+\.ts)/.exec(line)?.[0]
         if (key) rows.set(key, row)
       }
@@ -150,13 +158,14 @@ describe("OutputWindow virtualization", () => {
         setCommand({ id: 1, type: "top" })
         await paintUntilQuiet()
       }
-      let before = tracked()
+      let before = tracked(result.captureCharFrame().split("\n"))
       let comparisons = 0
       const unexpected: string[] = []
       const loadingInView: string[] = []
       const checkFrame = (step: number, frame: number, oldTop: number) => {
-        const after = tracked()
-        for (const [row, line] of result.captureCharFrame().split("\n").slice(0, 23).entries()) {
+        const lines = result.captureCharFrame().split("\n")
+        const after = tracked(lines)
+        for (const [row, line] of lines.slice(0, 23).entries()) {
           if (/Loading\.\.\.|More files\.\.\./.test(line)) loadingInView.push(`${step}:${frame} row ${row}`)
         }
         const rows = frame === 0 ? 2 : frame === 1 ? 1 : 0
@@ -371,7 +380,7 @@ describe("OutputWindow virtualization", () => {
     } finally { result.renderer.destroy() }
   })
 
-  it("mounts only the hydrated window rows plus two spacers; scrollHeight is total estimated rows", async () => {
+  it("mounts only hydrated rows with full transcript extent and destroys the frame hook on unmount", async () => {
     // A mid-transcript window: blocks 140..147 hydrated out of 300 total.
     const blocks = Array.from({ length: 8 }, (_, i) => textBlock(`b${140 + i}`, `row ${140 + i}`))
     const { view } = makeView(snapshot({
@@ -380,6 +389,7 @@ describe("OutputWindow virtualization", () => {
       window: windowOf({ startBlockIndex: 140, endBlockIndex: 147, hasBefore: true, hasAfter: true, estimatedRows: 8 }),
     }))
     const { scrollbox, result } = await renderWindow(view)
+    const frameHook = scrollbox.getChildren().at(-1)
     try {
       // Frame ticks apply the controller's initial mid-history anchor and let
       // mounted rows measure before the geometry assertions read it.
@@ -404,51 +414,14 @@ describe("OutputWindow virtualization", () => {
       const estimatedTranscriptRows = 300 * DEFAULT_ESTIMATE
       expect(scrollbox.scrollHeight).toBeGreaterThanOrEqual(estimatedTranscriptRows - blocks.length * (DEFAULT_ESTIMATE - 1))
       expect(scrollbox.scrollHeight).toBeLessThan(estimatedTranscriptRows + blocks.length * DEFAULT_ESTIMATE)
-      const frame = result.captureCharFrame()
-      expect(frame).not.toContain("row 0")
-      expect(frame).not.toContain("row 299")
+      expect(result.captureCharFrame()).toContain("row 140")
     } finally {
       result.renderer.destroy()
     }
+    expect(frameHook?.isDestroyed).toBe(true)
   })
 
-  it("keeps the focused semantic row at the same viewport position across an older-page prepend", async () => {
-    // Park mid-transcript at block 140, then prepend an older page (blocks 130..139).
-    // DEFAULT_ESTIMATE seeds unknown rows, but mounted rows can measure shorter;
-    // the invariant is semantic anchoring around block 140, not monotonic scrollTop.
-    const tail = Array.from({ length: 8 }, (_, i) => textBlock(`b${140 + i}`, `row ${140 + i}`))
-    const { view, set } = makeView(snapshot({
-      blocks: tail,
-      totalBlocks: 300,
-      window: windowOf({ startBlockIndex: 140, endBlockIndex: 147, hasBefore: true, hasAfter: true, estimatedRows: 8 }),
-    }))
-    const { scrollbox, result } = await renderWindow(view)
-    try {
-      // The mid-history window opens anchored at its head (block 140); a frame
-      // tick applies the controller's initial anchor.
-      const update = scrollFrameHook(scrollbox)
-      update(16)
-      await result.flush()
-      // Prepend a 10-block older page (130..139). Measuring those rows can shrink
-      // their DEFAULT_ESTIMATE extent, but the viewport must stay in the previously
-      // viewed neighborhood instead of jumping to the freshly prepended rows.
-      set(snapshot({
-        blocks: [...Array.from({ length: 10 }, (_, i) => textBlock(`b${130 + i}`, `row ${130 + i}`)), ...tail],
-        totalBlocks: 300,
-        window: windowOf({ startBlockIndex: 130, endBlockIndex: 147, hasBefore: true, hasAfter: true, estimatedRows: 18 }),
-      }))
-      await result.flush()
-      update(16)
-      await result.flush()
-      const frame = result.captureCharFrame()
-      expect(frame).not.toContain("row 130")
-      expect(frame).toContain("row 140")
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
-  it("captures a user scroll during prepend settle before the next re-anchor", async () => {
+  it("holds the focused row through an older prepend and respects a wheel step during settling", async () => {
     const tail = Array.from({ length: 8 }, (_, i) => textBlock(`b${140 + i}`, `row ${140 + i}`))
     const older = Array.from({ length: 10 }, (_, i) => textBlock(`b${130 + i}`, `row ${130 + i}`))
     const { view, set } = makeView(snapshot({
@@ -469,8 +442,9 @@ describe("OutputWindow virtualization", () => {
       }))
       await result.flush()
       update(16)
-      // A wheel input DURING the prepend settle: intent arrives through the
-      // input path (ownership inversion) and must survive later re-anchors.
+      const frame = result.captureCharFrame()
+      expect(frame).not.toContain("row 130")
+      expect(frame).toContain("row 140")
       const beforeWheel = scrollbox.scrollTop
       await result.mockMouse.scroll(2, 2, "down")
       update(16) // wheel input applies on the next frame
@@ -572,7 +546,7 @@ describe("OutputWindow virtualization", () => {
     expect(projection.zeroHeightBlockIndices).toEqual([21, 22])
   })
 
-  it("drag-selects across mounted window rows but cannot start spanning spacer to spacer", async () => {
+  it("drag-selects across mounted rows in a partially loaded window", async () => {
     const blocks = Array.from({ length: 6 }, (_, i) => textBlock(`b${140 + i}`, `selectable ${140 + i}`))
     const { view } = makeView(snapshot({
       blocks,
@@ -588,13 +562,9 @@ describe("OutputWindow virtualization", () => {
       update(16)
       await result.flush()
       // Drag from column 2 (past the left gutter inset) across the mounted rows.
-      // Selection spans only the hydrated window -- the spacer gaps are
-      // selectable={false}, so a drag cannot smear block 0 onto block 299.
       await result.mockMouse.drag(2, 0, 30, 5)
       const selected = result.renderer.getSelection()?.getSelectedText() ?? ""
-      expect(selected).toContain("selectable 14")
-      expect(selected).not.toContain("row 0")
-      expect(selected).not.toContain("row 299")
+      expect(new Set(selected.match(/selectable 14\d/g)).size).toBeGreaterThan(1)
     } finally {
       result.renderer.destroy()
     }
@@ -650,18 +620,6 @@ describe("OutputWindow virtualization", () => {
     } finally {
       result.renderer.destroy()
     }
-  })
-
-  it("removes the scroll frame hook on unmount", async () => {
-    // OutputWindow keeps a frame hook node as the scrollbox's last child. On
-    // teardown it must destroy it, so the hook never outlives the component.
-    const blocks = Array.from({ length: 4 }, (_, i) => textBlock(`b${i}`, `row ${i}`))
-    const { view } = makeView(snapshot({ blocks, totalBlocks: 4, window: windowOf({ endBlockIndex: 3, estimatedRows: 4 }) }))
-    const { scrollbox, result } = await renderWindow(view)
-    scrollFrameHook(scrollbox)
-    const frameHook = scrollbox.getChildren().at(-1)
-    result.renderer.destroy()
-    expect(frameHook?.isDestroyed).toBe(true)
   })
 
   it("holds the eager mount until hydration reaches the head, then virtualizes", async () => {

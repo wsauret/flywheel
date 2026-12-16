@@ -96,23 +96,6 @@ describe("auth modal list keybindings", () => {
     })
   })
 
-  it("nests account rows after a provider has a second subscription", () => {
-    createRoot((dispose) => {
-      const accounts = [
-        { instanceId: "account-1", accountCorrelationId: "opaque-account-1", identity: "one@example.com", displayLabel: "one@example.com", expired: false, source: "oauth" as const },
-        { instanceId: "account-2", accountCorrelationId: "opaque-account-2", identity: "two@example.com", displayLabel: "two@example.com", expired: false, source: "oauth" as const },
-      ]
-      const { modal, modals } = createModal([{ providerId: "chatgpt", kind: "subscription", source: "oauth", expired: false, modelCapable: true, loginMethod: "browser-auth", statusRank: 60, group: "model", displayName: "ChatGPT", accounts }])
-      modal.openAuthModal()
-
-      expect(modal.authRows().flatMap((row) => row.kind === "account" ? [row.account.instanceId] : [])).toEqual(["account-1", "account-2"])
-      while (modal.authRows()[modal.authModalCursor()]?.kind !== "account") modals.input({ name: "down" })
-      modals.input({ name: "r" })
-      expect(modal.authView()).toMatchObject({ kind: "rename-input", instanceId: "account-1" })
-      dispose()
-    })
-  })
-
   it("offers no rename for an account of an external login, from the list or from its settings", () => {
     createRoot((dispose) => {
       const accounts = [
@@ -134,65 +117,33 @@ describe("auth modal list keybindings", () => {
     })
   })
 
-  it("d inside the api-key editor types into the draft instead of disconnecting", () => {
+  it("edits a key without disconnecting and clears undo history on return to the provider", () => {
     createRoot((dispose) => {
       const { modal, modals, sent } = createModal([{ providerId: "anthropic_api", kind: "singleton", source: "unconfigured", expired: false, modelCapable: true, loginMethod: "api-key", statusRank: 10, group: "model", displayName: "Anthropic", accounts: [] }])
       modal.openAuthModal()
       modals.input({ name: "down" })
-      modals.input({ name: "return" })
-      expect(modal.authView().kind).toBe("api-key-input")
-      modals.input({ name: "d", sequence: "d" })
-      expect(modal.apiKeyDraft()).toBe("d")
-      expect(sent("auth.account.disconnect")).toEqual([])
-      dispose()
-    })
-  })
-
-  it("returns from a cancelled API key entry to the provider row it opened from", () => {
-    createRoot((dispose) => {
-      const { modal, modals } = createModal([{ providerId: "anthropic_api", kind: "singleton", source: "unconfigured", expired: false, modelCapable: true, loginMethod: "api-key", statusRank: 10, group: "model", displayName: "Anthropic", accounts: [] }])
-      modal.openAuthModal()
-      modals.input({ name: "down" })
       const providerRow = modal.authModalCursor()
       expect(modal.authRows()[providerRow]).toMatchObject({ kind: "provider", option: { id: "anthropic_api" } })
+      modals.input({ name: "d" })
+      expect(modal.disconnectConfirmation()).toBeUndefined()
       modals.input({ name: "return" })
       expect(modal.authView().kind).toBe("api-key-input")
-      modals.input({ name: "escape" })
-      expect(modal.authView().kind).toBe("list")
-      expect(modal.authModalCursor()).toBe(providerRow)
-      dispose()
-    })
-  })
-
-  it("uses selection editing and clears API key state before the next input", () => {
-    createRoot((dispose) => {
-      const { modal, modals } = createModal([{ providerId: "anthropic_api", kind: "singleton", source: "unconfigured", expired: false, modelCapable: true, loginMethod: "api-key", statusRank: 10, group: "model", displayName: "Anthropic", accounts: [] }])
-      modal.openAuthModal()
-      modals.input({ name: "down" })
-      modals.input({ name: "return" })
       for (const char of "abcd") modals.input({ name: char, sequence: char })
+      expect(modal.apiKeyDraft()).toBe("abcd")
+      expect(sent("auth.account.disconnect")).toEqual([])
       modals.input({ name: "left", shift: true })
       modals.input({ name: "left", shift: true })
       modals.input({ name: "x", sequence: "x" })
-      expect(modal.apiKeyDraft().length).toBe(3)
+      expect(modal.apiKeyDraft()).toBe("abx")
 
       modals.input({ name: "escape" })
-      expect(modal.apiKeyDraft().length).toBe(0)
-      modals.input({ name: "down" })
+      expect(modal.authView().kind).toBe("list")
+      expect(modal.authModalCursor()).toBe(providerRow)
+      expect(modal.apiKeyDraft()).toBe("")
       modals.input({ name: "return" })
+      expect(modal.authView().kind).toBe("api-key-input")
       modals.input({ name: "z", ctrl: true })
-      expect(modal.apiKeyDraft().length).toBe(0)
-      dispose()
-    })
-  })
-
-  it("d on an unconfigured provider is a no-op", () => {
-    createRoot((dispose) => {
-      const { modal, modals, sent } = createModal([{ providerId: "chatgpt", kind: "subscription", source: "unconfigured", expired: false, modelCapable: true, loginMethod: "browser-auth", statusRank: 60, group: "model", displayName: "ChatGPT", accounts: [] }])
-      modal.openAuthModal()
-      modals.input({ name: "down" })
-      modals.input({ name: "d" })
-      expect(sent("auth.account.disconnect")).toEqual([])
+      expect(modal.apiKeyDraft()).toBe("")
       dispose()
     })
   })
@@ -218,23 +169,6 @@ describe("auth modal list keybindings", () => {
       dispose()
     })
   })
-  it("confirms deletion for a real profile and dispatches the delete mutation", async () => {
-    await createRoot(async (dispose) => {
-      const { modal, modals, dispatch, showToast } = createModal([], "work")
-      modal.openAuthModal()
-      modals.input({ name: "d" })
-      expect(modal.authView()).toMatchObject({ kind: "profile-delete-confirmation", choice: "cancel" })
-      await Bun.sleep(0)
-      modals.input({ name: "left" })
-      modals.input({ name: "enter" })
-      await Bun.sleep(0)
-      expect(dispatch).toHaveBeenCalledWith({ type: "auth.profile.delete", scope: { kind: "defaults" }, id: "work", successorId: "default" })
-      expect(showToast).toHaveBeenCalledWith({ message: "Profile Work deleted", variant: "success" })
-      expect(modal.authView()).toEqual({ kind: "list" })
-      dispose()
-    })
-  })
-
   it("does not offer deletion for an unavailable session profile", async () => {
     await createRoot(async (dispose) => {
       const { modal, modals, dispatch } = createModal([], "work", false)
@@ -287,21 +221,31 @@ describe("auth modal list keybindings", () => {
       dispose()
     })
   })
-  it("retries a failed deletion preview and defaults back to Cancel", async () => {
+  it("resets to Cancel after a preview retry and deletes with the automatic successor on confirmation", async () => {
     await createRoot(async (dispose) => {
-      const { modal, modals, dispatch, deletionQuery } = createModal([], "work")
-      deletionQuery.mockRejectedValueOnce(new Error("preview unavailable"))
-      modal.openAuthModal()
-      modals.input({ name: "d" })
-      await Bun.sleep(0)
-      expect(modal.authView()).toMatchObject({ phase: "preview-error", error: "preview unavailable", choice: "cancel" })
-      modals.input({ name: "tab" })
-      modals.input({ name: "enter" })
-      await Bun.sleep(0)
-      expect(modal.authView()).toMatchObject({ phase: "ready", choice: "cancel" })
-      expect(deletionQuery).toHaveBeenCalledTimes(2)
-      expect(dispatch).not.toHaveBeenCalled()
-      dispose()
+      try {
+        const { modal, modals, dispatch, deletionQuery, showToast } = createModal([], "work")
+        deletionQuery.mockRejectedValueOnce(new Error("preview unavailable"))
+        modal.openAuthModal()
+        modals.input({ name: "d" })
+        expect(modal.authView()).toMatchObject({ kind: "profile-delete-confirmation", choice: "cancel" })
+        await Bun.sleep(0)
+        expect(modal.authView()).toMatchObject({ phase: "preview-error", error: "preview unavailable", choice: "cancel" })
+        modals.input({ name: "tab" })
+        modals.input({ name: "enter" })
+        await Bun.sleep(0)
+        expect(modal.authView()).toMatchObject({ phase: "ready", choice: "cancel" })
+        expect(deletionQuery).toHaveBeenCalledTimes(2)
+        expect(dispatch).not.toHaveBeenCalled()
+        modals.input({ name: "left" })
+        modals.input({ name: "enter" })
+        await Bun.sleep(0)
+        expect(dispatch).toHaveBeenCalledWith({ type: "auth.profile.delete", scope: { kind: "defaults" }, id: "work", successorId: "default" })
+        expect(showToast).toHaveBeenCalledWith({ message: "Profile Work deleted", variant: "success" })
+        expect(modal.authView()).toEqual({ kind: "list" })
+      } finally {
+        dispose()
+      }
     })
   })
 })

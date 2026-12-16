@@ -93,36 +93,28 @@ test("an answered question shows the image of the choice the person picked in a 
 })
 
 test("shell rows show the live tail over restored bodies until settled output replaces it", () => {
-  for (const status of ["pending", "completed"] as const) {
-    for (const background of [undefined, false, true]) {
-      const row = tool({
-        name: "bash",
-        fileChangeKind: undefined,
-        status,
-        ...(background === undefined ? {} : { background }),
-        content: "Running in background as managed process",
-      })
-      const live = renderBlock(row, {
-        streaming: { content: "latest command output" },
-        body: { blockId: `tool:${row.id}`, content: "old hydrated output" },
-        processStatus: {
-          activeBackgroundCommands: [{ id: "process-1", toolUseId: row.id, description: "Shell", startedAtMs: 0 }],
-          activeForegroundBashToolCallIds: [],
-        },
-      })
-      assert.ok(live.includes("latest command output"))
-      assert.ok(!live.includes("Running in background as managed process"))
-      assert.ok(!live.includes("old hydrated output"))
-      assert.match(live, /marker-dot live/)
-      assert.match(live, />Stop</)
-      assert.doesNotMatch(live, />Detach</)
-
-      const settled = renderBlock({ ...row, status: "completed", content: "finished command output" })
-      assert.ok(settled.includes("finished command output"))
-      assert.ok(!settled.includes("latest command output"))
-      assert.doesNotMatch(settled, /marker-dot live|>Stop<|>Detach</)
-    }
+  const row = tool({ name: "bash", fileChangeKind: undefined, content: "Running in background as managed process" })
+  for (const state of [{ status: "pending" }, { status: "completed", background: true }, { status: "completed", background: false }] as const) {
+    const live = renderBlock({ ...row, ...state }, {
+      streaming: { content: "latest command output" },
+      body: { blockId: `tool:${row.id}`, content: "old hydrated output" },
+      processStatus: {
+        activeBackgroundCommands: [{ id: "process-1", toolUseId: row.id, description: "Shell", startedAtMs: 0 }],
+        activeForegroundBashToolCallIds: [],
+      },
+    })
+    assert.ok(live.includes("latest command output"))
+    assert.ok(!live.includes("Running in background as managed process"))
+    assert.ok(!live.includes("old hydrated output"))
+    assert.match(live, /marker-dot live/)
+    assert.match(live, />Stop</)
+    assert.doesNotMatch(live, />Detach</)
   }
+
+  const settled = renderBlock({ ...row, status: "completed", background: true, content: "finished command output" })
+  assert.ok(settled.includes("finished command output"))
+  assert.ok(!settled.includes("latest command output"))
+  assert.doesNotMatch(settled, /marker-dot live|>Stop<|>Detach</)
 })
 
 test("saved questions and answers share a wrapping text region beside their bullet", async () => {
@@ -182,6 +174,11 @@ describe("running work reads as running", () => {
         : { ...base, status }, { reopened: true })
       assert.match(html, /Open this run&#39;s own session|Open this run's own session/)
       assert.doesNotMatch(html.slice(0, html.indexOf("</button>")), /disclosure static|aria-expanded=/)
+      assert.doesNotMatch(html, /<button[^>]*disabled/)
+      assert.match(html, /marker-dot/)
+      assert.equal(html.includes("marker-dot live"), status === "active", status)
+      assert.ok(html.indexOf("marker-dot") < html.indexOf("Explorer retry"))
+      assert.match(html, /Inspect files[\s\S]*class="agent-open">\u2197 Open<\/span>/)
       assert.match(html, /Explorer retry/)
       assert.match(html, /test-model/)
       assert.match(html, /5 operations/)
@@ -200,7 +197,6 @@ describe("running work reads as running", () => {
         assert.ok(episodeCorner)
         assert.doesNotMatch(episode, /class="workflow-card-time"/)
         assert.equal(textOf(episodeCorner), " · 12s")
-        assert.match(html, /marker-dot live/)
         assert.match(html, /subagent-line/)
         assert.doesNotMatch(html, /agent-activity-preview|operation-[0-4]/)
       }
@@ -302,34 +298,6 @@ describe("running work reads as running", () => {
     }
   })
 
-  test("a linked subagent keeps its activity marker before its label and its open arrow after the summary", () => {
-    for (const status of ["active", "completed"] as const) {
-      const html = renderBlock({
-        kind: "agentGroup",
-        id: "agent-1",
-        toolUseId: "tu-1",
-        containerKind: "subagent",
-        label: "Explorer",
-        description: "Find the fold",
-        status,
-        linkUri: "flywheel://session/child-1",
-        children: [],
-        totalToolCount: 0,
-        timestamp: Date.now(),
-        activeStartedAt: Date.now(),
-        model: "gpt-6-astra high",
-      })
-      assert.doesNotMatch(html, /<button[^>]*disabled/)
-      assert.match(html, /marker-dot/)
-      if (status === "active") assert.match(html, /marker-dot live/)
-      else assert.doesNotMatch(html, /marker-dot live/)
-      assert.doesNotMatch(html, /<button class="disclosure[^>]*aria-expanded=/)
-      assert.ok(html.indexOf("marker-dot") < html.indexOf("Explorer"))
-      assert.ok(html.indexOf("\u2197") > html.indexOf("Find the fold"))
-      assert.match(html, /class="agent-open">\u2197 Open<\/span>/)
-    }
-  })
-
   test("a linked subagent draws its server-selected activity, not child tool rows or the parent's processes", () => {
     const card: FrontendOutputBlock = {
       kind: "agentGroup", id: "agent-1", toolUseId: "tu-1", containerKind: "subagent", label: "Implementer", description: "Generate",
@@ -350,23 +318,6 @@ describe("running work reads as running", () => {
       assert.doesNotMatch(settled, /bash command is running/)
       assert.doesNotMatch(settled, /live-time inline-time/)
     }
-  })
-
-  test("a subagent a person canceled reads Canceled, apart from one its parent canceled, not as an error", () => {
-    const card = (status: "stopped" | "cancelled") => renderBlock({
-      kind: "agentGroup",
-      id: "agent-1",
-      toolUseId: "tu-1",
-      containerKind: "subagent",
-      label: "Explorer",
-      description: "Find the fold",
-      status,
-      children: [],
-      totalToolCount: 0,
-      timestamp: Date.now(),
-    })
-    assert.match(textOf(card("stopped")), /–Canceled$/)
-    assert.match(textOf(card("cancelled")), /–Canceled by the parent$/)
   })
 
   test("a linked subagent card shows the child's current model and effort", () => {
@@ -424,8 +375,9 @@ describe("compact read rows", () => {
     const html = renderCompactRow(run, () => {})
     assert.match(html, /<button[^>]+class="tool-file-link"[^>]*>a\.ts<\/button>, <button[^>]+class="tool-file-link"[^>]*>b\.ts</)
     assert.doesNotMatch(html, /tabindex="0"/)
-    assert.match(renderCompactRow(run), /tabindex="0"/)
-    assert.doesNotMatch(renderCompactRow(run), /tool-file-link/)
+    const withoutEditor = renderCompactRow(run)
+    assert.match(withoutEditor, /tabindex="0"/)
+    assert.doesNotMatch(withoutEditor, /tool-file-link/)
   })
 })
 
@@ -546,25 +498,24 @@ test("a message from another session names its sender above the text and the per
   assert.doesNotMatch(own, /from-session/)
 })
 
-for (const relation of ["child", "sibling", "other"] as const) test(`a received ${relation} message uses a collapsed tool disclosure, with its words behind the arrow`, () => {
+for (const relation of ["child", "other"] as const) test(`a received ${relation} message uses a collapsed tool disclosure, with its words behind the arrow`, () => {
   const block = {
-    kind: "userMessage" as const, id: "received", content: "Use main.ts", timestamp: 1, pending: false, injected: false,
+    kind: "userMessage" as const, id: "received", imageCount: 1, content: "Use main.ts", timestamp: 1, pending: false, injected: false,
     from: { sessionId: "sender", name: "Trace message rendering", relation, ...(relation === "other" ? {} : { typeLabel: "Explorer" }), personWords: "keep the tests green" },
   }
-  const closed = renderBlock(block, { collapsed: true })
+  const body = { blockId: "received", images: [{ mediaType: "image/png", data: "iVBORw0KGgo=" }] }
+  const closed = renderBlock(block, { collapsed: true, body })
   assert.match(closed, /aria-expanded="false"/)
   assert.ok(textOf(closed).includes(relation === "other" ? "Message fromTrace message rendering" : "Message fromExplorer · Trace message rendering"), closed)
   assert.ok(!closed.includes("Use main.ts"), closed)
   assert.doesNotMatch(closed, /from-session/)
-  const opened = renderBlock(block)
+  const opened = renderBlock(block, { body })
   assert.match(opened, /aria-expanded="true"/)
   assert.ok(opened.includes("Use main.ts"), opened)
   assert.ok(opened.includes("keep the tests green"), opened)
   // The images of the message show behind the same arrow, once their body is hydrated (PI-INTERACTION-193).
-  const withImages = { ...block, imageCount: 1 }
-  const body = { blockId: "received", images: [{ mediaType: "image/png", data: "iVBORw0KGgo=" }] }
-  assert.ok(!renderBlock(withImages, { collapsed: true, body }).includes("data:image/png;base64,iVBORw0KGgo="))
-  assert.ok(renderBlock(withImages, { body }).includes("data:image/png;base64,iVBORw0KGgo="))
+  assert.ok(!closed.includes("data:image/png;base64,iVBORw0KGgo="))
+  assert.ok(opened.includes("data:image/png;base64,iVBORw0KGgo="))
 })
 
 test("a Message to row opens the sent words without a delivery receipt", () => {

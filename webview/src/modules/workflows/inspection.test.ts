@@ -191,17 +191,19 @@ test("a resident transcript card retains detail across demand changes and releas
     expect(reads).toEqual(["workflowDetail", "workflowViewSnapshot", "workflowLiveSnapshot"])
     expect(listeners.size).toBe(1)
     defer = true
+    const held = { detail, view: populated, live: agents }
     for (const first of ["workflowLiveSnapshot", "workflowViewSnapshot"]) {
       const beforeResume = publications.length
+      resumed.clear()
       card.update({ kind: "card", status: "active", hasChoices: false })
       await settle()
-      resumed.get(first)?.(2, true)
-      await settle()
-      expect(publications.slice(beforeResume)).toEqual(Array.from({ length: publications.length - beforeResume }, () => ({ detail, view: populated, live: agents })))
       const second = first === "workflowViewSnapshot" ? "workflowLiveSnapshot" : "workflowViewSnapshot"
-      resumed.get(second)?.(2, true)
+      resumed.get(first)!(2, true)
       await settle()
-      expect(publications.at(-1)).toEqual({ detail, view: populated, live: agents })
+      expect(publications.slice(beforeResume)).toEqual([held, held])
+      resumed.get(second)!(2, true)
+      await settle()
+      expect(publications.slice(beforeResume + 2)).toEqual([held])
       card.update({ kind: "card", status: "paused", hasChoices: false })
     }
     card.update({ kind: "card", status: "active", hasChoices: false })

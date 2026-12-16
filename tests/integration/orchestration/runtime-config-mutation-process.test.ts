@@ -54,7 +54,8 @@ describe("cross-process runtime config mutation", () => {
     const text = readFileSync(configPath, "utf8")
     expect(text).toContain("show_thinking = true")
     expect(text).toContain('diff_colors = "standard"')
-    expect(results.every((result) => result.text?.includes("show_thinking = true") || result.text?.includes('diff_colors = "standard"'))).toBe(true)
+    expect(results[0].text).toContain("show_thinking = true")
+    expect(results[1].text).toContain('diff_colors = "standard"')
   })
 
   it("allows exactly one mutation for the same expected field value", async () => {

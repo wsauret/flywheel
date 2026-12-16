@@ -3,21 +3,15 @@ import { Schema } from "effect";
 import { diagnosticDetail, errorDetail, errorMessage } from "../../../../src/infra/diagnostics/error-message.js";
 
 describe("errorMessage", () => {
-  it("redacts recognized provider credentials from error messages", () => {
+  it("redacts provider credentials but preserves actionable environment variable names", () => {
     const secret = ["sk", "proj", "aB3".repeat(12)].join("-");
     const message = errorMessage(
       new Error(
-        `401 Incorrect API key provided: ${secret}. Check your configuration.`,
+        `401 Incorrect API key provided: ${secret}. Check OPENAI_API_KEY.`,
       ),
     );
 
-    expect(message).toBe("401 Incorrect API key provided: [redacted secret]. Check your configuration.");
-  });
-
-  it("preserves actionable environment variable names", () => {
-    expect(errorMessage(new Error("OPENAI_API_KEY environment variable is required"))).toBe(
-      "OPENAI_API_KEY environment variable is required",
-    );
+    expect(message).toBe("401 Incorrect API key provided: [redacted secret]. Check OPENAI_API_KEY.");
   });
 
   it("falls back to the error name when the message is empty (never a blank toast)", () => {
@@ -30,10 +24,6 @@ describe("errorMessage", () => {
   });
 
   it("appends the cause chain when the message alone does not carry it", () => {
-    const cause = new Error("Failed to start server. Is port 41000 in use?");
-    expect(errorMessage(new Error("An error occurred during Open", { cause }))).toBe(
-      "An error occurred during Open: Failed to start server. Is port 41000 in use?",
-    );
     expect(errorMessage(new Error("connect failed: refused", { cause: new Error("refused") }))).toBe("connect failed: refused");
     expect(errorMessage(new Error("outer", { cause: new Error("middle", { cause: "inner text" }) }))).toBe("outer: middle: inner text");
   });
@@ -43,11 +33,12 @@ describe("errorMessage", () => {
   // only that message cannot say what blocked the stop.
   it("names each member of an aggregate failure that its message does not already carry", () => {
     const members = [new Error("unknown fact tool.result.recorded@4; not registered"), new Error("auth admission closed")];
-    expect(errorMessage(new AggregateError(members, "runtime supervisor disposal failed"))).toBe(
+    const failure = new AggregateError(members, "runtime supervisor disposal failed");
+    expect(errorMessage(failure)).toBe(
       "runtime supervisor disposal failed: unknown fact tool.result.recorded@4; not registered; auth admission closed",
     );
     expect(errorMessage(new AggregateError([new Error("disk full")], "write failed: disk full"))).toBe("write failed: disk full");
-    expect(errorDetail(new AggregateError(members, "runtime supervisor disposal failed")).errors?.map((member) => member.message)).toEqual([
+    expect(errorDetail(failure).errors?.map((member) => member.message)).toEqual([
       "unknown fact tool.result.recorded@4; not registered",
       "auth admission closed",
     ]);

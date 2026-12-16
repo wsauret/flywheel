@@ -16,7 +16,7 @@ const tempDir = temporaryDirectories()
 let store: LocalSqliteEventStore
 let writer: SessionFactWriter
 let config: MemoryStoreConfig
-let instructions: AgentInstructionSet
+const instructions: AgentInstructionSet = { text: "# AGENTS.md\n\nKeep commits small.", labels: ["AGENTS.md"], userGlobalText: "" }
 
 beforeEach(() => {
   const root = tempDir("memory-curation-apply-")
@@ -33,7 +33,6 @@ beforeEach(() => {
     { content: "Release notes come from commits.", protected: false },
   ] }))
   config = createMemoryStoreConfig(project, home)
-  instructions = { text: "# AGENTS.md\n\nKeep commits small.", labels: ["AGENTS.md"], userGlobalText: "" }
 })
 
 afterEach(() => {
@@ -74,16 +73,18 @@ const entries = (target: "project" | "global"): string[] => {
 }
 
 describe("applyMemoryCuration", () => {
-  it("applies only the chosen operations to the exact entries the proposal named", async () => {
+  it("merges only the chosen entries and preserves unrelated edits since the proposal", async () => {
     const id = await proposal([
       { op: "merge", entries: ["p1", "p2"], content: "Run unit tests with bun test.", reason: "Same fact." },
       { op: "delete", entry: "p4", reason: "Stale." },
     ])
 
+    await applyMemoryBatch(config, "project", [{ action: "replace", oldText: "Prefers short replies.", content: "Prefers very short replies." }])
+
     const result = await applyMemoryCuration(deps(), { proposalId: id, chosen: [1] })
 
     expect(result).toEqual({ kind: "applied", written: ["project"], leftInMemory: [] })
-    expect(entries("project")).toEqual(["Run unit tests with bun test.", "Prefers short replies.", "Release notes come from commits."])
+    expect(entries("project")).toEqual(["Run unit tests with bun test.", "Prefers very short replies.", "Release notes come from commits."])
   })
 
   it("adds a moved entry to the other store before it removes it", async () => {
@@ -121,15 +122,6 @@ describe("applyMemoryCuration", () => {
     expect(await applyMemoryCuration(probe, { proposalId: id, chosen: [1, 2], moved: [1] })).toEqual({ kind: "applied", written: ["global"], leftInMemory: [] })
     expect(probe.writes).toEqual(["global:remove,replace"])
     expect(entries("global")).toEqual(["Prefers short, direct replies in chat."])
-  })
-
-  it("applies the chosen operations when other entries and the instructions changed since the proposal", async () => {
-    const id = await proposal([{ op: "delete", entry: "p4", reason: "Stale." }])
-    instructions = { ...instructions, text: `${instructions.text}\nNew rule.` }
-    await applyMemoryBatch(config, "project", [{ action: "replace", oldText: "Prefers short replies.", content: "Prefers very short replies." }])
-
-    expect(await applyMemoryCuration(deps(), { proposalId: id, chosen: [1] })).toEqual({ kind: "applied", written: ["project"], leftInMemory: [] })
-    expect(entries("project")).toEqual(["Run bun test for unit tests.", "Unit tests run with bun.", "Prefers very short replies."])
   })
 
   it("applies nothing when a chosen entry changed since the proposal", async () => {

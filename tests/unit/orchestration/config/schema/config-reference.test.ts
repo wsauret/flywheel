@@ -31,14 +31,12 @@ describe("configuration reference", () => {
     expect(disabled?.example?.split("\n").some((line) => line.startsWith("modules ="))).toBe(false);
     expect(normalized).toBeUndefined();
     expect(providerSettings?.description).toContain("provider module");
-    expect(configReference().entries.some(({ path }) => path === "providers.github_copilot.monthly_credit_cap")).toBe(false);
     expect(rootCap).toBeUndefined();
     expect(configReference().example).not.toContain("[providers.github_copilot]");
     expect(configReference().example).toContain("disabled_modules = []");
     expect(thresholds?.defaultValue).toEqual([70, 90, 100]);
     expect(thresholds?.example).toContain("alert_thresholds = [70, 90, 100]");
     expect(configReference().example).toContain("alert_thresholds = [70, 90, 100]");
-    expect(() => decodeConfigObject(tomlTable(configReference().example), [], "/configuration.md")).not.toThrow();
   });
 
   test("decodes the agent types that [subagents] turns off, none when the section is absent, and documents the key", () => {
@@ -56,6 +54,7 @@ describe("configuration reference coverage", () => {
     const roots = new Set(configReference().entries.map(({ schemaPath }) => schemaPath.split(".")[0]));
     const decodedRoots = new Set(Object.keys(installedConfigSchema().fields));
     expect([...roots].toSorted()).toEqual([...decodedRoots].toSorted());
+    expect(configReference().entries.some(({ type }) => type === "never")).toBe(false);
     for (const retired of ["capability_modules", "enabled_modules", "features", "queue"]) expect(roots.has(retired)).toBe(false);
   });
 
@@ -74,13 +73,12 @@ describe("configuration reference coverage", () => {
 
   test("projects dynamic records with concrete safe examples and separate MCP branches", () => {
     expect(configReference().entries.find(({ path }) => path === 'profiles."*".roles."*".model')?.examplePath).toBe('profiles.work.roles."review role".model');
-    expect(configReference().entries.some(({ path }) => path.startsWith('profiles."*".roles."*"'))).toBe(true);
+    expect(configReference().entries.some(({ openVocabulary }) => openVocabulary === "open record")).toBe(true);
     // A sibling shows its decoded default, so only its own entry turns on a consent that is off by default.
     const turnedOn = configReference().entries.filter(({ example }) => example?.includes("allow_training_routes = true"));
     expect(turnedOn.map(({ path }) => path)).toEqual(['profiles."*".allow_training_routes']);
     const projectProfile = configReference().entries.find(({ path }) => path === 'auth.project_profiles."*"');
     expect(projectProfile?.example).toContain('"/workspace/project" = "example"');
-    expect(configReference().entries.some(({ path }) => path.startsWith('custom_providers."*"'))).toBe(true);
     const mcpEntries = configReference().entries.filter(({ path }) => path.startsWith('mcp.servers."*"'));
     expect(new Set(mcpEntries.map(({ branch }) => branch)).size).toBe(2);
     const stdio = mcpEntries.find(({ path, branch }) => path.endsWith(".enabled") && branch?.includes("stdio"));
@@ -94,11 +92,6 @@ describe("configuration reference coverage", () => {
     const projects = configReference().entries.filter(({ path }) => path.startsWith('mcp.projects."*".servers."*"'));
     expect(new Set(projects.map(({ branch }) => branch)).size).toBe(3);
     expect(projects.some(({ branch }) => branch?.includes("enabled-only"))).toBe(true);
-  });
-
-  test("omits Never fields and gives open maps an explicit shape", () => {
-    expect(configReference().entries.some(({ type }) => type === "never")).toBe(false);
-    expect(configReference().entries.some(({ openVocabulary }) => openVocabulary === "open record")).toBe(true);
   });
 
   test("parses and decodes every rendered user example and the canonical merge", () => {

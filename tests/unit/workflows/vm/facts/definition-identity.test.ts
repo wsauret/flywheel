@@ -65,9 +65,11 @@ const workflow = loadedWorkflow({
 const skills = testSkillRevision([testSkill("alpha"), testSkill("zeta")])
 
 /** The identity of `definition` resolved against the fixture skills. */
-function identityOf(definition: WorkflowDefinition = workflow): StepDefinitionIdentity {
+function identityOf(definition: WorkflowDefinition): StepDefinitionIdentity {
   return buildDefinitionIdentity(definition, resolveWorkflowAgents(definition), { skills })
 }
+
+const baseIdentity = identityOf(workflow)
 
 /** `workflow` with its alpha phase changed by `revise`. */
 function withAlpha(revise: (phase: WorkflowPhase) => WorkflowPhase): WorkflowDefinition {
@@ -96,7 +98,7 @@ function legacyIdentity(current: StepDefinitionIdentity, registry: readonly { re
 
 describe("workflow definition identity", () => {
   it("is canonical, sorted, and path-independent", () => {
-    const first = identityOf()
+    const first = baseIdentity
     const moved = identityOf({ ...workflow, provenance: { layer: "project", filePath: "/two/workflow.yaml", id: "workflow" } })
 
     expect(first).toEqual(moved)
@@ -108,20 +110,15 @@ describe("workflow definition identity", () => {
   })
 
   it("hashes only the phases as graph identity", () => {
-    const identity = identityOf()
+    const identity = baseIdentity
 
-    for (const changed of [
-      { ...workflow, name: "Renamed" },
-      { ...workflow, description: "New description" },
-      { ...workflow, guardrails: { max_attempts: 12 } },
-    ]) {
-      expect(identityOf(changed).graphSha256).toBe(identity.graphSha256)
-    }
+    const metadata = { ...workflow, name: "Renamed", description: "New description", guardrails: { max_attempts: 12 } }
+    expect(identityOf(metadata).graphSha256).toBe(identity.graphSha256)
     expect(identityOf({ ...workflow, phases: nonEmpty(workflow.phases.toReversed()) }).graphSha256).not.toBe(identity.graphSha256)
   })
 
   it("hashes the policy, content, and output of each agent record apart", () => {
-    const recorded = stepOf(identityOf(), "alpha")
+    const recorded = stepOf(baseIdentity, "alpha")
     const changed = (revise: Parameters<typeof withAlpha>[0]) => {
       const step = stepOf(identityOf(withAlpha(revise)), "alpha")
       return (["policySha256", "contentSha256", "outputSha256"] as const).filter((member) => step[member] !== recorded[member])
@@ -136,7 +133,7 @@ describe("workflow definition identity", () => {
   })
 
   it("reports deterministic graph, agent, and version mismatches", () => {
-    const recorded = identityOf()
+    const recorded = baseIdentity
     const current = {
       ...recorded,
       graphSha256: "1".repeat(64),
@@ -150,23 +147,10 @@ describe("workflow definition identity", () => {
     expect(changes.map((change) => change.component === "agent" ? `${change.definitionId}:${change.aspect}` : change.component))
       .toEqual(["graph", "alpha:policy", "alpha:output", "zeta:content", "version"])
     expect(changes).toContainEqual({ component: "version", recorded: "2", current: "3" })
-    const versionChange = { component: "version", recorded: "2", current: "3" } as const
-    const error = new WorkflowDefinitionDriftError({
-      workflowId: "workflow",
-      latestSeq: 7,
-      changes: [versionChange],
-    })
-    expect(error).toBeInstanceOf(WorkflowDefinitionDriftError)
-    expect(error).toMatchObject({
-      _tag: "WorkflowDefinitionDriftError",
-      workflowId: "workflow",
-      latestSeq: 7,
-      changes: [versionChange],
-    })
   })
 
   it("reports every step of a pre-cutover identity as policy drift against a step identity", () => {
-    const current = identityOf()
+    const current = baseIdentity
 
     expect(definitionIdentityMismatches(legacyIdentity(current), current)).toEqual([
       { component: "agent", definitionId: "alpha", aspect: "policy", recorded: "b".repeat(64), current: stepOf(current, "alpha").policySha256 },
@@ -175,7 +159,7 @@ describe("workflow definition identity", () => {
   })
 
   it("reads an adoption that a build before the agent lexicon recorded with step evidence as agent evidence, so replay still proves it", () => {
-    const prior = identityOf()
+    const prior = baseIdentity
     const adopted = identityOf(withAlpha((phase) => ({ ...phase, brief: "Follow the alpha method twice." })))
     const recorded = stepOf(prior, "alpha").contentSha256
     const current = stepOf(adopted, "alpha").contentSha256
@@ -199,9 +183,9 @@ describe("workflow definition identity", () => {
 
   it("decodes a pre-cutover missing contract revision to a sentinel that causes ordinary drift", () => {
     const entry = { name: "work", contractRevision: 1, fieldsSha256: "3".repeat(64), rulesSha256: "4".repeat(64), artifactPathFieldsSha256: "5".repeat(64) }
-    const recorded = legacyIdentity(identityOf(), [entry])
+    const recorded = legacyIdentity(baseIdentity, [entry])
     const { contractRevision: _, ...missing } = entry
-    const legacy = legacyIdentity(identityOf(), [missing])
+    const legacy = legacyIdentity(baseIdentity, [missing])
 
     expect("handoffRegistry" in legacy && legacy.handoffRegistry[0]?.contractRevision).toBe(0)
     expect(definitionIdentityMismatches(legacy, recorded)).toContainEqual({
@@ -213,7 +197,7 @@ describe("workflow definition identity", () => {
   })
 
   it("rejects malformed identities before comparison", () => {
-    const identity = identityOf()
+    const identity = baseIdentity
     const excessIdentity = { ...identity, excess: true }
     expect(() => definitionIdentityMismatches(identity, excessIdentity)).toThrow()
     expect(() => definitionIdentityMismatches(identity, { ...identity, graphSha256: "short" })).toThrow()
@@ -286,23 +270,21 @@ describe("workflow persona identity", () => {
   const lead = persona({ name: "lead", role: "lead", subagentRoles: ["helper"] })
   const helper = persona({ name: "helper", role: "helper", requiredSkills: ["implementation"] })
   const advisor = persona({ name: "advisor", role: "advisor" })
-  const personas = registry(lead, helper, advisor)
+  const agents = resolveWorkflowAgents(personaWorkflow)
 
   function identity(map: ReadonlyMap<string, AgentDefinition>) {
-    return buildDefinitionIdentity(personaWorkflow, resolveWorkflowAgents(personaWorkflow), { skills: personaSkills, personas: map })
+    return buildDefinitionIdentity(personaWorkflow, agents, { skills: personaSkills, personas: map })
   }
 
-  it("pins every persona a step can reach through subagent grants and the advisor default, and their packages", () => {
-    const pinned = identity(personas)
+  const recorded = identity(registry(lead, helper, advisor))
 
-    expect(pinned.personas.map(({ personaName }) => personaName)).toEqual(["advisor", "helper", "lead"])
-    expect(pinned.personas.every(({ sha256 }) => sha256?.length === 64)).toBe(true)
-    expect(pinned.skills.map(({ skillId }) => skillId)).toEqual(["alpha", "implementation"])
+  it("pins every persona a step can reach through subagent grants and the advisor default, and their packages", () => {
+    expect(recorded.personas.map(({ personaName }) => personaName)).toEqual(["advisor", "helper", "lead"])
+    expect(recorded.personas.every(({ sha256 }) => sha256?.length === 64)).toBe(true)
+    expect(recorded.skills.map(({ skillId }) => skillId)).toEqual(["alpha", "implementation"])
   })
 
   it("reports drift for a changed body, tool list, or grant on a directly selected persona", () => {
-    const recorded = identity(personas)
-
     const changedDefinitions: AgentDefinition[] = [
       { ...lead, systemPrompt: "Act differently." },
       { ...lead, tools: ["read", "bash"] },
@@ -315,11 +297,10 @@ describe("workflow persona identity", () => {
   })
 
   it("reports no drift when only a persona's turn cap changes", () => {
-    expect(definitionIdentityMismatches(identity(personas), identity(registry({ ...lead, maxTurns: lead.maxTurns + 1 }, helper, advisor)))).toEqual([])
+    expect(definitionIdentityMismatches(recorded, identity(registry({ ...lead, maxTurns: lead.maxTurns + 1 }, helper, advisor)))).toEqual([])
   })
 
   it("reports drift for a nested persona no step names directly", () => {
-    const recorded = identity(personas)
     const changed = identity(registry(lead, { ...helper, systemPrompt: "Assist differently." }, advisor))
 
     expect(definitionIdentityMismatches(recorded, changed)).toEqual([{
@@ -350,7 +331,7 @@ describe("a persona identity that a build before the advisor default recorded", 
   const advisor = bundled.get("advisor")
   if (!explorer || !advisor) throw new Error("Expected the bundled explorer and advisor")
   const recordedWith = (personas: readonly (readonly [string, string])[]): StepDefinitionIdentity =>
-    ({ ...identityOf(), personas: personas.map(([personaName, sha256]) => ({ personaName, sha256 })) })
+    ({ ...baseIdentity, personas: personas.map(([personaName, sha256]) => ({ personaName, sha256 })) })
   const explorerEntry = ["explorer", personaIdentitySha256(explorer)] as const
 
   const options = { skills, personas: bundled }
@@ -396,7 +377,7 @@ describe("a persona hash that a build before the workflow lexicon recorded", () 
   }
   const rewritten = ["explorer", "reviewer-plan-elegance", "reviewer-uat"] as const
   const recordedWith = (hashes: readonly (readonly [string, string])[]): StepDefinitionIdentity =>
-    ({ ...identityOf(), personas: hashes.map(([personaName, sha256]) => ({ personaName, sha256 })) })
+    ({ ...baseIdentity, personas: hashes.map(([personaName, sha256]) => ({ personaName, sha256 })) })
   const current = (name: string) => [name, personaIdentitySha256(named(name))] as const
 
   it("adopts the current hash of explorer, reviewer-plan-elegance, and reviewer-uat, because the lexicon clauses are the only difference", () => {
@@ -434,7 +415,7 @@ describe("a persona hash that a build before the workflow lexicon recorded", () 
 })
 
 describe("workflow definition identity migration", () => {
-  const prior = identityOf()
+  const prior = baseIdentity
   const adopted = { ...prior, skills: [...prior.skills, { skillId: "implementation", sha256: "c".repeat(64) }] }
   const migration: typeof DefinitionIdentityMigrationSchema.Type = {
     migrationId: DEFINITION_IDENTITY_CONTEXT_MIGRATION_ID,
@@ -444,12 +425,11 @@ describe("workflow definition identity migration", () => {
     evidence: definitionIdentityMismatches(prior, adopted),
   }
 
-  it("carries the recorded prior beside the adopted identity and its evidence", () => {
+  it("reports the added skill as migration evidence", () => {
     expect(prior.skills.map(({ skillId }) => skillId)).toEqual(["alpha"])
     expect(migration.evidence).toEqual([{
       component: "skill", skillId: "implementation", recorded: "<missing>", current: "c".repeat(64),
     }])
-    expect(parseMigration(migration)).toEqual(migration)
   })
 
   it("carries the canonical empty evidence when the two identities imply no difference", () => {

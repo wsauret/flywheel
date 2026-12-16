@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
 
 import { runAgentLoop } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop.js";
 import { createBackgroundExecutionOwner } from "../../../../../src/orchestration/agent-runtime/background-execution/background-execution-owner.js";
@@ -17,7 +15,6 @@ import { createEmit, EventBus } from "../../../../../src/infra/substrate/events/
 import { createRunnerBusBridge } from "../../../../../src/orchestration/agent-runtime/runner/bus-bridge.js";
 import { SessionEventAdapter } from "../../../../../src/orchestration/session-store/event-adapter.js";
 import { createOutputSession } from "../../../../../src/orchestration/session-store/output-session.js";
-import { temporaryDirectories } from "../../../../helpers/directories.js";
 import { RequestToolMap } from "../../../../helpers/request-tool-surface.js";
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 
@@ -39,8 +36,6 @@ function processTool(): RuntimeTool {
 }
 
 describe("agent loop wait settlement", () => {
-  const handoffDirectory = temporaryDirectories();
-
   // Wait-shaped calls execute as ordinary tool calls (every provider transcript
   // must carry a result for every call; a stateful transport permanently
   // rejects a conversation whose recorded call has no output). The park
@@ -80,40 +75,12 @@ describe("agent loop wait settlement", () => {
     expect(JSON.stringify(events)).toContain("placeholder acknowledged");
   });
 
-  test("with background work pending, a wait tool call records a parked acknowledgement and the turn parks", async () => {
-    const client = makeFakeLLMClient([{
-      events: [
-        { kind: "tool_use", toolCall: { id: "tc_1", name: "process", input: { action: "wait", note: "reviewer results" } } },
-        { kind: "done", stopReason: "tool_use" },
-      ],
-    }]);
-
-    const events: StreamEvent[] = [];
-    const result = await runAgentLoop({
-      client,
-      tools: toolMap(processTool()),
-      systemPrompt: stableSystemPrompt("test"),
-      instruction: "wait for background work",
-      executionCwd: "/scratch",
-      ...loopIdentity,
-      persistence: { history: { append: () => {} } },
-      seed: { kind: "fresh" },
-      background: ownerWithInFlightTask(),
-      onEvent: (event) => { events.push(event); },
-    });
-
-    expect(result.kind).toBe("completed");
-    expect(events.some((event) => event.kind === "tool_use")).toBe(true);
-    const toolResults = events.filter((event) => event.kind === "tool_result");
-    expect(toolResults).toHaveLength(1);
-    expect(JSON.stringify(toolResults[0])).toContain("Wait acknowledged");
-  });
-
-  test("B1 native process wait lets the loop settle incremental background results", async () => {
+  test("each process wait records its acknowledgement before the next child completion", async () => {
     const first = Promise.withResolvers<BackgroundWorkResult>();
     const second = Promise.withResolvers<BackgroundWorkResult>();
     const queued: ReturnType<typeof messageInput>[] = [];
-    const canonicalNotifications: string[] = [];
+    const notifications: string[] = [];
+    const order: string[] = [];
     let wake: (() => void) | null = null;
     const registry = createBackgroundWorkRegistry({
       kind: "chat",
@@ -161,7 +128,8 @@ describe("agent loop wait settlement", () => {
         history: {
           append: (message) => {
             if (message.kind === "user" && typeof message.content === "string" && message.content.includes("<subagent_notifications>")) {
-              canonicalNotifications.push(message.content);
+              notifications.push(message.content);
+              order.push("notification");
             }
           },
         },
@@ -181,15 +149,18 @@ describe("agent loop wait settlement", () => {
           cancel: async () => {},
         }),
       },
-      onEvent: () => {},
+      onEvent: (event) => {
+        if (event.kind === "tool_use") order.push("wait");
+        if (event.kind === "tool_result") order.push(event.content.some((part) => part.type === "text" && part.text.includes("Wait acknowledged")) ? event.toolUseId : "missing acknowledgement");
+      },
       completeOnIdle: {},
     });
 
     expect(result.kind).toBe("completed");
     expect(parkCount).toBe(2);
-    expect(canonicalNotifications).toHaveLength(2);
-    expect(canonicalNotifications[0]).toContain("<description>First</description>");
-    expect(canonicalNotifications[1]).toContain("<description>Second</description>");
+    expect(order).toEqual(["wait", "tc_1", "notification", "wait", "tc_2", "notification"]);
+    expect(notifications[0]).toContain("<description>First</description>");
+    expect(notifications[1]).toContain("<description>Second</description>");
   });
 
   test("a non-subagent task returns an interrupted wait to Waiting after parallel chat work", async () => {
@@ -399,7 +370,7 @@ describe("agent loop wait settlement", () => {
   });
 
   test("a refused handoff over live work keeps input open until the verifier settles", async () => {
-    const handoffPath = join(handoffDirectory("flywheel-handoff-"), "handoff.json");
+    const handedOff: unknown[] = [];
     const client = makeFakeLLMClient([
       {
         events: [
@@ -451,7 +422,7 @@ describe("agent loop wait settlement", () => {
       ...loopIdentity,
       handoff: {
         onContent: (content) => {
-          writeFileSync(handoffPath, JSON.stringify(content, null, 2));
+          handedOff.push(content);
         },
       },
       persistence: { history: { append: () => {} } },
@@ -477,6 +448,7 @@ describe("agent loop wait settlement", () => {
 
     expect(result.kind).toBe("completed");
     expect(parkCount).toBe(1);
+    expect(handedOff).toEqual([{ summary: "verified" }]);
   });
 
   test("a turn that completes on idle requests an estimated wait before a background command settles, a server included", async () => {
@@ -569,7 +541,7 @@ describe("agent loop wait settlement", () => {
     } };
     const stop: RuntimeTool = { name: "stop", action: "shell_exec", description: "stops the server", inputSchema: { type: "object" }, isConcurrencySafe: true, execute: async () => {
       server.resolve({ status: "cancelled", content: "" });
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await server.promise;
       return { content: "Stopped process bg_1.", outcome: "ok" };
     } };
     const handedOff: unknown[] = [];

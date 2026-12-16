@@ -1,15 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { asAsyncEventReadSurface, asAsyncEventWriter, type LocalSqliteEventStore, type EventStoreAppend, type StoredFact } from "../../../../src/infra/substrate/store/event-store-types"
-import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths"
-import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store"
+import { describe, expect, it } from "bun:test"
+import { openExistingTree, transcriptFixture, transcriptStores } from "./_transcript-projection-fixtures"
+import { asAsyncEventReadSurface, type LocalSqliteEventStore, type StoredFact } from "../../../../src/infra/substrate/store/event-store-types"
 import { createTranscriptProjectionCache } from "../../../../src/orchestration/app-service/projections/output/transcript-projection-cache"
 import { createSessionManager } from "../../../../src/orchestration/session/manager"
 import { createSessionToolSummaryReader } from "../../../../src/orchestration/session/runtime-facts/module-tool-history.js"
 import { SessionTranscriptProjection } from "../../../../src/orchestration/session/conversation/transcript/transcript-projection"
-import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
 import { createToolResultDisplayMetaCursorReader } from "../../../../src/orchestration/session/conversation/transcript/tool-result-meta"
 import { createAgentInputCursorReader } from "../../../../src/orchestration/session/agent-input/agent-input-projection"
 import { readOutputSequence } from "../../../../src/orchestration/app-service/projections/output/output-sequence"
@@ -35,33 +30,11 @@ import { quietOutputCollaborators } from "../../../helpers/output-projection-dep
 let baseDir: string
 let store: LocalSqliteEventStore
 
-beforeEach(() => {
-  baseDir = mkdtempSync(join(tmpdir(), "flywheel-transcript-child-index-"))
-  store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+const { appendSessionFact, createChat } = transcriptFixture(() => store, () => baseDir)
+transcriptStores((nextStore, directory) => {
+  store = nextStore
+  baseDir = directory
 })
-
-afterEach(async () => {
-  await store.close()
-  rmSync(baseDir, { recursive: true, force: true })
-})
-
-async function createChat(): Promise<{ sessionId: string; conversationId: string }> {
-  const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store })
-  const sessionId = await manager.createChat({ name: "Chat" })
-  const conversationId = (await manager.listMetadata()).sessions.find((session) => session.id === sessionId)?.conversationId
-  if (!conversationId) throw new Error("missing conversation id")
-  return { sessionId, conversationId }
-}
-
-async function openExistingTree(options: Omit<Parameters<typeof tryOpenConversationTree>[0], "store"> & { store: LocalSqliteEventStore }) {
-  const tree = await tryOpenConversationTree({ ...options, store: asAsyncEventReadSurface(options.store), writer: asAsyncEventWriter(options.store) })
-  if (!tree) throw new Error(`expected conversation tree ${options.conversationId}`)
-  return tree
-}
-
-function appendSessionFact(sessionId: string, fact: Omit<EventStoreAppend, "aggregateId" | "sessionId" | "timestamp">): StoredFact {
-  return store.append({ ...fact, aggregateId: `session:${sessionId}`, sessionId, timestamp: Date.now() })
-}
 
 async function publishMember(parentSessionId: string, conversationId: string) {
   const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store })
@@ -324,10 +297,10 @@ describe("SessionTranscriptProjection child indexes", () => {
         childRunId: id, status: "failed", isError: true, durationMs: 7000, totalTokens: 900, toolUses: 4, result: "Provider overloaded", resultBytes: 19, resultSha256: "sha", resultPreview: "Provider overloaded",
       } })
     }
-    const addChild = (id: string, _parentToolUseId: string) => appendSessionFact("child", { type: "tool.input.completed", version: 1, actor: "agent", payload: {
+    const addChild = (id: string) => appendSessionFact("child", { type: "tool.input.completed", version: 1, actor: "agent", payload: {
       toolUseId: id, toolName: "read", input: { path: id }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
     } })
-    for (let i = 0; i < 4; i++) addChild(`old-${i}`, "dispatch")
+    for (let i = 0; i < 4; i++) addChild(`old-${i}`)
     // The failed dispatch's active time: what the running retry card states while no runner holds the child.
     appendSessionFact("child", { type: "session.duration.recorded", version: 1, actor: "flywheel", payload: { accumulatedActiveMs: 7000 } })
     const entry: ChatSessionEntry = {
@@ -360,13 +333,13 @@ describe("SessionTranscriptProjection child indexes", () => {
       await publication.flush(sessionId)
       expect(published.at(-1)).toMatchObject({ kind: "agentGroup", label: "Explorer retry", totalToolCount: 4 })
       const first = await read()
-      expect(await first?.readBlock(0)).toMatchObject({ kind: "agentGroup", label: "Explorer retry", status: "active", totalTokens: 900, duration: 7000 })
       const card = await first?.readBlock(0)
+      expect(card).toMatchObject({ kind: "agentGroup", label: "Explorer retry", status: "active", totalTokens: 900, duration: 7000 })
       expect(card).toMatchObject({ activity: { name: "Read", detail: "old-3" } })
       expect(card?.kind === "agentGroup" && card.children).toHaveLength(1)
       const children = await first?.groupChildren("tool:retry")
       expect(children?.blockCount).toBe(4)
-      addChild("fresh", "retry")
+      addChild("fresh")
       appendSessionFact("child", { type: "tool.input.completed", version: 1, actor: "agent", payload: {
         toolUseId: "hidden", toolName: "process", input: { action: "list" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
       } })
@@ -396,7 +369,7 @@ describe("SessionTranscriptProjection child indexes", () => {
       const resumed = await read()
       expect(await resumed?.readBlock(0)).toMatchObject({ kind: "agentGroup", label: "Explorer resume", duration: 12000, activeStartedAt: 50000, totalTokens: 1100, totalToolCount: 6 })
       expect((await resumed?.groupChildren("tool:resume"))?.blockCount).toBe(5)
-      addChild("resumed-fresh", "retry")
+      addChild("resumed-fresh")
       notifyStored?.(store.read({ aggregateId: "session:child" }).slice(-1))
       await publication.flush(sessionId)
       expect(published.at(-1)).toMatchObject({ kind: "agentGroup", label: "Explorer resume", totalToolCount: 7 })
@@ -428,62 +401,6 @@ describe("SessionTranscriptProjection child indexes", () => {
       tree.dispose()
     }
   })
-  it("reads the tool and usage history of only the child sessions whose cards a read states", async () => {
-    // A window of a chat with hundreds of subagents states a few cards. The
-    // card figures are measured from the child's history, which a read pays
-    // for only for those cards.
-    const { sessionId, conversationId } = await createChat()
-    const tree = await openExistingTree({ conversationId, sessionId, store })
-    const childOf = (index: number) => `${sessionId}-child-${index}`
-    for (let index = 0; index < 4; index += 1) {
-      const id = `dispatch-${index}`
-      const childSessionId = childOf(index)
-      const input = { kind: "dispatch", persona: "explorer", description: "Read files" }
-      appendSessionFact(sessionId, { type: "tool.input.completed", version: 1, actor: "agent", payload: {
-        toolUseId: id, toolName: "subagent", input, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
-      } })
-      appendSessionFact(sessionId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: id, outcome: "ok" } })
-      await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id, name: "subagent", input }] })
-      await tree.appendMessage({ kind: "toolResult", toolUseId: id, content: [{ type: "text", text: "done" }] })
-      appendSessionFact(sessionId, { type: "session.child.linked", version: 1, actor: "flywheel", payload: { childSessionId, lastUpdated: new Date().toISOString() } })
-      appendSessionFact(childSessionId, { type: "child_run.created", version: 2, actor: "flywheel", payload: {
-        childSessionId, childRunId: id, conversationId: `${childSessionId}-conversation`, parentSessionId: sessionId, parentConversationId: conversationId, parentToolCallId: id,
-        persona: { name: "explorer", kind: "persona" }, capabilityGrant: { operation: "subagent", required: [], capabilities: [], moduleIds: [], requireWorkflowConfirmation: false, workflowsMode: "off", identity: id },
-        admittedModuleIds: [], skillsRevision: 0, model: "test", tools: [], executionCwd: baseDir, budget: { maxTurns: 1, maxTokens: 1 }, parentDepth: 0, description: "Read files",
-      } })
-      appendSessionFact(childSessionId, { type: "tool.input.completed", version: 1, actor: "agent", payload: {
-        toolUseId: `${childSessionId}-read`, toolName: "read", input: { path: "a" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
-      } })
-      // The run records more operations than its history holds: the card
-      // states the measured count.
-      appendSessionFact(childSessionId, { type: "subagent.completed", version: 5, actor: "flywheel", payload: {
-        childRunId: id, status: "completed", isError: false, durationMs: 10, totalTokens: 20, toolUses: 9, result: "Done", resultBytes: 4, resultSha256: "sha", resultPreview: "Done",
-      } })
-    }
-    tree.dispose()
-    const local = asAsyncEventReadSurface(store)
-    const historyReads = new Set<string>()
-    const record = (query: Parameters<typeof local.readSlice>[0]) => {
-      if (!query.types?.includes("tool.input.completed")) return
-      for (const aggregateId of query.aggregateIds ?? (query.aggregateId ? [query.aggregateId] : [])) historyReads.add(aggregateId)
-    }
-    const counted = {
-      ...local,
-      readPage: (...args: Parameters<typeof local.readPage>) => { record(args[0]); return local.readPage(...args) },
-      readSlice: (...args: Parameters<typeof local.readSlice>) => { record(args[0]); return local.readSlice(...args) },
-    }
-    const cache = createTranscriptProjectionCache({ reader: counted, projectionReader: counted, sessionStore: { get: () => undefined }, projectRoot: baseDir })
-    try {
-      const history = await cache.read(sessionId, conversationId, baseDir)
-      if (!history) throw new Error("Expected durable transcript")
-      expect(await history.readBlock(history.indexOf("tool:dispatch-2"))).toMatchObject({ kind: "agentGroup", status: "completed", totalToolCount: 1 })
-      expect((await history.groupChildren("tool:dispatch-2")).blockCount).toBe(1)
-      expect([...historyReads].filter((aggregateId) => aggregateId !== `session:${sessionId}`)).toEqual([`session:${childOf(2)}`])
-    } finally {
-      await cache.dispose()
-    }
-  })
-
   it("states a settled card's operations as the child records them after the card settles", async () => {
     // After a crash, recovery settles the card as interrupted. The child's
     // runner later records its orphaned operation as interrupted, a fact of

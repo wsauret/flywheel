@@ -88,7 +88,6 @@ const eligibilityModelsClient: ModelsClient = {
     "gpt-6.1-sol",
     "gpt-5.5-pro",
     "gpt-cached-contributor",
-    "gpt-old-account",
     "gpt-old",
     "gpt-new",
     "gpt-generation-one",
@@ -201,7 +200,7 @@ describe("catalog auth eligibility", () => {
     }
   })
 
-  test("a real fresh listing primes a cross-run cached-first catalog and stable token rotation reuses it", async () => {
+  test("a fresh catalog survives token rotation but never crosses profiles or an explicit reconnect", async () => {
     const fixture = await cachedCatalogFixture("prime");
     const definitions = accessProviderRegistry(fixture.modules).selection.definitions;
     const fresh = createModelListingClient({
@@ -230,6 +229,17 @@ describe("catalog auth eligibility", () => {
       dataUse: "contributor",
     })]);
 
+    const other = await cachedCatalogFixture("other-profile");
+    const otherResult = await createModelListingClient({
+      authDir: other.directory,
+      classifySlot: other.slots,
+      captureSubscriptions: captureFixtureSubscriptions(other, definitions),
+      providers: chatgptCatalogSelection(definitions, async () => "failed"),
+      modelsClient: eligibilityModelsClient,
+    }).getModelCatalogs(await other.resolve(), { mode: "cached-first" });
+    expect([...otherResult.candidates.values()].find(({ candidate }) => candidate.providerId === "chatgpt")?.outcome)
+      .toEqual({ kind: "unavailable", reason: "discovery-pending" });
+
     const rotated = { ...fixture.credential, access: "access-v2", refresh: "refresh-v2" };
     expect(await replaceCredentialInstance("chatgpt", "account", fixture.credential, rotated, fixture.directory, fixture.slots)).toBe(true);
     const afterRotation = await createModelListingClient({
@@ -241,21 +251,9 @@ describe("catalog auth eligibility", () => {
     }).getModelCatalogs(await fixture.resolve(), { mode: "cached-first" });
     expect(afterRotation.providers.get("chatgpt")).toEqual(new Set(["gpt-cached"]));
     expect(fetchCalls).toBe(0);
-  });
 
-  test("cached catalogs are fenced by explicit reconnect and by profile", async () => {
-    const fixture = await cachedCatalogFixture("fences");
-    const definitions = accessProviderRegistry(fixture.modules).selection.definitions;
-    await createModelListingClient({
-      authDir: fixture.directory,
-      classifySlot: fixture.slots,
-      captureSubscriptions: captureFixtureSubscriptions(fixture, definitions),
-      providers: chatgptCatalogSelection(definitions, async () => ["gpt-old-account"]),
-      modelsClient: eligibilityModelsClient,
-    }).getModelCatalogs(await fixture.resolve(), { mode: "fresh" });
-
-    const reconnect = { ...fixture.credential, access: "access-reconnected" };
-    expect(await replaceCredentialInstanceWithReceipt("chatgpt", "account", fixture.credential, reconnect, fixture.directory, fixture.slots)).toBeDefined();
+    const reconnect = { ...rotated, access: "access-reconnected" };
+    expect(await replaceCredentialInstanceWithReceipt("chatgpt", "account", rotated, reconnect, fixture.directory, fixture.slots)).toBeDefined();
     const reconnected = await createModelListingClient({
       authDir: fixture.directory,
       classifySlot: fixture.slots,
@@ -264,17 +262,6 @@ describe("catalog auth eligibility", () => {
       modelsClient: eligibilityModelsClient,
     }).getModelCatalogs(await fixture.resolve(), { mode: "cached-first" });
     expect([...reconnected.candidates.values()].find(({ candidate }) => candidate.providerId === "chatgpt")?.outcome)
-      .toEqual({ kind: "unavailable", reason: "discovery-pending" });
-
-    const other = await cachedCatalogFixture("other-profile");
-    const otherResult = await createModelListingClient({
-      authDir: other.directory,
-      classifySlot: other.slots,
-      captureSubscriptions: captureFixtureSubscriptions(other, definitions),
-      providers: chatgptCatalogSelection(definitions, async () => "failed"),
-      modelsClient: eligibilityModelsClient,
-    }).getModelCatalogs(await other.resolve(), { mode: "cached-first" });
-    expect([...otherResult.candidates.values()].find(({ candidate }) => candidate.providerId === "chatgpt")?.outcome)
       .toEqual({ kind: "unavailable", reason: "discovery-pending" });
   });
 

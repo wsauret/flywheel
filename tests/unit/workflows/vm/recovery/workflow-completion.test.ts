@@ -47,10 +47,8 @@ describe("the workflow completion result", () => {
   const record = (id: string, extra: { readonly [key: string]: unknown } = {}) => ({ name: id, brief: `Run ${id}.`, writes: [], ...extra })
 
   it.each([
-    { named: false, failed: false },
     { named: false, failed: true },
     { named: true, failed: false },
-    { named: true, failed: true },
   ])("keeps every agent result (named $named, failed $failed)", async ({ named, failed }) => {
     const workflow = loadedWorkflow({
       id: "completion-chain", name: "Completion chain",

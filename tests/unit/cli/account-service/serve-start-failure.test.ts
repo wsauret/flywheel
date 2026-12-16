@@ -122,9 +122,10 @@ describe("a start whose lane keeps failing", () => {
       write.mockRestore()
     }
     expect(exitCode).toBe(SERVE_EXIT.parked)
-    expect(JSON.parse(startRecordText(userDataRoot)).failing).toEqual({ since: expect.any(Number), lastAt: expect.any(Number), starts: 6, cause: expect.stringContaining(cause), causeKind: "refused", parked: FIRST_PARK })
+    const { failing } = JSON.parse(startRecordText(userDataRoot))
+    expect(failing).toEqual({ since: expect.any(Number), lastAt: expect.any(Number), starts: 6, cause: expect.stringContaining(cause), causeKind: "refused", parked: FIRST_PARK })
     // Only a person clears it, so the cause names the file.
-    expect(JSON.parse(startRecordText(userDataRoot)).failing.cause).toContain(lockPath)
+    expect(failing.cause).toContain(lockPath)
   })
 })
 

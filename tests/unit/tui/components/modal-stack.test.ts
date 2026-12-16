@@ -8,61 +8,33 @@ describe("modals stack", () => {
       const stack = createModalStack()
       const firstClose = mock(() => {})
       const secondClose = mock(() => {})
-      stack.push("first", { onClose: firstClose })
-      // oxlint-disable-next-line unicorn/prefer-single-call -- the modal stack takes one modal per call, not Array#push arguments
-      stack.push("second", { onClose: secondClose })
+      const first = stack.push("first", { onClose: firstClose })
+      const second = stack.push("second", { onClose: secondClose })
+      expect(first.isOpen()).toBe(true)
+      expect(first.isTop()).toBe(false)
+      expect(second.isTop()).toBe(true)
 
       expect(stack.dismiss()).toBe(true)
       expect(stack.stack.length).toBe(1)
       expect(secondClose).toHaveBeenCalledTimes(1)
       expect(firstClose).not.toHaveBeenCalled()
+      expect(second.isOpen()).toBe(false)
+      expect(first.isTop()).toBe(true)
+      stack.pop()
+      expect(firstClose).toHaveBeenCalledTimes(1)
+      expect(first.isOpen()).toBe(false)
+      expect(first.isTop()).toBe(false)
       dispose()
     })
   })
 
-  test("replace clears previous entries and fires their onClose", () => {
-    createRoot((dispose) => {
-      const stack = createModalStack()
-      const onClose1 = mock(() => {})
-      stack.replace("content-a", { onClose: onClose1 })
-      stack.replace("content-b")
-      expect(stack.stack.length).toBe(1)
-      expect(stack.stack[0]?.element).toBe("content-b")
-      expect(onClose1).toHaveBeenCalledTimes(1)
-      dispose()
-    })
-  })
-
-  test("pop removes the top entry and fires its onClose", () => {
+  test("replacement closes its predecessor and leaves the stale handle inert", () => {
     createRoot((dispose) => {
       const stack = createModalStack()
       const onClose = mock(() => {})
-      stack.replace("content", { onClose })
-      stack.pop()
-      expect(stack.stack.length).toBe(0)
-      expect(onClose).toHaveBeenCalledTimes(1)
-      dispose()
-    })
-  })
-
-  test("input routes to top-of-stack key handler", () => {
-    createRoot((dispose) => {
-      const onKey = mock(() => {})
-      const stack = createModalStack()
-      stack.replace("content", { onKey })
-      const handled = stack.input({ name: "escape" })
-      expect(handled).toBe(true)
-      expect(onKey).toHaveBeenCalledTimes(1)
-      dispose()
-    })
-  })
-
-  test("a stale handle cannot close a replacement", () => {
-    createRoot((dispose) => {
-      const stack = createModalStack()
-      const stale = stack.replace("content-a")
+      const stale = stack.replace("content-a", { onClose })
       stack.replace("content-b")
-
+      expect(onClose).toHaveBeenCalledTimes(1)
       expect(stale.close()).toBe(false)
       expect(stale.isOpen()).toBe(false)
       expect(stack.stack.length).toBe(1)
@@ -89,50 +61,9 @@ describe("modals stack", () => {
       dispose()
     })
   })
-
-  test("a handle reports open only while its own entry is on the stack", () => {
-    createRoot((dispose) => {
-      const stack = createModalStack()
-      const handle = stack.replace("content")
-      expect(handle.isOpen()).toBe(true)
-      stack.clear()
-      expect(handle.isOpen()).toBe(false)
-      dispose()
-    })
-  })
-
-  test("a handle reports whether its own entry is on top", () => {
-    createRoot((dispose) => {
-      const stack = createModalStack()
-      const first = stack.push("first")
-      const second = stack.push("second")
-
-      expect(first.isTop()).toBe(false)
-      expect(second.isTop()).toBe(true)
-      second.close()
-      expect(first.isTop()).toBe(true)
-      first.close()
-      expect(first.isTop()).toBe(false)
-      dispose()
-    })
-  })
 })
 
 describe("overlay layers", () => {
-  test("keeps covered dialogs as Back history without making them current", () => {
-    createRoot((dispose) => {
-      const overlays = createOverlayLayers()
-      overlays.dialog.push("settings")
-      // oxlint-disable-next-line unicorn/prefer-single-call -- the overlay layer takes one dialog per call, not Array#push arguments
-      overlays.dialog.push("auth")
-
-      expect(overlays.dialog.stack.at(-1)?.element).toBe("auth")
-      overlays.dialog.pop()
-      expect(overlays.dialog.stack.at(-1)?.element).toBe("settings")
-      dispose()
-    })
-  })
-
   test("routes input to the highest layer and falls back after it closes", () => {
     createRoot((dispose) => {
       const overlays = createOverlayLayers()
@@ -212,8 +143,7 @@ describe("overlay layers", () => {
   test("distinguishes the active viewer from the focused viewer", () => {
     createRoot((dispose) => {
       const overlays = createOverlayLayers()
-      const draft = { text: "preserved draft" }
-      const viewer = () => draft.text
+      const viewer = () => "first viewer"
       const first = overlays.viewer.push(viewer)
       const second = overlays.viewer.push("second viewer")
 
@@ -232,7 +162,6 @@ describe("overlay layers", () => {
       expect(first.isActive()).toBe(true)
       expect(first.isFocused()).toBe(true)
       expect(overlays.viewer.stack.at(-1)?.element).toBe(viewer)
-      expect(draft.text).toBe("preserved draft")
       dispose()
     })
   })
@@ -241,38 +170,27 @@ describe("overlay layers", () => {
     createRoot((dispose) => {
       const overlays = createOverlayLayers()
       const order: string[] = []
+      expect(overlays.isOpen()).toBe(false)
       const staleDialog = overlays.dialog.replace("dialog", { onClose: () => order.push("dialog") })
       const currentDialog = overlays.dialog.replace("replacement dialog", { onClose: () => order.push("replacement dialog") })
 
+      expect(overlays.isOpen()).toBe(true)
       expect(staleDialog.close()).toBe(false)
       expect(currentDialog.isOpen()).toBe(true)
       const staleViewer = overlays.viewer.replace("viewer", { onClose: () => order.push("viewer") })
+      expect(overlays.isOpen()).toBe(true)
       const currentViewer = overlays.viewer.replace("replacement viewer", { onClose: () => order.push("replacement viewer") })
       overlays.dialog.replace("top dialog", { onClose: () => order.push("top dialog") })
 
       expect(staleViewer.close()).toBe(false)
       expect(currentViewer.isOpen()).toBe(true)
       overlays.clear()
+      expect(overlays.isOpen()).toBe(false)
       overlays.clear()
 
       expect(order).toEqual(["dialog", "replacement dialog", "viewer", "top dialog", "replacement viewer"])
       expect(currentDialog.close()).toBe(false)
       expect(currentViewer.close()).toBe(false)
-      dispose()
-    })
-  })
-
-  test("reports open when either layer has an entry", () => {
-    createRoot((dispose) => {
-      const overlays = createOverlayLayers()
-      expect(overlays.isOpen()).toBe(false)
-      overlays.dialog.push("dialog")
-      expect(overlays.isOpen()).toBe(true)
-      overlays.clear()
-      overlays.viewer.push("viewer")
-      expect(overlays.isOpen()).toBe(true)
-      overlays.clear()
-      expect(overlays.isOpen()).toBe(false)
       dispose()
     })
   })

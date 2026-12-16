@@ -32,27 +32,6 @@ describe("profile refresh coordinator", () => {
     await coordinator.dispose()
   })
 
-  test("foreground refresh work joins by profile and participates in the barrier", async () => {
-    const work = deferred()
-    const calls: string[] = []
-    const coordinator = createProfileRefreshCoordinator(async (profileId) => {
-      calls.push(profileId ?? "defaults")
-      await work.promise
-    })
-
-    const originalBarrier = coordinator.barrier()
-    const foreground = coordinator.refresh("work")
-    const joined = coordinator.refresh("work")
-    const joinedBarrier = coordinator.barrier()
-    expect(joinedBarrier).not.toBe(originalBarrier)
-    expect(joined).toBe(foreground)
-    expect(calls).toEqual(["work"])
-
-    work.resolve()
-    await Promise.all([foreground, joined, joinedBarrier])
-    await coordinator.dispose()
-  })
-
   test("caller cancellation does not cancel joined refresh work or release its barrier", async () => {
     const work = deferred()
     const calls: string[] = []
@@ -93,17 +72,22 @@ describe("profile refresh coordinator", () => {
       await (profileId === "work" ? work.promise : personal.promise)
     })
 
+    let workSettled = false
     const firstWork = coordinator.refresh("work")
     const secondWork = coordinator.refresh("work")
+    void firstWork.then(() => { workSettled = true })
     const personalRefresh = coordinator.refresh("personal")
+    let barrierSettled = false
+    const barrier = coordinator.barrier().then(() => { barrierSettled = true })
 
     expect(secondWork).toBe(firstWork)
     expect(calls).toEqual(["work", "personal"])
     personal.resolve()
     await personalRefresh
-    expect(await Promise.race([firstWork.then(() => "settled"), Promise.resolve("pending")])).toBe("pending")
+    expect(workSettled).toBe(false)
+    expect(barrierSettled).toBe(false)
     work.resolve()
-    await firstWork
+    await Promise.all([firstWork, barrier])
     await coordinator.dispose()
   })
 

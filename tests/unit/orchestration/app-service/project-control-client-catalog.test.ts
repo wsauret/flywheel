@@ -110,30 +110,14 @@ describe("account project control catalog", () => {
     f.notify({ kind: "deleted", sessionId: "one" })
     const deleted = await client.query({ type: "snapshot" })
     expect(deleted.errors).toEqual([errors[2]])
-    await client.close()
-    await bus.clear()
-  })
-
-  test("deleting a session listed only by its errors tells clients to read the snapshot without it", async () => {
-    const f = fixture()
-    const bus = createRuntimeUiBus()
-    const unreadable = { sessionId: "broken", scope: "metadata" as const, reason: "corrupt event row" }
-    const client = createProjectControlClient({
-      ...f.options,
-      bus,
-      history: { ...f.options.history, snapshot: async () => ({ rows: [], errors: [unreadable], totalsLoading: true, generationSpeeds: {} }) },
-    })
-    const events: FrontendEvent[] = []
-    client.subscribe((event) => events.push(event))
-    expect((await client.query({ type: "snapshot" })).errors).toEqual([unreadable])
-
-    f.notify({ kind: "deleted", sessionId: "broken" })
-    const deleted = await client.query({ type: "snapshot" })
     await bus.drain()
+    const before = invalidations().length
 
-    expect(deleted.errors).toEqual([])
-    expect(events.filter((event) => event.type === "patch" && event.patch.payload.kind === "runtime.invalidate"))
-      .toMatchObject([{ patch: { cursor: sessionCursor("broken") } }])
+    // The remaining session has an error but no catalog row.
+    f.notify({ kind: "deleted", sessionId: "other" })
+    expect((await client.query({ type: "snapshot" })).errors).toEqual([])
+    await bus.drain()
+    expect(invalidations().slice(before)).toMatchObject([{ patch: { cursor: sessionCursor("other") } }])
     await client.close()
     await bus.clear()
   })

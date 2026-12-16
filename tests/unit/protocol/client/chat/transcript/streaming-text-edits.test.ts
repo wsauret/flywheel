@@ -27,12 +27,10 @@ const pairs: readonly [string, ToolStreamingText, ToolStreamingText][] = [
 
 describe("applyStreamingToolTextOps", () => {
   for (const [name, prev, next] of pairs) {
-    it(`rebuilds the store's entry from the edits for ${name}`, () => {
-      expect(applyStreamingToolTextOps({ t: prev }, [edit(prev, next)])).toEqual({ t: next })
-    })
-    it(`keeps a redelivered edit for ${name} idempotent`, () => {
+    it(`rebuilds ${name} and tolerates redelivery`, () => {
       const op = edit(prev, next)
       const once = applyStreamingToolTextOps({ t: prev }, [op])
+      expect(once).toEqual({ t: next })
       if (once === null) throw new Error("expected the edit to apply")
       expect(applyStreamingToolTextOps(once, [op])).toEqual({ t: next })
     })
