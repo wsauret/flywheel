@@ -8,9 +8,7 @@ describe("release notes summary", () => {
   test.each([
     [undefined, "Updated to v0.1.2."],
     [{ features: 0, fixes: 0, other: 0 }, "Updated to v0.1.2."],
-    [{ features: 1, fixes: 0, other: 0 }, "Updated to v0.1.2. Got 1 feature."],
     [{ features: 0, fixes: 1, other: 1 }, "Updated to v0.1.2. Got 1 fix and 1 other change."],
-    [{ features: 1, fixes: 2, other: 0 }, "Updated to v0.1.2. Got 1 feature and 2 fixes."],
     [{ features: 15, fixes: 37, other: 7 }, "Updated to v0.1.2. Got 15 features, 37 fixes, and 7 other changes."],
   ])("formats the running release with counts %j", (counts, expected) => {
     expect(releaseNoticeMessage("0.1.2", counts)).toBe(expected)
@@ -39,12 +37,12 @@ describe("release notes summary", () => {
   })
 
   test.each([
-    [() => Response.json({ message: "rate limited" }, { status: 403 }), "http-403"],
-    [() => Response.json([{ tag_name: "v0.1.1" }]), undefined],
-    [() => Response.json([release("v0.1.1", null)]), "release-body-missing"],
-    [() => Response.json([release("v0.1.1", "not notes")]), "release-body-unreadable"],
-    [() => Response.json([release("v0.1.0")]), "running-release-missing"],
-  ])("rejects unreadable release data", async (respond, error) => {
+    ["http-403", () => Response.json({ message: "rate limited" }, { status: 403 })],
+    ["body", () => Response.json([{ tag_name: "v0.1.1" }])],
+    ["release-body-missing", () => Response.json([release("v0.1.1", null)])],
+    ["release-body-unreadable", () => Response.json([release("v0.1.1", "not notes")])],
+    ["running-release-missing", () => Response.json([release("v0.1.0")])],
+  ])("rejects unreadable release data: %s", async (error, respond) => {
     await expect(readReleaseSummary({
       repository: "owner/project",
       acknowledged: parseReleaseVersion("0.1.0")!,

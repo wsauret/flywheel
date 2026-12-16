@@ -20,7 +20,7 @@ const tmpRoot = path.join(os.tmpdir(), `flywheel-skill-scope-migration-${process
 afterEach(() => fs.rmSync(tmpRoot, { recursive: true, force: true }))
 
 describe("migrateSkillFactReach", () => {
-  it("adopts the reach vocabulary in skill.written and advances only the fact version", () => {
+  it("migrates skill.written once without inventing a prepared identity", () => {
     const dbFile = makeDbFile()
     seed(dbFile, "skill.written", 1, legacyWrite("project"))
     seed(dbFile, "skill.written", 1, legacyWrite("user"))
@@ -32,53 +32,17 @@ describe("migrateSkillFactReach", () => {
     const after = eventRows(dbFile)
     expect(withoutVersionAndPayload(after[0]!)).toEqual(withoutVersionAndPayload(before[0]!))
     expect(after[0]?.version).toBe(2)
-    expect(JSON.parse(after[0]?.payload ?? "{}")).toEqual(adoptedWrite("project"))
-    expect(JSON.parse(after[1]?.payload ?? "{}")).toEqual(adoptedWrite("global"))
+    expect(JSON.parse(after[0]?.payload ?? "{}")).toStrictEqual(adoptedWrite("project"))
+    expect(JSON.parse(after[1]?.payload ?? "{}")).toStrictEqual(adoptedWrite("global"))
     expect(after[2]).toEqual(before[2]!)
     expect(migrationFacts(dbFile)).toEqual([{
       migrationId: "skill-facts-reach-v1",
       factTypes: ["skill.written"],
       repaired: 2,
     }])
-  })
-
-  it("adds no identity the version-1 writer never prepared", () => {
-    const dbFile = makeDbFile()
-    seed(dbFile, "skill.written", 1, legacyWrite("user"))
-
-    migrateSkillFactReach(dbFile)
-
-    const migrated: unknown = JSON.parse(eventRows(dbFile)[0]?.payload ?? "{}")
-    expect(migrated).toHaveProperty("identity", { kind: "adopted_v1" })
-    expect(migrated).not.toHaveProperty("mutationId")
-    expect(migrated).not.toHaveProperty("packageIdentity")
-  })
-
-  it("recovers each review action's reach from the legacy memory target and records no recommendation", () => {
-    const dbFile = makeDbFile()
-    seed(dbFile, "skill.review.completed", 1, legacyReview())
-
-    expect(migrateSkillFactReach(dbFile)).toEqual({ repaired: 1 })
-
-    const payload: unknown = JSON.parse(eventRows(dbFile)[0]?.payload ?? "{}")
-    expect(payload).toHaveProperty("actions", [
-      { surface: "memory", name: "project", action: "add", reach: "project" },
-      { surface: "memory", name: "global", action: "replace", reach: "global" },
-      // Version 1 recorded no reach for a skill action, and none can be
-      // recovered, so the migrated action states the adopted case.
-      { surface: "skill", name: "planning", action: "patch", reach: "adopted_v1" },
-    ])
-    expect(payload).toHaveProperty("recommendations", [])
-  })
-
-  it("is idempotent", () => {
-    const dbFile = makeDbFile()
-    seed(dbFile, "skill.written", 1, legacyWrite("project"))
-    migrateSkillFactReach(dbFile)
-    const afterFirst = eventRows(dbFile)
 
     expect(migrateSkillFactReach(dbFile)).toEqual({ repaired: 0 })
-    expect(eventRows(dbFile)).toEqual(afterFirst)
+    expect(eventRows(dbFile)).toEqual(after)
   })
 
   it("rolls back all rows and the migration fact when one legacy payload is malformed", () => {
@@ -102,7 +66,7 @@ describe("migrateSkillFactReach", () => {
     expect(migrationFacts(dbFile)).toEqual([])
   })
 
-  it("makes migrated facts readable by the strict parser and by skills:why telemetry", async () => {
+  it("recovers legacy reach for review actions and skills:why telemetry on workspace open", async () => {
     const directories = testDirectories(path.join(tmpRoot, crypto.randomUUID()))
     const seeded = prepareWorkspaceState(directories)
     const dbFile = seeded.dbFile
@@ -118,11 +82,20 @@ describe("migrateSkillFactReach", () => {
     const migrated = prepareWorkspaceState(directories)
     const reopened = createSqliteEventStore(dbFile)
     try {
+      expect(migrationFacts(dbFile)).toContainEqual({
+        migrationId: "skill-facts-reach-v1",
+        factTypes: ["skill.review.completed", "skill.written"],
+        repaired: 2,
+      })
       const events = reopened.read({ aggregateId: "session:legacy" })
-      for (const event of events) {
-        const fact = parseSessionFact({ type: event.type, version: event.version, actor: event.actor, payload: event.payload })
-        expect(fact.type).toBe(event.type)
-      }
+      const facts = events.map(({ type, version, actor, payload }) => parseSessionFact({ type, version, actor, payload }))
+      expect(facts.map(({ type }) => type)).toEqual(["skill.written", "skill.review.completed"])
+      expect(facts[1]?.payload).toHaveProperty("actions", [
+        { surface: "memory", name: "project", action: "add", reach: "project" },
+        { surface: "memory", name: "global", action: "replace", reach: "global" },
+        { surface: "skill", name: "planning", action: "patch", reach: "adopted_v1" },
+      ])
+      expect(facts[1]?.payload).toHaveProperty("recommendations", [])
       expect(await collectSkillWriteRecords(asAsyncEventReadSurface(reopened), "planning")).toEqual([{
         sessionId: "legacy",
         timestamp: 1,

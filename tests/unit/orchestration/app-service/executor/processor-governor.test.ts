@@ -63,38 +63,25 @@ function harness(options: { readonly budget: number; readonly holdFails?: Readon
 const claim = (token: string, order: number, exempt = false): ProcessorClaims[number] => ({ token, pid: 100 + order, order, exempt })
 
 describe("processor governor", () => {
-  test("holds the newest heavy container once measured demand exceeds the budget", () => {
+  test("holds newer heavy containers after two readings, then releases the oldest held first", () => {
     const h = harness({ budget: 4 })
     const { member, sent } = h.executor("p")
-    for (const token of ["a", "b", "c"]) h.use(token, 2)
-    member.claim([claim("a", 1), claim("b", 2), claim("c", 3)])
+    for (const token of ["a", "b", "c", "d"]) h.use(token, 2)
+    member.claim([claim("a", 1), claim("b", 2), claim("c", 3), claim("d", 4)])
     h.advance()
-    // One reading proves nothing about a container, so nothing is held yet.
     expect(h.holds).toEqual([])
     h.advance()
-    expect(h.holds).toEqual(["c"])
-    expect(sent).toEqual([[{ token: "c", ahead: 0 }]])
-    member.resend()
-    expect(sent.at(-1)).toEqual([{ token: "c", ahead: 0 }])
-  })
-
-  test("a held container keeps its demand and the oldest held one is released first", () => {
-    const h = harness({ budget: 2 })
-    const { member, sent } = h.executor("p")
-    for (const token of ["a", "b", "c"]) h.use(token, 2)
-    member.claim([claim("a", 1), claim("b", 2), claim("c", 3)])
-    h.advance()
-    h.advance()
-    expect(h.holds).toEqual(["b", "c"])
-    expect(sent.at(-1)).toEqual([{ token: "b", ahead: 0 }, { token: "c", ahead: 1 }])
+    expect(h.holds).toEqual(["c", "d"])
+    expect(sent).toEqual([[{ token: "c", ahead: 0 }, { token: "d", ahead: 1 }]])
     // Held containers measure zero, yet their demand keeps them held.
     h.advance()
     expect(h.releases).toEqual([])
     // The oldest exits: its budget goes to the oldest held container only.
-    member.claim([claim("b", 2), claim("c", 3)])
+    member.claim([claim("b", 2), claim("c", 3), claim("d", 4)])
     h.advance()
-    expect(h.releases).toEqual(["b"])
-    expect(sent.at(-1)).toEqual([{ token: "c", ahead: 0 }])
+    expect(h.releases).toEqual(["c"])
+    member.resend()
+    expect(sent.slice(1)).toEqual([[{ token: "d", ahead: 0 }], [{ token: "d", ahead: 0 }]])
   })
 
   test("never holds an exempt container, and the oldest heavy container runs even when exempt use fills the budget", () => {
@@ -110,44 +97,28 @@ describe("processor governor", () => {
     expect(sent.at(-1)).toEqual([{ token: "b", ahead: 0 }])
   })
 
-  test("a light container is never held", () => {
+  test("ignores light demand and a short command seen only once", () => {
     const h = harness({ budget: 1 })
     const { member } = h.executor("p")
     h.use("a", 2)
     h.use("grep", 0.1)
-    member.claim([claim("a", 1), claim("grep", 2)])
-    h.advance()
-    h.advance()
-    expect(h.holds).toEqual([])
-  })
-
-  test("a short command caught at one tick is not held", () => {
-    const h = harness({ budget: 1 })
-    const { member } = h.executor("p")
-    h.use("a", 2)
     h.use("rg", 1)
-    member.claim([claim("a", 1), claim("rg", 2)])
+    const steady = [claim("a", 1), claim("grep", 2)]
+    member.claim([...steady, claim("rg", 3)])
     h.advance()
-    // The next tick finds it ended.
-    member.claim([claim("a", 1)])
+    member.claim(steady)
     h.advance()
     expect(h.holds).toEqual([])
   })
 
-  test("a container new to the governor is continued once, in case a governor that ended left it stopped", () => {
-    const h = harness({ budget: 8 })
-    const { member } = h.executor("p")
-    member.claim([claim("a", 1)])
-    member.claim([claim("a", 1), claim("b", 2)])
-    expect(h.continued).toEqual(["a", "b"])
-  })
-
-  test("a held container whose claim disappears is continued at once", () => {
+  test("continues new claims once and releases a held container as soon as its claim disappears", () => {
     const h = harness({ budget: 2 })
     const { member, sent } = h.executor("p")
     h.use("a", 2)
     h.use("b", 2)
+    member.claim([claim("a", 1)])
     member.claim([claim("a", 1), claim("b", 2)])
+    expect(h.continued).toEqual(["a", "b"])
     h.advance()
     h.advance()
     expect(h.holds).toEqual(["b"])
@@ -188,7 +159,7 @@ describe("processor governor", () => {
     expect(h.ticking()).toBe(false)
   })
 
-  test("each generation hears its complete held set with ahead counted across every project", () => {
+  test("each generation hears its position across projects and disposal releases all remaining holds", () => {
     const h = harness({ budget: 2 })
     const p = h.executor("p")
     const q = h.executor("q")
@@ -205,6 +176,9 @@ describe("processor governor", () => {
     expect(h.releases).toEqual(["q1"])
     expect(p.sent.at(-1)).toEqual([{ token: "p2", ahead: 0 }])
     expect(q.sent.at(-1)).toEqual([{ token: "q2", ahead: 1 }])
+    h.governor.dispose()
+    expect(h.releases.toSorted()).toEqual(["p2", "q1", "q2"])
+    expect(h.ticking()).toBe(false)
   })
 
   test("a failed hold leaves the container running and unreported", () => {
@@ -229,17 +203,5 @@ describe("processor governor", () => {
     h.advance()
     expect(h.sampled).toHaveLength(1)
     expect(h.sampled[0]).toHaveLength(16)
-  })
-
-  test("dispose continues every held container", () => {
-    const h = harness({ budget: 2 })
-    const { member } = h.executor("p")
-    for (const token of ["a", "b", "c"]) h.use(token, 2)
-    member.claim([claim("a", 1), claim("b", 2), claim("c", 3)])
-    h.advance()
-    h.advance()
-    h.governor.dispose()
-    expect(h.releases.toSorted()).toEqual(["b", "c"])
-    expect(h.ticking()).toBe(false)
   })
 })

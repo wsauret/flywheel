@@ -56,8 +56,9 @@ describe("subscription usage authority", () => {
         expect(committed.kind).toBe("committed");
         expect(store.current(observation)).toEqual(committed.snapshot);
         expect(committed.snapshot).toMatchObject({ observedAtMs: observation.observedAtMs, readerGeneration: index + 1, metrics: observation.metrics, spendSources: observation.spendSources, resetCredits: observation.resetCredits });
-        expect(store.history(observation, ALL_HISTORY)).toHaveLength(index + 1);
-        expect(store.history(observation, ALL_HISTORY)[0]?.metrics).toEqual(observation.metrics);
+        const history = store.history(observation, ALL_HISTORY);
+        expect(history).toHaveLength(index + 1);
+        expect(history[0]?.metrics).toEqual(observation.metrics);
         expect(store.revision()).toBe(revision + index + 1);
         expect(store.threshold(observation, "premium_interactions", 75)).toMatchObject({ lastValue: 100 - remaining, armed: index === 0 });
         expect(store.alerts(observation).map(({ threshold }) => threshold)).toEqual(index === 0 ? [] : [75]);
@@ -68,23 +69,6 @@ describe("subscription usage authority", () => {
       db.close();
       store.dispose();
     }
-  });
-
-  test("derives a versioned digest and commits a complete successful snapshot", () => {
-    const { root, store } = makeStore();
-    const committed = store.record(report(1_700_000_000_123, 42, "2024-01-01", "Example Account"));
-    const key = store.accountKey({ providerId: "github_copilot", instanceId: "account-a", identity: "example-user" });
-
-    expect(key.subjectDigest).toMatch(/^v1:[a-f0-9]{64}$/);
-    expect(committed.snapshot.readerGeneration).toBe(1);
-    expect(committed.snapshot.label).toBe("Example Account");
-    expect(store.current(key)).toEqual(committed.snapshot);
-    expect(store.history(key, ALL_HISTORY)).toHaveLength(1);
-    expect(existsSync(subscriptionUsageAuthorityDbFile(root))).toBe(true);
-    const expectedSpendSources = report(1_700_000_000_123, 42, "2024-01-01", "Example Account").spendSources;
-    if (expectedSpendSources === undefined) throw new Error("fixture spend sources missing");
-    expect(committed.snapshot.spendSources).toEqual(expectedSpendSources);
-    store.dispose();
   });
 
   test("persists reset evidence and resumes one exact checkpoint after reopen", () => {
@@ -128,10 +112,20 @@ describe("subscription usage authority", () => {
     reopened.dispose();
   });
 
-  test("commits reports monotonically and leaves equal conflicts byte-identical", () => {
-    const { store } = makeStore();
-    const first = report(1_700_000_000_100, 40, "cycle-a");
-    expect(store.record(first).kind).toBe("committed");
+  test("commits snapshots by versioned digest and leaves equal-time conflicts byte-identical", () => {
+    const { root, store } = makeStore();
+    const first = report(1_700_000_000_100, 40, "cycle-a", "Example Account");
+    const committed = store.record(first);
+    const key = store.accountKey(ACCOUNT);
+    expect(committed.kind).toBe("committed");
+    expect(key.subjectDigest).toMatch(/^v1:[a-f0-9]{64}$/);
+    expect(committed.snapshot.readerGeneration).toBe(1);
+    expect(committed.snapshot.label).toBe("Example Account");
+    if (first.spendSources === undefined) throw new Error("fixture spend sources missing");
+    expect(committed.snapshot.spendSources).toEqual(first.spendSources);
+    expect(store.current(key)).toEqual(committed.snapshot);
+    expect(store.history(key, ALL_HISTORY)).toHaveLength(1);
+    expect(existsSync(subscriptionUsageAuthorityDbFile(root))).toBe(true);
     const revision = store.revision();
     const before = new Database(store.dbFile);
     const snapshotBefore = before.query<{ value: string }, []>("select hex(provider_id || instance_id || subject_digest || coalesce(label, '') || coalesce(plan, '') || coalesce(tier, '') || provider_status || observed_at || reader_generation || metrics_json || spend_sources_json) as value from subscription_usage_snapshots").get()?.value;
@@ -140,7 +134,7 @@ describe("subscription usage authority", () => {
 
     expect(store.record(report(first.observedAtMs - 1, 90)).kind).toBe("unchanged");
     expect(store.record(first).kind).toBe("unchanged");
-    expect(store.record(report(first.observedAtMs, 39, "cycle-a")).kind).toBe("conflict");
+    expect(store.record(report(first.observedAtMs, 39, "cycle-a", first.label)).kind).toBe("conflict");
     expect(store.revision()).toBe(revision);
 
     const after = new Database(store.dbFile);
@@ -149,7 +143,7 @@ describe("subscription usage authority", () => {
     after.close();
 
     expect(store.record(report(first.observedAtMs + 1, 30)).kind).toBe("committed");
-    expect(store.current(store.accountKey({ providerId: first.providerId, instanceId: first.instanceId, identity: first.identity }))?.metrics[0]?.remaining?.value).toBe(30);
+    expect(store.current(key)?.metrics[0]?.remaining?.value).toBe(30);
     store.dispose();
   });
 
@@ -167,20 +161,6 @@ describe("subscription usage authority", () => {
     db.query("update subscription_usage_snapshots set metrics_json = $metrics").run({ $metrics: JSON.stringify([{ metricKey: "ai_credits", label: "AI Credits", scope: { kind: "account" }, rank: 0, timing: { kind: "unavailable" }, used: { kind: "count", value: 1, unit: "AI Credits", provenance: "provider", precision: "exact" } }]) });
     db.close();
     expect(store.current(committed.snapshot)?.metrics[0]?.allowanceMode).toBe("unclassified");
-    store.dispose();
-  });
-
-  test("preserves the last success and keeps one latest sample per hour", () => {
-    const { store } = makeStore();
-    const first = 1_700_000_000_000;
-    store.record(report(first, 80));
-    const failed = store.recordOutcome({ kind: "fetch-failure" });
-    store.record(report(first + 10_000, 70));
-    store.record(report(first + HOUR_MS, 60));
-
-    expect(failed).toEqual({ kind: "ignored" });
-    expect(store.current(ACCOUNT)?.metrics[0]?.remaining?.value).toBe(60);
-    expect(store.history(ACCOUNT, ALL_HISTORY)).toHaveLength(2);
     store.dispose();
   });
 
@@ -212,12 +192,17 @@ describe("subscription usage authority", () => {
     })).toEqual({ kind: "prepaid", availability: "empty" });
   });
 
-  test("preserves hourly history after reopening the profile authority", () => {
+  test("preserves the last success across failure and reopen, then keeps the latest sample per hour", () => {
     const now = 1_700_000_000_000;
     const { root, store } = makeStore(now);
     const yesterday = now - 24 * HOUR_MS;
-    store.record(report(yesterday, 80));
-    store.dispose();
+    try {
+      store.record(report(yesterday, 80));
+      expect(store.recordOutcome({ kind: "fetch-failure" })).toEqual({ kind: "ignored" });
+      expect(store.current(ACCOUNT)?.metrics[0]?.remaining?.value).toBe(80);
+    } finally {
+      store.dispose();
+    }
 
     const reopened = createSubscriptionUsageStore({ profileDir: root, now: () => now });
     try {
@@ -230,6 +215,10 @@ describe("subscription usage authority", () => {
           metrics: [expect.objectContaining({ metricKey: "premium_interactions", label: "Premium interactions", scope: { kind: "account" }, rank: 0, timing: { kind: "unavailable" }, remaining: expect.objectContaining({ value: 80 }) })],
         }),
       ]);
+      reopened.record(report(yesterday + 10_000, 70));
+      reopened.record(report(yesterday + HOUR_MS, 60));
+      expect(reopened.current(ACCOUNT)?.metrics[0]?.remaining?.value).toBe(60);
+      expect(reopened.history(ACCOUNT, ALL_HISTORY).map((entry) => entry.metrics[0]?.remaining?.value)).toEqual([60, 70]);
     } finally {
       reopened.dispose();
     }
@@ -320,21 +309,6 @@ describe("subscription usage authority", () => {
     store.dispose();
   });
 
-  test("alerts only after an observed below-to-threshold crossing", () => {
-    const { store } = makeStore();
-    const account = { providerId: "github_copilot", instanceId: "account-a", identity: "example-user" } as const;
-
-    store.record(report(1_700_000_000_000, 13), [70]);
-    expect(store.alerts(account)).toEqual([]);
-    store.record(report(1_700_000_001_000, 30), [70]);
-    store.record(report(1_700_000_002_000, 30.001), [70]);
-    expect(store.alerts(account)).toEqual([]);
-    store.record(report(1_700_000_003_000, 30), [70]);
-    expect(store.alerts(account).map(({ threshold }) => threshold)).toEqual([70]);
-
-    store.dispose();
-  });
-
   test("tracks crossing baselines independently by account, metric, and window", () => {
     const { store } = makeStore();
     const first = { providerId: "github_copilot", instanceId: "account-a", identity: "example-user" } as const;
@@ -360,17 +334,27 @@ describe("subscription usage authority", () => {
     store.dispose();
   });
 
-  test("preserves a below baseline and alert deduplication after restart", () => {
+  test("alerts once on an exact crossing from a below-threshold baseline saved before restart", () => {
     const { root, store } = makeStore();
-    const account = { providerId: "github_copilot", instanceId: "account-a", identity: "example-user" } as const;
-    store.record(report(1_700_000_000_000, 31), [70]);
-    store.dispose();
+    try {
+      store.record(report(1_700_000_000_000, 13), [70]);
+      expect(store.alerts(ACCOUNT)).toEqual([]);
+      store.record(report(1_700_000_001_000, 30), [70]);
+      store.record(report(1_700_000_002_000, 30.001), [70]);
+      expect(store.alerts(ACCOUNT)).toEqual([]);
+    } finally {
+      store.dispose();
+    }
 
     const reopened = createSubscriptionUsageStore({ profileDir: root });
-    reopened.record(report(1_700_000_001_000, 30), [70]);
-    reopened.record(report(1_700_000_002_000, 29), [70]);
-    expect(reopened.alerts(account)).toHaveLength(1);
-    reopened.dispose();
+    try {
+      reopened.record(report(1_700_000_003_000, 30), [70]);
+      expect(reopened.alerts(ACCOUNT).map(({ threshold }) => threshold)).toEqual([70]);
+      reopened.record(report(1_700_000_004_000, 29), [70]);
+      expect(reopened.alerts(ACCOUNT)).toHaveLength(1);
+    } finally {
+      reopened.dispose();
+    }
   });
 
   test("keeps unbounded provider balances visible without creating alert crossings", () => {
@@ -391,12 +375,10 @@ describe("subscription usage authority", () => {
     const insert = db.query("insert into subscription_usage_alerts (id, provider_id, instance_id, subject_digest, metric_name, threshold_value, value, observed_at, cycle_key, state, fence, claim_owner, claim_expires_at) values ($id, $provider, $instance, $subject, 'premium_interactions', 75, 90, $observedAt, $cycle, $state, 0, $owner, 0)");
     for (let index = 0; index < 100; index += 1) insert.run({ $id: `delivered-${index}`, $provider: key.providerId, $instance: key.instanceId, $subject: key.subjectDigest, $observedAt: index, $cycle: `delivered-${index}`, $state: "delivered", $owner: index === 0 ? new Uint8Array([1]) : null });
     for (const [id, observedAt] of [["pending-c", 3], ["pending-b", 2], ["pending-a", 2]] as const) insert.run({ $id: id, $provider: key.providerId, $instance: key.instanceId, $subject: key.subjectDigest, $observedAt: observedAt, $cycle: id, $state: "open", $owner: null });
+    expect(db.query<{ name: string }, []>("select name from sqlite_master where type = 'index' and name = 'subscription_usage_alerts_pending_idx'").get()?.name).toBe("subscription_usage_alerts_pending_idx");
     db.close();
 
     expect(store.pendingAlerts(account, 2).map(({ id }) => id)).toEqual(["pending-a", "pending-b"]);
-    const source = new Database(store.dbFile);
-    expect(source.query<{ name: string }, []>("select name from sqlite_master where type = 'index' and name = 'subscription_usage_alerts_pending_idx'").get()?.name).toBe("subscription_usage_alerts_pending_idx");
-    source.close();
     store.dispose();
   });
 

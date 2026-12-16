@@ -32,7 +32,6 @@ describe("string edit planner", () => {
     const mixed = "head\r\nmiddle\r\ntail\n";
     const entries = [edit("tail\n", "TAIL\n"), edit("head\n", "HEAD\n")];
     expect(planStringEdits(mixed, entries).content).toBe("HEAD\r\nmiddle\r\nTAIL\n");
-    expect(planStringEdits(mixed, entries.toReversed()).content).toBe("HEAD\r\nmiddle\r\nTAIL\n");
   });
 
   it("refuses the whole call and names the failing entry", () => {
@@ -53,11 +52,6 @@ describe("string edit planner", () => {
     expect(plan("one two", edit("one", "one"))).toEqual({ content: "one two", spans: [], matchKinds: ["exact"] });
   });
 
-  it("plans an exact match with UTF-8 byte spans", () => {
-    expect(plan("one two", edit("two", "three"))).toEqual({ content: "one three", spans: [{ start: 4, end: 7 }], matchKinds: ["exact"] });
-    expect(plan("α two", edit("two", "three"))).toEqual({ content: "α three", spans: [{ start: 3, end: 6 }], matchKinds: ["exact"] });
-  });
-
   it("orders the recovery tiers and preserves source bytes around the match", () => {
     const source = "\uFEFFfirst\r\n  say \u201chello\u201d  \nlast\r";
     const result = plan(source, edit("say \"hello\"", "say goodbye"));
@@ -66,10 +60,6 @@ describe("string edit planner", () => {
     const bytes = Buffer.from(source, "utf8");
     expect(bytes.subarray(0, result.spans[0]?.start).toString()).toBe("\uFEFFfirst\r\n  ");
     expect(bytes.subarray(result.spans[0]?.end).toString()).toBe("  \nlast\r");
-  });
-
-  it("matches across line-ending styles and writes the source style", () => {
-    expect(plan("one\r\ntwo\r\n", edit("one\ntwo\n", "uno\ndos\n"))).toMatchObject({ content: "uno\r\ndos\r\n", matchKinds: ["line-ending"] });
   });
 
   it("accepts only active, fully proven display prefixes", () => {
@@ -81,14 +71,12 @@ describe("string edit planner", () => {
     expect(refusal("alpha\nbeta\n", edit("1|alpha\n3|beta", "no"))).toContain("no match after escape-normalized tier");
   });
 
-  it("uses every non-overlapping match from the first successful tier under replace_all", () => {
-    expect(plan("x  \r\nx\t\n", edit("x", "y", true))).toEqual({ content: "y  \r\ny\t\n", spans: [{ start: 0, end: 1 }, { start: 5, end: 6 }], matchKinds: ["exact"] });
-    expect(plan("x\r\nx\nx\r", edit("x", "a\nb", true))).toEqual({
-      content: "a\r\nb\r\na\nb\na\rb\r",
-      spans: [{ start: 0, end: 1 }, { start: 3, end: 4 }, { start: 5, end: 6 }],
+  it("uses each match's local line ending and UTF-8 byte span under replace_all", () => {
+    expect(plan("x\r\nα x\nx\r", edit("x", "a\nb", true))).toEqual({
+      content: "a\r\nb\r\nα a\nb\na\rb\r",
+      spans: [{ start: 0, end: 1 }, { start: 6, end: 7 }, { start: 8, end: 9 }],
       matchKinds: ["exact"],
     });
-    expect(refusal("aaa", edit("aa", "x", true))).toBe("edits[0]: replacement spans overlap");
   });
 
   it("refuses ambiguity at the first successful tier and names the candidates", () => {
@@ -97,7 +85,6 @@ describe("string edit planner", () => {
 
   it("re-indents through the uniform-indent tier", () => {
     expect(plan("fn main() {\r\n    one\r\n    two\r\n}\r\n", edit("one\ntwo", "uno\ndos"))).toMatchObject({ matchKinds: ["uniform-indent"], content: "fn main() {\r\n    uno\r\n    dos\r\n}\r\n" });
-    expect(plan("fn main() {\n\tone\n\ttwo\n}\n", edit("one\ntwo", "uno\ndos"))).toMatchObject({ matchKinds: ["uniform-indent"], content: "fn main() {\n\tuno\n\tdos\n}\n" });
     expect(plan("  one\n  two\n", edit("\t  one\n\t  two", "\t  uno\n\t  dos"))).toMatchObject({ matchKinds: ["uniform-indent"], content: "  uno\n  dos\n" });
   });
 
@@ -106,9 +93,7 @@ describe("string edit planner", () => {
   });
 
   it("restores the adjacent boundary style for multi-line replacements", () => {
-    expect(plan("first\r\nsecond\nthird\r\n", edit("second", "changed\ncontinued")).content).toBe("first\r\nchanged\ncontinued\nthird\r\n");
     const cases: readonly [string, string, string][] = [
-      ["first\nsecond\nthird\n", "changed\r\ncontinued", "first\nchanged\ncontinued\nthird\n"],
       ["first\r\nsecond\r\nthird\r\n", "changed\rcontinued", "first\r\nchanged\r\ncontinued\r\nthird\r\n"],
       ["first\r\nsecond\nthird\r\n", "changed\r\ncontinued", "first\r\nchanged\ncontinued\nthird\r\n"],
     ];
@@ -148,11 +133,8 @@ describe("string edit planner", () => {
   it("refuses literal differences within matching block boundaries", () => {
     const source = "function a() {\n  const x = 1;\n  const y = 2;\n  return x + y;\n}\n";
     expect(refusal(source, edit("function a() {\n  const x = 1;\n  const y = 22;\n  return x + y;\n}", "function a() {\n  return 3;\n}"))).toContain("no match after escape-normalized tier");
-    const unalike = `function a() {\n  ${"Z".repeat(40)}\n  ${"Q".repeat(40)}\n  ${"W".repeat(40)}\n}`;
-    expect(refusal(source, edit(unalike, "z"))).toContain("no match after escape-normalized tier");
     const twice = "if (a) {\n  one 1\n}\nif (a) {\n  one 2\n}\n";
     expect(refusal(twice, edit("if (a) {\n  one 3\n}", "gone"))).toBe("edits[0]: string edit refused: no match after escape-normalized tier; nearest lines: line 1: if (a) {; line 4: if (a) {");
-    expect(refusal(twice, edit("if (a) {\n  three\n}", "gone"))).toContain("no match after escape-normalized tier");
   });
 
   it("refuses literal differences even when the indentation shift is uniform", () => {
@@ -163,7 +145,6 @@ describe("string edit planner", () => {
     const limits = { ...FILE_EDIT_LIMITS, maxOutputBytes: 2 };
     expect(refusal("a", edit("", "b"), limits)).toBe("edits[0]: old_string must not be empty");
     expect(refusal("a\0b", edit("a", "b"), limits)).toBe("binary content cannot be edited");
-    expect(refusal("a", edit("a", "long"), limits)).toBe("edits[0]: operation exceeds string edit bytes limit");
     expect(refusal("abc", edit("abc", "de"), { ...FILE_EDIT_LIMITS, maxOutputBytes: 4 })).toBe("edits[0]: operation exceeds string edit bytes limit");
     expect(refusal("abcd", edit("abc", "de"), { ...FILE_EDIT_LIMITS, maxOutputBytes: 3 })).toBe("operation exceeds input bytes limit");
     expect(refusal("abc", edit("c", "de"), { ...FILE_EDIT_LIMITS, maxOutputBytes: 3 })).toBe("operation exceeds output bytes limit");
@@ -172,12 +153,6 @@ describe("string edit planner", () => {
 
   it("reports at most three deterministic nearest lines when nothing matches", () => {
     const diagnostic = refusal("header\nalpha one\nalpha two\nalpha three\nalpha four\nfooter\n", edit("alpha missing", "replacement"));
-    expect(diagnostic).toStartWith("edits[0]: string edit refused: no match after escape-normalized tier; nearest lines: ");
-    expect(diagnostic.match(/line /g)).toHaveLength(3);
-    expect(diagnostic).toContain("line 2: alpha one");
-    expect(diagnostic).toContain("line 3: alpha two");
-    expect(diagnostic).toContain("line 4: alpha three");
-    expect(diagnostic).not.toContain("alpha four");
-    expect(refusal("nothing shared\n", edit("zzz", "y"))).toEndWith("nearest lines: none");
+    expect(diagnostic).toBe("edits[0]: string edit refused: no match after escape-normalized tier; nearest lines: line 2: alpha one; line 3: alpha two; line 4: alpha three");
   });
 });

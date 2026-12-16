@@ -21,23 +21,6 @@ if (!output) throw new Error("Missing fixture build")
 const { mountSideQuestion }: typeof import("./sheet-fixture.js") = await importBuiltModule(output)
 const running: SideQuestionView = { revision: 2, exchanges: [{ id: "old", question: "Earlier", answer: "Prior answer" }], current: { id: "live", question: "Now?", answer: "Partial", state: "running" } }
 
-test("side question: an empty surface stays open with unknown selection and asks trimmed questions without parent sends", async () => {
-  const mounted = mountSideQuestion(null, undefined, { selection: "unknown" })
-  try {
-    await mounted.ready()
-    assert.match(mounted.text(), /Temporary · no tools/)
-    assert.match(mounted.text(), /Ask a side question/)
-    assert.equal(mounted.closed(), 0)
-    assert.deepEqual(mounted.mutations, [])
-    mounted.ask("   ")
-    await mounted.ready()
-    assert.deepEqual(mounted.mutations, [])
-    mounted.ask("  Why?  ")
-    await mounted.ready()
-    assert.deepEqual(mounted.mutations, [{ type: "side-question.ask", sessionId: "parent", question: "Why?" }])
-  } finally { mounted.dispose() }
-})
-
 test("side question: streaming preserves an earlier selection and scroll; actions address selected IDs and shown revision", async () => {
   const mounted = mountSideQuestion(running)
   try {
@@ -72,9 +55,22 @@ test("side question: streaming preserves an earlier selection and scroll; action
   } finally { clear.dispose() }
 })
 
-test("side question: waiting, done, error and stopped publications retain truthful visible states", async () => {
-  const mounted = mountSideQuestion({ ...running, current: { ...running.current!, answer: "" } })
+test("side question: an empty sheet with unknown selection submits a trimmed ask and shows waiting, done, error and stopped states", async () => {
+  const mounted = mountSideQuestion(null, undefined, { selection: "unknown" })
   try {
+    await mounted.ready()
+    assert.match(mounted.text(), /Temporary · no tools/)
+    assert.match(mounted.text(), /Ask a side question/)
+    assert.equal(mounted.closed(), 0)
+    assert.deepEqual(mounted.mutations, [])
+    mounted.ask("   ")
+    await mounted.ready()
+    assert.deepEqual(mounted.mutations, [])
+    mounted.ask("  Now?  ")
+    await mounted.ready()
+    const ask = { type: "side-question.ask", sessionId: "parent", question: "Now?" }
+    assert.deepEqual(mounted.mutations, [ask])
+    mounted.publish({ ...running, current: { ...running.current!, answer: "" } })
     await mounted.ready()
     assert.match(mounted.text(), /Waiting for answer/)
     mounted.publish({ ...running, current: { ...running.current!, state: "done" } })
@@ -86,7 +82,7 @@ test("side question: waiting, done, error and stopped publications retain truthf
     assert.match(mounted.text(), /Provider refused/)
     assert.equal(mounted.disabled("Keep as fork"), true)
     mounted.click("Keep as fork")
-    assert.deepEqual(mounted.mutations, [])
+    assert.deepEqual(mounted.mutations, [ask])
     mounted.publish({ ...running, current: { ...running.current!, state: "stopped" } })
     await mounted.ready()
     assert.match(mounted.text(), /Stopped/)
@@ -95,10 +91,10 @@ test("side question: waiting, done, error and stopped publications retain truthf
     assert.deepEqual(mounted.copied, ["Partial"])
     assert.equal(mounted.disabled("Keep as fork"), true)
     mounted.click("Keep as fork")
-    assert.deepEqual(mounted.mutations, [])
+    assert.deepEqual(mounted.mutations, [ask])
     mounted.click("Close")
     await mounted.ready()
-    assert.deepEqual(mounted.mutations, [])
+    assert.deepEqual(mounted.mutations, [ask])
   } finally { mounted.dispose() }
 })
 
@@ -151,27 +147,18 @@ test("side question: module retirement does not cancel an ask admitted after its
   }
 })
 
-test("side question: Enter submits the follow-up and Shift Enter leaves editing native", async () => {
-  const mounted = mountSideQuestion(null)
-  try {
-    mounted.type("Explain")
-    mounted.key("Enter", true)
-    assert.deepEqual(mounted.mutations, [])
-    mounted.key("Enter")
-    await mounted.ready()
-    assert.deepEqual(mounted.mutations, [{ type: "side-question.ask", sessionId: "parent", question: "Explain" }])
-  } finally { mounted.dispose() }
-})
-
-test("side question: a refused action shows the runtime error and keeps the question draft", async () => {
+test("side question: a refused submission keeps the draft for retry with Enter, not Shift Enter", async () => {
   const mounted = mountSideQuestion(null, Promise.resolve({ ok: false, error: "Busy" }))
   try {
     mounted.ask("Explain")
     await mounted.ready()
     assert.match(mounted.text(), /Busy/)
     assert.equal(mounted.draft(), "Explain")
-    mounted.ask("Explain")
+    mounted.key("Enter", true)
+    assert.equal(mounted.mutations.length, 1)
+    mounted.key("Enter")
     await mounted.ready()
+    assert.deepEqual(mounted.mutations[1], { type: "side-question.ask", sessionId: "parent", question: "Explain" })
     assert.equal(mounted.mutations.length, 2)
   } finally { mounted.dispose() }
 })

@@ -5,10 +5,13 @@ import { SHIPPED_MODULES } from "../../../../../scripts/shipped-modules.js"
 import type { FirstPartyModule } from "../../../../../src/orchestration/module-contract/module-catalog.js"
 
 describe("fact retention registry ownership", () => {
-  test("every classified family records one owner", () => {
+  test("every classified family has a retention policy and an owner with a matching prefix outside the kernel", () => {
     for (const type of declaredFactRetentionTypes()) {
       expect(factRetention(type)).toBeDefined()
-      expect(factOwner(type)).toBeDefined()
+      const owner = factOwner(type)
+      if (owner === "kernel") continue
+      const module: FirstPartyModule | undefined = SHIPPED_MODULES.find((candidate) => candidate.id === owner)
+      expect(module?.facts?.prefixes.some((prefix) => type.startsWith(prefix))).toBe(true)
     }
     expect(factOwner("experiment.run.recorded")).toBe("experiments")
     expect(factOwner("papercut.recorded")).toBe("papercuts")
@@ -17,18 +20,10 @@ describe("fact retention registry ownership", () => {
     expect(factOwner("attempt.started")).toBe("workflows")
     // The operational tree is a view of the latest control, so only its newest revision is live.
     expect(factOwner("queue.tree.changed")).toBe("workflows")
-    expect(factRetention("queue.tree.changed")).toEqual(factRetention("queue.plan.changed"))
+    expect(factRetention("queue.tree.changed")).toEqual({ policy: "replace-latest" })
+    expect(factRetention("queue.plan.changed")).toEqual({ policy: "replace-latest" })
     expect(factOwner("session.created")).toBe("kernel")
     expect(factOwner("never.written")).toBeUndefined()
-  })
-
-  test("a module-owned family carries a prefix its module declares", () => {
-    for (const type of declaredFactRetentionTypes()) {
-      const owner = factOwner(type)
-      if (owner === "kernel") continue
-      const module: FirstPartyModule | undefined = SHIPPED_MODULES.find((candidate) => candidate.id === owner)
-      expect(module?.facts?.prefixes.some((prefix) => type.startsWith(prefix))).toBe(true)
-    }
   })
 
   test("classifies the retired session stats cache without retaining a schema", () => {

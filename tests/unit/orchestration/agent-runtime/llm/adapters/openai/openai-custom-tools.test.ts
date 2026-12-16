@@ -2,8 +2,8 @@ import { beforeEach, describe, expect, it } from "bun:test";
 import { Redacted } from "effect";
 import type { OpenAIAuth } from "../../../../../../../src/infra/providers/auth/openai/openai-auth-types.js";
 import { createOpenAITools } from "../../../../../../../src/orchestration/agent-runtime/llm/adapters/openai/openai-adapter-helpers.js";
-import { FUNCTION_TOOL_PRESENTATION, type LLMClient, type StreamEvent } from "../../../../../../../src/orchestration/agent-runtime/llm/types.js";
-import { installChatGptAdapterModuleMocks, state, REASONING_INFO } from "./_openai-chatgpt-adapter-fixtures.js";
+import { FUNCTION_TOOL_PRESENTATION, type StreamEvent } from "../../../../../../../src/orchestration/agent-runtime/llm/types.js";
+import { collectStreamEvents, installChatGptAdapterModuleMocks, state, REASONING_INFO } from "./_openai-chatgpt-adapter-fixtures.js";
 
 installChatGptAdapterModuleMocks();
 
@@ -25,21 +25,6 @@ const ECHO = {
   description: "Echo text",
   input_schema: { type: "object", properties: { text: { type: "string" } } },
 };
-
-async function collect(client: LLMClient, signal?: AbortSignal): Promise<{ events: StreamEvent[]; error?: unknown }> {
-  const events: StreamEvent[] = [];
-  try {
-    for await (const event of client.streamWithTools({
-      messages: [{ kind: "user", content: "hi" }],
-      tools: [APPLY_PATCH],
-      systemPrompt: stableSystemPrompt(""),
-      signal,
-    })) events.push(event);
-    return { events };
-  } catch (error) {
-    return { events, error };
-  }
-}
 
 describe("OpenAI Responses custom tools", () => {
   let createOpenAIAdapter: typeof import("../../../../../../../src/orchestration/agent-runtime/llm/adapters/openai/openai.js").createOpenAIAdapter;
@@ -90,20 +75,15 @@ describe("OpenAI Responses custom tools", () => {
       { kind: "user" as const, content: "continue" },
     ];
 
-    for await (const _event of client.streamWithTools({ messages, tools: [ECHO], systemPrompt: stableSystemPrompt("") })) { /* consume */ }
+    await collectStreamEvents(client, { messages, tools: [ECHO] });
 
     expect(state.lastResponsesCreateParams?.input).toContainEqual(expect.objectContaining({ type: "function_call", name: "echo", arguments: JSON.stringify({ text: "hello" }) }));
     expect(state.lastResponsesCreateParams?.input).toContainEqual(expect.objectContaining({ type: "function_call_output", output: "hello" }));
   });
 
-  it.each([
-    { split: false, inputDone: true },
-    { split: true, inputDone: true },
-    { split: false, inputDone: false },
-    { split: true, inputDone: false },
-  ])("preserves custom generation and canonical input (split=$split, inputDone=$inputDone)", async ({ split, inputDone }) => {
+  it.each([true, false])("closes split custom input exactly once (input.done=%s)", async (inputDone) => {
     const input = PATCH.replace("hello", '"hello"\\world');
-    const chunks = split ? [input.slice(0, 20), input.slice(20)] : [input];
+    const chunks = [input.slice(0, 20), input.slice(20)];
     const item = { type: "custom_tool_call", id: "ctc_1", call_id: "call_1", name: "apply_patch", input };
     state.streamEvents = [
       { type: "response.created", response: { id: "resp_1" } },
@@ -115,9 +95,7 @@ describe("OpenAI Responses custom tools", () => {
     ];
     const client = await createOpenAIAdapter(API_KEY_AUTH, "gpt-5.4", REASONING_INFO);
 
-    const { events, error } = await collect(client);
-
-    expect(error).toBeUndefined();
+    const events = await collectStreamEvents(client, { tools: [APPLY_PATCH] });
     const deltas = events.filter((event) => event.kind === "tool_input_delta");
     expect(deltas).toEqual([
       { kind: "tool_input_delta", toolUseId: "call_1", partialJson: '{"input":"', generationText: "" },
@@ -140,7 +118,7 @@ describe("OpenAI Responses custom tools", () => {
     }];
     const client = await createOpenAIAdapter(API_KEY_AUTH, "gpt-5.4", REASONING_INFO);
 
-    const { events } = await collect(client);
+    const events = await collectStreamEvents(client, { tools: [APPLY_PATCH] });
 
     expect(events.filter((event) => event.kind === "tool_input_delta")).toEqual([]);
     expect(events.find((event) => event.kind === "tool_use")).toMatchObject({ toolCall: { input: { input: PATCH } } });
@@ -154,7 +132,7 @@ describe("OpenAI Responses custom tools", () => {
       { kind: "toolResult" as const, toolUseId: "historical", content: [{ type: "text" as const, text: "Done" }] },
     ];
 
-    for await (const _event of client.streamWithTools({ messages, tools: [], systemPrompt: stableSystemPrompt("") })) { /* consume */ }
+    await collectStreamEvents(client, { messages, tools: [] });
 
     expect(state.lastResponsesCreateParams?.input).toContainEqual({ type: "custom_tool_call", id: "ctc_historical", call_id: "call_historical", name: "apply_patch", input: PATCH });
     expect(state.lastResponsesCreateParams?.input).toContainEqual({ type: "custom_tool_call_output", call_id: "call_historical", output: "Done" });
@@ -169,7 +147,7 @@ describe("OpenAI Responses custom tools", () => {
       { kind: "toolResult" as const, toolUseId: "toolu_legacy", content: [{ type: "text" as const, text: "2" }] },
     ];
 
-    for await (const _event of client.streamWithTools({ messages, tools: [code], systemPrompt: stableSystemPrompt("") })) { /* consume */ }
+    await collectStreamEvents(client, { messages, tools: [code] });
 
     expect(state.lastResponsesCreateParams?.input).toContainEqual(expect.objectContaining({ type: "custom_tool_call", name: "code", input: "return 1 + 1" }));
   });

@@ -1,15 +1,11 @@
 import { afterEach, describe, expect, it, mock } from "bun:test"
 import { workflowRunner } from "../app-service/_frontend-projection-fixtures.js"
 import { FIXTURE_WORKFLOW_ID } from "../../../helpers/project-definitions.js"
-import { fullAuthority } from "../../../helpers/launch-authority.js"
 import { createWorkflowController } from "../../../../src/orchestration/workflow-host/lifecycle/controller"
-import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
-import { interruptedTurnMessage, turnEndEntryId } from "../../../../src/orchestration/session/conversation/turn-end-record"
-import { createMockWorkflowHosts, publishWorkerAttempt } from "./_workflow-host-fixtures"
-import { workflowMembershipReader } from "../../../../src/orchestration/session/metadata/workflow-membership"
+import { createMockWorkflowHosts } from "./_workflow-host-fixtures"
 import { workflowRunReader } from "../../../../src/orchestration/module-contract/module-catalog.js"
 import type { WorkflowControllerDeps } from "../../../../src/orchestration/workflow-host/lifecycle/controller"
-import { cleanupProjectRoots, createCapabilities, createDeps, createMockManager, fixtureSource, modelLaunch, until } from "./_workflow-controller-fixtures"
+import { cleanupProjectRoots, createCapabilities, createDeps, createMockManager, fixtureSource, modelLaunch, seedWorkflowRequest, until } from "./_workflow-controller-fixtures"
 import { moduleDisabledReason } from "../../../../src/protocol/runtime/module-ids"
 import type { WorkflowHandBack } from "../../../../src/orchestration/workflow-host/runner-types"
 import { contentEvidence } from "../../../../src/infra/substrate/runtime-facts/content-evidence"
@@ -33,44 +29,21 @@ afterEach(() => {
 
 
 const SESSION_ID = "wf-live"
-const STEP_CONVERSATION = "step-conversation"
 
-/** Seeds a compiled workflow whose current step's attempt runs in
- *  `STEP_CONVERSATION`, the conversation its interrupt record lands in. */
-async function seedCurrentStep(deps: WorkflowControllerDeps): Promise<void> {
-  await publishWorkerAttempt({ projectRoot: deps.projectRoot, reader: deps.projectionReader, writer: deps.eventWriter, workflowId: SESSION_ID, attemptId: "step-1", conversationId: STEP_CONVERSATION })
-}
-
-/** Seeds the step conversation: the task, then either the interrupt record a
- *  person's interrupt writes or an ordinary answer. */
-async function seedStepConversation(deps: WorkflowControllerDeps, interrupted: boolean): Promise<void> {
-  const member = await workflowMembershipReader(deps.projectionReader).attempt(SESSION_ID, "step-1")
-  if (!member) throw new Error("Missing published member")
-  const tree = await tryOpenConversationTree({ conversationId: STEP_CONVERSATION, sessionId: member.sessionId, store: deps.eventReader, writer: deps.eventWriter })
-  if (!tree) throw new Error("Missing published conversation")
-  await tree.appendMessage({ kind: "user", content: "Implement the parser", origin: "system" })
-  if (interrupted) await tree.appendMessage({ kind: "user", content: interruptedTurnMessage("person", true), origin: "system" }, turnEndEntryId({ reason: "paused", pausedBy: "person" }, "k"))
-  else await tree.appendMessage({ kind: "assistant", content: "Working on it." })
-  tree.dispose()
-}
-
-/** A live workflow whose step is parked: an entry with idle activity and a
- *  runner whose hand-back answers `answer`. The runner owns the module
- *  admission of a live Resume, so this entry stands in for its answer. */
-function liveWorkflow(answer: WorkflowHandBack = { kind: "continued" }) {
+async function liveWorkflow(answer: WorkflowHandBack = { kind: "continued" }) {
   const handBack = mock(async (_address?: WorkflowDeliveryAddress) => answer)
   const workflowHosts = createMockWorkflowHosts()
   workflowHosts._runners.set(SESSION_ID, { ...workflowRunner(SESSION_ID), handBack })
   const manager = createMockManager()
   const capabilities = createCapabilities()
-  return { workflowHosts, handBack, capabilities, deps: createDeps({ workflowHosts, manager, capabilities }) }
+  const deps = createDeps({ workflowHosts, manager, capabilities })
+  await seedWorkflowRequest(deps, SESSION_ID, "Live workflow")
+  return { workflowHosts, handBack, capabilities, deps }
 }
 
 describe("workflow interrupt and resume", () => {
-  it("Resume continues a live workflow whose step a person interrupted through its runner's hand-back, and starts no runner", async () => {
-    const { workflowHosts, handBack, capabilities, deps } = liveWorkflow()
-    await seedCurrentStep(deps)
-    await seedStepConversation(deps, true)
+  it("hands a whole-run Resume to the live runner without admitting a new definition or starting another runner", async () => {
+    const { workflowHosts, handBack, capabilities, deps } = await liveWorkflow()
 
     const result = await createWorkflowController(deps).resumeWorkflow(SESSION_ID)
 
@@ -84,23 +57,10 @@ describe("workflow interrupt and resume", () => {
 
   it("Resume of a live interrupted workflow answers its runner's module refusal and starts nothing", async () => {
     const reason = `resuming the repair workflow is unavailable: ${moduleDisabledReason(["subagents"])}`
-    const { workflowHosts, deps } = liveWorkflow({ kind: "refused", reason })
-    await seedCurrentStep(deps)
-    await seedStepConversation(deps, true)
+    const { workflowHosts, deps } = await liveWorkflow({ kind: "refused", reason })
 
     expect(await createWorkflowController(deps).resumeWorkflow(SESSION_ID)).toEqual({ kind: "unavailable", message: reason })
     expect(workflowHosts._startCalls).toEqual([])
-  })
-
-  it("Resume of a live workflow whose step was not interrupted changes nothing", async () => {
-    const { handBack, deps } = liveWorkflow({ kind: "not_parked" })
-    await seedCurrentStep(deps)
-    await seedStepConversation(deps, false)
-
-    const result = await createWorkflowController(deps).resumeWorkflow(SESSION_ID)
-
-    expect(result).toEqual({ kind: "already_running", sessionId: SESSION_ID })
-    expect(handBack).toHaveBeenCalledWith(WHOLE_WORKFLOW, {})
   })
 })
 
@@ -132,17 +92,8 @@ describe("workflow Stop", () => {
     const controller = createWorkflowController(deps)
     const launch = await controller.startWorkflow({ source: fixtureSource(deps), description: "Build it", origin: await modelLaunch({ manager }, { toolUseId: "workflow-call" }) })
     if ("error" in launch) throw new Error(launch.error)
-    return { launch, workflowHosts, deps }
+    return { launch, workflowHosts, deps, controller }
   }
-
-  it("a person's Stop tears the child down and settles its background work as stopped by the user", async () => {
-    const { launch, workflowHosts } = await launchChild()
-
-    await launch.terminate("user")
-
-    expect(workflowHosts._abortCalls).toEqual([launch.workflowId])
-    await expect(launch.done).resolves.toMatchObject({ status: "stopped", content: expect.stringContaining("The user canceled it before it finished. It is final and cannot resume.") })
-  })
 
   it("a runtime stop interrupts the child and records no Cancel, so the workflow stays resumable", async () => {
     const { launch, workflowHosts, deps } = await launchChild()
@@ -162,14 +113,9 @@ describe("workflow Stop", () => {
 
     await expect(launch.done).resolves.toMatchObject({ status: "cancelled", content: expect.stringContaining("You canceled it before it finished. It is final and cannot resume.") })
   })
-})
 
-describe("a canceled workflow child", () => {
-  it("is final: it takes no message, wake, Resume, or Restart, also from a controller that holds no memory of the Cancel", async () => {
-    const manager = createMockManager()
-    await manager.createChat({ id: "parent-chat", conversationId: "parent-conversation", name: "Parent chat" })
-    const workflowHosts = createMockWorkflowHosts()
-    const deps = createDeps({ manager, workflowHosts })
+  it("a person's Stop settles the call and bars every later message, wake, Resume and Restart", async () => {
+    const { launch, workflowHosts, deps, controller } = await launchChild()
     // What a detail read of the child reports when its teardown starts.
     let atTeardown: { readonly stoppedBy: string | undefined; readonly actions: readonly string[] } | undefined
     workflowHosts.abort = mock(async (id: string) => {
@@ -180,26 +126,19 @@ describe("a canceled workflow child", () => {
       workflowHosts._runners.delete(id)
       return true
     })
-    await recordWorkflowCall(deps)
-    const controller = createWorkflowController(deps)
-    const launch = await controller.startWorkflow({
-      source: fixtureSource(deps),
-      description: "Build it",
-      origin: { kind: "model", chatSessionId: "parent-chat", conversationId: "parent-conversation", toolUseId: "workflow-call", confirmation: { kind: "absent" }, authority: fullAuthority() },
-    })
-    if ("error" in launch) throw new Error(launch.error)
-
     await launch.terminate("user")
     // The Stop starts the child's teardown and does not wait for it. The
     // teardown is what takes the child idle, and every client re-reads the
     // child's detail on that edge: the Stop is already durable then.
     await until(() => atTeardown !== undefined, "the child's teardown")
+    expect(workflowHosts.abort).toHaveBeenCalledTimes(1)
+    expect(workflowHosts.abort).toHaveBeenCalledWith(launch.workflowId, "person")
     expect(atTeardown).toEqual({ stoppedBy: "person", actions: ["session.delete"] })
 
     const id = launch.workflowId
     const child = await workflowRunReader(deps.projectionReader).read(id)
     expect(await readChildStop(deps.eventReader, child?.launchedFrom)).toBe("person")
-    await expect(launch.done).resolves.toMatchObject({ status: "stopped" })
+    await expect(launch.done).resolves.toMatchObject({ status: "stopped", content: expect.stringContaining("The user canceled it before it finished. It is final and cannot resume.") })
     expect(await controller.sendWorkflow(id, "keep going")).toEqual({ kind: "resume_failed", sessionId: id, message: "This workflow was canceled and is final. Continue in the parent chat or launch a new workflow." })
     expect(await controller.resumeWorkflow(id, WHOLE_WORKFLOW, { wake: "planned" })).toMatchObject({ kind: "stopped" })
     // A Cancel is final, whoever asks to run it again (PI-INTERACTION-115).

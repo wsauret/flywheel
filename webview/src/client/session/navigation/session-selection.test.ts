@@ -29,29 +29,20 @@ test("restored workflow-agent selection resolves its root through detail without
     if (id === "cold-workflow") { entered.resolve(); await gate.promise }
   })
   const session = createRuntimeSession({ connection: restored, initialSessionId: "cold-workflow" })
-  await entered.promise
-  restored.publishCatalog()
-  await settle()
-  // The pane is on the address while its detail reads, and shows it opening.
-  assert.equal(session.sessionId, "cold-workflow")
-  assert.notEqual(session.opening, undefined)
-  gate.resolve()
-  await settle()
-  assert.equal(session.sessionId, "cold-workflow")
-  // The saved session opened directly: no other session was opened on the way.
-  assert.deepEqual(restored.detailReads, ["cold-workflow", "cold-chat"])
-  assert.deepEqual(restored.dispatched, [{ type: "session.activate", sessionId: "cold-chat" }])
-  await session.select("cold-chat")
-  // The member the pane left stays resident, so its detail stays held and
-  // the chat's runner is already held.
-  assert.deepEqual(restored.dispatched, [{ type: "session.activate", sessionId: "cold-chat" }])
-  session.dispose()
-
-  const gone = selectionConnection()
-  const plain = createRuntimeSession({ connection: gone, initialSessionId: "deleted-chat" })
-  await waitForSelection(plain, "cold-chat")
-  assert.equal(plain.sessionId, "cold-chat")
-  plain.dispose()
+  try {
+    await entered.promise
+    restored.publishCatalog()
+    await settle()
+    assert.equal(session.sessionId, "cold-workflow")
+    assert.notEqual(session.opening, undefined)
+    gate.resolve()
+    await settle()
+    assert.equal(session.sessionId, "cold-workflow")
+    assert.deepEqual(restored.detailReads, ["cold-workflow", "cold-chat"])
+    assert.deepEqual(restored.dispatched, [{ type: "session.activate", sessionId: "cold-chat" }])
+    await session.select("cold-chat")
+    assert.deepEqual(restored.dispatched, [{ type: "session.activate", sessionId: "cold-chat" }], "the resident member keeps its root held")
+  } finally { gate.resolve(); session.dispose() }
 })
 
 test("host initial selection overrides the reload place and resolves unlisted or missing ids through detail", async () => {

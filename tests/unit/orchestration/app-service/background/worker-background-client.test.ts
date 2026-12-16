@@ -19,6 +19,7 @@ class InThreadServerWorker extends EventTarget {
   static summaryRead: (released: Promise<void>) => Effect.Effect<RuntimeBackgroundSummaryResult, RuntimeProtocolError> = () => Effect.never
   static released = Promise.withResolvers<void>()
   static detailSessions: string[] = []
+  static chatSearchStarted = Promise.withResolvers<void>()
   static chatSearchInterrupted = Promise.withResolvers<void>()
   readonly #self = new EventTarget()
   readonly server
@@ -46,7 +47,10 @@ class InThreadServerWorker extends EventTarget {
         RuntimeBackgroundRecall: unused,
         RuntimeBackgroundTranscriptSearch: unused,
         // A search that never answers, so the test can withdraw it.
-        RuntimeBackgroundChatSearch: () => Effect.never.pipe(Effect.onInterrupt(() => Effect.sync(() => { InThreadServerWorker.chatSearchInterrupted.resolve() }))),
+        RuntimeBackgroundChatSearch: () => {
+          InThreadServerWorker.chatSearchStarted.resolve()
+          return Effect.never.pipe(Effect.onInterrupt(() => Effect.sync(() => { InThreadServerWorker.chatSearchInterrupted.resolve() })))
+        },
         RuntimeBackgroundOutputWindow: unused,
         RuntimeBackgroundOutputRange: unused,
         RuntimeBackgroundOutputGroupChildren: unused,
@@ -88,6 +92,7 @@ function deliver(target: EventTarget, message: unknown): void {
 
 class InitFailingWorker extends EventTarget {
   static instances: InitFailingWorker[] = []
+  static terminated = Promise.withResolvers<void>()
   terminateCount = 0
   init: unknown
 
@@ -105,6 +110,7 @@ class InitFailingWorker extends EventTarget {
 
   terminate(): void {
     this.terminateCount += 1
+    InitFailingWorker.terminated.resolve()
     this.dispatchEvent(new Event("close"))
   }
 }
@@ -112,10 +118,12 @@ class InitFailingWorker extends EventTarget {
 afterEach(async () => {
   Object.defineProperty(globalThis, "Worker", { configurable: true, value: originalWorker })
   InitFailingWorker.instances = []
+  InitFailingWorker.terminated = Promise.withResolvers<void>()
   await Promise.all(InThreadServerWorker.instances.splice(0).map((worker) => worker.server.dispose()))
   InThreadServerWorker.summaryRead = () => Effect.never
   InThreadServerWorker.released = Promise.withResolvers<void>()
   InThreadServerWorker.detailSessions = []
+  InThreadServerWorker.chatSearchStarted = Promise.withResolvers<void>()
   InThreadServerWorker.chatSearchInterrupted = Promise.withResolvers<void>()
 })
 
@@ -142,7 +150,7 @@ describe("Worker background client", () => {
       await client.warm()
       const withdrawal = new AbortController()
       const search = client.findChats({ query: "lead agent", exclude: [] }, withdrawal.signal).then(() => undefined, (error: unknown) => error)
-      await Bun.sleep(5)
+      await InThreadServerWorker.chatSearchStarted.promise
       withdrawal.abort()
       expect(isAbortError(await search)).toBe(true)
       await InThreadServerWorker.chatSearchInterrupted.promise
@@ -166,11 +174,7 @@ describe("Worker background client", () => {
     const client = owner.acquire("/scratch/flywheel-background-client")
     const warming = client.warm().catch(() => undefined)
 
-    const deadline = Date.now() + 1_000
-    while (!InitFailingWorker.instances[0] || InitFailingWorker.instances[0].terminateCount === 0) {
-      if (Date.now() > deadline) break
-      await Bun.sleep(1)
-    }
+    await InitFailingWorker.terminated.promise
 
     expect(InitFailingWorker.instances[0]?.terminateCount).toBe(1)
     expect(InitFailingWorker.instances[0]?.init).toMatchObject({

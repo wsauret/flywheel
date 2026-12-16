@@ -90,11 +90,6 @@ const normalRunnerContracts: readonly RunnerContract[] = [
     omitted: { ...missingSurfaceReasons },
   },
   {
-    name: "step worker",
-    exposed: providerNames([...defaultCore, ...ambientExposed, "code", "web"]),
-    omitted: { ...missingSurfaceReasons },
-  },
-  {
     name: "persona child",
     selected: ["read", "search", "web", "code", "handoff"],
     exposed: ["read", "search", "change_directory", "handoff", "list_sessions", "message_session", "papercut_dispose", "papercut_log", "process", "code", "web"],
@@ -199,7 +194,6 @@ describe("runtime tool exposure contract", () => {
     expect(toolRegistryFromComposition(composeFirstPartyModules(undefined, ["code-mode"])).has("code")).toBe(false);
     const withoutWorkflows = toolRegistryFromComposition(composeFirstPartyModules(undefined, ["workflows"]));
     expect([...withoutWorkflows.keys()]).not.toContainAnyValues(["workflow", "models"]);
-    expect(toolRegistryFromComposition(composeFirstPartyModules(undefined, ["development"])).has("development")).toBe(false);
   });
 
   it("every registration a bare kernel can build carries the name and action it registers", () => {
@@ -235,13 +229,10 @@ describe("runtime tool exposure contract", () => {
     it(`pins every canonical tool for ${contract.name}`, async () => assertCanonicalContract(contract));
   }
 
-  it("pins child omissions when web and code surfaces are missing", async () => {
-    for (const name of ["persona child", "general clone"]) {
-      const planned = await plan({ capabilities: ALL_CAPABILITIES, backgroundTasks: backgroundTasks(), handoff: {} }, [], { selected: new Set(["read", "web", "code", "handoff"]) });
-      expect(planned.omitted, name).toContainEqual({ name: "web", reason: "no web search provider available (connect ChatGPT or Exa in /auth)" });
-      expect(planned.omitted, name).toContainEqual({ name: "code", reason: "code mode is not wired" });
-      expect(planned.eligibleTools.has("github.issue_get"), name).toBe(false);
-    }
+  it("explains why selected web and code tools are unavailable without their runtimes", async () => {
+    const planned = await plan({ capabilities: ALL_CAPABILITIES, backgroundTasks: backgroundTasks(), handoff: {} }, [], { selected: new Set(["read", "web", "code", "handoff"]) });
+    expect(planned.omitted).toContainEqual({ name: "web", reason: "no web search provider available (connect ChatGPT or Exa in /auth)" });
+    expect(planned.omitted).toContainEqual({ name: "code", reason: "code mode is not wired" });
   });
 
   it("evaluates definition override availability for each plan", async () => {
@@ -270,15 +261,15 @@ describe("runtime tool exposure contract", () => {
     expect(noOwner.omitted).toContainEqual({ name: "process", reason: "no background execution owner available" });
 
     const disabled = { available: () => false };
-    const idle = await plan({ capabilities: disabled, backgroundTasks: backgroundTasks() });
+    const owner = backgroundTasks();
+    const idle = await plan({ capabilities: disabled, backgroundTasks: owner });
     expect(idle.omitted).toContainEqual({
       name: "process",
       reason: "no background task is running, and background-commands, subagents, workflows are turned off. Turn them on in Settings, or remove them from disabled_modules in flywheel.toml",
     });
 
-    const activeOwner = backgroundTasks();
-    activeOwner.track({ done: new Promise(() => {}), meta: { id: "task-1", type: "background_command", description: "server" } });
-    const active = await plan({ capabilities: disabled, backgroundTasks: activeOwner });
+    owner.track({ done: new Promise(() => {}), meta: { id: "task-1", type: "background_command", description: "server" } });
+    const active = await plan({ capabilities: disabled, backgroundTasks: owner });
     expect(active.tools.has("process")).toBe(true);
   });
 

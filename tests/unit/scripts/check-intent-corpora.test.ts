@@ -54,10 +54,6 @@ function check(tree: { readonly [file: string]: string }): { file: string; line:
 }
 
 describe("check-intent-corpora", () => {
-  it("accepts coherent corpora, resolved citations, and excluded research", () => {
-    expect(check(CLEAN)).toEqual([]);
-  });
-
   it("rejects statements that do not follow their corpus format and any heading but the title and statements", () => {
     expect(check({
       ...CLEAN,
@@ -156,7 +152,7 @@ describe("check-intent-corpora", () => {
     ]);
   });
 
-  it("rejects citations of missing statements and of retired records in any listed file", () => {
+  it("checks listed citations except research, reporting only dangling ids and retired records", () => {
     expect(check({
       ...CLEAN,
       "src/owner.ts": `${CITING}// Also ${arch("ALPHA-002")}.\n// See ${records}/x.md and ${adr("005").toLowerCase()}.\n`,

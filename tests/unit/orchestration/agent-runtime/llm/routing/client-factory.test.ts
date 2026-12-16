@@ -57,17 +57,7 @@ const testModelsClient = () => fakeModelsClient;
 describe("createClient universal chain", () => {
   const temporaryDirectory = temporaryDirectories();
 
-  test("a family with exactly one configured access provider builds a chain client on it", async () => {
-    const client = await createClient("claude-sonnet-4-6", testModelsClient(), {
-      ...noKeysAuth,
-      providers: authProviders({ base: noKeysAuth.providers, apiKeys: { anthropic_api: "[redacted secret]" } }),
-    }, CLIENT_DIRECTORIES);
-    expect(client.model).toBe("claude-sonnet-4.6");
-    // A ModelClient names no provider; the chain resolves one per request.
-    expect((await client.plannedAttempt()).accessProvider).toBe("anthropic_api");
-  });
-
-  test("a request whose first candidate is quota-exhausted is served by the second", async () => {
+  test("planning skips a quota-exhausted first candidate", async () => {
     const resetsAtSeconds = Math.floor(Date.now() / 1000) + 3_600;
     const availability = fakeAvailability({
       chatGpt: { exhaustedAtMs: Date.now(), resetsAtMs: resetsAtSeconds * 1000, hold: { kind: "usage_limit", stated: true } },
@@ -110,7 +100,10 @@ describe("createClient universal chain", () => {
     const first = await client.admitRequest();
     expect((await first.plannedAttempt()).accessProvider).toBe("openai_api");
     disabled = new Set(["openai_api"]);
-    expect((await first.plannedAttempt()).accessProvider).toBe("openai_api");
+    expect(await first.run({
+      prepare: preparedRequest,
+      execute: async ({ attempt }) => ({ kind: "success", value: attempt.accessProvider }),
+    })).toBe("openai_api");
 
     const second = await client.admitRequest();
     expect((await second.plannedAttempt()).accessProvider).toBe("openrouter");
@@ -155,7 +148,8 @@ describe("createClient universal chain", () => {
         providers: authProviders({ base: noKeysAuth.providers, apiKeys: { anthropic_api: "[redacted secret]" } }),
       }, CLIENT_DIRECTORIES);
 
-      expect((await client.plannedAttempt()).tokenizerIdentity).toBe("ClaudeV3");
+      expect(client.model).toBe("claude-sonnet-4.6");
+      expect(await client.plannedAttempt()).toMatchObject({ accessProvider: "anthropic_api", tokenizerIdentity: "ClaudeV3" });
       expect(modelsDevRequests).toBe(0);
     } finally {
       globalThis.fetch = originalFetch;

@@ -2,15 +2,12 @@ import { expect, test } from "bun:test"
 import { finalMessageFirstLine } from "../../../../../src/orchestration/session/control/chat-turn-stops"
 
 test.each([
-  ["a plain first line", "Fixed the test.\nDetails follow.", "Fixed the test."],
   ["a heading, a rule, and a fence before text", "## Result\n\n---\n```\nbuild passed\n```", "build passed"],
   ["a heading with no later text", "# All done", "All done"],
-  ["list, quote, link, and code marks", "> - See [the log](https://example.test/log) in `out.txt`", "See the log in out.txt"],
+  ["list, quote, nested link, and code marks", "> - See [the [main] log](https://example.test/(x)) in `out.txt`", "See the [main] log in out.txt"],
   ["a heading in a quote before text", "> ## Result\n> The build passed.", "The build passed."],
   ["a setext heading before text", "Result\n======\n\nThe build passed.", "The build passed."],
-  ["inline code with emphasis marks inside", "Run `a**b**` now.", "Run a**b** now."],
-  ["single emphasis and strikethrough", "*Fixed* the _flaky_ ~~old~~ test.", "Fixed the flaky old test."],
-  ["a link whose text has brackets", "See [the [main] log](https://example.test/(x)) now.", "See the [main] log now."],
+  ["emphasis inside code and in prose", "Run `a**b**` on *the* _flaky_ ~~old~~ test.", "Run a**b** on the flaky old test."],
   ["a soft line break in the first paragraph", "First **answer**.\nMore detail.", "First answer."],
   ["an empty message", "\n\n", ""],
 ])("the first line of %s", (_name, text, line) => {

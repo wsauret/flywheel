@@ -78,18 +78,19 @@ function memoryStore() {
 }
 
 describe("a conversation's fixed system prompt", () => {
-  it("keeps its bytes when skills, AGENTS.md, and memory change between person turns, and states each change once", async () => {
+  it("keeps its bytes when editable prompt parts change between person turns, and states each change once", async () => {
     const chat = conversation()
     chat.history.push(person("first"))
     const first = await chat.request(OPENING)
     chat.history.push(reply("done"), person("second"))
-    const changed: Inputs = { ...OPENING, skills: [["plan", "Plan larger work"], ["ship", "Publish work"]], agents: "AGENTS V2", memory: "MEMORY V2" }
+    const changed: Inputs = { ...OPENING, body: "BODY V2", skills: [["plan", "Plan larger work"], ["ship", "Publish work"]], agents: "AGENTS V2", memory: "MEMORY V2" }
     const second = await chat.request(changed)
     const third = await chat.request(changed)
 
     expect(first.entries).toEqual([])
     expect(second.prompt).toBe(first.prompt)
     expect(second.entries).toEqual([
+      replaced("chat body", "BODY V2"),
       catalog("~ plan: Plan larger work", "+ ship: Publish work", "- review"),
       replaced("AGENTS.md instructions", "AGENTS V2"),
       replaced("learning-memory", "MEMORY V2"),
@@ -106,15 +107,6 @@ describe("a conversation's fixed system prompt", () => {
 
     expect(withdrawn.entries).toEqual([removed("learning-memory")])
     expect(back.entries).toEqual([restored("learning-memory")])
-  })
-
-  it("states a change of a part that the code loads from an editable file, such as the body, without a render", async () => {
-    const chat = conversation()
-    chat.history.push(person("first"))
-    const opening = await chat.request(OPENING)
-    const edited = await chat.request({ ...OPENING, body: "BODY V2" })
-
-    expect(edited).toEqual({ prompt: opening.prompt, entries: [replaced("chat body", "BODY V2")] })
   })
 
   it("withdraws what earlier entries stated when the part changes again, also across a render", async () => {

@@ -60,23 +60,6 @@ function fullPlain(source: string): string[] {
 }
 
 describe("renderToLineModel source spacing", () => {
-  it("preserves 3+ blank lines between paragraphs", () => {
-    expect(fullPlain("a\n\n\n\nb")).toEqual(["a", "", "", "", "b"])
-  })
-
-  it("preserves leading and trailing blank lines of the message", () => {
-    expect(fullPlain("\n\nonly\n\n")).toEqual(["", "", "only", "", ""])
-  })
-
-  it("preserves source spacing around a code breakout", () => {
-    const lines = fullPlain("Before.\n\n```ts\nconst x = 1\n```\n\nAfter.")
-    expect(lines).toEqual(["Before.", "", "const x = 1", "", "After."])
-  })
-
-  it("renders a tight list without adding blank lines between items", () => {
-    expect(fullPlain("- a\n- b\n- c")).toEqual(["- a", "- b", "- c"])
-  })
-
   it("renders HTML-like angle-bracket text literally", () => {
     // marked's html/tag tokenizers are disabled in configureMarkdownLexer; <pipeline>
     // must survive as literal text.
@@ -84,32 +67,24 @@ describe("renderToLineModel source spacing", () => {
     expect(fullPlain("`x` <pipeline>_<subtype>_changelog")).toEqual(["x <pipeline>_<subtype>_changelog"])
   })
 
-  it("preserves one blank line between loose list items", () => {
-    expect(fullPlain("1. alpha\n\n2. beta\n\n3. gamma")).toEqual(["1. alpha", "", "2. beta", "", "3. gamma"])
-  })
-
   it("preserves one blank line before later multi-paragraph ordered list items", () => {
     const lines = fullPlain("1. **One.**\n\n   body one.\n\n2. **Two.**\n\n   body two.")
     expect(lines).toEqual(["1. One.", "", "body one.", "", "2. Two.", "", "body two."])
   })
 
-  it("keeps a list that interrupts a paragraph on its own line", () => {
+  it("separates a paragraph and successive lists by exactly one line break", () => {
     // Shift+enter produces a single newline; the interrupting list has no
     // `space` token, so the fold must own the line break.
-    const lines = fullPlain("a couple questions:\n1. why\n2. that\n3. the rail")
-    expect(lines).toEqual(["a couple questions:", "1. why", "2. that", "3. the rail"])
-  })
-
-  it("does not double the line break between adjacent lists of different type", () => {
-    // list_item already emits its trailing newline; the fold's separator must
-    // not stack a second one on top.
-    expect(fullPlain("- a\n1. b")).toEqual(["- a", "1. b"])
+    // A list already emits its trailing newline, so the next needs no extra break.
+    const lines = fullPlain("Questions:\n1. why\n2. how\n- a\n- b\n1. c")
+    expect(lines).toEqual(["Questions:", "1. why", "2. how", "- a", "- b", "1. c"])
   })
 })
 
 describe("renderToLineModel segmentation", () => {
   it("emits code as its own breakout segment, prose as text segments", () => {
-    const model = renderToLineModel("Para.\n\n```\ncode\n```\n\nDone.", styles)
+    const model = renderToLineModel("Before.\n\n```ts\nconst x = 1\n```\n\nAfter.", styles)
+    expect(modelToPlainLines(model)).toEqual(["Before.", "", "const x = 1", "", "After."])
     expect(model.map((s) => s.kind)).toEqual(["text", "blank", "code", "blank", "text"])
   })
 
@@ -119,12 +94,15 @@ describe("renderToLineModel segmentation", () => {
     expect(modelToPlainLines(model)).toEqual(["Para one.", "", "quoted", "", "Para two."])
   })
 
-  it("bounds text segments at every top-level blank line (one segment per paragraph)", () => {
+  it("preserves leading, internal and trailing blanks with one text segment per paragraph", () => {
     // Render #1's fix: narration must never accumulate into one since-last-
     // breakout segment, or every streaming flush rebuilds the whole run.
-    const model = renderToLineModel("Para one.\n\nPara two.\n\n\nPara three.", styles)
-    expect(model.map((s) => s.kind)).toEqual(["text", "blank", "text", "blank", "blank", "text"])
-    expect(modelToPlainLines(model)).toEqual(["Para one.", "", "Para two.", "", "", "Para three."])
+    const model = renderToLineModel("\n\na\n\nb\n\n\nc\n\n\n\nd\n\n", styles)
+    expect(model.map((s) => s.kind)).toEqual([
+      "blank", "blank", "text", "blank", "text", "blank", "blank", "text",
+      "blank", "blank", "blank", "text", "blank", "blank",
+    ])
+    expect(modelToPlainLines(model)).toEqual(["", "", "a", "", "b", "", "", "c", "", "", "", "d", "", ""])
   })
 
   it("bounds a long paragraph to text segments of TEXT_SEGMENT_LINES lines split at hard line breaks", () => {

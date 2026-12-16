@@ -102,41 +102,13 @@ describe("worker provider model eligibility", () => {
       ]),
     })
 
-    expect(decision(false).candidateOfferings(openrouter, "model", true).map(({ wireModelId }) => wireModelId)).toEqual(["vendor/model-contributor"])
-    expect(decision(true).candidateOfferings(openrouter, "model", true).map(({ wireModelId }) => wireModelId)).toEqual(["vendor/model-contributor"])
-    expect(decision(true).candidateOfferings(openrouter, "model", false)).toEqual([])
-    expect(decision(false).accessPending(false)).toBe(true)
-    expect(decision(false).accessPending(true)).toBe(false)
-  })
-
-  test("builds a profile-bound and account-bound eligibility predicate", () => {
-    const eligibility = workerEligibility({
-      profileId: "work",
-      catalogs: new Map([
-        ["github_copilot", { effective: new Set(["gpt-a", "gpt-b"]), enabled: new Set(["gpt-a", "gpt-b"]) }],
-      ]),
-      enabledCandidates: new Map([
-        [accessProviderAccountKey({ kind: "subscription", providerId: "github_copilot", instanceId: "account-a", spendMode: "included" }), {
-          candidate: { kind: "subscription", providerId: "github_copilot", instanceId: "account-a", spendMode: "included" },
-          configured: true,
-          currentConnection: true,
-          enabledOfferings: new Map([["gpt-a", standard("gpt-a")]]),
-          catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" },
-        }],
-        [accessProviderAccountKey({ kind: "subscription", providerId: "github_copilot", instanceId: "account-b", spendMode: "included" }), {
-          candidate: { kind: "subscription", providerId: "github_copilot", instanceId: "account-b", spendMode: "included" },
-          configured: true,
-          currentConnection: true,
-          enabledOfferings: new Map([["gpt-b", standard("gpt-b")]]),
-          catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" },
-        }],
-      ]),
-    })
-
-    expect(eligibility.profileId).toBe("work")
-    expect(eligibility.modelUnavailableReason("github_copilot", "gpt-a")).toBeUndefined()
-    expect(eligibility.candidateModelUnavailableReason({ kind: "subscription", providerId: "github_copilot", instanceId: "account-a", spendMode: "included" }, "gpt-a")).toBeUndefined()
-    expect(eligibility.candidateModelUnavailableReason({ kind: "subscription", providerId: "github_copilot", instanceId: "account-b", spendMode: "included" }, "gpt-a")).toContain("cannot serve")
+    const ordinary = decision(false)
+    const preferFree = decision(true)
+    expect(ordinary.candidateOfferings(openrouter, "model", true).map(({ wireModelId }) => wireModelId)).toEqual(["vendor/model-contributor"])
+    expect(preferFree.candidateOfferings(openrouter, "model", true).map(({ wireModelId }) => wireModelId)).toEqual(["vendor/model-contributor"])
+    expect(preferFree.candidateOfferings(openrouter, "model", false)).toEqual([])
+    expect(ordinary.accessPending(false)).toBe(true)
+    expect(ordinary.accessPending(true)).toBe(false)
   })
 
   test("refuses an idle free-plan account and keeps its paid sibling serving (PI-MODEL-038)", () => {
@@ -247,6 +219,7 @@ describe("worker provider model eligibility", () => {
       ]),
     })
 
+    expect(decision.worker.profileId).toBe("work")
     expect(decision.worker.candidateModelUnavailableReason(accountA, "gpt-x")).toBeUndefined()
     expect(decision.worker.candidateModelUnavailableReason(accountB, "gpt-x")).toContain("cannot serve")
     expect(decision.worker.modelUnavailableReason("github_copilot", "gpt-x")).toBeUndefined()
@@ -261,7 +234,6 @@ describe("worker provider model eligibility", () => {
     const sibling: AccessProviderCandidate = { ...providerB, instanceId: "account-c" }
     const rowA = Object.freeze({ modelId: model, offerings: standard("wire-a", Object.freeze({ price: 1 })) })
     const rowB = Object.freeze({ modelId: model, offerings: standard("wire-b", Object.freeze({ price: 2 })) })
-    const providerBRows = new Map<string, CatalogCanonicalRow>([[model, rowB]])
     const decision = providerModelEligibilityDecision({
       profileId: "profile",
       revision: 11,
@@ -278,7 +250,6 @@ describe("worker provider model eligibility", () => {
       { id: "provider-a", displayName: "A", shortName: "A", rank: 1, defaultChatTransport: "openai-responses", configHints: [], catalogId: undefined, auth: { kind: "api_key", statusRank: 1 }, cli: { name: "test" }, staticModelUnavailableReason: () => undefined, billing: "metered", spendMode: "direct_api" },
       { id: "provider-b", displayName: "B", shortName: "B", rank: 2, defaultChatTransport: "openai-responses", configHints: [], catalogId: undefined, auth: { kind: "api_key", statusRank: 1 }, cli: { name: "test" }, staticModelUnavailableReason: () => undefined, billing: "subscription" },
     ]
-    providerBRows.set(model, Object.freeze({ modelId: model, offerings: standard("wire-b", Object.freeze({ price: 99 })) }))
     const auth: AuthContext = {
       providers: authProviders({ apiKeys: { "provider-a": "test-key" } }),
       credentialLineages: {},

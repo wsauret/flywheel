@@ -21,58 +21,53 @@ test("project questions target their captured account once and owner removal sen
       decline: async (target) => { declined.push(target) },
       failed: () => {},
     })
-    await Promise.resolve()
-    setAuth(view([{ ...question }]))
-    await Promise.resolve()
-    expect(answers).toHaveLength(1)
-    answers[0]!(true)
-    await Promise.resolve()
-    expect(opened).toEqual([question])
-    setAuth(view([{ ...question, questionId: "next" }]))
-    await Promise.resolve()
-    setAuth(view([]))
-    await Promise.resolve()
-    expect(declined).toEqual([])
-    dispose()
+    try {
+      await Promise.resolve()
+      setAuth(view([{ ...question }]))
+      await Promise.resolve()
+      expect(answers).toHaveLength(1)
+      answers[0]!(true)
+      await Promise.resolve()
+      expect(opened).toEqual([question])
+      setAuth(view([{ ...question, questionId: "next" }]))
+      await Promise.resolve()
+      expect(answers).toHaveLength(2)
+      setAuth(view([]))
+      await Promise.resolve()
+      expect(declined).toEqual([])
+    } finally { dispose() }
   })
 })
 
-test("a deliberate No declines the exact episode and disposal does not", async () => {
-  await createRoot(async (dispose) => {
-    const declined: string[] = []
-    observeLoginQuestions({
-      auth: () => view([question]),
-      confirm: async () => false,
-      open: () => {},
-      decline: async (target) => { declined.push(target.questionId) },
-      failed: () => {},
-    })
-    await Promise.resolve()
-    await Promise.resolve()
-    expect(declined).toEqual(["episode-b"])
-    dispose()
-  })
-})
-
-test("an undelivered No asks again on the next auth publication", async () => {
+test("a failed decline asks again, but a delivered No settles the exact episode", async () => {
   await createRoot(async (dispose) => {
     const [auth, publish] = createSignal(view([question]))
-    let asked = 0
     const answers: ((yes: boolean) => void)[] = []
+    const declined: string[] = []
+    const failure = new Error("transport disconnected")
+    const failures: unknown[] = []
     observeLoginQuestions({
       auth,
-      confirm: () => { asked++; return new Promise((resolve) => { answers.push(resolve) }) },
-      open: () => {},
-      decline: async () => { throw new Error("transport disconnected") },
-      failed: () => {},
+      confirm: () => new Promise((resolve) => { answers.push(resolve) }),
+      open: () => { throw new Error("No must not open a login") },
+      decline: async (target) => {
+        declined.push(target.questionId)
+        if (declined.length === 1) throw failure
+      },
+      failed: (cause) => { failures.push(cause) },
     })
     try {
       await Promise.resolve()
       answers[0]!(false)
-      for (let index = 0; index < 8; index++) await Promise.resolve()
+      await Bun.sleep(0)
       publish(view([question]))
-      await Promise.resolve()
-      expect(asked).toBe(2)
+      expect(answers).toHaveLength(2)
+      answers[1]!(false)
+      await Bun.sleep(0)
+      publish(view([question]))
+      expect(answers).toHaveLength(2)
+      expect(declined).toEqual(["episode-b", "episode-b"])
+      expect(failures).toEqual([failure])
     } finally { dispose() }
   })
 })

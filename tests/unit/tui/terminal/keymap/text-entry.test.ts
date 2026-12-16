@@ -42,23 +42,30 @@ describe("controlled text editor", () => {
     expect(editor.presentation().cursor).toBe(2)
   })
 
-  it("resolves shared Ctrl history bindings and restores selection", () => {
-    const single = createEditor("abc")
-    single.editor.setSelection(1, 3)
-    single.editor.handlePaste("X\r\nY")
-    expect(single.value()).toBe("aXY")
-    expect(single.editor.handleKey({ name: "z", ctrl: true })).toBe("handled")
-    expect(single.value()).toBe("abc")
-    expect(single.editor.presentation().selection).toEqual({ start: 1, end: 3 })
-    expect(single.editor.handleKey({ name: "y", ctrl: true })).toBe("handled")
-    expect(single.value()).toBe("aXY")
-    expect(single.editor.handleKey({ name: "z", ctrl: true })).toBe("handled")
-    expect(single.editor.handleKey({ name: "z", ctrl: true, shift: true })).toBe("handled")
-    expect(single.value()).toBe("aXY")
+  it("undoes and redoes a sanitized single-line paste until reset clears history but keeps the text", () => {
+    const { editor, value } = createEditor("abc")
+    editor.setSelection(1, 3)
+    editor.handlePaste("X\u001b\u0007\u007f\r\nY\n")
+    expect(value()).toBe("aXY")
+    expect(editor.handleKey({ name: "z", ctrl: true })).toBe("handled")
+    expect(value()).toBe("abc")
+    expect(editor.presentation().selection).toEqual({ start: 1, end: 3 })
+    expect(editor.handleKey({ name: "y", ctrl: true })).toBe("handled")
+    expect(value()).toBe("aXY")
+    expect(editor.handleKey({ name: "z", ctrl: true })).toBe("handled")
+    expect(editor.handleKey({ name: "z", ctrl: true, shift: true })).toBe("handled")
+    expect(value()).toBe("aXY")
 
-    const multiline = createEditor("", true)
-    multiline.editor.handlePaste("a\r\nb\rc")
-    expect(multiline.value()).toBe("a\nb\nc")
+    editor.setSelection(0, 2)
+    editor.resetEphemeralState({ cursor: 1 })
+    expect(editor.presentation()).toEqual({
+      value: "aXY",
+      cursor: 1,
+      selection: null,
+      preferredVisualColumn: null,
+    })
+    expect(editor.handleKey({ name: "z", ctrl: true })).toBe("handled")
+    expect(value()).toBe("aXY")
   })
 
   it("supports word, line, buffer, and selection-aware deletion operations", () => {
@@ -77,7 +84,7 @@ describe("controlled text editor", () => {
   })
 
   it("uses rendered lines and a preferred visual column for vertical movement", () => {
-    let lines: readonly TextEntryVisualLine[] = [
+    const lines: readonly TextEntryVisualLine[] = [
       { start: 0, end: 3 },
       { start: 3, end: 5 },
       { start: 6, end: 10 },
@@ -91,7 +98,6 @@ describe("controlled text editor", () => {
     expect(editor.presentation().cursor).toBe(9)
     editor.handleKey({ name: "up", shift: true })
     expect(editor.presentation().selection).toEqual({ start: 5, end: 9 })
-    lines = [{ start: 0, end: 10 }]
   })
 
   it("returns submit, cancel, and unhandled outcomes without consuming Ctrl+W, Ctrl+F, or Ctrl+C", () => {
@@ -102,34 +108,13 @@ describe("controlled text editor", () => {
     expect(single.editor.handleKey({ name: "w", ctrl: true })).toBe("unhandled")
     expect(single.editor.handleKey({ name: "f", ctrl: true })).toBe("unhandled")
     expect(single.editor.handleKey({ name: "c", ctrl: true })).toBe("unhandled")
-
-    const multiline = createEditor("")
-    expect(multiline.editor.handleKey({ name: "up" })).toBe("unhandled")
-  })
-
-  it("resets only editor-owned ephemeral state", () => {
-    const { editor, value } = createEditor("abc")
-    editor.setSelection(0, 2)
-    editor.handleKey({ name: "x", raw: "x" })
-    editor.resetEphemeralState({ cursor: 1 })
-    expect(value()).toBe("xc")
-    expect(editor.presentation()).toEqual({
-      value: "xc",
-      cursor: 1,
-      selection: null,
-      preferredVisualColumn: null,
-    })
-    editor.handleKey({ name: "-", ctrl: true })
-    expect(value()).toBe("xc")
+    expect(single.editor.handleKey({ name: "up" })).toBe("unhandled")
   })
 
   it("sanitizes pasted terminal controls while preserving multiline LF", () => {
-    const single = createEditor("")
-    single.editor.handlePaste("a\u001bb\u0007c\u007fd\n")
-    expect(single.value()).toBe("abcd")
     const multi = createEditor("", true)
-    multi.editor.handlePaste("a\r\nb\u001bc\n")
-    expect(multi.value()).toBe("a\nbc\n")
+    multi.editor.handlePaste("a\r\nb\u001bc\rd\n")
+    expect(multi.value()).toBe("a\nbc\nd\n")
   })
 
   it("can disable history so undo cannot restore replaced credentials", () => {
@@ -144,11 +129,13 @@ describe("controlled text editor", () => {
   it("bounds full-buffer undo snapshots by count", () => {
     let value = "0"
     const editor = createControlledTextEditor({ value: () => value, setValue: (next) => { value = next }, policy: SINGLE_LINE_TEXT_ENTRY_POLICY })
-    for (let index = 1; index <= 110; index++) {
+    for (let index = 1; index <= 101; index++) {
       editor.setSelection(0, value.length)
       editor.handlePaste(String(index))
     }
     for (let index = 0; index < 100; index++) editor.handleKey({ name: "z", ctrl: true })
-    expect(value).not.toBe("0")
+    expect(value).toBe("1")
+    editor.handleKey({ name: "z", ctrl: true })
+    expect(value).toBe("1")
   })
 })

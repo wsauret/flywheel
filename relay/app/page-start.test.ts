@@ -70,7 +70,10 @@ async function phone(input: { readonly runtimes: readonly PairedRuntime[]; reado
       return machine("studio", "Studio")
     },
     loadShell: async (source: ClientSource) => {
-      if (input.served !== undefined && !input.served.has(source.identity)) throw new Error("not served")
+      if (input.served !== undefined && !input.served.has(source.identity)) {
+        events.push({ failed: source })
+        throw new Error("not served")
+      }
       events.push({ loaded: source })
     },
     showPairing: (request) => {
@@ -185,12 +188,19 @@ test("saved machines that are all offline, with no link, show the pairing instru
   ])
 })
 
-test("a machine whose relay names a client it cannot serve also shows the pairing instructions", async () => {
-  const subject = await phone({ runtimes: [machine("desk", "Desk")], selection: undefined, code: undefined, current: new Map([["desk", A]]), served: new Set() })
+test("when the selected machine is offline, the page tries another machine and names it if its shell fails", async () => {
+  const subject = await phone({
+    runtimes: [machine("desk", "Desk"), machine("laptop", "Laptop")],
+    selection: { runtimeId: "desk", placementId: "p1" },
+    code: undefined,
+    current: new Map([["laptop", A]]),
+    served: new Set(),
+  })
   await subject.page.start()
   expect(subject.events).toEqual([
-    { asked: ["desk"], preferred: undefined, waitMs: 30_000 },
-    { pairing: undefined, unreachable: { machine: "Desk" } },
+    { asked: ["desk", "laptop"], preferred: "desk", waitMs: 30_000 },
+    { failed: { runtimeId: "laptop", relay: RELAY, identity: A } },
+    { pairing: undefined, unreachable: { machine: "Laptop" } },
   ])
 })
 

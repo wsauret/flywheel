@@ -75,8 +75,10 @@ describe("provider request audit hashes", () => {
     }))
   })
 
-  test("tool surface hash ignores object property insertion order at every depth", () => {
-    expect(hashToolSurface([tool(schema)], [])).toBe(hashToolSurface([tool(reorderedSchema)], []))
+  test("tool surface hash ignores object property order but preserves array order", () => {
+    const original = hashToolSurface([tool(schema)], [])
+    expect(hashToolSurface([tool(reorderedSchema)], [])).toBe(original)
+    expect(hashToolSurface([tool({ ...schema, required: ["options", "query"] })], [])).not.toBe(original)
   })
 
   test("tool surface hash includes presentation kind and exact format hash", () => {
@@ -84,16 +86,18 @@ describe("provider request audit hashes", () => {
     const customTool = { ...functionTool, kind: "custom" as const };
     const otherGrammar = { ...customTool, inputFormatSha256: "b".repeat(64) };
 
-    expect(hashToolSurface([functionTool], [])).not.toBe(hashToolSurface([customTool], []));
-    expect(hashToolSurface([customTool], [])).not.toBe(hashToolSurface([otherGrammar], []));
+    const customHash = hashToolSurface([customTool], []);
+    expect(hashToolSurface([functionTool], [])).not.toBe(customHash);
+    expect(hashToolSurface([otherGrammar], [])).not.toBe(customHash);
   });
 
-  test("step prompt hash ignores nested message and schema property insertion order", () => {
-    const first = hashAgentPrompt({
+  test("step prompt hash ignores nested property order but preserves numeric values", () => {
+    const input = {
       systemPrompt: "system",
       messages: [{ role: "user", content: [{ type: "tool_result", payload: { count: 1, result: "ok" } }] }],
       tools: [tool(schema)],
-    })
+    }
+    const first = hashAgentPrompt(input)
     const reordered = hashAgentPrompt({
       systemPrompt: "system",
       messages: [{ content: [{ payload: { result: "ok", count: 1 }, type: "tool_result" }], role: "user" }],
@@ -101,13 +105,10 @@ describe("provider request audit hashes", () => {
     })
 
     expect(first).toBe(reordered)
-  })
-
-  test("preserves array order and primitive differences", () => {
-    expect(hashToolSurface([tool(schema)], [])).not.toBe(hashToolSurface([tool({ ...schema, required: ["options", "query"] })], []))
-    expect(hashAgentPrompt({ systemPrompt: "system", messages: [{ value: 1 }], tools: [] })).not.toBe(
-      hashAgentPrompt({ systemPrompt: "system", messages: [{ value: 2 }], tools: [] }),
-    )
+    expect(hashAgentPrompt({
+      ...input,
+      messages: [{ role: "user", content: [{ type: "tool_result", payload: { count: 2, result: "ok" } }] }],
+    })).not.toBe(first)
   })
 
   test("rejects values outside JSON", () => {

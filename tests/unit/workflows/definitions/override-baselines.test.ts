@@ -28,19 +28,15 @@ function resolution(path: string) {
 describe("definition override baselines", () => {
   const temporaryDirectory = temporaryDirectories()
 
-  test("observes no overrides without acquiring mutation ownership", async () => {
+  test("observes empty and acknowledged overrides without mutation ownership or snapshot repair", async () => {
     const userDataRoot = temporaryDirectory("flywheel-baselines-")
     const manifestPath = join(userDataRoot, "definition-override-baselines.json")
     await mkdir(`${manifestPath}.lock`)
 
     expect(await acknowledged({ userDataRoot, resolutions: [], catalog: catalog() })).toEqual({})
     expect(existsSync(manifestPath)).toBe(false)
-  })
 
-  test("reads acknowledged overrides without mutation ownership or snapshot repair", async () => {
-    const userDataRoot = temporaryDirectory("flywheel-baselines-")
     const overridePath = join(userDataRoot, "agents", "reviewer.md")
-    const manifestPath = join(userDataRoot, "definition-override-baselines.json")
     const retiredPath = join(userDataRoot, "workflows", "debug.yaml")
     const records = {
       [overridePath]: { acknowledged_default_hash: hash("older") },
@@ -48,16 +44,15 @@ describe("definition override baselines", () => {
     }
     const manifest = JSON.stringify({ version: 1, records })
     await writeFile(manifestPath, manifest)
-    await mkdir(`${manifestPath}.lock`)
-
-    expect(await acknowledged({ userDataRoot, resolutions: [resolution(overridePath)], catalog: catalog() })).toEqual(records)
+    const resolutions = [resolution(overridePath)]
+    expect(await acknowledged({ userDataRoot, resolutions, catalog: catalog() })).toEqual(records)
     expect(await readFile(manifestPath, "utf8")).toBe(manifest)
     expect(existsSync(`${overridePath}.base`)).toBe(false)
     expect(readDefinitionOverrideBaselines(userDataRoot)).toEqual({ kind: "readable", records })
-    expect(deriveDefinitionStalenessReport([resolution(overridePath)], catalog(), records).overrides.map(({ path }) => path)).toEqual([overridePath])
+    expect(deriveDefinitionStalenessReport(resolutions, catalog(), records).overrides.map(({ path }) => path)).toEqual([overridePath])
   })
 
-  test("publishes a current snapshot before recording the first baseline", async () => {
+  test("records the first snapshot and detects when the bundled definition changes", async () => {
     const userDataRoot = temporaryDirectory("flywheel-baselines-")
     const overridePath = join(userDataRoot, "agents", "reviewer.md")
     const retiredPath = join(userDataRoot, "workflows", "debug.yaml")
@@ -66,7 +61,8 @@ describe("definition override baselines", () => {
     await mkdir(join(userDataRoot, "agents"), { recursive: true })
     await writeFile(overridePath, "override")
 
-    const records = await acknowledged({ userDataRoot, resolutions: [resolution(overridePath)], catalog: catalog() })
+    const resolutions = [resolution(overridePath)]
+    const records = await acknowledged({ userDataRoot, resolutions, catalog: catalog() })
 
     expect(records[overridePath]).toEqual({ acknowledged_default_hash: hash("bundled") })
     expect(await readFile(`${overridePath}.base`, "utf8")).toBe("bundled")
@@ -74,15 +70,7 @@ describe("definition override baselines", () => {
       version: 1,
       records: { ...retainedRecords, [overridePath]: { acknowledged_default_hash: hash("bundled") } },
     })
-  })
-
-  test("a changed bundled definition marks its override stale", async () => {
-    const userDataRoot = temporaryDirectory("flywheel-baselines-")
-    const overridePath = join(userDataRoot, "agents", "reviewer.md")
-    await mkdir(join(userDataRoot, "agents"), { recursive: true })
-    await writeFile(overridePath, "override")
-    const owner = await createDefinitionOverrideBaselineOwner({ userDataRoot, resolutions: [resolution(overridePath)], catalog: catalog() })
-    const statuses = (bundled: string) => deriveDefinitionStalenessReport([resolution(overridePath)], catalog(bundled), owner.records()).overrides.map(({ status }) => status)
+    const statuses = (bundled: string) => deriveDefinitionStalenessReport(resolutions, catalog(bundled), records).overrides.map(({ status }) => status)
 
     expect(statuses("bundled")).toEqual(["current"])
     expect(statuses("bundled, changed upstream")).toEqual(["upstream-changed"])

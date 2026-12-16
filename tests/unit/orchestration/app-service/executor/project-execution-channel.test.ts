@@ -18,7 +18,7 @@ import { recordedDispatch, recordedQuery, runtimeDispatch, runtimeQuery } from "
 import { connectScriptedSocket, type ScriptedSocketConnection } from "../../../../helpers/scripted-process-socket.js"
 
 describe("project execution channel", () => {
-  test("delivers every canonical patch leaf once with exact cursor and positions", async () => {
+  test("filters startup events and delivers every canonical patch in order with exact cursors and positions", async () => {
     const [serverEndpoint, clientEndpoint] = endpointPair()
     const harness = runtimeHarness()
     const stop = serveProjectExecutionChannel(harness.runtime, serverEndpoint)
@@ -30,6 +30,7 @@ describe("project execution channel", () => {
       if (events.length === runtimeUiPatchFixtures.length) received.resolve()
     })
 
+    harness.emit({ type: "runtime.startup", status: { kind: "phase", label: "test" } })
     for (const patch of runtimeUiPatchFixtures) harness.emit({ type: "patch", patch })
     await received.promise
 
@@ -278,14 +279,18 @@ describe("project execution channel", () => {
     let gaps = 0
     client.onOutputGap(async () => { gaps += 1 })
     const received: number[] = []
-    client.subscribe((event) => { if (event.type === "patch") received.push(event.patch.position) })
+    const delivered = deferred<void>()
+    client.subscribe((event) => {
+      if (event.type === "patch") received.push(event.patch.position)
+      if (received.length === 311) delivered.resolve()
+    })
 
     // The background hydration publishes one row per session in one tick.
     for (let position = 1; position <= 311; position += 1) {
       const row = { id: `session-${position}`, kind: "chat" as const, title: `Chat ${position}`, lifecycleState: "inactive" as const, notices: [], inputMode: { kind: "chat" as const }, lastUpdated: "now", executionCwd: "/project", totalsLoading: true as const }
       harness.emit({ type: "patch", patch: { cursor: { scope: "session", domain: "session", sessionId: row.id }, position, prevPosition: 0, payload: { kind: "session.updated", row } } })
     }
-    while (received.length < 311) await Bun.sleep(1)
+    await delivered.promise
     expect(received).toEqual(Array.from({ length: 311 }, (_, index) => index + 1))
     expect(gaps).toBe(0)
 
@@ -345,26 +350,7 @@ describe("project execution channel", () => {
     await stop()
   })
 
-  test("passes event order through while filtering transport-local events", async () => {
-    const [serverEndpoint, clientEndpoint] = endpointPair()
-    const harness = runtimeHarness()
-    const stop = serveProjectExecutionChannel(harness.runtime, serverEndpoint)
-    const client = connectProjectExecutionChannel(clientEndpoint)
-    const events: FrontendEvent[] = []
-    const received = deferred<void>()
-    client.subscribe((event) => { events.push(event); if (events.length === 2) received.resolve() })
-
-    harness.emit({ type: "runtime.startup", status: { kind: "phase", label: "test" } })
-    harness.emit(markerEvent(3))
-    harness.emit(markerEvent(4))
-    await received.promise
-
-    expect(events).toEqual([markerEvent(3), markerEvent(4)])
-    await client.close()
-    await stop()
-  })
-
-  test("skips an additive private patch or event type before strict known-frame validation", async () => {
+  test("skips unknown correlations, local and malformed events and delivers the next valid frame", async () => {
     const [peer, clientEndpoint] = endpointPair()
     const client = connectProjectExecutionChannel(clientEndpoint)
     const events: FrontendEvent[] = []
@@ -374,6 +360,7 @@ describe("project execution channel", () => {
       received.resolve()
     })
 
+    await peer.send({ kind: "result", id: "not-pending", result: {} })
     await peer.send({
       kind: "events",
       frames: [
@@ -389,28 +376,6 @@ describe("project execution channel", () => {
         pack({ type: "runtime.future", private: true }),
         // A lane frame is the client lane's own and never crosses this channel.
         pack({ type: "runtime.connected" }),
-        pack(markerEvent(1)),
-      ],
-    })
-    await received.promise
-
-    expect(events).toEqual([markerEvent(1)])
-    await client.close()
-  })
-
-  test("ignores a malformed known event and continues with the next valid event", async () => {
-    const [peer, clientEndpoint] = endpointPair()
-    const client = connectProjectExecutionChannel(clientEndpoint)
-    const events: FrontendEvent[] = []
-    const received = deferred<void>()
-    client.subscribe((event) => {
-      events.push(event)
-      received.resolve()
-    })
-
-    await peer.send({
-      kind: "events",
-      frames: [
         pack({
           type: "patch",
           patch: {
@@ -420,37 +385,30 @@ describe("project execution channel", () => {
             payload: { kind: "status.updated" },
           },
         }),
-        pack(markerEvent(2)),
+        pack(markerEvent(1)),
       ],
     })
     await received.promise
 
-    expect(events).toEqual([markerEvent(2)])
+    expect(events).toEqual([markerEvent(1)])
     await client.close()
   })
 
-  test("ignores invalid messages and unknown correlations without losing the channel", async () => {
+  test("ignores an invalid query ID without losing the channel", async () => {
     const [serverEndpoint, peerEndpoint] = endpointPair()
     const harness = runtimeHarness()
     const stop = serveProjectExecutionChannel(harness.runtime, serverEndpoint)
+    const answered = deferred<void>()
     const replyIds: string[] = []
-    peerEndpoint.onMessage((value) => { replyIds.push(requestFrame(value).id) })
+    peerEndpoint.onMessage((value) => { replyIds.push(requestFrame(value).id); answered.resolve() })
     await peerEndpoint.send({ kind: "query", id: "", query: { type: "commandUsageSnapshot" } })
     await peerEndpoint.send({ kind: "query", id: "valid", query: { type: "commandUsageSnapshot" } })
-    await Bun.sleep(10)
+    await answered.promise
     expect(replyIds).toEqual(["valid"])
     expect(harness.subscriptions).toBe(1)
     await stop()
-
-    const [peer, clientEndpoint] = endpointPair()
-    const client = connectProjectExecutionChannel(clientEndpoint)
-    await peer.send({ kind: "result", id: "not-pending", result: {} })
-    await Bun.sleep(10)
-    let closed = false
-    void clientEndpoint.closed.then(() => { closed = true })
-    await Bun.sleep(1)
-    expect(closed).toBe(false)
-    await client.close()
+    expect(harness.subscriptions).toBe(0)
+    expect(harness.closeCalls).toBe(0)
   })
 
   test("rejects pending calls when the transport is lost", async () => {
@@ -504,25 +462,6 @@ describe("project execution channel", () => {
     await stop()
   })
 
-  test("the executor applies a watch statement before it serves a call the account sent after it", async () => {
-    const [serverEndpoint, clientEndpoint] = endpointPair()
-    const harness = runtimeHarness()
-    const order: string[] = []
-    const runtime = {
-      ...harness.runtime,
-      watchOutput(sessionIds: readonly string[]) { order.push(`watch ${sessionIds.join(",")}`) },
-      query: recordedQuery((query) => { order.push(`query ${query.type}`) }, harness.runtime.query),
-    }
-    const stop = serveProjectExecutionChannel(runtime, serverEndpoint)
-    const client = connectProjectExecutionChannel(clientEndpoint)
-    void client.query({ type: "commandUsageSnapshot" })
-    client.watchOutput(["a", "b"])
-    await client.query({ type: "commandUsageSnapshot" })
-    expect(order).toEqual(["query commandUsageSnapshot", "watch a,b", "query commandUsageSnapshot"])
-    await client.close()
-    await stop()
-  })
-
   test("the executor takes a hide before an activation the account sent right after it, and answers the hide once it is taken", async () => {
     const [serverEndpoint, clientEndpoint] = endpointPair()
     const harness = runtimeHarness()
@@ -541,7 +480,7 @@ describe("project execution channel", () => {
     await stop()
   })
 
-  test("a watch statement that waits for room on a full socket is still applied before a smaller call sent after it", async () => {
+  test("keeps watch changes between calls in order even on a full socket", async () => {
     // The account's end of a socket whose peer reads nothing until `release`,
     // as an executor busy with a large message does.
     let held = true
@@ -562,7 +501,7 @@ describe("project execution channel", () => {
     const order: string[] = []
     const stop = serveProjectExecutionChannel({
       ...harness.runtime,
-      watchOutput(sessionIds: readonly string[]) { order.push(`watch ${sessionIds.length}`) },
+      watchOutput(sessionIds: readonly string[]) { order.push(`watch ${sessionIds.join(",")}`) },
       query: recordedQuery((query) => { order.push(`query ${query.type}`) }, harness.runtime.query),
       dispatch: recordedDispatch((mutation) => { order.push(`dispatch ${mutation.type}`) }, harness.runtime.dispatch),
     }, executor.endpoint)
@@ -572,28 +511,17 @@ describe("project execution channel", () => {
       // beside it, then a read that does.
       const closed = client.dispatch({ type: "session.close", sessionId: "s".repeat(3000) })
       await new Promise((resolve) => setImmediate(resolve))
-      client.watchOutput(Array.from({ length: 200 }, (_, index) => `session-${index}`))
+      const watched = Array.from({ length: 200 }, (_, index) => `session-${index}`)
+      client.watchOutput(watched)
       const read = client.query({ type: "commandUsageSnapshot" })
       held = false
       account.drain()
       await Promise.all([closed, read])
-      expect(order).toEqual(["dispatch session.close", "watch 200", "query commandUsageSnapshot"])
+      expect(order).toEqual(["dispatch session.close", `watch ${watched.join(",")}`, "query commandUsageSnapshot"])
     } finally {
       await client.close()
       await stop()
     }
-  })
-
-  test("server cleanup drains its channel without closing the runtime owner", async () => {
-    const [serverEndpoint, clientEndpoint] = endpointPair()
-    const harness = runtimeHarness()
-    const stop = serveProjectExecutionChannel(harness.runtime, serverEndpoint)
-    connectProjectExecutionChannel(clientEndpoint)
-
-    await stop()
-
-    expect(harness.subscriptions).toBe(0)
-    expect(harness.closeCalls).toBe(0)
   })
 })
 
@@ -606,8 +534,10 @@ test("a detached transport fails calls in flight and a reattached one is repaire
   const sent: unknown[] = []
   client.onOutputGap(async () => { repairs += 1 })
 
+  const sentQuery = deferred<void>()
+  firstPeer.onMessage(() => sentQuery.resolve())
   const pending = client.query({ type: "commandUsageSnapshot" })
-  await Bun.sleep(5)
+  await sentQuery.promise
   firstPeer.close("socket reset")
   await first.closed
   await expect(pending).rejects.toThrow("detached")
@@ -637,9 +567,13 @@ test("a reattached transport states the current watched union before the calls t
 
   const [second, secondPeer] = endpointPair()
   const sent: unknown[] = []
-  secondPeer.onMessage((value) => { sent.push(value) })
+  const query = deferred<void>()
+  secondPeer.onMessage((value) => {
+    sent.push(value)
+    if (typeof value === "object" && value !== null && "kind" in value && value.kind === "query") query.resolve()
+  })
   facade.attach(second)
-  await Bun.sleep(10)
+  await query.promise
   expect(sent[0]).toEqual({ kind: "watch", sessionIds: ["a", "b"] })
   expect(sent.slice(1).map((value) => typeof value === "object" && value !== null && "kind" in value ? value.kind : undefined)).toEqual(["query"])
   await client.close()

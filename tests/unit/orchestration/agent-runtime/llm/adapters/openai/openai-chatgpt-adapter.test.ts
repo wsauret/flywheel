@@ -23,7 +23,7 @@ installChatGptAdapterModuleMocks();
 // createOpenAIAdapter: auth routing
 // ---------------------------------------------------------------------------
 
-describe("createOpenAIAdapter — ChatGPT mode", () => {
+describe("createOpenAIAdapter", () => {
   let createOpenAIAdapter: typeof import("../../../../../../../src/orchestration/agent-runtime/llm/adapters/openai/openai.js").createOpenAIAdapter;
 
   beforeEach(async () => {
@@ -62,19 +62,6 @@ describe("createOpenAIAdapter — ChatGPT mode", () => {
     }
   });
 
-  it("produces a client with provider 'openai' in chatgpt mode", async () => {
-    const auth: OpenAIAuth = {
-      kind: "chatgpt",
-      accessToken: Redacted.make("test-access"),
-      refreshToken: Redacted.make("test-refresh"),
-      expiresAtMs: Date.now() + 3_600_000,
-    };
-    const client = await createOpenAIAdapter(auth, "gpt-5.4", REASONING_INFO);
-    expect(client.accessProvider).toBe("chatgpt");
-    expect(client.modelFamily).toBe("openai");
-    expect(client.model).toBe("gpt-5.4");
-  });
-
   it("returns an external attempt failure when request-time refresh is rejected without notice or model dispatch", async () => {
     const originalFetch = globalThis.fetch;
     let modelDispatches = 0;
@@ -111,6 +98,7 @@ describe("createOpenAIAdapter — ChatGPT mode", () => {
     setMockResponseUsage();
     const auth: OpenAIAuth = { kind: "apiKey", apiKey: Redacted.make("test-openai-key") };
     const client = await createOpenAIAdapter(auth, "gpt-5.4", COST_INFO);
+    expect(client).toMatchObject({ accessProvider: "openai_api", modelFamily: "openai", model: "gpt-5.4", contextLimit: 1_050_000 });
 
     const events = await collectStreamEvents(client);
     const usageEvent = events.find((event) => event.kind === "usage");
@@ -266,7 +254,7 @@ describe("createOpenAIAdapter — ChatGPT mode", () => {
     expect((await chain.plannedAttempt()).accessProvider).toBe("openai_api");
   });
 
-  it("returns the typed terminal ChatGPT quota failure without obsolete deferral", async () => {
+  it("falls back to the API and suppresses ChatGPT until the WebSocket quota resets", async () => {
     const resetsAtSeconds = Math.floor(Date.now() / 1000) + 3_600;
     state.webSocketStreamEvents = [
       { type: "error", code: "usage_limit_reached", message: "You have hit your ChatGPT usage limit.", resets_at: resetsAtSeconds },
@@ -363,29 +351,6 @@ describe("createOpenAIAdapter — ChatGPT mode", () => {
     expect(dispatches).toBe(1);
   });
 
-  it("uses pricing in chatgpt mode once model info is cached", async () => {
-    setMockResponseUsage({ inputTokens: 1200, outputTokens: 300, reasoningTokens: 80 });
-    const auth: OpenAIAuth = {
-      kind: "chatgpt",
-      accessToken: Redacted.make("test-access"),
-      refreshToken: Redacted.make("test-refresh"),
-      expiresAtMs: Date.now() + 3_600_000,
-    };
-    const client = await createOpenAIAdapter(auth, "gpt-5.4", COST_INFO);
-
-    await collectStreamEvents(client);
-
-    const price = client.priceFor({
-      input: 1200,
-      output: 300,
-      cacheRead: 0,
-      cacheWrite: 0,
-      reasoning: 80,
-    });
-    expect(price.status).toBe("priced");
-    if (price.status === "priced") expect(price.amountUsd).toBeCloseTo((1200 * 2.5 + 300 * 15) / 1_000_000, 10);
-  });
-
   it("sends the system prompt as the first developer item for ChatGPT backend streaming requests", async () => {
     setMockResponseUsage();
     const auth: OpenAIAuth = {
@@ -395,6 +360,7 @@ describe("createOpenAIAdapter — ChatGPT mode", () => {
       expiresAtMs: Date.now() + 3_600_000,
     };
     const client = await createOpenAIAdapter(auth, "gpt-5.4", COST_INFO);
+    expect(client).toMatchObject({ accessProvider: "chatgpt", modelFamily: "openai", model: "gpt-5.4" });
 
     await collectStreamEvents(client, { systemPrompt: stableSystemPrompt("Follow Flywheel QA instructions.") });
 
@@ -404,7 +370,7 @@ describe("createOpenAIAdapter — ChatGPT mode", () => {
     expect(Array.isArray(input) ? input[0] : undefined).toEqual({ role: "developer", content: [{ type: "input_text", text: "Follow Flywheel QA instructions." }] });
   });
 
-  it("preflights ChatGPT auth once with the turn's signal and no notice before streaming", async () => {
+  it("preflights ChatGPT auth once with the turn signal before streaming", async () => {
     setMockResponseUsage();
     const signal = new AbortController().signal;
     state.ensureFreshImpl = async () => ({
@@ -464,35 +430,14 @@ describe("createOpenAIAdapter — ChatGPT mode", () => {
     if (cost.status === "priced") expect(cost.amountUsd).toBeCloseTo((160_000 * 5 + 200 * 22.5 + 60_000 * 0.5) / 1_000_000, 10);
   });
 
-  it("sends the system prompt as the first developer item for OpenAI API streaming requests", async () => {
-    setMockResponseUsage();
-    const auth: OpenAIAuth = { kind: "apiKey", apiKey: Redacted.make("test-openai-key") };
-    const client = await createOpenAIAdapter(auth, "gpt-5.4", COST_INFO);
-
-    await collectStreamEvents(client, { systemPrompt: stableSystemPrompt("Follow Flywheel QA instructions.") });
-
-    expect(state.lastResponsesCreateParams).toMatchObject({ store: false });
-    expect(state.lastResponsesCreateParams).not.toHaveProperty("instructions");
-    const input = state.lastResponsesCreateParams?.input;
-    expect(Array.isArray(input) ? input[0] : undefined).toEqual({ role: "developer", content: [{ type: "input_text", text: "Follow Flywheel QA instructions." }] });
-  });
-
-  it("passes 24h prompt cache retention when requested", async () => {
-    setMockResponseUsage();
-    const auth: OpenAIAuth = { kind: "apiKey", apiKey: Redacted.make("test-openai-key") };
-    const client = await createOpenAIAdapter(auth, "gpt-5.4", COST_INFO);
-
-    await collectStreamEvents(client, { cacheRetention: "24h" });
-
-    expect(state.lastResponsesCreateParams).toMatchObject({ prompt_cache_retention: "24h" });
-  });
-
   it("applies agent runtime OpenAI Responses provider options", async () => {
     setMockResponseUsage();
     const auth: OpenAIAuth = { kind: "apiKey", apiKey: Redacted.make("test-openai-key") };
     const client = await createOpenAIAdapter(auth, "gpt-5.4", { ...COST_INFO, reasoning: true });
 
     await collectStreamEvents(client, {
+      systemPrompt: stableSystemPrompt("Follow Flywheel QA instructions."),
+      cacheRetention: "24h",
       reasoningEffort: "high",
       tools: [{ name: "read", description: "Read a file", input_schema: { type: "object" } }],
       providerOptions: {
@@ -500,6 +445,7 @@ describe("createOpenAIAdapter — ChatGPT mode", () => {
           parallel_tool_calls: true,
           text_verbosity: "medium",
           reasoning_summary: "concise",
+          speed: "fast",
           service_tier: "priority",
           extra_body: { metadata: { source: "test" }, store: true },
         },
@@ -507,6 +453,7 @@ describe("createOpenAIAdapter — ChatGPT mode", () => {
     });
 
     expect(state.lastResponsesCreateParams).toMatchObject({
+      prompt_cache_retention: "24h",
       parallel_tool_calls: true,
       text: { verbosity: "medium" },
       reasoning: { effort: "high", summary: "concise" },
@@ -514,30 +461,9 @@ describe("createOpenAIAdapter — ChatGPT mode", () => {
       metadata: { source: "test" },
       store: false,
     });
-  });
-
-  it("maps the uniform speed option to OpenAI's fast service tier", async () => {
-    setMockResponseUsage();
-    const auth: OpenAIAuth = { kind: "apiKey", apiKey: Redacted.make("test-openai-key") };
-    const client = await createOpenAIAdapter(auth, "gpt-5.4", COST_INFO);
-
-    await collectStreamEvents(client, {
-      providerOptions: { openai: { speed: "fast" } },
-    });
-
-    expect(state.lastResponsesCreateParams).toMatchObject({ service_tier: "fast" });
-  });
-
-  it("lets an explicit service_tier win over the speed option", async () => {
-    setMockResponseUsage();
-    const auth: OpenAIAuth = { kind: "apiKey", apiKey: Redacted.make("test-openai-key") };
-    const client = await createOpenAIAdapter(auth, "gpt-5.4", COST_INFO);
-
-    await collectStreamEvents(client, {
-      providerOptions: { openai: { speed: "fast", service_tier: "flex" } },
-    });
-
-    expect(state.lastResponsesCreateParams).toMatchObject({ service_tier: "flex" });
+    expect(state.lastResponsesCreateParams).not.toHaveProperty("instructions");
+    const input = state.lastResponsesCreateParams?.input;
+    expect(Array.isArray(input) ? input[0] : undefined).toEqual({ role: "developer", content: [{ type: "input_text", text: "Follow Flywheel QA instructions." }] });
   });
 
   it("prices an observed fast service tier at the priority multiplier", async () => {
@@ -545,9 +471,7 @@ describe("createOpenAIAdapter — ChatGPT mode", () => {
     const auth: OpenAIAuth = { kind: "apiKey", apiKey: Redacted.make("test-openai-key") };
     const client = await createOpenAIAdapter(auth, "gpt-5.4", COST_INFO);
 
-    await collectStreamEvents(client, {
-      providerOptions: { openai: { speed: "fast" } },
-    });
+    await collectStreamEvents(client);
     const cost = client.priceFor({ input: 1000, output: 200, cacheRead: 0, cacheWrite: 0, reasoning: 0 });
 
     expect(cost.status).toBe("priced");
@@ -571,13 +495,14 @@ describe("createOpenAIAdapter — ChatGPT mode", () => {
     await collectStreamEvents(client, {
       providerOptions: { openai: { speed: "fast" } },
     });
+    expect(state.lastResponsesCreateParams).toMatchObject({ service_tier: "fast" });
     const cost = client.priceFor({ input: 1000, output: 200, cacheRead: 0, cacheWrite: 0, reasoning: 0 });
 
     expect(cost.status).toBe("priced");
     if (cost.status === "priced") expect(cost.amountUsd).toBeCloseTo(2 * (1000 * 2.5 + 200 * 15) / 1_000_000, 10);
   });
 
-  it("defaults GPT-5 Responses verbosity low and omits reasoning summary when disabled", async () => {
+  it("omits unspecified verbosity and disabled reasoning summaries", async () => {
     setMockResponseUsage();
     const auth: OpenAIAuth = { kind: "apiKey", apiKey: Redacted.make("test-openai-key") };
     const client = await createOpenAIAdapter(auth, "gpt-5.4", { ...COST_INFO, reasoning: true });
@@ -592,20 +517,6 @@ describe("createOpenAIAdapter — ChatGPT mode", () => {
     });
     expect(state.lastResponsesCreateParams).not.toHaveProperty("text");
     expect(state.lastResponsesCreateParams?.reasoning).not.toHaveProperty("summary");
-  });
-
-  it("contextLimit is available immediately after async construction", async () => {
-    const auth: OpenAIAuth = { kind: "apiKey", apiKey: Redacted.make("test-openai-key") };
-    const client = await createOpenAIAdapter(auth, "gpt-5.4", COST_INFO);
-    expect(client.contextLimit).toBe(1_050_000);
-  });
-
-  it("produces a client with provider 'openai' in apiKey mode (regression)", async () => {
-    const auth: OpenAIAuth = { kind: "apiKey", apiKey: Redacted.make("test-openai-key") };
-    const client = await createOpenAIAdapter(auth, "gpt-5.4", REASONING_INFO);
-    expect(client.accessProvider).toBe("openai_api");
-    expect(client.modelFamily).toBe("openai");
-    expect(client.model).toBe("gpt-5.4");
   });
 });
 import { stableSystemPrompt } from "../../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";

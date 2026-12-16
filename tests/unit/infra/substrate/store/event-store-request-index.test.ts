@@ -38,29 +38,18 @@ describe("request-id index", () => {
     db.exec("insert into event (id, aggregate_id, seq, type, version, timestamp, actor, session_id, payload) values ('bad-1', 'session:bad', 1, 'bad.fact', 1, 1, 'flywheel', 'bad', '{not json')")
   }
 
-  test("a new store has it, and a lookup by request id seeks it", () => {
+  test("the request index handles malformed rows, supports seeks and rebuilds only on demand", async () => {
     store.append({ aggregateId: "session:r", type: "model.request", version: 1, timestamp: 1, actor: "flywheel", sessionId: "r", payload: { requestId: "req-1" } })
     const plan = withRaw((db) => {
       expect(hasRequestIndex(db)).toBe(true)
-      return db.query<{ detail: string }, [string, number]>(`explain query plan select position from event where ${REQUEST_ID_EXPRESSION} = ? and position > ? order by position desc limit 80`).all("req-1", 0)
-    }, { readonly: true })
-    expect(plan.map((row) => row.detail).join("\n")).toContain("event_request_idx")
-  })
-
-  test("a row whose payload is not JSON inserts with the index present", () => {
-    withRaw((db) => {
       insertMalformedRow(db)
       expect(db.query("select count(*) as n from event where id = 'bad-1'").get()).toEqual({ n: 1 })
+      return db.query<{ detail: string }, [string, number]>(`explain query plan select position from event where ${REQUEST_ID_EXPRESSION} = ? and position > ? order by position desc limit 80`).all("req-1", 0)
     })
-  })
+    expect(plan.map((row) => row.detail).join("\n")).toContain("event_request_idx")
 
-  test("a store with facts never builds it on open; the build runs once and records its duration and rows", async () => {
     store.append({ aggregateId: "session:txn", type: "a.one", version: 1, timestamp: Date.now(), actor: "flywheel", sessionId: "txn", payload: {} })
-    store.append({ aggregateId: "session:r", type: "model.request", version: 1, timestamp: 1, actor: "flywheel", sessionId: "r", payload: { requestId: "req-1" } })
-    withRaw((db) => {
-      db.exec("drop index event_request_idx")
-      insertMalformedRow(db)
-    })
+    withRaw((db) => db.exec("drop index event_request_idx"))
     store.close()
     store = createSqliteEventStore(dbFile)
     expect(withRaw(hasRequestIndex, { readonly: true })).toBe(false)

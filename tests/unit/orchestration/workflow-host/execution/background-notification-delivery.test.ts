@@ -175,7 +175,6 @@ describe("workflow background notification delivery", () => {
     const writer = asAsyncEventWriter(store)
     const sessionId = "chat"
     const conversationId = "conversation"
-    const conversation = createConversationTreeWriterController({ conversationId, sessionId, projectRoot, store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer })
     try {
       await writer.putInFlight(sessionId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND, "first", { conversationId, text: "first" })
       await writer.putInFlight(sessionId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND, "second", { conversationId, text: "second" })
@@ -226,7 +225,6 @@ describe("workflow background notification delivery", () => {
       expect(await delivery.deliver(closing, { key: "late", text: "held during stop" })).toBe(false)
       expect(store.readInFlight(sessionId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND)).toHaveLength(1)
     } finally {
-      await conversation.dispose()
       store.close()
     }
   })

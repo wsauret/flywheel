@@ -8,41 +8,18 @@ import { createStore, reconcile } from "solid-js/store"
 import { createComponent } from "solid-js/web"
 import type { FrontendOutputBlock } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { createOutputTranscriptCache } from "../../../../../src/tui/transcript/transcript-store/create-output-transcript-cache.js"
-import type { OutputTranscriptView, TranscriptSnapshot, TranscriptStatus } from "../../../../../src/tui/transcript/transcript-store/output-transcript-cache-types.js"
+import type { OutputTranscriptView } from "../../../../../src/tui/transcript/transcript-store/output-transcript-cache-types.js"
 import type { OutputWindowCommand } from "../../../../../src/tui/transcript/output-window/output-window.js"
 import type { TranscriptFollow } from "../../../../../src/tui/transcript/output-window/transcript-follow.js"
 import type { TranscriptLayoutSlot } from "../../../../../src/tui/transcript/output-window/output-window-scroll.js"
 import { wheelProfileFor } from "../../../../../src/tui/transcript/output-window/output-window-wheel.js"
-import { DEFAULT_ESTIMATE, heightEstimatesFromBlocks } from "../../../../../src/tui/transcript/transcript-store/output-height-estimates.js"
+import { DEFAULT_ESTIMATE } from "../../../../../src/tui/transcript/transcript-store/output-height-estimates.js"
 import { fakeRuntimeClient, liveView, rangeOk } from "../../hooks/_output-transcript-cache-fixtures.js"
 import { scrollFrameHook } from "../../../../helpers/scroll-frame-hook.js"
-
-type TranscriptWindow = TranscriptSnapshot["window"]
-
-function textBlock(id: string, content: string): FrontendOutputBlock {
-  return { kind: "text", id, content, timestamp: 1 }
-}
+import { makeView, snapshot, textBlock, windowOf } from "./_output-window-transcript.js"
 
 function questionBlock(toolUseId: string): FrontendOutputBlock {
   return { kind: "question", toolUseId, questions: [{ question: "Continue?", choices: [], multiSelect: false }], timestamp: 1 }
-}
-
-function windowOf(over: Partial<TranscriptWindow> = {}): TranscriptWindow {
-  return { startBlockIndex: 0, endBlockIndex: 0, hasBefore: false, hasAfter: false, estimatedRows: 1, contentBytes: 17, ...over }
-}
-
-function snapshot(over: { blocks: readonly FrontendOutputBlock[]; totalBlocks: number; window: TranscriptWindow; heightEstimates?: TranscriptSnapshot["heightEstimates"]; consistencyToken?: string }): TranscriptSnapshot {
-  return {
-    status: { kind: "partial" } satisfies TranscriptStatus,
-    source: { kind: "historical", consistencyToken: over.consistencyToken ?? "g1" },
-    totalBlocks: over.totalBlocks,
-    window: over.window,
-    heightEstimates: over.heightEstimates ?? heightEstimatesFromBlocks(over.blocks, over.window.startBlockIndex ?? 0, true),
-    blocks: over.blocks,
-    generation: 1,
-    seedEpoch: 0,
-    historicalThroughIndex: -1,
-  }
 }
 
 async function renderWindow(
@@ -137,29 +114,17 @@ describe("OutputWindow near-edge paging", () => {
     // the viewport. An afterBlock anchor hydrate can never extend the window
     // upward, so re-firing it every frame is a request storm that starves
     // older paging; the deficit must route to onNearEdge("older") instead.
-    const [snap] = createSignal<TranscriptSnapshot | undefined>(snapshot({
+    const { view } = makeView(snapshot({
       blocks: [textBlock("b283", "row 283"), textBlock("b284", "row 284")],
       totalBlocks: 285,
       window: windowOf({ startBlockIndex: 283, endBlockIndex: 284, hasBefore: true, estimatedRows: 2 }),
     }))
     const edges: string[] = []
     let hydrates = 0
-    const view: OutputTranscriptView = {
-      protectReader: () => {},
-      mutationEvidence: () => undefined,
-      reportProjectionFailure: (error): never => { throw error },
-      visibleRange: () => snap(),
-      visibleMessageCount: () => snap()?.totalBlocks ?? 0,
+    const { scrollbox, result } = await renderWindow({
+      ...view,
       jumpToLatest: async () => { hydrates += 1 },
-      freshness: () => undefined,
-      loadAround: async () => {},
-      hydrateBlockBody: () => {},
-      takeEstimateUpdates: () => [],
-      evictBefore: () => {},
-      setDisclosure: () => {},
-      disclosure: () => undefined,
-    }
-    const { scrollbox, result } = await renderWindow(view, (direction) => { edges.push(direction) })
+    }, (direction) => { edges.push(direction) })
     try {
       const update = scrollFrameHook(scrollbox)
       for (let i = 0; i < 5; i += 1) update(16)
@@ -171,27 +136,12 @@ describe("OutputWindow near-edge paging", () => {
   })
 
   it("checks near-edge paging when the window changes under the same scroll offset", async () => {
-    const [snap, set] = createSignal<TranscriptSnapshot | undefined>(snapshot({
+    const { view, set } = makeView(snapshot({
       blocks: Array.from({ length: 100 }, (_, i) => textBlock(`b${i}`, `row ${i}`)),
       totalBlocks: 100,
       window: windowOf({ startBlockIndex: 0, endBlockIndex: 99, hasBefore: false, estimatedRows: 100 }),
     }))
     const edges: string[] = []
-    const view: OutputTranscriptView = {
-      protectReader: () => {},
-      mutationEvidence: () => undefined,
-      reportProjectionFailure: (error): never => { throw error },
-      visibleRange: () => snap(),
-      visibleMessageCount: () => snap()?.totalBlocks ?? 0,
-      jumpToLatest: async () => {},
-      freshness: () => undefined,
-        loadAround: async () => {},
-        hydrateBlockBody: () => {},
-      takeEstimateUpdates: () => [],
-      evictBefore: () => {},
-	      setDisclosure: () => {},
-	      disclosure: () => undefined,
-	    }
     const { scrollbox, result } = await renderWindow(view, (direction) => { edges.push(direction) })
     try {
       const update = scrollFrameHook(scrollbox)
@@ -201,9 +151,7 @@ describe("OutputWindow near-edge paging", () => {
       // Mounted rows measure ~2 rows each (block + selection spacer), so the
       // ~200-row extent needs a deep wheel run to land near future block 45.
       for (let i = 0; i < 135; i += 1) await result.mockMouse.scroll(2, 2, "up")
-      // Wheel input coalesces and drains a bounded step per frame now; run
-      // enough frames to apply the whole burst.
-      for (let i = 0; i < 30; i += 1) update(16)
+      update(16)
       expect(edges).toEqual([])
 
       set(snapshot({
@@ -220,29 +168,15 @@ describe("OutputWindow near-edge paging", () => {
     }
   })
 
-  it("signals older while the viewport rests in the unhydrated top spacer", async () => {
-    const [snap] = createSignal<TranscriptSnapshot | undefined>(snapshot({
+  it("signals older when wheeling into the top spacer and on repeated page-up at the top", async () => {
+    const { view } = makeView(snapshot({
       blocks: Array.from({ length: 20 }, (_, i) => textBlock(`b${40 + i}`, `row ${40 + i}`)),
       totalBlocks: 100,
       window: windowOf({ startBlockIndex: 40, endBlockIndex: 59, hasBefore: true, hasAfter: true, estimatedRows: 20 }),
     }))
+    const [command, setCommand] = createSignal<OutputWindowCommand | undefined>()
     const edges: string[] = []
-    const view: OutputTranscriptView = {
-      protectReader: () => {},
-      mutationEvidence: () => undefined,
-      reportProjectionFailure: (error): never => { throw error },
-      visibleRange: () => snap(),
-      visibleMessageCount: () => snap()?.totalBlocks ?? 0,
-      jumpToLatest: async () => {},
-      freshness: () => undefined,
-        loadAround: async () => {},
-        hydrateBlockBody: () => {},
-      takeEstimateUpdates: () => [],
-      evictBefore: () => {},
-	      setDisclosure: () => {},
-	      disclosure: () => undefined,
-	    }
-    const { scrollbox, result } = await renderWindow(view, (direction) => { edges.push(direction) })
+    const { scrollbox, result } = await renderWindow(view, (direction) => { edges.push(direction) }, command)
     try {
       const update = scrollFrameHook(scrollbox)
 
@@ -250,6 +184,7 @@ describe("OutputWindow near-edge paging", () => {
       // INTO the unhydrated top spacer.
       update(16)
       const initialTop = scrollbox.scrollTop
+      edges.length = 0
       for (let i = 0; i < 4; i += 1) await result.mockMouse.scroll(2, 2, "up")
       for (let i = 0; i < 3; i += 1) update(16) // frame-drained wheel backlog
 
@@ -258,6 +193,21 @@ describe("OutputWindow near-edge paging", () => {
       // The controller enforces its authoritative offset over layout nudges.
       update(16)
       expect(scrollbox.scrollTop).toBe(initialTop - 4)
+
+      setCommand({ id: 1, type: "top" })
+      await result.flush()
+
+      edges.length = 0
+      setCommand({ id: 2, type: "page-up" })
+      await result.flush()
+      update(16)
+      expect(edges).toContain("older")
+
+      edges.length = 0
+      setCommand({ id: 3, type: "page-up" })
+      await result.flush()
+      update(16)
+      expect(edges).toContain("older")
     } finally {
       result.renderer.destroy()
     }
@@ -270,21 +220,7 @@ describe("OutputWindow near-edge paging", () => {
       totalBlocks: 100,
       window: windowOf({ startBlockIndex: 40, endBlockIndex: 99, hasBefore: true, estimatedRows: 60 }),
     })
-    const view: OutputTranscriptView = {
-      protectReader: () => {},
-      mutationEvidence: () => undefined,
-      reportProjectionFailure: (error): never => { throw error },
-      visibleRange: () => snap,
-      visibleMessageCount: () => snap.totalBlocks,
-      jumpToLatest: async () => {},
-      freshness: () => undefined,
-      loadAround: async () => {},
-      hydrateBlockBody: () => {},
-      takeEstimateUpdates: () => [],
-      evictBefore: () => {},
-      setDisclosure: () => {},
-      disclosure: () => undefined,
-    }
+    const { view } = makeView(snap)
     const [command, setCommand] = createSignal<OutputWindowCommand | undefined>({ id: 1, type: "bottom" })
     const layoutSlot: TranscriptLayoutSlot = {
       scroll: {
@@ -314,73 +250,13 @@ describe("OutputWindow near-edge paging", () => {
       result.renderer.destroy()
     }
   })
-  it("runs edge detection for repeated page-up commands from the virtual top spacer", async () => {
-    const [snap] = createSignal<TranscriptSnapshot | undefined>(snapshot({
-      blocks: Array.from({ length: 20 }, (_, i) => textBlock(`b${40 + i}`, `row ${40 + i}`)),
-      totalBlocks: 100,
-      window: windowOf({ startBlockIndex: 40, endBlockIndex: 59, hasBefore: true, hasAfter: true, estimatedRows: 20 }),
-    }))
-    const [command, setCommand] = createSignal<OutputWindowCommand | undefined>()
-    const edges: string[] = []
-    const view: OutputTranscriptView = {
-      protectReader: () => {},
-      mutationEvidence: () => undefined,
-      reportProjectionFailure: (error): never => { throw error },
-      visibleRange: () => snap(),
-      visibleMessageCount: () => snap()?.totalBlocks ?? 0,
-      jumpToLatest: async () => {},
-      freshness: () => undefined,
-        loadAround: async () => {},
-        hydrateBlockBody: () => {},
-      takeEstimateUpdates: () => [],
-      evictBefore: () => {},
-	      setDisclosure: () => {},
-	      disclosure: () => undefined,
-	    }
-    const { scrollbox, result } = await renderWindow(view, (direction) => { edges.push(direction) }, command)
-    try {
-      const update = scrollFrameHook(scrollbox)
-      setCommand({ id: 1, type: "top" })
-      await result.flush()
-
-      edges.length = 0
-      setCommand({ id: 2, type: "page-up" })
-      await result.flush()
-      update(16)
-      expect(edges).toContain("older")
-
-      edges.length = 0
-      setCommand({ id: 3, type: "page-up" })
-      await result.flush()
-      update(16)
-      expect(edges).toContain("older")
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
   it("does not re-pin to bottom when a wheel scroll races an older prepend", async () => {
     const tail = Array.from({ length: 20 }, (_, i) => textBlock(`b${80 + i}`, `row ${80 + i}`))
-    const [snap, set] = createSignal<TranscriptSnapshot | undefined>(snapshot({
+    const { view, set } = makeView(snapshot({
       blocks: tail,
       totalBlocks: 100,
       window: windowOf({ startBlockIndex: 80, endBlockIndex: 99, hasBefore: true, estimatedRows: 20 }),
     }))
-    const view: OutputTranscriptView = {
-      protectReader: () => {},
-      mutationEvidence: () => undefined,
-      reportProjectionFailure: (error): never => { throw error },
-      visibleRange: () => snap(),
-      visibleMessageCount: () => snap()?.totalBlocks ?? 0,
-      jumpToLatest: async () => {},
-      freshness: () => undefined,
-      loadAround: async () => {},
-      hydrateBlockBody: () => {},
-      takeEstimateUpdates: () => [],
-      evictBefore: () => {},
-      setDisclosure: () => {},
-      disclosure: () => undefined,
-    }
     const { scrollbox, result } = await renderWindow(view, () => {})
     try {
       const update = scrollFrameHook(scrollbox)
@@ -506,20 +382,10 @@ describe("OutputWindow near-edge paging", () => {
         heightEstimates: inflatedTailEstimates,
       }),
     })
-    const view: OutputTranscriptView = {
-      protectReader: () => {},
-      mutationEvidence: () => undefined,
-      reportProjectionFailure: (error): never => { throw error },
+    const view = {
+      ...makeView(state.snap).view,
       visibleRange: () => state.snap,
       visibleMessageCount: () => state.snap.totalBlocks,
-      jumpToLatest: async () => {},
-      freshness: () => undefined,
-      loadAround: async () => {},
-      hydrateBlockBody: () => {},
-      takeEstimateUpdates: () => [],
-      evictBefore: () => {},
-      setDisclosure: () => {},
-      disclosure: () => undefined,
     }
     const { scrollbox, result } = await renderWindow(view, () => {})
     try {
@@ -543,7 +409,7 @@ describe("OutputWindow near-edge paging", () => {
   })
 
   it("does not jump to the transcript tail for a mid-history unanswered question", async () => {
-    const [snap] = createSignal<TranscriptSnapshot | undefined>(snapshot({
+    const { view } = makeView(snapshot({
       blocks: [
         ...Array.from({ length: 19 }, (_, i) => textBlock(`b${40 + i}`, `row ${40 + i}`)),
         questionBlock("ask_mid"),
@@ -551,21 +417,6 @@ describe("OutputWindow near-edge paging", () => {
       totalBlocks: 100,
       window: windowOf({ startBlockIndex: 40, endBlockIndex: 59, hasBefore: true, hasAfter: true, estimatedRows: 20 }),
     }))
-    const view: OutputTranscriptView = {
-      protectReader: () => {},
-      mutationEvidence: () => undefined,
-      reportProjectionFailure: (error): never => { throw error },
-      visibleRange: () => snap(),
-      visibleMessageCount: () => snap()?.totalBlocks ?? 0,
-      jumpToLatest: async () => {},
-      freshness: () => undefined,
-      loadAround: async () => {},
-      hydrateBlockBody: () => {},
-      takeEstimateUpdates: () => [],
-      evictBefore: () => {},
-      setDisclosure: () => {},
-      disclosure: () => undefined,
-    }
     const { scrollbox, result } = await renderWindow(view, () => {})
     try {
       await result.flush()

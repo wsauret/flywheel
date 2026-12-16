@@ -80,32 +80,24 @@ describe("web presentation: one group per stretch", () => {
     assert.equal(group.status, "completed")
   })
 
-  test("a group keeps the key it rendered under as older calls of its stretch arrive", () => {
+  test("a session keeps its group keys through paging, recovery and a stretch split", () => {
     const transcript = createWebTranscript()
     const resident = [bash("b3", 300), bash("b4", 310), text("t1", 400)]
     assert.equal(rowIdentity(transcript(resident, false).rows[0]!), "toolGroup:tool:b3")
-    const paged = transcript([text("t0", 100), bash("b1", 200), bash("b2", 210), ...resident, bash("b5", 500)], false).rows
+    const blocks = [text("t0", 100), bash("b1", 200), bash("b2", 210), ...resident, bash("b5", 500)]
+    const paged = transcript(blocks, false).rows
     assert.deepEqual(paged.map(rowIdentity), ["text:t0", "toolGroup:tool:b3", "text:t1", "toolGroup:tool:b5"])
     assert.deepEqual(paged[1]?.kind === "toolGroup" ? paged[1].children.map((child) => child.id) : [], ["b1", "b2", "b3", "b4"])
-    assert.equal(rowIdentity(createWebTranscript()([bash("b1", 200), ...resident], false).rows[0]!), "toolGroup:tool:b1", "a fresh window keys the stretch on its first call")
+    assert.equal(rowIdentity(transcript([...blocks], false).rows[1]!), "toolGroup:tool:b3", "recovery patches the session's presentation")
+    const other = createWebTranscript()
+    assert.equal(rowIdentity(other(blocks, false).rows[1]!), "toolGroup:tool:b1", "another session owns its own presentation")
+    assert.equal(rowIdentity(transcript(blocks, false).rows[1]!), "toolGroup:tool:b3", "returning to the resident session keeps its key")
     const split = transcript([text("t0", 100), bash("b1", 200), bash("b2", 210), text("inserted", 250), ...resident], false).rows
     assert.deepEqual(split.map(rowIdentity), ["text:t0", "toolGroup:tool:b1", "text:inserted", "toolGroup:tool:b3", "text:t1"], "a stretch split by an inserted block keeps its key on the part that holds its call")
     const scripted = createWebTranscript()
     const edge = [script("s1", 300), call("c1", 310), text("t1", 400)]
     assert.equal(rowIdentity(scripted(edge, false).rows[0]!), "toolGroup:tool:s1", "a script at the window's edge opens the stretch")
     assert.equal(rowIdentity(scripted([bash("b1", 200), ...edge], false).rows[0]!), "toolGroup:tool:s1", "the group holds the script it is keyed on after an older call joins")
-  })
-
-  test("one session keeps its group keys through recovery independently of another session", () => {
-    const transcript = createWebTranscript()
-    const resident = [bash("b3", 300), text("t1", 400)]
-    transcript(resident, false)
-    const paged = [bash("b2", 200), ...resident]
-    assert.equal(rowIdentity(transcript(paged, false).rows[0]!), "toolGroup:tool:b3")
-    assert.equal(rowIdentity(transcript([...paged], false).rows[0]!), "toolGroup:tool:b3", "recovery patches the session's presentation")
-    const other = createWebTranscript()
-    assert.equal(rowIdentity(other(paged, false).rows[0]!), "toolGroup:tool:b2", "another session owns its own presentation")
-    assert.equal(rowIdentity(transcript(paged, false).rows[0]!), "toolGroup:tool:b3", "returning to the resident session keeps its key")
   })
 
   test("a group is active while any member runs, and interrupted when one was cut short", () => {
@@ -148,11 +140,6 @@ describe("web presentation: one group per stretch", () => {
   test("a settled script with no calls leaves nothing behind", () => {
     assert.deepEqual(present([script("s1", 100), text("t1", 200)]).rows.map((row) => row.kind), ["text"])
   })
-
-  test("queued messages stay in place at the tail", () => {
-    const view = present([text("t1", 100), { kind: "userMessage", id: "q", content: "next", timestamp: 200, pending: true, injected: false }])
-    assert.deepEqual(view.rows.map((row) => row.kind), ["text", "userMessage"])
-  })
 })
 
 describe("web presentation preserves the shared model", () => {
@@ -165,7 +152,7 @@ describe("web presentation preserves the shared model", () => {
   for (const showThinking of [false, true]) {
     test(`shows every row and call of the model in order (thinking ${showThinking ? "shown" : "hidden"})`, () => {
       const model = foldTranscript(blocks, showThinking)
-      const view = present(blocks, showThinking)
+      const view = presentWebTranscript(model)
       const modelContent = model.rows.flatMap((row) => row.kind === "toolStretch" ? row.members.map(blockIdentity) : [blockIdentity(row)])
       const webContent = view.rows.filter((row) => !(row.kind === "userMessage" && row.pending)).flatMap((row) => row.kind === "toolGroup" ? row.members.map(blockIdentity) : [blockIdentity(row)])
       assert.deepEqual(webContent, modelContent)

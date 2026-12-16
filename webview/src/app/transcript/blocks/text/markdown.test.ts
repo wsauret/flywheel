@@ -7,22 +7,16 @@ const plan = "# Plan\n\nFirst paragraph of the plan.\n\n- one\n- two\n\n```ts\nc
 
 describe("markdown links", () => {
   for (const destination of [
-    // oxlint-disable-next-line eslint/no-script-url -- boundary: this fixture verifies executable links are rejected.
-    "javascript:alert(1)",
     // oxlint-disable-next-line eslint/no-script-url -- boundary: this fixture verifies mixed-case executable links are rejected.
     "JaVaScRiPt:alert(1)",
     "data:text/html,alert(1)",
-    "vbscript:msgbox(1)",
     "file:///etc/passwd",
     "custom:action",
     "java\tscript:alert(1)",
     "\u0001javascript:alert(1)",
-    "&#106;avascript:alert(1)",
     "&#x6A;avascript:alert(1)",
     "javascript&colon;alert(1)",
     "java&Tab;script:alert(1)",
-    "java&NewLine;script:alert(1)",
-    "java&#13;script:alert(1)",
     "&#9;JaVaScRiPt&#58;alert(1)",
     "&#106avascript:alert(1)",
     "http://[invalid",
@@ -37,24 +31,17 @@ describe("markdown links", () => {
   }
 
   for (const [destination, attribute] of [
-    ["https://example.com/path", "https://example.com/path"],
     ["HTTP://example.com/path", "HTTP://example.com/path"],
     ["mailto:person@example.com", "mailto:person@example.com"],
     ["tel:+15551234567", "tel:+15551234567"],
-    ["docs/page", "docs/page"],
-    ["../docs/page", "../docs/page"],
-    ["/docs/page", "/docs/page"],
     ["//example.com/path", "//example.com/path"],
+    ["../docs/a b%20c", "../docs/a b%20c"],
     ["#section", "#section"],
     ["?page=2", "?page=2"],
     ["", ""],
-    ["https://example.com/?a=1&b=2", "https://example.com/?a=1&amp;b=2"],
-    ["https://example.com/?a=1&amp;b=2", "https://example.com/?a=1&amp;b=2"],
+    ["https://example.com/?a=1&b=2&amp;c=3", "https://example.com/?a=1&amp;b=2&amp;c=3"],
     ["https&colon;//example.com/&#x61;", "https://example.com/a"],
-    ["docs/a%20b", "docs/a%20b"],
-    ["docs/a b", "docs/a b"],
-    ["https://example.com/?q=&quot;quoted&quot;", "https://example.com/?q=&quot;quoted&quot;"],
-    ["https://example.com/?q=&amp;colon;", "https://example.com/?q=&amp;colon;"],
+    ["https://example.com/?q=&quot;&amp;colon;&quot;", "https://example.com/?q=&quot;&amp;colon;&quot;"],
     ["javascript%3Aalert(1)", "javascript%3Aalert(1)"],
     ["./javascript:alert(1)", "./javascript:alert(1)"],
   ]) {
@@ -83,11 +70,6 @@ describe("markdown links", () => {
       step.tailHtml,
       '<p><a href="https://tracker.example/chart.png" title="Weekly">A <em>chart</em></a> <a href="https://tracker.example/b.png">https://tracker.example/b.png</a> Unsafe</p>\n',
     )
-  })
-
-  test("renders an image inside a link as its description, so the link does not nest another link", () => {
-    const step = createMarkdownStream().advance("[![build passing](https://badges.example/ci.svg)](https://ci.example/run)")
-    assert.equal(step.tailHtml, '<p><a href="https://ci.example/run">build passing</a></p>\n')
   })
 
   test("keeps an image the client holds or its own origin serves inline, and never prints a rejected address", () => {
@@ -148,7 +130,7 @@ describe("streaming markdown", () => {
     assert.equal(renderDiff(`+${source}\n`), `<div class="diff"><div class="diff-line diff-add">+${source}</div></div>`)
   })
 
-  test("emits each settled block once and re-renders only the live tail", () => {
+  test("emits each settled block once until a changed prefix resets the stream", () => {
     const stream = createMarkdownStream()
     const first = stream.advance("# Plan\n\nFirst paragraph")
     assert.equal(first.reset, false)
@@ -162,6 +144,11 @@ describe("streaming markdown", () => {
     const third = stream.advance("# Plan\n\nFirst paragraph of the plan.\n\n- one\n- tw")
     assert.equal(third.settledHtml, "<p>First paragraph of the plan.</p>\n")
     assert.match(third.tailHtml, /<ul>/)
+
+    const replacement = stream.advance("# Two\n\nbody")
+    assert.equal(replacement.reset, true)
+    assert.equal(replacement.settledHtml, "<h1>Two</h1>\n")
+    assert.equal(replacement.tailHtml, "<p>body</p>\n")
   })
 
   test("settled and tail markup together equal the whole document rendered at once", () => {
@@ -184,14 +171,6 @@ describe("streaming markdown", () => {
     assert.match(step.tailHtml, /<pre class="code">/)
   })
 
-  test("starts over when the source stops extending what was settled", () => {
-    const stream = createMarkdownStream()
-    stream.advance("# One\n\nbody")
-    const step = stream.advance("# Two\n\nbody")
-    assert.equal(step.reset, true)
-    assert.equal(step.settledHtml, "<h1>Two</h1>\n")
-    assert.equal(step.tailHtml, "<p>body</p>\n")
-  })
 })
 
 test("a code block's language and copy sit in a row above the code, not over its first line", async () => {

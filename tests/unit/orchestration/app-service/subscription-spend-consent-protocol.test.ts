@@ -23,13 +23,6 @@ const consent = {
 } as const;
 
 describe("subscription spend consent protocol", () => {
-  test("auth snapshots carry one secret-free consent view", () => {
-    const patch = { cursor: { scope: "workspace", domain: "auth" }, position: 8, prevPosition: 7, payload: { kind: "auth.changed", auth: { providers: [], warnings: [], profile: { id: "work", displayName: "Work", source: "default", availableProfiles: [] }, subscriptionSpendConsent: consent } } } as const;
-    expect(decodeRuntimeUiPatch(patch)).toEqual(patch);
-    expect(JSON.stringify(patch)).not.toContain("subjectDigest");
-    expect(JSON.stringify(patch)).not.toContain("credential");
-  });
-
   test("uses canonical envelope order and reviews only positive unreviewed evidence", () => {
     expect(subscriptionSpendConsentEnvelopeIds(consent)).toEqual(["opaque-prepaid-envelope", "opaque-automatic-envelope"]);
     expect(subscriptionSpendConsentNeedsReview(consent)).toBe(true);
@@ -39,13 +32,22 @@ describe("subscription spend consent protocol", () => {
   test("rejects impossible available and unavailable consent variants", () => {
     const decode = (patch: unknown) => decodeRuntimeUiPatch(patch, { onExcessProperty: "error" });
     const auth = { providers: [], warnings: [], profile: { id: "work", displayName: "Work", source: "default", availableProfiles: [] } } as const;
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: a wire patch that the schema decodes, invalid on purpose
-    const patch = (subscriptionSpendConsent: unknown) => ({ cursor: { scope: "workspace", domain: "auth" }, position: 8, prevPosition: 7, payload: { kind: "auth.changed", auth: { ...auth, subscriptionSpendConsent } } });
+    const patch = <T>(subscriptionSpendConsent: T) => ({
+      cursor: { scope: "workspace", domain: "auth" },
+      position: 8,
+      prevPosition: 7,
+      payload: { kind: "auth.changed", auth: { ...auth, subscriptionSpendConsent } },
+    } as const);
 
-    expect(() => decode(patch({ kind: "available", profileId: "work", rows: [] }))).toThrow();
+    expect(decode(patch(consent))).toEqual(patch(consent));
+    expect(() => decode(patch({ ...consent, accounts: [{ ...consent.accounts[0], subjectDigest: "private" }] }))).toThrow();
+    expect(() => decode(patch({ ...consent, accounts: [{ ...consent.accounts[0], credential: "private" }] }))).toThrow();
+    expect(() => decode(patch({ ...consent, rows: [] }))).toThrow();
     expect(() => decode(patch({ ...consent, reviewComplete: false }))).toThrow();
-    expect(() => decode(patch({ kind: "unavailable", profileId: "work", message: "Flywheel could not read this profile's paid-use settings. Paid use is off until it can.", rows: [] }))).toThrow();
-    expect(() => decode(patch({ kind: "unavailable", profileId: "work", message: "Flywheel could not read this profile's paid-use settings. Paid use is off until it can.", authorityRevision: 1 }))).toThrow();
+    const unavailable = { kind: "unavailable", profileId: "work", message: "Flywheel could not read this profile's paid-use settings. Paid use is off until it can." } as const;
+    expect(decode(patch(unavailable))).toEqual(patch(unavailable));
+    expect(() => decode(patch({ ...unavailable, rows: [] }))).toThrow();
+    expect(() => decode(patch({ ...unavailable, authorityRevision: 1 }))).toThrow();
     expect(() => decode(patch({ ...consent, warning: "Flywheel could not read this profile's paid-use settings. Paid use is off until it can." }))).toThrow();
   });
 
@@ -56,7 +58,7 @@ describe("subscription spend consent protocol", () => {
     expect(() => Schema.decodeUnknownSync(FrontendMutationSchema)({ type: "subscription_spend_consent.keep_off", profileId: "work", usageGeneration: 3, authorityIncarnation: "authority-1", authorityRevision: 4, clientSnapshotPosition: 8, envelopeIds: ["opaque-prepaid-envelope"] })).toThrow();
   });
 
-  test("oauth settlement is correlated to its exact operation and account", () => {
+  test("auth changes preserve the OAuth operation id and provider alongside consent", () => {
     const patch = { cursor: { scope: "workspace", domain: "auth" }, position: 9, prevPosition: 8, payload: { kind: "auth.changed", auth: { providers: [], warnings: [], profile: { id: "work", displayName: "Work", source: "default", availableProfiles: [] }, subscriptionSpendConsent: consent, settlement: { kind: "completed", operationId: "oauth-operation", providerId: "anthropic" } } } } as const;
     expect(decodeRuntimeUiPatch(patch)).toEqual(patch);
   });

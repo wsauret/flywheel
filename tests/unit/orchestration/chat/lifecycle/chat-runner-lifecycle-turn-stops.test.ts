@@ -69,13 +69,14 @@ describe("chat runner lifecycle turn stops", () => {
     ["a stalled stream", { kind: "stream_stalled", message: "stalled", attribution: { kind: "unattributed" } }, [{ kind: "failed", failure: "stream_stalled" }]],
     ["a stop that a caller asked for", { kind: "aborted" }, []],
     ["a run that ends completed with no park", { kind: "completed" }, []],
-  ])("a run that ends on %s records the stop it owes, with no final entry", async (_name, terminal, endings) => {
+  ])("a run that ends on %s with an empty mailbox records the stop it owes without respawning", async (_name, terminal, endings) => {
     const { lifecycle, resolvers, stops, facts } = recordingLifecycle()
     try {
       await lifecycle.enqueueInput("first")
       await flushMicrotasks()
       resolvers[0]?.({ servedRequests: 0, durationMs: 1, terminal })
       await lifecycle.settle()
+      expect(resolvers).toHaveLength(1)
       expect(stops).toEqual(endings.map((ending) => ({ conversationId: expect.any(String), ending })))
       expect(facts).toEqual(["start", ...endings.map(() => "stop")])
     } finally {
@@ -90,7 +91,7 @@ describe("chat runner lifecycle turn stops", () => {
       await flushMicrotasks()
       await lifecycle.enqueueInput("second")
       resolvers[0]?.({ servedRequests: 0, durationMs: 1, terminal: { kind: "context_overflow" } })
-      while (resolvers.length < 2) await flushMicrotasks()
+      await until("the second run", () => resolvers.length === 2)
       expect(facts).toEqual(["start"])
     } finally {
       resolvers.at(-1)?.({ servedRequests: 0, durationMs: 1, terminal: { kind: "aborted" } })

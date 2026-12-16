@@ -70,19 +70,6 @@ describe("chat turn stops", () => {
     })
   })
 
-  test("a chat that a later runner reopens at rest records nothing", async () => {
-    await withChat([reply("Done.")], async (chat) => {
-      await send(chat, "Hi.")
-      await until("the stop", () => stops(chat).length === 1)
-      await chat.supervisor.disposeAll()
-      chat.supervisor = newSupervisor(chat.ctx, chat.model)
-      await attach(chat)
-      await quiesce()
-      expect(kinds(chat)).toEqual(["start", "stop"])
-      expect(chat.model.requests).toHaveLength(1)
-    })
-  })
-
   const WORK: readonly (readonly [string, BackgroundWorkMeta])[] = [
     ["a background command", { id: "bash-bg-1", type: "background_command", description: "build" }],
     ["a subagent", { id: "agent-1", type: "subagent", description: "explore" }],
@@ -242,40 +229,30 @@ describe("chat turn stops", () => {
     })
   })
 
-  test("a message from another session continues a stopped chat with a start and stops it again", async () => {
-    await withChat([reply("First answer."), reply("Second answer.")], async (chat) => {
+  test("peer messages restart a stopped chat and silent turns keep the latest answer before and after reopening", async () => {
+    await withChat([reply("First answer."), reply("Second answer."), silent, silent], async (chat) => {
       await send(chat, "Hi.")
       await until("the first stop", () => stops(chat).length === 1)
       await peerMessage(chat, "A note from a peer.", "peer-call-1")
       await until("the second stop", () => stops(chat).length === 2)
       expect(kinds(chat)).toEqual(["start", "stop", "start", "stop"])
-      expect(stops(chat)[1]?.payload).toMatchObject({ finalEntryId: await answerId(chat, "Second answer.") })
-    })
-  })
+      const latest = { conversationId: chat.conversationId, ending: { kind: "completed" }, finalEntryId: await answerId(chat, "Second answer."), firstLine: "Second answer." }
+      expect(stops(chat)[1]?.payload).toEqual(latest)
 
-  // Each stop replaces the one before it, so a turn that says nothing new
-  // still names the answer that the person has not read.
-  test("a message from another session whose turn says nothing new stops the chat again on the earlier answer", async () => {
-    await withChat([reply("First answer."), silent], async (chat) => {
-      await send(chat, "Hi.")
-      await until("the first stop", () => stops(chat).length === 1)
-      await peerMessage(chat, "A note from a peer.", "peer-call-1")
-      await until("the second stop", () => stops(chat).length === 2)
-      expect(kinds(chat)).toEqual(["start", "stop", "start", "stop"])
-      expect(stops(chat)[1]?.payload).toEqual({ conversationId: chat.conversationId, ending: { kind: "completed" }, finalEntryId: await answerId(chat, "First answer."), firstLine: "First answer." })
-    })
-  })
+      await peerMessage(chat, "Another note.", "peer-call-2")
+      await until("the third stop", () => stops(chat).length === 3)
+      expect(kinds(chat)).toEqual(["start", "stop", "start", "stop", "start", "stop"])
+      expect(stops(chat)[2]?.payload).toEqual(latest)
 
-  test("a reopened runner whose first turn says nothing new stops the chat on the answer of the runner before it", async () => {
-    await withChat([reply("First answer."), silent], async (chat) => {
-      await send(chat, "Hi.")
-      await until("the first stop", () => stops(chat).length === 1)
       await chat.supervisor.disposeAll()
       chat.supervisor = newSupervisor(chat.ctx, chat.model)
       await attach(chat)
-      await peerMessage(chat, "A note from a peer.", "peer-call-1")
-      await until("the second stop", () => stops(chat).length === 2)
-      expect(stops(chat)[1]?.payload).toEqual(stops(chat)[0]?.payload)
+      await quiesce()
+      expect(kinds(chat)).toEqual(["start", "stop", "start", "stop", "start", "stop"])
+      expect(chat.model.requests).toHaveLength(3)
+      await peerMessage(chat, "After reopening.", "peer-call-3")
+      await until("the first stop after reopening", () => stops(chat).length === 4)
+      expect(stops(chat)[3]?.payload).toEqual(latest)
     })
   })
 })

@@ -19,7 +19,7 @@ const ONE_TASK = ["--task-names", "one"];
 
 describe("Harbor config resolution", () => {
   const temporaryDirectory = temporaryDirectories();
-  const resolveArgs = (args: string[], env: { readonly [name: string]: string } = {}) => resolveHarborConfig(args, { cwd: temporaryDirectory("harbor-config-"), env });
+  const resolveArgs = (args: string[], env: { readonly [name: string]: string } = {}) => resolveHarborConfig(args, { cwd: "/scratch", env });
   /** Resolves a one-task Terminal-Bench run of an arm config that holds `text`. */
   const resolveArm = async (text: string, extra: string[] = []) => {
     const path = join(temporaryDirectory("harbor-arm-"), "arm.toml");
@@ -48,20 +48,20 @@ describe("Harbor config resolution", () => {
     expect(listed).toMatchObject({ dataset: "datacurve/deep-swe-1-1", datasetRef: HARBOR_BENCHMARKS[1]!.dataset.ref });
     expect(listed.split).toBeUndefined();
     await expect(resolveArgs([...deepSwe, "--split", "holdout2"])).rejects.toThrow("deep-swe-1.1 has no split holdout2; its splits: subset, holdout");
-    await expect(resolveArgs([...launchArgs, "--split", "missing"])).rejects.toThrow("its splits: subset, holdout, holdout2");
-    for (const inherited of ["constructor", "toString"]) await expect(resolveArgs([...launchArgs, "--split", inherited])).rejects.toThrow(`has no split ${inherited}`);
+    await expect(resolveArgs([...launchArgs, "--split", "constructor"])).rejects.toThrow("has no split constructor; its splits: subset, holdout, holdout2");
     await expect(resolveArgs([...launchArgs, "--split", "subset", ...ONE_TASK])).rejects.toThrow("at most one of --split <name> and --task-names");
   });
 
   test("with no selection a run measures every task of the dataset except the benchmark's exclusions", async () => {
     const dataset = ["adaptive-rejection-sampler", "kv-store-grpc", "qemu-alpine-ssh", "qemu-startup"].map((name) => `terminal-bench/${name}`);
     const listTasks = async (name: string, ref: string) => (name === "terminal-bench/terminal-bench-2-1" && ref === HARBOR_BENCHMARKS[0]!.dataset.ref ? dataset : []);
-    const resolveAll = (list: typeof listTasks, extra: string[] = []) => resolveHarborConfig([...launchArgs, ...extra], { cwd: temporaryDirectory("harbor-config-"), env: {}, listTasks: list });
+    const resolveAll = (list: typeof listTasks, extra: string[] = []) => resolveHarborConfig([...launchArgs, ...extra], { cwd: "/scratch", env: {}, listTasks: list });
     const all = await resolveAll(listTasks, ["--round", "r1"]);
     expect(all.taskNames).toEqual(["terminal-bench/adaptive-rejection-sampler", "terminal-bench/kv-store-grpc"]);
     // Harbor Hub refuses a job that names too many tasks, so a whole-benchmark job names the exclusions.
     expect(all.datasetFilter).toEqual({ exclude_task_names: ["terminal-bench/qemu-startup", "terminal-bench/qemu-alpine-ssh"] });
     expect(all).toMatchObject({ split: "all", round: "r1", expectedTrials: 6, grade: "leaderboard_valid" });
+    await expect(resolveAll(listTasks, ["--round", "R 3"])).rejects.toThrow("must be a lowercase slug");
     // An exclusion that the dataset does not hold means the descriptor no longer names the board's whole benchmark.
     await expect(resolveAll(async () => dataset.slice(0, 3))).rejects.toThrow("holds no excluded task terminal-bench/qemu-startup");
   });
@@ -79,6 +79,7 @@ describe("Harbor config resolution", () => {
     const text = 'allow_persistent_processes = true\n[profiles.benchmark.roles.chat]\nmodel = "gpt-6.1-sol"\neffort = "high"\n';
     const { path, config } = await resolveArm(text);
     expect(config.model).toBe("gpt-6.1-sol");
+    expect(config.expectedInteraction).toEqual({ profileId: "default", executableToolName: "bash" });
     const { credentialProviders, providerHosts } = config.flywheelConfig;
     expect(credentialProviders).toContain("chatgpt");
     expect(config.flywheelConfig).toEqual({ path, absolutePath: path, sha256: createHash("sha256").update(text).digest("hex"), chatEffort: "high", credentialProviders, providerHosts });
@@ -103,6 +104,7 @@ describe("Harbor config resolution", () => {
     const config = await resolveArgs(["--benchmark", "terminal-bench-2.1", "--arm", `bench/harbor/configs/${file}`, ...ACCESS, ...ONE_TASK]);
     expect(config.model).toBe(model);
     expect(config.flywheelConfig.chatEffort).toBe(effort);
+    expect(config.expectedInteraction).toEqual({ profileId: "default", executableToolName: "bash" });
     expect(config.flywheelConfig.absolutePath).toBe(resolve(process.cwd(), `bench/harbor/configs/${file}`));
     expect(config.flywheelConfig.credentialProviders).toEqual(providers);
     expect(config.flywheelConfig.providerHosts).toEqual({ declared: hosts, undeclared });
@@ -162,10 +164,9 @@ describe("Harbor config resolution", () => {
     expect(overridden).toMatchObject({ grade: "local_low_k", resourceOverrides: { storage_mb: 32768, cpus: 2 } });
   });
 
-  test("expects the shell tool of the profile the product selects for the model", async () => {
-    for (const model of ["gpt-6-luna", "gpt-6.1-sol", "claude-opus-5-5", "unknown-model"]) {
-      expect((await resolveArm(`[profiles.benchmark.roles.chat]\nmodel = "${model}"\neffort = "medium"\n`)).config.expectedInteraction).toEqual({ profileId: "default", executableToolName: "bash" });
-    }
+  test("an unknown model uses the default shell profile", async () => {
+    const { config } = await resolveArm('[profiles.benchmark.roles.chat]\nmodel = "unknown-model"\neffort = "medium"\n');
+    expect(config.expectedInteraction).toEqual({ profileId: "default", executableToolName: "bash" });
   });
 
   test("fewer attempts than the board's need explicit local admission and lower the grade", async () => {
@@ -190,13 +191,7 @@ describe("Harbor config resolution", () => {
     await expect(resolveArgs([...launchArgs, ...ONE_TASK, "--resource-overrides", '{"cpu":2}', "--allow-resource-overrides"])).rejects.toThrow("unknown: cpu");
   });
 
-  test("defaults to a dry run and requires launcher auth", async () => {
-    expect((await resolveArgs([...launchArgs, ...ONE_TASK, "--execute"])).dryRun).toBeFalse();
+  test("requires launcher auth", async () => {
     await expect(resolveArgs(["--benchmark", "terminal-bench-2.1", "--arm", "bench/harbor/configs/tb-mini-openai.toml", "--agent-repo", "owner/agent", ...ONE_TASK])).rejects.toThrow("--auth-profile");
-  });
-
-  test("a run names the round it joins, and a round name must be a slug", async () => {
-    expect((await resolveArgs([...launchArgs, "--split", "holdout", "--round", "r3"])).round).toBe("r3");
-    await expect(resolveArgs([...launchArgs, ...ONE_TASK, "--round", "R 3"])).rejects.toThrow("must be a lowercase slug");
   });
 });

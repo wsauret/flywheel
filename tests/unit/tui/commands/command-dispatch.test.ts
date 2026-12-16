@@ -1,7 +1,7 @@
 import { describe, expect, it, mock } from "bun:test"
 import type { BuiltInCommandDescriptor } from "../../../../src/protocol/commands/command-catalog-protocol-types.js"
 import { buildCommandDefinitions } from "../../../../src/tui/commands/command-definitions.js"
-import type { BuiltInCommandContext, BuiltInCommandDefinition } from "../../../../src/tui/commands/command-types.js"
+import type { BuiltInCommandContext } from "../../../../src/tui/commands/command-types.js"
 import type { OpenSurface } from "../../../../src/tui/commands/command-surfaces.js"
 import { createCommandDispatch } from "../../../../src/tui/commands/command-dispatch.js"
 import type { CommandDeps } from "../../../../src/tui/hooks/composer/use-commands.js"
@@ -15,8 +15,6 @@ import type { ShellServices, ShellSignals } from "../../../../src/tui/hooks/stat
 const BG_COMMAND = { id: "bg", title: "Background work", description: "Manage background commands", aliases: ["tasks"] } as const
 const REFLECT_COMMAND = { id: "learn", title: "Reflect", description: "Run review", aliases: [] } as const
 const NEW_COMMAND = { id: "new", title: "New chat", description: "Start a new chat session", aliases: [], opens: "new-chat" } as const
-
-const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
 interface HarnessOverrides {
   showToast?: ShellServices["showToast"]
@@ -71,7 +69,7 @@ function createHarness(overrides: HarnessOverrides = {}) {
   })
   return {
     submit: commands.handleComposerSubmit,
-    dispatchSlashCommand: (text: string) => { void dispatch.dispatch(text) },
+    dispatchSlashCommand: dispatch.dispatch,
     completableNames: dispatch.completableNames,
   }
 }
@@ -105,6 +103,7 @@ describe("slash dispatch", () => {
       expect(typeof result === "object" ? await result.accepted : result).toBe(false)
     }
 
+    expect(showToast.mock.calls[0]?.[0].variant).toBe("warning")
     expect(showToast.mock.calls.map(([toast]) => toast.message)).toEqual([
       UNKNOWN_COMMAND_NOTICE, UNKNOWN_COMMAND_NOTICE, UNKNOWN_COMMAND_NOTICE,
       'Unknown command "/workflow:debug". Ask the chat to write and launch a workflow.', UNKNOWN_COMMAND_NOTICE,
@@ -143,8 +142,7 @@ describe("slash dispatch", () => {
     const { dispatchSlashCommand } = createHarness({ answers, openSurface, showToast, agentInView: () => view, builtInCommands: publishedCommands() })
     const named = view === "subagent" ? "subagent" : "workflow agent"
 
-    for (const typed of ["/tasks", "/close", "/resume", "/profile", "/compact", "/new", "/effort", "/login", "/xyzzy"]) dispatchSlashCommand(typed)
-    await flush()
+    for (const typed of ["/tasks", "/close", "/resume", "/profile", "/compact", "/new", "/effort", "/login", "/xyzzy"]) await dispatchSlashCommand(typed)
 
     expect(showToast.mock.calls.map(([toast]) => toast.message)).toEqual([
       ...["bg", "close", "resume", "profile", "compact"].map(id => `/${id} works in a chat, not in this ${named}`),
@@ -162,8 +160,7 @@ describe("/bg dispatch", () => {
   it("invokes the runtime and opens the surface its outcome names", async () => {
     const openSurface = mock(() => true)
     const dispatch = mock(async (_command: FrontendMutation) => ({ kind: "open" as const, surface: "background" }))
-    createHarness({ openSurface, answers: { "command.invoke": dispatch } }).dispatchSlashCommand("/bg")
-    await flush()
+    expect(await createHarness({ openSurface, answers: { "command.invoke": dispatch } }).dispatchSlashCommand("/bg")).toBe(true)
 
     expect(dispatch).toHaveBeenCalledWith({ type: "command.invoke", id: "bg", revision: 1, sessionId: "chat-1" })
     expect(openSurface).toHaveBeenCalledWith("background")
@@ -171,33 +168,5 @@ describe("/bg dispatch", () => {
 
   it("omits bg from slash completion without its runtime descriptor", () => {
     expect(createHarness({ builtInCommands: [REFLECT_COMMAND] }).completableNames()).not.toContain("bg")
-  })
-
-  it("keeps bg out of slash completion but dispatchable while only turned-off modules provide it", () => {
-    const commandDefinitions = buildCommandDefinitions(() => "ctrl+x", [REFLECT_COMMAND]).map(({ spec }) => ({ spec, execute: () => true })) satisfies readonly BuiltInCommandDefinition<undefined>[]
-    const dispatch = createCommandDispatch({
-      definitions: () => commandDefinitions,
-      context: undefined,
-      showToast: mock(() => {}),
-      offCommands: () => [{ id: BG_COMMAND.id, aliases: BG_COMMAND.aliases, modules: ["Subagents"] }],
-      catalog: { known: () => true, arrived: Promise.resolve() },
-    })
-
-    expect(dispatch.completableNames()).not.toContain("bg")
-    expect(dispatch.dispatchableNames()).toContain("bg")
-  })
-
-  it("drops reflect from slash completion while the runtime projects no Learning review command", () => {
-    const commandDefinitions = buildCommandDefinitions(() => "ctrl+x", [BG_COMMAND]).map(({ spec }) => ({ spec, execute: () => true })) satisfies readonly BuiltInCommandDefinition<undefined>[]
-    const dispatch = createCommandDispatch({
-      definitions: () => commandDefinitions,
-      context: undefined,
-      showToast: mock(() => {}),
-      offCommands: () => [],
-      catalog: { known: () => true, arrived: Promise.resolve() },
-    })
-
-    expect(dispatch.completableNames()).not.toContain("learn")
-    expect(dispatch.dispatchableNames()).not.toContain("learn")
   })
 })

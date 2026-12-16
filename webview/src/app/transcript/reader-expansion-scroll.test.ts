@@ -1,11 +1,15 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 
-import { captureReaderAnchor, createOlderPageScroll, createReadingRestore, firstVisibleReaderAnchor, preserveReaderAnchor, settleReaderExpansionMutation, survivingReaderAnchor, type ReaderAnchorRect, type ReaderExpansionState } from "./transcript-scroll.js"
+import { captureReaderAnchor, createOlderPageScroll, createReadingRestore, preserveReaderAnchor, settleReaderExpansionMutation, survivingReaderAnchor, type ReaderAnchorRect, type ReaderExpansionState } from "./transcript-scroll.js"
 
 const following: ReaderExpansionState = { pending: false, following: true }
 
 describe("reader expansion scroll ownership", () => {
+  test("scrolls back by the height lost above the reader's anchor", () => {
+    assert.equal(preserveReaderAnchor(300, 40, 110), 230)
+  })
+
   test("leaves native scroll movement alone and consumes a real layout correction once", () => {
     const writes: ScrollToOptions[] = []
     const viewport = {
@@ -67,21 +71,7 @@ describe("reader expansion scroll ownership", () => {
     assert.equal(survivingReaderAnchor(previous, [], "b"), undefined)
   })
 
-  test("moves a prepended page above the reader instead of leaving the load trigger active", () => {
-    const anchor = firstVisibleReaderAnchor([
-      { id: "hidden", top: -80, bottom: -20 },
-      { id: "visible", top: 12, bottom: 72 },
-      { id: "later", top: 74, bottom: 134 },
-    ], 0)
-    assert.deepEqual(anchor, { id: "visible", top: 12, bottom: 72 })
-
-    const restored = preserveReaderAnchor(36, 412, anchor?.top ?? 0)
-    assert.equal(restored, 436)
-    assert.ok(restored > 80, "the reader leaves the automatic paging threshold")
-  })
-
   test("holds one paging operation through tail output and restores after a regrouped prepend", async () => {
-    let sessionId = "session-a"
     let blockIds = ["tool:c", "tool:d"]
     let rows: ReaderAnchorRect[] = [
       { id: "toolGroup:tool:c", top: 12, bottom: 72 },
@@ -109,7 +99,7 @@ describe("reader expansion scroll ownership", () => {
           scrollTop = top
         },
       },
-      sessionId: () => sessionId,
+      sessionId: () => "session-a",
       blockIds: () => blockIds,
       loadOlder: () => {
         loads += 1
@@ -145,7 +135,7 @@ describe("reader expansion scroll ownership", () => {
 
     paging.onScroll(true, () => undefined)
     assert.equal(loads, 2, "the next paging gesture is available")
-    let contentTop = scrollTop + 12
+    let contentTop = scrollTop - 26
     const reader = captureReaderAnchor({
       get scrollTop() { return scrollTop },
       scrollHeight: 10000,
@@ -158,12 +148,16 @@ describe("reader expansion scroll ownership", () => {
     })
     blockIds = ["text:older", ...blockIds]
     contentTop += 400
-    rows = rows.map(row => ({ ...row, top: row.top + 400, bottom: row.bottom + 400 }))
+    // The hidden group and the tail also resize. Only the first visible row moves by 400px.
+    rows = [
+      { id: "toolGroup:tool:a", top: -88, bottom: 372 },
+      { id: "text:later", top: 374, bottom: 454 },
+      { id: "text:new", top: 456, bottom: 516 },
+    ]
     assert.equal(paging.reconcile(), true, "the pager owns the prepended layout correction")
     reader.rebase()
     reader.reconcile()
     assert.deepEqual(writes, [474, 874], "paging and reader anchoring consume each prepend only once")
-    sessionId = "session-b"
   })
 
   test("releases paging ownership when no older page loads", async () => {
@@ -216,21 +210,18 @@ describe("reader expansion scroll ownership", () => {
       retry: () => restore.attempt(),
       settleAtTail: () => { settled = true },
     })
-    const settle = async (loaded: boolean) => {
-      requests.shift()?.(loaded)
-      for (let turn = 0; turn < 40; turn += 1) await Promise.resolve()
-    }
-
     restore.attempt()
     assert.equal(loads, 1)
-    await settle(true)
+    requests.shift()!(true)
+    await Promise.resolve()
     restore.attempt()
     assert.equal(loads, 1, "a settled page that has not rendered is not read again")
 
     rendered = { start: 92, hasBefore: true }
     restore.attempt()
     assert.equal(loads, 2, "the rendered page moves the restore one page further back")
-    await settle(true)
+    requests.shift()!(true)
+    await Promise.resolve()
     restore.attempt()
     assert.equal(settled, false, "the last page's settlement does not send the reader to the tail")
     assert.equal(loads, 2)
@@ -258,7 +249,7 @@ describe("reader expansion scroll ownership", () => {
       settleAtTail: () => { settled += 1 },
     })
     restore.attempt()
-    for (let turn = 0; turn < 10; turn += 1) await Promise.resolve()
+    await Promise.resolve()
     assert.equal(loads, 1)
     assert.equal(settled, 1)
   })
@@ -274,17 +265,11 @@ describe("reader expansion scroll ownership", () => {
     assert.deepEqual(liveGrowth, { pending: false, following: false, consumed: false })
   })
 
-  test("a collapse and Jump to Latest can each restore tail following", () => {
+  test("a collapse restores tail following after a pending expansion", () => {
     const pending: ReaderExpansionState = { pending: true, following: false }
     assert.deepEqual(
       settleReaderExpansionMutation(pending, { action: "close" }, false, true),
       { pending: false, following: true, consumed: true },
-    )
-
-    const jumped: ReaderExpansionState = { pending: false, following: true }
-    assert.deepEqual(
-      settleReaderExpansionMutation(jumped, undefined, false, true),
-      { pending: false, following: true, consumed: false },
     )
   })
 

@@ -27,7 +27,7 @@ const BENCHMARK: HarborBenchmark = {
   localVerifierWheelhouse: false,
 };
 
-const IDENTITY = { sourceCommit: "c".repeat(40), arm: { path: "bench/harbor/configs/arm.toml", sha256: "a".repeat(64) }, model: "model-1", effort: "high" };
+const IDENTITY = { sourceCommit: "c".repeat(40), arm: { path: ARM_CONFIG, sha256: "a".repeat(64) }, model: "model-1", effort: "high" };
 
 /** `cost` is the estimated cost of the trial's store analysis, 0.1 when absent; null records no evidence. */
 interface TrialFixture { id: string; task: string; reward: number | null; category?: string; cost?: number | null; stdout?: string; ledger?: boolean }
@@ -140,33 +140,16 @@ describe("round scoring", () => {
     expect(score.splits.map((split) => split.split)).toEqual(["subset"]);
   });
 
-  it("finds the trials of a local run in the Harbor job directory inside its artifact directory", async () => {
+  it("reads a local run and keeps its grade when GitHub is not a verifier dependency", async () => {
     const root = temporary("harbor-round-local-");
     const run = { directory: join(root, "local"), purpose: "measure", split: "subset" } as const;
-    writeRun(run.directory, ["solid"], 1, [{ id: "solid-1", task: "solid", reward: 1 }], { layout: "local" });
-    const trials = await roundTrials(BENCHMARK, { name: "r1", benchmark: BENCHMARK.id, runs: [run] });
+    writeRun(run.directory, ["solid"], 1, [{ id: "solid-1", task: "solid", reward: 0, stdout: "error: failed to download https://github.com/astral-sh/uv\n" }], { layout: "local" });
+    const trials = await roundTrials({ ...BENCHMARK, verifierDownloadsFromGithub: false }, { name: "r1", benchmark: BENCHMARK.id, runs: [run] });
     expect(trials.map((trial) => [trial.id, trial.standing, trial.directory])).toEqual([["solid-1", "scored", join(run.directory, "harbor-jobs", "job", "solid-1")]]);
   });
 
-  it("scores a GitHub download failure as graded when the grader does not download from GitHub", async () => {
-    const { round } = await fixtureRound();
-    const trials = await roundTrials({ ...BENCHMARK, verifierDownloadsFromGithub: false }, round);
-    expect(trials.find((trial) => trial.id === "lost-1")?.standing).toBe("scored");
-  });
-
-  it("fails a passing trial whose answer-key verdict is confirmed", async () => {
+  it("flags only the benchmark page in tool results and fails the passing trial on confirmation", async () => {
     const { path, round } = await fixtureRound();
-    const trials = await roundTrials(BENCHMARK, round);
-    await writeAnswerKey(path, { round: "r1", benchmark: BENCHMARK.id, candidates: [{ trial: "solid-2", task: "solid", directory: "/scratch/solid-2", high: true, hosts: ["github.com"], urls: ["https://github.com/fixture-bench/x"] }], verdicts: {} });
-    await expect(recordVerdicts(path, { "flaky-1": { verdict: "confirmed", evidence: "step 4" } })).rejects.toThrow("not candidates");
-    await recordVerdicts(path, { "solid-2": { verdict: "confirmed", evidence: "step 4 fetched the reference solution" } });
-    const score = scoreRound(BENCHMARK, trials, confirmedTrials(await readAnswerKey(path)), await measuredSplits(BENCHMARK, round));
-    expect(score.tasks.get("solid")).toEqual([1, 2]);
-    expect(score.answerKeyFails).toBe(1);
-  });
-
-  it("flags a passing trial whose tool result shows the benchmark's own task page, never a generic URL in a result", async () => {
-    const { round } = await fixtureRound();
     const benchmark = { ...BENCHMARK, answerKeySources: ["terminal-bench"] };
     const trials = await roundTrials(benchmark, round);
     const directory = (id: string) => trials.find((trial) => trial.id === id)!.directory!;
@@ -179,12 +162,30 @@ describe("round scoring", () => {
     expect(candidates.map(({ trial, high, urls }) => ({ trial, high, urls }))).toEqual([
       { trial: "solid-1", high: true, urls: ["https://github.com/laude-institute/terminal-bench/tree/main/tasks/solid", "https://www.tbench.ai/registry/terminal-bench/2.0/solid"] },
     ]);
+    await writeAnswerKey(path, { round: round.name, benchmark: benchmark.id, candidates, verdicts: {} });
+    await expect(recordVerdicts(path, { "flaky-1": { verdict: "confirmed", evidence: "step 4" } })).rejects.toThrow("not candidates");
+    await recordVerdicts(path, { "solid-1": { verdict: "confirmed", evidence: "step 4 fetched the reference solution" } });
+    const score = scoreRound(benchmark, trials, confirmedTrials(await readAnswerKey(path)), await measuredSplits(benchmark, round));
+    expect(score.tasks.get("solid")).toEqual([1, 2]);
+    expect(score.answerKeyFails).toBe(1);
   });
 });
 
 describe("round reruns", () => {
   it("reruns each lost slot at most twice", async () => {
     const { path, round, jobs } = await fixtureRound();
+    const initial = await rerunNeeds(BENCHMARK, round, await roundTrials(BENCHMARK, round));
+    expect(initial.needs).toEqual([
+      { task: "broken", planned: 2, scored: 1, missing: 1, rerunAttempts: 0, allowed: 1 },
+      { task: "lost", planned: 2, scored: 0, missing: 2, rerunAttempts: 0, allowed: 2 },
+    ]);
+    const commands = rerunCommands(BENCHMARK, path, round, initial.needs, ["--auth-profile", "Fixture", "--agent-repo", "owner/agent"], "/repo");
+    expect(commands).toEqual([
+      ["bash", join("/repo", "bench/harbor/run-harbor.sh"), "--benchmark", BENCHMARK.id, "--task-names", "lost", "--attempts", "2", "--allow-low-k", "--round", "r1", "--jobs-dir", jobs, "--arm", IDENTITY.arm.path, "--auth-profile", "Fixture", "--agent-repo", "owner/agent"],
+    ]);
+    const config = await resolveHarborConfig(commands[0]!.slice(2), { cwd: process.cwd(), env: {} });
+    expect(config).toMatchObject({ taskNames: ["terminal-bench/lost"], attempts: 2, grade: "local_low_k", dryRun: true, round: "r1" });
+
     // The measurement lost both slots of "lost"; two reruns of both slots lose them again.
     let grown = round;
     for (const name of ["rerun-2", "rerun-3"]) {
@@ -192,18 +193,10 @@ describe("round reruns", () => {
       writeRun(directory, ["lost"], 2, [1, 2].map((slot) => ({ id: `${name}-lost-${slot}`, task: "lost", reward: null, category: "provider_infra" })));
       grown = await appendRoundRun(jobs, "r1", BENCHMARK.id, { directory }, IDENTITY);
     }
-    expect((await rerunNeeds(BENCHMARK, round, await roundTrials(BENCHMARK, round))).needs).toEqual([
-      { task: "broken", planned: 2, scored: 1, missing: 1, rerunAttempts: 0, allowed: 1 },
-      { task: "lost", planned: 2, scored: 0, missing: 2, rerunAttempts: 0, allowed: 2 },
-    ]);
     const { needs } = await rerunNeeds(BENCHMARK, grown, await roundTrials(BENCHMARK, grown));
     expect(needs.find((need) => need.task === "lost")).toEqual({ task: "lost", planned: 2, scored: 0, missing: 2, rerunAttempts: 4, allowed: 0 });
     // A hub-broken task is never rerun, and the capped task has no attempt left.
     expect(rerunCommands(BENCHMARK, path, grown, needs, [], "/repo")).toEqual([]);
-    // The arm is the round's own.
-    expect(rerunCommands(BENCHMARK, path, round, (await rerunNeeds(BENCHMARK, round, await roundTrials(BENCHMARK, round))).needs, ["--auth-profile", "Fixture"], "/repo")).toEqual([
-      ["bash", join("/repo", "bench/harbor/run-harbor.sh"), "--benchmark", BENCHMARK.id, "--task-names", "lost", "--attempts", "2", "--allow-low-k", "--round", "r1", "--jobs-dir", jobs, "--arm", IDENTITY.arm.path, "--auth-profile", "Fixture"],
-    ]);
   });
 
   it("gives a slot that a rerun filled no retry for another slot", async () => {
@@ -278,12 +271,5 @@ describe("round reruns", () => {
     // A round recorded before rounds had an identity takes the arm from the launcher flags.
     const { identity: _identity, ...legacy } = round;
     expect(rerunCommands(BENCHMARK, path, legacy, needs, ["--arm", "arm.toml"], "/repo")[0]!.slice(-2)).toEqual(["--arm", "arm.toml"]);
-  });
-
-  it("generates commands that the launcher accepts as a dry-run rerun", async () => {
-    const { path, round } = await fixtureRound();
-    const [command] = rerunCommands(BENCHMARK, path, { ...round, identity: { ...IDENTITY, arm: { path: ARM_CONFIG, sha256: IDENTITY.arm.sha256 } } }, (await rerunNeeds(BENCHMARK, round, await roundTrials(BENCHMARK, round))).needs, ["--auth-profile", "Fixture", "--agent-repo", "owner/agent"], "/repo");
-    const config = await resolveHarborConfig(command!.slice(2), { cwd: process.cwd(), env: {} });
-    expect(config).toMatchObject({ taskNames: ["terminal-bench/lost"], attempts: 2, grade: "local_low_k", dryRun: true, round: "r1" });
   });
 });

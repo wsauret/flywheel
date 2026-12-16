@@ -70,23 +70,11 @@ function harness(dispatch: (command: ChatOpen) => Promise<CreationResult>) {
 }
 
 describe("createSessionCreator", () => {
-  it("preserves chat-open payload and foreground settlement", async () => {
-    const commands: Array<{ type: string; sessionId?: string }> = []
-    const h = harness(async (command) => {
-      commands.push(command)
-      return { ok: true, sessionId: "chat-1" }
-    })
-
-    expect(await h.startChat()).toEqual({ kind: "foregrounded", sessionId: "chat-1" })
-    expect(commands).toEqual([{ type: "chat.open" }])
-    expect(h.foreground.current).toBe("chat-1")
-    expect(h.opened).toEqual(["chat-1"])
-    expect(h.settlementEvents).toEqual(["empty:chat-1", "foreground:chat-1"])
-  })
-
-  it("phase15a removes the prior durable foreground before dispatch settles", async () => {
+  it("opens a pending tab before dispatch and starts its empty transcript before switching focus", async () => {
     const pending = Promise.withResolvers<CreationResult>()
-    const h = harness(() => {
+    const commands: ChatOpen[] = []
+    const h = harness((command) => {
+      commands.push(command)
       expect(h.frames.at(-1)).toMatchObject({ id: undefined, pending: 1 })
       return pending.promise
     })
@@ -104,6 +92,9 @@ describe("createSessionCreator", () => {
     pending.resolve({ ok: true, sessionId: "next" })
     expect(await creation).toEqual({ kind: "foregrounded", sessionId: "next" })
     expect(h.foreground.current).toBe("next")
+    expect(commands).toEqual([{ type: "chat.open" }])
+    expect(h.opened).toEqual(["next"])
+    expect(h.settlementEvents).toEqual(["foreground:current", "empty:next", "foreground:next"])
     expect(h.retired).toEqual(["current"])
     expect(h.draftCache.get("current").text).toBe("old")
     expect(h.draftCache.get("next").text).toBe("new")
@@ -127,18 +118,14 @@ describe("createSessionCreator", () => {
     expect(h.retired).toEqual(["source"])
   })
 
-  it("phase15a settles a background pending tab without stealing newer navigation", async () => {
+  it("settles a background pending tab without stealing newer navigation", async () => {
     const pending = Promise.withResolvers<CreationResult>()
     const h = harness(() => pending.promise)
     h.signals.setForegroundId("source")
 
     const creation = h.startChat()
     h.signals.setForegroundId("user-picked")
-    pending.resolve({ ok: true, sessionId: "next", sessionCatalogRow: {
-      id: "next", kind: "chat", title: "New Chat", lifecycleState: "active",
-      notices: [], inputMode: { kind: "chat" }, executionCwd: "/workspace",
-      lastUpdated: "2026-01-01T00:00:00.000Z", totalsLoading: true,
-    } })
+    pending.resolve({ ok: true, sessionId: "next", sessionCatalogRow: catalogRow("next", "New Chat") })
 
     expect(await creation).toEqual({ kind: "stale", sessionId: "next" })
     expect(h.foreground.current).toBe("user-picked")
@@ -163,16 +150,6 @@ describe("createSessionCreator", () => {
     expect(h.opened).toEqual(["second", "first"])
   })
 
-  it("shows a creation failure once and leaves tabs unchanged", async () => {
-    const h = harness(async () => ({ ok: false, error: "cannot open" }))
-    h.opened.push("source")
-
-    expect(await h.startChat()).toEqual({ kind: "failed" })
-    expect(h.toasts).toEqual([{ message: "cannot open", variant: "error" }])
-    expect(h.opened).toEqual(["source"])
-    expect(h.seeded).toEqual([])
-  })
-
   it("preserves missing-session chat failure feedback", async () => {
     const h = harness(async () => ({ ok: true }))
 
@@ -180,7 +157,7 @@ describe("createSessionCreator", () => {
     expect(h.toasts).toEqual([{ message: "Chat failed to start", variant: "error" }])
   })
 
-  it("phase15a adopts a reused tab once and merges both drafts", async () => {
+  it("adopts a reused tab once and merges both drafts", async () => {
     const pending = Promise.withResolvers<CreationResult>()
     const h = harness(() => pending.promise)
     h.focusSession("reuse")
@@ -195,7 +172,7 @@ describe("createSessionCreator", () => {
     expect(h.draftCache.hasDraft(key)).toBe(false)
   })
 
-  it("phase15a removes only a failed pending draft and restores its prior focus", async () => {
+  it("removes only a failed pending draft and restores its prior focus", async () => {
     const pending = Promise.withResolvers<CreationResult>()
     const h = harness(() => pending.promise)
     h.setRows([catalogRow("source", "Source")])
@@ -212,7 +189,7 @@ describe("createSessionCreator", () => {
     expect(h.toasts).toEqual([{ message: "transport failed", variant: "error" }])
   })
 
-  it("phase15a leaves a newer pending target intact when an older request fails", async () => {
+  it("leaves a newer pending target intact when an older request fails", async () => {
     const first = Promise.withResolvers<CreationResult>()
     const second = Promise.withResolvers<CreationResult>()
     let count = 0
@@ -221,7 +198,10 @@ describe("createSessionCreator", () => {
     const newer = h.startChat()
     const target = h.signals.foregroundTarget()
     first.resolve({ ok: false, error: "older failed" })
-    await older
+    expect(await older).toEqual({ kind: "failed" })
+    expect(h.toasts).toEqual([{ message: "older failed", variant: "error" }])
+    expect(h.opened).toEqual([])
+    expect(h.seeded).toEqual([])
     expect(h.signals.foregroundTarget()).toEqual(target)
     expect(h.tabState.tabs().filter((tab) => tab.kind === "pending")).toHaveLength(1)
     second.resolve({ ok: true, sessionId: "newer" })
@@ -252,7 +232,7 @@ describe("createSessionCreator", () => {
     expect(h.recallFailedChat()).toBeNull()
   })
 
-  it("phase15a a removed pending tab seeds history without reopening", async () => {
+  it("seeds history without reopening a removed pending tab", async () => {
     const pending = Promise.withResolvers<CreationResult>()
     const h = harness(() => pending.promise)
     const creation = h.startChat()
@@ -275,7 +255,7 @@ describe("createSessionCreator", () => {
     expect(h.foreground.current).toBe("chosen")
   })
 
-  it("phase15a does not settle into a disposed shell", async () => {
+  it("does not settle into a disposed shell", async () => {
     const pending = Promise.withResolvers<CreationResult>()
     const h = harness(() => pending.promise)
     const creation = h.startChat()
@@ -283,18 +263,6 @@ describe("createSessionCreator", () => {
     pending.resolve({ ok: true, sessionId: "late" })
     expect(await creation).toEqual({ kind: "stale", sessionId: "late" })
     expect(h.opened).toEqual([])
-  })
-
-  it("adopts when the user reselects the same pending target", async () => {
-    const pending = Promise.withResolvers<CreationResult>()
-    const h = harness(() => pending.promise)
-    const creation = h.startChat()
-    const target = h.signals.foregroundTarget()
-    h.signals.setForegroundTarget(target)
-    pending.resolve({ ok: true, sessionId: "settled" })
-    expect(await creation).toEqual({ kind: "foregrounded", sessionId: "settled" })
-    expect(h.signals.foregroundTarget()).toEqual({ kind: "session", sessionId: "settled" })
-    expect(h.tabState.tabs().some((tab) => tab.isForeground)).toBe(true)
   })
 
   it("restores a visible adjacent tab when an overlapping request's prior pending target settled", async () => {
@@ -322,5 +290,6 @@ describe("createSessionCreator", () => {
     request.resolve({ ok: true, sessionId: "returned" })
     expect(await creation).toEqual({ kind: "foregrounded", sessionId: "returned" })
     expect(h.foreground.current).toBe("returned")
+    expect(h.tabState.tabs().some((tab) => tab.isForeground)).toBe(true)
   })
 })

@@ -49,12 +49,11 @@ describe("the Antigravity tool result projection", () => {
     expect(saved()).toEqual([])
   })
 
-  test("cuts a long result that Flywheel kept whole to a preview naming a new saved file, which read pages through in full within the route's size", async () => {
+  test("saves and pages the whole result even when its last line resembles a recovery notice", async () => {
     const { root, context, saved } = project()
     const lines = Array.from({ length: 1_000 }, (_, index) => `output line ${String(index + 1).padStart(4, "0")} ${"x".repeat(8)}`)
+    lines.push("[Full output saved to missing.txt]")
     const original = lines.join("\n")
-    expect(bytes(original)).toBeGreaterThan(25_000)
-    expect(bytes(original)).toBeLessThan(30_000)
 
     const wire = textOf(await projectToolResult([{ type: "text", text: original }], context))
     expect(bytes(wire)).toBeLessThanOrEqual(TOOL_RESULT_WIRE_BYTES)
@@ -65,7 +64,7 @@ describe("the Antigravity tool result projection", () => {
     expect(wire).toEndWith(`\n[Full output saved to ${path}; grep it with the search tool if you need the removed content]`)
     expect(readFileSync(join(root, path), "utf8")).toBe(original)
 
-    const shown = new Map<number, string>()
+    const shown: [number, string][] = []
     let offset: number | undefined
     for (let page = 0; page < 10; page += 1) {
       const text = await readPage(root, path, offset)
@@ -73,13 +72,12 @@ describe("the Antigravity tool result projection", () => {
       // A page fits the route, so its own delivery is never cut again.
       const pageContent: LlmToolOutputPart[] = [{ type: "text", text }]
       expect(await projectToolResult(pageContent, context)).toBe(pageContent)
-      for (const match of text.matchAll(/^(\d+)\|(.*)$/gmu)) shown.set(Number(match[1]), match[2] ?? "")
+      for (const match of text.matchAll(/^(\d+)\|(.*)$/gmu)) shown.push([Number(match[1]), match[2] ?? ""])
       const next = /Use offset=(\d+) to continue reading/u.exec(text)?.[1]
       if (next === undefined) break
       offset = Number(next)
     }
-    expect([...shown.keys()].sort((left, right) => left - right)).toEqual(lines.map((_, index) => index + 1))
-    expect([...shown.values()].sort()).toEqual([...lines].sort())
+    expect(shown).toEqual(lines.map((line, index) => [index + 1, line]))
     expect(saved()).toEqual(files)
   })
 
@@ -104,18 +102,6 @@ describe("the Antigravity tool result projection", () => {
       expect(saved()).toEqual(files)
     })
   }
-
-  test("saves a long result that only ends like a recovery notice, and names its own file", async () => {
-    const { root, context, saved } = project()
-    const original = `${"w".repeat(20_000)}\n[Full output saved to missing.txt]`
-
-    const wire = textOf(await projectToolResult([{ type: "text", text: original }], context))
-    expect(bytes(wire)).toBeLessThanOrEqual(TOOL_RESULT_WIRE_BYTES)
-    const files = saved()
-    expect(files).toHaveLength(1)
-    expect(wire).toEndWith(`\n[Full output saved to .flywheel/agent-outputs/${SCOPE}/${files[0] ?? ""}; grep it with the search tool if you need the removed content]`)
-    expect(readFileSync(join(root, ".flywheel", "agent-outputs", SCOPE, files[0] ?? ""), "utf8")).toBe(original)
-  })
 
   test("delivers a read page whole when the turn's budget trailer joins it", async () => {
     const { root, context, saved } = project()

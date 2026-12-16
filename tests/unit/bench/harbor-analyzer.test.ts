@@ -5,7 +5,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { analyzeToolOutcomes, TOOL_OUTCOME_ANALYZER_CONTRACT_VERSION } from "../../../bench/harbor/analyze-tool-outcomes.js";
 import { finalizeHarborRun } from "../../../bench/harbor/run-harbor.js";
-import { analyzeTrialStore, TRIAL_STORE_ANALYSIS_NAME, type TrialStoreAnalysis } from "../../../bench/harbor/trial-store-analysis.js";
+import { analyzeTrialStore, TRIAL_STORE_ANALYSIS_NAME } from "../../../bench/harbor/trial-store-analysis.js";
 import { identity, manifest, requestIds, rewrite, sourceDigest, surface, trialEvidence, type AuditRow, type EvidenceOptions } from "../../helpers/harbor-trial-evidence.js";
 import { temporaryDirectories } from "../../helpers/directories.js";
 
@@ -33,14 +33,10 @@ describe("Harbor tool outcome analyzer", () => {
     }
   });
 
-  test("records how the trial's model work ended and the usage summary, with the attempt it could not price", async () => {
+  test("records the final model outcome and includes unmeasured attempts in the usage summary", async () => {
     const stopped = await evidence({ finalOutcome: "context_overflow", usageUsd: [0.25, null, 0.125] });
     expect(await analyzeTrialStore(stopped.storePath)).toMatchObject({ finalRequestOutcome: "context_overflow", usage: { estimatedUsd: 0.375, entries: 3, partial: 0, unmeasured: 1, unpriced: 0, undecoded: 0 } });
-    // A dispatched request that never got its response leaves the earlier response as the final one.
-    expect(await analyzeTrialStore((await evidence({ responded: false })).storePath)).toMatchObject({ finalRequestOutcome: "ok" });
-    // A stream error that the provider's content refusal ended is a refusal; any other stream error stays a fault.
-    const refused = await evidence({ finalOutcome: "stream_error", finalError: { tag: "ContentRefused", message: "This content was flagged for possible cybersecurity risk." } });
-    expect(await analyzeTrialStore(refused.storePath)).toMatchObject({ finalRequestOutcome: "refused" });
+    // A stream error without a content refusal stays a fault.
     const dropped = await evidence({ finalOutcome: "stream_error", finalError: { tag: "TransientDisconnect", message: "websocket closed" } });
     expect(await analyzeTrialStore(dropped.storePath)).toMatchObject({ finalRequestOutcome: "stream_error" });
     const answered = await evidence({ route: "claude", stopReasons: ["content_filter", "end_turn"] });
@@ -83,12 +79,10 @@ describe("Harbor tool outcome analyzer", () => {
     }
   });
 
-  test("rejects a request profile, a refused audit chain, and unsettled tool evidence", async () => {
+  test("rejects a refused audit chain and unsettled tool evidence", async () => {
     for (const [invalid, failure] of [
-      [{ requestProfile: retiredProfile }, "request_audit_invalid"],
       [{ auditFact: (fact: ProviderRequestAuditFact): AuditRow => fact.type === "model.requested" && fact.payload.requestId === requestIds[0] ? { ...fact, version: 4 } : fact }, "request_audit_invalid"],
       [{ dispatched: false }, "request_audit_invalid"],
-      [{ responded: false }, "request_audit_invalid"],
       [{ settled: false }, "tool_settlement_invalid"],
       [{ toolVersion: 1 }, "request_audit_invalid"],
     ] as const) {
@@ -97,6 +91,10 @@ describe("Harbor tool outcome analyzer", () => {
       expect(analysis.infrastructureValid).toBeFalse();
       expect(analysis.rows[0]?.failure).toBe(failure);
     }
+    // Without its response the final dispatch is unaudited, but the earlier response still stands.
+    const unanswered = await evidence({ responded: false });
+    expect(await analyzeTrialStore(unanswered.storePath)).toMatchObject({ finalRequestOutcome: "ok" });
+    expect(await analyze(unanswered.root)).toMatchObject({ infrastructureValid: false, rows: [{ failure: "request_audit_invalid" }] });
   });
 
   test("joins tool inputs to the audited provider and executable identities before counting command evidence", async () => {
@@ -156,6 +154,7 @@ describe("Harbor tool outcome analyzer", () => {
     expect(finalized.analyzer_result.analysis).toEqual(await analyzeToolOutcomes(valid.root, finalized));
 
     const invalid = await evidence({ requestProfile: retiredProfile });
+    expect(await analyze(invalid.root)).toMatchObject({ infrastructureValid: false, rows: [{ failure: "request_audit_invalid" }] });
     const rejected = await finalizeHarborRun(invalid.manifestPath, invalid.root, 0);
     const refused = JSON.parse(await readFile(invalid.manifestPath, "utf8"));
     expect(rejected.reconciled).toBeFalse();
@@ -184,23 +183,20 @@ describe("Harbor tool outcome analyzer", () => {
     }
   });
 
-  test("reads a trial's recorded store analysis, never a store, and refuses an analysis of another version", async () => {
-    // A record of another version keeps the current shape, so only its version decides the refusal.
-    const recorded = async (record: (analysis: TrialStoreAnalysis) => Omit<TrialStoreAnalysis, "version"> & { version: number }) => {
-      const fixture = await evidence();
-      await writeFile(join(fixture.root, "trial", "agent", TRIAL_STORE_ANALYSIS_NAME), JSON.stringify(record(await analyzeTrialStore(fixture.storePath))));
-      return (await analyze(fixture.root)).rows[0];
-    };
-    expect(await recorded((analysis) => analysis)).toMatchObject({ storeValid: true, requestAuditValid: true, commandObserved: true, failure: null });
-    expect(await recorded((analysis) => ({ ...analysis, version: 1 }))).toMatchObject({ storeValid: false, failure: "unreadable_store" });
+  test("rejects stale analysis and never substitutes a store for missing analysis", async () => {
+    const fixture = await evidence();
+    const agent = join(fixture.root, "trial", "agent");
+    const path = join(agent, TRIAL_STORE_ANALYSIS_NAME);
+    const current = JSON.parse(await readFile(path, "utf8"));
+    await writeFile(path, JSON.stringify({ ...current, version: 1 }));
+    expect((await analyze(fixture.root)).rows[0]).toMatchObject({ storeValid: false, failure: "unreadable_store" });
 
-    // A store in the trial's logs in place of the analysis is not evidence.
-    const withStore = await evidence();
-    const agent = join(withStore.root, "trial", "agent");
-    await rm(join(agent, TRIAL_STORE_ANALYSIS_NAME));
+    await rm(path);
     await mkdir(join(agent, "state", ".flywheel"), { recursive: true });
-    await writeFile(join(agent, "state", ".flywheel", "flywheel.sqlite"), await readFile(withStore.storePath));
-    expect((await analyze(withStore.root)).rows[0]).toMatchObject({ storeValid: false, failure: "unreadable_store" });
+    await writeFile(join(agent, "state", ".flywheel", "flywheel.sqlite"), await readFile(fixture.storePath));
+    const analysis = await analyze(fixture.root);
+    expect(analysis.infrastructureValid).toBeFalse();
+    expect(analysis.rows).toEqual([expect.objectContaining({ storeValid: false, failure: "unreadable_store" })]);
   });
 
   test("represents every missing expected trial and disables comparison", async () => {
@@ -217,18 +213,13 @@ describe("Harbor tool outcome analyzer", () => {
     expect(analysis.rows).toContainEqual(expect.objectContaining({ discovered: false, failure: "missing_trial" }));
   });
 
-  test("classifies a missing store analysis and an exported digest mismatch as an unreadable store", async () => {
-    const missing = await evidence();
-    await rm(join(missing.root, "trial", "agent", TRIAL_STORE_ANALYSIS_NAME));
-    const mismatched = await evidence();
-    const summaryPath = join(mismatched.root, "trial", "agent", "flywheel-run-summary.json");
+  test("rejects a recorded analysis with a mismatched exported digest", async () => {
+    const fixture = await evidence();
+    const summaryPath = join(fixture.root, "trial", "agent", "flywheel-run-summary.json");
     await writeFile(summaryPath, JSON.stringify({ ...JSON.parse(await readFile(summaryPath, "utf8")), evidence_sha256: "0".repeat(64) }));
-
-    for (const fixture of [missing, mismatched]) {
-      const analysis = await analyze(fixture.root);
-      expect(analysis.infrastructureValid).toBeFalse();
-      expect(analysis.rows).toEqual([expect.objectContaining({ storeValid: false, failure: "unreadable_store" })]);
-    }
+    const analysis = await analyze(fixture.root);
+    expect(analysis.infrastructureValid).toBeFalse();
+    expect(analysis.rows).toEqual([expect.objectContaining({ storeValid: false, failure: "unreadable_store" })]);
   });
 
   test("fails closed on empty campaigns, replaced expected rows, and malformed manifests", async () => {

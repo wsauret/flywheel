@@ -28,29 +28,26 @@ describe("role resolution through captured ChatGPT auth", () => {
     ...values,
   });
 
-  it("accepts a captured ChatGPT subscription for an OpenAI model", async () => {
+  it("selects ChatGPT by default but never substitutes it for an unavailable saved model (PI-MODEL-087)", async () => {
     const profileAuth = auth({ providers: authProviders({ oauth: ["chatgpt"] }),});
     const subscriptions = new Map([["chatgpt", [{
       instanceId: "chatgpt-test",
       credential: { type: "oauth" as const, access: Redacted.make("access"), refresh: Redacted.make("refresh"), expires: Date.now() + 60_000 },
     }]]]);
     const captured = capture(profileAuth, subscriptions, "chatgpt");
-    const result = await resolveCapturedRole("chat", {}, { selection: captured.providers.selection, ...captured, allowTrainingRoutes: false }, "/scratch");
+    const context = { selection: captured.providers.selection, ...captured, allowTrainingRoutes: false };
+    const result = await resolveCapturedRole("chat", {}, context, "/scratch");
     expect(result.kind).toBe("selected");
     if (result.kind !== "selected") throw new Error("Expected the subscription model");
     expect(result.role.model).toBe("gpt-6.1-sol");
     expect(result.plan.candidates[0]?.providerId).toBe("chatgpt");
+
+    const saved = await resolveCapturedRole("chat", { model: "claude-opus-5.5", effort: "low" }, context, "/scratch");
+    expect(saved).toMatchObject({ kind: "unserved", role: { model: "claude-opus-5.5", effort: "low" } });
   });
 
   it("returns no selection without a provider", async () => {
     const captured = capture(auth({}));
     expect(await resolveCapturedRole("chat", {}, { selection: captured.providers.selection, ...captured, allowTrainingRoutes: false }, "/scratch")).toEqual({ kind: "no-selection" });
-  });
-
-  it("keeps an unavailable saved Anthropic model as the role's unserved seat, whose agent waits for it (PI-MODEL-087)", async () => {
-    const subscriptions = new Map([["chatgpt", [{ instanceId: "chatgpt-test", credential: { type: "oauth" as const, access: Redacted.make("access"), refresh: Redacted.make("refresh"), expires: Date.now() + 60_000 } }]]]);
-    const captured = capture(auth({ providers: authProviders({ oauth: ["chatgpt"] }) }), subscriptions, "chatgpt");
-    const result = await resolveCapturedRole("chat", { model: "claude-opus-5.5", effort: "low" }, { selection: captured.providers.selection, ...captured, allowTrainingRoutes: false }, "/scratch");
-    expect(result).toMatchObject({ kind: "unserved", role: { model: "claude-opus-5.5", effort: "low" } });
   });
 });

@@ -88,10 +88,14 @@ function rowIndexOf(modal: ProfileModalHook, id: string): number {
 }
 
 describe("useProfileModal", () => {
-  it("shows both scoped readings in the picker, follows default changes, and stops on close", async () => {
-    await harness(authView(), async ({ modal, modals, listeners, flush }) => {
+  it("opens the picker on a name mismatch, follows default changes, and stops on close", async () => {
+    await harness(authView(), async ({ modal, modals, listeners, flush, dispatch }) => {
       const details = () => modal.profileModalResult().rows.map(row => row.kind === "option" && row.option.rightDetail)
-      modal.openProfileSwitcher()
+      modal.openProfileSwitcher("work")
+      expect(modal.profileModalResult().scopeFor).toBeUndefined()
+      expect(modals.stack).toHaveLength(1)
+      expect(modal.profileModalCursor()).toBe(rowIndexOf(modal, "default"))
+      expect(dispatch).not.toHaveBeenCalled()
       await flush()
       expect(details()).toEqual(["This chat", "New chats"])
       modal.selectProfileRow(rowIndexOf(modal, "work"))
@@ -102,82 +106,59 @@ describe("useProfileModal", () => {
       expect(details()).toEqual(["Currently Default", "Currently Default", undefined])
       modals.input({ name: "left" })
       expect(details()).toEqual(["This chat · New chats", undefined])
+      expect(modal.profileModalCursor()).toBe(rowIndexOf(modal, "work"))
+      expect(modal.profileModalCurrent()).toBe("default")
+      expect(modals.stack).toHaveLength(1)
+      expect(dispatch).not.toHaveBeenCalled()
       modals.clear()
       expect(listeners.size).toBe(0)
     })
   })
 
   it("asks for scope on an exact case-insensitive display-name match", async () => {
-    let pending: Promise<void> = Promise.resolve()
-    harness(authView(), ({ modal, modals, dispatch, showToast, flush }) => {
+    await harness(authView(), async ({ modal, modals, dispatch, showToast, flush }) => {
       modal.openProfileSwitcher("  work account ")
       expect(dispatch).not.toHaveBeenCalled()
       expect(modal.profileModalResult().rows.map(row => row.kind === "option" && row.option.title)).toEqual(["This chat", "New chats", "Both"])
       expect(modal.profileModalResult().scopeFor).toBe("Work Account")
       modals.input({ name: "return" })
-      pending = flush().then(() => {
-        expect(dispatch).toHaveBeenCalledWith({ type: "auth.profile.select", scope: { kind: "session", sessionId: "session-1" }, id: "work" })
-        expect(showToast).toHaveBeenCalledWith({ message: "This chat: Work Account", variant: "success" })
-        expect(modals.stack.length).toBe(0)
-      })
+      await flush()
+      expect(dispatch).toHaveBeenCalledWith({ type: "auth.profile.select", scope: { kind: "session", sessionId: "session-1" }, id: "work" })
+      expect(showToast).toHaveBeenCalledWith({ message: "This chat: Work Account", variant: "success" })
+      expect(modals.stack.length).toBe(0)
     })
-    await pending
   })
 
   it("uses the defaults scope when no tab is foreground", async () => {
-    let pending: Promise<void> = Promise.resolve()
-    harness(authView(), ({ modal, dispatch, flush }) => {
+    await harness(authView(), async ({ modal, dispatch, flush }) => {
       modal.openProfileSwitcher("work account")
       expect(modal.profileModalResult().rows).toHaveLength(1)
       modal.selectProfileRow(rowIndexOf(modal, "defaults"))
-      pending = flush().then(() => {
-        expect(dispatch).toHaveBeenCalledWith({ type: "auth.profile.select", scope: { kind: "defaults" }, id: "work" })
-      })
+      await flush()
+      expect(dispatch).toHaveBeenCalledWith({ type: "auth.profile.select", scope: { kind: "defaults" }, id: "work" })
     }, undefined, null)
-    await pending
   })
 
   it("surfaces a scoped service warning without reporting success", async () => {
-    let pending: Promise<void> = Promise.resolve()
-    harness(authView(), ({ modal, showToast, reviewActiveProfile, flush }) => {
+    await harness(authView(), async ({ modal, showToast, reviewActiveProfile, flush }) => {
       modal.openProfileSwitcher("work account")
       modal.selectProfileRow(rowIndexOf(modal, "defaults-and-session"))
-      pending = flush().then(() => {
-        expect(reviewActiveProfile).not.toHaveBeenCalled()
-        expect(showToast).toHaveBeenCalledWith({ message: "Default selected, but this tab was not updated", variant: "warning", duration: 8000 })
-        expect(showToast).not.toHaveBeenCalledWith(expect.objectContaining({ variant: "success" }))
-      })
+      await flush()
+      expect(reviewActiveProfile).not.toHaveBeenCalled()
+      expect(showToast).toHaveBeenCalledWith({ message: "Default selected, but this tab was not updated", variant: "warning", duration: 8000 })
+      expect(showToast).not.toHaveBeenCalledWith(expect.objectContaining({ variant: "success" }))
     }, async () => ({ id: "work", mirrored: false, warning: "Default selected, but this tab was not updated" }))
-    await pending
-  })
-
-  it("opens the modal when no argument is given", () => {
-    harness(authView(), ({ modal, modals, dispatch }) => {
-      modal.openProfileSwitcher()
-      expect(modals.stack.length).toBe(1)
-      expect(dispatch).not.toHaveBeenCalled()
-      expect(modal.profileModalCursor()).toBe(rowIndexOf(modal, "default"))
-    })
-  })
-
-  it("opens the modal when the name does not match", () => {
-    harness(authView(), ({ modal, modals, dispatch }) => {
-      modal.openProfileSwitcher("nope")
-      expect(modals.stack.length).toBe(1)
-      expect(dispatch).not.toHaveBeenCalled()
-    })
   })
 
   it("can save the current chat profile for new chats without reviewing the foreground chat", async () => {
-    let pending: Promise<void> = Promise.resolve()
-    harness(authView(), ({ modal, dispatch, reviewActiveProfile, flush }) => {
+    await harness(authView(), async ({ modal, dispatch, reviewActiveProfile, flush }) => {
       modal.openProfileSwitcher("default")
       expect(dispatch).not.toHaveBeenCalled()
       modal.selectProfileRow(rowIndexOf(modal, "defaults"))
       expect(dispatch).toHaveBeenCalledWith({ type: "auth.profile.select", scope: { kind: "defaults" }, id: "default" })
-      pending = flush().then(() => { expect(reviewActiveProfile).not.toHaveBeenCalled() })
+      await flush()
+      expect(reviewActiveProfile).not.toHaveBeenCalled()
     })
-    await pending
   })
 
   it("reports pending auth instead of opening the modal", () => {
@@ -193,31 +174,25 @@ describe("useProfileModal", () => {
   })
 
   it("reports the runtime error and no success on a refused switch", async () => {
-    let pending: Promise<void> = Promise.resolve()
-    harness(authView(), ({ modal, showToast, flush }) => {
+    await harness(authView(), async ({ modal, showToast, flush }) => {
       modal.openProfileSwitcher("work account")
       modal.selectProfileRow(rowIndexOf(modal, "session"))
-      pending = flush().then(() => {
-        expect(showToast).toHaveBeenCalledWith({ message: "profile is locked", variant: "error" })
-        expect(showToast).not.toHaveBeenCalledWith(expect.objectContaining({ variant: "success" }))
-      })
+      await flush()
+      expect(showToast).toHaveBeenCalledWith({ message: "profile is locked", variant: "error" })
+      expect(showToast).not.toHaveBeenCalledWith(expect.objectContaining({ variant: "success" }))
     }, async () => ({ ok: false, error: "profile is locked" }))
-    await pending
   })
 
   it("reports a rejected dispatch as an error toast", async () => {
-    let pending: Promise<void> = Promise.resolve()
-    harness(authView(), ({ modal, showToast, flush }) => {
+    await harness(authView(), async ({ modal, showToast, flush }) => {
       modal.openProfileSwitcher("work account")
       modal.selectProfileRow(rowIndexOf(modal, "session"))
-      pending = flush().then(() => {
-        expect(showToast).toHaveBeenCalledWith({ message: "runtime unreachable", variant: "error" })
-        expect(showToast).not.toHaveBeenCalledWith(expect.objectContaining({ variant: "success" }))
-      })
+      await flush()
+      expect(showToast).toHaveBeenCalledWith({ message: "runtime unreachable", variant: "error" })
+      expect(showToast).not.toHaveBeenCalledWith(expect.objectContaining({ variant: "success" }))
     }, async () => {
       throw new Error("runtime unreachable")
     })
-    await pending
   })
 
   it("warns before attempting a switch locked by the environment", () => {
@@ -230,8 +205,7 @@ describe("useProfileModal", () => {
   })
 
   it("names the project override before saving both targets and returns to Authentication", async () => {
-    let pending: Promise<void> = Promise.resolve()
-    harness(authView({ projectBinding: "default" }), ({ modal, modals, dispatch, reviewActiveProfile, flush }) => {
+    await harness(authView({ projectBinding: "default" }), async ({ modal, modals, dispatch, reviewActiveProfile, flush }) => {
       const auth = modals.push("Authentication")
       modal.openProfileSwitcher(undefined, true)
       modal.selectProfileRow(rowIndexOf(modal, "work"))
@@ -240,20 +214,8 @@ describe("useProfileModal", () => {
       modal.selectProfileRow(rowIndexOf(modal, "defaults-and-session"))
       expect(auth.isTop()).toBe(true)
       expect(dispatch).toHaveBeenCalledWith({ type: "auth.profile.select", scope: { kind: "defaults-and-session", sessionId: "session-1" }, id: "work" })
-      pending = flush().then(() => { expect(reviewActiveProfile).toHaveBeenCalledTimes(1) })
-    })
-    await pending
-  })
-
-  it("returns to the selected profile on left without saving", () => {
-    harness(authView(), ({ modal, modals, dispatch }) => {
-      modal.openProfileSwitcher()
-      modal.selectProfileRow(rowIndexOf(modal, "work"))
-      modals.input({ name: "left" })
-      expect(modal.profileModalCursor()).toBe(rowIndexOf(modal, "work"))
-      expect(modal.profileModalCurrent()).toBe("default")
-      expect(modals.stack.length).toBe(1)
-      expect(dispatch).not.toHaveBeenCalled()
+      await flush()
+      expect(reviewActiveProfile).toHaveBeenCalledTimes(1)
     })
   })
 })

@@ -21,28 +21,16 @@ describe("turn-end records in the transcript", () => {
   const crashRecord = () => entry({ kind: "user", content: "The process running this turn exited before the turn finished. Its reply was lost.", origin: "system" }, { id: turnEndEntryId({ reason: "crash" }, `c${seq}`) })
   const pausedRecord = (pausedBy: "person" | "runtime") => entry({ kind: "user", content: interruptedTurnMessage(pausedBy, true), origin: "system" }, { id: turnEndEntryId({ reason: "paused", pausedBy }, `p${seq}`) })
 
-  it("shows who interrupted a turn, in the words the live session used", () => {
-    const blocks = project([entry({ kind: "user", content: "fix it" }), pausedRecord("person")])
-    expect(blocks.map((block) => block.kind === "system" ? block.message : block.kind)).toEqual(["userMessage", "Interrupted"])
-    const runtime = project([entry({ kind: "user", content: "fix it" }), pausedRecord("runtime")])
-    expect(runtime.at(-1)).toMatchObject({ kind: "system", message: "Interrupted by the runtime" })
-  })
-
-  it("a Resume's continuation stays hidden and the reply that follows it reads as Resumed", () => {
-    const blocks = project([entry({ kind: "user", content: "fix it" }), pausedRecord("person"), entry({ kind: "user", content: CONTINUATION_MESSAGES.resumed, origin: "system" }), entry({ kind: "assistant", content: "Continuing." })])
-    expect(blocks.map((block) => block.kind === "system" ? block.message : block.kind)).toEqual(["userMessage", "Interrupted", "Resumed", "text"])
-  })
-
   it("hides a planned replacement's cut and the Resume that continues it", () => {
     const plannedRecord = entry({ kind: "user", content: interruptedTurnMessage("runtime", true), origin: "system" }, { id: turnEndEntryId(interruptedTurnEnd("replacement"), `r${seq}`) })
     const blocks = project([entry({ kind: "user", content: "fix it" }), plannedRecord, entry({ kind: "user", content: CONTINUATION_MESSAGES.resumed, origin: "system" }), entry({ kind: "assistant", content: "Continuing." })])
     expect(blocks.map((block) => block.kind === "system" ? block.message : block.kind)).toEqual(["userMessage", "text"])
   })
 
-  it("reads a Resume that was interrupted again before it replied as Interrupted, Resumed, Interrupted", () => {
+  it("shows who interrupted each Resume and hides the continuation prompts", () => {
     const resume = () => entry({ kind: "user", content: CONTINUATION_MESSAGES.resumed, origin: "system" })
-    const blocks = project([entry({ kind: "user", content: "fix it" }), pausedRecord("person"), resume(), pausedRecord("person"), resume(), entry({ kind: "assistant", content: "Continuing." })])
-    expect(blocks.map((block) => block.kind === "system" ? block.message : block.kind)).toEqual(["userMessage", "Interrupted", "Resumed", "Interrupted", "Resumed", "text"])
+    const blocks = project([entry({ kind: "user", content: "fix it" }), pausedRecord("runtime"), resume(), pausedRecord("person"), resume(), entry({ kind: "assistant", content: "Continuing." })])
+    expect(blocks.map((block) => block.kind === "system" ? block.message : block.kind)).toEqual(["userMessage", "Interrupted by the runtime", "Resumed", "Interrupted", "Resumed", "text"])
   })
 
   it("names an unexpected exit and the continuation that follows a record", () => {

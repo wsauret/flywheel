@@ -100,25 +100,7 @@ describe("TabsBar", () => {
     expect(text).not.toMatch(spinnerPattern)
   })
 
-  it("marks unread messages beside the spinner of a working tab", async () => {
-    const { text, frame } = await renderTabs([{
-      kind: "session",
-      id: "unread",
-      title: "Unread",
-      isForeground: false,
-      isBusy: true,
-      mark: "unread",
-    }])
-
-    const row = tabLabelRow(text)
-    expect(row).toMatch(spinnerPattern)
-    expect(row).toMatch(/Unread\s+•/)
-    const spans = frame.lines.flatMap((line) => line.spans)
-    expect(spans.find((span) => span.text.includes("Unread"))?.fg.equals(theme.textMuted)).toBe(true)
-    expect(spans.find((span) => span.text === "•")?.fg.equals(theme.accent)).toBe(true)
-  })
-
-  it("keeps the unread mark of a tab whose title is in wide characters", async () => {
+  it("keeps the unread mark beside the spinner and a wide title", async () => {
     const { text, frame } = await renderTabs([{
       kind: "session",
       id: "unread",
@@ -128,12 +110,14 @@ describe("TabsBar", () => {
       mark: "unread",
     }])
 
+    expect(tabLabelRow(text)).toMatch(spinnerPattern)
     expect(tabLabelRow(text)).toMatch(/日本語\S*\s*•/)
     const spans = frame.lines.flatMap((line) => line.spans)
+    expect(spans.find((span) => span.text.includes("日本語"))?.fg.equals(theme.textMuted)).toBe(true)
     expect(spans.find((span) => span.text === "•")?.fg.equals(theme.accent)).toBe(true)
   })
 
-  it("keeps the new-tab affordance visible when cell roles shift", async () => {
+  it("keeps the new-tab button and working overflow arrows when the strip narrows", async () => {
     const tabs = Array.from({ length: 5 }, (_, i): TabInfo => ({
       kind: "session",
       id: `tab-${i}`,
@@ -147,35 +131,13 @@ describe("TabsBar", () => {
     try {
       await result.renderOnce()
       expect(tabLabelRow(result.captureCharFrame())).toContain("+")
-
-      // 38 columns forces overflow and changes the visible semantic cell roles.
-      setAvailableWidth(38)
-      await Bun.sleep(0)
-      await result.renderOnce()
-      expect(tabLabelRow(result.captureCharFrame())).toContain("+")
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
-  it("scrolls overflow arrows after visible cell roles change", async () => {
-    const tabs = Array.from({ length: 5 }, (_, i): TabInfo => ({
-      kind: "session",
-      id: `tab-${i}`,
-      title: `Tab ${i + 1}`,
-      isForeground: i === 0,
-      isBusy: false,
-    }))
-    const [availableWidth, setAvailableWidth] = createSignal(100)
-    const result = await renderTabsFixture(() => tabs, availableWidth)
-
-    try {
-      await result.renderOnce()
       setAvailableWidth(38)
       await Bun.sleep(0)
       await result.renderOnce()
 
       const firstRow = tabLabelRow(result.captureCharFrame())
+      expect(firstRow).toContain("+")
+      expect(firstRow).toContain("›")
       await result.mockMouse.pressDown(firstRow.indexOf("›"), 1)
       await Bun.sleep(0)
       await result.renderOnce()
@@ -183,6 +145,7 @@ describe("TabsBar", () => {
       expect(secondRow).toContain("Tab 2")
       expect(secondRow).not.toContain("Tab 1")
 
+      expect(secondRow).toContain("‹")
       await result.mockMouse.pressDown(secondRow.indexOf("‹"), 1)
       await Bun.sleep(0)
       await result.renderOnce()
@@ -256,12 +219,12 @@ describe("TabsBar", () => {
 
     try {
       await result.renderOnce()
-      expect(tabLabelRow(result.captureCharFrame()).indexOf("First")).toBeLessThan(tabLabelRow(result.captureCharFrame()).indexOf("Second"))
+      expect(tabLabelRow(result.captureCharFrame())).toMatch(/First.*Second/)
 
       setTabs([second, first])
       await Bun.sleep(0)
       await result.renderOnce()
-      expect(tabLabelRow(result.captureCharFrame()).indexOf("Second")).toBeLessThan(tabLabelRow(result.captureCharFrame()).indexOf("First"))
+      expect(tabLabelRow(result.captureCharFrame())).toMatch(/Second.*First/)
     } finally {
       result.renderer.destroy()
     }
@@ -289,11 +252,10 @@ describe("TabsBar", () => {
       for (let i = 0; i < 10; i++) {
         await result.renderOnce()
         preview = tabLabelRow(result.captureCharFrame())
-        if (preview.indexOf("Second") < preview.indexOf("Opening")) break
+        if (/Second.*↔ Opening/.test(preview)) break
         await Bun.sleep(5)
       }
-      expect(preview.indexOf("Second")).toBeLessThan(preview.indexOf("Opening"))
-      expect(preview).toContain("↔ Opening")
+      expect(preview).toMatch(/Second.*↔ Opening/)
 
       await result.mockMouse.release(30, 1)
       await Bun.sleep(0)

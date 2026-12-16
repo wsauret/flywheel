@@ -124,7 +124,7 @@ describe("two processes over one event store and one global skill store", () => 
 
     // The worker logs to stderr, so its exit code is the outcome; a failure
     // surfaces the captured output.
-    for (const run of runs) expect(run.code === 0 ? "" : run.err).toBe("");
+    for (const run of runs) expect(run.code, run.err).toBe(0);
     const outcomes = runs.map((run) => decodeOutcome(JSON.parse(run.out.trim())));
     expect(outcomes.map((outcome) => outcome.kind), runs.map((run) => run.out).join("\n")).toEqual(["written", "written"]);
     expect(harness.consumedClaimCount()).toBe(1);

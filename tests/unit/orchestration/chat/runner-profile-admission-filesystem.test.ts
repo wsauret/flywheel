@@ -77,11 +77,17 @@ describe("session profile admission reads", () => {
     await admission.dispose()
   })
 
-  test("rechecks external descriptor edits for an environment display-name selector", async () => {
-    const { root, admission } = await fixture("Work")
-    expect((await admission.admit("pinned")).profile.effectiveId).toBe("work")
-    writeFileSync(join(authDir(root, "work"), "profile.json"), JSON.stringify({ displayName: "Renamed" }))
-    await expect(admission.admit("pinned")).rejects.toThrow("auth profile does not exist: Work")
-    await admission.dispose()
+  test("an environment display name overrides the sticky profile for root and pinned work until an external rename", async () => {
+    const { root, admission } = await fixture("Personal")
+    try {
+      const snapshot = await admission.admitDefaults()
+      expect(snapshot.profile).toEqual({ persistedId: "work", effectiveId: "personal" })
+      expect(snapshot.workflowDeps.profileId).toBe("personal")
+      expect((await admission.admit("pinned")).profile.effectiveId).toBe("personal")
+      writeFileSync(join(authDir(root, "personal"), "profile.json"), JSON.stringify({ displayName: "Renamed" }))
+      await expect(admission.admit("pinned")).rejects.toThrow("auth profile does not exist: Personal")
+    } finally {
+      await admission.dispose()
+    }
   })
 })

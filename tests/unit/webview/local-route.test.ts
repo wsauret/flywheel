@@ -117,20 +117,23 @@ describe("local browser session address", () => {
       else Reflect.deleteProperty(globalThis, "document")
     }
   })
-  test("names a session under /session and nothing else", () => {
-    expect(sessionFromPath("/session/abc-123")).toBe("abc-123")
-    expect(sessionFromPath("/session/a%2Fb")).toBe("a/b")
-    expect(sessionFromPath("/")).toBeUndefined()
+  test("round-trips session ids as a single encoded path segment and no selection as root", () => {
+    const root = pathForSession(undefined)
+    expect(root).toBe("/")
+    expect(sessionFromPath(root)).toBeUndefined()
+    const path = pathForSession("abc-123")
+    expect(path).toBe("/session/abc-123")
+    expect(sessionFromPath(path)).toBe("abc-123")
+    const encoded = pathForSession("a/b c")
+    expect(encoded).toBe("/session/a%2Fb%20c")
+    expect(sessionFromPath(encoded)).toBe("a/b c")
+  })
+
+  test("rejects empty, nested, misnamed and malformed session paths", () => {
     expect(sessionFromPath("/session/")).toBeUndefined()
     expect(sessionFromPath("/session/abc/more")).toBeUndefined()
     expect(sessionFromPath("/sessions/abc")).toBeUndefined()
     expect(sessionFromPath("/session/%E0%A4%A")).toBeUndefined()
-  })
-
-  test("round-trips a session id through its address", () => {
-    expect(pathForSession(undefined)).toBe("/")
-    expect(pathForSession("abc-123")).toBe("/session/abc-123")
-    expect(sessionFromPath(pathForSession("a/b c"))).toBe("a/b c")
   })
 })
 
@@ -216,14 +219,11 @@ describe("Back from a workflow agent view on the local browser page", () => {
     const tab = memoryTab("/")
     const page = createRoot(dispose => {
       const [selected, select] = createSignal("member")
-      const reading = (): WorkflowReading => ({
-        detail,
-        view: { attemptsStatus: "loaded", state: "running", attempts, tree: plainAgentTree(attempts) }, live: [],
-      })
-      const agents = createWorkflowNavigation({ reading, selected, select }, tab.port)
+      const reading = plain()
+      const agents = createWorkflowNavigation({ reading: () => reading, selected, select }, tab.port)
       createWorkflowAgentAdoption(agents, () => selected() === "chat" ? undefined : ({
         id: selected(), workflowMembership: { kind: "attempt", workflowId: "run", attemptId: "agent" },
-      }), reading)
+      }), () => reading)
       return { dispose, agents, selected }
     })
     try {
@@ -286,24 +286,32 @@ describe("Back from a workflow agent view on the local browser page", () => {
   })
 
   test("Back into a following agent that the person left keeps Forward to the session they went to, also after its item moved on", () => {
-    for (const movesOn of [false, true]) {
-      const tab = memoryTab("/session/chat")
-      const page = mountPage(tab, "chat", item(false))
-      try {
-        page.agents.openAgent("run", "chat", { kind: "agent", agentNodeId: "draft-node", follow: true }, "chat")
-        page.select("S")
-        if (movesOn) page.setReading(item(true))
-        expect(page.selected()).toBe("S")
-        expect(tab.location.pathname).toBe("/session/S")
-        tab.port.back()
-        expect(page.selected()).toBe(movesOn ? "member-review" : "member-draft")
-        expect(page.agents.place()?.kind).toBe("agent")
-        tab.forward()
-        expect(page.selected()).toBe("S")
-        expect(tab.location.pathname).toBe("/session/S")
-      } finally {
-        page.dispose()
-      }
+    const tab = memoryTab("/session/chat")
+    const page = mountPage(tab, "chat", item(false))
+    try {
+      page.agents.openAgent("run", "chat", { kind: "agent", agentNodeId: "draft-node", follow: true }, "chat")
+      page.select("S")
+      expect(page.selected()).toBe("S")
+      expect(page.agents.place()).toBeUndefined()
+      expect(tab.location.pathname).toBe("/session/S")
+      tab.port.back()
+      expect(page.selected()).toBe("member-draft")
+      expect(page.agents.place()?.kind).toBe("agent")
+      tab.forward()
+      expect(page.selected()).toBe("S")
+      expect(tab.location.pathname).toBe("/session/S")
+
+      page.setReading(item(true))
+      expect(page.selected()).toBe("S")
+      expect(tab.location.pathname).toBe("/session/S")
+      tab.port.back()
+      expect(page.selected()).toBe("member-review")
+      expect(page.agents.place()?.kind).toBe("agent")
+      tab.forward()
+      expect(page.selected()).toBe("S")
+      expect(tab.location.pathname).toBe("/session/S")
+    } finally {
+      page.dispose()
     }
   })
 })

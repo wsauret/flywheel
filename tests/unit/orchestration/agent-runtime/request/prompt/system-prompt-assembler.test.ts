@@ -1,8 +1,5 @@
-import { afterAll, describe, it, expect } from "bun:test";
+import { describe, it, expect } from "bun:test";
 import type { RuntimeTool } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { buildSystemPrompt as buildSystemPromptTiers, buildSystemPromptParts, type ModulePromptFragment } from "../../../../../../src/orchestration/agent-runtime/request/prompt/system-prompt.js";
 import { GLOBAL_GUIDELINE_ID, renderGlobalGuidelines, type GlobalGuidelineId } from "../../../../../../src/orchestration/agent-runtime/request/prompt/global-guidelines.js";
 import { renderSystemPrompt, SYSTEM_PROMPT_SEPARATOR as SEPARATOR } from "../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
@@ -11,7 +8,7 @@ import { createSkillTool } from "../../../../../../src/orchestration/agent-runti
 import { advertisedBashTool } from "../../../../../../src/orchestration/agent-runtime/tools/bash/bash.js";
 import type { SkillRegistryRevision } from "../../../../../../src/workflows/skills/skill-schema.js";
 import { testSkill, testSkillRevision } from "../../../../../helpers/skill-fixtures.js";
-import { testDirectories } from "../../../../../helpers/directories.js";
+import { fileTemporaryDirectory, testDirectories } from "../../../../../helpers/directories.js";
 import { composeFirstPartyModules } from "../../../../../../src/orchestration/module-contract/module-composition.js";
 import { NO_MODULE_RUNTIMES } from "../../../../../../src/infra/definitions/modules/module-runtime.js";
 import { testKernelToolDeps } from "../../../../../helpers/request-tool-surface.js";
@@ -39,16 +36,13 @@ const PDF_SKILL = testSkill("pdf-processing", {
   body: SKILL_BODY,
 });
 const skillRevision: SkillRegistryRevision = testSkillRevision([PDF_SKILL]);
-const CORE_SECTIONS = ["CONSTRAINTS:"];
 // Engineering doctrine is its own overlayable asset, composed only for agents
 // that author or judge code; the sections it owns follow the core prompt.
 const DOCTRINE_SECTIONS = ["WRITING:", "ELEGANCE:"];
 // The assembler takes the universal prompt as an input: production loads it
 // from the startup-selected overlay roots, so these tests load the same
 // source-tree copy from an empty project realm.
-const promptRealmRoot = mkdtempSync(join(tmpdir(), "prompt-realm-"));
-afterAll(() => rmSync(promptRealmRoot, { recursive: true, force: true }));
-const promptRealm = testDirectories(promptRealmRoot);
+const promptRealm = testDirectories(fileTemporaryDirectory("prompt-realm-"));
 const corePrompt = loadSystemPrompt(promptRealm);
 const engineeringDoctrine = loadEngineeringDoctrine(promptRealm);
 const buildSystemPrompt = (...args: Parameters<typeof buildSystemPromptTiers>): string =>
@@ -70,9 +64,6 @@ const ELEGANCE_MARKERS = [
   "Decision checklist",
   "Symptoms vs. root cause",
 ];
-// Dispatch-sizing doctrine: it reaches the runners that dispatch (chat, step
-// workers) and stays out of subagent prompts, because a dispatched child
-// executes one already-sized assignment.
 const PROPORTIONALITY_MARKERS = [
   "only on a named trigger and only when it saves more work than it adds",
   "Size honestly in both directions",
@@ -85,26 +76,14 @@ describe("buildSystemPrompt -- chat", () => {
   const build = (overrides: UnknownRecord = {}) =>
     buildSystemPrompt(promptOptions({ corePrompt, tools: TOOLS, envBlock: undefined, promptKind: "chat", chatHost: { communication: true }, ...overrides }));
 
-  it("opens with the chat body in place of the core prompt and keeps the guidelines", () => {
-    const result = build();
-    expect(result).toStartWith("You are Flywheel's chat agent.");
-    for (const section of CORE_SECTIONS) expect(result).not.toContain(section);
-    expect(result).not.toContain("PROPORTIONALITY:");
-    expect(result).toContain("# Working in Flywheel");
-    expect(result).toContain("Guidelines:");
-  });
+  const defaultChat = build();
 
   // The failure guidance is one judgment sentence; a numbered retry recipe
   // would be an itinerary the model does not need.
   it("states failure handling as judgment, not a numbered retry recipe", () => {
-    const result = build();
-    expect(result).toContain("do not drop a viable approach after one failure");
-    expect(result).not.toContain("ERROR PROTOCOL:");
-    expect(result).not.toContain("3 strikes");
-  });
-
-  it("includes agentsMd under the AGENTS.md Instructions header", () => {
-    expect(build({ agentsMd })).toContain(`# AGENTS.md Instructions\n\n${agentsMd}`);
+    expect(defaultChat).toContain("do not drop a viable approach after one failure");
+    expect(defaultChat).not.toContain("ERROR PROTOCOL:");
+    expect(defaultChat).not.toContain("3 strikes");
   });
 
   it("renders the scratchpad section only when scratchDir is supplied and the agent can write files", () => {
@@ -116,7 +95,7 @@ describe("buildSystemPrompt -- chat", () => {
     expect(withScratch).toContain("`/proj/.flywheel/sessions/s1/scratch`");
     expect(withScratch).toContain("Flywheel deletes a large entry only after three days without a write");
 
-    expect(build()).not.toContain("# Scratchpad Directory");
+    expect(defaultChat).not.toContain("# Scratchpad Directory");
 
     const noBash = build({ scratchDir: "/proj/.flywheel/sessions/s1/scratch", tools: TOOLS.filter((t) => t.name !== "bash") });
     expect(noBash).not.toContain("# Scratchpad Directory");
@@ -146,12 +125,11 @@ describe("buildSystemPrompt -- chat", () => {
     for (const missing of noteTools) expect(build({ checkpointAvailable, tools: noteTools.filter((tool) => tool !== missing) })).not.toContain("For tasks that may span context windows");
   });
 
-  it("requires the canonical review skill for every completed code change and leaves its sizing to the skill", () => {
+  it("defers review sizing to the code-review skill and ranks findings against the intent", () => {
     const tools = [...TOOLS, spec("skill", { description: "Load a skill package." }), spec("subagent"), spec("workflow")];
     const result = build({ tools, skills: ["code-review"] });
 
     expect(result).toContain("load the `code-review` skill when its description says that the change needs review, and run its review");
-    expect(result).toContain("After your own edits or a delegated result");
     expect(result).toContain("an objection to the structure starts a reshape.");
     expect(build({ tools, skills: ["code-review", "design"] })).toContain("starts a reshape, as the `design` skill states.");
     // The skill is the one owner of reviewer sizing (ARCH-AGENCY-031): the prompt defers to its description and states
@@ -163,21 +141,14 @@ describe("buildSystemPrompt -- chat", () => {
     expect(result).toContain("each finding that the review rated P1 or P2 and that you set aside or downgraded, with its reason.");
     // The first-draft revision rule has one home: the first-draft commitment.
     expect(result.match(/realign what missed it/g)).toHaveLength(1);
-    // Each route's own result contract carries the deviations, so the rule names no carrier (ARCH-AGENCY-021).
     expect(result).toContain("Record your own deviations from that intent as you work. After your own edits");
-    // A chat that can delegate nothing reads no delegation carrier, and keeps the first-draft rule for its own edits.
-    const alone = build();
-    expect(alone).toContain("Record your own deviations from that intent as you work. After your own edits");
-    for (const delegation of ["workflow", "subagent"]) expect(alone).not.toContain(delegation);
-    expect(result).not.toContain("single source of truth");
-    expect(result).not.toContain("Always include reviewer-elegance");
-    expect(result).not.toContain("reviewer-architecture");
   });
 
   it("keeps the first-draft rule but names no review skill unless both review inputs are available", () => {
     const tools = [...TOOLS, spec("skill", { description: "Load a skill package." })];
     for (const result of [build({ skills: ["code-review"] }), build({ tools })]) {
       expect(result).toContain("**Every change is a first draft.**");
+      expect(result).toContain("Record your own deviations from that intent as you work. After your own edits");
       expect(result).toContain("review it yourself against the intent");
       expect(result).not.toContain("load the `code-review` skill");
     }
@@ -186,9 +157,8 @@ describe("buildSystemPrompt -- chat", () => {
   it("takes communication guidance only from a typed chat-host contribution", () => {
     const concise = "Consecutive tool calls stay in one group";
     const evidence = "Ground each claim about code, tests, or tools in what you observed";
-    const chat = build();
-    expect(chat.split(concise)).toHaveLength(2);
-    expect(chat.split(evidence)).toHaveLength(2);
+    expect(defaultChat.split(concise)).toHaveLength(2);
+    expect(defaultChat.split(evidence)).toHaveLength(2);
 
     const titleOrReview = build({ chatHost: undefined });
     expect(titleOrReview).not.toContain(concise);
@@ -208,64 +178,27 @@ describe("buildSystemPrompt -- memory snapshot", () => {
   }
   const snapshot = "PROJECT MEMORY (user preferences and working context for this project) [reach: project | sha256:abc123 | 10% - 20/200 chars]\nUses bun everywhere.";
 
-  it("renders the frozen snapshot for chat and step workers", async () => {
-    const chat = buildSystemPrompt(promptOptions({ corePrompt, tools: TOOLS, envBlock: undefined, promptKind: "chat", moduleFragments: [await learningPrompt(false)] }));
-    const worker = buildSystemPrompt(promptOptions({ corePrompt, tools: TOOLS, envBlock: undefined, promptKind: "workflow-agent", moduleFragments: [await learningPrompt(false)] }));
-
-    for (const prompt of [chat, worker]) {
-      expect(prompt).toContain("# Durable Memory");
-      expect(prompt).toContain("Uses bun everywhere.");
-      expect(prompt).toContain("This snapshot is read-only.");
-      expect(prompt).toContain("selective profile");
-      expect(prompt).toContain("not session notes");
-      expect(prompt).toContain("AGENTS.md or its existing authority, not memory");
-      expect(prompt).toContain("Entries labeled [protected] are user-owned");
-      expect(prompt).toContain("Never use memory or any other tool to change their content");
-    }
-  });
-
-  it("permits updates only when the memory mutation tool is present", async () => {
-    const prompt = buildSystemPrompt(promptOptions({
-      promptKind: "chat",
-      corePrompt,
-      tools: [...TOOLS, spec("memory")],
-      envBlock: undefined,
-      moduleFragments: [await learningPrompt(true)],
-    }));
-
-    expect(prompt).toContain("memory tool writes are durable at once and appear in a later snapshot");
-    expect(prompt).not.toContain("This snapshot is read-only.");
-    // With the tool present, its description owns the saving policy; the snapshot fragment does not repeat it.
-    const fragment = buildSystemPromptParts(promptOptions({ promptKind: "chat", corePrompt, tools: [...TOOLS, spec("memory")], envBlock: undefined, moduleFragments: [await learningPrompt(true)] }))
-      .find((candidate) => candidate.label === "learning-memory");
-    expect(fragment?.text).not.toContain("Shared repository guidance belongs in AGENTS.md");
-  });
-
-  it("keeps the memory policy in a read-only snapshot, which has no memory tool to state it", async () => {
-    const prompt = buildSystemPrompt(promptOptions({ promptKind: "chat", corePrompt, tools: TOOLS, envBlock: undefined, moduleFragments: [await learningPrompt(false)] }));
-
-    expect(prompt).toContain("This snapshot is read-only.");
+  it("renders the host's read-only snapshot with its policy and identity", async () => {
+    const fragment = await learningPrompt(false);
+    const prompt = buildSystemPrompt(promptOptions({ corePrompt, tools: TOOLS, promptKind: "subagent", moduleFragments: [fragment] }));
+    expect(prompt).toContain("# Durable Memory");
+    expect(prompt).toContain(snapshot);
+    expect(prompt).toContain("Project reach applies to this project only");
+    expect(prompt).toContain("global reach");
     expect(prompt).toContain("Shared repository guidance belongs in AGENTS.md");
+    expect(prompt).toContain("This snapshot is read-only.");
+    expect(prompt).toContain("selective profile");
+    expect(prompt).toContain("not session notes");
+    expect(prompt).toContain("AGENTS.md or its existing authority, not memory");
+    expect(prompt).toContain("Entries labeled [protected] are user-owned");
+    expect(prompt).toContain("Never use memory or any other tool to change their content");
   });
 
-  it("names the two reaches and carries each block's identity into the audited part", async () => {
-    const part = buildSystemPromptParts(promptOptions({ corePrompt, tools: TOOLS, envBlock: undefined, promptKind: "chat", moduleFragments: [await learningPrompt(false)] }))
-      .find((candidate) => candidate.label === "learning-memory");
-
-    expect(part?.text).toContain("Project reach applies to this project only");
-    expect(part?.text).toContain("global reach");
-    expect(part?.text).toContain("reach: project | sha256:abc123");
-  });
-
-  it("renders any snapshot supplied by its host without inferring policy from prompt kind", async () => {
-    const prompt = buildSystemPrompt(promptOptions({ corePrompt, tools: TOOLS, envBlock: undefined, promptKind: "subagent", moduleFragments: [await learningPrompt(false)] }));
-    expect(prompt).toContain("Durable Memory");
-    expect(prompt).toContain("Uses bun everywhere.");
-  });
-
-  it("adds no block when there is no snapshot", () => {
-    const prompt = buildSystemPrompt(promptOptions({ corePrompt, tools: TOOLS, envBlock: undefined, promptKind: "chat" }));
-    expect(prompt).not.toContain("Durable Memory");
+  it("leaves saving policy to the memory tool when updates are available", async () => {
+    const { text } = await learningPrompt(true);
+    expect(text).toContain("memory tool writes are durable at once and appear in a later snapshot");
+    expect(text).not.toContain("This snapshot is read-only.");
+    expect(text).not.toContain("Shared repository guidance belongs in AGENTS.md");
   });
 });
 
@@ -273,96 +206,51 @@ describe("buildSystemPrompt -- subagent", () => {
   const build = (overrides: UnknownRecord = {}) =>
     buildSystemPrompt(promptOptions({ corePrompt, tools: TOOLS, envBlock: undefined, promptKind: "subagent", ...overrides }));
 
-  it("does NOT contain the chat body or its first-draft review guidance", () => {
-    const result = build({ agentsMd });
-    expect(result).not.toContain("# Working in Flywheel");
-    expect(result).not.toContain("**Every change is a first draft.**");
-  });
-
-  it("includes agentsMd under the AGENTS.md Instructions header", () => {
-    expect(build({ agentsMd })).toContain(`# AGENTS.md Instructions\n\n${agentsMd}`);
-    expect(build({ agentsMd })).toContain("do not read them again or restate them in a dispatch prompt. Before you change files in a directory that no section above names, read the AGENTS.md file that governs it.");
-    expect(build()).not.toContain("# AGENTS.md Instructions");
+  it("labels the loaded instruction chain and directs edits outside it to the governing file", () => {
+    const prompt = build({ agentsMd });
+    expect(prompt).toContain(`# AGENTS.md Instructions\n\n${agentsMd}`);
+    expect(prompt).toContain("do not read them again or restate them in a dispatch prompt. Before you change files in a directory that no section above names, read the AGENTS.md file that governs it.");
   });
 
   it("without a loaded chain, tells an agent that can change files to read the governing AGENTS.md, and tells a read-only agent nothing", () => {
     const notLoaded = "No AGENTS.md file is loaded for your working directory. Before you change files in a directory below it, read the AGENTS.md file that governs it, if one exists.";
-    expect(build()).toContain(notLoaded);
+    const prompt = build();
+    expect(prompt).not.toContain("# AGENTS.md Instructions");
+    expect(prompt).toContain(notLoaded);
     expect(build({ tools: [spec("read", { description: "Read files from disk." })] })).not.toContain(notLoaded);
   });
-
-  it("contains examples when tools have them", () => {
-    const result = build();
-    expect(result).toContain("# Examples");
-  });
-
 });
 
-describe("buildSystemPrompt -- elegance and proportionality doctrine", () => {
-  const KINDS = ["chat", "workflow-agent", "subagent", "headless"] as const;
+describe("engineering doctrine and dispatch guidance", () => {
+  const compile = (tools: ToolPromptFields[], doctrine?: string) =>
+    buildSystemPrompt(promptOptions({ corePrompt, engineeringDoctrine: doctrine, tools, promptKind: "subagent" }));
 
-  for (const promptKind of KINDS) {
-    const compile = (tools: ToolPromptFields[]) => buildSystemPrompt(promptOptions({
-      corePrompt,
-      engineeringDoctrine,
-      tools,
-      envBlock: undefined,
-      promptKind,
-    }));
+  it("keeps the decision checklist but not the review catalog or role-specific methods", () => {
+    const prompt = compile(TOOLS, engineeringDoctrine);
+    for (const marker of ELEGANCE_MARKERS) expect(prompt).toContain(marker);
+    for (const entry of ["1. One source of truth", "2. Would deleting this code change behavior under supported conditions", "3. Is this abstraction", "4. Does this wrapper", "5. Could a reader", "6. Does data flow"]) expect(prompt).toContain(entry);
+    for (const marker of [...CATALOG_MARKERS, ...ROLE_SPECIFIC_REMAINDER]) expect(prompt).not.toContain(marker);
+  });
 
-    it(`${promptKind} carries the elegance doctrine`, () => {
-      for (const marker of ELEGANCE_MARKERS) expect(compile(TOOLS)).toContain(marker);
-    });
+  it("omits the doctrine and skill methods when the runner opts out", () => {
+    const prompt = compile(TOOLS);
+    for (const marker of [...DOCTRINE_SECTIONS, ...ELEGANCE_MARKERS, "The best change is the smallest correct change", "Keep single-use logic inline", "Understand call sites before modifying interfaces", "Banned before verification"]) expect(prompt).not.toContain(marker);
+  });
 
-    it(`${promptKind} omits the doctrine when the runner opted out`, () => {
-      const withoutDoctrine = buildSystemPrompt(promptOptions({
-        corePrompt,
-          tools: TOOLS,
-        envBlock: undefined,
-        promptKind,
-      }));
-      for (const section of DOCTRINE_SECTIONS) expect(withoutDoctrine).not.toContain(section);
-      for (const marker of ELEGANCE_MARKERS) expect(withoutDoctrine).not.toContain(marker);
-    });
-
-    it(`${promptKind} gates proportionality on the actual dispatch tool surface`, () => {
-      for (const marker of PROPORTIONALITY_MARKERS) {
-        expect(compile(TOOLS)).not.toContain(marker);
-        expect(compile([...TOOLS, spec("subagent")])).toContain(marker);
-        expect(compile([...TOOLS, spec("workflow")])).toContain(marker);
-      }
-    });
-
-    it(`${promptKind} leaves the structural-defect catalog to the elegance review skill`, () => {
-      for (const marker of CATALOG_MARKERS) expect(compile(TOOLS)).not.toContain(marker);
-    });
-
-    it(`${promptKind} carries all six decision checklist entries`, () => {
-      for (const entry of ["1. One source of truth", "2. Would deleting this code change behavior under supported conditions", "3. Is this abstraction", "4. Does this wrapper", "5. Could a reader", "6. Does data flow"]) expect(compile(TOOLS)).toContain(entry);
-    });
-
-    it(`${promptKind} omits role-specific doctrine that belongs to its owning step`, () => {
-      for (const remainder of ROLE_SPECIFIC_REMAINDER) expect(compile(TOOLS)).not.toContain(remainder);
-    });
-  }
+  it("states proportionality only when the request can dispatch work", () => {
+    expect(compile(TOOLS)).not.toContain("PROPORTIONALITY:");
+    for (const name of ["subagent", "workflow"]) {
+      const prompt = compile([...TOOLS, spec(name)]);
+      for (const marker of PROPORTIONALITY_MARKERS) expect(prompt).toContain(marker);
+    }
+  });
 });
 
 describe("buildSystemPrompt -- cross-cutting", () => {
-  it("undefined optional blocks produce no empty separators", () => {
-    const result = buildSystemPrompt(promptOptions({ corePrompt, tools: [], envBlock: undefined, promptKind: "chat" }));
-    expect(result).not.toContain(SEPARATOR + SEPARATOR);
-    expect(result).not.toMatch(/---\s*$/);
-  });
-
-  it("section separator appears between known sections", () => {
-    const result = buildSystemPrompt(promptOptions({ corePrompt, tools: TOOLS, envBlock: undefined, promptKind: "chat" }));
-    const between = result.slice(result.indexOf("CONSTRAINTS:"), result.indexOf("Guidelines:"));
-    expect(between).toContain("---");
-  });
-
-  it("buildSystemPrompt is deterministic -- same inputs produce identical output", () => {
-    const opts = { corePrompt, tools: TOOLS, envBlock: undefined, promptKind: "workflow-agent" as const, agentsMd };
-    expect(buildSystemPrompt(promptOptions(opts))).toBe(buildSystemPrompt(promptOptions(opts)));
+  it("separates populated sections without gaps for missing optional blocks", () => {
+    const prompt = buildSystemPrompt(promptOptions({ corePrompt: "CORE", tools: [], promptKind: "headless", agentsMd }));
+    expect(prompt).toStartWith(`CORE${SEPARATOR}# AGENTS.md Instructions\n\n${agentsMd}`);
+    expect(prompt).not.toMatch(/---\s*$/);
   });
 });
 
@@ -383,6 +271,7 @@ describe("tool context", () => {
     expect(result).toContain("# Examples");
     expect(result).toContain("## bash");
     expect(result).toContain("bash ls -la");
+    expect(result).not.toContain("## read");
   });
 
   it("is left out for empty tools array", () => {
@@ -413,15 +302,6 @@ describe("tool context", () => {
     expect(result).toContain("- Quote paths.");
     expect(result).not.toContain("# Examples");
   });
-
-  it("omits tools without examples from Examples section", () => {
-    const result = toolContextOf([
-      spec("bash", { description: "x", promptExamples: "bash ls" }),
-      spec("read", { description: "y" }),
-    ]);
-    expect(result).toContain("## bash");
-    expect(result).not.toContain("## read");
-  });
 });
 
 describe("cross-tool batching guideline", () => {
@@ -429,13 +309,9 @@ describe("cross-tool batching guideline", () => {
   // buildSystemPrompt) and must survive the Set dedup without per-tool copies.
   const BATCHING = "Calls in one turn run concurrently.";
 
-  it("buildSystemPrompt injects the canonical batching guideline exactly once", () => {
-    const result = buildSystemPrompt(promptOptions({ corePrompt, tools: TOOLS, envBlock: undefined, promptKind: "chat" }));
-    expect(result.split(BATCHING).length - 1).toBe(1);
-  });
-
   it("instructs grouping the needed independent calls but serializing dependent ones, consistent with purposeful tool use", () => {
     const result = buildSystemPrompt(promptOptions({ corePrompt, tools: TOOLS, envBlock: undefined, promptKind: "chat", chatHost: { communication: true } }));
+    expect(result.split(BATCHING)).toHaveLength(2);
     expect(result).toContain("Batch the calls you need that are independent: none of them can change state that another one reads.");
     expect(result).toContain("Put a call in a later turn when it needs an earlier result");
     expect(result).toContain("such as a database that a client rewrites when it opens it");
@@ -451,7 +327,6 @@ describe("cross-tool batching guideline", () => {
     expect(result).toContain("- When a task takes several predictable steps, start one code script with the first lookup. Use each result to compute the next calls inside that script. Return only the answer or what you need to decide next. For tools unavailable through code, issue independent calls together in one response. Only parallelize calls when none can change state that another reads. Never send the same call twice in a turn; repeat a call only when a failure, a state change, or a verification needs a fresh result. When you send a progress update, include it with the next tool calls instead of a text-only turn.\n");
     expect(result).not.toContain(BATCHING);
   });
-
 });
 
 describe("secret redaction marker guideline", () => {
@@ -498,36 +373,17 @@ describe("global guideline selection", () => {
   });
 });
 
-// ── Regression: section inventory ──
-
-
-function assertSectionInventory(compiled: string, expectedSections: string[]): void {
-  it("contains every section once and in composition order", () => {
-    for (const section of expectedSections) expect(compiled.split(section).length - 1).toBe(1);
-    const indices = expectedSections.map((section) => compiled.indexOf(section));
-    for (let index = 1; index < indices.length; index++) expect(indices[index]).toBeGreaterThan(indices[index - 1]!);
-  });
-}
-
-describe("regression -- subagent section inventory", () => {
-  const compiled = buildSystemPrompt(promptOptions({ corePrompt, engineeringDoctrine, tools: TOOLS, envBlock: undefined, promptKind: "subagent" }));
-  assertSectionInventory(compiled, [...CORE_SECTIONS, ...DOCTRINE_SECTIONS, "Guidelines:"]);
-
-  it("does NOT contain sections reserved for step-agent/chat", () => {
-    expect(compiled).not.toContain("# Working in Flywheel");
-    expect(compiled).not.toContain("PROPORTIONALITY:");
-  });
-});
-
-describe("regression -- step-agent section inventory", () => {
-  const compiled = buildSystemPrompt(promptOptions({ corePrompt, engineeringDoctrine, tools: TOOLS, envBlock: undefined, promptKind: "workflow-agent", agentsMd: "Always use Bun, not Node." }));
-  assertSectionInventory(compiled, [
-    ...CORE_SECTIONS, ...DOCTRINE_SECTIONS, "Guidelines:", "# Examples", "# AGENTS.md Instructions",
-  ]);
-
-  it("does NOT contain communication sections reserved for chat", () => {
-    expect(compiled).not.toContain("# Working in Flywheel");
-  });
+it("renders the subagent sections once in order without chat-only guidance", () => {
+  const prompt = buildSystemPrompt(promptOptions({ corePrompt, engineeringDoctrine, tools: TOOLS, promptKind: "subagent", agentsMd }));
+  expect(prompt).toContain("pragmatic software engineering agent");
+  expect(prompt).toContain("Do NOT make assumptions. Prove each claim with the evidence that can settle it");
+  const sections = ["CONSTRAINTS:", ...DOCTRINE_SECTIONS, "Guidelines:", "# Examples", "# AGENTS.md Instructions"];
+  for (const section of sections) expect(prompt.split(section)).toHaveLength(2);
+  const indices = sections.map((section) => prompt.indexOf(section));
+  expect(indices).toEqual(indices.toSorted((a, b) => a - b));
+  expect(prompt).not.toContain("# Working in Flywheel");
+  expect(prompt).not.toContain("**Every change is a first draft.**");
+  expect(prompt).not.toContain("PROPORTIONALITY:");
 });
 
 describe("skill guidance gating", () => {
@@ -543,41 +399,15 @@ describe("skill guidance gating", () => {
 
     expect(withSkill).toContain("Installed skills");
     expect(withSkill).toContain("pdf-processing");
-    expect(withSkill).toContain('action:"load"');
     // The prompt advertises triggers only; a body is loaded, never advertised.
     expect(withSkill).not.toContain(SKILL_BODY);
     expect(withoutSkill).not.toContain("Installed skills");
     expect(withoutSkill).not.toContain('action:"load"');
-  });
-
-  it("teaches the skill actions without the legacy list and page controls", () => {
-    const withSkill = buildSystemPrompt(promptOptions({ corePrompt, tools: [...TOOLS, skillTool], envBlock: undefined, promptKind: "chat" }));
     const skillLines = withSkill.split("\n").filter((line) => line.includes('action:"load"'));
-
     expect(skillLines.length).toBeGreaterThan(0);
     for (const line of skillLines) {
       expect(line).not.toContain("page");
       expect(line).not.toContain('action:"list"');
-    }
-  });
-});
-
-// The always-on prompt is the kernel: universal safety, evidence, and tool
-// discipline. Task method is loaded from a package, so no package body may be
-// baked in for every runner regardless of the work.
-describe("always-on kernel carries no package body", () => {
-  const compiled = buildSystemPrompt(promptOptions({ corePrompt, tools: TOOLS, envBlock: undefined, promptKind: "chat" }));
-
-  it("leaves method owned by a package out of it", () => {
-    for (const migrated of [
-      "The best change is the smallest correct change",
-      "Keep single-use logic inline",
-      "Understand call sites before modifying interfaces",
-      "IDENTIFY",
-      "Banned before verification",
-      "The loop",
-    ]) {
-      expect(compiled).not.toContain(migrated);
     }
   });
 });
@@ -628,22 +458,24 @@ describe("buildSystemPrompt -- session identity", () => {
   const identitySection = (identity: typeof child | typeof root) => buildSystemPromptParts(promptOptions({
     corePrompt, tools: messageTools, promptKind: "chat", sessionIdentity: identity,
   })).find((part) => part.label === "session identity");
+  const childIdentity = identitySection(child);
+  const rootIdentity = identitySection(root);
 
-  it("states the id, the kind, and the parent of a child, and is the same in every request", () => {
-    const first = identitySection(child);
-    expect(first?.tier).toBe("session");
-    expect(first?.text).toContain('You are session child-1, a subagent. Your parent is session root-1 ("Fix the parser").');
-    expect(identitySection(child)).toEqual(first);
-    expect(identitySection(root)?.text).toContain("You are session root-1, a root chat.");
+  it("states the parent and directs a child to ask it instead of the person", () => {
+    const part = childIdentity;
+    expect(part?.tier).toBe("session");
+    expect(part?.text).toContain('You are session child-1, a subagent. Your parent is session root-1 ("Fix the parser").');
+    expect(part?.text).toContain("message your parent with wait true");
+    expect(part?.text).toContain("Where any instruction tells you to ask the user or the person, message your parent instead.");
+    expect(part?.text).not.toContain("another root chat");
   });
 
-  it("sends a child to its parent wherever an instruction says to ask the user, has a root answer a waiting child first, and tells only a root how to treat other root chats", () => {
-    const text = identitySection(child)?.text ?? "";
-    expect(text).toContain("message your parent with wait true");
-    expect(text).toContain("Where any instruction tells you to ask the user or the person, message your parent instead.");
-    expect(identitySection(root)?.text).toContain("Reply to the session that asked you before you end your turn, after you ask the person if you need them first.");
-    expect(identitySection(root)?.text).toContain("A completion notice ends the open questions of the session that it reports.");
-    for (const [identity, toldAboutRootChats] of [[root, true], [child, false]] as const) expect(identitySection(identity)?.text.includes("another root chat")).toBe(toldAboutRootChats);
+  it("tells a root to answer waiting children and how to treat other roots", () => {
+    const text = rootIdentity?.text;
+    expect(text).toContain("You are session root-1, a root chat.");
+    expect(text).toContain("Reply to the session that asked you before you end your turn, after you ask the person if you need them first.");
+    expect(text).toContain("A completion notice ends the open questions of the session that it reports.");
+    expect(text).toContain("another root chat");
   });
 
   it("names no module tool, and renders only while list_sessions is planned", () => {
@@ -653,8 +485,8 @@ describe("buildSystemPrompt -- session identity", () => {
     const sessionKinds = new Set(["subagent", "workflow"]);
     const moduleTools = composeFirstPartyModules().contributions.flatMap((entry) => entry.domain === "tools" && !sessionKinds.has(entry.id) ? [entry.id] : []);
     expect(moduleTools).toContain("ask_user");
-    for (const identity of [child, root]) {
-      const text = identitySection(identity)?.text ?? "";
+    for (const identity of [childIdentity, rootIdentity]) {
+      const text = identity?.text ?? "";
       for (const name of moduleTools) expect(text).not.toMatch(new RegExp(`(?<![\\w'])${name}(?![\\w'])`));
     }
     expect(buildSystemPromptParts(promptOptions({ corePrompt, tools: TOOLS, promptKind: "chat", sessionIdentity: root })).some((part) => part.label === "session identity")).toBe(false);

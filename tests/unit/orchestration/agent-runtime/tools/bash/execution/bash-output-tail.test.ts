@@ -68,57 +68,24 @@ describe("background Bash spool scan", () => {
 
     const output = await readBackgroundProcessOutput("synthetic.log", { limit: 3 }, spool.open);
 
-    expect(output).toContain("line-99997\nline-99998\nline-99999");
+    expect(output).toBe("Lines 99998-100000 of 100000:\nline-99997\nline-99998\nline-99999");
     expect(spool.reads.reduce((bytes, read) => bytes + read.end - read.start, 0)).toBe(spool.size);
     expect(Math.max(...spool.reads.map((read) => read.end - read.start))).toBeLessThanOrEqual(CHUNK_BYTES);
   });
 
-  it("ignores a terminal newline when selecting the newest line", async () => {
-    const spool = syntheticSpool("first\nsecond\n");
-
-    expect((await readBoundedSpoolTail(spool.open(), 1)).lines).toEqual(["second"]);
-    expect((await readBoundedSpoolTail(spool.open(), 2)).lines).toEqual(["first", "second"]);
-  });
-
-  it("preserves intentional blank lines before a terminal newline", async () => {
-    const spool = syntheticSpool("first\n\nthird\n");
+  it("normalizes carriage returns before selecting the tail and preserves blank lines before a terminal newline", async () => {
+    const spool = syntheticSpool("older\rfirst\n\nthird\n");
 
     expect((await readBoundedSpoolTail(spool.open(), 3)).lines).toEqual(["first", "", "third"]);
   });
 
-  it("normalizes carriage returns before selecting the newest line", async () => {
-    const spool = syntheticSpool("a\rb\n");
-
-    expect((await readBoundedSpoolTail(spool.open(), 1)).lines).toEqual(["b"]);
-  });
-
-  it("retains only the requested sanitized line ring", async () => {
-    const spool = syntheticSpool(Array.from({ length: 1_000 }, (_, index) => `line-${index}`).join("\n"));
-
-    const output = await readBackgroundProcessOutput("synthetic.log", { limit: 200 }, spool.open);
-
-    expect(output).toContain("line-800");
-    expect(output).toContain("line-999");
-    expect(Math.max(...spool.reads.map((read) => read.end - read.start))).toBeLessThanOrEqual(CHUNK_BYTES);
-  });
-
   it("scans a high offset in bounded chunks and reports the total line count", async () => {
-    const spool = syntheticSpool(Array.from({ length: 30_000 }, (_, index) => `line-${index}`).join("\n"));
+    const spool = syntheticSpool(Array.from({ length: 30_000 }, (_, index) => `line-${index}`).join("\n") + "\n");
 
     const output = await readBackgroundProcessOutput("synthetic.log", { offset: 29_990, limit: 3 }, spool.open);
 
-    expect(output).toContain("Lines 29991-29993 of 30000");
-    expect(output).toContain("line-29990\nline-29991\nline-29992");
-    expect(output.length).toBeLessThan(1_000);
+    expect(output).toBe("Lines 29991-29993 of 30000:\nline-29990\nline-29991\nline-29992\n(7 more lines; continue with offset 29993)");
     expect(Math.max(...spool.reads.map((read) => read.end - read.start))).toBeLessThanOrEqual(CHUNK_BYTES);
-  });
-
-  it("does not count a terminal newline as an extra offset line", async () => {
-    const spool = syntheticSpool("first\nsecond\n");
-
-    const output = await readBackgroundProcessOutput("synthetic.log", { offset: 1, limit: 1 }, spool.open);
-
-    expect(output).toBe("Lines 2-2 of 2:\nsecond");
   });
 
   it("decodes UTF-8 and sanitizes ANSI sequences split across byte chunks", async () => {
@@ -131,15 +98,14 @@ describe("background Bash spool scan", () => {
     const output = await readBackgroundProcessOutput("synthetic.log", { limit: 10, query: "needle" }, spool.open);
 
     expect(output).toBe("2 matching line(s):\n2: éneedle\n4: needle");
-    expect(output).not.toContain("\u001b");
   });
 
   it("reports the total line count when a query has no matches", async () => {
-    const spool = syntheticSpool(Array.from({ length: 20_000 }, (_, index) => `line-${index}`).join("\n"));
+    const spool = syntheticSpool("first\nsecond\n");
 
     const output = await readBackgroundProcessOutput("synthetic.log", { limit: 100, query: "absent" }, spool.open);
 
-    expect(output).toBe("No lines contain 'absent' (searched 20000 lines).");
+    expect(output).toBe("No lines contain 'absent' (searched 2 lines).");
   });
 
   it("bounds retained output for one multi-megabyte line", async () => {
@@ -166,9 +132,9 @@ describe("background Bash spool scan", () => {
     expect(await readBackgroundProcessOutput("half.log", { limit: 100 }, halfFlushed)).toBe("Lines 1-1 of 1:\n");
   });
 
-  it("reads a multi-megabyte growth burst in streaming chunks across UTF-8 and ANSI boundaries", async () => {
-    const prefix = "x".repeat(CHUNK_BYTES - 1);
-    const spool = syntheticSpool(`${prefix}é\u001b[31mred\u001b[0m${"y".repeat(3 * 1024 * 1024)}`);
+  it("streams a multi-megabyte growth burst with a split UTF-8 character and ANSI color", async () => {
+    const prefix = "x".repeat(3 * 1024 * 1024 - 1);
+    const spool = syntheticSpool(`${prefix}é\u001b[31mred\u001b[0m`);
     const decoder = new TextDecoder();
     let output = "";
     let emits = 0;
@@ -188,8 +154,8 @@ describe("background Bash spool scan", () => {
     expect(emits).toBeGreaterThan(1);
     expect(emits).toBeLessThanOrEqual(spool.reads.length + 1);
     expect(largestPayload).toBeLessThanOrEqual(CHUNK_BYTES + 1);
+    expect(output).toEndWith("xéred");
     expect(output).not.toContain("\u001b");
-    expect(output.length).toBeLessThanOrEqual(4 * 1024);
   });
 
   it("settles one multi-megabyte live accumulation into a line-aligned bounded view without rereading its spool", async () => {

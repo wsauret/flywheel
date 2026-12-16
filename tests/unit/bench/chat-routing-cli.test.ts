@@ -68,14 +68,16 @@ describe("Chat routing benchmark CLI", () => {
     expect(disposed).toBe(1);
   });
 
-  it("uses the stored profile and matrix for a resume dry-run", async () => {
+  it("previews the stored profile and matrix without touching torn tails, then repairs runs but rejects torn attempts", async () => {
     const root = temporaryDirectory("chat-routing-dry-resume-");
     const directory = join(root, "result");
     const guidance = chatRoutingGuidance(new Map());
     const stored = createRoutingConfig({ variants: [parseVariant("model:medium")], repeats: 1 }, guidance, AUTHORITY);
     const store = await createRoutingRunStore({ resultsRoot: root, directory }, stored);
-    const tornRuns = `${JSON.stringify({ ...run, variant: "model@medium", model: "model", effort: "medium" })}\n{"kind":`;
+    const completed = { ...run, variant: "model@medium" };
+    const tornRuns = `${JSON.stringify(completed)}\n{"kind":`;
     await writeFile(join(directory, "runs.jsonl"), tornRuns);
+    await writeFile(join(directory, "attempts.jsonl"), `{"kind":`);
     let selected: typeof AUTHORITY | undefined;
     let output = "";
 
@@ -93,6 +95,9 @@ describe("Chat routing benchmark CLI", () => {
     expect(selected).toMatchObject(AUTHORITY);
     expect(JSON.parse(output)).toMatchObject({ dryRun: true, cells: 6, variants: [{ id: "model@medium" }] });
     expect(await readFile(join(directory, "runs.jsonl"), "utf8")).toBe(tornRuns);
+    expect(await store.loadRuns()).toEqual([completed]);
+    expect(await readFile(join(directory, "runs.jsonl"), "utf8")).toBe(`${JSON.stringify(completed)}\n`);
+    await expect(store.loadAttempts()).rejects.toThrow(/attempts\.jsonl:1/);
   });
 
   it("runs every routing cell in its own snapshot of the pinned corpus, never the live checkout", async () => {
@@ -199,14 +204,6 @@ describe("Chat routing benchmark CLI", () => {
     expect(calls).toBe(0);
   });
 
-  it("routing store rejects duplicate completions", async () => {
-    const root = temporaryDirectory("chat-routing-duplicate-");
-    const store = await createRoutingRunStore({ resultsRoot: root, directory: join(root, "result") }, config);
-    await store.appendRun(run);
-    await store.appendRun(run);
-    await expect(store.loadRuns()).rejects.toThrow(/Duplicate completed/);
-  });
-
   it("rejects duplicate variant IDs in persisted config", async () => {
     const root = temporaryDirectory("chat-routing-config-duplicate-");
     const directory = join(root, "result");
@@ -244,21 +241,10 @@ describe("Chat routing benchmark CLI", () => {
     await expect(store.loadRuns()).rejects.toThrow(/runs\.jsonl:2/);
   });
 
-  it("routing store repairs a torn runs tail but rejects a torn attempts tail", async () => {
-    const root = temporaryDirectory("chat-routing-tail-");
-    const directory = join(root, "result");
-    const store = await createRoutingRunStore({ resultsRoot: root, directory }, config);
-    await writeFile(join(directory, "runs.jsonl"), `${JSON.stringify(run)}\n{"kind":`);
-    expect(await store.loadRuns()).toEqual([run]);
-    expect(await readFile(join(directory, "runs.jsonl"), "utf8")).toBe(`${JSON.stringify(run)}\n`);
-    await writeFile(join(directory, "attempts.jsonl"), `{"kind":`);
-    await expect(store.loadAttempts()).rejects.toThrow(/attempts\.jsonl:1/);
-  });
-
-  it("report storage retains every routing outcome", async () => {
+  it("round-trips each routing outcome but rejects a second completion for the same cell", async () => {
     const root = temporaryDirectory("chat-routing-report-");
     const directory = join(root, "result");
-    const store = await createRoutingRunStore({ resultsRoot: root, directory }, config);
+    const store = await createRoutingRunStore({ resultsRoot: root, directory }, { ...config, repeats: 3 });
     const outcomes: RoutingRunRecord["outcome"][] = [
       { kind: "dispatch", persona: "advisor" },
       { kind: "invalid-dispatch", evidence: "invalid" },
@@ -266,6 +252,8 @@ describe("Chat routing benchmark CLI", () => {
     ];
     for (const [repeat, outcome] of outcomes.entries()) await store.appendRun({ ...run, repeat, outcome });
     expect((await store.loadRuns()).map((row) => row.outcome)).toEqual(outcomes);
+    await store.appendRun(run);
+    await expect(store.loadRuns()).rejects.toThrow(/Duplicate completed/);
   });
 
   it("reports current resume failures separately from cumulative failed attempts", async () => {

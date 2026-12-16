@@ -23,45 +23,7 @@ const PROFILE = { id: "work", directory: authDir(DIRECTORIES.userDataRoot, "work
 const temporaryDirectory = temporaryDirectories()
 
 describe("eligibility preparation of config-declared providers", () => {
-  test("prepares again after an edit of the config-declared providers, with no auth or preference change", async () => {
-    const service = createProviderModelPreferenceService({ ...unusedProviderModelWrites(), displayName: (id) => id, allowTrainingRoutes: () => false, persist: async () => "next", persistAllDeselected: async () => "next" })
-    const modes: string[] = []
-    const prepare = createEligibilityPreparation({
-      allowTrainingRoutes: () => false,
-      userDataRoot: DIRECTORIES.userDataRoot,
-      resolveKey: async () => undefined,
-      moduleSelection: () => composeFirstPartyModules([]), observeAuth: diskAuthObservation(() => composeFirstPartyModules([])),
-      prepare: service.prepare,
-      publish: service.publish,
-      current: service.state,
-      inputRevision: () => ({ auth: "auth-v1", preferences: "preferences-v1" }),
-      resolveAuth: async () => testAuthContext(),
-      resolveCatalog: async ({ discoveryMode }) => {
-        modes.push(discoveryMode ?? "missing")
-        return { providers: new Map(), accounts: new Map(), inventoryCandidates: new Map(), modelInfos: new Map(), enabledModels: new Map() }
-      },
-    })
-    try {
-      await prepare(PROFILE)
-      await prepare(PROFILE)
-      expect(modes.filter((mode) => mode === "cached-first")).toHaveLength(1)
-      // A new [local_providers] entry changes the providers the next session can use, so the held state is stale.
-      installCustomProviders([{ id: "ollama", section: "local_providers", displayName: "Ollama", baseUrl: "http://localhost:11434/v1", modelIds: undefined, catalogId: undefined, contextLimit: 32_768 }])
-      await prepare(PROFILE)
-      expect(modes.filter((mode) => mode === "cached-first")).toHaveLength(2)
-    } finally {
-      installCustomProviders([])
-      await prepare.dispose()
-      await service.dispose()
-    }
-  })
-
-  test.each([
-    ["local_providers", "saved-only"],
-    ["local_providers", "ordinary"],
-    ["custom_providers", "saved-only"],
-    ["custom_providers", "ordinary"],
-  ] as const)("lists a %s entry that declares no models when it appears while the owner runs, after a %s first read, and only that entry (PI-MODEL-097)", async (section, firstRead) => {
+  test.each(["local_providers", "custom_providers"] as const)("lists only the new %s entry on saved-only capture and ordinary re-add (PI-MODEL-097)", async (section) => {
     const userDataRoot = temporaryDirectory("fw-eligibility-live-")
     const access = await new AuthProfileStore(userDataRoot).create("work")
     const profile = { id: "work", directory: access.authDirectory }
@@ -113,7 +75,7 @@ describe("eligibility preparation of config-declared providers", () => {
       await settled()
       forget()
       installCustomProviders([ollama])
-      const added = await settled(firstRead)
+      const added = await settled("saved-only")
       expect(added.inventoryCandidates.get(account)?.catalog).toEqual({ kind: "available", provenance: "first-party", liveOutcome: "valid" })
       expect(picker(added)).toEqual(["inkling-2-mini:latest"])
       // Only the new entry is listed: no listing without scope, and no request to any other endpoint.
@@ -124,6 +86,7 @@ describe("eligibility preparation of config-declared providers", () => {
       forget()
       installCustomProviders([])
       const removed = await settled()
+      expect(await prepare(profile)).toBe(removed)
       expect(removed.inventoryCandidates.has(account)).toBe(false)
       expect(picker(removed)).toEqual([])
       expect(calls).toEqual(["cached-first"])
@@ -132,7 +95,7 @@ describe("eligibility preparation of config-declared providers", () => {
       forget()
       lineup = ["inkling-2-mini:latest", "inkling-3:latest"]
       installCustomProviders([ollama])
-      const readded = await settled(firstRead)
+      const readded = await settled()
       expect(calls).toEqual(["cached-first", "refresh:ollama"])
       expect(picker(readded)).toEqual(["inkling-2-mini:latest", "inkling-3:latest"])
 

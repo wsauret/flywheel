@@ -128,7 +128,7 @@ describe("runHeadlessTask ownership", () => {
     expect(generationHolders(projectRoot)).toEqual([])
   })
 
-  test("closes its owned event store after the runner settles", async () => {
+  test("drains disposal events and closes the store after the runner settles", async () => {
     const projectRoot = testDirectories(directory("headless-owned-store-")).projectRoot
     const dbFile = resolveEventStoreDbFile(projectRoot)
     const order: string[] = []
@@ -145,7 +145,15 @@ describe("runHeadlessTask ownership", () => {
           send() {}, abort() {},
           done: Promise.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "completed" as const } }).then((value) => { order.push("runner settled"); return value }),
         })),
+        connectEventBus: (bus) => {
+          const dispose = bus.dispose.bind(bus)
+          bus.dispose = async () => {
+            createEmit(bus)("agent.error.observed", { sessionId: "late", data: { message: "delivered during disposal" } })
+            await dispose()
+          }
+        },
       })
+      expect(result.error).toBeUndefined()
       expect(result.completed).toBe(true)
       expect(order.at(-1)).toBe("event store closed")
       expect(order.indexOf("runner settled")).toBeGreaterThan(-1)
@@ -157,32 +165,8 @@ describe("runHeadlessTask ownership", () => {
     const store = createSqliteEventStore(dbFile)
     try {
       if (!result?.sessionId) throw new Error("task did not publish a session")
-      expect(await readSessionMetadata(asAsyncEventReadSurface(store), result.sessionId)).toMatchObject({ kind: "chat", lifecycleState: "inactive" })
-    } finally {
-      store.close()
-    }
-  })
-
-  test("drains runtime events delivered during disposal before the session writer closes", async () => {
-    const projectRoot = directory("headless-dispose-order-")
-    const result = await runHeadlessTask("work", {
-      modelsClient: fakeModelsClient, directories: testDirectories(projectRoot), launcher, printErrorsToStderr: false,
-      prepareWorkflowDeps: async () => makeWorkflowDeps(completedAgent),
-      connectEventBus: (bus) => {
-        const dispose = bus.dispose.bind(bus)
-        bus.dispose = async () => {
-          createEmit(bus)("agent.error.observed", { sessionId: "late", data: { message: "delivered during disposal" } })
-          await dispose()
-        }
-      },
-    })
-    expect(result.error).toBeUndefined()
-    expect(result.completed).toBe(true)
-    const store = createSqliteEventStore(resolveEventStoreDbFile(testDirectories(projectRoot).projectRoot))
-    try {
-      if (!result.sessionId) throw new Error("task did not publish a session")
       expect(store.read({ sessionId: result.sessionId, types: ["agent.error.observed"] }).map((fact) => fact.payload)).toEqual([{ data: { message: "delivered during disposal" } }])
-      expect(await readSessionMetadata(asAsyncEventReadSurface(store), result.sessionId)).toMatchObject({ lifecycleState: "inactive" })
+      expect(await readSessionMetadata(asAsyncEventReadSurface(store), result.sessionId)).toMatchObject({ kind: "chat", lifecycleState: "inactive" })
     } finally {
       store.close()
     }

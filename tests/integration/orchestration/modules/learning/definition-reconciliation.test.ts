@@ -79,43 +79,32 @@ function owned(...dirs: string[]): SkillStoreRoot[] {
 }
 
 describe("watchDefinitionRoots", () => {
-  it("creates every owned store so a first skill install or write is observable", () => {
+  it("creates only owned stores and publishes new revisions on skill install and removal", async () => {
     const projectRoot = join(caseDir, "project-skills");
     expect(existsSync(projectRoot)).toBe(false);
     expect(existsSync(ownedRoot)).toBe(false);
 
-    startWatcher(() => {}, [...owned(projectRoot, ownedRoot), { dir: sharedRoot, owned: false, reach: "global" }]);
+    let reloads = 0;
+    startWatcher(() => { reloads += 1 }, [...owned(projectRoot, ownedRoot), { dir: sharedRoot, owned: false, reach: "global" }]);
 
     expect(existsSync(projectRoot)).toBe(true);
     expect(existsSync(ownedRoot)).toBe(true);
     // The shared root belongs to other harnesses; absence must not create it.
     expect(existsSync(sharedRoot)).toBe(false);
-  });
-
-  it("reloads the live skill registry when a skill is added and removed", async () => {
-    let reloads = 0;
-    startWatcher(() => { reloads += 1 }, [...owned(ownedRoot), { dir: sharedRoot, owned: false, reach: "global" }]);
+    const before = installed();
 
     writeSkill(ownedRoot, "watched-probe", "Watched probe");
     await waitFor("the added skill", () => installed().skills.has("watched-probe"));
-    expect(installed().skills.get("watched-probe")?.trigger).toBe("Watched probe");
+    const added = installed();
+    expect(added.skills.get("watched-probe")?.trigger).toBe("Watched probe");
     expect(reloads).toBeGreaterThan(0);
+    expect(added.revision).toBeGreaterThan(before.revision);
+    expect(before.skills.has("watched-probe")).toBe(false);
 
     rmSync(join(ownedRoot, "watched-probe"), { recursive: true, force: true });
     await waitFor("the removed skill", () => !installed().skills.has("watched-probe"));
-  });
-
-  it("publishes each reload as a whole new revision", async () => {
-    startWatcher(() => {}, owned(ownedRoot));
-    const before = installed();
-
-    writeSkill(ownedRoot, "revision-probe", "Revision probe");
-    await waitFor("the added skill", () => installed().skills.has("revision-probe"));
-
-    const after = installed();
-    expect(after.revision).toBeGreaterThan(before.revision);
-    // The revision a caller already holds never changes under it.
-    expect(before.skills.has("revision-probe")).toBe(false);
+    expect(installed().revision).toBeGreaterThan(added.revision);
+    expect(added.skills.has("watched-probe")).toBe(true);
   });
 
   it("keeps the valid skills when a malformed package is installed", async () => {
@@ -158,7 +147,7 @@ describe("watchDefinitionRoots", () => {
     await waitFor("the shared-root skill", () => installed().skills.has("shared-probe"));
   });
 
-  it("coalesces a burst of file events into one reload", async () => {
+  it("coalesces a burst of file events into fewer reloads", async () => {
     let reloads = 0;
     startWatcher(() => { reloads += 1 }, owned(ownedRoot));
 
@@ -170,26 +159,31 @@ describe("watchDefinitionRoots", () => {
     expect(reloads).toBeLessThan(5);
   });
 
-  it("awaits each debounced reload callback before starting the next revision", async () => {
+  it("waits for a watched reload callback before starting a requested reload", async () => {
     const events: string[] = [];
     let calls = 0;
-    let release: (() => void) | undefined;
+    const gate = Promise.withResolvers<void>();
     startWatcher(async () => {
       calls += 1;
       const call = calls;
       events.push(`callback-${call}-start`);
-      if (call === 1) await new Promise<void>((resolve) => { release = resolve; });
+      if (call === 1) await gate.promise;
       events.push(`callback-${call}-end`);
     }, owned(ownedRoot));
 
     writeSkill(ownedRoot, "ordered-probe", "Ordered probe");
-    await waitFor("the callback to start", () => events.includes("callback-1-start"));
-    expect(installed().skills.has("ordered-probe")).toBe(true);
-    expect(events).toEqual(["callback-1-start"]);
-    release?.();
-    await waitFor("the callback to settle", () => events.includes("callback-1-end"));
-    const secondStart = events.indexOf("callback-2-start");
-    expect(secondStart === -1 || secondStart > events.indexOf("callback-1-end")).toBe(true);
+    let next: Promise<unknown> | undefined;
+    try {
+      await waitFor("the callback to start", () => events.includes("callback-1-start"));
+      expect(installed().skills.has("ordered-probe")).toBe(true);
+      next = watcher?.reloadNow();
+      await Bun.sleep(0);
+      expect(events).toEqual(["callback-1-start"]);
+    } finally {
+      gate.resolve();
+    }
+    await next;
+    expect(events.slice(0, 4)).toEqual(["callback-1-start", "callback-1-end", "callback-2-start", "callback-2-end"]);
   });
 
   it("stops reloading after dispose", async () => {

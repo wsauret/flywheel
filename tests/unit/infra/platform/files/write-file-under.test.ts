@@ -35,11 +35,14 @@ function temporaries(dir: string): string[] {
 }
 
 describe("writeFileUnder", () => {
-  it("publishes a file and creates its directories privately", () => {
+  it("creates private directories and publishes a file and its replacement", () => {
     writeFileUnder(base, "nested/store/note.md", "kept", { privateDirectories: true });
 
     expect(readFileSync(join(base, "nested", "store", "note.md"), "utf8")).toBe("kept");
     expect(temporaries(join(base, "nested", "store"))).toEqual([]);
+
+    writeFileUnder(base, "nested/store/note.md", "second");
+    expect(readFileSync(join(base, "nested", "store", "note.md"), "utf8")).toBe("second");
   });
 
   it("removes the temporary entry when the publication cannot land", () => {
@@ -102,25 +105,17 @@ describe("requireContainedDirectory", () => {
 });
 
 describe("removeTreeUnder", () => {
-  it("removes a tree below the base and reports absence as success", () => {
-    mkdirSync(join(base, "tree", "inner"), { recursive: true });
-    writeFileSync(join(base, "tree", "inner", "note.md"), "gone");
-
-    removeTreeUnder(base, "tree");
-    removeTreeUnder(base, "tree");
-
-    expect(readdirSync(base)).toEqual([]);
-  });
-
-  it("unlinks a symlink inside the tree instead of deleting what it points at", () => {
+  it("removes a tree idempotently without following its symlinks", () => {
     const outside = mkdtempSync(join(tmpdir(), "flywheel-remove-outside-"));
     try {
       writeFileSync(join(outside, "note.md"), "outside secret");
-      mkdirSync(join(base, "tree"), { recursive: true });
+      mkdirSync(join(base, "tree", "inner"), { recursive: true });
+      writeFileSync(join(base, "tree", "inner", "note.md"), "gone");
       symlinkSync(outside, join(base, "tree", "linked"));
 
       removeTreeUnder(base, "tree");
-
+      expect(readdirSync(base)).toEqual([]);
+      removeTreeUnder(base, "tree");
       expect(readdirSync(base)).toEqual([]);
       expect(readFileSync(join(outside, "note.md"), "utf8")).toBe("outside secret");
     } finally {
@@ -128,7 +123,7 @@ describe("removeTreeUnder", () => {
     }
   });
 
-  it("refuses a tree whose own name is a symlink and deletes nothing through it", () => {
+  it("unlinks a tree's own symlink without deleting its target", () => {
     const outside = mkdtempSync(join(tmpdir(), "flywheel-remove-outside-"));
     try {
       writeFileSync(join(outside, "note.md"), "outside secret");
@@ -168,17 +163,14 @@ describe("relative path boundaries", () => {
     for (const invalid of ["", "/absolute", "nested//store", "nested/./store", "nested/../store"]) {
       expect(() => directoryComponents(invalid)).toThrow();
     }
-    expect(() => writeFileUnder(base, "folder\\name", "rejected")).toThrow("plain relative POSIX path");
   });
 
-  it("creates private directory trees and publishes replacements", () => {
+  it("creates private directory trees", () => {
     ensureDirectoryUnder(base, "nested/store", { privateDirectories: true });
     if (POSIX_FILE_MODES) expect((lstatSync(join(base, "nested")).mode & 0o777)).toBe(0o700);
     if (POSIX_FILE_MODES) expect((lstatSync(join(base, "nested", "store")).mode & 0o777)).toBe(0o700);
 
-    writeFileUnder(base, "nested/store/note.md", "first");
-    writeFileUnder(base, "nested/store/note.md", "second");
-    expect(readFileSync(join(base, "nested", "store", "note.md"), "utf8")).toBe("second");
+    expect(readdirSync(join(base, "nested", "store"))).toEqual([]);
   });
 });
 
@@ -199,7 +191,7 @@ describe("one-shot file removal", () => {
 
   it("rejects backslash separators at the path wrapper boundary", () => {
     writeFileUnder(base, "folder/name.md", "nested");
-    expect(() => writeFileUnder(base, "folder\\name.md", "not accepted by path wrapper")).toThrow();
+    expect(() => writeFileUnder(base, "folder\\name.md", "not accepted by path wrapper")).toThrow("plain relative POSIX path");
     expect(readFileUnder(base, "folder/name.md", { maxBytes: 64 })?.toString("utf8")).toBe("nested");
   });
 });

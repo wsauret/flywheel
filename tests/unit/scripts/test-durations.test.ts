@@ -14,7 +14,7 @@ const file = (path: string) => join(ROOT, ...path.split("/"));
 describe("finishedFileDurations", () => {
   // A band that the hang guard killed still measures what it finished, so
   // the next run plans from those files instead of by size again.
-  it("keys each finished file by its POSIX path and leaves out the file a killed band was still running", () => {
+  it("records the last three samples by POSIX path, retaining stalled files and dropping removed files", () => {
     const timings = [
       { file: join("tests", "unit", "a.test.ts"), elapsedMs: 504.342, running: false },
       { file: "tests/unit/b & c.test.ts", elapsedMs: 1_250, running: false },
@@ -23,8 +23,9 @@ describe("finishedFileDurations", () => {
     const measured = finishedFileDurations(timings, ROOT);
     expect(measured).toEqual(new Map([["tests/unit/a.test.ts", 504], ["tests/unit/b & c.test.ts", 1_250]]));
     const files = [file("tests/unit/a.test.ts"), file("tests/unit/b & c.test.ts"), file("tests/unit/stalled.test.ts")];
-    expect(recordDurations(new Map([["tests/unit/stalled.test.ts", [700]]]), measured, files, ROOT)).toEqual(new Map([
-      ["tests/unit/a.test.ts", [504]],
+    const record = new Map([["tests/unit/a.test.ts", [100, 110, 120]], ["tests/unit/stalled.test.ts", [700]], ["tests/unit/removed.test.ts", [300]]]);
+    expect(recordDurations(record, measured, files, ROOT)).toEqual(new Map([
+      ["tests/unit/a.test.ts", [110, 120, 504]],
       ["tests/unit/b & c.test.ts", [1_250]],
       ["tests/unit/stalled.test.ts", [700]],
     ]));
@@ -32,19 +33,12 @@ describe("finishedFileDurations", () => {
 });
 
 describe("bandWeight", () => {
-  it("weighs a measured file by its duration and an unmeasured one by its size at the measured rate", () => {
-    const files = [file("tests/unit/slow.test.ts"), file("tests/unit/fast.test.ts"), file("tests/unit/new.test.ts")];
-    const sizes = new Map([[files[0]!, 1_000], [files[1]!, 3_000], [files[2]!, 2_000]]);
-    // Two measured files: 4,000 bytes ran in 2,000 ms, so 0.5 ms per byte.
-    const weight = bandWeight(files, new Map([["tests/unit/slow.test.ts", [1_800]], ["tests/unit/fast.test.ts", [200]]]), ROOT, (path) => sizes.get(path)!);
-    expect(files.map(weight)).toEqual([1_800, 200, 1_000]);
-  });
-
-  // One stalled run must not move a file's work to another band.
-  it("weighs a file by the lower median of its runs, so one stalled run does not count", () => {
-    const files = [file("tests/unit/three.test.ts"), file("tests/unit/two.test.ts")];
-    const weight = bandWeight(files, new Map([["tests/unit/three.test.ts", [300, 8_000, 320]], ["tests/unit/two.test.ts", [6_000, 400]]]), ROOT, () => 1);
-    expect(files.map(weight)).toEqual([320, 400]);
+  it("uses lower median durations for measured files and their combined rate for new files", () => {
+    const files = [file("tests/unit/slow.test.ts"), file("tests/unit/fast.test.ts"), file("tests/unit/once.test.ts"), file("tests/unit/new.test.ts")];
+    const sizes = new Map([[files[0]!, 1_000], [files[1]!, 2_000], [files[2]!, 1_000], [files[3]!, 2_000]]);
+    // Three measured files: 4,000 bytes ran in 2,000 ms, so 0.5 ms per byte.
+    const weight = bandWeight(files, new Map([["tests/unit/slow.test.ts", [1_400, 8_000, 1_500]], ["tests/unit/fast.test.ts", [6_000, 200]], ["tests/unit/once.test.ts", [300]]]), ROOT, (path) => sizes.get(path)!);
+    expect(files.map(weight)).toEqual([1_500, 200, 300, 1_000]);
   });
 
   it("weighs every file by its size when no file of the suite was measured", () => {
@@ -68,13 +62,6 @@ describe("recordDurations", () => {
       ["tests/unit/a.test.ts", [100, 125]],
       ["tests/unit/b.test.ts", [300, 310]],
     ]));
-  });
-
-  it("adds measured runs to the last three, keeps unmeasured files, and drops files the suite no longer has", () => {
-    const files = [file("tests/unit/a.test.ts"), file("tests/unit/b.test.ts"), file("tests/unit/c.test.ts")];
-    const record = new Map([["tests/unit/a.test.ts", [100, 110, 120]], ["tests/unit/b.test.ts", [200]], ["tests/unit/removed.test.ts", [300]]]);
-    const measured = new Map([["tests/unit/a.test.ts", 150], ["tests/unit/c.test.ts", 50]]);
-    expect(recordDurations(record, measured, files, ROOT)).toEqual(new Map([["tests/unit/a.test.ts", [110, 120, 150]], ["tests/unit/b.test.ts", [200]], ["tests/unit/c.test.ts", [50]]]));
   });
 });
 

@@ -1,28 +1,39 @@
 import { describe, expect, it } from "bun:test";
 import { join } from "node:path";
 import { createContextAccumulator } from "../../../../../src/workflows/context-bundle/context.js";
-import { assembleAgentPrompt } from "../../../../../src/workflows/context-bundle/prompt-assembly.js";
-import { renderWorkflowRequestSection } from "../../../../../src/workflows/context-bundle/workflow-request.js";
-import { CONTEXT_FILE_THRESHOLD_BYTES, contextFilesLocation, INLINE_SECTIONS, type ContextFile } from "../../../../../src/workflows/context-bundle/context-files.js";
+import { CONTEXT_FILE_THRESHOLD_BYTES, contextFilesLocation, type ContextFile } from "../../../../../src/workflows/context-bundle/context-files.js";
 import type { AttemptRow } from "../../../../../src/workflows/view/types.js";
 import type { CapabilityCheck } from "../../../../../src/infra/definitions/capability-text.js";
 import { createAttemptExecutor, type AttemptExecutorDeps } from "../../../../../src/workflows/vm/host/attempt-runner.js";
 import { testResolvedAgent } from "../../../../helpers/skill-fixtures.js";
-import { attempt, binding, committedControl, completed, deps, run, skills, workSkill } from "../attempt-runner-test-support.js";
+import { attempt, binding, committedControl, completed, deps, run, workSkill } from "../attempt-runner-test-support.js";
 import { EVERY_CAPABILITY, UNWRITTEN_SCRATCH } from "../../../../helpers/attempt-brief.js";
 
 /** The check of an agent that may call every tool except bash. */
 const withoutBash: CapabilityCheck = (term) => term !== "bash";
 
 describe("attempt runner prompt parity", () => {
-  it("assembles an inline brief through the canonical prompt builder", async () => {
+  it("builds a retry brief from one context snapshot and passes inherited intent separately", async () => {
     let seenAttempt: AttemptRow | undefined;
     let seenPrompt: { userPrompt: string; task: string; contextFiles?: readonly ContextFile[] } | undefined;
+    let contextReads = 0;
+    let inheritedIntent: string | undefined;
+    const accumulator = createContextAccumulator();
+    accumulator.seedInput({ workflowDefinitionId: "workflow", userRequest: "Implement secure login.", inheritedIntent: "Preserve exact approved intent.", timestamp: 1 });
+
     const outcome = await run({
-      worker: async (row, brief) => {
+      earlierCheckpoint: async () => { throw new Error("only a continuation reads a checkpoint"); },
+      worker: async (row, brief, _signal, _conversationId, _onToolUses, intent) => {
+        inheritedIntent = intent;
         seenAttempt = row;
         seenPrompt = await brief(EVERY_CAPABILITY, UNWRITTEN_SCRATCH);
         return completed();
+      },
+      context: {
+        getContext: async () => {
+          contextReads += 1;
+          return accumulator.getContext();
+        },
       },
     });
     const expectedAttempt: AttemptRow = {
@@ -38,43 +49,18 @@ describe("attempt runner prompt parity", () => {
       item: attempt.item,
       lastConversationId: "conversation-1",
     };
-    const expected = assembleAgentPrompt({
-      capabilities: () => true,
-      attempt: expectedAttempt,
-      agent: binding,
-      contextBundle: renderWorkflowRequestSection({ original: "Implement secure login.", addenda: [] }, INLINE_SECTIONS),
-      skills,
-    });
 
+    expect(outcome.kind).toBe("success");
     expect(seenAttempt).toEqual(expectedAttempt);
-    expect(seenPrompt).toEqual({ userPrompt: expected.userPrompt, task: expected.task, contextFiles: [] });
-    expect(outcome).toMatchObject({ kind: "success" });
-  });
-
-  it("carries inherited intent separately from one accumulated context snapshot per attempt", async () => {
-    let contextReads = 0;
-    let inheritedIntent: string | undefined;
-    let userPrompt: string | undefined;
-    const accumulator = createContextAccumulator();
-    accumulator.seedInput({ workflowDefinitionId: "workflow", userRequest: "Implement secure login.", inheritedIntent: "Preserve exact approved intent.", timestamp: 1 });
-
-    await run({
-      worker: async (_row, brief, _signal, _conversationId, _onToolUses, intent) => {
-        inheritedIntent = intent;
-        ({ userPrompt } = await brief(EVERY_CAPABILITY, UNWRITTEN_SCRATCH));
-        return completed();
-      },
-      context: {
-        getContext: async () => {
-          contextReads += 1;
-          return accumulator.getContext();
-        },
-      },
-    });
-
+    expect(seenPrompt?.contextFiles).toEqual([]);
+    expect(seenPrompt?.userPrompt).toContain("Retry 2: prior: Fix the failing assertion.");
+    expect(seenPrompt?.userPrompt).toContain('"id": "phase-2"');
+    expect(seenPrompt?.userPrompt).toContain("Implement secure login.");
+    expect(seenPrompt?.userPrompt).not.toContain("## Your Earlier Attempt");
+    expect(seenPrompt?.task).toEqual(`Perform the work.\n\n${binding.output.instructions(true)}`);
     expect(contextReads).toBe(1);
     expect(inheritedIntent).toBe("Preserve exact approved intent.");
-    expect(userPrompt).not.toContain("Preserve exact approved intent.");
+    expect(seenPrompt?.userPrompt).not.toContain("Preserve exact approved intent.");
   });
 
   // Launch images reach every agent of the run, also one that starts after an earlier agent handed off (PI-INTERACTION-193).
@@ -101,12 +87,13 @@ describe("attempt runner prompt parity", () => {
 
   it("gives an overflow continuation the latest checkpoint and the file edits of its earlier conversations", async () => {
     let userPrompt = "";
+    let task = "";
     const checkpointReads: string[] = [];
     const checkpointChecks: CapabilityCheck[] = [];
     const evidenceReads: (readonly string[])[] = [];
     const continuation = { ...attempt, provenance: { _tag: "continuation", reason: "overflow", sourceConversationId: null, chargeAttemptId: "attempt-0" } } as const;
     const runner = createAttemptExecutor(deps({
-      worker: async (_row, brief) => { ({ userPrompt } = await brief(withoutBash, UNWRITTEN_SCRATCH)); return completed(); },
+      worker: async (_row, brief) => { ({ task, userPrompt } = await brief(withoutBash, UNWRITTEN_SCRATCH)); return completed(); },
       earlierCheckpoint: async (conversationId, capabilities) => { checkpointReads.push(conversationId); checkpointChecks.push(capabilities); return "# Next step\n\nFinish the migration."; },
       buildArtifactContext: async (writers) => { evidenceReads.push(...writers.map(({ conversationIds }) => conversationIds)); return { fileEdits: "### File Edits by Agent \"Work\"\n\nedits", currentFiles: null }; },
     }));
@@ -115,6 +102,7 @@ describe("attempt runner prompt parity", () => {
       conversationsOf: async (attemptId) => attemptId === continuation.attemptId ? ["first", "second", "conversation-1"] : [],
     });
 
+    expect(task).toEndWith(binding.output.instructions(false));
     expect(checkpointReads).toEqual(["second"]);
     // The earlier checkpoint renders for the agent that reads it.
     expect(checkpointChecks).toEqual([withoutBash]);
@@ -125,9 +113,6 @@ describe("attempt runner prompt parity", () => {
       "# Next step\n\nFinish the migration.",
       "## File Edits\n\n### File Edits by Agent \"Work\"\n\nedits",
     ].join("\n\n"));
-
-    await run({ worker: async (_row, brief) => { ({ userPrompt } = await brief(EVERY_CAPABILITY, UNWRITTEN_SCRATCH)); return completed(); }, earlierCheckpoint: async () => { throw new Error("only a continuation reads a checkpoint"); } });
-    expect(userPrompt).not.toContain("## Your Earlier Attempt");
   });
 
   // The large earlier file edits of an overflow continuation reach the agent as a file too (PI-AGENT-152).
@@ -173,14 +158,6 @@ describe("attempt runner prompt parity", () => {
     await brief((term) => !["read", "search", "bash"].includes(term));
     expect(briefs[2]).toMatchObject({ contextFiles: [] });
     expect(briefs[2]?.userPrompt).toContain(`### Summary\n${"p".repeat(CONTEXT_FILE_THRESHOLD_BYTES)}`);
-  });
-
-  it("renders the postamble for the agent's own check", async () => {
-    let task = "";
-    await run({ worker: async (_row, brief) => { ({ task } = await brief(withoutBash, UNWRITTEN_SCRATCH)); return completed(); } });
-    expect(task.endsWith(binding.output.instructions(false))).toBe(true);
-    await run({ worker: async (_row, brief) => { ({ task } = await brief(EVERY_CAPABILITY, UNWRITTEN_SCRATCH)); return completed(); } });
-    expect(task.endsWith(binding.output.instructions(true))).toBe(true);
   });
 
   it("fails an agent that must cite commands, without bash, when its brief composes", async () => {

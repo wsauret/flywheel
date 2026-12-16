@@ -12,31 +12,6 @@ const account = { kind: "subscription", providerId: "github_copilot", instanceId
 const models: ResolvedProviderModels = { catalog: new Set(["gpt-5"]), curatedDefault: new Set(["gpt-5"]), enabled: new Set(), disabled: new Set(), effective: new Set(["gpt-5"]) }
 
 describe("catalog settlement", () => {
-  test("accepts a usable exact-account inventory when every model is deselected", async () => {
-    const settle = createCatalogSettlement({
-      userDataRoot: "/scratch/catalog-settlement",
-      resolveKey: async () => Redacted.make("key"),
-      moduleSelection: composeFirstPartyModules,
-      resolveAuth: async () => testAuthContext(),
-      resolveCatalog: async () => ({
-        providers: new Map([["github_copilot", models]]),
-        accounts: new Map([[accessProviderAccountKey(account), models]]),
-        inventoryCandidates: new Map([[accessProviderAccountKey(account), {
-          candidate: account,
-          configured: true,
-          currentConnection: true,
-          enabledOfferings: new Map(),
-          inventoryOfferings: new Map([["gpt-5", []]]),
-          outcome: { kind: "catalog", rows: [], provenance: "first-party", liveOutcome: "valid" },
-        }]]),
-        modelInfos: new Map(),
-        enabledModels: new Map(),
-      }),
-    })
-
-    await expect(settle(account, "/scratch/auth")).resolves.toBeUndefined()
-  })
-
   test("settles a web-search credential without listing a model catalog", async () => {
     const settle = createCatalogSettlement({
       userDataRoot: "/scratch/catalog-settlement",
@@ -49,7 +24,7 @@ describe("catalog settlement", () => {
     await expect(settle({ kind: "singleton", providerId: "exa" }, "/scratch/auth")).resolves.toBeUndefined()
   })
 
-  test("requires the canonical exact account to be configured, current, and catalog-available", async () => {
+  test("rejects an unavailable catalog despite cached models for the exact account", async () => {
     const settle = createCatalogSettlement({
       userDataRoot: "/scratch/catalog-settlement",
       resolveKey: async () => Redacted.make("key"),
@@ -76,7 +51,7 @@ describe("catalog settlement", () => {
 
   // A listing contacts every provider its context names and can refresh an
   // expired OAuth token, so a login must not list the accounts it did not touch.
-  test("lists only the account that logged in and writes no model preferences", async () => {
+  test("settles only the account that logged in even when no model is enabled, without writing preferences", async () => {
     const oauth = (instanceId: string): CapturedSubscriptionCredential => ({ instanceId, credential: { type: "oauth", access: Redacted.make("access"), refresh: Redacted.make("refresh"), expires: 0 } })
     const profile: AuthContext = {
       ...testAuthContext({ oauth: ["github_copilot", "supergrok"], apiKeys: { openai_api: "sk-openai" } }),
@@ -111,7 +86,7 @@ describe("catalog settlement", () => {
       },
     })
 
-    await settle(account, "/scratch/auth")
+    await expect(settle(account, "/scratch/auth")).resolves.toBeUndefined()
 
     expect(authRequests).toEqual([["github_copilot"]])
     expect(listed).toHaveLength(1)

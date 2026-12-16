@@ -4,13 +4,11 @@ import { prepareLocalTokenizer } from "../../../../../src/infra/providers/local-
 import {
   createTokenEstimationCache,
   estimateConversationTokens,
-  imageTokensForModel,
   tokenCountingPolicy,
 } from "../../../../../src/orchestration/agent-runtime/compaction/token-counter.js";
 import { createStaleToolResultMasker } from "../../../../../src/orchestration/agent-runtime/compaction/stale-tool-result-masker.js";
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js";
 
-const IMAGE_TOKEN_ESTIMATE = imageTokensForModel("anthropic");
 /** The character heuristic of a model with no local tokenizer. */
 const HEURISTIC = tokenCountingPolicy("unmapped-model", "anthropic");
 
@@ -19,17 +17,18 @@ beforeAll(async () => {
 });
 
 describe("token estimation", () => {
-  test("the estimate for a history equals the sum of per-message estimates under one policy, as before", () => {
+  test("counts user, assistant and tool text separately under the selected policy", () => {
     const history: ConversationMessage[] = [
-      { kind: "user", content: "abcd" }, // 4 chars -> 1 token
-      { kind: "assistant", content: "efghijkl" }, // 8 chars -> 2 tokens
-      { kind: "toolResult", toolUseId: "tool", content: [{ type: "text", text: "mnopqrstuvwx" }] }, // 12 chars -> 3 tokens
+      { kind: "user", content: "hello" },
+      { kind: "assistant", content: "world" },
+      { kind: "toolResult", toolUseId: "tool", content: [{ type: "text", text: "test" }] },
     ];
-    expect(estimateConversationTokens(history, HEURISTIC)).toBe(6);
-    for (const policy of [HEURISTIC, tokenCountingPolicy("gpt-5.4", "openai")]) {
-      const perMessage = history.reduce((total, message) => total + estimateConversationTokens([message], policy), 0);
-      expect(estimateConversationTokens(history, policy, createTokenEstimationCache())).toBe(perMessage);
-    }
+    const heuristic = tokenCountingPolicy("unmapped-model", "openai");
+    const local = tokenCountingPolicy("gpt-5.4", "openai");
+    expect(heuristic.identity).toBe("heuristic:openai");
+    expect(local.identity).toBe("local:O200kBase");
+    expect(estimateConversationTokens(history, heuristic)).toBe(5);
+    expect(estimateConversationTokens(history, local)).toBe(3);
   });
 
   test("caches immutable message costs across appends and recalculates replaced or masked messages", () => {
@@ -65,49 +64,23 @@ describe("token estimation", () => {
     }
   });
 
-  test("a tool result image part costs exactly IMAGE_TOKEN_ESTIMATE regardless of base64 length", () => {
-    const longData = "A".repeat(100_000);
-    expect(estimateConversationTokens([
-      { kind: "toolResult", toolUseId: "tool", content: [{ type: "image", mediaType: "image/png", data: longData }] },
-    ], HEURISTIC)).toBe(IMAGE_TOKEN_ESTIMATE);
-  });
-
-  test("a tool result with mixed parts sums text chars and image estimate", () => {
+  test("counts tool text and a fixed image cost instead of base64 length", () => {
     expect(estimateConversationTokens([{ kind: "toolResult", toolUseId: "tool", content: [
-      { type: "text", text: "abcdefgh" }, // 8 chars -> contributes 8 chars
-      { type: "image", mediaType: "image/png", data: "Z".repeat(50_000) }, // contributes IMAGE_TOKEN_ESTIMATE * 4 chars
-    ] }], HEURISTIC)).toBe(Math.ceil((8 + IMAGE_TOKEN_ESTIMATE * 4) / 4));
-  });
-
-  test("counts inline image blocks at the provider image policy regardless of base64 length", () => {
-    const imageData = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYA"; // 36 chars
-    expect(estimateConversationTokens([{
-      kind: "user",
-      content: [{ type: "image", mediaType: "image/png", data: imageData }],
-    }], HEURISTIC)).toBe(IMAGE_TOKEN_ESTIMATE);
-  });
-
-  test("identifies mapped local tokenizers and preserves the exact heuristic fallback", () => {
-    const local = tokenCountingPolicy("gpt-5.4", "openai");
-    const heuristic = tokenCountingPolicy("unmapped-model", "openai");
-
-    expect(local.identity).toBe("local:O200kBase");
-    expect(heuristic.identity).toBe("heuristic:openai");
-    expect(heuristic.countText("12345")).toBe(2);
+      { type: "text", text: "abcdefgh" },
+      { type: "image", mediaType: "image/png", data: "Z".repeat(50_000) },
+    ] }], HEURISTIC)).toBe(1_568 + 2);
   });
 
   test("uses one catalog-resolved Claude identity for text while retaining the serving family's image cost", () => {
     const copilot = tokenCountingPolicy("claude-fable-5.1", "anthropic", "ClaudeV5");
-    const direct = tokenCountingPolicy("claude-fable-5.1", "anthropic", "ClaudeV5");
     const alternateFamily = tokenCountingPolicy("claude-fable-5.1", "openai", "ClaudeV5");
 
     expect(copilot.identity).toBe("local:ClaudeV5");
-    expect(direct.countText("A stable canonical request")).toBe(copilot.countText("A stable canonical request"));
     expect(alternateFamily.identity).toBe(copilot.identity);
-    expect(alternateFamily.imageTokens).toBe(imageTokensForModel("openai"));
-    expect(copilot.imageTokens).toBe(imageTokensForModel("anthropic"));
+    expect(alternateFamily.imageTokens).toBe(765);
+    expect(copilot.imageTokens).toBe(1_568);
     // Chat Completions keeps the image estimate that it had as part of the openai family.
-    expect(tokenCountingPolicy("claude-fable-5.1", "chat-completions", "ClaudeV5").imageTokens).toBe(imageTokensForModel("openai"));
+    expect(tokenCountingPolicy("claude-fable-5.1", "chat-completions", "ClaudeV5").imageTokens).toBe(765);
   });
 
   test("counts replayed thinking text locally while excluding opaque reasoning", () => {
@@ -162,12 +135,13 @@ describe("token estimation", () => {
     const reported: ConversationMessage = { ...visible, reasoningTokens: 4_716 };
     const visibleTokens = estimateConversationTokens([visible], replaying);
 
-    expect(estimateConversationTokens([reported], replaying)).toBe(visibleTokens + 4_716);
+    const cache = createTokenEstimationCache();
+    expect(estimateConversationTokens([reported], replaying, cache)).toBe(visibleTokens + 4_716);
     // Another model or access provider receives the thinking as text, not as the opaque replay.
     expect(estimateConversationTokens([reported], tokenCountingPolicy("claude-opus-5-5", "anthropic", "ClaudeV5", { accessProvider: "anthropic_api", model: "claude-opus-5-5" }))).toBe(
       estimateConversationTokens([visible], tokenCountingPolicy("claude-opus-5-5", "anthropic", "ClaudeV5", { accessProvider: "anthropic_api", model: "claude-opus-5-5" })),
     );
-    expect(estimateConversationTokens([reported], tokenCountingPolicy("claude-sonnet-5-5", "anthropic", "ClaudeV5Sonnet", { accessProvider: "github_copilot", model: "claude-sonnet-5-5" }))).toBe(visibleTokens);
+    expect(estimateConversationTokens([reported], tokenCountingPolicy("claude-sonnet-5-5", "anthropic", "ClaudeV5Sonnet", { accessProvider: "github_copilot", model: "claude-sonnet-5-5" }), cache)).toBe(visibleTokens);
     // A message whose reasoning blocks were not kept re-sends no reasoning.
     expect(estimateConversationTokens([{ ...reported, content: [toolUse] }], replaying)).toBe(
       estimateConversationTokens([{ ...visible, content: [toolUse] }], replaying),
@@ -175,10 +149,6 @@ describe("token estimation", () => {
     // Visible thinking text that the report covers counts once.
     const readable: ConversationMessage = { ...visible, content: [{ type: "thinking", thinking: "a readable chain", signature: "sig" }, toolUse] };
     expect(estimateConversationTokens([{ ...readable, reasoningTokens: 1 }], replaying)).toBe(estimateConversationTokens([readable], replaying));
-    // One shared estimation cache keeps the replayed and the downgraded counts apart.
-    const cache = createTokenEstimationCache();
-    expect(estimateConversationTokens([reported], replaying, cache)).toBe(visibleTokens + 4_716);
-    expect(estimateConversationTokens([reported], tokenCountingPolicy("claude-sonnet-5-5", "anthropic", "ClaudeV5Sonnet", { accessProvider: "github_copilot", model: "claude-sonnet-5-5" }), cache)).toBe(visibleTokens);
   });
 
   // Remove with the conversion of Chat Completions turns stamped as OpenAI Responses turns after 2027-05-20.
@@ -239,12 +209,11 @@ describe("token estimation", () => {
       ],
     };
 
-    expect(estimateConversationTokens([message], policy)).toBe(
-      Math.ceil((3 + policy.imageTokens * 4 + "x".length + JSON.stringify({}).length) / 4),
-    );
+    // Six text characters in total, rounded once, plus the inline image.
+    expect(estimateConversationTokens([message], policy)).toBe(765 + 2);
   });
 
-  test("reuses message costs by object and policy identity", () => {
+  test("tokenizes a repeated immutable message only once", () => {
     const message: ConversationMessage = { kind: "user", content: "cached text" };
     let calls = 0;
     const cache = createTokenEstimationCache();

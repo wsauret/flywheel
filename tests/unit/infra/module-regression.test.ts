@@ -1,36 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import type { AccessProviderId } from "../../../src/infra/providers/llm/access/access-provider.js";
 import { composeFirstPartyModules } from "../../../src/orchestration/module-contract/module-composition.js";
 import { SHIPPED_MODULES } from "../../../scripts/shipped-modules.js";
 import { MODULE_IDS } from "../../../src/protocol/runtime/module-ids.js";
 import { createObserverChain } from "../../../src/orchestration/agent-runtime/loop/batch-observers.js";
+import { accessProviderRegistry } from "../../../src/orchestration/config/models/access-provider-registry.js";
 import { generateCapabilityModuleBaseline } from "./module-baseline-generator.js";
 
-import { accessProviderRegistry } from "../../../src/orchestration/config/models/access-provider-registry.js";
 const fixturePath = resolve(import.meta.dir, "../../fixtures/modules/baseline.json");
-const providerIds = accessProviderRegistry(composeFirstPartyModules()).selection.definitions.map((definition) => definition.id);
-
-function providerTripwire(provider: AccessProviderId): boolean {
-  switch (provider) {
-    case "anthropic_api":
-    case "chatgpt":
-    case "claude_agent_sdk":
-    case "deepseek":
-    case "github_copilot":
-    case "google_antigravity":
-    case "google_api":
-    case "google_vertex":
-    case "openai_api":
-    case "opencode_go":
-    case "openrouter":
-    case "supergrok":
-      return true;
-    default:
-      return false;
-  }
-}
 
 describe("capability module regression baseline", () => {
   test("matches the committed current-production manifest", async () => {
@@ -46,7 +24,11 @@ describe("capability module regression baseline", () => {
     // The vocabulary also names the development module, which only the source entry installs.
     expect(canonicalOutput).toEqual(MODULE_IDS.filter((id) => id !== "development"));
     expect(reorderedOutput).toEqual(canonicalOutput);
-    expect(providerIds.map(providerTripwire)).toEqual([true, true, true, true, true, true, true, true, true, true, true, true]);
+    const providers = accessProviderRegistry(composeFirstPartyModules()).selection.definitions;
+    expect(providers.map(({ id }) => id).sort()).toEqual([
+      "anthropic_api", "chatgpt", "claude_agent_sdk", "deepseek", "github_copilot", "google_antigravity",
+      "google_api", "google_vertex", "openai_api", "opencode_go", "openrouter", "supergrok",
+    ]);
   });
 
   test("characterizes the production workflow observer chain", async () => {

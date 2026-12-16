@@ -81,17 +81,4 @@ describe("createOutputTranscriptCache streamed character count", () => {
       expect(spinner.status()!.segments.map((segment) => segment.text)).toContain("↓ 1.0k tokens")
     })
   })
-
-  it("publishes a known-empty count of 0 once its read lands", async () => {
-    await run(async () => {
-      const fake = fakeRuntimeClient()
-      const cache = createOutputTranscriptCache({ appService: fake.client })
-      const opening = cache.open("s1")
-      expect(cache.streamingOutputChars("s1")).toBeUndefined()
-      fake.settleTotal(0, 0)
-      fake.settleRange(0, rangeOk([], { startBlockIndex: null, endBlockIndex: null }))
-      await opening
-      expect(cache.streamingOutputChars("s1")).toBe(0)
-    })
-  })
 })

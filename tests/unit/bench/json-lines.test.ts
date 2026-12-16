@@ -10,12 +10,6 @@ const temporaryDirectory = temporaryDirectories()
 
 const spies: Array<{ mockRestore(): void }> = []
 
-/** Appends one record through the typed ledger that every benchmark log writes with. */
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: any record, for a ledger that decodes with Schema.Unknown
-async function appendRecord(path: string, value: unknown): Promise<void> {
-  await createJsonLinesLedger(async () => path, Schema.Unknown, "reject").append(value)
-}
-
 afterEach(() => {
   for (const spy of spies.splice(0)) spy.mockRestore()
 })
@@ -46,26 +40,19 @@ describe("benchmark JSONL durability", () => {
     expect(new Set(campaigns).size).toBe(12)
   })
 
-  test("syncs the parent directory when a config or ledger name is created", async () => {
+  test("syncs the parent for new config and ledger names but not subsequent appends", async () => {
     const directory = temporaryDirectory("flywheel-json-lines-")
+    const ledger = createJsonLinesLedger(async () => join(directory, "runs.jsonl"), Schema.Unknown, "reject")
     const sync = spyOn(fs, "fsyncSync").mockImplementation(() => {})
     spies.push(sync)
 
     await createJsonFile(join(directory, "run-config.json"), "{}\n")
-    await appendRecord(join(directory, "runs.jsonl"), { run: 1 })
-
+    expect(sync).toHaveBeenCalledTimes(process.platform === "win32" ? 0 : 1)
+    await ledger.append({ run: 1 })
     expect(sync).toHaveBeenCalledTimes(process.platform === "win32" ? 0 : 2)
-  })
 
-  test("does not resync the parent directory for an existing ledger name", async () => {
-    const directory = temporaryDirectory("flywheel-json-lines-")
-    const ledger = join(directory, "runs.jsonl")
-    await appendRecord(ledger, { run: 1 })
-    const sync = spyOn(fs, "fsyncSync").mockImplementation(() => {})
-    spies.push(sync)
-
-    await appendRecord(ledger, { run: 2 })
-
+    sync.mockClear()
+    await ledger.append({ run: 2 })
     expect(sync).not.toHaveBeenCalled()
   })
 })

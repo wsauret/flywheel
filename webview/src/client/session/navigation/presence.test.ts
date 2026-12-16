@@ -75,21 +75,21 @@ describe("document attention", () => {
     }
   }
 
-  test("a page counts only while it shows and has focus", () => {
-    const browser = page("visible", false)
-    assert.equal(documentAttention(browser.page).present(), false)
-    browser.state.focused = true
-    assert.equal(documentAttention(browser.page).present(), true)
-    browser.state.visibilityState = "hidden"
-    assert.equal(documentAttention(browser.page).present(), false)
-  })
-
-  test("follows visibility, focus, and blur until unsubscribed", () => {
-    const desktop = page("visible", true)
-    let changes = 0
-    const stop = documentAttention(desktop.page).onChange(() => { changes += 1 })
-    for (const type of ["visibilitychange", "focus", "blur"]) desktop.fire(type)
-    assert.equal(changes, 3)
+  test("reports focus and visibility changes until unsubscribed", () => {
+    const desktop = page("visible", false)
+    const attention = documentAttention(desktop.page)
+    const changes: boolean[] = []
+    const stop = attention.onChange(() => changes.push(attention.present()))
+    assert.equal(attention.present(), false)
+    desktop.state.focused = true
+    desktop.fire("focus")
+    desktop.state.visibilityState = "hidden"
+    desktop.fire("visibilitychange")
+    desktop.state.visibilityState = "visible"
+    desktop.fire("visibilitychange")
+    desktop.state.focused = false
+    desktop.fire("blur")
+    assert.deepEqual(changes, [true, false, true, false])
     stop()
     assert.equal(desktop.listening(), 0)
   })

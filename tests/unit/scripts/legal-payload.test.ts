@@ -47,16 +47,14 @@ function fixtureRoot(): string {
 }
 
 describe("release legal payload", () => {
-  test("stages byte-identical legal payloads for every packaging family", async () => {
+  test("stages the complete legal payload byte for byte in a new destination", async () => {
     const root = mkdtempSync(join(tmpdir(), "flywheel-legal-source-"));
     try {
       for (const name of LEGAL_PAYLOAD_FILES) writeFileSync(join(root, name), new Uint8Array([0, 1, 2, name.length]));
-      for (const family of ["native", "webview", "relay", "vscode"]) {
-        const destination = join(root, "artifacts", family);
-        await stageLegalPayload(root, destination);
-        for (const name of LEGAL_PAYLOAD_FILES) {
-          expect(readFileSync(join(destination, name))).toEqual(readFileSync(join(root, name)));
-        }
+      const destination = join(root, "artifacts", "bundle");
+      await stageLegalPayload(root, destination);
+      for (const name of LEGAL_PAYLOAD_FILES) {
+        expect(readFileSync(join(destination, name))).toEqual(readFileSync(join(root, name)));
       }
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -115,26 +113,14 @@ describe("release legal payload", () => {
     }
   });
 
-  test("rejects an installed package without an exact legal source", async () => {
+  test("requires a legal source beyond package metadata and normalizes its line endings", async () => {
     const root = fixtureRoot();
     try {
       mkdirSync(join(root, "node_modules", "mystery"), { recursive: true });
       writeFileSync(join(root, "node_modules", "mystery", "package.json"), JSON.stringify({ name: "mystery", version: "1.0.0", license: "MIT" }));
       const lock = shippingLock({ mystery: "1.0.0" }, { mystery: ["mystery@1.0.0", "", {}] });
       await expect(generateNpmLicenseSections(root, lock)).rejects.toThrow("no legal file and no exact reviewed legal source");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("normalizes package legal files to repository line endings", async () => {
-    const root = fixtureRoot();
-    try {
-      mkdirSync(join(root, "node_modules", "example"), { recursive: true });
-      writeFileSync(join(root, "node_modules", "example", "package.json"), JSON.stringify({ name: "example", version: "1.0.0" }));
-      writeFileSync(join(root, "node_modules", "example", "LICENSE"), "first\r\nsecond\rthird\n");
-      const lock = shippingLock({ example: "1.0.0" }, { example: ["example@1.0.0", "", {}] });
-
+      writeFileSync(join(root, "node_modules", "mystery", "LICENSE"), "first\r\nsecond\rthird\n");
       const [section] = await generateNpmLicenseSections(root, lock);
 
       expect(section).toContain("first\nsecond\nthird\n");

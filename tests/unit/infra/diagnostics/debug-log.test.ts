@@ -31,12 +31,7 @@ function jsonlFiles(baseDir: string): string[] {
 }
 
 afterEach(async () => {
-  // Level and verbosity are process-global; restore the default so a DEBUG
-  // case cannot leak into a later test. The stream opens only at a record
-  // that passes its level, so this init writes nothing.
-  await Log.init({ dir: makeTmpDir(), level: "INFO" })
-  await DebugLog.close()
-  DebugLog.setVerbose(false)
+  await Log.closeGlobal()
   for (const root of roots) {
     fs.rmSync(root, { recursive: true, force: true })
   }
@@ -48,7 +43,7 @@ afterAll(() => {
 })
 
 describe("DebugLog sink and reader", () => {
-  it.each([1, 2, 3, 7])("decodes complete records across %i-byte reads without losing UTF-8 or the final record", (chunkSize) => {
+  it.each([1, 7])("skips malformed lines and preserves UTF-8 and an unterminated final record across %i-byte reads", (chunkSize) => {
     const file = path.join(makeTmpDir(), "chunks.jsonl")
     const expected = [
       { ts: 1, type: "log.info", payload: { text: "é中\u{1D11E}\ninside" } },
@@ -142,31 +137,6 @@ describe("DebugLog sink and reader", () => {
     }
   })
 
-  it("round-trips a record through sink and reader", async () => {
-    const baseDir = makeTmpDir()
-    await DebugLog.init({ dir: baseDir })
-
-    DebugLog.record({
-      sessionId: "session-a",
-      type: "startup.finished",
-      actor: "runner",
-      payload: { model: "test-model", turn: 3 },
-    })
-    await DebugLog.close()
-
-    const files = jsonlFiles(baseDir)
-    expect(files).toHaveLength(1)
-    const records = [...scanDebugLogFiles(files)]
-    expect(records).toHaveLength(1)
-    const record = records[0]!
-    expect(record.sessionId).toBe("session-a")
-    expect(record.type).toBe("startup.finished")
-    expect(record.actor).toBe("runner")
-    expect(record.payload).toEqual({ model: "test-model", turn: 3 })
-    expect(typeof record.ts).toBe("number")
-    expect(record.ts).toBeGreaterThan(0)
-  })
-
   it("a record is in its file when record() returns", async () => {
     // A process kill, a SIGKILL during a synchronous stall among them, must
     // not lose a record the thread already wrote, so the read below awaits
@@ -214,27 +184,17 @@ describe("DebugLog sink and reader", () => {
       return write(fd, data, offset, 5)
     })
     const stderr = spyOn(process.stderr, "write").mockImplementation(() => true)
-    DebugLog.record({ type: "startup.finished", payload: { order: 1 } })
-    failing.mockRestore()
-    stderr.mockRestore()
+    try {
+      DebugLog.record({ type: "startup.finished", payload: { order: 1 } })
+    } finally {
+      failing.mockRestore()
+      stderr.mockRestore()
+    }
     DebugLog.record({ type: "startup.finished", payload: { order: 2 } })
 
-    expect([...scanDebugLogFiles(jsonlFiles(baseDir))].map((record) => record.payload)).toEqual(expect.arrayContaining([{}, { order: 2 }]))
-  })
-
-  it("skips a malformed line and still parses later valid lines", async () => {
-    const baseDir = makeTmpDir()
-    await DebugLog.init({ dir: baseDir })
-    DebugLog.record({ sessionId: "session-a", type: "startup.finished" })
-    await DebugLog.close()
-
-    const [file] = jsonlFiles(baseDir)
-    if (!file) throw new Error("expected a debug log file")
-    fs.appendFileSync(file, 'not json at all\n{"ts":"wrong-shape","type":42}\n')
-    fs.appendFileSync(file, `${JSON.stringify({ ts: 5, sessionId: "session-a", type: "later.record" })}\n`)
-
-    const records = [...scanDebugLogFiles([file])]
-    expect(records.map((r) => r.type)).toEqual(["startup.finished", "later.record"])
+    const payloads = [...scanDebugLogFiles(jsonlFiles(baseDir))].map((record) => record.payload)
+    expect(payloads).toHaveLength(2)
+    expect(payloads).toEqual(expect.arrayContaining([{}, { order: 2 }]))
   })
 
   it("filters by sessionId and type", async () => {
@@ -260,7 +220,7 @@ describe("DebugLog sink and reader", () => {
     expect(byBoth[0]!.sessionId).toBe("session-b")
   })
 
-  it("filters by time bounds", async () => {
+  it("filters by time bounds", () => {
     const baseDir = makeTmpDir()
     const file = path.join(baseDir, "manual.jsonl")
     const lines = [
@@ -270,19 +230,10 @@ describe("DebugLog sink and reader", () => {
     ]
     fs.writeFileSync(file, `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`)
 
-    const windowed = [...scanDebugLogFiles([file], { sinceTimestamp: 150, untilTimestamp: 250 })]
+    const windowed = [...scanDebugLogFiles([file], { sinceTimestamp: 200, untilTimestamp: 200 })]
     expect(windowed.map((r) => r.type)).toEqual(["middle.record"])
   })
 
-  it("yields nothing for a missing file", () => {
-    const baseDir = makeTmpDir()
-    const records = [...scanDebugLogFiles([path.join(baseDir, "absent.jsonl")])]
-    expect(records).toEqual([])
-  })
-
-  it("drops records before init without throwing", () => {
-    expect(() => DebugLog.record({ type: "orphan.record" })).not.toThrow()
-  })
 })
 
 describe("unified Log and DebugLog stream", () => {
@@ -290,8 +241,8 @@ describe("unified Log and DebugLog stream", () => {
     const baseDir = makeTmpDir()
     await Log.init({ dir: baseDir })
 
-    Log.create({ service: "unified-test" }).info("stream check", { turn: 7 })
-    DebugLog.record({ sessionId: "session-a", type: "startup.finished", payload: { model: "test-model" } })
+    Log.runWithSession("session-z", () => Log.create({ service: "unified-test" }).info("stream check", { turn: 7 }))
+    DebugLog.record({ sessionId: "session-a", actor: "runner", type: "startup.finished", payload: { model: "test-model", turn: 3 } })
     await Log.closeGlobal()
 
     const files = jsonlFiles(baseDir)
@@ -299,6 +250,12 @@ describe("unified Log and DebugLog stream", () => {
     const records = [...scanDebugLogFiles(files)]
     expect(records.map((r) => r.type)).toEqual(["log.info", "startup.finished"])
     expect(records[0]!.payload).toEqual({ service: "unified-test", message: "stream check", turn: 7 })
+    expect(records[0]!.sessionId).toBe("session-z")
+    expect(records[1]!.sessionId).toBe("session-a")
+    expect(records[1]!.actor).toBe("runner")
+    expect(typeof records[1]!.ts).toBe("number")
+    expect(records[1]!.payload).toEqual({ model: "test-model", turn: 3 })
+    expect(records[0]!.ts).toBeGreaterThan(0)
     expect(records[0]!.ts).toBeLessThanOrEqual(records[1]!.ts)
   })
 
@@ -336,19 +293,6 @@ describe("unified Log and DebugLog stream", () => {
     ])
   })
 
-  it("stamps the ambient session id on log records", async () => {
-    const baseDir = makeTmpDir()
-    await Log.init({ dir: baseDir })
-
-    Log.runWithSession("session-z", () => {
-      Log.create({ service: "unified-session" }).info("inside session")
-    })
-    await Log.closeGlobal()
-
-    const records = [...scanDebugLogFiles(jsonlFiles(baseDir), { sessionId: "session-z" })]
-    expect(records).toHaveLength(1)
-    expect(records[0]!.type).toBe("log.info")
-  })
 })
 
 describe("retention sweep", () => {
@@ -382,16 +326,7 @@ describe("retention sweep", () => {
     return `2026-01-01T0000${String(index).padStart(2, "0")}000Z-${pid}-${thread}-${crypto.randomUUID()}.jsonl`
   }
 
-  it("names each file by the process and the thread that write it, after the launch timestamp", async () => {
-    const baseDir = makeTmpDir()
-    await openSink({ dir: baseDir })
-    await DebugLog.close()
-
-    const [name] = fs.readdirSync(logDirOf(baseDir))
-    expect(name).toMatch(new RegExp(`^\\d{4}-\\d{2}-\\d{2}T\\d+Z-${process.pid}-0-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.jsonl$`))
-  })
-
-  it("never deletes the open file of any thread of a running process", async () => {
+  it("names the main thread's file and keeps each live thread's open file", async () => {
     // A Worker writes its own file beside its process's main thread. Sparing
     // only the newest file of the process let the sweep delete the other
     // thread's open file.
@@ -408,28 +343,9 @@ describe("retention sweep", () => {
     expect(remaining).toContain(workerOpen)
     expect(remaining).toContain(otherWorkerOpen)
     expect(remaining).not.toContain(rolledAway)
-  })
-
-  it("marks a crashed process's files of every thread", () => {
-    const baseDir = makeTmpDir()
-    const logDir = logDirOf(baseDir)
-    const main = plant(logDir, threadName(deadPid, 0, 0), 0)
-    const worker = plant(logDir, threadName(deadPid, 3, 1), 0)
-
-    expect(DebugLog.markUnexpectedExit(logDir, deadPid)).toEqual([main, worker].map((name) => name.replace(/\.jsonl$/, ".unexpected-exit.jsonl")).sort())
-  })
-
-  it("runs the sweep after the new file opens, off the path that opens it", async () => {
-    const baseDir = makeTmpDir()
-    const logDir = logDirOf(baseDir)
-    const expired = plant(logDir, launchName(deadPid, 0), 8 * DAY_MS)
-
-    await openSink({ dir: baseDir })
-    // Opening the file does not wait on the sweep; closing the sink does.
-    expect(fs.readdirSync(logDir)).toContain(expired)
-    await DebugLog.close()
-
-    expect(fs.readdirSync(logDir)).not.toContain(expired)
+    expect(remaining.filter((name) => name !== workerOpen && name !== otherWorkerOpen)).toEqual([
+      expect.stringMatching(new RegExp(`^\\d{4}-\\d{2}-\\d{2}T\\d+Z-${process.pid}-0-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.jsonl$`)),
+    ])
   })
 
   it("keeps the directory under its file count, deleting the oldest ordinary files first", async () => {
@@ -451,33 +367,24 @@ describe("retention sweep", () => {
     expect(remaining.filter((name) => ordinary.includes(name)).sort()).toEqual(ordinary.slice(2))
   })
 
-  it("deletes .log files on sight and retired .jsonl files older than the age limit", async () => {
+  it("deletes .log and expired .jsonl files but keeps all recent small files within budget", async () => {
     const baseDir = makeTmpDir()
     const logDir = logDirOf(baseDir)
     plant(logDir, "20260101-stale.log", 0)
     const expired = plant(logDir, launchName(deadPid, 0), 8 * DAY_MS)
     const recent = plant(logDir, launchName(deadPid, 1), 6 * DAY_MS)
+    // A crash-looping executor leaves one small file per launch.
+    const planted = Array.from({ length: 40 }, (_, index) => plant(logDir, launchName(otherDeadPid + index, index), DAY_MS, 100))
 
     await openSink({ dir: baseDir })
+    // Opening the file does not wait on the sweep; closing the sink does.
+    expect(fs.readdirSync(logDir)).toContain(expired)
     await DebugLog.close()
 
     const remaining = fs.readdirSync(logDir)
     expect(remaining.filter((name) => name.endsWith(".log"))).toEqual([])
     expect(remaining).not.toContain(expired)
     expect(remaining).toContain(recent)
-  })
-
-  it("keeps any number of small retired files that fit the byte budget", async () => {
-    // A crash-looping executor leaves one small file per launch. Counting
-    // files lost them within a few restarts; a byte budget keeps them all.
-    const baseDir = makeTmpDir()
-    const logDir = logDirOf(baseDir)
-    const planted = Array.from({ length: 40 }, (_, index) => plant(logDir, launchName(deadPid + index, index), DAY_MS, 100))
-
-    await openSink({ dir: baseDir })
-    await DebugLog.close()
-
-    const remaining = fs.readdirSync(logDir)
     for (const name of planted) expect(remaining).toContain(name)
   })
 
@@ -528,17 +435,19 @@ describe("retention sweep", () => {
     expect(remaining).toEqual(marked.slice(2))
   })
 
-  it("marks only the named process's files and keeps them readable by the search side", async () => {
+  it("marks every thread of only the named process and keeps its log searchable", () => {
     const baseDir = makeTmpDir()
     const logDir = logDirOf(baseDir)
     const record = `${JSON.stringify({ ts: 1, type: "log.error", payload: { service: "crashed" } })}\n`
     fs.writeFileSync(path.join(logDir, launchName(deadPid, 0)), record)
+    const main = plant(logDir, threadName(deadPid, 0, 0), 0)
+    const worker = plant(logDir, threadName(deadPid, 3, 1), 0)
     const other = plant(logDir, launchName(otherDeadPid, 1), 0)
 
     const marked = DebugLog.markUnexpectedExit(logDir, deadPid)
     expect(DebugLog.markUnexpectedExit(logDir, deadPid)).toEqual(marked)
 
-    expect(marked).toEqual([launchName(deadPid, 0).replace(/\.jsonl$/, ".unexpected-exit.jsonl")])
+    expect(marked).toEqual([launchName(deadPid, 0), main, worker].map((name) => name.replace(/\.jsonl$/, ".unexpected-exit.jsonl")).sort())
     expect(fs.readdirSync(logDir).sort()).toEqual([...marked, other].sort())
     expect([...scanDebugLogFiles(listDebugLogFiles(logDir))].map((entry) => entry.payload)).toEqual([{ service: "crashed" }])
   })
@@ -630,41 +539,31 @@ describe("DebugLog file size cap", () => {
 })
 
 describe("registry-driven verbosity", () => {
-  it("drops a debug-tier family at the default level and keeps an info-tier one", async () => {
-    const baseDir = makeTmpDir()
-    await Log.init({ dir: baseDir, level: "INFO" })
-
-    DebugLog.record({ type: "startup.finished", payload: { owner: "o1" } })
-    DebugLog.record({ type: "model.stream.event_observed", payload: { requestId: "r1", sequence: 1 } })
-    await DebugLog.close()
-
-    const types = [...scanDebugLogFiles(jsonlFiles(baseDir))].map((r) => r.type)
-    expect(types).toContain("startup.finished")
-    expect(types).not.toContain("model.stream.event_observed")
-  })
-
-  it("writes a notable-tier record at the default level only when its producer marks it notable", async () => {
+  it("at INFO keeps info and marked notable records, but drops routine and debug records", async () => {
     const baseDir = makeTmpDir()
     await Log.init({ dir: baseDir, level: "INFO" })
 
     DebugLog.record({ type: "model.stream.completed", payload: { requestId: "fast", outcome: "ok" } })
+    DebugLog.record({ type: "startup.finished", payload: { owner: "o1" } })
+    DebugLog.record({ type: "model.stream.event_observed", payload: { requestId: "r1", sequence: 1 } })
     DebugLog.record({ type: "model.stream.completed", payload: { requestId: "failed", outcome: "error" }, notable: true })
     await DebugLog.close()
 
     const records = [...scanDebugLogFiles(jsonlFiles(baseDir))]
-    expect(records.map((record) => record.payload)).toEqual([{ requestId: "failed", outcome: "error" }])
+    expect(records.map((record) => record.payload)).toEqual([{ owner: "o1" }, { requestId: "failed", outcome: "error" }])
     // The mark routes the record; it is not part of what the file holds.
     expect(fs.readFileSync(jsonlFiles(baseDir)[0] ?? "", "utf8")).not.toContain("notable")
   })
 
-  it("writes every notable-tier record once DEBUG turns the family on", async () => {
+  it("writes debug and unmarked notable records at DEBUG", async () => {
     const baseDir = makeTmpDir()
     await Log.init({ dir: baseDir, level: "DEBUG" })
 
     DebugLog.record({ type: "model.stream.completed", payload: { requestId: "fast", outcome: "ok" } })
+    DebugLog.record({ type: "model.stream.event_observed", payload: { requestId: "fast", sequence: 1 } })
     await DebugLog.close()
 
-    expect([...scanDebugLogFiles(jsonlFiles(baseDir))].map((record) => record.type)).toEqual(["model.stream.completed"])
+    expect([...scanDebugLogFiles(jsonlFiles(baseDir))].map((record) => record.type)).toEqual(["model.stream.completed", "model.stream.event_observed"])
   })
 
   it("detaches its file before a new init closes it, so a record during the re-init never writes to a closed descriptor", async () => {
@@ -686,39 +585,19 @@ describe("registry-driven verbosity", () => {
     expect(written).not.toContain("during the re-init")
   })
 
-  it("opens no file for a launch that records nothing at its level", async () => {
+  it("drops pre-init records and opens no file for a launch that records nothing at its level", async () => {
     // A short-lived process that writes nothing used to leave an empty file,
     // which counts toward the file ceiling and which every sweep and every
     // search reads.
+    expect(() => DebugLog.record({ type: "startup.finished" })).not.toThrow()
     const baseDir = makeTmpDir()
     await Log.init({ dir: baseDir, level: "INFO" })
-
     Log.create({ service: "quiet" }).debug("routine step")
+    DebugLog.record({ type: "some.family.nobody.declared", payload: { n: 1 } })
     DebugLog.record({ type: "model.stream.event_observed", payload: { requestId: "r1", sequence: 1 } })
     await DebugLog.close()
 
     expect(jsonlFiles(baseDir)).toEqual([])
-  })
-
-  it("writes the debug-tier family once DEBUG turns it on", async () => {
-    const baseDir = makeTmpDir()
-    await Log.init({ dir: baseDir, level: "DEBUG" })
-
-    DebugLog.record({ type: "model.stream.event_observed", payload: { requestId: "r1", sequence: 1 } })
-    await DebugLog.close()
-
-    const types = [...scanDebugLogFiles(jsonlFiles(baseDir))].map((r) => r.type)
-    expect(types).toContain("model.stream.event_observed")
-  })
-
-  it("treats an undeclared family as debug so nothing is born loud", async () => {
-    const baseDir = makeTmpDir()
-    await Log.init({ dir: baseDir, level: "INFO" })
-
-    DebugLog.record({ type: "some.family.nobody.declared", payload: { n: 1 } })
-    await DebugLog.close()
-
-    expect([...scanDebugLogFiles(jsonlFiles(baseDir))]).toHaveLength(0)
   })
 })
 

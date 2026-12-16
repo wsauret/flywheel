@@ -41,39 +41,6 @@ const reconcileWorkspacePendingFileMutations = (options: Omit<Parameters<typeof 
   reconcileWorkspacePendingFileMutationsAsync({ ...options, store: recoveryReader(options.store) })
 
 describe("file mutation recovery", () => {
-  it("awaits asynchronous in-flight and sequence reads before recovery writes", async () => {
-    await withStore(async ({ root, store, writer, sessionId }) => {
-      const path = join(root, "async-recovery.txt")
-      writeFileSync(path, "before")
-      await prepare(writer, path, "before", "after")
-      const base = asAsyncEventReadSurface(store)
-      const reader: AsyncEventStateReadSurface = {
-        ...base,
-        async readInFlight(targetSessionId, kind) {
-          await Promise.resolve()
-          return base.readInFlight(targetSessionId, kind)
-        },
-        async aggregateSeq(aggregateId) {
-          await Promise.resolve()
-          return base.aggregateSeq(aggregateId)
-        },
-      }
-
-      expect(await reconcilePendingFileMutations({ sessionId, store: reader, writer: asAsyncEventWriter(store) })).toEqual([])
-      expect(store.readInFlight(sessionId, "file.mutation")).toEqual([])
-    })
-  })
-
-  it("exposes unreadable cell keys without interpreting malformed paths", async () => {
-    await withStore(async ({ store, sessionId }) => {
-      const payload = { path: "not-a-trusted-location", version: 200 }
-      store.putInFlight(sessionId, "file.mutation", "unreadable", payload)
-      const loaded = await loadSessionPendingFileMutations(store, sessionId, false)
-      expect(loaded.pending).toEqual([])
-      expect(loaded.unreadableCells).toEqual([{ key: "unreadable", reason: expect.any(String) }])
-      expect(store.readInFlight(sessionId, "file.mutation")[0]?.payload).toEqual(payload)
-    })
-  })
   it("keeps legacy recovered changes readable without inventing endpoint access", async () => {
     await withStore(async ({ root, store, writer, sessionId }) => {
       const path = join(root, "legacy-published")
@@ -193,46 +160,11 @@ describe("file mutation recovery", () => {
       await prepare(writer, path, "before", "after")
 
       expect(await reconcilePendingFileMutations({ sessionId, store, writer: asAsyncEventWriter(store) })).toEqual([])
-
-      const facts = mutationFacts(store, sessionId)
-      expect(facts.filter((fact) => fact.type === "file.changed")).toHaveLength(0)
-      expect(facts.filter((fact) => fact.type === "file.mutation.settled").map((fact) => fact.payload)).toEqual([
-        expect.objectContaining({ outcome: "not_applied" }),
-      ])
-      expect((await loadSessionPendingFileMutations(store, sessionId)).pending).toHaveLength(0)
-    })
-  })
-
-  it("settles matching post-bytes as indeterminate without publication-specific actor proof", async () => {
-    await withStore(async ({ root, store, writer, sessionId }) => {
-      const path = join(root, "published.txt")
-      writeFileSync(path, "before")
-      await prepare(writer, path, "before", "after")
-      publishReplacement(path, "after")
-
-      const failures = await reconcilePendingFileMutations({ sessionId, store, writer: asAsyncEventWriter(store) })
-      expect(failures).toEqual([])
-
-      expect(mutationFacts(store, sessionId)).toEqual([
-        expect.objectContaining({ type: "file.mutation.settled", payload: { mutationId: expect.any(String), outcome: "indeterminate" } }),
+      expect(mutationFacts(store, sessionId)).toMatchObject([
+        { type: "file.mutation.settled", payload: { outcome: "not_applied" } },
       ])
       expect(store.readInFlight(sessionId, "file.mutation")).toEqual([])
-    })
-  })
-
-  it("does not duplicate a mutation settled before the caller returned", async () => {
-    await withStore(async ({ root, store, writer, sessionId }) => {
-      const path = join(root, "settled.txt")
-      writeFileSync(path, "before")
-      const prepared = await prepare(writer, path, "before", "after")
-      writeFileSync(path, "after")
-      await settleFileMutation(context(writer), prepared, readBackProof(path))
-
-      await reconcilePendingFileMutations({ sessionId, store, writer: asAsyncEventWriter(store) })
-
-      const facts = mutationFacts(store, sessionId)
-      expect(facts.filter((fact) => fact.type === "file.changed" && "mutationId" in fact.payload && fact.payload.mutationId === prepared.mutationId)).toHaveLength(1)
-      expect(facts.filter((fact) => fact.type === "file.artifact.recorded" && "mutationId" in fact.payload && fact.payload.mutationId === prepared.mutationId)).toHaveLength(1)
+      expect((await loadSessionPendingFileMutations(store, sessionId)).pending).toHaveLength(0)
     })
   })
 
@@ -273,10 +205,17 @@ describe("file mutation recovery", () => {
       publishReplacement(secondPath, "after")
       await settleFileMutation(context(writer), second, readBackProof(secondPath))
       expect(store.readInFlight(sessionId, "file.mutation")).toEqual([])
+      expect(await reconcilePendingFileMutations({ sessionId, store, writer: asAsyncEventWriter(store) })).toEqual([])
+      expect(mutationFacts(store, sessionId)).toMatchObject([
+        { type: "file.changed", payload: { mutationId: first.mutationId } },
+        { type: "file.artifact.recorded", payload: { mutationId: first.mutationId } },
+        { type: "file.changed", payload: { mutationId: second.mutationId } },
+        { type: "file.artifact.recorded", payload: { mutationId: second.mutationId } },
+      ])
     })
   })
 
-  it("records omitted access as an intentional add postcondition boundary", async () => {
+  it("records omitted add access and settles matching bytes as indeterminate without actor proof", async () => {
     await withStore(async ({ root, store, writer, sessionId }) => {
       const path = join(root, "windows-add.txt")
       await prepareAdd(writer, path, "after")
@@ -291,6 +230,12 @@ describe("file mutation recovery", () => {
         executable: false,
         access: null,
       })
+      writeFileSync(path, "after")
+      expect(await reconcilePendingFileMutations({ sessionId, store, writer: asAsyncEventWriter(store) })).toEqual([])
+      expect(mutationFacts(store, sessionId)).toEqual([
+        expect.objectContaining({ type: "file.mutation.settled", payload: { mutationId: expect.any(String), outcome: "indeterminate" } }),
+      ])
+      expect(store.readInFlight(sessionId, "file.mutation")).toEqual([])
     })
   })
 
@@ -316,21 +261,6 @@ describe("file mutation recovery", () => {
         ...cell,
         items: [{ ...item, postcondition: { ...item.postcondition, access: null } }],
       }).items[0]?.postcondition).toEqual({ ...item.postcondition, access: null })
-    })
-  })
-
-  it("settles a matching add as indeterminate without publication-specific actor proof", async () => {
-    await withStore(async ({ root, store, writer, sessionId }) => {
-      const path = join(root, "recovered-windows-add.txt")
-      await prepareAdd(writer, path, "after")
-      writeFileSync(path, "after")
-
-      const failures = await reconcilePendingFileMutations({ sessionId, store, writer: asAsyncEventWriter(store) })
-      expect(failures).toEqual([])
-      expect(mutationFacts(store, sessionId)).toEqual([
-        expect.objectContaining({ type: "file.mutation.settled", payload: { mutationId: expect.any(String), outcome: "indeterminate" } }),
-      ])
-      expect(store.readInFlight(sessionId, "file.mutation")).toEqual([])
     })
   })
 
@@ -505,23 +435,23 @@ describe("file mutation recovery", () => {
     })
   })
 
-  it("uses the guarded session sequence to prevent concurrent duplicates", async () => {
+  it("settles matching post-bytes as indeterminate exactly once under concurrent recovery", async () => {
     await withStore(async ({ root, store, writer, sessionId }) => {
       const path = join(root, "concurrent.txt")
       writeFileSync(path, "before")
       const prepared = await prepare(writer, path, "before", "after")
       publishReplacement(path, "after")
 
-      await Promise.all([
+      const failures = await Promise.all([
         reconcilePendingFileMutations({ sessionId, store, writer: asAsyncEventWriter(store) }),
         reconcilePendingFileMutations({ sessionId, store, writer: asAsyncEventWriter(store) }),
       ])
 
-      const facts = mutationFacts(store, sessionId)
-      expect(facts.filter((fact) => fact.type === "file.changed" && "mutationId" in fact.payload && fact.payload.mutationId === prepared.mutationId)).toHaveLength(0)
-      expect(facts.filter((fact) => fact.type === "file.mutation.settled")).toEqual([
-        expect.objectContaining({ payload: { mutationId: prepared.mutationId, outcome: "indeterminate" } }),
+      expect(failures).toEqual([[], []])
+      expect(mutationFacts(store, sessionId)).toEqual([
+        expect.objectContaining({ type: "file.mutation.settled", payload: { mutationId: prepared.mutationId, outcome: "indeterminate" } }),
       ])
+      expect(store.readInFlight(sessionId, "file.mutation")).toEqual([])
       expect((await loadSessionPendingFileMutations(store, sessionId)).pending).toEqual([])
     })
   })
@@ -571,15 +501,15 @@ describe("file mutation recovery", () => {
       const path = join(root, "readable.txt")
       writeFileSync(path, "before")
       await prepare(writer, path, "before", "after")
-      // A cell this binary cannot decode: coerced-to-empty corruption, or a
-      // shape a newer binary wrote. One bad row must not brick activation.
-      store.putInFlight(sessionId, "file.mutation", "corrupt-cell", { unexpected: "shape" })
+      const payload = { path: "not-a-trusted-location", version: 200 }
+      store.putInFlight(sessionId, "file.mutation", "corrupt-cell", payload)
 
       const projection = await loadSessionPendingFileMutations(store, sessionId)
 
       expect(projection.pending).toHaveLength(1)
       expect(projection.pending[0]?.payload.path).toBe(path)
-      // The unreadable row stays for a binary that can read it.
+      expect(projection.unreadableCells).toEqual([{ key: "corrupt-cell", reason: expect.any(String) }])
+      expect(store.readInFlight(sessionId, "file.mutation").find(row => row.key === "corrupt-cell")?.payload).toEqual(payload)
       expect(store.readInFlight(sessionId, "file.mutation")).toHaveLength(2)
     })
   })

@@ -71,16 +71,18 @@ function fakeAgent(options: { readonly maxFrameChars?: number; readonly allowedT
 const promptResult = (id: number, text: string) => ({ jsonrpc: "2.0", id, result: { stopReason: "end_turn", usage: { inputTokens: text.length, outputTokens: 1, cachedReadTokens: 0, cachedWriteTokens: 0, thoughtTokens: 0, totalTokens: text.length + 1 } } })
 
 describe("ACP connection", () => {
-  test("concurrent requests answered in reverse order each resolve with their own result", async () => {
+  test("out-of-order JSON-RPC success and error replies settle only their own requests", async () => {
     const agent = fakeAgent()
     const first = agent.connection.request("session/prompt", { sessionId: "s1", prompt: [{ type: "text", text: "a" }] })
-    const second = agent.connection.request("session/prompt", { sessionId: "s2", prompt: [{ type: "text", text: "bbb" }] })
+    const second = agent.connection.request("session/prompt", { sessionId: "s2", prompt: [{ type: "text", text: "b" }] })
     await agent.settle()
     expect(agent.written).toMatchObject([{ id: 1, method: "session/prompt" }, { id: 2, method: "session/prompt" }])
-    agent.send(promptResult(2, "bbb"))
+    agent.send({ jsonrpc: "2.0", id: 2, error: { code: -32602, message: "Invalid prompt" } })
     agent.send(promptResult(1, "a"))
+    const error = await second.catch((cause: unknown) => cause)
+    expect(error).toBeInstanceOf(AcpRequestError)
+    expect(error).toMatchObject({ code: -32602 })
     expect((await first).usage?.inputTokens).toBe(1)
-    expect((await second).usage?.inputTokens).toBe(3)
     await agent.connection.close()
   })
 
@@ -113,20 +115,6 @@ describe("ACP connection", () => {
     expect(await pending.catch((cause: unknown) => cause)).toMatchObject({ close: { kind: "frame-too-large" } })
   })
 
-  test("an agent permission request is answered with an error and reported as refused", async () => {
-    const agent = fakeAgent()
-    agent.send({
-      jsonrpc: "2.0",
-      id: "1",
-      method: "session/request_permission",
-      params: { sessionId: "s1", toolCall: { toolCallId: "t1" }, options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }] },
-    })
-    await agent.settle()
-    expect(agent.refused).toEqual([{ method: "session/request_permission", sessionId: "s1" }])
-    expect(agent.written).toEqual([{ jsonrpc: "2.0", id: "1", error: { code: -32601, message: "Flywheel does not serve session/request_permission" } }])
-    expect((await agent.connection.close()).unserved.refusedAgentRequests).toBe(1)
-  })
-
   // The request as agy 1.5.14 sends it for a call of an MCP tool.
   const permissionRequest = (name: string, options: readonly unknown[] = [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "deny", name: "Deny", kind: "reject_once" }]) => ({
     jsonrpc: "2.0",
@@ -140,12 +128,22 @@ describe("ACP connection", () => {
   })
   const refusal = { jsonrpc: "2.0", id: "1", error: { code: -32601, message: "Flywheel does not serve session/request_permission" } }
 
+  test("without an allowed tool set even a runtime tool is refused and counted", async () => {
+    const agent = fakeAgent()
+    agent.send(permissionRequest("mcp_runtime_echo"))
+    await agent.settle()
+    expect(agent.refused).toEqual([{ method: "session/request_permission", sessionId: "s1" }])
+    expect(agent.written).toEqual([refusal])
+    expect((await agent.connection.close()).unserved.refusedAgentRequests).toBe(1)
+  })
+
   test("a permission request for a tool of Flywheel's own MCP server is allowed once", async () => {
     const agent = fakeAgent({ allowedTools: new Set(["mcp_runtime_echo"]) })
     agent.send(permissionRequest("mcp_runtime_echo"))
     await agent.settle()
     expect(agent.written).toEqual([{ jsonrpc: "2.0", id: "1", result: { outcome: { outcome: "selected", optionId: "allow" } } }])
     expect(agent.refused).toEqual([])
+    await agent.connection.close()
   })
 
   test.each([
@@ -159,6 +157,7 @@ describe("ACP connection", () => {
     await agent.settle()
     expect(agent.written).toEqual([refusal])
     expect(agent.refused).toEqual([{ method: "session/request_permission", sessionId: "s1" }])
+    await agent.connection.close()
   })
 
   test("a session update of an unknown kind reaches the observer as unknown and the connection stays open", async () => {
@@ -189,17 +188,6 @@ describe("ACP connection", () => {
     agent.send({ jsonrpc: "2.0", id: 1, result: { configOptions: [] } })
     expect(await pending.catch((cause: unknown) => cause)).toMatchObject({ close: { kind: "malformed", frame: "session/new result" } })
     expect((await agent.connection.closed).reason).toEqual({ kind: "malformed", frame: "session/new result" })
-  })
-
-  test("a JSON-RPC error answer rejects with its code", async () => {
-    const agent = fakeAgent()
-    const pending = agent.connection.request("session/set_model", { sessionId: "s1", modelId: "bigctx" })
-    await agent.settle()
-    agent.send({ jsonrpc: "2.0", id: 1, error: { code: -32602, message: "Unknown model ID: bigctx" } })
-    const error = await pending.catch((cause: unknown) => cause)
-    expect(error).toBeInstanceOf(AcpRequestError)
-    expect(error).toMatchObject({ code: -32602 })
-    await agent.connection.close()
   })
 
   test("an aborted request writes nothing more and its late answer is dropped", async () => {
@@ -236,22 +224,15 @@ describe("ACP connection", () => {
     expect(agent.stdinEnded()).toBe(true)
   })
 
-  test("close settles while agy does not read its stdin, and releases stdout", async () => {
+  test("close settles with blocked stdin and releases stdout without forwarding a same-turn update", async () => {
     const agent = fakeAgent()
     agent.holdFlush()
     const pending = agent.connection.request("session/new", { cwd: "/scratch/ws", mcpServers: [] }).catch((cause: unknown) => cause)
+    agent.send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "late" } } } })
     expect((await agent.connection.close()).reason).toEqual({ kind: "closed" })
     expect(await pending).toBeInstanceOf(AcpConnectionClosed)
     await agent.settle()
     expect(agent.stdout.locked).toBe(false)
-  })
-
-  test("a frame that arrives in the same turn as close is not passed on", async () => {
-    const agent = fakeAgent()
-    agent.send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "late" } } } })
-    const close = agent.connection.close()
-    await agent.settle()
-    expect((await close).reason).toEqual({ kind: "closed" })
     expect(agent.notifications).toEqual([])
   })
 

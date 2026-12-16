@@ -115,18 +115,6 @@ describe("availability authority rows", () => {
     expect(reopened.rows).toEqual(authority.snapshot().rows);
   });
 
-  test("two credential subjects on one provider never suppress or restore each other", () => {
-    const authority = authorityFor(tempDbFile());
-
-    authority.commit(exhausted());
-    authority.commit(exhausted({ candidateKey: OTHER_CANDIDATE, state: "live", resetsAtMs: undefined }));
-
-    expect(authority.snapshot().rows.map((row) => [row.scope === "account" ? row.candidateKey : undefined, row.state])).toEqual([
-      [CANDIDATE, "exhausted"],
-      [OTHER_CANDIDATE, "live"],
-    ]);
-  });
-
   test("a scoped snapshot reads the keys it was given and no other account's rows", () => {
     const dbFile = tempDbFile();
     const authority = authorityFor(dbFile);
@@ -144,16 +132,21 @@ describe("availability authority rows", () => {
     expect(() => reader.snapshotFor(ALL_KEYS)).toThrow(AvailabilityCorruptError);
   });
 
-  test("the same subject seen by two owners shares suppression and recovery", () => {
+  test("two owners share suppression and recovery in an empty database and reject delayed exhaustion", () => {
     const dbFile = tempDbFile();
+    new Database(dbFile, { create: true }).close();
     const first = authorityFor(dbFile);
     const second = authorityFor(dbFile);
 
-    first.commit(exhausted());
+    expect(first.commit(exhausted()).kind).toBe("committed");
     expect(second.snapshot().rows[0]).toMatchObject({ state: "exhausted", generation: 1 });
 
     second.commit(exhausted({ state: "live", resetsAtMs: undefined, readGeneration: 1 }));
     expect(first.snapshot().rows[0]).toMatchObject({ state: "live", generation: 2 });
+
+    const delayed = first.commit(exhausted({ observedAtMs: 500, readGeneration: 1 }));
+    expect(delayed.kind).toBe("rejected");
+    expect(second.snapshot().rows[0]).toMatchObject({ state: "live", generation: 2 });
   });
 
   test("many observations stay bounded to one row per provider, subject, and window", () => {
@@ -194,17 +187,6 @@ describe("availability authority causality", () => {
     expect(requestB.snapshot().rows[0]).toMatchObject({ state: "exhausted" });
   });
 
-  test("a delayed exhaustion cannot revert the newer live row", () => {
-    const authority = authorityFor(tempDbFile());
-    authority.commit(exhausted());
-    authority.commit(exhausted({ state: "live", resetsAtMs: undefined, readGeneration: 1 }));
-
-    const delayed = authority.commit(exhausted({ observedAtMs: 500, readGeneration: 1 }));
-
-    expect(delayed.kind).toBe("rejected");
-    expect(authority.snapshot().rows[0]).toMatchObject({ state: "live", generation: 2 });
-  });
-
   test("equal observation times do not make write arrival the authority", () => {
     const authority = authorityFor(tempDbFile());
     authority.commit(exhausted());
@@ -232,6 +214,7 @@ describe("availability authority probe leases", () => {
     const lost = second.claimProbe(claim(1_100));
 
     expect(won).toEqual({ kind: "won", revision: 1, row: expect.objectContaining({ state: "exhausted", generation: 1, fence: 1, leaseExpiresAtMs: 31_000 }) });
+    expect(first.revision()).toBe(1);
     expect(lost).toEqual({ kind: "lost", revision: 1, row: expect.objectContaining({ fence: 1, leaseExpiresAtMs: 31_000 }) });
   });
 
@@ -250,34 +233,29 @@ describe("availability authority probe leases", () => {
     });
   });
 
-  test("a claim states no observation: neither the generation nor the revision moves", () => {
-    const authority = authorityFor(tempDbFile());
-    authority.commit(exhausted({ ...KEY }));
-
-    const won = authority.claimProbe(claim(1_000));
-
-    expect(won.row).toMatchObject({ state: "exhausted", generation: 1, fence: 1 });
-    expect(authority.revision()).toBe(1);
-  });
-
-  test("the winner publishes under its fence and the result lands", () => {
+  test("publishing a live result releases the fence even when the next probe restates it", () => {
     const authority = authorityFor(tempDbFile());
     authority.commit(exhausted({ ...KEY, resetsAtMs: undefined, nextProbeAtMs: 2_000 }));
     const won = authority.claimProbe(claim(3_000));
 
-    const published = authority.commit(exhausted({
+    const live = exhausted({
       ...KEY,
       state: "live",
       resetsAtMs: undefined,
-      readGeneration: won.row.generation,
-      fence: won.row.fence,
       source: "copilot-quota-poll",
-    }));
-
+    });
+    const published = authority.commit({ ...live, readGeneration: won.row.generation, fence: won.row.fence });
     expect(published).toMatchObject({ kind: "committed", row: { state: "live", generation: 2, leaseExpiresAtMs: 0 } });
+
+    const next = authority.claimProbe(claim(3_100));
+    expect(next.kind).toBe("won");
+    const restated = authority.commit({ ...live, readGeneration: next.row.generation, fence: next.row.fence });
+    expect(restated).toMatchObject({ kind: "unchanged", row: { state: "live", generation: 2, leaseExpiresAtMs: 0 } });
+    expect(authority.claimProbe(claim(3_200))).toMatchObject({ kind: "won", row: { fence: 3 } });
+    expect(authority.revision()).toBe(2);
   });
 
-  test("an expired lease admits one new winner, and the old fence can no longer publish", () => {
+  test("an expired lease admits one new winner, and the old fence cannot publish or release it", () => {
     const dbFile = tempDbFile();
     const stalled = authorityFor(dbFile);
     const next = authorityFor(dbFile);
@@ -290,6 +268,8 @@ describe("availability authority probe leases", () => {
     const late = stalled.commit(exhausted({ ...KEY, state: "live", resetsAtMs: undefined, fence: stalledClaim.row.fence }));
     expect(late.kind).toBe("rejected");
     expect(next.snapshot().rows[0]).toMatchObject({ state: "probe_due", generation: 0 });
+    stalled.releaseProbe({ ...KEY, fence: stalledClaim.row.fence });
+    expect(next.claimProbe(claim(31_100))).toMatchObject({ kind: "lost" });
   });
 
   test("a terminal observation clears the lease, so the next probe claims without waiting it out", () => {
@@ -299,28 +279,6 @@ describe("availability authority probe leases", () => {
     authority.commit(exhausted({ ...KEY, readGeneration: first.row.generation }));
 
     expect(authority.claimProbe(claim(1_100))).toMatchObject({ kind: "won", row: { state: "exhausted", fence: 2 } });
-  });
-
-  test("a fenced result that restates the row still hands its lease back", () => {
-    const authority = authorityFor(tempDbFile());
-    authority.commit(exhausted({ ...KEY, state: "live", resetsAtMs: undefined }));
-    const won = authority.claimProbe(claim(1_000));
-
-    const restated = authority.commit(exhausted({
-      ...KEY,
-      state: "live",
-      resetsAtMs: undefined,
-      readGeneration: won.row.generation,
-      fence: won.row.fence,
-      source: "copilot-quota-poll",
-    }));
-
-    // The probe concluded, so nothing waits its lease out, and a result that
-    // states no news is still no news: neither the generation nor the revision
-    // moves.
-    expect(restated).toMatchObject({ kind: "unchanged", row: { state: "live", generation: 1, leaseExpiresAtMs: 0 } });
-    expect(authority.claimProbe(claim(1_100))).toMatchObject({ kind: "won", row: { fence: 2 } });
-    expect(authority.revision()).toBe(1);
   });
 
 });
@@ -459,29 +417,6 @@ describe("availability authority failure boundary", () => {
     expect(quarantineFiles(dbFile)).toEqual([]);
   });
 
-  test("a file that holds nothing at all is the one this binary may create in", () => {
-    const dbFile = tempDbFile();
-    new Database(dbFile, { create: true }).close();
-
-    expect(authorityFor(dbFile).commit(exhausted()).kind).toBe("committed");
-  });
-
-  test("a locked database is transient: nothing is quarantined and the next commit lands", () => {
-    const dbFile = tempDbFile();
-    const authority = authorityFor(dbFile);
-    authority.commit(exhausted());
-
-    using blocker = new Database(dbFile);
-    blocker.exec("PRAGMA busy_timeout = 0");
-    blocker.exec("begin exclusive");
-    expect(() => authority.commit(exhausted({ resetsAtMs: 7_200_000, readGeneration: 1 }))).toThrow(AvailabilityTransientError);
-    expect(quarantineFiles(dbFile)).toEqual([]);
-    blocker.exec("rollback");
-    blocker.close();
-
-    expect(authority.commit(exhausted({ resetsAtMs: 7_200_000, readGeneration: 1 })).kind).toBe("committed");
-  });
-
   test("a contended authority waits out one bounded budget, then refuses: selection never stalls unbounded", () => {
     const dbFile = tempDbFile();
     const authority = authorityFor(dbFile);
@@ -502,9 +437,11 @@ describe("availability authority failure boundary", () => {
     // which is what WAL is for.
     expect(authority.revision()).toBe(1);
     expect(authority.snapshot().rows).toHaveLength(1);
+    expect(quarantineFiles(dbFile)).toEqual([]);
 
     blocker.exec("rollback");
     blocker.close();
+    expect(authority.commit(exhausted({ resetsAtMs: 7_200_000, readGeneration: 1 })).kind).toBe("committed");
   });
 
   test.skipIf(!POSIX_FAILURE_STAGING)("a transient acquisition failure is retried: the next operation acquires and lands", () => {
@@ -552,18 +489,6 @@ describe("availability authority disposal", () => {
     expect(next.claimProbe(claim(1_100))).toMatchObject({ kind: "won", row: { fence: 2 } });
     // A release states no observation, so no other owner's projection is void.
     expect(next.revision()).toBe(0);
-  });
-
-  test("a release stating a superseded fence releases nothing", () => {
-    const dbFile = tempDbFile();
-    const stalled = authorityFor(dbFile);
-    const next = authorityFor(dbFile);
-    const stalledClaim = stalled.claimProbe(claim(1_000));
-    next.claimProbe(claim(31_001));
-
-    stalled.releaseProbe({ ...KEY, fence: stalledClaim.row.fence });
-
-    expect(next.claimProbe(claim(31_100))).toMatchObject({ kind: "lost" });
   });
 
   test("dispose hands back the lease this handle still holds", async () => {
@@ -614,7 +539,7 @@ describe("availability row scope", () => {
     const dbFile = tempDbFile();
     const authority = createAvailabilityAuthority({ dbFile });
     authority.commit(exhausted());
-    authority.commit(exhausted({ candidateKey: OTHER_CANDIDATE, resetsAtMs: 7_200_000 }));
+    authority.commit(exhausted({ candidateKey: OTHER_CANDIDATE, state: "live", resetsAtMs: undefined }));
     authority.commit({
       scope: "provider",
       provider: "openai_api",
@@ -627,10 +552,11 @@ describe("availability row scope", () => {
     });
 
     const rows = authority.snapshotFor(ALL_KEYS).rows;
-    expect(rows.filter((row) => row.scope === "account")).toHaveLength(2);
+    expect(rows.filter((row) => row.scope === "account").map((row) => [row.candidateKey, row.state])).toEqual([
+      [CANDIDATE, "exhausted"],
+      [OTHER_CANDIDATE, "live"],
+    ]);
     expect(rows.filter((row) => row.scope === "provider")).toHaveLength(1);
-    const bytes = fs.readFileSync(dbFile, "latin1");
-    expect(bytes).not.toContain("secret");
   });
 });
 

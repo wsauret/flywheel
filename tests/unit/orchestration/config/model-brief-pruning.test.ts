@@ -81,25 +81,18 @@ async function openPicker(dir: string, configPath: string, personaRevision: Pers
 }
 
 describe("step model assignments", () => {
-  test("migrates model identities before pruning unknown role sections", async () => {
+  test("migrates retained model ids and prunes only unknown roles, not inactive persona seats", async () => {
     await withTempDir(async (dir) => {
       const configPath = join(dir, "flywheel.toml");
-      await writeFile(configPath, '[profiles.personal.roles.chat]\nmodel = "claude-sonnet-4-5"\n\n[profiles.personal.roles.retired]\nmodel = "gpt-5-mini"\n');
-      pruneStaleConfig({ roleIds: new Set(["chat"]) }, { configPath, authProfileId: () => "personal" });
-      const text = await readFile(configPath, "utf8");
-      expect(text).toContain('model = "claude-sonnet-4.5"');
-      expect(text).not.toContain("[profiles.personal.roles.retired]");
-    });
-  });
-
-  test("preserves file brief seats and custom personas while pruning unknown persona roles", async () => {
-    await withTempDir(async (dir) => {
-      const configPath = join(dir, "flywheel.toml");
-      const valid = ["brief.plan", "brief.removed", "brief.myflow.review.at.review", "custom-review", "brief.plan.persona.custom-review"];
+      const valid = ["reviewer", "brief.plan", "brief.myflow.review.at.review", "brief.uuid-runtime-123.persona.reviewer", "custom-review", "brief.plan.persona.custom-review"];
       const invalid = ["removed-role", "brief.plan.persona.removed-role"];
-      await writeFile(configPath, [...valid, ...invalid].map((id) => `[profiles.personal.roles."${id}"]\nmodel = "gpt-5-mini"\n`).join("\n"));
+      const legacy = '[profiles.personal.roles.chat]\nmodel = "claude-sonnet-4-5"\n\n[profiles.personal.roles.retired]\nmodel = "gpt-5-mini"\n';
+      const seats = [...valid, ...invalid].map((id) => `[profiles.personal.roles."${id}"]\nmodel = "gpt-5-mini"\n`).join("\n");
+      await writeFile(configPath, `${legacy}\n${seats}`);
       pruneStaleConfig({ roleIds: new Set(["custom-review"]) }, { configPath, authProfileId: () => "personal" });
       const text = await readFile(configPath, "utf8");
+      expect(text).toContain('[profiles.personal.roles.chat]\nmodel = "claude-sonnet-4.5"');
+      expect(text).not.toContain("[profiles.personal.roles.retired]");
       for (const id of valid) expect(text).toContain(`[profiles.personal.roles."${id}"]`);
       for (const id of invalid) expect(text).not.toContain(`[profiles.personal.roles."${id}"]`);
     });
@@ -149,92 +142,6 @@ describe("step model assignments", () => {
       await writeFile(configPath, source);
       expect(() => pruneStaleConfig({ roleIds: new Set(["chat"]) }, { configPath, authProfileId: () => "personal" })).toThrow();
       expect(await readFile(configPath, "utf8")).toBe(source);
-    });
-  });
-
-  test("definition-scoped step-agent section retained when step definition exists but active workflow omits it", async () => {
-    await withTempDir(async (dir) => {
-      const configPath = join(dir, "flywheel.toml");
-      await writeFile(
-        configPath,
-        [
-          `[profiles.personal.roles."brief.plan-review.persona.reviewer"]`,
-          `model = "gpt-5-mini"`,
-          ``,
-          `[profiles.personal.roles.chat]`,
-          `model = "gpt-5-mini"`,
-          ``,
-        ].join("\n"),
-      );
-
-      // A partial slot read must not remove settings for other briefs.
-      pruneStaleConfig(
-        {
-          roleIds: new Set(["chat", "brief.implement", "brief.implement.persona.implementer"]),
-        },
-        { configPath, authProfileId: () => "personal" },
-      );
-
-      const text = await readFile(configPath, "utf8");
-      expect(text).toContain('[profiles.personal.roles."brief.plan-review.persona.reviewer"]');
-      expect(text).toContain("[profiles.personal.roles.chat]");
-    });
-  });
-
-  test("file brief persona section is kept when active slots omit it", async () => {
-    await withTempDir(async (dir) => {
-      const configPath = join(dir, "flywheel.toml");
-      await writeFile(
-        configPath,
-        [
-          `[profiles.personal.roles."brief.uuid-runtime-123.persona.reviewer"]`,
-          `model = "gpt-5-mini"`,
-          ``,
-          `[profiles.personal.roles.chat]`,
-          `model = "gpt-5-mini"`,
-          ``,
-        ].join("\n"),
-      );
-
-      pruneStaleConfig(
-        {
-          roleIds: new Set(["chat"]),
-        },
-        { configPath, authProfileId: () => "personal" },
-      );
-
-      const text = await readFile(configPath, "utf8");
-      expect(text).toContain("uuid-runtime-123");
-      expect(text).toContain("[profiles.personal.roles.chat]");
-    });
-  });
-
-  test("global reviewer section retained even when no active workflow step declares reviewer subagents", async () => {
-    await withTempDir(async (dir) => {
-      const configPath = join(dir, "flywheel.toml");
-      await writeFile(
-        configPath,
-        [
-          `[profiles.personal.roles.reviewer]`,
-          `model = "gpt-5-mini"`,
-          ``,
-          `[profiles.personal.roles.chat]`,
-          `model = "gpt-5-mini"`,
-          ``,
-        ].join("\n"),
-      );
-
-      // Reviewer is known even when the current workflow does not use it.
-      pruneStaleConfig(
-        {
-          roleIds: new Set(["chat", "brief.implement"]),
-        },
-        { configPath, authProfileId: () => "personal" },
-      );
-
-      const text = await readFile(configPath, "utf8");
-      expect(text).toContain("[profiles.personal.roles.reviewer]");
-      expect(text).toContain("[profiles.personal.roles.chat]");
     });
   });
 

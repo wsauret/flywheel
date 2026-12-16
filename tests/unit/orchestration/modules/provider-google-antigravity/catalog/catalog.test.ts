@@ -68,9 +68,9 @@ interface Answer {
 
 interface FakeEngineOptions {
   /** Replaces the `session/new` answer. */
-  readonly newSession?: () => Answer | Promise<Answer>
+  readonly newSession?: () => Answer
   /** Replaces the `session/set_config_option` answer. */
-  readonly setConfig?: (frame: Frame) => Answer | Promise<Answer>
+  readonly setConfig?: () => Answer
   /** What `agy --version` prints. */
   readonly version?: string
   /** False for an engine that never exits by itself; the scope's close then answers `closeSettled`. */
@@ -96,7 +96,7 @@ function fakeEngine(loginDir: string, options: FakeEngineOptions = {}) {
   const makeSessionFiles = () => {
     for (const file of SESSION_FILES) make(join(engineData, file === `brain/${SESSION}` ? `${file}/.system_generated/steps` : file))
   }
-  const answer = (frame: Frame): Answer | Promise<Answer> => {
+  const answer = (frame: Frame): Answer => {
     switch (frame.method) {
       case "initialize":
         return { result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [], agentInfo: { name: "Antigravity ACP Server", version: "1.5.14" } } }
@@ -105,7 +105,7 @@ function fakeEngine(loginDir: string, options: FakeEngineOptions = {}) {
         makeSessionFiles()
         return opened
       case "session/set_config_option":
-        return options.setConfig?.(frame) ?? { result: { configOptions: configOptions(frame.params.value ?? "") } }
+        return options.setConfig?.() ?? { result: { configOptions: configOptions(frame.params.value ?? "") } }
       default:
         return { error: { code: -32601, message: `the fake engine does not answer ${frame.method}` } }
     }
@@ -193,13 +193,27 @@ const opened: Answer = { result: { sessionId: SESSION, configOptions: configOpti
 const SEAMS = { enginePath: "/engine/agy", platform: "linux" } as const
 
 describe("the Google Antigravity catalog", () => {
-  test("lists one row per qualified Gemini family from a short-lived engine's options, and never a model of another vendor", async () => {
+  test("lists only qualified Gemini families, protects the session during shared sweeps and cleans up after listing", async () => {
     const loginDir = join(temporary("antigravity-catalog-"), "login")
-    const engine = fakeEngine(loginDir)
+    const sweeps: string[][] = []
+    const engine = fakeEngine(loginDir, {
+      newSession: () => {
+        engine.makeSessionFiles()
+        sweepLogin(loginDir, "shared")
+        sweeps.push(engine.sessionFilesLeft())
+        return opened
+      },
+      setConfig: () => {
+        sweepLogin(loginDir, "shared")
+        sweeps.push(engine.sessionFilesLeft())
+        return { result: { configOptions: configOptions("gemini-4-neon") } }
+      },
+    })
     const catalog = antigravityDynamicCatalog(SEAMS)
 
     const { discovery } = await catalog.fetch!(fetchInput(loginDir, engine.launcher))
 
+    expect(sweeps).toEqual([SESSION_FILES, SESSION_FILES])
     if (discovery.kind !== "rows") throw new Error(`the listing failed: ${JSON.stringify(discovery)}`)
     const rows = discovery.rows.map((row) => catalog.canonicalize(row))
     expect(rows.map((row) => [row?.modelId, row?.wireModelId, row?.resolvedMetadata?.reasoningEfforts])).toEqual([
@@ -219,13 +233,6 @@ describe("the Google Antigravity catalog", () => {
     expect(engine.scopes).toEqual([{ priority: "background" }])
     // 3.7 Flash has no qualified context window.
     expect(info.mock.calls.filter(([message]) => String(message).includes("not offered"))).toEqual([[expect.any(String), { family: "gemini-3.7-flash" }]])
-  })
-
-  test("waits for the engine to exit on its closed input, ends nothing, and removes the listing session's files, record, and log", async () => {
-    const loginDir = join(temporary("antigravity-catalog-"), "login")
-    const engine = fakeEngine(loginDir)
-
-    await antigravityDynamicCatalog(SEAMS).fetch!(fetchInput(loginDir, engine.launcher))
 
     expect(engine.terminations).toEqual([])
     expect(engine.sessionFilesLeft()).toEqual([])
@@ -233,44 +240,6 @@ describe("the Google Antigravity catalog", () => {
     const logFile = engine.launch()?.command[(engine.launch()?.command.indexOf("--log-file") ?? 0) + 1] ?? ""
     expect(logFile.startsWith(join(loginDir, "logs"))).toBe(true)
     expect(existsSync(logFile)).toBe(false)
-  })
-
-  test("a sweep of the login while the listing opens its session keeps the files that the session already has", async () => {
-    const loginDir = join(temporary("antigravity-catalog-"), "login")
-    const pending = Promise.withResolvers<Answer>()
-    const asked = Promise.withResolvers<void>()
-    const engine = fakeEngine(loginDir, {
-      newSession: () => {
-        engine.makeSessionFiles()
-        asked.resolve()
-        return pending.promise
-      },
-    })
-
-    const listing = antigravityDynamicCatalog(SEAMS).fetch!(fetchInput(loginDir, engine.launcher))
-    await asked.promise
-    sweepLogin(loginDir, "shared")
-    expect(engine.sessionFilesLeft()).toEqual(SESSION_FILES)
-    pending.resolve(opened)
-
-    expect((await listing).discovery.kind).toBe("rows")
-    expect(engine.sessionFilesLeft()).toEqual([])
-  })
-
-  test("a sweep of the login while the listing reads options keeps the listing session's files", async () => {
-    const loginDir = join(temporary("antigravity-catalog-"), "login")
-    const pending = Promise.withResolvers<Answer>()
-    const asked = Promise.withResolvers<void>()
-    const engine = fakeEngine(loginDir, { setConfig: () => { asked.resolve(); return pending.promise } })
-
-    const listing = antigravityDynamicCatalog(SEAMS).fetch!(fetchInput(loginDir, engine.launcher))
-    await asked.promise
-    sweepLogin(loginDir, "shared")
-    expect(engine.sessionFilesLeft()).toEqual(SESSION_FILES)
-    pending.resolve({ result: { configOptions: configOptions("gemini-4-neon") } })
-
-    expect((await listing).discovery.kind).toBe("rows")
-    expect(engine.sessionFilesLeft()).toEqual([])
   })
 
   test("an option request that fails after the session opened fails the listing, removes its files, and logs no engine text", async () => {

@@ -100,8 +100,7 @@ describe("action owner", () => {
     assert.deepEqual(await Promise.all([first, second]), [true, true])
     assert.equal(working(), false)
     // A later call starts the work again, because nothing is running.
-    void actions.run(key, async () => { starts += 1 })
-    await flush()
+    await actions.run(key, async () => { starts += 1 })
     assert.equal(starts, 2)
   })
 
@@ -127,25 +126,33 @@ describe("action owner", () => {
     assert.deepEqual(reports, [])
   })
 
-  test("a session control keys itself by the session it acts on", async () => {
+  test("Stop joins calls for the same session without waking unrelated working readers", async () => {
     const gate = deferred()
     const stopped: string[] = []
     const { actions } = actionsFixture({
       stop: (sessionId) => { stopped.push(sessionId); return gate.promise },
-      interrupt: () => gate.promise,
     })
 
-    actions.stop("child-1")
-    actions.stop("child-1")
-    actions.stop("child-2")
-    actions.interrupt()
-    assert.deepEqual(stopped, ["child-1", "child-2"])
-    assert.equal(actions.working(actionKey("stop", "child-1")), true)
-    assert.equal(actions.working(actionKey("interrupt", "chat-1")), true)
-    gate.resolve()
-    await flush()
-    assert.equal(actions.working(actionKey("stop", "child-1")), false)
-    assert.equal(actions.working(actionKey("interrupt", "chat-1")), false)
+    let reads = 0
+    const [working, dispose] = createRoot(end => [createMemo(() => { reads += 1; return actions.working(actionKey("compact", "chat-1")) }), end] as const)
+    try {
+      assert.equal(working(), false)
+      actions.stop("child-1")
+      actions.stop("child-1")
+      actions.stop("child-2")
+      assert.deepEqual(stopped, ["child-1", "child-2"])
+      assert.equal(actions.working(actionKey("stop", "child-1")), true)
+      assert.equal(actions.sessionWorking("child-1"), true)
+      assert.equal(actions.sessionWorking("chat-1"), false)
+      gate.resolve()
+      await flush()
+      assert.equal(actions.working(actionKey("stop", "child-1")), false)
+      assert.equal(actions.sessionWorking("child-1"), false)
+      assert.equal(reads, 1)
+    } finally {
+      dispose()
+      actions.dispose()
+    }
   })
 
   test("workflow controls join only the same target set and expose that scope as working", async () => {
@@ -181,8 +188,9 @@ describe("action owner", () => {
     // The session answers every tap with the one running creation.
     const { actions, reports } = actionsFixture({ openNew: () => { taps += 1; return gate.promise } })
 
-    for (let tap = 0; tap < 5; tap += 1) actions.newSession()
-    assert.equal(taps, 5)
+    actions.newSession()
+    actions.newSession()
+    assert.equal(taps, 2)
     assert.equal(actions.working(actionKey("new-chat")), true)
     gate.reject(new Error("the runtime refused"))
     await flush()
@@ -210,18 +218,6 @@ describe("action owner", () => {
     await flush()
     assert.equal(actions.working(actionKey("reconnect")), false)
     assert.equal(listeners.size, 0)
-  })
-
-  test("a working reader wakes only when its own key starts or ends", async () => {
-    const { actions } = actionsFixture()
-    const gate = deferred()
-    let reads = 0
-    const working = createRoot(() => createMemo(() => { reads += 1; return actions.working(actionKey("compact", "chat-1")) }))
-    assert.equal(working(), false)
-    void actions.run(actionKey("stop", "child-1"), () => gate.promise)
-    gate.resolve()
-    await flush()
-    assert.equal(reads, 1)
   })
 
   test("a direct set of another value runs after the running write, so the latest choice lands last", async () => {
@@ -338,23 +334,26 @@ describe("action owner", () => {
       onDispatch: async (mutation) => { dispatched.push(mutation); await gate.promise },
       mutations: { "settings.set_persistent_processes": () => ({ ok: true }) },
     }))
-    void actions.applySetting({ kind: "toggle-persistent-processes" })
-    void actions.applySetting({ kind: "toggle-persistent-processes" })
+    const first = actions.applySetting({ kind: "toggle-persistent-processes" })
+    const repeat = actions.applySetting({ kind: "toggle-persistent-processes" })
     await flush()
     assert.equal(dispatched.length, 1)
     gate.resolve()
-    await flush()
+    await Promise.all([first, repeat])
+    assert.equal(dispatched.length, 1, "a repeat must not queue a second toggle")
   })
 
   test("a command and a notice dismissal act on the session they were tapped in", async () => {
     const gate = deferred()
     const invoked: string[] = []
     const dismissed: string[] = []
-    const session: Partial<RuntimeSession> = { sessionId: "chat-1" }
+    const session: Partial<RuntimeSession> = { sessionId: undefined }
     const { actions } = actionsFixture(Object.assign(session, {
       invokeCommand: async (sessionId: string, name: string) => { invoked.push(`${sessionId}:${name}`); await gate.promise; return { kind: "none" } },
-      dismissNotice: async (sessionId: string, scope: string) => { dismissed.push(`${sessionId}:${scope}`); await gate.promise },
+      dismissNotice: async (sessionId: string | undefined, scope: string) => { dismissed.push(`${sessionId ?? "none"}:${scope}`); await gate.promise },
     }))
+    actions.dismissNotice("client.pane-move")
+    Object.assign(session, { sessionId: "chat-1" })
     actions.invokeCommand("review")
     actions.dismissNotice("budget")
     Object.assign(session, { sessionId: "chat-2" })
@@ -362,7 +361,7 @@ describe("action owner", () => {
     actions.dismissNotice("budget")
     await flush()
     assert.deepEqual(invoked, ["chat-1:review", "chat-2:review"])
-    assert.deepEqual(dismissed, ["chat-1:budget", "chat-2:budget"])
+    assert.deepEqual(dismissed, ["none:client.pane-move", "chat-1:budget", "chat-2:budget"])
     assert.equal(actions.working(actionKey("command", "chat-2", "review")), true)
     assert.equal(actions.working(actionKey("dismiss-notice", "chat-1", "budget")), true)
     gate.resolve()
@@ -482,17 +481,6 @@ describe("action owner", () => {
     }
   })
 
-  test("a notice shown while no session is selected still dismisses", async () => {
-    const dismissed: string[] = []
-    const { actions } = actionsFixture({
-      sessionId: undefined,
-      dismissNotice: async (sessionId: string | undefined, scope: string) => { dismissed.push(`${sessionId ?? "none"}:${scope}`) },
-    })
-    actions.dismissNotice("client.pane-move")
-    await flush()
-    assert.deepEqual(dismissed, ["none:client.pane-move"])
-  })
-
   test("a queued-message recall works until it answers, and a repeat joins", async () => {
     const recall = deferred()
     let recalls = 0
@@ -533,9 +521,9 @@ describe("action owner", () => {
     assert.equal(refreshes, 1)
   })
 
-  test("Close, Delete, Rename, and Stop read working on the session they act on, whichever surface started them", async () => {
+  test("Delete marks only the selected session busy until removal settles", async () => {
     const gate = deferred()
-    const { actions } = actionsFixture({ remove: () => gate.promise, rename: () => gate.promise })
+    const { actions } = actionsFixture({ remove: () => gate.promise })
     const working = createRoot(() => createMemo(() => actions.sessionWorking("chat-1")))
     assert.equal(working(), false)
     actions.removeSession("chat-1")

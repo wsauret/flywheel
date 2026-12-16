@@ -54,16 +54,14 @@ async function runEntry(args: readonly string[], guardImports = false, env: { re
 
 describe("the CLI entry's subcommand dispatch", () => {
   it.each([
-    ["--version", /^git version /],
-    ["--help", /usage: git/],
-  ] as const)("selects the real mutation Git helper for %s before poisoned normal CLI composition", async (argument, expected) => {
+    [["--version"], /^git version /],
+    [["--help"], /usage: git/],
+    [["rev-parse", "--sq-quote", "--internal-role=command-supervisor", "--internal-role=binary-install"], /^ '--internal-role=command-supervisor' '--internal-role=binary-install'\r?\n$/],
+  ] as const)("forwards %j to Git before normal CLI composition", async (args, expected) => {
     const realGit = Bun.which("git");
-    expect(realGit).not.toBeNull();
     if (!realGit) throw new Error("Git is required for the mutation helper entry test");
-    const result = await runEntry(["--internal-role=mutation-git", "--", argument], true, {
+    const result = await runEntry(["--internal-role=mutation-git", "--", ...args], true, {
       FLYWHEEL_TEST_POISON_CLI_IMPORTS: "1",
-      FLYWHEEL_MUTATION_GIT_RUNTIME: process.execPath,
-      FLYWHEEL_MUTATION_GIT_SOURCE: ENTRY,
       FLYWHEEL_MUTATION_GIT_REAL: realGit,
     });
     expect(result.exitCode).toBe(0);
@@ -72,24 +70,21 @@ describe("the CLI entry's subcommand dispatch", () => {
     expect(result.stderr).not.toContain("provider runtime initialized");
   });
 
-  it.each(["--internal-role=guardian", "--internal-role=command-supervisor", "--internal-role=binary-install"])("keeps Git payload marker %s behind the role separator", async marker => {
+  it("passes through Git's exit code and diagnostics for a role marker after --version", async () => {
     const realGit = Bun.which("git");
     if (!realGit) throw new Error("Git is required for the mutation helper entry test");
-    const direct = Bun.spawn([realGit, "--version", marker], {
+    const args = ["--version", "--internal-role=guardian"];
+    const direct = Bun.spawn([realGit, ...args], {
       cwd: projectRoot, stdout: "pipe", stderr: "pipe", windowsHide: true,
     });
     const [stdout, stderr, exitCode] = await Promise.all([
       new Response(direct.stdout).text(), new Response(direct.stderr).text(), direct.exited,
     ]);
-    const result = await runEntry(["--internal-role=mutation-git", "--", "--version", marker], true, {
+    const result = await runEntry(["--internal-role=mutation-git", "--", ...args], true, {
       FLYWHEEL_TEST_POISON_CLI_IMPORTS: "1",
-      FLYWHEEL_MUTATION_GIT_RUNTIME: process.execPath,
-      FLYWHEEL_MUTATION_GIT_SOURCE: ENTRY,
       FLYWHEEL_MUTATION_GIT_REAL: realGit,
     });
     expect(result).toEqual({ stdout, stderr, exitCode });
-    expect(result.stderr).not.toContain("normal CLI composition imported");
-    expect(result.stderr).not.toContain("provider runtime initialized");
   });
 
   it("detects normal CLI composition with the same import poison", async () => {
@@ -99,7 +94,6 @@ describe("the CLI entry's subcommand dispatch", () => {
   });
 
   it.each([
-    [["--help"], "Usage: flywheel"],
     [["--version"], "flywheel "],
     [["--internal-role=guardian"], "guardian selected"],
     [["--internal-role=command-supervisor"], "command supervisor selected"],
@@ -126,22 +120,24 @@ describe("the CLI entry's subcommand dispatch", () => {
     expect(exitCode).toBe(0);
   });
 
-  it("advertises the update command in the root usage", async () => {
-    const { stdout, exitCode } = await runEntry(["--help"]);
+  it("lists update, web and skills cleanup in root help without initializing providers", async () => {
+    const { stdout, stderr, exitCode } = await runEntry(["--help"], true);
 
+    expect(stderr).not.toContain("provider runtime initialized before command selection");
+    expect(stdout).toContain("Usage: flywheel");
     expect(stdout).toContain("flywheel <subcommand> [args]");
     expect(stdout).toContain("  update ");
+    expect(stdout).toContain("  web ");
+    expect(stdout).toContain("skills cleanup --force");
     expect(exitCode).toBe(0);
   });
 
-  it("registers the web command and its own help", async () => {
+  it("shows web help instead of root help", async () => {
     const command = await runEntry(["web", "--help"]);
-    const root = await runEntry(["--help"]);
 
     expect(command.stdout).toContain("Usage: flywheel web");
     expect(command.stdout).not.toContain("flywheel <subcommand> [args]");
     expect(command.exitCode).toBe(0);
-    expect(root.stdout).toContain("  web ");
   });
 
   it("refuses an argument the update command does not take", async () => {
@@ -158,13 +154,7 @@ describe("the CLI entry's subcommand dispatch", () => {
     expect(canonical.stdout).toContain("Usage: flywheel skills cleanup --force [--json]");
     expect(canonical.exitCode).toBe(0);
     expect(alias.exitCode).toBe(1);
-  });
-
-  it("advertises skills cleanup in root help", async () => {
-    const { stdout, exitCode } = await runEntry(["--help"]);
-
-    expect(stdout).toContain("skills cleanup --force");
-    expect(exitCode).toBe(0);
+    expect(alias.stderr).toContain("Unknown subcommand or argument: skills:cleanup");
   });
 
   it("lets canonical events search select another project", async () => {

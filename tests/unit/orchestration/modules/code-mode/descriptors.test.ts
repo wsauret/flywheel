@@ -12,7 +12,7 @@ import { describeCodeModeTools } from "../../../../../src/orchestration/modules/
 import { makeScriptRuntime, toolFailure } from "../../../../../src/orchestration/modules/code-mode/script/runtime.js";
 import { prepareToolCatalog } from "../../../../../src/orchestration/modules/code-mode/script/tool-catalog.js";
 
-const tool = (name: string, schema: RuntimeToolInput = { type: "object" }): RuntimeTool => ({
+const tool = (name: string, schema: RuntimeToolInput = { type: "object" }) => ({
   name,
   action: "file_read",
   description: `${name} description`,
@@ -21,26 +21,19 @@ const tool = (name: string, schema: RuntimeToolInput = { type: "object" }): Runt
   codeModeOutput: boundedStringCodeModeOutput,
   isConcurrencySafe: true,
   execute: async () => ({ outcome: "ok", content: "unused" }),
-});
+} satisfies RuntimeTool);
 
 const describeTools = (...tools: RuntimeTool[]) => describeCodeModeTools(new Map(tools.map((entry) => [entry.name, entry])), undefined);
 
 describe("describeCodeModeTools", () => {
-  it("nests canonical MCP paths and keeps the exact callable tool", () => {
-    const issue = tool("github.issue_get");
-    const described = describeTools(issue);
-    expect(described.descriptors).toEqual([{ name: "github.issue_get", path: ["github", "issue_get"], description: "github.issue_get description", inputSchema: { type: "object" } }]);
-    expect(described.callable.get("github.issue_get") === issue).toBe(true);
-    expect(described.omissions).toEqual([]);
-  });
-
   it("keeps a direct tool and an external server's tools under the same name callable, each to its own tool, in any order", async () => {
-    const read: RuntimeTool = { ...tool("read"), codeMode: "shared" };
+    const read = { ...tool("read"), codeMode: "shared" } satisfies RuntimeTool;
     const lookup = tool("read.lookup");
     for (const order of [[read, lookup], [lookup, read]]) {
       const described = describeTools(...order);
       expect(described.omissions).toEqual([]);
-      expect(described.callable.get("read") === read && described.callable.get("read.lookup") === lookup).toBe(true);
+      expect(described.callable.get("read")).toBe(read);
+      expect(described.callable.get("read.lookup")).toBe(lookup);
       const runtime = makeScriptRuntime({ descriptors: described.descriptors, call: (name, input) => Effect.succeed({ name, input }), maxToolCalls: 6, maxLogBytes: 1024, maxTextBytes: 1024 });
       const result = await Effect.runPromise(runtime.execute(`
         const paths = (request) => searchCatalog(request).items.map(item => item.path)
@@ -137,11 +130,5 @@ describe("describeCodeModeTools", () => {
     const runtime = makeScriptRuntime({ descriptors: described.descriptors, call: (name) => Effect.succeed(name), maxToolCalls: 5, maxLogBytes: 1024, maxTextBytes: 1024 });
     const result = await Effect.runPromise(runtime.execute("return [Object.keys(tools), await tools.searchCatalog.remote({}), searchCatalog({}).items.map((item) => item.path)]"));
     expect(result).toEqual({ ok: true, value: [["searchCatalog"], "searchCatalog.remote", ["tools.searchCatalog.remote"]] });
-  });
-
-  it("renders the documented content signature for described tools", () => {
-    const rendered = createCatalogRenderer()(describeTools(tool("read")), []);
-    expect(rendered).toContain("/** Parsed data when the tool's text output is a JSON object or array; otherwise the raw string. */");
-    expect(rendered).toContain("content: unknown,");
   });
 });

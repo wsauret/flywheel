@@ -101,8 +101,8 @@ describe("agent loop durable turn save points", () => {
     expect(ended).toBe(true);
   });
 
-  test("awaits the host save point before each provider request", async () => {
-    const firstFlush = Promise.withResolvers<void>();
+  test("waits for the host save point between batches and ends the logical turn only after the reply", async () => {
+    const releaseFlush = Promise.withResolvers<void>();
     const flushStarted = Promise.withResolvers<void>();
     let flushCount = 0;
     const { client, capturedMessages } = makeCaptureClient([
@@ -111,10 +111,15 @@ describe("agent loop durable turn save points", () => {
         { kind: "done", stopReason: "tool_use" },
       ] },
       { events: [
+        { kind: "tool_use", toolCall: { id: "tc_2", name: "echo", input: {} } },
+        { kind: "done", stopReason: "tool_use" },
+      ] },
+      { events: [
         { kind: "text_delta", text: "Done.", blockKey: "main" },
         { kind: "done", stopReason: "end_turn" },
       ] },
     ]);
+    const endedTurns: number[] = [];
 
     const running = runAgentLoop({
       tools: new RequestToolMap([[echoTool.name, echoTool]]),
@@ -127,28 +132,33 @@ describe("agent loop durable turn save points", () => {
       seed: { kind: "fresh" },
       completeOnIdle: {},
       onEvent: () => {},
+      lifecycle: { onTurnEnded: ({ turnCount }) => { endedTurns.push(turnCount); } },
       flushCanonicalMessages: async () => {
         flushCount += 1;
         if (flushCount === 2) {
           // The flush that authorizes the second request: hold it open to
           // prove the request waits on durability.
           flushStarted.resolve();
-          await firstFlush.promise;
+          await releaseFlush.promise;
         }
       },
     });
 
     await flushStarted.promise;
-    expect(capturedMessages).toHaveLength(1);
-    firstFlush.resolve();
+    try {
+      expect(capturedMessages).toHaveLength(1);
+      expect(endedTurns).toEqual([]);
+    } finally {
+      releaseFlush.resolve();
+    }
     expect((await running).kind).toBe("completed");
-    expect(capturedMessages).toHaveLength(2);
+    expect(capturedMessages).toHaveLength(3);
+    expect(endedTurns).toEqual([3]);
   });
 
   test("commits normal conversation results with the exact finalized checkpoint", async () => {
     const checkpointRaw = new Map<string, string>();
-    const history: unknown[] = [];
-    let conversationAppended = false;
+    const history: ConversationMessage[] = [];
     let retiredRaw = "";
     const { client } = makeCaptureClient([
       { events: [
@@ -188,61 +198,17 @@ describe("agent loop durable turn save points", () => {
           if (checkpointRaw.get(swap.key) !== swap.expectedRaw) throw new Error("guarded checkpoint mismatch");
           retiredRaw = swap.expectedRaw;
           checkpointRaw.delete(swap.key);
-          conversationAppended = true;
         }
       },
     });
 
     expect(result.kind).toBe("completed");
-    expect(conversationAppended).toBe(true);
     expect(checkpointRaw.size).toBe(0);
-    expect(retiredRaw).toStartWith('{"conversationId":"loop-savepoint","toolUseId":"tc_1","toolName":"echo","budgetExempt":false,"turnBudgetChars":120000,"registrationOrdinal":0,"content":');
-    expect(history.some((message) => typeof message === "object"
-      && message !== null
-      && "kind" in message
-      && message.kind === "toolResult")).toBe(true);
-  });
-
-  test("onTurnEnded fires only when the logical turn ends, not per tool batch", async () => {
-    const { client } = makeCaptureClient([
-      { events: [
-        { kind: "tool_use", toolCall: { id: "tc_1", name: "echo", input: {} } },
-        { kind: "done", stopReason: "tool_use" },
-      ] },
-      { events: [
-        { kind: "tool_use", toolCall: { id: "tc_2", name: "echo", input: {} } },
-        { kind: "done", stopReason: "tool_use" },
-      ] },
-      { events: [
-        { kind: "text_delta", text: "Done.", blockKey: "main" },
-        { kind: "done", stopReason: "end_turn" },
-      ] },
-    ]);
-    const endedTurns: number[] = [];
-
-    const result = await runAgentLoop({
-      tools: new RequestToolMap([[echoTool.name, echoTool]]),
-      client,
-      systemPrompt: stableSystemPrompt("test"),
-      instruction: "run something",
-      executionCwd: "/scratch",
-      ...loopIdentity,
-      persistence: { history: { append: () => {} } },
-      seed: { kind: "fresh" },
-      completeOnIdle: {},
-      onEvent: () => {},
-      lifecycle: {
-        onTurnEnded: ({ turnCount }) => {
-          endedTurns.push(turnCount);
-        },
-      },
+    expect(JSON.parse(retiredRaw)).toMatchObject({
+      conversationId: "loop-savepoint", toolUseId: "tc_1", toolName: "echo",
+      budgetExempt: false, turnBudgetChars: 120000, registrationOrdinal: 0, content: expect.anything(),
     });
-
-    expect(result.kind).toBe("completed");
-    // Two tool batches continued the logical turn; only the final text-only
-    // model turn ended it. A mid-turn onTurnEnded would drop the session's
-    // runnerState to idle while the loop is still working.
-    expect(endedTurns).toEqual([3]);
+    expect(history.filter((message) => message.kind === "toolResult")).toMatchObject([{ toolUseId: "tc_1" }]);
   });
 
   // A turn that owes a person a reply and delivered no visible text gets a

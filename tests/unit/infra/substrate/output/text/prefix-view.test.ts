@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { emptyPrefixView, prefixAppend, prefixGet } from "../../../../../../src/infra/substrate/output/text/prefix-view.js";
 
-describe("prefixGet", () => {
-  it("does not see a key that was appended after the view was taken", () => {
+describe("prefix views", () => {
+  it("hides newer entries from an older view and drops them when it branches", () => {
     const older = prefixAppend(emptyPrefixView<string>(), "a", "first");
     const newer = prefixAppend(older, "b", "second");
 
@@ -11,13 +11,6 @@ describe("prefixGet", () => {
     expect(prefixGet(newer, "a")).toBe("first");
     expect(prefixGet(newer, "b")).toBe("second");
     expect(prefixGet(newer, "missing")).toBeUndefined();
-  });
-});
-
-describe("prefixAppend", () => {
-  it("drops the entries past the size of an older view before it appends", () => {
-    const older = prefixAppend(emptyPrefixView<string>(), "a", "first");
-    prefixAppend(older, "b", "second");
 
     const branch = prefixAppend(older, "c", "third");
 

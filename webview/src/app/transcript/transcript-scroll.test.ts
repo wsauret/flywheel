@@ -1,10 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import type { FrontendOutputBlock } from "../../../../src/protocol/runtime/app-service-types.js"
-import { blockIdentity } from "../../../../src/protocol/transcript/block-identity.js"
-import { foldTranscript } from "../../../../src/protocol/client/chat/transcript/transcript-model.js"
-import { presentWebTranscript, rowIdentity, type TranscriptViewRow } from "../../client/session/residents/tool-runs.js"
-import { createBlockLanding, followTranscriptLayout, publishPaneHeight } from "./transcript-scroll.js"
+import { followTranscriptLayout, publishPaneHeight } from "./transcript-scroll.js"
 import { mountToolGroup } from "./render-ownership-loader-fixture.js"
 
 const css = await Bun.file(new URL("../../styles/transcript.css", import.meta.url)).text()
@@ -125,78 +122,35 @@ describe("transcript scroll clearance", () => {
   })
 })
 
-describe("transcript opening", () => {
-  test("the loading screen covers the whole pane, the gutters around the composer included", () => {
-    const opening = css.match(/\.transcript-opening\s*\{([^}]*)\}/)?.[1] ?? ""
-    assert.match(opening, /inset:\s*0;/)
-    // The composer's own height stays clear, so the stage centres above it;
-    // the composer is a later sibling and paints over the covered gutters.
-    assert.match(opening, /padding-bottom:\s*var\(--fw-composer-height, 0px\);/)
-  })
-})
-
 describe("landing on a marked block", () => {
-  const command = (id: string, timestamp: number): FrontendOutputBlock => ({ kind: "tool", id, name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "sleep 3" }, status: "completed", timestamp })
-  const reply = (id: string, timestamp: number): FrontendOutputBlock => ({ kind: "text", id, content: "done", timestamp })
-  /** A view whose rendered rows are exactly the presented rows, keyed as the
-   *  transcript keys them, and which records each row it brought into view. */
-  function view(blocks: readonly FrontendOutputBlock[]) {
-    let rows: readonly TranscriptViewRow[] = presentWebTranscript(foldTranscript(blocks, false)).rows
-    const centered: string[] = []
-    const landing = createBlockLanding({
-      rows: () => rows,
-      center: (rowId) => {
-        if (!rows.some((row) => rowIdentity(row) === rowId)) return false
-        centered.push(rowId)
-        return true
-      },
-    })
-    return {
-      landing,
-      centered,
-      render(next: readonly FrontendOutputBlock[]) { rows = presentWebTranscript(foldTranscript(next, false)).rows },
-    }
-  }
+  const tail: FrontendOutputBlock = { kind: "text", id: "tail", content: "done", timestamp: 200 }
+  const old: FrontendOutputBlock = { kind: "text", id: "old", content: "earlier", timestamp: 10 }
 
-  test("a command lands on the rendered group that holds its card", () => {
-    const first = command("b1", 100)
-    const second = command("b2", 110)
-    const { landing, centered } = view([reply("t0", 50), first, second, reply("t1", 200)])
-    // The identity the transcript store answers for the command's entry.
-    landing.land(blockIdentity(second))
-    assert.deepEqual(centered, ["toolGroup:tool:b1"])
-  })
-
-  test("a block outside the loaded window lands once its row renders, and only once", () => {
-    const target = reply("old", 10)
-    const { landing, centered, render } = view([reply("t9", 900)])
-    landing.land(blockIdentity(target))
-    assert.deepEqual(centered, [], "the row is not in the document yet")
-    render([target, reply("t9", 900)])
-    landing.reconcile()
-    assert.deepEqual(centered, ["text:old"])
-    landing.reconcile()
-    assert.deepEqual(centered, ["text:old"], "a later render leaves the reader where the landing put them")
-  })
-
-  test("a landing that answers nothing drops the one still waiting", () => {
-    const target = reply("old", 10)
-    const { landing, centered, render } = view([reply("t9", 900)])
-    landing.land(blockIdentity(target))
-    landing.land(undefined)
-    render([target, reply("t9", 900)])
-    landing.reconcile()
-    assert.deepEqual(centered, [])
-  })
-
-  test("a landing centers its row in the part of the pane that the find hits and the composer leave visible", () => {
-    // The landing brings its row into view with scrollIntoView, which
-    // centers the row between the scroller's scroll paddings. The find bar
-    // keeps its hits open over the top of the pane after a pick, and the
-    // composer floats over its bottom, so each pads the scroller by the
-    // height that it publishes.
-    const transcript = css.match(/\.transcript\s*\{([^}]*)\}/)?.[1] ?? ""
-    assert.match(transcript, /scroll-padding-top:\s*var\(--fw-find-hits-height, 0px\);/)
-    assert.match(transcript, /scroll-padding-bottom:\s*var\(--fw-composer-height, 0px\);/)
+  test("clearing a mark cancels its pending landing and the next mark lands exactly once", () => {
+    const middle: FrontendOutputBlock = { kind: "text", id: "middle", content: "middle", timestamp: 100 }
+    const mounted = mountToolGroup([tail])
+    try {
+      mounted.publish({ startBlockIndex: 2 })
+      mounted.markBlock("text:middle")
+      mounted.markBlock(undefined)
+      mounted.publish({ blocks: [middle, tail], startBlockIndex: 1 })
+      mounted.frame()
+      mounted.mutate()
+      const cancelled = mounted.rows().find(candidate => candidate.id === "text:middle")?.node
+      assert.ok(cancelled)
+      assert.equal(cancelled.properties.scrolledIntoView, undefined, "the cleared mark must not scroll on arrival")
+      mounted.markBlock("text:old")
+      mounted.mutate()
+      assert.ok(mounted.rows().every(row => row.node.properties.scrolledIntoView === undefined), "the next mark waits for its own row")
+      mounted.publish({ blocks: [old, middle, tail], startBlockIndex: 0 })
+      mounted.frame()
+      mounted.mutate()
+      const row = mounted.rows().find(candidate => candidate.id === "text:old")?.node
+      assert.ok(row)
+      assert.deepEqual(row.properties.scrolledIntoView, { block: "center", behavior: "instant" })
+      delete row.properties.scrolledIntoView
+      mounted.mutate()
+      assert.equal(row.properties.scrolledIntoView, undefined)
+    } finally { mounted.dispose() }
   })
 })

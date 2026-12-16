@@ -7,8 +7,8 @@ import { composeModuleRuntimes } from "../../../../../src/infra/definitions/modu
 import { QuotaExhaustedError } from "../../../../../src/orchestration/agent-runtime/llm/errors.js";
 import { createProviderAvailability } from "../../../../../src/orchestration/agent-runtime/llm/routing/provider-availability.js";
 import { artifactPrompt, runArtifactEngine, type ArtifactAction, type ArtifactUsageGuard } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/artifact/artifact-engine.js";
-import { ArtifactLoginHeld, ArtifactRefusal, commentRead, liveVersion, publishedArtifact, replyOutcomes, type ArtifactToolCall } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/artifact/artifact-results.js";
-import { artifactPromptFragment, artifactToolDeclaration } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/artifact/artifact-module.js";
+import { ArtifactLoginHeld, ArtifactRefusal, commentRead, liveVersion, type ArtifactToolCall } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/artifact/artifact-results.js";
+import { artifactToolDeclaration } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/artifact/artifact-module.js";
 import { createArtifactTool, type ArtifactLogin, type ArtifactOwner, type ArtifactToolDeps } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/artifact/artifact-tool.js";
 import { artifactUsage } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/artifact/artifact-usage.js";
 import { createClaudeAgentSdkModule } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/module.js";
@@ -171,7 +171,6 @@ describe("one artifact engine run", () => {
       ENABLE_CLAUDEAI_MCP_SERVERS: "0", CLAUDE_SECURESTORAGE_CONFIG_DIR: config.configDir,
     });
     expect(env).not.toHaveProperty("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC");
-    expect(launched.prompt).toBe(artifactPrompt({ kind: "publish", pageFile: pageFile(cwd), url: URL_V, over: LIVE }));
     expect(launched.prompt).toContain(`1. Artifact ${JSON.stringify(LIST_V)}\n2. Artifact ${JSON.stringify(planned(cwd))}`);
     expect(existsSync(settingsDir)).toBe(false);
   });
@@ -193,7 +192,7 @@ describe("one artifact engine run", () => {
     expect(listed.map((entry) => entry.input)).toEqual([LIST_V]);
     expect(versions.launched.options?.tools).toEqual(["Artifact"]);
     expect(versions.launched.workFiles).toEqual([]);
-    expect(versions.launched.prompt).toBe(artifactPrompt({ kind: "versions", url: URL_V }));
+    expect(versions.launched.prompt?.split("\n").slice(1, -1)).toEqual([`1. Artifact ${JSON.stringify(LIST_V)}`]);
     expect(versions.launched.denied).toHaveLength(2);
   });
 
@@ -318,13 +317,7 @@ const wrongTime = (text: string) => text.replace("2026-12-10T15:06]", "2026-12-1
 const unread = (read: ReturnType<typeof commentRead>) => read.threads.filter((thread) => thread.unread).map((thread) => thread.id);
 
 describe("reading the engine's structured results", () => {
-  test("a publish reads the url, title, version, and whether it updated an artifact", () => {
-    expect(publishedArtifact([call("Artifact", { action: "publish" }, fixtures.publishNew)])).toEqual({ url: fixtures.publishNew.url, title: "Widget Cache Design", updated: false, version: "1796860201-465e" });
-    expect(publishedArtifact([call("Artifact", { action: "publish" }, fixtures.publishUpdate)])).toMatchObject({ updated: true, version: "1796860172-0909" });
-  });
-
-  test("a version list names the live version, and a list of an artifact that the login does not own is a not-found refusal", () => {
-    expect(liveVersion([call("Artifact", { action: "list" }, fixtures.versionsList)])).toBe(LIVE);
+  test("a version list rejects unsafe file names and treats an ownership refusal as not found", () => {
     expect(() => liveVersion([call("Artifact", { action: "list" }, { page_versions: { rows: [{ id: "../escape", current: true }] } })])).toThrow("named no live version");
     let refused: unknown;
     try {
@@ -334,19 +327,6 @@ describe("reading the engine's structured results", () => {
     }
     expect(refused).toBeInstanceOf(ArtifactRefusal);
     expect(refused).toMatchObject({ notFound: true });
-  });
-
-  test("a refusal throws its first line, and a missing artifact is marked as not found", () => {
-    const refused = (() => {
-      try {
-        publishedArtifact([call("Artifact", { action: "publish" }, fixtures.replyNotFound)]);
-      } catch (error) {
-        return error;
-      }
-      return undefined;
-    })();
-    expect(refused).toBeInstanceOf(ArtifactRefusal);
-    expect(refused).toMatchObject({ notFound: true, message: expect.stringMatching(/^artifact or comment thread not found/) });
   });
 
   test("a comments read takes ids, state, and order from the structured result, and each author, text, and anchor from the fenced text", () => {
@@ -391,31 +371,6 @@ describe("reading the engine's structured results", () => {
     expect(read.threads[1]?.comments.map((comment) => comment.author)).toEqual(["the user (owner)", "Claude (via the user)"]);
     expect(unread(commentRead([commentsCall(wrongTime), call("ArtifactComments", { action: "read", thread_id: ASKED }, fixtures.replyNotFound)]))).toEqual([ASKED]);
   });
-
-  test("reply outcomes give each thread's reply and resolve, with the engine's declines and refusals as reasons, and only a refusal as a failure", () => {
-    const replies = [
-      { threadId: "t1", text: "Fixed.", resolve: true },
-      { threadId: "t2", text: "Fixed.", resolve: false },
-      { threadId: "t3", text: "Fixed.", resolve: false },
-      { threadId: "t4", text: "Fixed.", resolve: false },
-      { threadId: "t5", text: "Fixed.", resolve: false },
-    ];
-    const calls = [
-      call("ArtifactComments", { action: "reply", thread_id: "t1" }, { replied: true, thread_id: "t1", comment_id: "c9" }),
-      call("ArtifactComments", { action: "resolve", thread_id: "t1" }, { thread_resolved: true, thread_id: "t1" }),
-      call("ArtifactComments", { action: "reply", thread_id: "t2" }, { replied: false, thread_id: "t2", not_activated: true }),
-      call("ArtifactComments", { action: "reply", thread_id: "t3" }, fixtures.replyNotFound),
-      call("ArtifactComments", { action: "reply", thread_id: "t4" }, { replied: false, thread_id: "t4", already_answered: true }),
-      call("ArtifactComments", { action: "reply", thread_id: "t5" }, { replied: false, thread_id: "t5", summon_answered: true }),
-    ];
-    expect(replyOutcomes(replies, calls)).toEqual([
-      { threadId: "t1", replied: true, resolved: true },
-      { threadId: "t2", replied: false, reason: "no viewer sent this thread to Claude" },
-      { threadId: "t3", replied: false, reason: expect.stringMatching(/^artifact or comment thread not found/), failed: true },
-      { threadId: "t4", replied: false, reason: "a reply from this Claude account already answers every request on the thread, so this reply would repeat it" },
-      { threadId: "t5", replied: false, reason: "another reply already answered the request that was sent to Claude on this thread" },
-    ]);
-  });
 });
 
 describe("the artifact tool's actions", () => {
@@ -431,8 +386,10 @@ describe("the artifact tool's actions", () => {
 
   test("a respond whose first thread is gone still reports the reply that posted, on the login that ran it", async () => {
     const ran: string[] = [];
-    const result = await tool(async (login) => {
+    let prompt: string | undefined;
+    const result = await tool(async (login, action) => {
       ran.push(login.accountId);
+      if (action.kind === "respond") prompt = artifactPrompt(action);
       return [
         call("ArtifactComments", { action: "reply", thread_id: "gone" }, fixtures.replyNotFound),
         call("ArtifactComments", { action: "reply", thread_id: "t2" }, { replied: true }),
@@ -441,6 +398,11 @@ describe("the artifact tool's actions", () => {
     }).execute({ action: "respond", url: URL_A, replies }, makeContext());
 
     expect(ran).toEqual(["a"]);
+    expect(prompt?.split("\n").slice(1, -1)).toEqual([
+      `1. ArtifactComments ${JSON.stringify({ action: "reply", url: URL_A, thread_id: "gone", text: "First draft." })}`,
+      `2. ArtifactComments ${JSON.stringify({ action: "reply", url: URL_A, thread_id: "t2", text: "Fixed." })}`,
+      `3. ArtifactComments ${JSON.stringify({ action: "resolve", url: URL_A, thread_id: "t2" })}`,
+    ]);
     expect(result.outcome).toBe("ok");
     expect(result.details).toMatchObject({ displayContent: expect.stringMatching(/^1\. Not posted: artifact or comment thread not found[\s\S]*2\. Posted and resolved\nFixed\.$/) });
     expect(JSON.parse(String(result.content)).replies).toEqual([
@@ -452,11 +414,21 @@ describe("the artifact tool's actions", () => {
   test("a respond whose reply claude.ai declined for a stated reason, on a thread that it resolved, is a result, not a failure, and a refused one is", async () => {
     const one = [{ thread_id: "t1", text: "Fixed.", resolve: true }];
     const declined = await tool(async () => [
+      call("ArtifactComments", { action: "reply", thread_id: "t2" }, { replied: false, thread_id: "t2", not_activated: true }),
+      call("ArtifactComments", { action: "reply", thread_id: "t3" }, { replied: false, thread_id: "t3", already_answered: true }),
       call("ArtifactComments", { action: "reply", thread_id: "t1" }, { replied: false, thread_id: "t1", summon_answered: true }),
       call("ArtifactComments", { action: "resolve", thread_id: "t1" }, { thread_resolved: true, thread_id: "t1" }),
-    ]).execute({ action: "respond", url: URL_A, replies: one }, makeContext());
+    ]).execute({ action: "respond", url: URL_A, replies: [
+      { thread_id: "t2", text: "Fixed.", resolve: false },
+      { thread_id: "t3", text: "Fixed.", resolve: false },
+      ...one,
+    ] }, makeContext());
     expect(declined.outcome).toBe("ok");
-    expect(JSON.parse(String(declined.content)).replies).toEqual([{ threadId: "t1", replied: false, resolved: true, reason: "another reply already answered the request that was sent to Claude on this thread" }]);
+    expect(JSON.parse(String(declined.content)).replies).toEqual([
+      { threadId: "t2", replied: false, reason: "no viewer sent this thread to Claude" },
+      { threadId: "t3", replied: false, reason: "a reply from this Claude account already answers every request on the thread, so this reply would repeat it" },
+      { threadId: "t1", replied: false, resolved: true, reason: "another reply already answered the request that was sent to Claude on this thread" },
+    ]);
 
     const refused = await tool(async () => [
       call("ArtifactComments", { action: "reply", thread_id: "t1" }, "Error: reply refused by claude.ai"),
@@ -486,7 +458,7 @@ describe("the artifact tool's actions", () => {
       return [call("Artifact", { action: "publish" }, fixtures.publishNew)];
     }).execute({ action: "publish", path: page }, makeContext());
     expect(ran).toEqual(["a", "b"]);
-    expect(String(heldA.content)).toContain(fixtures.publishNew.url);
+    expect(String(heldA.content)).toContain(`Published the new artifact "Widget Cache Design" at ${URL_A} (version 1796860201-465e).`);
     expect(actionRecords().map((record) => [record.notable, record.payload])).toEqual([
       [false, expect.objectContaining({ action: "respond", outcome: "ok", logins: 2 })],
       [false, expect.objectContaining({ action: "publish", outcome: "ok", logins: 2, pageBytes: 8 })],
@@ -543,7 +515,7 @@ describe("the artifact tool's actions", () => {
     expect(owners.get(URL_V)).toEqual({ accountId: "a", version: LIVE });
 
     const merged = await guarded.execute({ action: "publish", path: page, url: URL_V }, makeContext());
-    expect(merged).toMatchObject({ outcome: "ok", content: expect.stringContaining("(version 1796941000-aaaa)") });
+    expect(merged).toMatchObject({ outcome: "ok", content: expect.stringContaining(`Published a new version of "Flywheel design probe.md" at ${URL_V} (version 1796941000-aaaa).`) });
     expect(owners.get(URL_V)).toEqual({ accountId: "a", version: "1796941000-aaaa" });
     expect(actions).toEqual([
       { kind: "publish", pagePath: page, url: URL_V, over: EARLIER },
@@ -607,7 +579,7 @@ describe("the artifact tool's actions", () => {
   test("each action records its outcome once, at the default level when it did not succeed, with no url, page, or comment text", async () => {
     const page = join(temporaryDirectory("page-"), "a.html");
     writeFileSync(page, "<p>secret page content</p>");
-    const refused = await tool(async () => [call("Artifact", { action: "publish" }, "Error: publish refused by claude.ai")]).execute({ action: "publish", path: page }, makeContext());
+    const refused = await tool(async () => [call("Artifact", { action: "publish" }, "Error: publish refused by claude.ai\nsecret page content")]).execute({ action: "publish", path: page }, makeContext());
     const unreadable = await tool(async () => { throw Object.assign(new Error("EACCES: permission denied, copyfile"), { name: "SystemError" }); }).execute({ action: "publish", path: page }, makeContext());
     const comments = await tool(async () => [call("ArtifactComments", { action: "read" }, { threads: [{ id: "t1", resolved: false, claude_activated: true, comments: [{ id: "c1", account: "x", text: "secret comment" }] }], threads_dropped: true })], [loginA])
       .execute({ action: "comments", url: URL_A }, makeContext());
@@ -650,8 +622,7 @@ describe("the artifact tool's exposure", () => {
     const fragment = module.contributions.find((contribution) => contribution.domain === "promptFragments" && contribution.id === "artifact");
     if (fragment?.domain !== "promptFragments") throw new Error("the module contributes no artifact guidance");
     const input = (tools: readonly string[]) => ({ kernel: testKernelToolDeps(), modules: composeModuleRuntimes([]), tools: new Map(tools.map((name) => [name, createArtifactTool({ logins: [], owners: new Map(), run: async () => [] })])), memorySnapshot: null, capabilities: () => true });
-    expect(await fragment.value.render(input(["artifact", "skill"]))).toBe(artifactPromptFragment(true));
-    expect(artifactPromptFragment(true)).toContain("claude-artifact skill");
+    expect(await fragment.value.render(input(["artifact", "skill"]))).toContain("claude-artifact skill");
     const withoutSkills = await fragment.value.render(input(["artifact"]));
     expect(withoutSkills).toContain("offer once to build it as an artifact");
     expect(withoutSkills).toContain("starts no browser");

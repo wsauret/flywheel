@@ -77,7 +77,6 @@ interface Agent {
   readonly model: string;
   readonly contextLimit: number;
   readonly effort?: "low" | "high";
-  readonly thinking?: { readonly type: "adaptive" } | { readonly type: "enabled"; readonly budget_tokens: number };
   readonly maxTokens?: number;
   /** The directory that the agent's environment reminder states, else none. */
   readonly cwd?: string;
@@ -87,13 +86,13 @@ interface Agent {
 async function lease(agents: readonly Agent[]): Promise<Leased> {
   const leased: Leased = { keys: [], definitionModels: [] };
   const registry = recordingRegistry(leased);
-  for (const { model, contextLimit, effort = "low", thinking = { type: "adaptive" as const }, maxTokens = 64_000, cwd } of agents) {
+  for (const { model, contextLimit, effort = "low", maxTokens = 64_000, cwd } of agents) {
     const config: HostedAgentConfig = {
       registry, launchHost: unused, configDir: "/scratch", tree: TREE, login: "login", projectRoot: tmpdir(), wireModelId: model, recordModelRefusal: () => {},
       markQuotaExhausted: unused, extraUsage: "refuse", reportsExtraUsage: () => false, accountEmail: () => undefined, engineShell: () => undefined, onExtraUsageStop: () => {}, recordUsage: () => {}, recordOutcome: () => {}, ownEngine: unused, silentVersions: silentVersions(),
     };
     const request: BridgeRequest = {
-      model, max_tokens: maxTokens, stream: true, thinking, output_config: { effort }, system: [{ type: "text", text: "You review one claim." }],
+      model, max_tokens: maxTokens, stream: true, thinking: { type: "adaptive" }, output_config: { effort }, system: [{ type: "text", text: "You review one claim." }],
       messages: [{ role: "user", content: [
         { type: "text", text: "Refute the claim." }, ...(cwd === undefined ? [] : [{ type: "text" as const, text: environment(cwd) }]), { type: "text", text: DISPATCH_TEXT },
       ] }],
@@ -104,31 +103,26 @@ async function lease(agents: readonly Agent[]): Promise<Leased> {
 }
 
 describe("the hosted agent's host", () => {
-  test("agents that differ only in effort lease one host, because the gate states each step's effort", async () => {
-    const { keys } = await lease([{ model: "claude-sonnet-5-5", contextLimit: 200_000, effort: "low" }, { model: "claude-sonnet-5-5", contextLimit: 200_000, effort: "high" }]);
-    expect(keys).toHaveLength(2);
-    expect(keys[0]).toBe(keys[1]);
-  });
-
-  test("agents on different Claude models with equal request values lease one host, whatever the values, and each definition states its agent's model as the engine spells it", async () => {
-    const { keys, definitionModels } = await lease([{ model: "claude-haiku-5-5", contextLimit: 200_000 }, { model: "claude-opus-5-5", contextLimit: 1_000_000 }]);
-    expect(new Set(keys).size).toBe(1);
-    expect(definitionModels).toEqual(["claude-haiku-5-5", "claude-opus-5-5[1m]"]);
-    for (const values of [{ maxTokens: 128_001 }, { thinking: { type: "enabled", budget_tokens: 16_000 } as const }]) {
-      const shared = await lease([{ model: "claude-haiku-5-5", contextLimit: 200_000, ...values }, { model: "claude-opus-5-5", contextLimit: 200_000, ...values }]);
-      expect(new Set(shared.keys).size).toBe(1);
-    }
-  });
-
-  test("agents whose request values differ lease a host each", async () => {
-    const { keys } = await lease([{ model: "claude-opus-5-5", contextLimit: 200_000 }, { model: "claude-opus-5-5", contextLimit: 200_000, maxTokens: 128_001 }]);
-    expect(new Set(keys).size).toBe(2);
+  test("agents share a host across efforts and model windows but split on output cap", async () => {
+    const opus = { model: "claude-opus-5-5", contextLimit: 1_000_000 };
+    const { keys, definitionModels } = await lease([
+      { model: "claude-haiku-5-5", contextLimit: 200_000 },
+      opus,
+      { ...opus, effort: "high" },
+      { ...opus, maxTokens: 128_001 },
+    ]);
+    expect(definitionModels).toEqual(["claude-haiku-5-5", "claude-opus-5-5[1m]", "claude-opus-5-5[1m]", "claude-opus-5-5[1m]"]);
+    expect(keys).toHaveLength(4);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).toBe(keys[0]);
+    expect(keys[3]).not.toBe(keys[0]);
   });
 
   test("agents in two directories of one git status lease one host, and an agent in a directory of another git status leases another", async () => {
     const repository = directory("hosted-repository-");
     mkdirSync(join(repository, ".git"));
     const { keys } = await lease([directory("hosted-a-"), directory("hosted-b-"), repository].map((cwd) => ({ model: "claude-opus-5-5", contextLimit: 200_000, cwd })));
+    expect(keys).toHaveLength(3);
     expect(keys[0]).toBe(keys[1]);
     expect(keys[2]).not.toBe(keys[0]);
   });
@@ -259,11 +253,11 @@ describe("a hosted agent's anticipated request", () => {
   });
 
   test.each([
-    ["the module turned off", (_registry: HostRegistry) => { releaseLiveBridges(); }, false, 1],
-    ["a drain at shutdown", (registry: HostRegistry) => registry.drain(), false, 0],
-  ] as const)("on a host that %s closes asks the session to plan again %d times", async (_name, drain, served, stale) => {
+    ["the module turned off", (_registry: HostRegistry) => { releaseLiveBridges(); }, 1],
+    ["a drain at shutdown", (registry: HostRegistry) => registry.drain(), 0],
+  ] as const)("after %s the session plans again %d times", async (_name, drain, stale) => {
     const registry = processAgentHosts;
-    const { host } = fakeHost(served);
+    const { host } = fakeHost(false);
     const owner = watchDemand();
     const agent = createHostedAgent({ ...hostedConfig({ lease: (place) => registry.lease(place, () => host), drain: registry.drain }), demand: owner.demand });
     const claims = [await anticipate(agent), await anticipate(agent)];
@@ -280,7 +274,7 @@ describe("a hosted agent's anticipated request", () => {
   test.each([
     [true, 1],
     [false, 0],
-  ] as const)("on a host that ends by itself, which served: %p, asks the session to plan again %d times, once for every claim on it", async (served, stale) => {
+  ] as const)("when a host exits (served: %p) its two claims trigger %d replans", async (served, stale) => {
     const { host, end } = fakeHost(served);
     const { registry, leases } = leaseRecorder(host);
     const owner = watchDemand();

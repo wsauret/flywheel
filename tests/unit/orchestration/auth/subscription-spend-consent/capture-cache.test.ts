@@ -24,54 +24,25 @@ function revisionSequence(...revisions: readonly (SubscriptionSpendConsentRevisi
 }
 
 describe("subscription spend consent capture cache", () => {
-  test("reuses an unchanged capture without repeating the locked operation", async () => {
+  test("coalesces concurrent captures only for matching authority and account generation", async () => {
     const cache = createSubscriptionSpendConsentCaptureCache<Capture>();
-    let captures = 0;
-    const result = async () => cache.capture({
-      profileDirectory: "/profiles/work",
-      accountGeneration: () => accounts,
-      readRevision: () => content("accepted"),
-      lockedCapture: async () => { captures += 1; return accepted; },
-    });
-
-    expect(await result()).toBe(accepted);
-    expect(await result()).toBe(accepted);
-    expect(captures).toBe(1);
-  });
-
-  test("coalesces concurrent captures with identical initial authority", async () => {
-    const cache = createSubscriptionSpendConsentCaptureCache<Capture>();
-    let captures = 0;
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => { release = resolve; });
-    const request = () => cache.capture({
-      profileDirectory: "/profiles/work",
-      accountGeneration: () => accounts,
-      readRevision: () => content("accepted"),
-      lockedCapture: async () => { captures += 1; await gate; return accepted; },
-    });
-    const first = request();
-    const second = request();
-    release();
-    expect(await Promise.all([first, second])).toEqual([accepted, accepted]);
-    expect(captures).toBe(1);
-  });
-
-  test("does not coalesce captures with different authority or account generations", async () => {
-    const cache = createSubscriptionSpendConsentCaptureCache<Capture>();
-    let captures = 0;
+    const captures: string[] = [];
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const request = (digest: string, generation = accounts) => cache.capture({
       profileDirectory: "/profiles/work",
       accountGeneration: () => generation,
       readRevision: () => content(digest),
-      lockedCapture: async () => { captures += 1; await gate; return accepted; },
+      lockedCapture: async () => {
+        captures.push(digest);
+        await gate;
+        return digest === "a" ? accepted : declined;
+      },
     });
-    const pending = [request("a"), request("b"), request("b", {})];
+    const pending = [request("a"), request("a"), request("b"), request("b", {})];
     release();
-    await Promise.all(pending);
-    expect(captures).toBe(3);
+    expect(await Promise.all(pending)).toEqual([accepted, accepted, declined, declined]);
+    expect(captures).toEqual(["a", "b", "b"]);
   });
 
   test("clears a failed in-flight capture so a matching caller can retry", async () => {
@@ -88,7 +59,7 @@ describe("subscription spend consent capture cache", () => {
     expect(captures).toBe(2);
   });
 
-  test("observes a cross-owner revoke on the next capture", async () => {
+  test("reuses consent until profile invalidation and observes a cross-owner revoke on the next capture", async () => {
     const cache = createSubscriptionSpendConsentCaptureCache<Capture>();
     let current = accepted;
     let digest = "accepted";
@@ -101,12 +72,17 @@ describe("subscription spend consent capture cache", () => {
     });
 
     expect(await result()).toBe(accepted);
+    expect(await result()).toBe(accepted);
+    expect(captures).toBe(1);
+    cache.invalidate("/profiles/work");
+    expect(await result()).toBe(accepted);
+    expect(captures).toBe(2);
     digest = "revoked";
     current = declined;
     const revoked = await result();
     expect(revoked.decision).toBe("declined");
     expect(revoked.authorizations.size).toBe(0);
-    expect(captures).toBe(2);
+    expect(captures).toBe(3);
   });
 
   test("does not cache a miss when the authority revision changes during capture", async () => {
@@ -143,23 +119,7 @@ describe("subscription spend consent capture cache", () => {
     current = accepted;
     await capture(() => content("accepted-again"));
     current = declined;
-    expect(capture(revisionSequence(new Error("revision failed")))).rejects.toThrow("revision failed");
+    await expect(capture(revisionSequence(new Error("revision failed")))).rejects.toThrow("revision failed");
     expect(captures).toBe(3);
-  });
-
-  test("supports explicit profile-directory invalidation", async () => {
-    const cache = createSubscriptionSpendConsentCaptureCache<Capture>();
-    let captures = 0;
-    const result = async () => cache.capture({
-      profileDirectory: "/profiles/work",
-      accountGeneration: () => accounts,
-      readRevision: () => content("accepted"),
-      lockedCapture: async () => { captures += 1; return accepted; },
-    });
-
-    await result();
-    cache.invalidate("/profiles/work");
-    await result();
-    expect(captures).toBe(2);
   });
 });

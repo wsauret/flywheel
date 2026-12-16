@@ -108,21 +108,24 @@ describe("capability checks", () => {
     expect(declared.length).toBeGreaterThan(1)
     const dispatching = (allowed: readonly string[]) => agentCapabilityCheck(new Set(["skill", "subagent"]), availability, new Set(allowed))
 
-    expect(dispatching(["advisor"])("skill:code-review")).toBe(false)
+    const advisorOnly = dispatching(["advisor"])
+    expect(advisorOnly("skill:code-review")).toBe(false)
     expect(dispatching(declared.slice(1))("skill:code-review")).toBe(false)
     expect(dispatching([...declared, "advisor"])("skill:code-review")).toBe(true)
-    expect(dispatching(["advisor"])("skill:verification")).toBe(true)
+    expect(advisorOnly("skill:verification")).toBe(true)
   })
 
   it("holds a type term for an agent with a restricted dispatch set only while a persona of the set covers the type", () => {
     const availability = definitionAvailabilityOf(definitions, ALL.enabledModuleIds, [])
     const dispatching = (allowed: readonly string[]) => agentCapabilityCheck(new Set(["subagent"]), availability, new Set(allowed))
 
-    expect(dispatching(["explorer"])("type:explorer")).toBe(true)
-    expect(dispatching(["explorer"])("type:implementer")).toBe(false)
+    const explorer = dispatching(["explorer"])
+    expect(explorer("type:explorer")).toBe(true)
+    expect(explorer("type:implementer")).toBe(false)
     // A persona covers its parent role, so a set of one reviewer persona holds the role term.
-    expect(dispatching(["reviewer-code-quality"])("type:reviewer")).toBe(true)
-    expect(dispatching(["reviewer-code-quality"])("type:reviewer-quality")).toBe(true)
+    const reviewer = dispatching(["reviewer-code-quality"])
+    expect(reviewer("type:reviewer")).toBe(true)
+    expect(reviewer("type:reviewer-quality")).toBe(true)
     // An agent that may dispatch every available persona reads every offered type.
     expect(agentCapabilityCheck(new Set(["subagent"]), availability, undefined)("type:implementer")).toBe(true)
   })

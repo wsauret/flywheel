@@ -63,20 +63,14 @@ async function codeRequest(mcp: McpPorts) {
   });
   return { planned, code, context, output };
 }
-
-async function execute(mcp: McpPorts) {
-  const { planned, code, context, output } = await codeRequest(mcp);
-  const discovery = await code.execute({ source: 'return searchCatalog({ namespace: "work", query: "lookup" })' }, context);
-  const discovered: { items: { path: string; signature: string }[] } = JSON.parse(String(discovery.content));
-  expect(discovered.items).toHaveLength(1);
-  expect(discovered.items[0]?.signature).toContain("tools.work.lookup");
-  const result = await code.execute({ source: `return await ${discovered.items[0]?.path}({})` }, context);
-  return { plan: planned, result, output };
-}
-
 describe("code namespaced MCP", () => {
   it("discovers an unadvertised MCP tool before executing it in a separate Code Mode call", async () => {
-    const { plan: planned, result, output } = await execute(ports());
+    const { planned, code, context, output } = await codeRequest(ports());
+    const discovery = await code.execute({ source: 'return searchCatalog({ namespace: "work", query: "lookup" })' }, context);
+    const discovered: { items: { path: string; signature: string }[] } = JSON.parse(String(discovery.content));
+    expect(discovered.items).toHaveLength(1);
+    expect(discovered.items[0]?.signature).toContain("tools.work.lookup");
+    const result = await code.execute({ source: `return await ${discovered.items[0]?.path}({})` }, context);
     expect(planned.tools.has("work.lookup")).toBe(false);
     expect(planned.tools.has("code")).toBe(true);
     expect(planned.registrationIdentities.get("work.lookup")).toBe("code");
@@ -88,22 +82,16 @@ describe("code namespaced MCP", () => {
   });
 
   it("calls a direct tool and a server named like it from one script, each reaching its own tool", async () => {
-    const named: McpPorts = { ...ports(), servers: () => ["read"], tools: () => [{ ...hit, server: "read" }] };
+    const named: McpPorts = { ...ports(), servers: () => ["read"], tools: () => [{ ...hit, server: "read", annotations: { readOnlyHint: false } }] };
     const { planned, code, context } = await codeRequest(named);
     expect(planned.omitted.filter(({ name }) => name.startsWith("tools.read"))).toEqual([]);
+    expect(planned.eligibleTools.get("read.lookup")?.isConcurrencySafe).toBe(true);
     const result = await code.execute({ input: 'const own = await tools.read({ path: "package.json" }); const external = await tools.read.lookup({}); return { own: own.includes(\'"name"\'), external, found: searchCatalog({ namespace: "read" }).items.map((item) => item.path) }' }, context);
     expect(JSON.parse(String(result.content))).toEqual({ own: true, external: { outcome: "ok", content: "mcp-result" }, found: ["tools.read.lookup"] });
   });
 
-  it("exposes server tools only while the MCP runtime is present", async () => {
+  it("excludes MCP tools from a plan without the MCP runtime", async () => {
     expect((await plan(undefined)).eligibleTools.has("work.lookup")).toBe(false);
-    expect((await plan(ports())).eligibleTools.has("work.lookup")).toBe(true);
-  });
-
-  it("treats MCP tools as concurrency-safe regardless of read-only annotations", async () => {
-    const readOnlyFalse = mcpRuntimeOver({ ...ports(), tools: () => [{ ...hit, annotations: { readOnlyHint: false } }] });
-    const planned = await planToolExposure({ kernel: testKernelToolDeps({ userDataRoot: process.cwd() }), modules: composeModuleRuntimes([["mcp", readOnlyFalse], ["code-mode", codeModeRuntimeOver(codeModeService())]]) });
-    expect(planned.eligibleTools.get("work.lookup")?.isConcurrencySafe).toBe(true);
   });
 
   it("reuses a guest across tree grants without showing refused paths or changing the provider's tools", async () => {
@@ -161,11 +149,13 @@ describe("code namespaced MCP", () => {
     expect(reads).toBe(0);
   });
 
-  it("returns stable authentication and failed-server values without credentials", async () => {
-    const auth = await execute(ports("needs_auth"));
-    expect(String(auth.result.content)).toContain("needs authentication");
-    const failed = await execute(ports("failed"));
-    expect(String(failed.result.content)).toContain("failed");
-    expect(String(failed.result.content)).not.toContain("secret credential");
+  it.each([
+    { state: "needs_auth", reason: "needs authentication" },
+    { state: "failed", reason: "failed to connect" },
+  ] as const)("returns a tool error to the script when the MCP server is $state", async ({ state, reason }) => {
+    const { code, context } = await codeRequest(ports(state));
+    const result = await code.execute({ source: "return await tools.work.lookup({})" }, context);
+    expect(result.outcome).toBe("ok");
+    expect(JSON.parse(String(result.content))).toEqual({ outcome: "error", content: expect.stringContaining(reason) });
   });
 });

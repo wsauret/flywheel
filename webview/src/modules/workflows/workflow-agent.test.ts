@@ -50,7 +50,6 @@ test("an inline agent open selects its actual member, Back returns to the launch
   try {
     mounted.navigation.openAgent("run", "chat", { kind: "agent", agentNodeId: "draft-node", follow: false }, "chat")
     assert.equal(mounted.selected(), "member-draft")
-    assert.notEqual(mounted.selected(), "run")
     assert.equal(mounted.history.count(), 2)
     mounted.history.port.back()
     assert.equal(mounted.selected(), "chat")
@@ -60,13 +59,25 @@ test("an inline agent open selects its actual member, Back returns to the launch
   } finally { mounted.dispose() }
 })
 
-test("a card selects only its chat and an agent opened there returns to that passive card", () => {
+test("Back retraces a nested session through its agent and passive card to the launching chat", () => {
   const mounted = mount()
   try {
     mounted.navigation.openCard("run", "chat")
     assert.equal(mounted.selected(), "chat")
     mounted.navigation.openAgent("run", "chat", { kind: "agent", agentNodeId: "draft-node", follow: false }, "card")
     assert.equal(mounted.selected(), "member-draft")
+    mounted.history.port.pushState({ flywheelScreen: "chat", flywheelSession: "nested" })
+    mounted.select("nested")
+    assert.equal(mounted.navigation.place(), undefined)
+    mounted.history.port.back()
+    assert.equal(mounted.selected(), "member-draft")
+    assert.deepEqual(mounted.navigation.place(), {
+      kind: "agent", workflowId: "run", chatSessionId: "chat", origin: "card",
+      target: { kind: "agent", agentNodeId: "draft-node", follow: false },
+    })
+    mounted.history.forward()
+    assert.equal(mounted.selected(), "nested")
+    mounted.history.port.back()
     mounted.history.port.back()
     assert.equal(mounted.navigation.place()?.kind, "card")
     assert.equal(mounted.selected(), "chat")
@@ -90,21 +101,6 @@ test("follow advances the actual session once a successor starts, stays forward 
     mounted.navigation.history("generation")
     assert.equal(mounted.selected(), "generation")
     assert.equal(mounted.history.count(), 2, "history and agent movement replace the current place")
-  } finally { mounted.dispose() }
-})
-
-test("a nested child is selected without losing the agent's remembered origin and returns through browser history", () => {
-  const mounted = mount()
-  try {
-    mounted.navigation.openAgent("run", "chat", { kind: "agent", agentNodeId: "draft-node", follow: false }, "card")
-    mounted.history.port.pushState({ flywheelScreen: "chat", flywheelSession: "nested" })
-    mounted.select("nested")
-    assert.equal(mounted.selected(), "nested")
-    mounted.history.port.back()
-    assert.equal(mounted.selected(), "member-draft")
-    assert.equal(mounted.navigation.place()?.kind, "agent")
-    mounted.history.forward()
-    assert.equal(mounted.selected(), "nested")
   } finally { mounted.dispose() }
 })
 

@@ -205,6 +205,7 @@ describe("planned session continuation", () => {
     const { store, writer } = openStore()
     await writer.append(parentCreated())
     await writer.append(linked("child"))
+    await writer.append(linked("gone"))
     await writer.append(childCreated(root))
     const direct = asAsyncEventReadSurface(store)
     let pageReads = 0
@@ -235,14 +236,19 @@ describe("planned session continuation", () => {
     // Another attempt's conversation does not wait on it.
     expect(await Promise.race([awaitPlannedChildResumes({ ...step, parentConversationId: "other" }).then(() => "went on"), Bun.sleep(20).then(() => "waiting")])).toBe("went on")
     expect(wentOn).toBe(false)
-    const release = registerTestChildRun(step.reader, {
-      sessionId: "child", runId: "run", parentSessionId: "parent", parentConversationId: "parent-conversation", parentToolCallId: "parent-tool",
-      stop: () => {}, interrupt: async () => {},
-    })
-    await waiting
-    expect(wentOn).toBe(true)
-    expect(pageReads).toBeGreaterThan(0)
-    release()
+    const release = resumed(store, "child")
+    try {
+      await waiting
+      expect(wentOn).toBe(true)
+      expect(pageReads).toBeGreaterThan(0)
+
+      // Only the linked child has resumed. Its unlinked sibling must not delay the step.
+      await writer.append(prepareSessionFactAppend("parent", buildSessionChildUnlinkedFact("gone", new Date().toISOString())))
+      await cutChild(store, writer, "gone")
+      expect(await settles(awaitPlannedChildResumes(step))).toBe("went on")
+    } finally {
+      release()
+    }
 
     // A person's interrupt recorded over the cut leaves the child
     // interrupted, so no step waits for it.
@@ -250,21 +256,6 @@ describe("planned session continuation", () => {
     await childTree.appendMessage({ kind: "user", content: interruptedTurnMessage(person.pausedBy, false), origin: "system" }, turnEndEntryId(person, "person"))
     childTree.dispose()
     expect(await Promise.race([awaitPlannedChildResumes(step).then(() => "went on"), Bun.sleep(20).then(() => "waiting")])).toBe("went on")
-    store.close()
-  })
-
-  test("a step does not wait on a child its conversation unlinked", async () => {
-    const { store, writer } = openStore()
-    await writer.append(parentCreated())
-    await writer.append(linked("child"))
-    await writer.append(linked("gone"))
-    await writer.append(prepareSessionFactAppend("parent", buildSessionChildUnlinkedFact("gone", new Date().toISOString())))
-    await cutChild(store, writer, "child")
-    await cutChild(store, writer, "gone")
-    const reader = asAsyncEventReadSurface(store)
-    const release = resumed(store, "child")
-    expect(await settles(awaitPlannedChildResumes({ reader, projectionReader: reader, parentSessionId: "parent", parentConversationId: "parent-conversation" }))).toBe("went on")
-    release()
     store.close()
   })
 

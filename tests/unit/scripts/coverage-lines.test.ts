@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { assertCoverageSources, coverageDecision, coverageReportSchema, coverageSummary, compareLines, mergeLcov, productionPath } from "../../../scripts/coverage-lines.js";
+import { assertCoverageSources, coverageDecision, coverageReportSchema, coverageSummary, compareLines, mergeLcov } from "../../../scripts/coverage-lines.js";
 
 const root = "/repo";
 
@@ -13,19 +13,14 @@ function report(covered = 100) {
 }
 
 describe("measured production lines", () => {
-  test("excludes established test support but retains runner tooling", () => {
-    expect(productionPath("scripts/test-temp-guard.ts", root)).toBeNull();
-    expect(productionPath("webview/src/app/toolbar/composer-status-fixture.ts", root)).toBeNull();
-    expect(productionPath("webview/src/app/transcript/render-ownership-loader-fixture.ts", root)).toBeNull();
-    expect(productionPath("scripts/test-parallel.ts", root)).toBe("scripts/test-parallel.ts");
-  });
-  test("unions shard hits by path and line, excluding test files", () => {
+  test("unions shard hits by path and line, retaining runner tooling but excluding tests and fixtures", () => {
     const lines = mergeLcov([
       "SF:/repo/src/one.ts\nDA:3,0\nDA:4,1\nend_of_record\nSF:/repo/src/one.test.ts\nDA:3,1\nend_of_record",
       "SF:/repo/src/one.ts\nDA:3,2\nDA:4,0\nend_of_record",
+      "SF:scripts/test-temp-guard.ts\nDA:1,1\nend_of_record\nSF:scripts/test-parallel.ts\nDA:1,1\nend_of_record",
+      "SF:webview/src/app/toolbar/composer-status-fixture.ts\nDA:1,1\nend_of_record\nSF:/repo/tests/unit/a.ts\nDA:1,1\nend_of_record",
     ], root);
-    expect(lines).toEqual({ "src/one.ts": { 3: true, 4: true } });
-    expect(productionPath("/repo/tests/unit/a.ts", root)).toBeNull();
+    expect(lines).toEqual({ "src/one.ts": { 3: true, 4: true }, "scripts/test-parallel.ts": { 1: true } });
   });
 
   test("keeps frozen baseline lines when a candidate no longer loads a file", () => {
@@ -38,22 +33,27 @@ describe("measured production lines", () => {
   });
 
   test("allows exactly two points but fails greater loss in the report decision", () => {
-    expect(coverageDecision({ ...report(98), kind: "candidate" }, report()).failed).toBe(false);
-    expect(coverageDecision({ ...report(97), kind: "candidate" }, report()).failed).toBe(true);
+    const baseline = report();
+    expect(coverageDecision({ ...report(98), kind: "candidate" }, baseline).failed).toBe(false);
+    expect(coverageDecision({ ...report(97), kind: "candidate" }, baseline).failed).toBe(true);
   });
 
   test("never passes failed baseline, candidate, tests, or incomplete scopes", () => {
-    expect(coverageDecision(report(), { ...report(), failed: true }).failed).toBe(true);
-    expect(coverageDecision({ ...report(), failed: true }, report()).failed).toBe(true);
-    expect(coverageDecision({ ...report(), tests: { passed: 1, failed: 1 } }, report()).failed).toBe(true);
-    expect(coverageDecision({ ...report(), incompleteScopes: ["unit"] }, report()).failed).toBe(true);
+    const baseline = report();
+    const candidate = { ...baseline, kind: "candidate" } as const;
+    expect(coverageDecision(candidate, { ...baseline, failed: true }).failed).toBe(true);
+    expect(coverageDecision({ ...candidate, failed: true }, baseline).failed).toBe(true);
+    expect(coverageDecision({ ...candidate, tests: { passed: 1, failed: 1 } }, baseline).failed).toBe(true);
+    expect(coverageDecision({ ...candidate, incompleteScopes: ["unit"] }, baseline).failed).toBe(true);
   });
 
   test("rejects candidate baselines and mismatched source, lane, or Bun", () => {
-    expect(() => coverageDecision(report(), { ...report(), kind: "candidate" })).toThrow("baseline report");
-    expect(() => coverageDecision({ ...report(), sources: { "src/one.ts": "changed" } }, report())).toThrow("source");
-    expect(() => coverageDecision({ ...report(), lane: "integration" }, report())).toThrow("lane");
-    expect(() => coverageDecision({ ...report(), bunVersion: "other" }, report())).toThrow("Bun");
+    const baseline = report();
+    const candidate = { ...baseline, kind: "candidate" } as const;
+    expect(() => coverageDecision(candidate, candidate)).toThrow("baseline report");
+    expect(() => coverageDecision({ ...candidate, sources: { "src/one.ts": "changed" } }, baseline)).toThrow("source");
+    expect(() => coverageDecision({ ...candidate, lane: "integration" }, baseline)).toThrow("lane");
+    expect(() => coverageDecision({ ...candidate, bunVersion: "other" }, baseline)).toThrow("Bun");
   });
 
   test("rejects source edits, additions, and removals at settlement without depending on key order", () => {

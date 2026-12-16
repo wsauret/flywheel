@@ -34,29 +34,29 @@ function registry(bundles = installedDefinitionBundles(SOURCE_CATALOG)) {
   return createProjectDefinitionRegistry({ ...testDirectories(process.cwd()), skillRoots: [], bundles, personaToolEntries: installedPersonaToolEntries() });
 }
 
+const definitions = registry();
+const definitionRevision = definitions.captureRevision();
+
 describe("the development module", () => {
-  test("is absent from the shipped catalog and present only where the source entry installs it", () => {
+  test("exposes development tools, CLI nouns and definitions only in the source catalog", () => {
     expect(installedModules().map((module) => module.id)).toEqual(SHIPPED_MODULES.map((module) => module.id));
     const shippedIds: readonly string[] = SHIPPED_MODULES.map((module) => module.id);
     expect(shippedIds).not.toContain("development");
-    expect(DEVELOPMENT_MODULES).toContain(developmentModule);
-    expect(MODULE_IDS).toContain("development");
-  });
-
-  test("owns its source-only tools, its CLI nouns, one settings row, and one definition bundle", () => {
     const composition = composeFirstPartyModules(SOURCE_CATALOG);
     expect(composition.enabledModuleIds).toContain("development");
     expect(composition.contributions.some((contribution) => contribution.domain === "tools" && contribution.id === "benchmark")).toBe(true);
     expect(composition.contributions.some((contribution) => contribution.domain === "tools" && contribution.id === "ios_simulator")).toBe(true);
-    const noun = installedCliNouns(SOURCE_CATALOG).get("dev");
+    const nouns = installedCliNouns(SOURCE_CATALOG);
+    const noun = nouns.get("dev");
     expect(noun?.module).toBe("development");
     expect(Object.keys(noun?.verbs ?? {}).sort()).toEqual(["cache-report", "efficiency", "minimal-agent"]);
-    const claudeSdk = installedCliNouns(SOURCE_CATALOG).get("claude-sdk");
+    const claudeSdk = nouns.get("claude-sdk");
     expect(claudeSdk?.module).toBe("development");
     expect(Object.keys(claudeSdk?.verbs ?? {}).sort()).toEqual(["scenario", "setup"]);
     expect(installedDefinitionBundles([developmentModule])).toEqual([{ id: "development", root: join(process.cwd(), "src", "orchestration", "modules", "development", "definitions") }]);
-    expect(installedCliNouns(SHIPPED_MODULES).has("dev")).toBe(false);
-    expect(installedCliNouns(SHIPPED_MODULES).has("claude-sdk")).toBe(false);
+    const shipped = installedCliNouns(SHIPPED_MODULES);
+    expect(shipped.has("dev")).toBe(false);
+    expect(shipped.has("claude-sdk")).toBe(false);
     expect(installedDefinitionBundles(SHIPPED_MODULES).map((bundle) => bundle.id)).not.toContain("development");
   });
 
@@ -70,7 +70,7 @@ describe("the development module", () => {
 
   test("gives the UAT reviewer simulator control beside its shell", () => {
     const toolEntries = personaToolEntries(createToolRegistry(SOURCE_CATALOG))
-    const personas = loadStandalonePersonaRegistry(PERSONA_DIR, registry().captureRevision().skills, toolEntries)
+    const personas = loadStandalonePersonaRegistry(PERSONA_DIR, definitionRevision.skills, toolEntries)
     const reviewer = personas.get("reviewer-uat")
     if (!reviewer || reviewer.kind !== "persona") throw new Error("Missing reviewer-uat")
     const tools = personaToolNames(reviewer, personas)
@@ -102,11 +102,10 @@ describe("the development module", () => {
   });
 
   test("its definitions load from the bundle and require the module", () => {
-    const withBundle = registry().captureRevision();
     for (const id of BUNDLE_SKILL_IDS) {
-      const skill = withBundle.skills.skills.get(id);
+      const skill = definitionRevision.skills.skills.get(id);
       expect(skill?.source.kind === "filesystem" ? skill.source.bundle : undefined, id).toBe("development");
-      expect(withBundle.skills.corePackages.has(id), id).toBe(false);
+      expect(definitionRevision.skills.corePackages.has(id), id).toBe(false);
     }
     expect(moduleRequirementsForContribution("definitions", "development", SOURCE_CATALOG)).toEqual(["development"]);
 
@@ -136,7 +135,7 @@ describe("the development module runtime", () => {
       servingModel: { model: "test-model", modelFamily: "anthropic" },
       personas: new Map(),
       childSlots: createChildSlotRegistry(),
-      definitions: registry(),
+      definitions,
       createRunner: unused,
       planChildCapabilities: unused,
       createLLMClient: unused,

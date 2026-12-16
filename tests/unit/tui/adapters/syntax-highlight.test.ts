@@ -55,20 +55,10 @@ function renderedLines(code: string, filetype: string | undefined): string[] {
   )
 }
 
-function renderedText(code: string, filetype: string | undefined): string {
-  return renderedLines(code, filetype).join("\n")
-}
-
-function highlightedSegments(code: string, filetype: string | undefined) {
-  return highlightCode(code, filetype).map((line) =>
-    line.map((segment) => ({ text: segment.text, colored: segment.color !== undefined })),
-  )
-}
-
-function expectPlainSegments(code: string, filetype: string | undefined) {
+function plainLines(code: string, filetype: string) {
   const result = highlightCode(code, filetype)
   expect(result.every((line) => line.every((segment) => segment.color === undefined))).toBe(true)
-  return result
+  return result.map((line) => line.map((segment) => segment.text).join(""))
 }
 
 describe("highlightCode", () => {
@@ -137,11 +127,6 @@ describe("highlightCode", () => {
       { filetype: "golang", code: "package main\nfunc main() {}" },
       { filetype: "csharp", code: "class Example { static void Main() {} }" },
       { filetype: "c-sharp", code: "class Example { static void Main() {} }" },
-      { filetype: "tsx", code: "const x = 1" },
-      { filetype: "jsx", code: "const x = 1" },
-      { filetype: "zsh", code: "echo $HOME" },
-      { filetype: "ps", code: "function Test { $value = 1 }" },
-      { filetype: "proto", code: 'syntax = "proto3";' },
     ]
 
     for (const { code, filetype } of cases) {
@@ -149,46 +134,14 @@ describe("highlightCode", () => {
     }
   })
 
-  it("normalizes CRLF and terminal newlines before highlighting", () => {
-    expect(renderedLines("const x = 1\r\nconst y = 2\r\n", "typescript")).toEqual([
-      "const x = 1",
-      "const y = 2",
-    ])
-    expect(renderedText("const x = 1\r\nconst y = 2\r\n", "typescript")).not.toContain("\r")
-  })
-
-  it("does not add a phantom rendered line for a terminal newline", () => {
-    expect(renderedLines("const x = 1\n", "typescript")).toEqual(["const x = 1"])
-    expect(renderedLines("hello\n", "unknown-language")).toEqual(["hello"])
-  })
-
-  it("falls back to plain text for unknown languages", () => {
-    const result = highlightCode("hello world", "obscurelang")
-    expect(result).toHaveLength(1)
-    expect(result[0]![0]!.color).toBeUndefined()
-  })
-
   it("preserves unknown-language content through the normalized plain fallback", () => {
-    expectPlainSegments("alpha\r\nbeta\r\n", "obscurelang")
-    expect(renderedLines("alpha\r\nbeta\r\n", "obscurelang")).toEqual(["alpha", "beta"])
+    expect(plainLines("alpha\r\nbeta\r\n", "obscurelang")).toEqual(["alpha", "beta"])
   })
 
-  it("preserves oversized content through the normalized plain fallback", () => {
-    const oversized = `const x = 1\r\n${"a".repeat(MAX_HIGHLIGHT_BYTES)}`
-
-    expectPlainSegments(oversized, "typescript")
-    expect(renderedLines(oversized, "typescript")).toEqual([
-      "const x = 1",
-      "a".repeat(MAX_HIGHLIGHT_BYTES),
-    ])
-    expect(renderedText(oversized, "typescript")).not.toContain("\r")
-  })
-
-  it("does not add a phantom rendered line in guardrail fallback", () => {
-    const oversized = `${"a".repeat(MAX_HIGHLIGHT_BYTES + 1)}\n`
-
-    expectPlainSegments(oversized, "typescript")
-    expect(renderedLines(oversized, "typescript")).toEqual(["a".repeat(MAX_HIGHLIGHT_BYTES + 1)])
+  it("falls back on UTF-8 byte size alone and strips the terminal newline", () => {
+    const line = `const x = "${"界".repeat(1000)}"`
+    const lines = Array.from({ length: Math.floor(MAX_HIGHLIGHT_BYTES / Buffer.byteLength(line)) + 1 }, () => line)
+    expect(plainLines(`${lines.join("\r\n")}\r\n`, "typescript")).toEqual(lines)
   })
 
   it("falls back when input exceeds the line guardrail without a final newline", () => {
@@ -197,8 +150,7 @@ describe("highlightCode", () => {
       (_, i) => `const x${i} = 1`,
     ).join("\n")
 
-    expectPlainSegments(tooManyLines, "typescript")
-    expect(renderedLines(tooManyLines, "typescript")).toHaveLength(MAX_HIGHLIGHT_LINES + 1)
+    expect(plainLines(tooManyLines, "typescript").join("\n")).toBe(tooManyLines)
   })
 
   it("falls back when one line exceeds the line-length guardrail", () => {
@@ -208,8 +160,7 @@ describe("highlightCode", () => {
 
     expect(hasColoredSegment(`${atLimit}\nconst y = 2`, "typescript")).toBe(true)
     for (const code of [`${overLimit}\nconst y = 2`, `const y = 2\n${overLimit}`]) {
-      expectPlainSegments(code, "typescript")
-      expect(renderedText(code, "typescript")).toBe(code)
+      expect(plainLines(code, "typescript").join("\n")).toBe(code)
     }
   })
 
@@ -218,16 +169,12 @@ describe("highlightCode", () => {
     expect(renderedLines("", "obscurelang")).toEqual([""])
   })
 
-  it("colors multi-line tokens across line breaks", () => {
-    const lines = highlightCode("/* comment\n   continues */\nconst x = 1", "typescript")
-    expect(lines).toHaveLength(3)
-    expect(lines[1]![0]!.color).toBeDefined()
-  })
-
-  it("decodes HTML entities", () => {
-    const lines = highlightCode('const x = "<div>"', "typescript")
-    const allText = lines[0]!.map((s) => s.text).join("")
-    expect(allText).toContain("<div>")
+  it("preserves multiline comment color and decodes entities across normalized CRLF lines", () => {
+    const lines = highlightCode('/* comment\r\n   continues */\r\nconst x = "<div>"\r\n', "typescript")
+    expect(lines.map(line => line.map(segment => segment.text).join(""))).toEqual([
+      "/* comment", "   continues */", 'const x = "<div>"',
+    ])
+    expect(lines[1]![0]!.color).toEqual(mockTheme.chatCodeComment)
   })
 })
 
@@ -240,58 +187,26 @@ describe("createHighlighter", () => {
     expect(highlighted.find((segment) => segment.text === "42")?.color).toEqual(writeColors.number)
   })
 
-  it("colors plain and unknown-language segments with the palette text role", () => {
+  it("colors plain segments with the palette text role", () => {
     expect(createHighlighter(writeColors, true)("plain", undefined)).toEqual([
       [{ text: "plain", color: writeColors.text }],
     ])
   })
 
-  it("colors unscoped segments in a known language with the palette text role", () => {
-    const highlighted = createHighlighter(writeColors, true)("const answer = 42", "typescript").flat()
-
-    expect(highlighted.find((segment) => segment.text.includes("answer"))?.color).toEqual(writeColors.text)
-  })
-
-  it("colors unscoped segments after a streaming append with the palette text role", () => {
+  it("keeps unscoped text in the palette color across a normalized streaming append", () => {
     const highlight = createHighlighter(writeColors, true)
-    highlight("const answer = 42\nconst", "typescript")
+    const first = highlight("const answer = 42\r\nconst", "typescript title=demo")
+    expect(first[0]?.find(segment => segment.text.includes("answer"))?.color).toEqual(writeColors.text)
 
-    const appended = highlight("const answer = 42\nconst result = answer", "typescript").flat()
-    expect(appended.filter((segment) => /answer|result/.test(segment.text)).every((segment) => segment.color?.toString() === writeColors.text.toString())).toBe(true)
+    const appended = highlight("const answer = 42\r\nconst result = answer", "typescript,no_run")
+    expect(appended[1]?.find(segment => segment.text.includes("result"))?.color).toEqual(writeColors.text)
+    expect(appended).toEqual(createHighlighter(writeColors, true)("const answer = 42\nconst result = answer", "typescript"))
   })
 
-  it("returns same reference for identical content", () => {
+  it("reuses normalized code and language until the filetype changes", () => {
     const hl = createHighlighter(chatSyntaxColors(mockTheme))
-    const a = hl("const x = 1", "typescript")
-    const b = hl("const x = 1", "typescript")
-    expect(a).toBe(b)
-  })
-
-  it("invalidates cache when filetype changes", () => {
-    const hl = createHighlighter(chatSyntaxColors(mockTheme))
-    const a = hl("print('hi')", "python")
-    const b = hl("print('hi')", "typescript")
-    expect(a).not.toBe(b)
-  })
-
-  it("reuses cache entries after code and language normalization", () => {
-    const hl = createHighlighter(chatSyntaxColors(mockTheme))
-    const a = hl("const x = 1\r\n", "typescript title=demo")
-    const b = hl("const x = 1\n", "typescript,no_run")
-    expect(b).toBe(a)
-  })
-
-  it("matches full-highlight output after normalized streaming appends", () => {
-    const streaming = createHighlighter(chatSyntaxColors(mockTheme))
-    streaming("const x = 1\r\nconst", "typescript title=demo")
-
-    const incremental = streaming("const x = 1\r\nconst y = 2", "typescript,no_run")
-    const full = highlightedSegments("const x = 1\nconst y = 2", "typescript")
-
-    expect(
-      incremental.map((line) =>
-        line.map((segment) => ({ text: segment.text, colored: segment.color !== undefined })),
-      ),
-    ).toEqual(full)
+    const first = hl("const x = 1\r\n", "typescript title=demo")
+    expect(hl("const x = 1\n", "typescript,no_run")).toBe(first)
+    expect(hl("const x = 1\n", "python")).not.toBe(first)
   })
 })

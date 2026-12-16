@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { load } from "js-yaml";
@@ -13,11 +14,11 @@ import { ARM_CONFIG, harborLaunchArgs as launchArgs } from "../../fixtures/harbo
 
 const BRINGUP = [...launchArgs, "--task-names", "kv-store-grpc", "--attempts", "1", "--allow-low-k"];
 const DEEPSEEK_ARM = "bench/harbor/configs/tb-board-deepseek-high.toml";
-const CLAUDE_ARM = "bench/harbor/configs/tb-mini-claude.toml";
 const DEEP_SWE_TASK = "datacurve/python-statemachine-state-data-scoping";
 const COMMIT = "c".repeat(40);
 const timeouts = (agent_network_mode: ResolvedTask["agent_network_mode"]) => ({ agent_timeout_sec: 900, verifier_timeout_sec: 900, build_timeout_sec: 600, agent_network_mode });
 const PUBLICATION: AgentPackagePublication = { repository: "owner/agent", ref: "refs/heads/build/abcdef012345", commit: "d".repeat(40), branch: "build/abcdef012345", tag: null };
+const LOCAL_AGENT = { name: "acp", kwargs: { source: { repo_url: "https://github.com/owner/agent.git", ref: PUBLICATION.commit, source_dir: ".", manifest_path: "harbor-agent.json" } } };
 
 function build(commit: string, releaseTag: string | null): AgentPackageBuild {
   return { build_id: "abcdef012345", flywheel_source: { commit, version: "1.2.3", release_tag: releaseTag }, runtime_archive: { path: "runtime/flywheel-linux-x64.tar.xz", sha256: "e".repeat(64) }, flywheel_config: { path: "flywheel.toml", source_path: ARM_CONFIG, sha256: "f".repeat(64) }, store_analyzer: { path: "store-analysis/trial-store-analysis.js", source_path: "bench/harbor/trial-store-analysis.ts", sha256: "0".repeat(64) }, benchmark_rules: null };
@@ -80,9 +81,15 @@ describe("Harbor jobs", () => {
     const hosted = await prepare(["--hosted"]);
     const [generated, manifest, plan, hostedGenerated, hostedPlan] = await Promise.all([read(local.generatedConfig), read(local.manifest), read(local.preparationPlan), read(hosted.generatedConfig), read(hosted.preparationPlan)]);
     expect(builds).toHaveLength(2);
+    const record = { path: ARM_CONFIG, sha256: createHash("sha256").update(await readFile(ARM_CONFIG)).digest("hex"), chat_effort: "medium" };
+    expect(local.dryRun).toBeTrue();
+    expect(manifest.flywheel_config).toEqual(record);
+    expect(plan.flywheel_config).toEqual(record);
+    expect(manifest.model).toBe("gpt-6.1-terra");
+    expect((await read(join(local.artifactDirectory, "metadata.yaml"))).models).toEqual([{ name: "flywheel/gpt-6.1-terra", role: "primary" }]);
     const [agent] = generated.agents;
     const [hostedAgent] = hostedGenerated.agents;
-    expect(agent).toEqual({ name: "acp", kwargs: { source: { repo_url: "https://github.com/owner/agent.git", ref: PUBLICATION.commit, source_dir: ".", manifest_path: "harbor-agent.json" } }, env: hostedAgent.env });
+    expect(agent).toEqual({ ...LOCAL_AGENT, env: hostedAgent.env });
     expect(hostedAgent.env).toEqual({ FLYWHEEL_HARBOR_PROFILE_SHA256: manifest.profile_sha256 });
     const overlay = resolve(process.cwd(), "bench/harbor/snapshot-environment.compose.yaml");
     expect(generated.environment).toEqual({ extra_docker_compose: [overlay] });
@@ -105,11 +112,10 @@ describe("Harbor jobs", () => {
     const builds: unknown[][] = [];
     const root = temporaryDirectory("harbor-runta-");
     const runta = await prepareHarborRun([...BRINGUP, "--runta"], dependencies(root, builds));
-    const local = await prepareHarborRun(BRINGUP, dependencies(temporaryDirectory("harbor-runta-local-"), builds));
-    const [generated, manifest, plan, localGenerated] = await Promise.all([read(runta.generatedConfig), read(runta.manifest), read(runta.preparationPlan), read(local.generatedConfig)]);
+    const [generated, manifest, plan] = await Promise.all([read(runta.generatedConfig), read(runta.manifest), read(runta.preparationPlan)]);
     expect(generated.environment).toEqual({ override_storage_mb: 32768, type: "runta" });
     // oxlint-disable-next-line eslint/no-template-curly-in-string -- boundary: Harbor expands this placeholder from its own environment.
-    expect(generated.agents).toEqual([{ ...localGenerated.agents[0], env: { FLYWHEEL_HARBOR_PROFILE_SHA256: manifest.profile_sha256, FLYWHEEL_AUTH_SNAPSHOT: "${FLYWHEEL_AUTH_SNAPSHOT}" } }]);
+    expect(generated.agents).toEqual([{ ...LOCAL_AGENT, env: { FLYWHEEL_HARBOR_PROFILE_SHA256: manifest.profile_sha256, FLYWHEEL_AUTH_SNAPSHOT: "${FLYWHEEL_AUTH_SNAPSHOT}" } }]);
     expect(generated.jobs_dir).toBe(join(runta.artifactDirectory, "harbor-jobs"));
     expect(generated.n_concurrent_trials).toBe(8);
     expect(manifest).toMatchObject({ execution_mode: "runta", grade: "debug_only", resource_overrides: { storage_mb: 32768 }, exact_command: ["harbor", "run", "-c", runta.generatedConfig] });
@@ -137,13 +143,10 @@ describe("Harbor jobs", () => {
     expect(() => runtaEnvironment({ HOME: home, RUNTA_TOKEN: "" }, () => false)).toThrow("--runta needs a Runta credential");
   });
 
-  test.each([
-    ["DeepSeek failover", DEEPSEEK_ARM, ["api.deepseek.com", "opencode.ai", "openrouter.ai", "models.dev"]],
-    ["Claude subscription", CLAUDE_ARM, ["api.anthropic.com", "models.dev"]],
-    ["ChatGPT subscription", ARM_CONFIG, ["chatgpt.com", "auth.openai.com", "models.dev"]],
-  ])("an offline agent phase allows the %s arm's declared provider hosts and models.dev, and a benchmark without a wheelhouse has no wheelhouse step", async (_arm, arm, hosts) => {
+  test("offline local and hosted jobs allow all failover hosts and models.dev without a wheelhouse", async () => {
+    const hosts = ["api.deepseek.com", "opencode.ai", "openrouter.ai", "models.dev"];
     const builds: unknown[][] = [];
-    const args = ["--benchmark", "deep-swe-1.1", "--arm", arm, "--auth-profile", "Fixture", "--agent-repo", "owner/agent", "--task-names", DEEP_SWE_TASK, "--attempts", "1", "--allow-low-k"];
+    const args = ["--benchmark", "deep-swe-1.1", "--arm", DEEPSEEK_ARM, "--auth-profile", "Fixture", "--agent-repo", "owner/agent", "--task-names", DEEP_SWE_TASK, "--attempts", "1", "--allow-low-k"];
     const hosted = await prepareHarborRun([...args, "--hosted"], dependencies(temporaryDirectory("harbor-offline-"), builds, "no-network"));
     const local = await prepareHarborRun(args, dependencies(temporaryDirectory("harbor-offline-local-"), builds, "no-network"));
     const [hostedGenerated, localGenerated, manifest, localPlan] = await Promise.all([read(hosted.generatedConfig), read(local.generatedConfig), read(hosted.manifest), read(local.preparationPlan)]);
@@ -168,6 +171,7 @@ describe("Harbor jobs", () => {
   test("an executing run in a round is recorded in the round at preparation with the round's identity and its purpose; a dry run is not", async () => {
     const root = temporaryDirectory("harbor-round-");
     const executed = await prepareHarborRun([...launchArgs, "--split", "subset", "--round", "r3", "--execute"], dependencies(root, []));
+    expect(executed.dryRun).toBeFalse();
     const rerun = await prepareHarborRun([...launchArgs, "--task-names", "kv-store-grpc", "--round", "r3", "--execute", "--job-name", "rerun"], dependencies(root, []));
     await prepareHarborRun([...launchArgs, "--task-names", "kv-store-grpc", "--round", "r3", "--job-name", "dry"], dependencies(root, []));
     const round = await readRound(roundPath(join(root, "jobs"), "r3"));

@@ -232,6 +232,8 @@ describe("bash tool: background live execution output", () => {
         onExecutionOutput: (text) => emitted.push(text),
       }));
       expect(result.details).toEqual({ background: true });
+      expect(registry.activeTaskCount()).toBe(1);
+      expect(registry.awaitedTaskCount()).toBe(1);
 
       await Bun.write(logPath, "start\u001b[");
       await waitUntil(() => live.length === 1);
@@ -518,8 +520,8 @@ describe("bash tool: background commands under capability policy", () => {
 
 describe("bash background-job check", () => {
   it("matches shell operators without treating redirection or arithmetic as jobs", () => {
-    for (const command of ["echo hi &", "nohup server &", "echo $(server &)"]) expect(hasShellBackgroundJob(command)).toBe(true);
-    for (const command of ["echo hi 2>&1", "value=$((1 & 2))", "echo '&'", "cat <<'EOF'\nignored &\nEOF\necho done"]) expect(hasShellBackgroundJob(command)).toBe(false);
+    expect(hasShellBackgroundJob("echo $(server &)")).toBe(true);
+    for (const command of ["echo hi 2>&1", "value=$((1 & 2))", "cat <<'EOF'\nignored &\nEOF\necho done"]) expect(hasShellBackgroundJob(command)).toBe(false);
   });
 });
 

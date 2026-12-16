@@ -14,34 +14,32 @@ function laneDir(): string {
 }
 
 describe("validation lane", () => {
-  it("orders tickets by arrival and removes a dead holder's ticket on sight", () => {
+  it("removes dead tickets and waits for the earliest live holder to leave", async () => {
     const directory = laneDir();
     const dead = ticketName(1_000, DEAD_PID);
-    const live = ticketName(2_000, process.pid);
-    writeFileSync(join(directory, dead), JSON.stringify({ label: "lint", pid: DEAD_PID }));
-    writeFileSync(join(directory, live), JSON.stringify({ label: "test", pid: process.pid }));
-    expect(liveTickets(directory).map((ticket) => ticket.label)).toEqual(["test"]);
-    expect(existsSync(join(directory, dead))).toBe(false);
-  });
-
-  it("admits the earliest live ticket and waits behind an earlier one until it leaves", async () => {
-    const directory = laneDir();
     const reports: string[] = [];
     const holder = ticketName(Date.now() - 10_000, process.ppid);
+    writeFileSync(join(directory, dead), JSON.stringify({ label: "build", pid: DEAD_PID }));
     writeFileSync(join(directory, holder), JSON.stringify({ label: "lint", pid: process.ppid }));
+    expect(liveTickets(directory).map((ticket) => ticket.label)).toEqual(["lint"]);
+    expect(existsSync(join(directory, dead))).toBe(false);
     let admitted = false;
     const entering = enterValidationLane("test", { directory, report: (line) => reports.push(line), pollMs: 5 }).then((leave) => {
       admitted = true;
       return leave;
     });
     await Bun.sleep(20);
-    expect(admitted).toBe(false);
-    expect(reports[0]).toMatch(/^validation lane: test waiting for lint \(pid \d+, \d+s in\)$/);
+    const waiting = !admitted;
     rmSync(join(directory, holder));
     const leave = await entering;
-    expect(admitted).toBe(true);
-    expect(liveTickets(directory)).toHaveLength(1);
-    leave();
+    try {
+      expect(waiting).toBe(true);
+      expect(reports[0]).toMatch(/^validation lane: test waiting for lint \(pid \d+, \d+s in\)$/);
+      expect(reports[1]).toMatch(/^validation lane: admitted test after \d+s$/);
+      expect(liveTickets(directory)).toHaveLength(1);
+    } finally {
+      leave();
+    }
     expect(liveTickets(directory)).toHaveLength(0);
   });
 
@@ -49,8 +47,11 @@ describe("validation lane", () => {
     const directory = laneDir();
     const reports: string[] = [];
     const leave = await enterValidationLane("lint", { directory, report: (line) => reports.push(line) });
-    expect(reports).toEqual([]);
-    expect(liveTickets(directory).map((ticket) => ticket.pid)).toEqual([process.pid]);
-    leave();
+    try {
+      expect(reports).toEqual([]);
+      expect(liveTickets(directory).map((ticket) => ticket.pid)).toEqual([process.pid]);
+    } finally {
+      leave();
+    }
   });
 });

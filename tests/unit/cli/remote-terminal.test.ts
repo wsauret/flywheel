@@ -35,8 +35,13 @@ function harness(install: (version: string) => Promise<TerminalSuccessor | strin
 const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
 describe("the relay terminal's release guard", () => {
-  test("a refusal naming a later release installs it, says so, and becomes the installed build", async () => {
+  test("only a refusal naming a later release starts an install, announces it and follows the installed build", async () => {
     const { emit, installs, followed, states } = harness(async () => SUCCESSOR)
+    emit(refusal("0.1.0", RUNTIME_PROTOCOL_VERSION - 1))
+    emit({ type: "runtime.health", health: { kind: "faulted", since: 1, cause: "the relay closed the channel" } })
+    expect(installs).toEqual([])
+    expect(states).toEqual([undefined])
+
     emit(refusal("0.3.0", RUNTIME_PROTOCOL_VERSION + 1))
     // A second report of the same refusal while installing starts nothing more.
     emit(refusal("0.3.0", RUNTIME_PROTOCOL_VERSION + 1))
@@ -53,14 +58,5 @@ describe("the relay terminal's release guard", () => {
     await settled()
     expect(followed).toEqual([])
     expect(states.at(-1)).toEqual({ status: "failed", version: "0.3.0", message: reason })
-  })
-
-  test("a refusal naming an earlier release, and any other fault, install nothing", async () => {
-    const { emit, installs, states } = harness(async () => SUCCESSOR)
-    emit(refusal("0.1.0", RUNTIME_PROTOCOL_VERSION - 1))
-    emit({ type: "runtime.health", health: { kind: "faulted", since: 1, cause: "the relay closed the channel" } })
-    await settled()
-    expect(installs).toEqual([])
-    expect(states).toEqual([undefined])
   })
 })

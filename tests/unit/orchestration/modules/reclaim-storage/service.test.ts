@@ -44,12 +44,14 @@ function reclaims() {
   const closes: string[] = []
   const ended = Promise.withResolvers<StorageReclaimOutcome>()
   const reopened = Promise.withResolvers<void>()
+  const secondReopen = Promise.withResolvers<void>()
   // The hosts the run's reopens made, as an open makes its host while it opens.
   const reopenHosts: StorageReclaimHost[] = []
   const projects: Pick<AccountService<{ dispose(): Promise<void> }>, "closeFor" | "open"> = {
     closeFor: async (root, _reason, _step, work) => { closes.push(root); return work() },
     open: async () => {
       reopenHosts.push(open())
+      if (reopenHosts.length === 2) secondReopen.resolve()
       await reopened.promise
       return { dispose: async () => {} }
     },
@@ -57,7 +59,7 @@ function reclaims() {
   const created = createStorageReclaims({ projects: () => projects, maintenance: { reclaim: () => ended.promise } })
   /** The host one open of the project gets. */
   const open = (): StorageReclaimHost => created.host("/work/alpha", testDirectories("/work/alpha"))
-  return { host: open(), open, reopenHosts, closes, ended, reopened }
+  return { host: open(), open, reopenHosts, closes, ended, reopened, secondReopen: secondReopen.promise }
 }
 
 /** A store from an older release, small enough to convert by itself. */
@@ -87,16 +89,19 @@ describe("the storage module service", () => {
     expect(published).toHaveLength(1)
   })
 
-  test("a second start while the run has not reopened the project runs nothing more, and the reopened project announces the outcome once", async () => {
+  test("answers before closing, blocks another reclaim until reopening, and announces the result once", async () => {
     const run = reclaims()
-    expect(run.host.start("command")).toBe("started")
+    const answered = Promise.resolve().then(() => run.host.start("command"))
+    expect(await answered).toBe("started")
+    for (let turn = 0; turn < 16; turn++) await Promise.resolve()
+    expect(run.closes).toEqual([])
     expect(run.host.start("command")).toBe("running")
     run.ended.resolve({ kind: "reclaimed", beforeBytes: 4 * 1024 ** 3, afterBytes: 1024 ** 3, rowsDeleted: 3 })
-    await Bun.sleep(1)
+    await new Promise<void>((resolve) => setImmediate(resolve))
     expect(run.host.start("command")).toBe("running")
     expect(run.closes).toEqual(["/work/alpha"])
     run.reopened.resolve()
-    await Bun.sleep(1)
+    await new Promise<void>((resolve) => setImmediate(resolve))
 
     const storage = createProjectStorage("/scratch/absent/.flywheel/flywheel.sqlite", run.host)
     const reopened = service(storage)
@@ -107,21 +112,15 @@ describe("the storage module service", () => {
     again.created.start?.()
     expect(again.notified).toEqual([])
     expect(run.host.start("command")).toBe("started")
-  })
-
-  test("the call that starts a run is answered before the project closes, so the close never cuts the answer", async () => {
-    const run = reclaims()
-    const answered = Promise.resolve().then(() => run.host.start("command"))
-    expect(await answered).toBe("started")
-    for (let turn = 0; turn < 16; turn++) await Promise.resolve()
-    expect(run.closes).toEqual([])
-    await Bun.sleep(1)
-    expect(run.closes).toEqual(["/work/alpha"])
+    // The command logs its outcome before reopening the project.
+    await run.secondReopen
+    expect(run.closes).toEqual(["/work/alpha", "/work/alpha"])
   })
 
   test("an idle project converts a small store from an older release once per open through the command's run, with no notification", async () => {
     const run = reclaims()
-    const storage = createProjectStorage(join(temporary("flywheel-storage-convert-"), "flywheel.sqlite"), run.host)
+    const path = join(temporary("flywheel-storage-convert-"), "flywheel.sqlite")
+    const storage = createProjectStorage(path, run.host)
     storage.report(olderStore)
 
     const { value: converted, records } = await capturedLog(async () => {
@@ -141,7 +140,7 @@ describe("the storage module service", () => {
     // The open the run's reopen made shows the run and announces nothing.
     const reopenHost = run.reopenHosts[0]
     if (!reopenHost) throw new Error("the run did not reopen the project")
-    const reopened = createProjectStorage(join(temporary("flywheel-storage-reopened-"), "flywheel.sqlite"), reopenHost)
+    const reopened = createProjectStorage(path, reopenHost)
     const view = service(reopened)
     view.created.start?.()
     expect(view.notified).toEqual([])
@@ -151,10 +150,11 @@ describe("the storage module service", () => {
     expect(reopened.convertIfSmall()).toBe(false)
     expect(run.closes).toHaveLength(1)
     // A later open of the project tries again.
-    const later = createProjectStorage(join(temporary("flywheel-storage-later-"), "flywheel.sqlite"), run.open())
+    const later = createProjectStorage(path, run.open())
     later.report(olderStore)
     expect(later.convertIfSmall()).toBe(true)
     expect(run.closes).toHaveLength(2)
+    await run.secondReopen
   })
 
   test.each([
@@ -186,7 +186,8 @@ describe("the storage module service", () => {
   })
 
   test("refuses the command where no account service serves the project", () => {
-    expect(service(undefined).created.reclaim()).toMatchObject({ ok: false })
-    expect(service(undefined).created.preview()).toBeNull()
+    const { created } = service(undefined)
+    expect(created.reclaim()).toMatchObject({ ok: false })
+    expect(created.preview()).toBeNull()
   })
 })

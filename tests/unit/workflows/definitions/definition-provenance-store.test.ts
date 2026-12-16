@@ -344,47 +344,23 @@ describe("definition provenance facts", () => {
     }
   })
 
-  it("hashes semantic definition content, not mutable provenance paths", async () => {
-    const projectRoot = mkdtempSync(join(tmpdir(), "flywheel-definition-hash-"))
-    try {
-      const first = makeWriter("first", projectRoot)
-      for (const fact of buildWorkflowCompilationFacts({
-        workflow: workflowDefinition("/defs/one.yaml"),
-        agents: resolvedAgents(workflowDefinition("/defs/one.yaml")),
+  it("hashes workflow and agent content independently of the workflow path", () => {
+    const hashes = (filePath: string) => {
+      const workflow = workflowDefinition(filePath)
+      return buildWorkflowCompilationFacts({
+        workflow,
+        agents: resolvedAgents(workflow),
         skills: [planning, implementation],
         attempts: [attempt("runtime-plan", "plan", "wf.plan")],
         userRequestSha256: hashContent("Same task").sha256,
         worstCaseAttempts: 2,
         verification: null,
         warnings: [],
-      })) {
-        await first.writer.record(fact)
-      }
-      const firstLineage = await first.loadLineage()
-      const firstStepHash = firstLineage.hashes["agent:plan"]?.sha256
-      const firstSkillHash = firstLineage.hashes["skill:planning"]?.sha256
-      first.dispose()
-
-      const second = makeWriter("second", projectRoot)
-      for (const fact of buildWorkflowCompilationFacts({
-        workflow: workflowDefinition("/defs/two.yaml"),
-        agents: resolvedAgents(workflowDefinition("/defs/two.yaml")),
-        skills: [planning, implementation],
-        attempts: [attempt("runtime-plan", "plan", "wf.plan")],
-        userRequestSha256: hashContent("Same task").sha256,
-        worstCaseAttempts: 2,
-        verification: null,
-        warnings: [],
-      })) {
-        await second.writer.record(fact)
-      }
-      const secondLineage = await second.loadLineage()
-      expect(secondLineage.hashes["agent:plan"]?.sha256).toBe(firstStepHash)
-      expect(secondLineage.hashes["skill:planning"]?.sha256).toBe(firstSkillHash)
-      second.dispose()
-    } finally {
-      rmSync(projectRoot, { recursive: true, force: true })
+      }).flatMap((fact) => fact.type === "definition.hash_recorded" ? [fact.payload.sha256] : [])
     }
+    const original = hashes("/defs/one.yaml")
+    expect(original).toHaveLength(5)
+    expect(hashes("/defs/two.yaml")).toEqual(original)
   })
 
   // A pre-unification workspace recorded step definitions and step definition

@@ -14,17 +14,14 @@ beforeEach(() => { temporary = mkdtempSync(join(tmpdir(), "flywheel-process-dirs
 afterEach(() => { rmSync(temporary, { recursive: true, force: true }) })
 
 describe.skipIf(process.platform === "win32")("process temporary directories", () => {
-  test("a new directory is private, lives in this user's root, and names this process", async () => {
+  test("creates a private directory for this process and removes it with its contents", async () => {
     const directory = await createProcessTemporaryDirectory("fw-ipc", temporary)
 
     expect(dirname(directory)).toBe(join(temporary, `fw-ipc-${process.getuid!()}`))
     expect(basename(directory).startsWith(`${process.pid}-`)).toBe(true)
     expect(statSync(directory).mode & 0o777).toBe(0o700)
     expect(statSync(dirname(directory)).mode & 0o777).toBe(0o700)
-  })
 
-  test("removal takes everything still in the directory", async () => {
-    const directory = await createProcessTemporaryDirectory("fw-ipc", temporary)
     writeFileSync(join(directory, "c.sock"), "")
 
     await removeProcessTemporaryDirectory(directory)

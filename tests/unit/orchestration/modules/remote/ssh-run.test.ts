@@ -36,24 +36,18 @@ function terminal(answers: readonly string[]) {
 }
 
 describe("the askpass channel", () => {
-  test("shows only the answer to a question SSH marks as asking permission, hides every other answer whatever the question says, and sends each answer as typed", async () => {
+  test("displays notices without answering, shows permission answers only, and sends each answer as typed", async () => {
     const run = terminal(["yes", "yes", " my passphrase "])
+    const notice = "Confirm user presence for key ED25519-SK SHA256:abc"
     const permission = "Allow use of key /home/me/.ssh/id_ed25519?\nKey fingerprint SHA256:abc."
     // SSH marks no question about a host's key, and a server's question may
     // say anything, a yes or no included.
     const host = "The authenticity of host 'box (203.0.113.7)' can't be established.\nAre you sure you want to continue connecting (yes/no/[fingerprint])? "
     const server = "Password (yes/no): "
-    await answerAskpass(requests(`confirm\n${permission}\0`, `\n${host}\0\n${server}`, "\0"), run.io, run.reply, new AbortController().signal)
+    await answerAskpass(requests(`confirm\n${permission}\0`, `none\n${notice}\0\n${host}\0\n${server}`, "\0"), run.io, run.reply, new AbortController().signal)
+    expect(run.said).toEqual([notice])
     expect(run.asked).toEqual([{ question: permission, secret: false }, { question: host, secret: true }, { question: server, secret: true }])
     expect(run.replies).toEqual(["yes", "yes", " my passphrase "])
-  })
-
-  test("shows a notice SSH ends itself, such as to touch a security key, and asks nothing for it", async () => {
-    const run = terminal([])
-    await answerAskpass(requests("none\nConfirm user presence for key ED25519-SK SHA256:abc\0"), run.io, run.reply, new AbortController().signal)
-    expect(run.said).toEqual(["Confirm user presence for key ED25519-SK SHA256:abc"])
-    expect(run.asked).toEqual([])
-    expect(run.replies).toEqual([])
   })
 
   test("rejects with the person's refusal, and ends without an answer once the run ended first", async () => {

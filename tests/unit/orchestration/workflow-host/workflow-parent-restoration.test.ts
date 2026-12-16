@@ -25,7 +25,7 @@ import { dispatchedToolContext } from "../../../helpers/dispatched-tool-context.
 afterEach(cleanupProjectRoots)
 
 describe("workflow parent restoration", () => {
-  it.each(["tracking", "parent attachment", "idle attachment", "reply wait", "stop", "repeated resume", "earlier run notice", "failed resume"] as const)("restores a launched workflow after its parent restarts: %s", async (assertion) => {
+  it.each(["idle attachment with tracking and reply wait", "parent attachment", "stop", "repeated resume with an earlier run notice", "failed resume"] as const)("restores a launched workflow after its parent restarts: %s", async (assertion) => {
     const manager = createMockManager()
     const workflowHosts = createMockWorkflowHosts()
     // A notice of the earlier run commits only after a Resume started the next run.
@@ -101,29 +101,30 @@ describe("workflow parent restoration", () => {
         } finally {
           await replacement.terminateAll()
         }
-      } else if (assertion === "tracking") {
+      } else if (assertion === "idle attachment with tracking and reply wait") {
+        expect(openChatRunner).toHaveBeenCalledWith("parent")
+        expect(hold).not.toHaveBeenCalled()
+        expect(send).not.toHaveBeenCalled()
+        expect(resume).not.toHaveBeenCalled()
+        expect(stepTasks.awaitedTaskCount()).toBe(1)
+        expect(notices).toEqual([])
         expect(parentTasks.awaitedTaskCount()).toBe(1)
         expect(parentTasks.activeBackgroundCommands()).toMatchObject([{ id: "child", description: "Saved request", toolUseId: "original-launch" }])
         const waiting = processSettled(parentTasks, "child")
         await started?.onCoreCompleted?.("child", { completed: true, attemptsCompleted: 1, attemptsTotal: 1, tokens: 0, cost: 0 })
         expect(await waiting).toBe(true)
         expect(parentTasks.awaitedTaskCount()).toBe(0)
-      } else if (assertion === "idle attachment") {
-        expect(openChatRunner).toHaveBeenCalledWith("parent")
-        expect(hold).not.toHaveBeenCalled()
-        expect(send).not.toHaveBeenCalled()
-        expect(resume).not.toHaveBeenCalled()
-      } else if (assertion === "reply wait") {
-        expect(stepTasks.awaitedTaskCount()).toBe(1)
-        expect(notices).toEqual([])
       } else {
         if (assertion === "failed resume") {
           await recordChildWorkflowStartFailure({ reader: deps.eventReader, projectionReader: deps.projectionReader, writer: deps.eventWriter, parentSessionId: "parent", toolUseId: "original-launch", childSessionId: "child", workflowDefinitionId: FIXTURE_WORKFLOW_ID })
           await started?.onCoreCompleted?.("child", { completed: false, attemptsCompleted: 0, attemptsTotal: 1, tokens: 0, cost: 0, reason: "Step failed" })
           expect(parentTasks.awaitedTaskCount()).toBe(0)
         }
-        const notice = assertion === "earlier run notice" ? parentTasks.deliverDurableSubagentNotification({ key: "workflow-completion:child:1", text: "Workflow failed" }) : undefined
-        if (assertion !== "stop") expect(await controller.resumeWorkflow("child")).toEqual({ kind: "resumed", sessionId: "child" })
+        const notice = assertion === "repeated resume with an earlier run notice" ? parentTasks.deliverDurableSubagentNotification({ key: "workflow-completion:child:1", text: "Workflow failed" }) : undefined
+        if (assertion !== "stop") {
+          expect(await controller.resumeWorkflow("child")).toEqual({ kind: "resumed", sessionId: "child" })
+          expect(parentTasks.awaitedTaskCount()).toBe(1)
+        }
         earlierRunNotice.resolve()
         await notice
         expect(parentTasks.awaitedTaskCount()).toBe(1)

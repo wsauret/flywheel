@@ -49,21 +49,6 @@ function modelAssignmentService(manager: ManagerDouble, defaults: RoleAssignment
 }
 
 describe("RuntimeModelAssignmentService", () => {
-  test("materializes a transient chat before session-scoped model reads", async () => {
-    const manager = managerDouble()
-    const rows = await modelAssignmentService(manager).loadAssignments({ scope: { kind: "session", sessionId: "chat-new" }, slots: [roleSlot("chat")] })
-    expect(manager.created()).toEqual([{ id: "chat-new", conversationId: "conv-new", name: "New Chat", initialState: "active", initialRoles: {} }])
-    expect(rows[0]).toMatchObject({ label: "Chat", model: "gpt-5.5", effort: "medium" })
-  })
-
-  test("uses an existing session snapshot without rematerializing defaults", async () => {
-    const manager = managerDouble()
-    manager.seed("chat-new", { ...DEFAULT_ROLES, chat: { model: "gpt-5-mini", effort: "low", provider: "openai_api" } })
-    const rows = await modelAssignmentService(manager).loadAssignments({ scope: { kind: "session", sessionId: "chat-new" }, slots: [roleSlot("chat")] })
-    expect(manager.created()).toHaveLength(0)
-    expect(rows[0]).toMatchObject({ model: "gpt-5-mini", effort: "low" })
-  })
-
   test("re-reads an equivalent durable chat after a duplicate materialization race", async () => {
     const manager = managerDouble()
     manager.failNextCreateAfterWrite()
@@ -79,25 +64,28 @@ describe("RuntimeModelAssignmentService", () => {
     expect((await manager.read("chat-new"))?.roleAssignments?.overrides.chat).toEqual({ model: "gpt-5-mini", effort: "low" })
   })
 
-  test("a save clears a pinned provider in the session snapshot", async () => {
+  test("reads an existing chat and file brief snapshot and updates the chat override in place", async () => {
     const manager = managerDouble()
-    manager.seed("chat-new", DEFAULT_ROLES)
-    await modelAssignmentService(manager).saveEffort({ scope: { kind: "session", sessionId: "chat-new" }, slot: roleSlot("chat"), model: "gpt-5-mini", effort: "low", expected: { kind: "absent" } })
-    expect((await manager.read("chat-new"))?.roleAssignments?.overrides.chat).toEqual({ model: "gpt-5-mini", effort: "low" })
-  })
-
-  test("the projected roster reads a file brief seat from the session snapshot", async () => {
-    const manager = managerDouble()
-    manager.seed("chat-new", { ...DEFAULT_ROLES, "brief.myflow.review": { model: "gpt-5-mini", effort: "low" } })
-    const rows = await modelAssignmentService(manager).loadAssignments({ scope: { kind: "session", sessionId: "chat-new" }, slots: [roleSlot("chat"), roleSlot("explorer"), roleSlot("brief.myflow.review")] })
+    manager.seed("chat-new", { ...DEFAULT_ROLES, chat: { model: "gpt-5-mini", effort: "low" }, "brief.myflow.review": { model: "gpt-5-mini", effort: "high" } })
+    const service = modelAssignmentService(manager)
+    const scope = { kind: "session", sessionId: "chat-new" } as const
+    const rows = await service.loadAssignments({ scope, slots: [roleSlot("chat"), roleSlot("explorer"), roleSlot("brief.myflow.review")] })
     expect(rows.map((row) => row.slot.roleId)).toEqual(["chat", "explorer", "brief.myflow.review"])
-    expect(rows[2]).toMatchObject({ model: "gpt-5-mini", effort: "low" })
+    expect(manager.created()).toHaveLength(0)
+    expect(rows[0]).toMatchObject({ model: "gpt-5-mini", effort: "low" })
+    expect(rows[2]).toMatchObject({ model: "gpt-5-mini", effort: "high" })
+
+    await service.saveEffort({ scope, slot: roleSlot("chat"), model: "gpt-5.5", effort: "high", expected: { kind: "absent" } })
+    expect((await manager.read("chat-new"))?.roleAssignments?.overrides.chat).toEqual({ model: "gpt-5.5", effort: "high" })
   })
 
-  test("the projected roster keeps file brief seats but drops disabled persona roles", async () => {
-    const service = modelAssignmentService(managerDouble(), DEFAULT_ROLES, await availabilityOwner(["skills"]))
+  test("materializes a transient chat and lists its file brief seats but not disabled persona roles", async () => {
+    const manager = managerDouble()
+    const service = modelAssignmentService(manager, DEFAULT_ROLES, await availabilityOwner(["skills"]))
     const rows = await service.loadAssignments({ scope: { kind: "session", sessionId: "chat-new" }, slots: [roleSlot("chat"), roleSlot("explorer"), roleSlot("brief.plan-flow.plan"), roleSlot("brief.plan-flow.plan.persona.explorer")] })
+    expect(manager.created()).toEqual([{ id: "chat-new", conversationId: "conv-new", name: "New Chat", initialState: "active", initialRoles: {} }])
     expect(rows.map((row) => row.slot.roleId)).toEqual(["chat", "brief.plan-flow.plan"])
+    expect(rows[0]).toMatchObject({ label: "Chat", model: "gpt-5.5", effort: "medium" })
   })
 
   test("a reset answers only for the slots the selection still assigns", async () => {

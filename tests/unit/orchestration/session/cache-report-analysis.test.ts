@@ -8,7 +8,6 @@ function entry(overrides: {
   promptTokens: number
   cacheReadInputTokens: number
   requestedAt?: number
-  conversationId?: string
   providerSessionKey?: string
   messageCount?: number
   systemPromptHash?: string
@@ -24,7 +23,7 @@ function entry(overrides: {
     requestId: overrides.requestId,
     identity: {
       providerSessionKey: overrides.providerSessionKey ?? "provider-1",
-      conversationId: overrides.conversationId ?? "conv-1",
+      conversationId: "conv-1",
     },
     turn: overrides.turn,
     requestedAt: overrides.requestedAt ?? overrides.turn,
@@ -62,24 +61,7 @@ function entry(overrides: {
 }
 
 describe("buildTurnReport", () => {
-  test("computes hit ratio as cacheReadInputTokens / promptTokens", () => {
-    const turns = buildTurnReport([entry({ turn: 1, requestId: "r1", promptTokens: 1000, cacheReadInputTokens: 0 })])
-    expect(turns).toHaveLength(1)
-    expect(turns[0]!.hitRatio).toBe(0)
-    expect(turns[0]!.requestIdentity).toBe("provider-session:provider-1")
-  })
-
-  test("skips entries missing prompt, request, or usage (incomplete audit trail)", () => {
-    const incomplete: ProviderRequestAuditEntry = {
-      requestId: "r1",
-      identity: { providerSessionKey: "provider-1", conversationId: "conv-1" },
-      turn: 1,
-    }
-    const turns = buildTurnReport([incomplete])
-    expect(turns).toEqual([])
-  })
-
-  test("pairs chronologically when the turn counter restarts within a conversation (session resume)", () => {
+  test("pairs complete requests chronologically across an incomplete audit entry and a session resume", () => {
     // Sorting by turn would clump both turn-1 rows together and pair the
     // resumed run's first request against the original run's first request,
     // fabricating a break. Chronology pairs it against the latest request.
@@ -87,53 +69,28 @@ describe("buildTurnReport", () => {
       entry({ turn: 1, requestId: "run2-r1", requestedAt: 300, promptTokens: 61_000, cacheReadInputTokens: 60_000 }),
       entry({ turn: 1, requestId: "run1-r1", requestedAt: 100, promptTokens: 50_000, cacheReadInputTokens: 0 }),
       entry({ turn: 2, requestId: "run1-r2", requestedAt: 200, promptTokens: 60_000, cacheReadInputTokens: 50_000 }),
+      { requestId: "incomplete", identity: { providerSessionKey: "provider-1", conversationId: "conv-1" }, turn: 3 },
     ])
     expect(turns.map((t) => t.requestId)).toEqual(["run1-r1", "run1-r2", "run2-r1"])
     expect(turns.every((t) => t.prefixBreak === undefined)).toBe(true)
   })
 
-  test("starts a new cache stream when one conversation receives a new provider session", () => {
+  test("pairs interleaved requests by provider session and flags only the session that lost its prefix", () => {
     const turns = buildTurnReport([
-      entry({ turn: 1, requestId: "old", providerSessionKey: "provider-old", promptTokens: 100_000, cacheReadInputTokens: 0 }),
-      entry({ turn: 2, requestId: "new", providerSessionKey: "provider-new", promptTokens: 105_000, cacheReadInputTokens: 0 }),
+      entry({ turn: 1, requestId: "a1", providerSessionKey: "a", promptTokens: 20_000, cacheReadInputTokens: 0 }),
+      entry({ turn: 2, requestId: "b1", providerSessionKey: "b", promptTokens: 100_000, cacheReadInputTokens: 0 }),
+      entry({ turn: 3, requestId: "a2", providerSessionKey: "a", promptTokens: 60_000, cacheReadInputTokens: 19_997 }),
+      entry({ turn: 4, requestId: "b2", providerSessionKey: "b", promptTokens: 105_000, cacheReadInputTokens: 40_000 }),
     ])
 
-    expect(turns.map((turn) => turn.requestIdentity)).toEqual([
-      "provider-session:provider-old",
-      "provider-session:provider-new",
-    ])
-    expect(turns.every((turn) => turn.prefixBreak === undefined)).toBe(true)
-  })
-
-  test("does not flag prompt growth that reads back the whole previous prompt, even when the hit ratio halves", () => {
-    const turns = buildTurnReport([
-      entry({ turn: 1, requestId: "r1", promptTokens: 20_000, cacheReadInputTokens: 0 }),
-      // Ratio falls 0% -> 33%, then to 33% of a tripled prompt: pure growth.
-      entry({ turn: 2, requestId: "r2", promptTokens: 60_000, cacheReadInputTokens: 19_997 }),
-    ])
-    expect(turns[1]!.hitRatio).toBeLessThan(0.34)
-    expect(turns[1]!.prefixBreak).toBeUndefined()
-  })
-
-  test("pairs requests within their own provider sessions", () => {
-    const turns = buildTurnReport([
-      entry({ turn: 1, requestId: "a1", providerSessionKey: "provider-a", conversationId: "conv-a", promptTokens: 10_000, cacheReadInputTokens: 0 }),
-      entry({ turn: 1, requestId: "b1", providerSessionKey: "provider-b", conversationId: "conv-b", promptTokens: 18_000, cacheReadInputTokens: 0 }),
-      entry({ turn: 2, requestId: "a2", providerSessionKey: "provider-a", conversationId: "conv-a", promptTokens: 11_000, cacheReadInputTokens: 10_000 }),
-      entry({ turn: 2, requestId: "b2", providerSessionKey: "provider-b", conversationId: "conv-b", promptTokens: 59_000, cacheReadInputTokens: 17_998 }),
-    ])
-    expect(turns.every((t) => t.prefixBreak === undefined)).toBe(true)
-  })
-
-  test("marks an unexplained break when the read-back falls far short of the previous prompt with identical identity", () => {
-    const turns = buildTurnReport([
-      entry({ turn: 1, requestId: "r1", promptTokens: 100_000, cacheReadInputTokens: 0, messageCount: 10 }),
-      entry({ turn: 2, requestId: "r2", promptTokens: 105_000, cacheReadInputTokens: 40_000, messageCount: 12 }),
-    ])
-    expect(turns[1]!.prefixBreak).toEqual({
-      kind: "unexplained",
-      lostTokens: 60_000,
-      previousRequestId: "r1",
+    const requests = Object.fromEntries(turns.map((turn) => [turn.requestId, turn]))
+    expect(requests.a1).toMatchObject({ requestIdentity: "provider-session:a", hitRatio: 0 })
+    expect(requests.b1).toMatchObject({ requestIdentity: "provider-session:b", hitRatio: 0 })
+    // The prompt tripled, but almost all of the previous prompt was cached.
+    expect(requests.a2?.hitRatio).toBeCloseTo(0.33328333, 7)
+    expect(turns.filter((turn) => turn.prefixBreak).map((turn) => turn.requestId)).toEqual(["b2"])
+    expect(requests.b2?.prefixBreak).toEqual({
+      kind: "unexplained", lostTokens: 60_000, previousRequestId: "b1",
     })
   })
 

@@ -41,13 +41,11 @@ describe.skipIf(!POSIX_HOST)("bounded waiting", () => {
     expect(existsSync(join(account.userDataRoot, "current"))).toBe(false);
   });
 
-  test("a connection cut mid-transfer resumes from the byte it reached, against the host that served it", async () => {
+  test("follows an arbitrary HTTPS mirror and resumes a cut transfer there from the byte it reached", async () => {
     const archive = await buildArchive({ payload: [{ path: "large.bin", mode: 0o644, content: randomBytes(64 * 1024) }] });
     const half = Math.floor(archive.byteLength / 2);
-    const blob = "https://objects.githubusercontent.com/blob?sig=1";
-    let answers = 0;
+    const blob = "https://mirror.example.net/blob?token=1";
     const run = harness((url, _signal, range) => {
-      answers += 1;
       if (url === ASSET_URL) return redirectTo(blob);
       return range === undefined ? cutBody([archive.subarray(0, half)]) : rangeOf(archive, half);
     });
@@ -55,7 +53,6 @@ describe.skipIf(!POSIX_HOST)("bounded waiting", () => {
     expect(await run.install(releaseOf(archive))).toEqual({ kind: "installed" });
     expect(run.requests).toEqual([ASSET_URL, blob, blob]);
     expect(run.ranges).toEqual([undefined, undefined, `bytes=${half}-`]);
-    expect(answers).toBe(3);
   });
 
   test("a host that does not resume answers the whole asset again, and the bytes already written are dropped", async () => {

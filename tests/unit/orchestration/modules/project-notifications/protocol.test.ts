@@ -23,7 +23,7 @@ test("the protocol decodes recorded actions unchanged and notices without an act
 })
 
 /** The app service over the module's protocol runtime, with the module's service present or absent. */
-function serviceOver(modules: ModuleServices, calls: string[], enabledModuleIds: () => readonly string[] = () => [projectNotificationsModule.id], placement: "account" | "standalone" | "executor" = "account") {
+function serviceOver(modules: ModuleServices, calls: string[], enabledModuleIds: () => readonly string[], placement: "account" | "standalone" | "executor" = "account") {
   const sessionStore = fakeSessionStore(new Map())
   const manager = fakeManager()
   const bus = createRuntimeUiBus()
@@ -76,15 +76,26 @@ function notificationsService(calls: string[]): ProjectNotificationsService {
   }
 }
 
-test("the snapshot reads the shown episodes before anchoring and dismiss routes to the module by registry lookup", async () => {
+test("the snapshot reads before anchoring and dismiss reaches the service only while enabled", async () => {
   const calls: string[] = []
   const modules = composeModuleServices([[projectNotificationsModule.id, notificationsService(calls)]])
-  const { service, bus } = serviceOver(modules, calls)
-  expect(await service.query({ type: "projectNotificationSnapshot" })).toEqual({ notifications: [episode], snapshotPosition: 37 })
-  expect(calls).toEqual(["visible", "anchor"])
-  expect(await service.dispatch({ type: "project_notifications.dismiss", sourceId: episode.sourceId, episodeId: episode.id })).toEqual({ ok: true })
-  expect(calls).toEqual(["visible", "anchor", `dismiss:${episode.sourceId}:${episode.id}`])
-  await bus.clear()
+  let enabled = true
+  const { service, bus } = serviceOver(modules, calls, () => enabled ? [projectNotificationsModule.id] : [])
+  const dismiss = { type: "project_notifications.dismiss", sourceId: episode.sourceId, episodeId: episode.id } as const
+  try {
+    expect(await service.query({ type: "projectNotificationSnapshot" })).toEqual({ notifications: [episode], snapshotPosition: 37 })
+    expect(calls).toEqual(["visible", "anchor"])
+    expect(await service.dispatch(dismiss)).toEqual({ ok: true })
+    expect(calls).toEqual(["visible", "anchor", `dismiss:${episode.sourceId}:${episode.id}`])
+
+    enabled = false
+    calls.length = 0
+    expect(await service.query({ type: "projectNotificationSnapshot" })).toEqual({ notifications: [], snapshotPosition: 37 })
+    expect(await service.dispatch(dismiss)).toEqual({ ok: false, error: "Project notifications are off" })
+    expect(calls).toEqual(["anchor"])
+  } finally {
+    await bus.clear()
+  }
 })
 
 test("standalone control owns notifications while account-attached execution does not", async () => {
@@ -95,14 +106,4 @@ test("standalone control owns notifications while account-attached execution doe
   expect((await standalone.service.query({ type: "projectNotificationSnapshot" })).notifications).toEqual([episode])
   await expect(executor.service.query({ type: "projectNotificationSnapshot" })).rejects.toThrow("No installed module serves")
   await Promise.all([standalone.bus.clear(), executor.bus.clear()])
-})
-
-test("turned off at runtime with its service still built, the snapshot is empty and a dismiss is refused", async () => {
-  const calls: string[] = []
-  const modules = composeModuleServices([[projectNotificationsModule.id, notificationsService(calls)]])
-  const { service, bus } = serviceOver(modules, calls, () => [])
-  expect(await service.query({ type: "projectNotificationSnapshot" })).toEqual({ notifications: [], snapshotPosition: 37 })
-  expect(await service.dispatch({ type: "project_notifications.dismiss", sourceId: episode.sourceId, episodeId: episode.id })).toEqual({ ok: false, error: "Project notifications are off" })
-  expect(calls).toEqual(["anchor"])
-  await bus.clear()
 })

@@ -48,15 +48,13 @@ describe("reference-backed mutation evidence contracts", () => {
     }
   })
 
-  test("evidence that names removed directories decodes beside the previous shape that has none", () => {
+  test("reference-backed output preserves removed directory counts and samples", () => {
     const withDirectories = {
       ...evidence, removedDirectories: 1, filesInRemovedDirectories: 454,
       samples: [{ kind: "removed_directory", path: "scratch/dl", files: 454, bytes: 12_000_000 }],
     } satisfies MutationEvidence
-    for (const mutationEvidence of [evidence, withDirectories]) {
-      const output = fact("tool.execution_output.recorded", 4, { toolUseId: "tool", output: reference, mutationEvidence })
-      expect<unknown>(parseStoredSessionRuntimeFact(output)).toEqual(output)
-    }
+    const output = fact("tool.execution_output.recorded", 4, { toolUseId: "tool", output: reference, mutationEvidence: withDirectories })
+    expect<unknown>(parseStoredSessionRuntimeFact(output)).toEqual(output)
   })
 
   test("current evidence rejects oversized summaries without restricting the represented file count", () => {

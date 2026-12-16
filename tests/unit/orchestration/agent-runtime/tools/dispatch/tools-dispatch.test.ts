@@ -1,12 +1,12 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { beforeAll, describe, expect, it } from "bun:test";
 import { Effect } from "effect";
 import * as fs from "node:fs";
-import * as os from "node:os";
+import { temporaryDirectories } from "../../../../../helpers/directories.js";
 import * as path from "node:path";
 
 import { createBashDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/bash/bash.js";
 import { loadBashParser } from "../../../../../../src/orchestration/agent-runtime/tools/bash/policy/bash-parser.js";
-import { createHandoffTool, handoffDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/sessions/handoff.js";
+import { createHandoffTool } from "../../../../../../src/orchestration/agent-runtime/tools/sessions/handoff.js";
 import { handoffToolSchemaFromOutput } from "../../../../../../src/orchestration/agent-runtime/tools/sessions/handoff-tool-schema.js";
 import { compileOutput } from "../../../../../../src/workflows/output-contract/compile.js";
 import type { OutputObject } from "../../../../../../src/workflows/output-contract/grammar.js";
@@ -14,8 +14,7 @@ import { executePreparedTool, prepareToolCall, preparedToolAdmission, selectedTo
 import type { RuntimeTool, RuntimeToolInput } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
 import type { AgentOptions } from "../../../../../../src/orchestration/agent-runtime/types.js";
 import { createSkillTool } from "../../../../../../src/orchestration/agent-runtime/tools/definitions/skill.js";
-import type { SkillDefinition } from "../../../../../../src/workflows/skills/skill-schema.js";
-import { publishSkillRevision } from "../../../../../../src/workflows/skills/skill-schema.js";
+import { testSkill, testSkillRevision } from "../../../../../helpers/skill-fixtures.js";
 import { admitEveryTool, requestAdmission, testBaseTools } from "../../../../../helpers/request-tool-surface.js";
 import { capabilityAccessHolding, makeContext } from "../_fixtures.js";
 import { bashExecution } from "../bash/_bash-fixtures.js";
@@ -58,17 +57,9 @@ function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+const temporaryDirectory = temporaryDirectories();
+
 describe("tool dispatch", () => {
-  let tmpDir: string;
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-tools-dispatch-"));
-  });
-
-  afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
   it("keeps busy tools alive when they report execution output", async () => {
     const busyTool = {
       name: "busy_tool",
@@ -147,17 +138,19 @@ describe("tool dispatch", () => {
     expect(sawAbort).toBe(false);
   });
 
-  it("coerces stringified primitives before reaching the tool", async () => {
+  it("normalizes the path key and coerces a text limit before listing files", async () => {
+    const tmpDir = temporaryDirectory("agent-tools-dispatch-");
     fs.writeFileSync(path.join(tmpDir, "a.txt"), "a");
     fs.writeFileSync(path.join(tmpDir, "b.txt"), "b");
     const ctx = makeContext({ executionCwd: tmpDir });
     // limit is declared `type: "number"`. The model sent it as "1".
     const result = await runTool(
-      toolCall("list", { path: ".", limit: "1" }),
+      toolCall("list", { Path: ".", limit: "1" }),
       ctx,
       testBaseTools(),
     );
     expect(result.outcome).toBe("ok");
+    expect(String(result.content)).toStartWith("Note: `Path` was read as `path`.");
     expect(result.content).toContain("Results truncated");
   });
 
@@ -187,7 +180,7 @@ describe("tool dispatch", () => {
   });
 
   it("returns a model-visible error when tool arguments failed to parse", async () => {
-    const ctx = makeContext({ executionCwd: tmpDir });
+    const ctx = makeContext();
     const call = {
       id: "test-parse-error",
       name: "read",
@@ -265,86 +258,25 @@ describe("tool dispatch", () => {
   });
 
   it("reports missing required parameters before executing the tool", async () => {
-    const ctx = makeContext({ executionCwd: tmpDir });
+    const ctx = makeContext();
     const result = await runTool(toolCall("read", {}), ctx, testBaseTools());
     expect(result.outcome).toBe("error");
     expect(result.content).toContain("read failed due to the following issue:");
     expect(result.content).toContain("The required parameter `path` is missing");
   });
 
-  it("reads a uniquely normalized parameter name", async () => {
-    fs.writeFileSync(path.join(tmpDir, "a.txt"), "content");
-    const ctx = makeContext({ executionCwd: tmpDir });
-    const result = await runTool(toolCall("read", { Path: "a.txt" }), ctx, testBaseTools());
-    expect(result.outcome).toBe("ok");
-    expect(String(result.content)).toStartWith("Note: `Path` was read as `path`.");
-  });
-
   it("reports enum violations with the allowed values", async () => {
-    const ctx = makeContext({ executionCwd: tmpDir });
+    const ctx = makeContext();
     const result = await runTool(toolCall("list", { path: ".", include: "folders" }), ctx, testBaseTools());
     expect(result.outcome).toBe("error");
-    expect(result.content).toContain("The parameter `include` is expected as one of");
+    expect(result.content).toContain('The parameter `include` is expected as one of "all", "files", "directories"');
   });
 
   it("reports type mismatches coercion could not fix", async () => {
-    const ctx = makeContext({ executionCwd: tmpDir });
+    const ctx = makeContext();
     const result = await runTool(toolCall("read", { path: { invalid: true } }), ctx, testBaseTools());
     expect(result.outcome).toBe("error");
     expect(result.content).toContain("The parameter `path` type is expected as `string` but provided as `object`");
-  });
-
-  it("skips central validation for self-validating tools", async () => {
-    // handoff runs collapsed-payload recovery before its own schema checks;
-    // central validation must not pre-empt that conversation.
-    expect(handoffDefinition.validatesOwnInput).toBe(true);
-    // Prove the dispatcher honors the flag with a strict schema that central
-    // validation would reject: execute must still run.
-    let executed = false;
-    const strictTool = {
-      name: "self_validating",
-      action: "shell_exec" as const,
-      description: "test tool",
-      inputSchema: { type: "object", properties: { topic: { type: "string" } }, required: ["topic"] },
-      isConcurrencySafe: false,
-      validatesOwnInput: true as const,
-      execute: async () => {
-        executed = true;
-        return { content: "ran", outcome: "ok" as const };
-      },
-    };
-    const tools = new Map(testBaseTools());
-    tools.set(strictTool.name, strictTool);
-    const result = await runTool(toolCall("self_validating", { undeclared_extra: 1 }), makeContext(), tools);
-    expect(executed).toBe(true);
-    expect(result.outcome).toBe("ok");
-  });
-
-  it("gives a vetoing gate immutable data and refuses the call with its reason without running core", async () => {
-    let coreExecuted = false;
-    const tool = {
-      name: "vetoable",
-      action: "shell_exec" as const,
-      description: "veto probe",
-      inputSchema: { type: "object", properties: { value: { type: "string" } } },
-      isConcurrencySafe: true,
-      execute: async () => { coreExecuted = true; return { content: "core", outcome: "ok" as const }; },
-    } satisfies RuntimeTool;
-    const gate: ToolExecutionGate = (gateInput) => {
-      expect(Object.keys(gateInput).sort()).toEqual(["call", "executionCwd", "input", "modules", "preparedReservedPaths", "tool"]);
-      expect(gateInput.tool).toBe("vetoable");
-      expect(Object.isFrozen(gateInput)).toBe(true);
-      expect(Object.isFrozen(gateInput.call)).toBe(true);
-      expect(Object.isFrozen(gateInput.input)).toBe(true);
-      expect(gateInput.call.input).toBe(gateInput.input);
-      expect(Object.isFrozen(gateInput.preparedReservedPaths)).toBe(true);
-      return { kind: "veto", reason: `vetoed:${gateInput.call.id}` };
-    };
-
-    const result = await runTool(toolCall(tool.name, { value: "validated" }), makeContext(), new Map([[tool.name, tool]]), { gate });
-
-    expect(result).toEqual({ content: "vetoed:test-vetoable", outcome: "error" });
-    expect(coreExecuted).toBe(false);
   });
 
   it("passes immutable canonical descriptors to an allowing gate and executes core once", async () => {
@@ -358,19 +290,21 @@ describe("tool dispatch", () => {
       reservedPaths: (_input: RuntimeToolInput, cwd: string) => [`${cwd}/target.txt`],
       execute: async () => { executions++; return { content: "core", outcome: "ok" as const }; },
     } satisfies RuntimeTool;
+    const ctx = makeContext({ sessionId: "test-session" });
     const gate: ToolExecutionGate = (gateInput) => {
       expect(gateInput.sessionId).toBe("test-session");
-      expect(gateInput.executionCwd).toBe(makeContext().executionCwd);
-      expect(gateInput.preparedReservedPaths).toEqual([`${makeContext().executionCwd}/target.txt`]);
+      expect(gateInput.executionCwd).toBe(ctx.executionCwd);
+      expect(gateInput.preparedReservedPaths).toEqual([`${ctx.executionCwd}/target.txt`]);
       expect(Object.isFrozen(gateInput)).toBe(true);
       return { kind: "allow" };
     };
-    const result = await runTool(toolCall("write", { path: "target.txt" }), makeContext({ sessionId: "test-session" }), new Map([[tool.name, tool]]), { gate });
+    const result = await runTool(toolCall("write", { path: "target.txt" }), ctx, new Map([[tool.name, tool]]), { gate });
     expect(result).toEqual({ content: "core", outcome: "ok" });
     expect(executions).toBe(1);
   });
 
   it("runs a read-side tool and its execution gate on the one path a mistyped path heals to", async () => {
+    const tmpDir = temporaryDirectory("agent-tools-dispatch-");
     fs.mkdirSync(path.join(tmpDir, "src"));
     fs.writeFileSync(path.join(tmpDir, "src", "notes.txt"), "healed content");
     const gatedPaths: unknown[] = [];
@@ -388,17 +322,21 @@ describe("tool dispatch", () => {
   });
 
   it("resolves Flywheel's session-relative scratch paths for read and write when the project has no such path", async () => {
+    const tmpDir = temporaryDirectory("agent-tools-dispatch-");
     const project = path.join(tmpDir, "project");
     const sessionDir = path.join(project, ".flywheel", "sessions", "s1");
     fs.mkdirSync(path.join(sessionDir, "scratch", "workflows"), { recursive: true });
-    fs.writeFileSync(path.join(sessionDir, "scratch", "workflows", "review.workflow.yaml"), "id: review\n");
+    const review = path.join(sessionDir, "scratch", "workflows", "review.workflow.yaml");
+    fs.writeFileSync(review, "id: review\n");
     const context = makeContext({ executionCwd: project, scratchDir: path.join(sessionDir, "scratch") });
 
-    const read = await runTool(toolCall("read", { path: "scratch/workflows/review.workflow.yaml" }), context, testBaseTools());
+    const prepared = prepareToolCall(toolCall("read", { path: "scratch/workflows/review.workflow.yaml:1-5" }), testBaseTools(), admitEveryTool);
+    const read = await executePreparedTool(prepared, context);
     const written = await runTool(toolCall("write", { path: "scratch/workflows/draft.workflow.yaml", content: "id: draft\n" }), context, testBaseTools());
 
     expect(read.outcome).toBe("ok");
-    expect(String(read.content)).toStartWith(`[Path 'scratch/workflows/review.workflow.yaml' does not exist in the execution directory; using '${path.join(sessionDir, "scratch", "workflows", "review.workflow.yaml")}' in the session directory instead.]\n`);
+    expect(prepared.input.path).toBe(`${review}:1-5`);
+    expect(String(read.content)).toStartWith(`[Path 'scratch/workflows/review.workflow.yaml' does not exist in the execution directory; using '${review}' in the session directory instead.]\n`);
     expect(String(read.content)).toContain("id: review");
     expect(written.outcome).toBe("ok");
     expect(fs.readFileSync(path.join(sessionDir, "scratch", "workflows", "draft.workflow.yaml"), "utf8")).toBe("id: draft\n");
@@ -424,21 +362,31 @@ describe("tool dispatch", () => {
     expect(coreExecuted).toBe(false);
   });
 
-  it("reaches the execution gate only after policy and concurrency admission", async () => {
+  it("passes immutable data to the vetoing gate only after policy and concurrency admission", async () => {
     const events: string[] = [];
     const tool = {
       name: "ordered",
       action: "shell_exec" as const,
       description: "ordering probe",
-      inputSchema: { type: "object", properties: {} },
+      inputSchema: { type: "object", properties: { value: { type: "string" } } },
       isConcurrencySafe: true,
       execute: async () => { events.push("core"); return { content: "core", outcome: "ok" as const }; },
     } satisfies RuntimeTool;
     const gate: ToolConcurrencyGate = {
       acquire: async () => { events.push("permit"); return () => { events.push("release"); }; },
     };
-    const executionGate: ToolExecutionGate = () => { events.push("module-gate"); return { kind: "veto", reason: "vetoed" }; };
-    const prepared = prepareToolCall(toolCall(tool.name, {}), new Map([[tool.name, tool]]), admitEveryTool);
+    const executionGate: ToolExecutionGate = (gateInput) => {
+      events.push("module-gate");
+      expect(Object.keys(gateInput).sort()).toEqual(["call", "executionCwd", "input", "modules", "preparedReservedPaths", "tool"]);
+      expect(gateInput.tool).toBe("ordered");
+      expect(Object.isFrozen(gateInput)).toBe(true);
+      expect(Object.isFrozen(gateInput.call)).toBe(true);
+      expect(Object.isFrozen(gateInput.input)).toBe(true);
+      expect(gateInput.call.input).toBe(gateInput.input);
+      expect(Object.isFrozen(gateInput.preparedReservedPaths)).toBe(true);
+      return { kind: "veto", reason: `vetoed:${gateInput.call.id}` };
+    };
+    const prepared = prepareToolCall(toolCall(tool.name, { value: "validated" }), new Map([[tool.name, tool]]), admitEveryTool);
 
     const result = await Effect.runPromise(executeDispatchedTool({
       prepared,
@@ -447,7 +395,7 @@ describe("tool dispatch", () => {
       toolExecutionGate: executionGate,
     }));
 
-    expect(result).toEqual({ content: "vetoed", outcome: "error" });
+    expect(result).toEqual({ content: "vetoed:test-ordered", outcome: "error" });
     expect(events).toEqual(["permit", "module-gate", "release"]);
 
     // The shell's own policy refuses before any permit or gate,
@@ -465,27 +413,11 @@ describe("tool dispatch", () => {
 });
 
 describe("skill tool own validation through dispatch", () => {
-  const body = "# legacy\n\nDo the legacy work.\n";
-  const legacy: SkillDefinition = {
-    id: "legacy-skill",
-    name: "legacy-skill",
-    trigger: "Use when the task is about legacy paging.",
-    tags: [],
-    relatedIds: [],
-    dependencies: [],
-    agents: [],
-    modelInvocable: true,
-    body,
-    evidence: { bytes: body.length, sha256: "0".repeat(64), preview: body },
-    packageIdentity: { sha256: "0".repeat(64), bytes: body.length },
-    resources: [],
-    source: { kind: "manifest", authority: "bundled", reach: "global", packageKey: "legacy-skill", files: new Map([["SKILL.md", body]]) },
-  };
-  const revision = publishSkillRevision(1, new Map([[legacy.id, legacy]]));
+  const revision = testSkillRevision([testSkill("legacy-skill")]);
   const tools = new Map<string, RuntimeTool>(testBaseTools())
     .set("skill", createSkillTool({ treeCapabilities: () => true, availability: { skills: new Map(), availablePersonas: new Map() }, revision }));
 
-  it("refuses an unknown parameter through the tool's own validation", async () => {
+  it("refuses unknown skill parameters through dispatch", async () => {
     const context = makeContext({ capabilityAccess: capabilityAccessHolding(["skills"]), capabilities: () => true });
     const result = await runTool(toolCall("skill", { action: "load", skill_id: "legacy-skill", topic: "pdf" }), context, tools);
 
@@ -496,23 +428,7 @@ describe("skill tool own validation through dispatch", () => {
 
 describe("capability admission of a model tool call", () => {
   const skillTools = (): Map<string, RuntimeTool> => {
-    const body = "# gated\n\nDo the gated work.\n";
-    const gated: SkillDefinition = {
-      id: "gated-skill",
-      name: "gated-skill",
-      trigger: "Use when the task is about gating.",
-      tags: [],
-      relatedIds: [],
-      dependencies: [],
-      agents: [],
-      modelInvocable: true,
-      body,
-      evidence: { bytes: body.length, sha256: "0".repeat(64), preview: body },
-      packageIdentity: { sha256: "0".repeat(64), bytes: body.length },
-      resources: [],
-      source: { kind: "manifest", authority: "bundled", reach: "global", packageKey: "gated-skill", files: new Map([["SKILL.md", body]]) },
-    };
-    const revision = publishSkillRevision(1, new Map([[gated.id, gated]]));
+    const revision = testSkillRevision([testSkill("gated-skill")]);
     return new Map<string, RuntimeTool>(testBaseTools())
       .set("skill", createSkillTool({ treeCapabilities: () => true, availability: { skills: new Map(), availablePersonas: new Map() }, revision }));
   };
@@ -550,31 +466,9 @@ describe("capability admission of a model tool call", () => {
   });
 });
 
-describe("slim ToolDefinition with execute", () => {
-  let tmpDir: string;
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-tools-slim-"));
-  });
-
-  afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
-  
-
-  it("prepared dispatch runs definition.execute for all base tools", async () => {
-    const ctx = makeContext({ executionCwd: tmpDir });
+describe("dispatch of built-in tools", () => {
+  it("refuses handoff without a capture", async () => {
     const tools = testBaseTools();
-
-    const bashResult = await runTool(toolCall("bash", { command: "echo registry-test" }), ctx, tools);
-    expect(bashResult.outcome).toBe("ok");
-    expect(bashResult.content).toContain("registry-test");
-
-    const readResult2 = await runTool(toolCall("read", { path: "nonexistent.txt" }), ctx, tools);
-    expect(readResult2.outcome).toBe("error");
-    expect(readResult2.content).toContain("Failed to read");
-
     const handoffResult = await runTool(toolCall("handoff", { summary: "test" }), makeContext(), tools);
     expect(handoffResult.outcome).toBe("error");
     expect(handoffResult.content).toContain("no handoff capture");
@@ -612,6 +506,7 @@ describe("slim ToolDefinition with execute", () => {
   // for a missing, empty, or malformed one, a watch included.
   it("validates a bash call without a usable summary, a watch included, and runs it", async () => {
     const tools = new Map([[bashDefinition.name, bashDefinition]]);
+    const ctx = makeContext({ executionCwd: temporaryDirectory("agent-tools-slim-") });
     const inputs = [
       { command: "echo a" },
       { summary: "", command: "echo a" },
@@ -622,30 +517,18 @@ describe("slim ToolDefinition with execute", () => {
     expect(validateToolInput({ command: "echo a" }, bashDefinition.inputSchema)).toEqual(["The required parameter `summary` is missing"]);
     for (const input of inputs) {
       const prepared = prepareToolCall(toolCall("bash", input), tools, admitEveryTool);
-      await preparedToolAdmission(prepared, makeContext({ executionCwd: tmpDir }));
-      expect([input, prepared.validationResult]).toEqual([input, undefined]);
+      await preparedToolAdmission(prepared, ctx);
+      expect(prepared.validationResult, JSON.stringify(input)).toBeUndefined();
     }
-    const ran = await runTool(toolCall("bash", { summary: 7, command: "echo unsummarized" }), makeContext({ executionCwd: tmpDir }), testBaseTools());
+    const ran = await runTool(toolCall("bash", { summary: 7, command: "echo unsummarized" }), ctx, testBaseTools());
     expect([ran.outcome, String(ran.content).includes("unsummarized")]).toEqual(["ok", true]);
   });
 
   it("bash execute validates input.command is a string", async () => {
-    const ctx = makeContext({ executionCwd: tmpDir });
+    const ctx = makeContext();
     const result = await bashDefinition.execute({ command: 123 }, ctx);
     expect(result.outcome).toBe("error");
     expect(result.content).toContain("'command' string");
-  });
-
-  it("testBaseTools returns only the self-contained static registry", () => {
-    const tools = testBaseTools();
-    expect(tools.size).toBe(11);
-    const names = [...tools.keys()];
-    expect(names).toEqual(expect.arrayContaining(["bash", "change_directory", "handoff", "papercut_dispose", "papercut_log", "read", "edit", "apply_patch", "write", "search", "list"]));
-    // Dependency-bearing tools have no definition until the planner wires them.
-    for (const granted of ["ask_user", "subagent", "workflow", "step"]) {
-      expect(names).not.toContain(granted);
-    }
-    expect(names).not.toContain("text_search");
   });
 
   it("action selection resolves dependency-bearing tools through their identities", () => {

@@ -1,5 +1,5 @@
 import { tmpdir } from "node:os"
-import { describe, expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { createFrontendProjection, type SessionChange } from "../../../../src/orchestration/app-service/projections/frontend-projection.js"
 import type { RuntimeSummaryView } from "../../../../src/orchestration/app-service/projections/catalog/runtime-summary-read.js"
 import type { SessionCatalogRow } from "../../../../src/protocol/runtime/app-service-types.js"
@@ -28,34 +28,25 @@ function summaries() {
   }
 }
 
-describe("frontend projection summary totals", () => {
-  test("snapshot returns metadata with loading totals and never asks the manager for stat rows", async () => {
-    let fullReads = 0
-    const manager = managerWithSessions([durableRow("live")], { listForIds: async () => { fullReads++; throw new Error("stat read forbidden") } })
-    const summary = summaries()
-    const projection = createFrontendProjection({ sessionStore: fakeSessionStore(new Map([["live", chatEntry()]])), manager, projectRoot: tmpdir(), summaries: summary.projection })
-
+test("the catalog snapshot skips stat reads and replaces loading totals when the summary settles", async () => {
+  const manager = managerWithSessions([durableRow("live")])
+  const reads = spyOn(manager, "listForIds")
+  const summary = summaries()
+  const projection = createFrontendProjection({ sessionStore: fakeSessionStore(new Map([["live", chatEntry()]])), manager, projectRoot: tmpdir(), summaries: summary.projection })
+  try {
     const snapshot = await projection.snapshot()
     expect(snapshot.rows).toEqual([expect.objectContaining({ id: "live", totalsLoading: true })])
     expect(snapshot.rows[0]?.totalTokens).toBeUndefined()
-    expect(fullReads).toBe(0)
-    projection.dispose()
-  })
+    expect(reads).not.toHaveBeenCalled()
 
-  test("summary settlement publishes a complete exact row replacement", async () => {
-    const manager = managerWithSessions([durableRow("live")])
-    const summary = summaries()
-    const projection = createFrontendProjection({ sessionStore: fakeSessionStore(new Map([["live", chatEntry()]])), manager, projectRoot: tmpdir(), summaries: summary.projection, maxSnapshotHz: 1000 })
-    const batches: SessionChange[][] = []
-    const unsubscribe = projection.subscribe((changes) => { batches.push([...changes]) })
-    await Bun.sleep(0)
-
+    const published = Promise.withResolvers<readonly SessionChange[]>()
+    projection.subscribe(published.resolve)
     summary.replace("live", { totalsLoading: false, row: readyRow(99) })
-    await Bun.sleep(5)
-
-    expect(batches.flat()).toContainEqual({ kind: "updated", row: expect.objectContaining({
+    expect(await published.promise).toEqual([{ kind: "updated", row: expect.objectContaining({
       id: "live", totalsLoading: false, totalCost: 2, totalBilledCost: 1, totalTokens: 99, contextPercent: 44, contextPromptTokens: 55, durationMs: 100,
-    }) })
-    unsubscribe()
-  })
+    }) }])
+  } finally {
+    projection.dispose()
+    reads.mockRestore()
+  }
 })

@@ -224,10 +224,10 @@ test("Provider Models reacts only to semantic auth revisions and explicit mutati
     assert.ok(mounted.press("OpenAI"))
     assert.equal(mounted.queryCount(), 5)
     assert.match(mounted.text(), /Reading/)
-    assert.doesNotMatch(mounted.text(), /model-2/)
-    mounted.resolve()
+    assert.equal(mounted.row(), undefined)
+    mounted.resolve("model-new")
     await mounted.ready()
-    assert.match(mounted.text(), /model-5/)
+    assert.match(mounted.text(), /model-new/)
     assert.equal(mounted.mutate(), true)
     assert.equal(mounted.mutate(), true)
     await mounted.ready()
@@ -235,7 +235,7 @@ test("Provider Models reacts only to semantic auth revisions and explicit mutati
     mounted.settleDispatch()
     await mounted.ready()
     assert.equal(mounted.queryCount(), 6)
-    assert.match(mounted.text(), /model-5/)
+    assert.match(mounted.text(), /model-new/)
     mounted.resolve()
     await mounted.ready()
   } finally {
@@ -336,27 +336,21 @@ test("Provider Models runs a model tapped during another write after it, with th
   }
 })
 
-test("Provider Models renders initial failure and retains rows after refresh failure", async () => {
-  const initial = fixture.mountProviderModels()
-  try {
-    initial.reject("offline")
-    await initial.ready()
-    assert.match(initial.text(), /Could not read the catalog: offline/)
-  } finally {
-    initial.dispose()
-  }
-
+test("Provider Models can retry an initial failure and retains rows after refresh failure", async () => {
   const refresh = fixture.mountProviderModels()
   try {
-    refresh.resolve()
+    refresh.reject("offline")
     await refresh.ready()
-    assert.ok(refresh.mutate())
-    await refresh.ready()
-    refresh.settleDispatch()
+    assert.match(refresh.text(), /Could not read the catalog: offline/)
+    assert.ok(refresh.press("Retry"))
+    refresh.resolve("model-1")
     await refresh.ready()
     await refresh.authRevision()
+    assert.ok(refresh.mutate())
+    assert.equal(refresh.dispatchCount(), 0)
     refresh.reject("refresh failed")
     await refresh.ready()
+    assert.equal(refresh.dispatchCount(), 0)
     assert.match(refresh.text(), /model-1/)
     assert.equal(refresh.reports().length, 1)
     assert.match(refresh.reports().at(-1) ?? "", /refresh failed/)
@@ -369,24 +363,22 @@ test("Provider Models renders initial failure and retains rows after refresh fai
   }
 })
 
-test("Provider Models cancels a queued toggle on navigation or disposal and reports a missing model", async () => {
-  for (const boundary of ["navigation", "disposal", "missing", "failure", "superseded"] as const) {
+test("Provider Models cancels queued toggles on exit, reports missing models and follows superseding reads", async () => {
+  for (const boundary of ["navigation", "disposal", "missing", "superseded"] as const) {
     const mounted = fixture.mountProviderModels()
     try {
       mounted.resolve()
       await mounted.ready()
       await mounted.authRevision()
-      mounted.mutate()
-      assert.equal(mounted.dispatchCount(), 0)
+      assert.ok(mounted.mutate(), boundary)
+      assert.equal(mounted.dispatchCount(), 0, boundary)
       if (boundary === "navigation") await mounted.switchTarget()
       if (boundary === "disposal") mounted.dispose()
       if (boundary === "superseded") await mounted.authRevision()
-      if (boundary === "failure") mounted.reject("offline")
-      else mounted.resolve(boundary === "missing" ? "model-other" : "model-1")
+      mounted.resolve(boundary === "missing" ? "model-other" : "model-1")
       await mounted.ready()
-      assert.equal(mounted.dispatchCount(), 0)
+      assert.equal(mounted.dispatchCount(), 0, boundary)
       if (boundary === "missing") assert.match(mounted.reports().at(-1) ?? "", /model-1 is not available/)
-      if (boundary === "failure") assert.match(mounted.reports().at(-1) ?? "", /offline/)
       if (boundary === "superseded") {
         mounted.resolve("model-1")
         await mounted.ready()

@@ -1,7 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { Log } from "../../../../src/infra/diagnostics/log.js";
 import type { UpdateCheckResult } from "../../../../src/orchestration/update/update-check.js";
-import type { UpdateService } from "../../../../src/orchestration/update/update-service.js";
 import type { UpdateStatus } from "../../../../src/protocol/runtime/update-protocol-types.js";
 import { candidate, fakeAuthority, harness, statuses, blockingInstaller } from "./_update-service-harness.js";
 
@@ -9,57 +8,33 @@ import { candidate, fakeAuthority, harness, statuses, blockingInstaller } from "
 const REFUSED = { version: "1.3.0", buildId: "c".repeat(64) } as const;
 
 describe("update service coordination", () => {
-  test("a check another process already made recently suppresses this one", async () => {
+  test("a fresh account suppresses background checks and collection for five minutes", async () => {
+    const windows: number[] = [];
     let checks = 0;
-    const { service, published, authority } = harness({
-      openAuthority: () => fakeAuthority({ claim: () => ({ kind: "fresh", checkedAtMs: 500 }) }).authority,
+    const { service, published, collections } = harness({
+      openAuthority: () => fakeAuthority({
+        claim: ({ freshForMs }) => {
+          windows.push(freshForMs);
+          return { kind: "fresh", checkedAtMs: 500 };
+        },
+      }).authority,
+      installer: { install: async () => ({ kind: "installed" }) },
       check: async () => { checks += 1; return candidate(); },
     });
 
     expect(await service.run()).toEqual({ kind: "fresh" });
     expect(checks).toBe(0);
     expect(published).toEqual([]);
-    expect(authority.calls.claims).toBe(0);
-  });
-
-  test("a manual check bypasses account freshness without bypassing its lease", async () => {
-    let requestedFreshForMs = -1;
-    const { service } = harness({
-      openAuthority: () => fakeAuthority({
-        claim: (request) => {
-          requestedFreshForMs = request.freshForMs;
-          return { kind: "won", fence: 7, leaseExpiresAtMs: 61_000 };
-        },
-      }).authority,
-      check: async () => ({ kind: "current" }),
-    });
-
-    expect(await service.run({ manual: true })).toEqual({ kind: "current" });
-    expect(requestedFreshForMs).toBe(0);
+    expect(windows).toEqual([5 * 60 * 1_000]);
+    expect(collections.count).toBe(0);
   });
 
   test("a run that names a release reads that release's manifest", async () => {
     const asked: (string | undefined)[] = [];
     const { service } = harness({ check: async (request) => { asked.push(request.release); return { kind: "current" }; } });
-    await service.run({ manual: true, release: "1.4.0" });
-    await service.run({ manual: true });
+    expect(await service.run({ manual: true, release: "1.4.0" })).toEqual({ kind: "current" });
+    expect(await service.run({ manual: true })).toEqual({ kind: "current" });
     expect(asked).toEqual(["1.4.0", undefined]);
-  });
-
-  test("a background check asks the account for the five-minute freshness window", async () => {
-    let requestedFreshForMs = -1;
-    const { service } = harness({
-      openAuthority: () => fakeAuthority({
-        claim: (request) => {
-          requestedFreshForMs = request.freshForMs;
-          return { kind: "won", fence: 7, leaseExpiresAtMs: 61_000 };
-        },
-      }).authority,
-      check: async () => ({ kind: "current" }),
-    });
-
-    expect(await service.run()).toEqual({ kind: "current" });
-    expect(requestedFreshForMs).toBe(5 * 60 * 1_000);
   });
 
   test("an authority open failure is a typed background failure", async () => {
@@ -71,26 +46,38 @@ describe("update service coordination", () => {
     expect(await service.run()).toEqual({ kind: "failed", reason: "authority corrupt" });
   });
 
-  test("only one claimant works; a busy account never reaches the network", async () => {
+  test("a manual check bypasses freshness but a busy account still blocks the network", async () => {
     let checks = 0;
+    const windows: number[] = [];
     const { service, published } = harness({
-      openAuthority: () => fakeAuthority({ claim: () => ({ kind: "busy", leaseExpiresAtMs: 90_000 }) }).authority,
+      openAuthority: () => fakeAuthority({
+        claim: ({ freshForMs }) => {
+          windows.push(freshForMs);
+          return { kind: "busy", leaseExpiresAtMs: 90_000 };
+        },
+      }).authority,
       check: async () => { checks += 1; return candidate(); },
     });
 
     expect(await service.run()).toEqual({ kind: "busy" });
+    expect(await service.run({ manual: true })).toEqual({ kind: "busy" });
+    expect(windows).toEqual([5 * 60 * 1_000, 0]);
     expect(checks).toBe(0);
     expect(published).toEqual([]);
   });
 
-  test("a published release no newer than this build commits the check and leaves the published state alone", async () => {
-    const { service, published, authority } = harness({ check: async () => ({ kind: "current" }) });
+  test("a current release commits the check and collects without republishing idle", async () => {
+    const { service, published, authority, collections } = harness({
+      installer: { install: async () => ({ kind: "installed" }) },
+      check: async () => ({ kind: "current" }),
+    });
 
     expect(await service.run()).toEqual({ kind: "current" });
     expect(service.status()).toEqual({ revision: 0, autoInstall: { persisted: true, forcedOff: false, effective: true }, status: { kind: "idle" } });
     // Latest-collapsible: an unchanged view is not republished.
     expect(published).toEqual([]);
     expect(authority.calls.committedChecks).toBe(1);
+    expect(collections.count).toBe(1);
   });
 
   test("a release a rollback refused is not installed again, and a newer one is", async () => {
@@ -256,23 +243,17 @@ describe("update service coordination", () => {
     expect(published.at(-1)?.autoInstall.effective).toBe(false);
   });
 
-  test("an auto-install publishes available, then installing, then installed", async () => {
-    const { service, published, authority } = harness({ installer: { install: async () => ({ kind: "installed" }) } });
+  test("auto-install uses the won fence, publishes each phase, then collects", async () => {
+    const fences: number[] = [];
+    const { service, published, authority, collections } = harness({ installer: { install: async (request) => { fences.push(request.fence); return { kind: "installed" }; } } });
 
     expect(await service.run()).toEqual({ kind: "installed", version: "1.3.0" });
     expect(statuses(published)).toEqual(["available", "installing", "installed"]);
     // The activation commits the check inside the fenced transaction, so the
     // service must not commit a second time over it.
     expect(authority.calls.committedChecks).toBe(0);
-  });
-
-  test("the installer works under the fence this run won", async () => {
-    const fences: number[] = [];
-    const { service } = harness({ installer: { install: async (request) => { fences.push(request.fence); return { kind: "installed" }; } } });
-
-    await service.run();
-
     expect(fences).toEqual([7]);
+    expect(collections.count).toBe(1);
   });
 
   test("a failed install returns to available so the manual notice stays truthful", async () => {
@@ -368,29 +349,18 @@ describe("update service coordination", () => {
     expect(statuses(published)).toEqual(["available", "installing", "installed"]);
   });
 
-  test("a run in flight is joined rather than started twice", async () => {
+  test("only untargeted checks join the install in flight", async () => {
     const blocked = blockingInstaller();
     const { service, authority } = harness({ installer: blocked.installer });
 
     const first = service.run();
     await blocked.started;
     const second = service.run();
-    blocked.release("installed");
-
-    expect(await first).toEqual(await second);
-    expect(authority.calls.claims).toBe(1);
-  });
-
-  test("a run for one named release joins no run in flight, which can target another release", async () => {
-    const blocked = blockingInstaller();
-    const { service, authority } = harness({ installer: blocked.installer });
-
-    const first = service.run();
-    await blocked.started;
     expect(await service.run({ release: "1.4.0" })).toEqual({ kind: "busy" });
     blocked.release("installed");
 
     expect(await first).toEqual({ kind: "installed", version: "1.3.0" });
+    expect(await second).toEqual({ kind: "installed", version: "1.3.0" });
     expect(authority.calls.claims).toBe(1);
   });
 
@@ -426,18 +396,21 @@ describe("update service coordination", () => {
     expect(service.status().status).toEqual({ kind: "no-repository" });
   });
 
-  test("a completed background check arms the next one at the recheck interval", async () => {
+  test("a repeated start during a check keeps one recurring timer until admission closes", async () => {
     let checks = 0;
     const { service, clock } = harness({ check: async () => { checks += 1; return { kind: "current" }; } });
 
     service.start();
     expect(clock.timers.map((timer) => timer.delayMs)).toEqual([10_000]);
     clock.fireAll();
+    service.start();
+    expect(clock.timers).toHaveLength(1);
     await service.settled();
     // The re-arm rides the run's own finally, one microtask behind settled.
     await Promise.resolve();
 
     expect(checks).toBe(1);
+    expect(clock.timers).toHaveLength(2);
     expect(clock.timers.at(-1)?.delayMs).toBe(30 * 60 * 1_000);
 
     clock.timers.at(-1)?.fire();
@@ -447,25 +420,12 @@ describe("update service coordination", () => {
     expect(checks).toBe(2);
     expect(clock.timers.at(-1)?.delayMs).toBe(30 * 60 * 1_000);
     expect(clock.timers).toHaveLength(3);
-  });
 
-  test("a second start between a fired timer and its re-arm schedules nothing", async () => {
-    let checks = 0;
-    const { service, clock } = harness({ check: async () => { checks += 1; return { kind: "current" }; } });
-
-    service.start();
-    clock.fireAll();
-    // The run is in flight and the re-arm has not happened yet: the pending
-    // handle is null, which is exactly when a naive idempotence check fails.
-    service.start();
-    expect(clock.timers).toHaveLength(1);
-
+    service.closeAdmission();
+    expect(clock.timers.at(-1)?.cancelled).toBe(true);
+    clock.timers.at(-1)?.fire();
     await service.settled();
-    await Promise.resolve();
-
-    expect(checks).toBe(1);
-    expect(clock.timers).toHaveLength(2);
-    expect(clock.timers.at(-1)?.delayMs).toBe(30 * 60 * 1_000);
+    expect(checks).toBe(2);
   });
 
   test("admission closed during an active background run arms no next check", async () => {
@@ -481,23 +441,6 @@ describe("update service coordination", () => {
     await Promise.resolve();
 
     expect(clock.timers).toHaveLength(1);
-  });
-
-  test("closing admission cancels the pending recurring check", async () => {
-    let checks = 0;
-    const { service, clock } = harness({ check: async () => { checks += 1; return { kind: "current" }; } });
-
-    service.start();
-    clock.fireAll();
-    await service.settled();
-    await Promise.resolve();
-
-    service.closeAdmission();
-    expect(clock.timers.at(-1)?.cancelled).toBe(true);
-    clock.timers.at(-1)?.fire();
-    await service.settled();
-
-    expect(checks).toBe(1);
   });
 
   test("a start or a run after admission closed starts nothing", async () => {
@@ -556,31 +499,6 @@ describe("update check records", () => {
 });
 
 describe("collecting the account's build trees", () => {
-  test("a run that won the fence collects, whether or not it installed anything", async () => {
-    const installed = harness({ installer: { install: async () => ({ kind: "installed" }) } });
-    expect((await installed.service.run()).kind).toBe("installed");
-    expect(installed.collections.count).toBe(1);
-
-    // The cadence that matters for an account that stopped updating: a check
-    // that finds nothing newer still collects what earlier updates left.
-    const current = harness({ installer: { install: async () => ({ kind: "installed" }) }, check: async () => ({ kind: "current" }) });
-    expect((await current.service.run()).kind).toBe("current");
-    expect(current.collections.count).toBe(1);
-  });
-
-  test("a run that never held the lease collects nothing", async () => {
-    const fresh = fakeAuthority({ claim: () => ({ kind: "fresh", checkedAtMs: 500 }) });
-    const { service, collections } = harness({
-      installer: { install: async () => ({ kind: "installed" }) },
-      openAuthority: () => fresh.authority,
-    });
-
-    expect(await service.run()).toEqual({ kind: "fresh" });
-    // Removing a transfer remainder is only safe under the lease, so a run
-    // that lost the claim must not touch the versions root at all.
-    expect(collections.count).toBe(0);
-  });
-
   test("a collection that fails leaves the run's outcome alone", async () => {
     const { service, collections } = harness({ installer: { install: async () => ({ kind: "installed" }) } });
     collections.failure = new Error("the versions root is unreadable");
@@ -644,8 +562,3 @@ describe("update service platform admission", () => {
     expect(asked).toEqual(["2027.1"]);
   });
 });
-
-/** The type the runtime binds. Kept as a compile-time assertion so the app
- *  service's port cannot drift from what the service offers. */
-const _port: (service: UpdateService) => Pick<UpdateService, "status" | "setAutoInstall"> = (service) => service;
-void _port;

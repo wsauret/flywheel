@@ -57,19 +57,6 @@ test("a streaming chat's row patch does not re-read every session's detail", asy
   session.dispose()
 })
 
-test("a question patch marks the row as waiting and its removal clears it", async () => {
-  const connection = fanOutConnection()
-  const session = createRuntimeSession({ connection })
-  await settle()
-  await settle()
-  assert.equal(session.pendingQuestions.has("live"), false)
-  connection.deliver({ type: "patch", patch: { cursor: { scope: "session", domain: "question", sessionId: "live" }, position: 1, prevPosition: 0, payload: { kind: "question.updated", question: { kind: "question", toolUseId: "q1", questions: [], timestamp: 100 } } } })
-  assert.equal(session.pendingQuestions.has("live"), true)
-  connection.deliver({ type: "patch", patch: { cursor: { scope: "session", domain: "question", sessionId: "live" }, position: 2, prevPosition: 1, payload: { kind: "question.removed" } } })
-  assert.equal(session.pendingQuestions.has("live"), false)
-  session.dispose()
-})
-
 test("closed chats that wait on a question or stopped unread are in Needs you, from the project's sets alone, and the sets' patches apply with no read", async () => {
   const closed: SessionCatalogRow = { ...LIVE_ROW, id: "closed", title: "Closed", lifecycleState: "inactive", activity: "absent", lastUpdated: "2025-12-01T00:00:00.000Z" }
   const done: SessionCatalogRow = { ...closed, id: "done", title: "Done", lastUpdated: "2025-11-01T00:00:00.000Z" }

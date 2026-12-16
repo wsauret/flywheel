@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { createContextTokenAnchor, type OutgoingContextSnapshot } from "../../../../../src/orchestration/agent-runtime/request/context-token-anchor"
+import { createContextTokenAnchor } from "../../../../../src/orchestration/agent-runtime/request/context-token-anchor"
 import { FUNCTION_TOOL_PRESENTATION, type ServingAttempt } from "../../../../../src/orchestration/agent-runtime/llm/types"
 
 const attempt: ServingAttempt = {
@@ -14,106 +14,40 @@ const attempt: ServingAttempt = {
 }
 
 describe("context token anchor", () => {
-  test("tracks a live system-prompt token delta before and after provider usage", () => {
-    let current: OutgoingContextSnapshot = { staticTokens: 100, messageTokens: 10, anchorKey: "anthropic:test:a" }
-    const anchor = createContextTokenAnchor({
-      attempt: () => attempt,
-      current: () => current,
-      onEvent: () => {},
-    })
-
-    expect(anchor.estimate()).toBe(110)
-
-    anchor.observeApiUsage(
-      { inputTokens: 180, cacheReadTokens: 20, cacheWriteTokens: 0 },
-      { staticTokens: 100, messageTokens: 10, anchorKey: "anthropic:test:a" },
-    )
-    current = { staticTokens: 100, messageTokens: 15, anchorKey: "anthropic:test:a" }
-    expect(anchor.estimate()).toBe(205)
-    expect(anchor.estimateInputTokenClasses()).toEqual({ uncachedInputTokens: 185, cacheTokens: 20 })
-
-    current = { staticTokens: 130, messageTokens: 15, anchorKey: "anthropic:test:a" }
-    expect(anchor.estimate()).toBe(235)
-
-    anchor.reset()
-    expect(anchor.estimate()).toBe(145)
-  })
-
-  test("keeps the estimate non-negative when a capability reduction shrinks the system prompt", () => {
-    let current: OutgoingContextSnapshot = { staticTokens: 5_000, messageTokens: 10, anchorKey: "anthropic:test:a" }
-    const anchor = createContextTokenAnchor({
-      attempt: () => attempt,
-      current: () => current,
-      onEvent: () => {},
-    })
-
-    anchor.observeApiUsage(
-      { inputTokens: 4_980, cacheReadTokens: 20, cacheWriteTokens: 0 },
-      { staticTokens: 5_000, messageTokens: 10, anchorKey: "anthropic:test:a" },
-    )
-
-    current = { staticTokens: 100, messageTokens: 10, anchorKey: "anthropic:test:a" }
-    expect(anchor.estimate()).toBe(100)
-    expect(anchor.estimateInputTokenClasses()).toEqual({ uncachedInputTokens: 80, cacheTokens: 20 })
-
-    current = { staticTokens: 100, messageTokens: 40, anchorKey: "anthropic:test:a" }
-    expect(anchor.estimate()).toBe(130)
-  })
-
-  test("applies the non-negative invariant after negative message growth", () => {
-    const current: OutgoingContextSnapshot = { staticTokens: 100, messageTokens: 100, anchorKey: "anthropic:test:a" }
-    const anchor = createContextTokenAnchor({
-      attempt: () => attempt,
-      current: () => current,
-      onEvent: () => {},
-    })
-
-    anchor.observeApiUsage(
-      { inputTokens: 500, cacheReadTokens: 0, cacheWriteTokens: 0 },
-      { staticTokens: 100, messageTokens: 1_000, anchorKey: "anthropic:test:a" },
-    )
-
-    expect(anchor.estimate()).toBe(0)
-  })
-
-  test("anchors usage to the sent request before later tool output growth", () => {
-    const sent = { staticTokens: 100, messageTokens: 20, anchorKey: "anthropic:test:a" }
+  test("tracks cached usage and growth only for the sent candidate until reset", () => {
+    const sent = { staticTokens: 50_000, messageTokens: 20, anchorKey: "primary" }
     let current = sent
     const anchor = createContextTokenAnchor({ attempt: () => attempt, current: () => current, onEvent: () => {} })
-    anchor.observeApiUsage({ inputTokens: 180, cacheReadTokens: 10, cacheWriteTokens: 10 }, sent)
-    current = { ...sent, messageTokens: 70 }
-    expect(anchor.estimate()).toBe(250)
-  })
 
-  test.each([
-    ["Anthropic", "anthropic:test:a", 100, 1_000, 800, 100],
-    ["OpenAI", "openai:test:a", 100, 1_000, 800, 100],
-    ["Google", "google:test:a", 100, 1_000, 800, 100],
-    ["cached Copilot", "copilot:test:a", 50_000, 4, 228_337, 1_490],
-  ] as const)("adds separately reported cache classes to canonical %s uncached input", (_provider, anchorKey, staticTokens, inputTokens, cacheReadTokens, cacheWriteTokens) => {
-    const sent: OutgoingContextSnapshot = { staticTokens, messageTokens: 20, anchorKey }
-    let current = sent
-    const anchor = createContextTokenAnchor({ attempt: () => attempt, current: () => current, onEvent: () => {} })
-    anchor.observeApiUsage({ inputTokens, cacheReadTokens, cacheWriteTokens }, sent)
-    const cacheTokens = cacheReadTokens + cacheWriteTokens
-
-    expect(anchor.estimateInputTokenClasses()).toEqual({ uncachedInputTokens: inputTokens, cacheTokens })
-    expect(anchor.estimate()).toBe(inputTokens + cacheTokens)
+    expect(anchor.estimate()).toBe(50_020)
+    anchor.observeApiUsage({ inputTokens: 4, cacheReadTokens: 228_337, cacheWriteTokens: 1_490 }, sent)
+    expect(anchor.estimateInputTokenClasses()).toEqual({ uncachedInputTokens: 4, cacheTokens: 229_827 })
+    expect(anchor.estimate()).toBe(229_831)
 
     current = { ...sent, messageTokens: 50 }
-    expect(anchor.estimateInputTokenClasses()).toEqual({ uncachedInputTokens: inputTokens + 30, cacheTokens })
-    expect(anchor.estimate()).toBe(inputTokens + cacheTokens + 30)
-    current = { ...sent, staticTokens: staticTokens + 40, messageTokens: 50 }
-    expect(anchor.estimate()).toBe(inputTokens + cacheTokens + 70)
-    current = { ...sent, messageTokens: -inputTokens - cacheTokens }
-    expect(anchor.estimate()).toBe(0)
-  })
+    expect(anchor.estimateInputTokenClasses()).toEqual({ uncachedInputTokens: 34, cacheTokens: 229_827 })
+    const grown = { ...current, staticTokens: 50_040 }
+    current = grown
+    expect(anchor.estimate()).toBe(229_901)
 
-  test("does not reuse a provider anchor for a different prepared candidate", () => {
-    const anchor = createContextTokenAnchor({ attempt: () => attempt, current: () => ({ staticTokens: 300, messageTokens: 40, anchorKey: "openai:fallback:b" }), onEvent: () => {} })
-    const sent = { staticTokens: 100, messageTokens: 20, anchorKey: "anthropic:test:a" }
-    anchor.observeApiUsage({ inputTokens: 180, cacheReadTokens: 10, cacheWriteTokens: 10 }, sent)
+    current = { staticTokens: 300, messageTokens: 40, anchorKey: "openai:fallback:b" }
     expect(anchor.estimate()).toBe(340)
     expect(anchor.estimateInputTokenClasses()).toEqual({ uncachedInputTokens: 340, cacheTokens: 0 })
+    current = grown
+    expect(anchor.estimate()).toBe(229_901)
+    anchor.reset()
+    expect(anchor.estimate()).toBe(50_090)
+  })
+
+  test("shrinking history reduces cached usage without making either class negative", () => {
+    const sent = { staticTokens: 100, messageTokens: 1_000, anchorKey: "primary" }
+    let current = sent
+    const anchor = createContextTokenAnchor({ attempt: () => attempt, current: () => current, onEvent: () => {} })
+    anchor.observeApiUsage({ inputTokens: 400, cacheReadTokens: 100, cacheWriteTokens: 0 }, sent)
+
+    current = { ...sent, messageTokens: 550 }
+    expect(anchor.estimateInputTokenClasses()).toEqual({ uncachedInputTokens: 0, cacheTokens: 50 })
+    current = { ...sent, messageTokens: 100 }
+    expect(anchor.estimate()).toBe(0)
   })
 })

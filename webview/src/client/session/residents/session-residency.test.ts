@@ -159,20 +159,28 @@ function modelEvidenceBytes(reader: MutationEvidenceReader, bytes: number): void
 }
 const blockIds = (session: ReturnType<typeof createRuntimeSession>) => session.transcript?.view.blocks.map((block) => block.kind === "question" ? block.toolUseId : block.id) ?? []
 
-test("a return to a resident session shows its kept window and seat in the tap and reads nothing", async () => {
-  const fake = residentConnection(3)
+test("a switch reads only session data and a return shows hidden output and the kept seat without a read", async () => {
+  const fake = residentConnection(2)
   const session = createRuntimeSession({ connection: fake.connection })
   try {
     await settle()
     assert.equal(session.sessionId, "chat-0")
+    const beforeSwitch = fake.reads.length
     await session.select("chat-1")
     await settle()
+    const reads = fake.readsSince(beforeSwitch)
+    const workspace = new Set(["moduleSnapshot", "configSnapshot", "authStatusSnapshot", "snapshot", "commandCatalog"])
+    assert.deepEqual(reads.filter((read) => workspace.has(read)), [])
+    assert.deepEqual(reads.filter((read) => read.startsWith("authStatusSnapshot")), ["authStatusSnapshot chat-1"])
+    assert.equal(reads.filter((read) => read.startsWith("roleSnapshot")).length, 1, "one seat read names the model and the panel's seat")
+
+    fake.append("chat-0", text("chat-0-2"))
     const from = fake.reads.length
     const claims = fake.claims().length
 
     void session.select("chat-0")
     assert.equal(session.transcript?.status, "ready")
-    assert.deepEqual(blockIds(session), ["chat-0-1"])
+    assert.deepEqual(blockIds(session), ["chat-0-1", "chat-0-2"])
     assert.deepEqual(session.activeModel, { model: "model-a", effort: "high" })
     await settle()
     assert.deepEqual(fake.readsSince(from), [])
@@ -214,22 +222,6 @@ test("a return to a resident whose recovery failed keeps its window and memory o
     assert.equal(transcript.status, "ready")
     assert.deepEqual(blockIds(session), ["chat-0-1"])
   } finally { jest.useRealTimers(); session.dispose() }
-})
-
-test("a hidden resident applies its output while hidden, so a return shows it without a read", async () => {
-  const fake = residentConnection(2)
-  const session = createRuntimeSession({ connection: fake.connection })
-  try {
-    await settle()
-    await session.select("chat-1")
-    await settle()
-    fake.append("chat-0", text("chat-0-2"))
-    const from = fake.reads.length
-    void session.select("chat-0")
-    assert.deepEqual(blockIds(session), ["chat-0-1", "chat-0-2"])
-    await settle()
-    assert.deepEqual(fake.readsSince(from).filter((read) => read.startsWith("outputWindow")), [])
-  } finally { session.dispose() }
 })
 
 test("a resident counts live watch lines until its own header shows them", async () => {
@@ -511,21 +503,6 @@ test("an ordinary body publication accounts for hidden evidence in the shared bu
     assert.deepEqual(files.files.files, [])
     assert.equal(hidden.mutationEvidence.heldBytes, 0)
     assert.ok(shown.view.bodies["chat-1-1"])
-  } finally { session.dispose() }
-})
-
-test("a switch reads no workspace value again", async () => {
-  const fake = residentConnection(2)
-  const session = createRuntimeSession({ connection: fake.connection })
-  try {
-    await settle()
-    const from = fake.reads.length
-    await session.select("chat-1")
-    await settle()
-    const workspace = new Set(["moduleSnapshot", "configSnapshot", "authStatusSnapshot", "snapshot", "commandCatalog"])
-    assert.deepEqual(fake.readsSince(from).filter((read) => workspace.has(read)), [])
-    assert.deepEqual(fake.readsSince(from).filter((read) => read.startsWith("authStatusSnapshot")), ["authStatusSnapshot chat-1"])
-    assert.equal(fake.readsSince(from).filter((read) => read.startsWith("roleSnapshot")).length, 1, "one seat read names the model and the panel's seat")
   } finally { session.dispose() }
 })
 

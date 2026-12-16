@@ -3,7 +3,7 @@ import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { judgeBlocks } from "../../../bench/chat-ab/block-judge.js";
 import { judgeWorkflowAuditCampaign } from "../../../bench/chat-ab/workflow-audit-judge.js";
-import { loadWorkflowAuditTasks, workflowAuditGrade, workflowAuditSites } from "../../../bench/chat-ab/workflow-audit-family.js";
+import { loadWorkflowAuditTasks, workflowAuditSites } from "../../../bench/chat-ab/workflow-audit-family.js";
 import { workflowAuditLedger } from "../../../bench/chat-ab/workflow-audit-store.js";
 import { answerReference, SHIPPED_SITES } from "../../../bench/chat-ab/workflow-audit-tests.js";
 import { renderWorkflowAuditReport } from "../../../bench/chat-ab/workflow-audit-report.js";
@@ -53,7 +53,7 @@ async function fixture(ids: readonly string[] = ["test1", "test2"], repeats = 1,
       report: { path: report, sha256: hash(JSON.stringify(handoff)) },
     });
   }
-  return { directory, options: { directory, a: "control", b: "candidate", authProfile: "Personal" } };
+  return { directory, task: tasks[0]!, options: { directory, a: "control", b: "candidate", authProfile: "Personal" } };
 }
 
 test("audit dry-run validates retained answers and missing pairs without admission or writes", async () => {
@@ -66,7 +66,6 @@ test("audit dry-run validates retained answers and missing pairs without admissi
   const report = await renderWorkflowAuditReport(directory);
   expect(report).toContain("Claude Code test");
   expect(report).toContain("1/2");
-  expect(report).toContain("unavailable");
   expect(report).toContain("| test1 | control | 1/1 | 2.0 | $0.2000 | 2/2 | unavailable | unavailable | unavailable |");
   expect(report).toContain("| test2 | candidate | 0/1 | unavailable | unavailable | unavailable | unavailable | unavailable | unavailable |");
   expect(report).toContain("Flywheel time / Claude Code time: unavailable.");
@@ -90,7 +89,10 @@ test("audit judges each whole handoff answer in both slot orders with refutation
   const result = await judgeWorkflowAuditCampaign(options, dependencies);
   expect(result.wins.control).toBe(1);
   expect(result.recordedJudgements[0]?.result.orders.map(({ slotA }) => slotA)).toEqual(["a", "b"]);
-  expect(result.recordedJudgements[0]?.result.sites.a).toEqual(workflowAuditGrade({ summary: parserSite, other: completionsSite }));
+  expect(result.recordedJudgements[0]?.result.sites.a).toEqual({
+    "src/orchestration/agent-runtime/llm/json-parse.ts:177-209": true,
+    "src/orchestration/agent-runtime/llm/openai-completions.ts:152-156": true,
+  });
   expect(result.accounting.judge).toHaveLength(4);
   expect((await judgeWorkflowAuditCampaign(options, dependencies)).judged).toBe(1);
   expect(calls).toBe(4);
@@ -99,7 +101,7 @@ test("audit judges each whole handoff answer in both slot orders with refutation
 });
 
 test("answer tests are judged against their own reference answer, with no shipped fix and no site grade", async () => {
-  const { directory, options } = await fixture(["test4"]);
+  const { directory, options, task } = await fixture(["test4"]);
   const report = await renderWorkflowAuditReport(directory);
   expect(report).toContain("| control | test4 | 0 | complete | not graded | 0 |");
   expect(report).toMatch(/\| 1\/1 \| not graded \|/);
@@ -112,14 +114,14 @@ test("answer tests are judged against their own reference answer, with no shippe
   expect(result.judged).toBe(1);
   expect(result.recordedJudgements[0]?.result.sites).toEqual({ a: {}, b: {} });
   expect(prompts).toHaveLength(4);
-  const [understand] = await loadWorkflowAuditTasks(["test4"]);
+  const reference = await answerReference("test4");
   for (const prompt of prompts) {
     expect(prompt).toContain("## Reference answer (known good, for checking claims only)");
-    expect(prompt).toContain(await answerReference("test4"));
+    expect(prompt).toContain(reference);
     expect(prompt).toContain("## ANSWER A");
     expect(prompt).not.toContain("Reference fix");
   }
-  expect(prompts[0]).toContain(understand!.message);
+  expect(prompts[0]).toContain(task.message);
   expect(prompts[0]).toContain("judging two answers");
   expect(prompts[1]).toContain("against the reference answer and the two answers");
   const judgedReport = await renderWorkflowAuditReport(directory);

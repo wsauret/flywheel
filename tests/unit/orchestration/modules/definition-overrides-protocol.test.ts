@@ -22,7 +22,7 @@ function operations(initial: DefinitionStalenessReport) {
 const SNAPSHOT_POSITION = 41
 
 /** The module's protocol runtime over `overrides`, publishing into `published`. */
-function protocol(overrides: DefinitionOverrideOperations | undefined, published: RuntimeUiPatchInput[] = []) {
+function protocol(overrides: DefinitionOverrideOperations | undefined, published: RuntimeUiPatchInput[]) {
   const runtime = createDefinitionOverridesProtocol({
     definitions: { ...fixedDefinitions(), ...(overrides ? { definitionOverrides: overrides } : {}) },
     publish: (patch) => { published.push(patch); return undefined },
@@ -53,7 +53,7 @@ function override(status: "current" | "upstream-changed", index: number, valid =
   }
 }
 
-test("a snapshot reloads through the operations and publishes one complete latest-collapsible view per change", async () => {
+test("publishes one view per change, counting only valid overrides and reporting rejected ones as diagnostics", async () => {
   const published: RuntimeUiPatchInput[] = []
   const ops = operations({ overrides: [], diagnostics: [] })
   const projection = protocol(ops.overrides, published)
@@ -62,30 +62,19 @@ test("a snapshot reloads through the operations and publishes one complete lates
   await projection.snapshot()
   expect(published).toHaveLength(1)
 
-  ops.set({ overrides: [override("current", 0), override("upstream-changed", 1)], diagnostics: [] })
+  ops.set({
+    overrides: [override("current", 0), override("upstream-changed", 1), override("upstream-changed", 2, false)],
+    diagnostics: [{ path: "/prompt-2.md", layer: "user", message: "missing description" }],
+  })
   expect(published).toHaveLength(2)
   const view = await projection.snapshot()
   expect(view.reviewCount).toBe(1)
   expect(view.overrides.map((entry) => entry.id)).toEqual(["prompt-0", "prompt-1"])
+  expect(view.diagnostics).toEqual([{ path: "/prompt-2.md", layer: "user", message: "missing description" }])
   expect(published).toHaveLength(2)
 
   projection.dispose()
   expect(ops.listeners.size).toBe(0)
-})
-
-test("a rejected override is a problem, not an override in effect, and waits for no review", async () => {
-  const ops = operations({
-    overrides: [override("upstream-changed", 0), override("upstream-changed", 1, false)],
-    diagnostics: [{ path: "/prompt-1.md", layer: "user", message: "missing description" }],
-  })
-  const projection = protocol(ops.overrides)
-
-  const view = await projection.snapshot()
-
-  expect(view.overrides.map((entry) => entry.id)).toEqual(["prompt-0"])
-  expect(view.reviewCount).toBe(1)
-  expect(view.diagnostics).toEqual([{ path: "/prompt-1.md", layer: "user", message: "missing description" }])
-  projection.dispose()
 })
 
 test("a composition without override operations answers the empty view and publishes nothing", async () => {

@@ -34,8 +34,9 @@ function summaries(initial: RuntimeSummaryView) {
 const flush = () => Bun.sleep(0)
 
 describe("budget protocol projection", () => {
-  test("publishes loading and then one exact complete replacement", async () => {
-    const store = fakeSessionStore(new Map([["chat-1", chatEntry()]]))
+  test("publishes totals and trigger changes, then keeps updating totals after the runner leaves", async () => {
+    const entries = new Map([["chat-1", chatEntry()]])
+    const store = fakeSessionStore(entries)
     const summary = summaries({ totalsLoading: true })
     const patches: unknown[] = []
     const projection = createBudgetProtocolProjection({
@@ -49,47 +50,33 @@ describe("budget protocol projection", () => {
     await flush()
     const ready = { totalsLoading: false as const, tokens: 42, cost: 1, billedCost: 0.5, priceUnavailable: false, contextPercent: 20, contextPromptTokens: 200 }
     expect(patches).toEqual([expect.objectContaining({ payload: { kind: "budget.updated", budget: ready } })])
-    // A trigger that the runtime decides is a change of the budget on its own,
-    // and it crosses the published codec.
+    expect(await projection.snapshot("chat-1")).toEqual(ready)
     summary.replace({ totalsLoading: false, row: { ...row(42), compactionTriggerTokens: 850 } })
     await flush()
     const stated = { kind: "budget.updated" as const, budget: { ...ready, compactionTriggerTokens: 850 } }
     expect(patches.slice(1)).toEqual([expect.objectContaining({ payload: stated })])
     expect(Schema.decodeUnknownSync(RuntimeUiPatchPayloadSchema)(stated)).toEqual(stated)
-    projection.dispose()
-  })
 
-  test("a session whose runner leaves keeps its stored totals, and a later summary replaces them", async () => {
-    const entries = new Map([["chat-1", chatEntry()]])
-    const store = fakeSessionStore(entries)
-    const summary = summaries({ totalsLoading: false, row: row(42) })
-    const patches: unknown[] = []
-    const projection = createBudgetProtocolProjection({
-      sessionStore: store,
-      summaries: summary.projection,
-      publish: (input) => { patches.push(input); return { ...input, position: 1, prevPosition: 0 } },
-    })
-    const budget = (tokens: number) => ({
-      totalsLoading: false as const, tokens, cost: 1, billedCost: 0.5, priceUnavailable: false, contextPercent: 20, contextPromptTokens: 200,
-    })
-
-    expect(await projection.snapshot("chat-1")).toEqual(budget(42))
     entries.delete("chat-1")
     store.emitChange("chat-1")
     await flush()
-    summary.replace({ totalsLoading: false, row: row(50) })
+    expect(patches).toHaveLength(2)
+    summary.replace({ totalsLoading: false, row: { ...row(50), compactionTriggerTokens: 850 } })
     await flush()
-
-    expect(patches).toEqual([expect.objectContaining({ payload: { kind: "budget.updated", budget: budget(50) } })])
+    expect(patches.slice(2)).toEqual([expect.objectContaining({ payload: { kind: "budget.updated", budget: { ...stated.budget, tokens: 50 } } })])
     projection.dispose()
   })
 
   // bun test fails the running test on an unhandled rejection.
-  test("a snapshot whose summary read fails or is interrupted leaves no unhandled rejection", async () => {
+  test("interrupted and failed snapshots leave totals loading without unhandled rejection until the next admission succeeds", async () => {
     const reads = [new DOMException("Runtime background call interrupted", "AbortError"), new Error("summary index unavailable")]
     const summaryProjection = createRuntimeSummaryProjection({
       background: {
-        sessionSummaryImmediate: async () => { throw reads.shift() },
+        sessionSummaryImmediate: async () => {
+          const failure = reads.shift()
+          if (failure) throw failure
+          return { rows: [row(10)], errors: [], totalsLoading: false, generationSpeeds: {} }
+        },
         waitForTotals: async () => { throw new Error("not used in this fixture") },
       },
       sessionPlacements: { placement: async () => null, observe: () => {} },
@@ -102,9 +89,13 @@ describe("budget protocol projection", () => {
     })
     try {
       expect(await projection.snapshot("chat-1")).toEqual({ totalsLoading: true })
+      expect(summaryProjection.view("chat-1")).toEqual({ totalsLoading: true })
       expect(await projection.snapshot("chat-1")).toEqual({ totalsLoading: true })
       await flush()
       expect(reads).toEqual([])
+      expect(summaryProjection.view("chat-1")).toEqual({ totalsLoading: true })
+      await summaryProjection.admit(["chat-1"])
+      expect(summaryProjection.view("chat-1")).toEqual({ totalsLoading: false, row: row(10) })
     } finally {
       projection.dispose()
       summaryProjection.dispose()
@@ -116,7 +107,6 @@ describe("budget protocol projection", () => {
     const ready = { totalsLoading: false, tokens: 12, cost: 0.25, billedCost: 0.1, priceUnavailable: true, contextPercent: 33, contextPromptTokens: 1000 } as const
     const snapshot = { snapshotPosition: 1, views: [{ sessionId: "s1", view: loading }] }
     expect(Schema.decodeUnknownSync(runtimeQueryResultSchema("budgetSnapshot"))(snapshot)).toEqual(snapshot)
-    expect(Schema.decodeUnknownSync(RuntimeUiPatchPayloadSchema)({ kind: "budget.updated", budget: ready })).toEqual({ kind: "budget.updated", budget: ready })
     const measured = { ...ready, averageGenerationTokensPerSecond: 18.24 }
     expect(Schema.decodeUnknownSync(RuntimeUiPatchPayloadSchema)({ kind: "budget.updated", budget: measured })).toEqual({ kind: "budget.updated", budget: measured })
     expect(() => Schema.decodeUnknownSync(RuntimeUiPatchPayloadSchema)({ kind: "budget.updated", budget: { ...ready, averageGenerationTokensPerSecond: "18" } })).toThrow()

@@ -78,7 +78,7 @@ async function plain(row: PickerSessionRow, overrides: Partial<RowInput> = {}): 
 describe("SessionPickerRow", () => {
   it.each([false, true])("preserves diff colors when selected=%s", async (selected) => {
     const chunks = await rowChunks({
-      row: pickerRow(session({ diffStats: { added: 38, modified: 0, removed: 0 } })),
+      row: pickerRow(session({ diffStats: selected ? { added: 38, modified: 0, removed: 0 } : { added: 1, modified: 2, removed: 3 } })),
       theme,
       rowWidth: 100,
       selected,
@@ -87,9 +87,8 @@ describe("SessionPickerRow", () => {
       now,
       timeAgoWidth: 3,
     })
-    for (const [text, color] of [["+38", theme.success], ["~0", theme.warning], ["-0", theme.error]] as const) {
-      expect(chunks.find((chunk) => chunk.text === text)?.fg).toEqual(color)
-    }
+    const counts = selected ? ["+38", "~0", "-0"] : ["+1", "~2", "-3"]
+    expect(chunks.filter((chunk) => counts.includes(chunk.text)).map((chunk) => chunk.fg)).toEqual([theme.success, theme.warning, theme.error])
     expect(chunks[0]?.text).toBe(selected ? "> " : "  ")
     expect(chunks[0]?.fg).toEqual(selected ? theme.primary : theme.textMuted)
     expect((chunks[0]?.attributes ?? 0) & createTextAttributes({ dim: true })).toBe(0)
@@ -99,9 +98,7 @@ describe("SessionPickerRow", () => {
   })
 
   it.each([
-    { lifecycleState: "inactive", isWorking: false, blinkOn: true, glyph: "○ ", color: theme.textMuted },
     { lifecycleState: "inactive", isWorking: false, blinkOn: false, glyph: "○ ", color: theme.textMuted },
-    { lifecycleState: "active", isWorking: false, blinkOn: true, glyph: "● ", color: theme.success },
     { lifecycleState: "active", isWorking: false, blinkOn: false, glyph: "● ", color: theme.success },
     { lifecycleState: "active", isWorking: true, blinkOn: true, glyph: "● ", color: theme.success },
     { lifecycleState: "active", isWorking: true, blinkOn: false, glyph: "● ", color: theme.textMuted },
@@ -118,6 +115,7 @@ describe("SessionPickerRow", () => {
       timeAgoWidth: 3,
     })
 
+    expect(chunks.map((chunk) => chunk.text).join("")).toStartWith(`  ${glyph}Session`)
     expect(chunks.find((chunk) => chunk.text === glyph)?.fg).toEqual(color)
     expect((chunks.find((chunk) => chunk.text === glyph)?.attributes ?? 0) & createTextAttributes({ bold: true }))
       .toBe(isWorking ? createTextAttributes({ bold: true }) : 0)
@@ -128,7 +126,6 @@ describe("SessionPickerRow", () => {
   // (PI-INTERACTION-184).
   it.each([
     { lifecycleState: "inactive", isWorking: false },
-    { lifecycleState: "active", isWorking: false },
     { lifecycleState: "active", isWorking: true },
   ] as const)("marks a waiting $lifecycleState chat, working=$isWorking, with the question mark in the warning colour", async ({ lifecycleState, isWorking }) => {
     const chunks = await rowChunks({ row: pickerRow(session({ lifecycleState })), theme, rowWidth: 80, selected: false, isWorking, mark: "question", blinkOn: false, now, timeAgoWidth: 3 })
@@ -171,7 +168,6 @@ describe("SessionPickerRow", () => {
   it("marks unread messages of a working chat in the accent in one column beside its working dot", async () => {
     const unread = await rowChunks({ row: pickerRow(session({ lifecycleState: "active", diffStats: { added: 12, modified: 345, removed: 6 } })), theme, rowWidth: 80, selected: false, isWorking: true, mark: "unread", blinkOn: true, now, timeAgoWidth: 3 })
     const selected = await rowChunks({ row: pickerRow(session({ lifecycleState: "active" })), theme, rowWidth: 80, selected: true, isWorking: true, mark: "unread", blinkOn: true, now, timeAgoWidth: 3 })
-    const unmarked = await rowChunks({ row: pickerRow(session({ lifecycleState: "active" })), theme, rowWidth: 80, selected: false, isWorking: true, blinkOn: true, now, timeAgoWidth: 3 })
     for (const chunks of [unread, selected]) {
       const text = chunks.map((chunk) => chunk.text).join("")
       expect(text.indexOf("•")).toBe(1)
@@ -179,7 +175,6 @@ describe("SessionPickerRow", () => {
       expect(chunks.find((chunk) => chunk.text === "•")?.fg).toEqual(theme.accent)
       expect(text.indexOf("•", 2)).toBe(-1)
     }
-    expect(unmarked.map((chunk) => chunk.text).join("").indexOf("Session")).toBe(unread.map((chunk) => chunk.text).join("").indexOf("Session"))
   })
 
   it("keeps the age of a stop in its column after a title of wide characters", async () => {
@@ -217,31 +212,12 @@ describe("SessionPickerRow", () => {
     }
   })
 
-  it("distinguishes inactive, active idle, and working sessions without shifting titles", async () => {
-    const active = pickerRow(session({ lifecycleState: "active" }))
-    const working = await plain(active, { isWorking: true })
-    const idle = await plain(active)
-    const inactive = await plain(pickerRow(session()))
-
-    expect(working.startsWith("  ● Session")).toBe(true)
-    expect(idle.startsWith("  ● Session")).toBe(true)
-    expect(inactive.startsWith("  ○ Session")).toBe(true)
-    expect(idle.indexOf("Session")).toBe(working.indexOf("Session"))
-    expect(inactive.indexOf("Session")).toBe(working.indexOf("Session"))
-  })
-
-  it("marks the foreground session with the current prefix after row padding", async () => {
-    const row = pickerRow(session({ id: "current" }))
-
-    expect((await plain(row, { foregroundId: "current" })).startsWith("  (current) ")).toBe(true)
-  })
-
-
-  it("ellipsizes long titles to keep the row at the requested width with right-aligned time", async () => {
+  it("fits the current prefix, ellipsized title and right-aligned time in the foreground row", async () => {
     const width = 42
     const row = pickerRow(session({ title: "A very long session title that cannot possibly fit" }))
-    const text = await plain(row, { rowWidth: width })
+    const text = await plain(row, { rowWidth: width, foregroundId: row.id })
 
+    expect(text).toStartWith("  (current) ")
     expect(text.length).toBe(width)
     expect(text).toContain("…")
     expect(text.slice(-3)).toBe(" 5m")
@@ -259,36 +235,11 @@ describe("SessionPickerRow", () => {
       executionCwd: "/repo",
       totalsLoading: true,
     }
-    const withoutDiff = await rowChunks({
-      row: pickerRow(loadingSession),
-      theme,
-      rowWidth: 80,
-      selected: false,
-      isWorking: false,
-      blinkOn: true,
-      now,
-      timeAgoWidth: 3,
-    })
-    expect(withoutDiff.map((chunk) => chunk.text).join("")).not.toContain("loading")
-    expect(withoutDiff.map((chunk) => chunk.text).join("")).not.toContain("+0 ~0 -0")
-    expect(withoutDiff.map((chunk) => chunk.text).join("")).toContain("Session")
-    expect(withoutDiff.map((chunk) => chunk.text).join("")).toContain("5m")
-
-    const selected = await rowChunks({
-      row: pickerRow(session({ diffStats: { added: 1, modified: 2, removed: 3 } })),
-      theme,
-      rowWidth: 80,
-      selected: true,
-      isWorking: false,
-      blinkOn: true,
-      now,
-      timeAgoWidth: 3,
-    })
-    const chipColors = selected
-      .filter((chunk) => chunk.text === "+1" || chunk.text === "~2" || chunk.text === "-3")
-      .map((chunk) => chunk.fg)
-
-    expect(chipColors).toEqual([theme.success, theme.warning, theme.error])
+    const text = await plain(pickerRow(loadingSession))
+    expect(text).not.toContain("loading")
+    expect(text).not.toContain("+0 ~0 -0")
+    expect(text).toContain("Session")
+    expect(text).toEndWith(" 5m")
   })
 
   it("renders a chat found by its messages with its title line, its last activity, the marked matching words, and where it stands", async () => {

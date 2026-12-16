@@ -22,7 +22,7 @@ function withDependents(id: string): readonly (typeof SHIPPED_MODULES)[number]["
 }
 
 describe("the published command menu", () => {
-  it("lists the installed modules' and the kernel's commands in the shipped expected-use order", () => {
+  it("preserves shipped command order and shows the context reading only beside Compact conversation", () => {
     const { top, chat, more } = commandMenuGroups(builtInCommandDeclarations(composeFirstPartyModules()).map(builtInCommandDescriptor))
     expect(top.map((command) => command.title)).toEqual([
       "Usage", "Model and effort", "Models", "Authentication", "Settings", "Notifications", "Background work",
@@ -30,10 +30,6 @@ describe("the published command menu", () => {
     ])
     expect(chat.map((command) => command.title)).toEqual(["New chat", "Sessions", "Compact conversation", "Resume", "Attach files", "Find in transcripts", "Close chat"])
     expect(more.map((command) => command.title)).toEqual(["Commands"])
-  })
-
-  it("names the context-window reading beside Compact conversation, which opens no surface", () => {
-    const { chat } = commandMenuGroups(builtInCommandDeclarations(composeFirstPartyModules()).map(builtInCommandDescriptor))
     expect(chat.flatMap((command) => command.reading === undefined ? [] : [[command.title, command.reading]])).toEqual([["Compact conversation", "context-window"]])
   })
 })

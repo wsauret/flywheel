@@ -59,7 +59,7 @@ test("a send into an open session clears the composer at once, and Up takes a fa
   } finally { mounted.dispose() }
 })
 
-test("Edit under a message that was not delivered takes back that message, not the newest", async () => {
+test("Edit passes the failed entry ID to recall and restores the returned words", async () => {
   const mounted = mountComposerSubmission()
   try {
     mounted.type("first thought")
@@ -85,7 +85,7 @@ test("a second message while the first is on its way is its own send", async () 
   } finally { mounted.dispose() }
 })
 
-test("with no session open, a send clears the composer at once and a second send is its own", async () => {
+test("a new chat clears each send and keeps the unsent draft when the chat opens", async () => {
   const mounted = mountComposerSubmission()
   try {
     mounted.leaveSession()
@@ -101,15 +101,12 @@ test("with no session open, a send clears the composer at once and a second send
     assert.equal(mounted.sent.length, 2)
     assert.equal(mounted.sent[1]?.text, "second")
     assert.equal(mounted.text(), "")
-  } finally { mounted.dispose() }
-})
-
-test("an ordinary member view names that member's model assignment", async () => {
-  const mounted = mountComposerSubmission()
-  try {
-    mounted.openWorkflow(true)
-    mounted.openAgent("json")
-    assert.equal(mounted.model(), "Model: gpt-6-luna, high effort")
+    mounted.type("next thought")
+    mounted.openCreated("created")
+    assert.equal(mounted.text(), "next thought")
+    mounted.openChat("chat")
+    mounted.leaveSession()
+    assert.equal(mounted.text(), "", "the new chat's pane starts empty again")
   } finally { mounted.dispose() }
 })
 
@@ -142,7 +139,7 @@ test("Escape in an agent view interrupts only that running agent and never falls
   } finally { mounted.dispose() }
 })
 
-test("a slash command shows at the composer that it runs until it answers, and a repeat joins it", async () => {
+test("a pending slash command stays with its chat and a repeat joins it", async () => {
   const mounted = mountComposerSubmission()
   try {
     mounted.hold()
@@ -153,26 +150,15 @@ test("a slash command shows at the composer that it runs until it answers, and a
     assert.equal(mounted.sendWorking(), true)
     mounted.type("/compact now")
     mounted.enter()
-    assert.equal(mounted.commands.length, 1)
-    await mounted.answer()
-    assert.equal(mounted.placeholder(), "Type your task here")
-    assert.equal(mounted.sendWorking(), false)
-  } finally { mounted.dispose() }
-})
-
-test("a running command shows at the composer only in the chat it runs in", async () => {
-  const mounted = mountComposerSubmission()
-  try {
-    mounted.hold()
-    mounted.type("/compact now")
-    mounted.enter()
-    assert.equal(mounted.placeholder(), "Running /compact…")
+    assert.deepEqual(mounted.commands, [{ name: "compact", args: "now" }])
     mounted.openChat("other")
     assert.equal(mounted.placeholder(), "Type your task here")
     assert.equal(mounted.sendWorking(), false)
     mounted.openChat("chat")
     assert.equal(mounted.placeholder(), "Running /compact…")
     await mounted.answer()
+    assert.equal(mounted.placeholder(), "Type your task here")
+    assert.equal(mounted.sendWorking(), false)
   } finally { mounted.dispose() }
 })
 
@@ -265,7 +251,7 @@ test("a question settled through a path the transcript never received leaves the
   } finally { mounted.dispose() }
 })
 
-test("Escape skips the docked question from the panel or the composer, and interrupts only while no question waits", async () => {
+test("Escape skips the docked question from the panel or composer without interrupting the agent", async () => {
   const mounted = mountComposerSubmission()
   try {
     mounted.publishQuestion(true)
@@ -283,22 +269,6 @@ test("Escape skips the docked question from the panel or the composer, and inter
   } finally { mounted.dispose() }
 })
 
-test("a selected child shows no question panel, and its composer messages it", async () => {
-  const mounted = mountComposerSubmission()
-  try {
-    // The root chat's own question docks in its panel.
-    mounted.publishQuestion(true)
-    assert.equal(mounted.question(), true)
-    // A child asks its parent, never the person, so its pane has no panel.
-    mounted.openWorkflow(true)
-    mounted.openAgent("t1")
-    assert.equal(mounted.question(), false)
-    assert.equal(mounted.placeholder(), "Message item t1")
-    mounted.type("check the tests")
-    assert.equal(mounted.sendLabel(), "Send message")
-  } finally { mounted.dispose() }
-})
-
 test("Resume in a kept window waits until the window is current", async () => {
   const mounted = mountComposerSubmission()
   try {
@@ -311,28 +281,17 @@ test("Resume in a kept window waits until the window is current", async () => {
   } finally { mounted.dispose() }
 })
 
-test("words typed while the new chat is being created stay in the composer of the chat it creates", async () => {
+test("a workflow member hides the chat question and accepts words but not files", async () => {
   const mounted = mountComposerSubmission()
   try {
-    mounted.leaveSession()
-    mounted.type("first message")
-    mounted.send()
-    mounted.type("second thought")
-    mounted.openCreated("created")
-    assert.equal(mounted.text(), "second thought")
-    mounted.openChat("chat")
-    mounted.leaveSession()
-    assert.equal(mounted.text(), "", "the new chat's pane starts empty again")
-  } finally { mounted.dispose() }
-})
-
-test("a member view sends ordinary session input and takes no file", async () => {
-  const mounted = mountComposerSubmission()
-  try {
+    mounted.publishQuestion(true)
+    assert.equal(mounted.question(), true)
     mounted.openWorkflow(true)
     mounted.openAgent("t2")
+    assert.equal(mounted.question(), false)
     assert.equal(mounted.placeholder(), "Message item t2")
     mounted.type("Keep the old flag names.")
+    assert.equal(mounted.sendLabel(), "Send message")
     mounted.send()
     await Promise.resolve()
     assert.deepEqual(mounted.sent, [{ text: "Keep the old flag names.", attachments: undefined }])
@@ -362,14 +321,13 @@ test("agent views run transcript commands and open surfaces but refuse unknown a
       // refuses the same way as the send control.
       mounted.type("/compact")
       assert.deepEqual(mounted.selected(), ["Compact conversation"])
-      for (const [typed, named] of [["/compact", "compact"], ["/compact x", "compact"]] as const) {
-        for (const submit of [mounted.send, mounted.enter]) {
-          mounted.type(typed)
-          submit()
-          assert.equal(mounted.text(), typed)
-          assert.equal(mounted.reports.at(-1), `/${named} works in a chat, not in this ${view}`)
-        }
-      }
+      mounted.enter()
+      assert.equal(mounted.text(), "/compact")
+      assert.equal(mounted.reports.pop(), `/compact works in a chat, not in this ${view}`)
+      mounted.type("/compact x")
+      mounted.send()
+      assert.equal(mounted.text(), "/compact x")
+      assert.equal(mounted.reports.pop(), `/compact works in a chat, not in this ${view}`)
       mounted.type("/status ")
       mounted.send()
       assert.equal(mounted.opened.at(-1), "status")

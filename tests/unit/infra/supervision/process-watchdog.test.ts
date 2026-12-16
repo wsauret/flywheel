@@ -69,25 +69,20 @@ describe("process watchdog", () => {
     ])
   })
 
-  test("notifies the main thread once the parent dies so the graceful exit can run", () => {
+  test("notifies the host of parent death and terminates the Worker once during disposal", async () => {
     const recorded = recordingWorker()
     let deaths = 0
-    createProcessWatchdog({
+    const watchdog = createProcessWatchdog({
       processPid: 123,
       parentPid: 45,
       onParentDeath: () => { deaths += 1 },
       createWorker: recorded.factory,
     })
 
-    recorded.emit({ kind: "parent-died" })
     recorded.emit("not-a-control-frame")
-
+    expect(deaths).toBe(0)
+    recorded.emit({ kind: "parent-died" })
     expect(deaths).toBe(1)
-  })
-
-  test("terminates its Worker on clean process disposal", async () => {
-    const recorded = recordingWorker()
-    const watchdog = createProcessWatchdog({ createWorker: recorded.factory })
 
     await watchdog.dispose()
     await watchdog.dispose()

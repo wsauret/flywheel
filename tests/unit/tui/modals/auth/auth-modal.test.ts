@@ -29,42 +29,31 @@ async function openCopilotPrompt(modal: ReturnType<typeof createModal>["modal"])
 describe("useAuthModal", () => {
   beforeEach(clearMocks)
 
-
-  it("cursor navigation skips heading rows in both directions", () => {
+  it("skips headings in both directions and closes the provider list on Escape", () => {
     createRoot((dispose) => {
-      const { modal, modals } = createModal()
-      modal.openAuthModal()
+      try {
+        const { modal, modals } = createModal()
+        modal.openAuthModal()
+        expect(modals.stack).toHaveLength(1)
+        expect(modal.authRows()[modal.authModalCursor()]?.kind).toBe("profile")
 
-      // Up from the profile row wraps to the last provider, skipping headings.
-      modals.input({ name: "up" })
-      let row = modal.authRows()[modal.authModalCursor()]
-      expect(row?.kind === "provider" && row.option.id).toBe("exa")
+        // Up from the profile row wraps to the last provider, skipping headings.
+        modals.input({ name: "up" })
+        let row = modal.authRows()[modal.authModalCursor()]
+        expect(row?.kind === "provider" && row.option.id).toBe("exa")
 
-      // Down from the last provider wraps to the profile row, then the first provider.
-      modals.input({ name: "down" })
-      modals.input({ name: "down" })
-      row = modal.authRows()[modal.authModalCursor()]
-      expect(row?.kind === "provider" && row.option.id).toBe("anthropic_api")
-      dispose()
+        // Down from the last provider wraps to the profile row, then the first provider.
+        modals.input({ name: "down" })
+        modals.input({ name: "down" })
+        row = modal.authRows()[modal.authModalCursor()]
+        expect(row?.kind === "provider" && row.option.id).toBe("anthropic_api")
+        modals.input({ name: "escape" })
+        expect(modals.stack).toHaveLength(0)
+      } finally {
+        dispose()
+      }
     })
   })
-
-  it("shows all providers under section headings", () => {
-    createRoot((dispose) => {
-      const { modal } = createModal()
-      modal.openAuthModal()
-
-      expect(providerOptions(modal).map(p => p.id)).toEqual([
-        "anthropic_api", "openai_api", "opencode_go", "openrouter", "google_api", "google_vertex", "chatgpt", "github_copilot", "supergrok", "exa",
-      ])
-      const headings = modal.authRows().flatMap((row) => (row.kind === "heading" ? [row.label] : []))
-      expect(headings).toEqual(["Model Providers", "Web Search"])
-      const cursorRow = modal.authRows()[modal.authModalCursor()]
-      expect(cursorRow?.kind).toBe("profile")
-      dispose()
-    })
-  })
-
 
   it("a stored credential that needs attention renders as warning and unconfigured", () => {
     setAuthStatuses({ providerId: "anthropic_api", source: "invalid" })
@@ -74,31 +63,6 @@ describe("useAuthModal", () => {
       const anthropic = providerOptions(modal)[0]!
       expect(statusText(anthropic)).toBe("needs attention")
       expect(isConfigured(anthropic)).toBe(false)
-      dispose()
-    })
-  })
-
-
-  it("opens provider settings for every configured provider kind", () => {
-    setAuthStatuses({ providerId: "anthropic_api", source: "stored_key" }, { providerId: "openrouter", source: "stored_key" }, { providerId: "exa", source: "stored_key" })
-    createRoot((dispose) => {
-      const { modal, modals } = createModal()
-      modal.openAuthModal()
-      for (const providerId of ["anthropic_api", "openrouter", "exa"]) {
-        modal.selectProvider(rowIndexOf(modal, providerId)); expect(modal.authView()).toMatchObject({ kind: "provider-settings", option: { id: providerId } }); modals.input({ name: "left" })
-      }
-      dispose()
-    })
-  })
-
-  it("expired OAuth provider shows expired status", () => {
-    setAuthStatuses({ providerId: "chatgpt", source: "oauth", expired: true })
-    createRoot((dispose) => {
-      const { modal } = createModal()
-      modal.openAuthModal()
-      const chatgpt = providerOptions(modal)[6]!
-      expect(statusText(chatgpt)).toBe("expired")
-      expect(isConfigured(chatgpt)).toBe(true)
       dispose()
     })
   })
@@ -119,11 +83,14 @@ describe("useAuthModal", () => {
     })
   })
 
-  it("opens settings for expired ChatGPT and reconnects with r", async () => {
+  it("reconnects expired ChatGPT with r and sends the pasted code to that login", async () => {
     setAuthStatuses({ providerId: "chatgpt", source: "oauth", expired: true })
     await createRoot(async (dispose) => {
       const { modal, modals, sent } = createModal()
       modal.openAuthModal()
+      const chatgpt = providerOptions(modal).find((option) => option.id === "chatgpt")!
+      expect(statusText(chatgpt)).toBe("expired")
+      expect(isConfigured(chatgpt)).toBe(true)
       modal.selectProvider(rowIndexOf(modal, "chatgpt"))
       expect(modal.authView().kind).toBe("provider-settings")
       modals.input({ name: "r" })
@@ -131,17 +98,8 @@ describe("useAuthModal", () => {
       expect(sent("auth.login")).toEqual([{ type: "auth.login", providerId: "chatgpt", profileId: "default", openBrowser: true }])
       expect(sent("auth.account.disconnect")).toEqual([])
       expect(modal.authView()).toMatchObject({ kind: "browser-auth", url: "https://auth.openai.com/test" })
-      dispose()
-    })
-  })
-
-  it("a browser login takes the code that the provider's page shows, pasted into the login view", async () => {
-    setAuthStatuses({ providerId: "chatgpt", source: "oauth", expired: true })
-    await createRoot(async (dispose) => {
-      const { modal, modals, sent } = createModal()
-      modal.openAuthModal(); modal.selectProvider(rowIndexOf(modal, "chatgpt")); modals.input({ name: "r" })
-      for (let i = 0; i < 10 && modal.authView().kind !== "browser-auth"; i++) await Bun.sleep(1)
-      modals.paste("  code-from-the-page#state  "); modals.input({ name: "return" })
+      modals.paste("  code-from-the-page#state  ")
+      modals.input({ name: "return" })
       await flush()
       const completion = sent("auth.login.complete")
       expect(completion.map(({ operationId }) => operationId)).toEqual(["chatgpt-operation"])
@@ -150,11 +108,11 @@ describe("useAuthModal", () => {
     })
   })
 
-  it("answers Copilot's question through the runtime and stays pending until the runtime settles the login", async () => {
+  it("answers Copilot, shows repeated progress once, and waits for settlement", async () => {
     await createRoot(async (dispose) => {
-      const { modal, modals, sent, settle, showToast, clipboard } = createModal()
+      const { modal, modals, sent, settle, showToast, clipboard, progress } = createModal()
       await openCopilotPrompt(modal)
-      expect(modal.authView()).toMatchObject({ kind: "login-prompt", providerId: "github_copilot", prompt: COPILOT_PROMPT })
+      expect(modal.authView()).toMatchObject({ kind: "login-prompt", providerId: "github_copilot", label: "Copilot Subscription", prompt: COPILOT_PROMPT })
 
       modals.input({ name: "return" })
       await flush()
@@ -163,20 +121,6 @@ describe("useAuthModal", () => {
       expect(clipboard.copy).toHaveBeenCalledWith("COPI-LOT1")
       expect(sent("auth.refresh")).toEqual([])
 
-      settle({ kind: "completed", operationId: "copilot-operation", providerId: "github_copilot" })
-      await flush()
-      expect(modal.authView().kind).toBe("list")
-      expect(showToast).toHaveBeenCalledWith({ message: "Copilot Subscription auth active", variant: "success" })
-      dispose()
-    })
-  })
-
-  it("shows each progress message of the runtime's Copilot login once, then its end", async () => {
-    await createRoot(async (dispose) => {
-      const { modal, modals, showToast, settle, progress } = createModal()
-      await openCopilotPrompt(modal)
-      modals.input({ name: "return" })
-      await flush()
       showToast.mockClear()
 
       progress({ kind: "progress", operationId: "copilot-operation", providerId: "github_copilot", message: "Exchanging for Copilot token..." })
@@ -188,6 +132,7 @@ describe("useAuthModal", () => {
 
       settle({ kind: "completed", operationId: "copilot-operation", providerId: "github_copilot" })
       await flush()
+      expect(modal.authView().kind).toBe("list")
       expect(showToast).toHaveBeenLastCalledWith({ message: "Copilot Subscription auth active", variant: "success" })
       dispose()
     })
@@ -268,47 +213,30 @@ describe("useAuthModal", () => {
     })
   })
 
-  it("unconfigured provider shows explicit status text", () => {
-    createRoot((dispose) => {
-      const { modal } = createModal()
+  it("rejects an empty key and sends the sanitized, redacted key to the displayed profile", async () => {
+    await createRoot(async (dispose) => {
+      const { modal, modals, sent, showToast } = createModal("work")
       modal.openAuthModal()
       const anthropic = providerOptions(modal)[0]!
       expect(statusText(anthropic)).toBe("unconfigured")
       expect(isConfigured(anthropic)).toBe(false)
-      dispose()
-    })
-  })
-
-  it("selecting unconfigured API key provider switches to api-key-input view", () => {
-    createRoot((dispose) => {
-      const { modal } = createModal()
-      modal.openAuthModal()
-
-      modal.selectProvider(rowIndexOf(modal, "anthropic_api"))
-      expect(modal.authView().kind).toBe("api-key-input")
-      dispose()
-    })
-  })
-
-
-
-  it("API key input validates non-empty and sends the key to the runtime, redacted", async () => {
-    await createRoot(async (dispose) => {
-      const { modal, modals, sent, showToast } = createModal()
-      modal.openAuthModal()
 
       modal.selectProvider(rowIndexOf(modal, "anthropic_api"))
       expect(modal.authView().kind).toBe("api-key-input")
       modals.input({ name: "return" })
       expect(sent("auth.login")).toEqual([])
 
-      for (const char of "sk-ant-test123") modals.input({ name: char })
+      const handled = modals.paste("sk-ant-\npasted\tkey")
+      expect(handled).toBe(true)
+      expect(modal.apiKeyDraft()).toBe("sk-ant-pastedkey")
       modals.input({ name: "return" })
       await flush()
 
+      expect(sent("auth.account.disconnect")).toEqual([])
+      expect(sent("auth.login")).toHaveLength(1)
       const [login] = sent("auth.login")
-      expect(login).toMatchObject({ type: "auth.login", providerId: "anthropic_api", profileId: "default" })
-      expect(login?.apiKey === undefined ? undefined : Redacted.value(login.apiKey)).toBe("sk-ant-test123")
+      expect(login).toMatchObject({ type: "auth.login", providerId: "anthropic_api", profileId: "work" })
+      expect(login?.apiKey === undefined ? undefined : Redacted.value(login.apiKey)).toBe("sk-ant-pastedkey")
       expect(sent("auth.refresh")).toEqual([])
       expect(showToast).toHaveBeenCalledWith({ message: "Anthropic API Key API key saved", variant: "success" })
       expect(modal.authView().kind).toBe("list")
@@ -316,61 +244,24 @@ describe("useAuthModal", () => {
     })
   })
 
-  it("keeps the key entry open and names the reason when the runtime refuses the key", async () => {
+  it("shows the refusal, keeps the key entry open and clears its draft on close", async () => {
     runtimeLogin.mockImplementation(async (request) => ({ kind: "failed", providerId: request.providerId, message: "invalid key" }))
     await createRoot(async (dispose) => {
-      const { modal, modals, showToast } = createModal()
-      modal.openAuthModal()
-      modal.selectProvider(rowIndexOf(modal, "anthropic_api"))
-      modals.input({ name: "x", sequence: "x" })
-      modals.input({ name: "return" })
-      await flush()
-      expect(showToast).toHaveBeenCalledWith({ message: "API key save failed: invalid key", variant: "error" })
-      expect(modal.authView().kind).toBe("api-key-input")
-      dispose()
-    })
-  })
-
-  it("pastes into the api-key draft, stripping control characters", () => {
-    createRoot((dispose) => {
-      const { modal, modals } = createModal()
-      modal.openAuthModal()
-
-      modal.selectProvider(rowIndexOf(modal, "anthropic_api"))
-      expect(modal.authView().kind).toBe("api-key-input")
-
-      const handled = modals.paste("sk-ant-\npasted\tkey")
-      expect(handled).toBe(true)
-      expect(modal.apiKeyDraft()).toBe("sk-ant-pastedkey")
-      dispose()
-    })
-  })
-
-  it("escape from api-key-input returns to list", () => {
-    createRoot((dispose) => {
-      const { modal, modals } = createModal()
-      modal.openAuthModal()
-
-      modal.selectProvider(rowIndexOf(modal, "anthropic_api"))
-      expect(modal.authView().kind).toBe("api-key-input")
-
-      modals.input({ name: "escape" })
-      expect(modal.authView().kind).toBe("list")
-      dispose()
-    })
-  })
-
-  it("clears the API key owner when the modal closes from credential input", () => {
-    createRoot((dispose) => {
-      const { modal, modals } = createModal()
-      modal.openAuthModal()
-      modal.selectProvider(rowIndexOf(modal, "anthropic_api"))
-      modals.input({ name: "a", sequence: "a" })
-      expect(modal.apiKeyDraft().length).toBe(1)
-
-      modal.closeAuthModal()
-      expect(modal.apiKeyDraft().length).toBe(0)
-      dispose()
+      try {
+        const { modal, modals, showToast } = createModal()
+        modal.openAuthModal()
+        modal.selectProvider(rowIndexOf(modal, "anthropic_api"))
+        modals.input({ name: "x", sequence: "x" })
+        modals.input({ name: "return" })
+        await flush()
+        expect(showToast).toHaveBeenCalledWith({ message: "API key save failed: invalid key", variant: "error" })
+        expect(modal.authView().kind).toBe("api-key-input")
+        expect(modal.apiKeyDraft()).toBe("x")
+        modal.closeAuthModal()
+        expect(modal.apiKeyDraft()).toBe("")
+      } finally {
+        dispose()
+      }
     })
   })
 
@@ -424,15 +315,6 @@ describe("useAuthModal", () => {
     })
   })
 
-  it("selecting unconfigured Copilot shows the flow's own question first", async () => {
-    await createRoot(async (dispose) => {
-      const { modal } = createModal()
-      await openCopilotPrompt(modal)
-      expect(modal.authView()).toMatchObject({ kind: "login-prompt", providerId: "github_copilot", label: "Copilot Subscription", prompt: COPILOT_PROMPT })
-      dispose()
-    })
-  })
-
   it("SuperGrok starts directly with a complete link and does not copy a code", async () => {
     await createRoot(async (dispose) => {
       const { modal, modals, clipboard } = createModal()
@@ -447,33 +329,24 @@ describe("useAuthModal", () => {
     })
   })
 
-  it("selecting unconfigured ChatGPT asks the runtime to open the page and switches to browser-auth view", async () => {
+  it("starts ChatGPT in the browser and ignores a late failure after Escape", async () => {
     await createRoot(async (dispose) => {
-      const { modal, sent } = createModal()
+      const { modal, modals, showToast, sent, settle } = createModal()
       modal.openAuthModal()
       modal.selectProvider(rowIndexOf(modal, "chatgpt"))
       await flush()
       expect(modal.authView().kind).toBe("browser-auth")
       expect(sent("auth.login")).toEqual([{ type: "auth.login", providerId: "chatgpt", profileId: "default", openBrowser: true }])
       expect(sent("auth.login.cancel")).toEqual([])
-      dispose()
-    })
-  })
-
-  it("escape from ChatGPT browser auth cancels login without an error toast", async () => {
-    await createRoot(async (dispose) => {
-      const { modal, modals, showToast, sent } = createModal()
-      modal.openAuthModal()
-      modal.selectProvider(rowIndexOf(modal, "chatgpt"))
-      await flush()
-      expect(modal.authView().kind).toBe("browser-auth")
       // Escape closes the whole modal and stops the runtime's flow; the
       // left arrow is the in-modal path back to the provider list.
       modals.input({ name: "escape" })
       expect(sent("auth.login.cancel")).toEqual([{ type: "auth.login.cancel", operationId: "chatgpt-operation" }])
       expect(modals.stack.length).toBe(0)
+      settle({ kind: "failed", operationId: "chatgpt-operation", providerId: "chatgpt", message: "network down" })
       await flush()
       expect(showToast).not.toHaveBeenCalled()
+      expect(modals.stack).toHaveLength(0)
       dispose()
     })
   })
@@ -494,32 +367,6 @@ describe("useAuthModal", () => {
       dispose()
     })
   })
-
-  it("unconfigured api-key provider opens api-key-input instead of disconnecting", async () => {
-    await createRoot(async (dispose) => {
-      const { modal, sent } = createModal()
-      modal.openAuthModal()
-      modal.selectProvider(rowIndexOf(modal, "anthropic_api"))
-      expect(modal.authView().kind).toBe("api-key-input")
-      await flush()
-      expect(sent("auth.account.disconnect")).toEqual([])
-      dispose()
-    })
-  })
-
-  it("writes the key to the profile the modal shows", async () => {
-    await createRoot(async (dispose) => {
-      const { modal, modals, sent } = createModal("work")
-      modal.openAuthModal()
-      modal.selectProvider(rowIndexOf(modal, "anthropic_api"))
-      modals.input({ name: "a", sequence: "a" })
-      modals.input({ name: "return" })
-      await flush()
-      expect(sent("auth.login").map(({ profileId }) => profileId)).toEqual(["work"])
-      dispose()
-    })
-  })
-
 })
 
 // Attempt correlation: a login's answer or settlement may only mutate state,
@@ -587,55 +434,21 @@ describe("useAuthModal attempt correlation", () => {
     const answer = Promise.withResolvers<RuntimeAuthLoginResult>()
     runtimeLogin.mockImplementation(() => answer.promise)
     await createRoot(async (dispose) => {
-      const { modal, modals, sent } = createModal()
-      modal.openAuthModal()
-      modal.selectProvider(rowIndexOf(modal, "chatgpt"))
-      await flush()
+      try {
+        const { modal, modals, sent } = createModal()
+        modal.openAuthModal()
+        modal.selectProvider(rowIndexOf(modal, "chatgpt"))
+        await flush()
 
-      modals.input({ name: "escape" })
-      answer.resolve({ kind: "browser", operationId: "late", providerId: "chatgpt", authorizeUri: "https://auth.test" })
-      await flush()
-      expect(modal.authView().kind).toBe("list")
-      expect(sent("auth.login.cancel")).toEqual([{ type: "auth.login.cancel", operationId: "late" }])
-      dispose()
-    })
-  })
-
-  it("closing the modal invalidates the in-flight login", async () => {
-    numberedChatGPTOperations()
-    await createRoot(async (dispose) => {
-      const { modal, modals, showToast, settle } = createModal()
-      modal.openAuthModal()
-      modal.selectProvider(rowIndexOf(modal, "chatgpt"))
-      await flush()
-
-      modal.closeAuthModal()
-      expect(modals.stack.length).toBe(0)
-      showToast.mockClear()
-
-      settle(completed("chatgpt-1"))
-      await flush()
-      expect(showToast).not.toHaveBeenCalled()
-      expect(modals.stack.length).toBe(0)
-      dispose()
-    })
-  })
-
-  it("a stale login failure produces no toast or navigation", async () => {
-    numberedChatGPTOperations()
-    await createRoot(async (dispose) => {
-      const { modal, modals, showToast, settle } = createModal()
-      modal.openAuthModal()
-      modal.selectProvider(rowIndexOf(modal, "chatgpt"))
-      await flush()
-
-      modals.input({ name: "escape" })
-      showToast.mockClear()
-
-      settle({ kind: "failed", operationId: "chatgpt-1", providerId: "chatgpt", message: "network down" })
-      await flush()
-      expect(showToast).not.toHaveBeenCalled()
-      dispose()
+        modals.input({ name: "escape" })
+        answer.resolve({ kind: "browser", operationId: "late", providerId: "chatgpt", authorizeUri: "https://auth.test" })
+        await flush()
+        expect(modals.stack).toHaveLength(0)
+        expect(modal.authView().kind).toBe("list")
+        expect(sent("auth.login.cancel")).toEqual([{ type: "auth.login.cancel", operationId: "late" }])
+      } finally {
+        dispose()
+      }
     })
   })
 

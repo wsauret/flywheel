@@ -49,6 +49,8 @@ it("a subagent keeps its persona while initializing and reveals its full card wh
   }
   const ready: AgentGroupBlock = { ...initial, status: "active", model: "gpt-6-astra high", linkUri: "flywheel://session/child", activeStartedAt: Date.now() }
   setBlock(ready)
+  await render.renderOnce()
+  expect(captureText()).toContain("gpt-6-astra high")
   setRoles({ assignments: { chat: { model: "wrong-chat", effort: "low" } }, serving: { slot: { kind: "role", roleId: "chat" }, selection: { model: "gpt-6-astra", effort: "medium" } } })
   await render.renderOnce()
   expect(captureText()).not.toContain("Initializing")

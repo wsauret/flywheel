@@ -145,20 +145,6 @@ describe("legacy step catalog migration", () => {
     expect(readFileSync(workflowPath)).toEqual(workflowBytes)
   })
 
-  test("preserves the loaded skill contract of the migrated package", () => {
-    const workspace = newWorkspace()
-    writeStep(workspace.userRoot, STEP_ID)
-    migrate(workspace)
-
-    const skill = selectSkill([workspace.userRoot], workspace.projectRoot, STEP_ID)
-    expect(skill?.name).toBe("Create Plan")
-    expect(skill?.directOutput).toBe("Write the spec to docs/plans/<name>.md.")
-    expect(skill?.dependencies).toEqual(["planning"])
-    expect(skill?.agents).toEqual(["explorer"])
-    expect(skill?.modelInvocable).toBe(false)
-    expect(skill?.body).toBe(STEP_BODY)
-  })
-
   test("migrates a project step beside a bundled package of the same id", () => {
     const workspace = newWorkspace()
     const bundled = join(workspace.base, "bundled")
@@ -169,6 +155,11 @@ describe("legacy step catalog migration", () => {
 
     const selected = selectSkill([workspace.projectRoot], bundled, STEP_ID)
     expect(selected?.name).toBe("Create Plan")
+    expect(selected?.directOutput).toBe("Write the spec to docs/plans/<name>.md.")
+    expect(selected?.dependencies).toEqual(["planning"])
+    expect(selected?.agents).toEqual(["explorer"])
+    expect(selected?.modelInvocable).toBe(false)
+    expect(selected?.body).toBe(STEP_BODY)
     expect(selected?.shadowed?.source.authority).toBe("bundled")
   })
 

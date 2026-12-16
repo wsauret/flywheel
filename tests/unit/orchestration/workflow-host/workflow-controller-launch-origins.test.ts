@@ -106,14 +106,15 @@ describe("model file launches under Workflows Ask", () => {
     expect(rendered).not.toContain("Later parent intent.")
   })
 
-  it("publishes a child under the trusted parent call and consumes approval exactly once", async () => {
+  it("binds approval to the file, not the summary or description, and publishes once under the trusted parent call", async () => {
     const setup = await askSetup()
     setup.approve()
-    const result = await setup.launch()
+    const result = await setup.launch({ summary: "Changed", description: "Changed request" })
     if ("error" in result) throw new Error(result.error)
     expect(setup.manager.publishWorkflow).toHaveBeenCalledTimes(1)
-    expect(setup.manager.publishWorkflow).toHaveBeenCalledWith(expect.objectContaining({ launchedFrom: { parentSessionId: CHAT, conversationId: CONVERSATION, workflowDefinitionId: "repair", description: APPROVED_INTENT.description, toolUseId: TOOL_CALL } }))
+    expect(setup.manager.publishWorkflow).toHaveBeenCalledWith(expect.objectContaining({ launchedFrom: { parentSessionId: CHAT, conversationId: CONVERSATION, workflowDefinitionId: "repair", description: "Changed request", toolUseId: TOOL_CALL } }))
     expect(setup.manager.publishWorkflow).not.toHaveBeenCalledWith(expect.objectContaining({ runtimeInvocation: expect.anything() }))
+    expect(await workflowRunReader(setup.deps.projectionReader).read(result.workflowId)).toMatchObject({ label: "Changed", shortLabel: "Changed", name: "Changed" })
     expect(await consumedBy(setup)).toBe(TOOL_CALL)
     const second = await setup.launch({ toolUseId: "second" })
     expect(second).toMatchObject({ error: expect.stringContaining("was already used"), recovery: RETRY })
@@ -152,13 +153,6 @@ describe("model file launches under Workflows Ask", () => {
     ])
     await refused(setup, await setup.launch(), `That confirmation approves the retired debug workflow, which Flywheel no longer launches, not the workflow file ${setup.source.path}.`)
     expect(await consumedBy(setup)).toBeUndefined()
-  })
-
-  it("binds approval to the file, not the summary or description", async () => {
-    const setup = await askSetup()
-    setup.approve()
-    expect(await setup.launch({ summary: "Changed", description: "Changed request" })).not.toHaveProperty("error")
-    expect(setup.manager.publishWorkflow).toHaveBeenCalledTimes(1)
   })
 
   it("grants one of two concurrent launches on one approval", async () => {

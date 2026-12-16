@@ -6,7 +6,7 @@ import { recordedQuery, runtimeDispatch, runtimeQuery } from "../../../../../../
 import { createModalStack } from "../../../../../../../src/tui/components/modal-stack.js"
 import { useModelModal } from "../../../../../../../src/tui/hooks/overlays/modals/model/use-model-modal.js"
 
-function harness(roleId = "chat") {
+function harness(roleId: string) {
   const queries: string[] = []
   const saves: FrontendMutation[] = []
   const modals = createModalStack()
@@ -47,22 +47,15 @@ function harness(roleId = "chat") {
 }
 
 describe("model modal global defaults", () => {
-  test("does not query global defaults during render", () => {
-    createRoot((dispose) => {
-      const { hook, queries } = harness()
-      expect(hook.modelModalState().loading).toBe(false)
-      expect(queries).toEqual([])
-      dispose()
-    })
-  })
-
   test.each(["chat", "workflow-agent", "brief.plan.at.worker"])("replaces a broken %s setting with honest scope", async (roleId) => {
     let dispose = () => {}
-    const { hook, saves, modals, toasts } = createRoot((cleanup) => {
+    const { hook, queries, saves, modals, toasts } = createRoot((cleanup) => {
       dispose = cleanup
       return harness(roleId)
     })
     try {
+      expect(hook.modelModalState().loading).toBe(false)
+      expect(queries).toEqual([])
       const record = roleId === "brief.plan.at.worker"
       if (record) await hook.openActiveModelPicker({ sessionId: "session-a", slot: { kind: "role", roleId }, label: "Plan" })
       else {

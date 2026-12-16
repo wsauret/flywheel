@@ -64,29 +64,23 @@ describe("Settings capability rows", () => {
     })
   })
 
-  it("shows a module row that describes the browser only in the browser, beside its module's own row", () => {
-    createRoot((dispose) => {
-      const { modal } = createModal({ runtime: moduleRuntime({ capabilities: ["project-notifications"] }) })
-      modal.openSettingsModal()
-      const ids = rowIds(modal)
-      expect(ids).toContain("project-notifications")
-      expect(ids).not.toContain("project-notifications:notificationsDesktop")
-      dispose()
-    })
-  })
-
-  it("derives every capability row and its order from protocol metadata", () => {
+  it("shows one cycle per capability, only the current preset and no browser-only controls", () => {
     clearMocks()
     createRoot((dispose) => {
       const { modal } = createModal()
       modal.openSettingsModal()
 
       const ids = rowIds(modal)
+      expect(ids).toContain("project-notifications")
+      expect(ids).not.toContain("project-notifications:notificationsDesktop")
       const capabilityIds = ids.filter((id) => CAPABILITY_ROW_IDS.includes(id))
       expect(capabilityIds.toSorted()).toEqual([...CAPABILITY_ROW_IDS].toSorted())
       for (const id of CAPABILITY_ROW_IDS) expect(rowOf(modal, id).kind).toBe("cycle")
       expect(rowOf(modal, PRESET_ROW_ID).kind).toBe("single-select")
       expect(ids.filter((id) => id === PRESET_ROW_ID)).toEqual([PRESET_ROW_ID])
+      for (const retired of ["workflow-confirmation", "learning-reviews", "features-custom", "features-minimal", "features-full"]) {
+        expect(ids).not.toContain(retired)
+      }
       dispose()
     })
   })
@@ -131,28 +125,15 @@ describe("Settings capability rows", () => {
     }
   })
 
-  it("states no row of the retired confirmation and Learning Reviews settings", () => {
-    clearMocks()
-    createRoot((dispose) => {
-      const { modal } = createModal()
-      modal.openSettingsModal()
-
-      const ids = rowIds(modal)
-      for (const retired of ["workflow-confirmation", "learning-reviews", "features-custom", "features-minimal", "features-full"]) {
-        expect(ids).not.toContain(retired)
-      }
-      dispose()
-    })
-  })
-
-  it("creates no capability rows before protocol metadata arrives", () => {
+  it("adds capability rows on hydration and follows external changes without writing", () => {
     clearMocks()
     createRoot((dispose) => {
       const runtime = moduleRuntime({ capabilities: ["skills"], hydrated: false })
       const { modal } = createModal({ runtime })
       modal.openSettingsModal()
 
-      for (const id of [...CAPABILITY_ROW_IDS, PRESET_ROW_ID]) expect(rowIds(modal)).not.toContain(id)
+      const initial = rowIds(modal)
+      for (const id of [...CAPABILITY_ROW_IDS, PRESET_ROW_ID]) expect(initial).not.toContain(id)
       expect(runtime.capabilities.setModule).not.toHaveBeenCalled()
 
       runtime.hydrate()
@@ -161,21 +142,7 @@ describe("Settings capability rows", () => {
       expect(valueOf(modal, "learning")).toBe("NO")
       expect(rowOf(modal, "learning").unavailableReason?.()).toBeUndefined()
       expect(rowOf(modal, "learning").lockedReason?.()).toBeUndefined()
-      dispose()
-    })
-  })
-
-  it("reads every row from the runtime publication, including an external replacement", async () => {
-    clearMocks()
-    await createRoot(async (dispose) => {
-      const runtime = moduleRuntime({ capabilities: ["skills"] })
-      const { modal } = createModal({ runtime })
-      modal.openSettingsModal()
-      await flush()
-
       expect(valueOf(modal, "workflow-mode")).toBe("Off")
-      expect(valueOf(modal, "learning")).toBe("NO")
-
       runtime.replace(["workflows", "skills", "learning"])
 
       expect(valueOf(modal, "workflow-mode")).toBe("Ask first")
@@ -328,6 +295,7 @@ describe("Settings capability rows", () => {
       expect(runtime.capabilities.setModules).toHaveBeenCalledTimes(2)
       expect(runtime.capabilities.setModules).toHaveBeenLastCalledWith("minimal", { moduleIds: DEFAULT_MODULE_IDS, requireWorkflowConfirmation: false, descriptorIdentity: moduleDescriptorIdentity(DEFAULT_MODULE_IDS, false) })
       expect(valueOf(modal, PRESET_ROW_ID)).toBe("Minimal")
+      expect(runtime.confirmationRequired()).toBe(false)
       for (const id of BINARY_MODULE_IDS) expect(["NO", "Off"]).toContain(valueOf(modal, id))
       expect(valueOf(modal, "workflow-mode")).toBe("Off")
 
@@ -348,7 +316,7 @@ describe("Settings capability rows", () => {
       // Every default module with Workflows at ASK is not the Full preset: Full
       // is that set with Workflows On.
       const runtime = moduleRuntime({ confirmationRequired: true })
-      const { modal, modals } = createModal({ runtime })
+      const { modal } = createModal({ runtime })
       modal.openSettingsModal()
       await flush()
       expect(valueOf(modal, "workflow-mode")).toBe("Ask first")
@@ -363,15 +331,6 @@ describe("Settings capability rows", () => {
       expect(valueOf(modal, "workflow-mode")).toBe("On")
       expect(valueOf(modal, PRESET_ROW_ID)).toBe("Full")
 
-      // Minimal is Workflows OFF; the ON preference that Full wrote survives it.
-      activate(modal, PRESET_ROW_ID)
-      modal.selectSettingsOption(1)
-      modals.input({ name: "left" })
-      modals.input({ name: "return" })
-      await flush()
-      expect(runtime.capabilities.setModules).toHaveBeenLastCalledWith("minimal", { moduleIds: DEFAULT_MODULE_IDS, requireWorkflowConfirmation: false, descriptorIdentity: moduleDescriptorIdentity(DEFAULT_MODULE_IDS, false) })
-      expect(runtime.confirmationRequired()).toBe(false)
-      expect(valueOf(modal, PRESET_ROW_ID)).toBe("Minimal")
       dispose()
     })
   })

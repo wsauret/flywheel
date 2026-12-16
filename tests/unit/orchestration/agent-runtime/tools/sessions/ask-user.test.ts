@@ -64,10 +64,11 @@ describe("ask_user tool", () => {
     expect(tool.description).not.toContain("the next step is ambiguous");
     expect(tool.description).toContain("This call blocks: your turn stops until the user answers, and the user can be away for a long time. Only work that already runs in the background continues. So ask only when you cannot continue without the answer, and ask last: first finish all other work that does not depend on the answer, or start it in the background when it runs long. Do not ask about a small or reversible choice: decide it, continue, and report the choice in your final message.");
   });
-  it("normalizes a single question with options into a question entry", () => {
+
+  it("normalizes a single question with option descriptions and both recommendation forms", () => {
     const normalized = normalizeAskUserInput({
       question: "Which mode?",
-      options: [{ label: "Fast" }, { label: "Safe", description: "Run the full checks." }],
+      options: ["Manual", "Fast (Recommended)", { label: "Safe", recommended: true, description: "Run the full checks." }],
     });
 
     expect(normalized).toEqual({
@@ -76,8 +77,9 @@ describe("ask_user tool", () => {
         {
           question: "Which mode?",
           choices: [
-            { kind: "option", choiceId: "choice-1", label: "Fast" },
-            { kind: "option", choiceId: "choice-2", label: "Safe", description: "Run the full checks." },
+            { kind: "option", choiceId: "choice-1", label: "Manual" },
+            { kind: "option", choiceId: "choice-2", label: "Fast", recommended: true },
+            { kind: "option", choiceId: "choice-3", label: "Safe", recommended: true, description: "Run the full checks." },
             { kind: "freeform", label: "Other" },
           ],
           multiSelect: false,
@@ -104,41 +106,19 @@ describe("ask_user tool", () => {
     expect(projector.getBlocks()[1]).toMatchObject({ kind: "question", toolUseId: "tool_question" });
   });
 
-  it("lifts (Recommended) suffix into a flag and accepts an explicit recommended bool", () => {
-    const normalized = normalizeAskUserInput({
-      question: "Pick one",
-      options: ["Manual", "Auto (Recommended)", { label: "Hybrid", recommended: true }],
-    });
-
-    expect(normalized.success && normalized.questions[0]?.choices).toEqual([
-      { kind: "option", choiceId: "choice-1", label: "Manual" },
-      { kind: "option", choiceId: "choice-2", label: "Auto", recommended: true },
-      { kind: "option", choiceId: "choice-3", label: "Hybrid", recommended: true },
-      { kind: "freeform", label: "Other" },
-    ]);
-  });
-
-  it("elides an over-long header instead of rejecting the call", () => {
+  it("elides long headers by code point and preserves short ones", () => {
     const normalized = normalizeAskUserInput({
       questions: [
-        { question: "Route?", header: "Implementation", options: [{ label: "A" }] },
+        { question: "Route?", header: "aaaaaaaaaa\u{1F600}bb", options: [{ label: "A" }] },
         { question: "Keep?", header: "Layout", options: [{ label: "B" }] },
       ],
     });
 
-    expect(normalized.success && normalized.questions[0]?.header).toBe("Implementat\u2026");
+    expect(normalized.success && normalized.questions[0]?.header).toBe("aaaaaaaaaa\u{1F600}\u2026");
     expect(normalized.success && normalized.questions[1]?.header).toBe("Layout");
   });
 
-  it("elides an over-long header without splitting a surrogate pair", () => {
-    const normalized = normalizeAskUserInput({
-      questions: [{ question: "Pick?", header: "aaaaaaaaaa\u{1F600}bb", options: [{ label: "A" }] }],
-    });
-
-    expect(normalized.success && normalized.questions[0]?.header).toBe("aaaaaaaaaa\u{1F600}\u2026");
-  });
-
-  it("waits for the controller and returns the selected answers to the model", async () => {
+  it("accepts question context without visible turn text and returns the selected answer", async () => {
     const controller: AskUserController = {
       ask: async () => ({ kind: "answered", answers: { "Which mode?": { kind: "choice", selections: [{ choiceId: "choice-2" }], text: "Safe" } } }),
       answerQuestion: () => {},
@@ -147,10 +127,12 @@ describe("ask_user tool", () => {
     };
     const tool = createAskUserTool(controller, {});
 
+    const context = makeContext();
+    context.turnHasVisibleText = () => false;
     const result = await executePreparedTool(prepareToolCall({ id: "ask", name: "ask_user", input: {
       question: "Which mode?", context: "Choose a mode.",
       options: ["Fast", "Safe"],
-    } }, new Map([[tool.name, tool]]), admitEveryTool), makeContext());
+    } }, new Map([[tool.name, tool]]), admitEveryTool), context);
 
     expect(result).toEqual({
       content: "Note: string options were read as option labels.\nUser answered:\n- Which mode?: Safe",
@@ -251,19 +233,6 @@ describe("ask_user tool", () => {
       expect(recorded).toEqual([]);
     });
 
-    it("accepts a plain question carrying a context field when the turn has no visible text", async () => {
-      const tool = createAskUserTool(makeController(), {});
-      const context = makeContext();
-      context.turnHasVisibleText = () => false;
-
-      const result = await tool.execute(
-        { question: "Continue?", options: ["Yes"], context: "Two migration paths are possible; the choice changes the rollout." },
-        context,
-      );
-
-      expect(result).toEqual({ content: "User answered:\n- Continue?: Yes", outcome: "ok" });
-    });
-
     it("rejects a blank context like a missing one", async () => {
       const tool = createAskUserTool(makeController(), {});
       const context = makeContext();
@@ -272,6 +241,7 @@ describe("ask_user tool", () => {
       const result = await tool.execute({ question: "Continue?", options: ["Yes"], context: "   " }, context);
 
       expect(result.outcome).toBe("error");
+      expect(result.content).toContain("no visible reply text");
     });
 
     it("rejects the retired global proposal decision without asking", async () => {
@@ -321,25 +291,9 @@ describe("ask_user tool", () => {
       };
     }
 
-    it("passes the writer-composed decision question to the controller for rendering", async () => {
+    it("shows and records the resolved workflow and returns its confirmation with context alone", async () => {
       let asked: QuestionEntry[] = [];
       const tool = createAskUserTool(makeController(undefined, (questions) => { asked = questions; }), { workflowLaunch: resolveTarget });
-
-      const result = await tool.execute({ decision: { workflow_launch: { source: { kind: "path", path: FILE } } } }, makeContext());
-
-      expect(result.outcome).toBe("ok");
-      expect(asked).toHaveLength(1)
-      expect(asked[0]?.question).toBe("Launch the Survey workflow?");
-      expect(asked[0]?.multiSelect).toBe(false);
-      expect(asked[0]?.choices.map((choice) => choice.kind === "option" ? choice.choiceId : choice.kind)).toEqual([
-        "approve",
-        "inline",
-        "freeform",
-      ]);
-    });
-
-    it("advertises only the source and binds the source-only decision it records", async () => {
-      const tool = createAskUserTool(makeController(), { workflowLaunch: resolveTarget });
 
       const decision = asRecord(asRecord(tool.inputSchema.properties)?.decision);
       const launchField = asRecord(asRecord(decision?.properties)?.workflow_launch);
@@ -350,20 +304,27 @@ describe("ask_user tool", () => {
       const recorded: SessionFact[] = [];
       const context = makeContext();
       context.sessionEventWriter = recordingWriter(recorded);
-
-      const result = await tool.execute({ decision: { workflow_launch: { source: { kind: "path", path: FILE } } } }, context);
+      context.turnHasVisibleText = () => false;
+      const result = await tool.execute({
+        decision: { workflow_launch: { source: { kind: "path", path: "scratch/workflows/survey.workflow.yaml" } } },
+        context: "This approval starts the Survey workflow.",
+      }, context);
 
       expect(result.outcome).toBe("ok");
       expect(result.content).toContain("Confirmation id for this decision: tool_question");
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toMatchObject({ question: "Launch the Survey workflow?", multiSelect: false });
+      expect(asked[0]?.choices).toEqual([
+        { kind: "option", choiceId: "approve", label: "Start the Survey workflow", description: `Run the workflow file ${FILE}: Survey the routes.` },
+        { kind: "option", choiceId: "inline", label: "Do the work inline", description: "Do not start the workflow file, and do the work in this chat." },
+        { kind: "freeform", label: "Other" },
+      ]);
       const fact = recorded[0];
-      if (typeof fact !== "object" || fact === null || !("payload" in fact)) throw new Error("expected recorded fact payload");
-      const payload = fact.payload;
-      if (typeof payload !== "object" || payload === null || !("request" in payload) || !("decision" in payload)) throw new Error("expected question fact");
-      const request = payload.request;
-      if (!Array.isArray(request)) throw new Error("expected question request array");
-      // The question is short and writer-owned: no summary or description bytes.
-      expect(request[0]?.question).toBe("Launch the Survey workflow?");
-      expect(payload.decision).toEqual({
+      if (!fact) throw new Error("ask_user recorded no request");
+      const parsed = parseAgentInputFact(fact);
+      if (parsed.type !== "agent_input.requested") throw new Error("expected question request");
+      expect(parsed.payload.request[0]?.question).toBe("Launch the Survey workflow?");
+      expect(parsed.payload.decision).toEqual({
         kind: "workflow_launch",
         source: { kind: "path", path: FILE, definitionSha256: FILE_HASH },
         question: "Launch the Survey workflow?",
@@ -388,23 +349,6 @@ describe("ask_user tool", () => {
         expect(result.content).not.toContain("Confirmation id");
         expect(result.content).not.toContain("tool_question");
       }
-    });
-
-    it("asks about a workflow file by its path and binds the path and the definition hash that the question showed", async () => {
-      let asked: QuestionEntry[] = [];
-      const recorded: SessionFact[] = [];
-      const context = makeContext();
-      context.sessionEventWriter = recordingWriter(recorded);
-      const tool = createAskUserTool(makeController(undefined, (questions) => { asked = questions; }), { workflowLaunch: resolveTarget });
-
-      await tool.execute({ decision: { workflow_launch: { source: { kind: "path", path: "scratch/workflows/survey.workflow.yaml" } } } }, context);
-
-      expect(asked[0]?.choices).toEqual([
-        { kind: "option", choiceId: "approve", label: "Start the Survey workflow", description: `Run the workflow file ${FILE}: Survey the routes.` },
-        { kind: "option", choiceId: "inline", label: "Do the work inline", description: "Do not start the workflow file, and do the work in this chat." },
-        { kind: "freeform", label: "Other" },
-      ]);
-      expect(recorded[0]).toMatchObject({ payload: { decision: { kind: "workflow_launch", source: { kind: "path", path: FILE, definitionSha256: FILE_HASH } } } });
     });
 
     it("refuses a source that lacks the field its kind requires before asking anything", async () => {
@@ -455,19 +399,6 @@ describe("ask_user tool", () => {
       expect(result.outcome).toBe("error");
       expect(result.content).toContain("no visible reply text");
       expect(asked).toBe(false);
-    });
-
-    it("asks a launch approval carrying a context field when the turn has no visible text", async () => {
-      const tool = createAskUserTool(makeController(), { workflowLaunch: resolveTarget });
-      const context = makeContext();
-      context.turnHasVisibleText = () => false;
-
-      const result = await tool.execute({
-        decision: { workflow_launch: { source: { kind: "path", path: FILE } } },
-        context: "This approval starts the Survey workflow.",
-      }, context);
-
-      expect(result.outcome).toBe("ok");
     });
 
     it("settles a recorded named approval with a retirement notice and no confirmation id", () => {
@@ -550,7 +481,6 @@ describe("ask_user tool", () => {
     });
 
     const imageInputs: [string, { [field: string]: unknown }][] = [
-      ["an option image", { question: "Apply?", options: [{ label: "Yes", image: "mockup.png" }] }],
       ["a top-level image beside text-only questions", { image: "mockup.png", questions: [{ question: "Apply?", options: [{ label: "Yes" }] }] }],
       ["a top-level option image beside text-only questions", { options: [{ label: "Yes", image: "mockup.png" }], questions: [{ question: "Apply?", options: [{ label: "Yes" }] }] }],
       ["an image inside questions", { questions: [{ question: "Apply?", options: [{ label: "Yes", image: "mockup.png" }] }] }],

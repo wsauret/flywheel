@@ -77,7 +77,6 @@ describe("Log global sink", () => {
     } finally {
       if (configured === undefined) delete process.env.FLYWHEEL_LOG_LEVEL
       else process.env.FLYWHEEL_LOG_LEVEL = configured
-      await Log.init({ dir: makeTmpDir(), level: "INFO" })
     }
   })
 
@@ -91,22 +90,6 @@ describe("Log global sink", () => {
     DebugLog.record({ type: "model.stream.event_observed", payload: { requestId: "r1", sequence: 1 } })
     await DebugLog.close()
     expect(listDebugLogFiles(resolveDebugLogDirectory(baseDir))).toEqual([])
-  })
-
-  it("awaits pending global log writes when closing", async () => {
-    const baseDir = makeTmpDir()
-    await Log.init({ dir: baseDir })
-
-    Log.create({ service: "global-log-close" }).error("final headless config error")
-    await Log.closeGlobal()
-
-    const logDir = path.join(baseDir, ".flywheel", "log")
-    const files = fs.readdirSync(logDir).filter((file) => file.endsWith(".jsonl"))
-    expect(files).toHaveLength(1)
-    const records = [...scanDebugLogFiles([path.join(logDir, files[0]!)])]
-    expect(records).toHaveLength(1)
-    expect(records[0]!.type).toBe("log.error")
-    expect(records[0]!.payload).toEqual({ service: "global-log-close", message: "final headless config error" })
   })
 
   it("creates private log directories and files", async () => {

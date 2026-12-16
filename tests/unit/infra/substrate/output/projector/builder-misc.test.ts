@@ -2,15 +2,6 @@ import { describe, it, expect, beforeEach } from "bun:test";
 import { StructuredOutputBuilder } from "../../../../../../src/infra/substrate/output/projector/structured-output-builder";
 import type { AnyBlock } from "../../../../../../src/infra/substrate/events/output-blocks";
 
-function isBlockOfKind<K extends AnyBlock["kind"]>(block: AnyBlock | undefined, kind: K): block is Extract<AnyBlock, { kind: K }> {
-  return block?.kind === kind;
-}
-
-function blockOfKind<K extends AnyBlock["kind"]>(block: AnyBlock | undefined, kind: K): Extract<AnyBlock, { kind: K }> {
-  if (!isBlockOfKind(block, kind)) throw new Error(`Expected ${kind} block, got ${block?.kind ?? "missing"}`);
-  return block;
-}
-
 describe("StructuredOutputBuilder — misc", () => {
   let builder: StructuredOutputBuilder;
 
@@ -19,8 +10,8 @@ describe("StructuredOutputBuilder — misc", () => {
   });
 
   describe("resetTracking", () => {
-    it("clears agent tracking so new agents get fresh indices", () => {
-      const now = Date.now();
+    it("starts fresh agent and text rows after reset", () => {
+      const now = 1000;
       builder.startAgent("agent-1", { containerKind: "subagent", label: "Explore", description: "Searching" }, now, "tu-agent-1");
       builder.pushText("agent output", now + 100, "text-1");
       builder.completeAgent("agent-1", 200);
@@ -30,44 +21,27 @@ describe("StructuredOutputBuilder — misc", () => {
       // Starting a new agent with the same ID should create a new block,
       // not try to append to the old one
       builder.startAgent("agent-1", { containerKind: "subagent", label: "Explore", description: "Searching again" }, now + 300, "tu-agent-1");
-      builder.pushText("new agent output", now + 400, "text-2");
+      builder.pushText("new agent output", now + 400, "text-1");
       builder.completeAgent("agent-1", 200);
 
-      const blocks = builder.getBlocks();
-      const agentBlocks = blocks.filter((b) => b.kind === "agentGroup");
-      expect(agentBlocks).toHaveLength(2);
-    });
-
-    it("new text after resetTracking creates a fresh keyed block", () => {
-      const now = Date.now();
-      builder.pushText("before reset\n", now, "text-1");
-      builder.resetTracking();
-      builder.pushText("after reset\n", now + 100, "text-2");
-
-      const blocks = builder.getBlocks();
-      const textBlocks = blocks.filter((b) => b.kind === "text");
-      expect(textBlocks).toHaveLength(2);
-      expect((blockOfKind(textBlocks[0], "text")).content).toContain("before reset");
-      expect((blockOfKind(textBlocks[1], "text")).content).toContain("after reset");
+      expect(builder.getBlocks()).toMatchObject([
+        { kind: "agentGroup", description: "Searching", status: "completed" },
+        { kind: "text", content: "agent output" },
+        { kind: "agentGroup", description: "Searching again", status: "completed" },
+        { kind: "text", content: "new agent output" },
+      ]);
     });
   });
 
   describe("getBlocks live array", () => {
-    it("returns the same live array across reads and mutations", () => {
-      builder.pushText("hello", Date.now(), "text-1");
-      const blocks1 = builder.getBlocks();
-      builder.pushText(" world", Date.now(), "text-1");
-      const blocks2 = builder.getBlocks();
-      expect(blocks2).toBe(blocks1);
-      expect((blockOfKind(blocks2[0], "text")).content).toBe("hello world");
-    });
-
-    it("replaces element references on mutation so consumers diff by identity", () => {
-      builder.pushText("hello", Date.now(), "text-1");
-      const el1 = builder.getBlocks()[0];
-      builder.pushText(" world", Date.now(), "text-1");
-      const el2 = builder.getBlocks()[0];
-      expect(el2).not.toBe(el1);
+    it("keeps the live array but replaces a changed row", () => {
+      builder.pushText("hello", 1, "text-1");
+      const blocks = builder.getBlocks();
+      const original = blocks[0];
+      builder.pushText(" world", 2, "text-1");
+      expect(builder.getBlocks()).toBe(blocks);
+      expect(blocks[0]).not.toBe(original);
+      expect(blocks[0]).toMatchObject({ kind: "text", content: "hello world" });
     });
   });
 

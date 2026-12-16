@@ -1,5 +1,7 @@
-import { afterEach, describe, expect, it, mock } from "bun:test"
-import { FIXTURE_WORKFLOW_ID } from "../../../helpers/project-definitions.js"
+import { afterEach, describe, expect, it } from "bun:test"
+import { fixtureDefinitions, FIXTURE_WORKFLOW_ID } from "../../../helpers/project-definitions.js"
+import { readWorkflowControl } from "../../../../src/workflows/vm/recovery/recovery-fold.js"
+import { renderSkillContext } from "../../../../src/workflows/skills/skill-render.js"
 import { loadQueueSnapshotFromReader } from "../../../../src/workflows/vm/recovery/workflow-view.js"
 import { mkdtempSync, realpathSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -12,7 +14,7 @@ import { readRunDefinitionLineage } from "../../../../src/workflows/run/definiti
 import { hashContent } from "../../../../src/workflows/provenance/definition-hash.js"
 import { readStoredSession } from "../session/_session-metadata-test-helpers.js"
 import { seedModelWorkflowCall } from "./_workflow-progress-fixtures.js"
-import { cleanupProjectRoots, trackProjectRoot, trackEventStore, createDeps, fixtureSource, until, createMockSessionStore } from "./_workflow-controller-fixtures.js"
+import { cleanupProjectRoots, trackProjectRoot, trackEventStore, createDeps, fixtureSource } from "./_workflow-controller-fixtures.js"
 import { createWorkflowController } from "../../../../src/orchestration/workflow-host/lifecycle/controller.js"
 import { createMockWorkflowHosts } from "./_workflow-host-fixtures.js"
 import { createWorkflowRunReader } from "../../../../src/orchestration/modules/workflows/runs/run-record.js"
@@ -46,12 +48,11 @@ afterEach(() => {
 // SessionManager (durable SQLite metadata) and observe disk state so that
 // queue projection presence vs absence reflects the published boundary.
 describe("startWorkflow atomic publish", () => {
-  it("publishes run settings, parent binding, lineage, and queue creation in one SQLite batch", async () => {
+  it("publishes run settings, parent binding, lineage, and queue in one SQLite batch that survives host start failure", async () => {
     const projectRoot = realpathSync(mkdtempSync(join(tmpdir(), "flywheel-atomic-transaction-")))
     trackProjectRoot(projectRoot)
     let store: LocalSqliteEventStore | undefined
     try {
-      const sessionStore = createMockSessionStore()
       store = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectRoot)))
       const parentManager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
       const parentId = await parentManager.createChat({ name: "Chat", authProfileId: "default" })
@@ -62,12 +63,25 @@ describe("startWorkflow atomic publish", () => {
       const writer = observingWriter(store, batches)
       const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store, writer })
       await manager.listMetadata()
-      const result = await createWorkflowController(createDeps({ sessionStore, manager, projectRoot, eventWriter: writer }))
+      const hosts = createMockWorkflowHosts()
+      const failure = Promise.withResolvers<{ id: string; message: string }>()
+      let batchesAtStart: string[][] = []
+      hosts.start = async () => {
+        // Failure reconciliation writes a separate result for the parent.
+        batchesAtStart = batches.slice()
+        throw new Error("runner boom")
+      }
+      const result = await createWorkflowController(createDeps({
+        manager, projectRoot, eventWriter: writer, workflowHosts: hosts,
+        onRunnerError: (id, message) => failure.resolve({ id, message }),
+      }))
         .startWorkflow({ source: fixtureSource({ projectRoot }, parentId), description: "x", origin: origin(parentId, parent.conversationId) })
       if ("error" in result) throw new Error(result.error)
+      expect(await failure.promise).toEqual({ id: result.workflowId, message: "runner boom" })
 
-      expect(batches).toHaveLength(1)
-      expect(batches[0]).toEqual(expect.arrayContaining([
+      expect(batchesAtStart).toHaveLength(1)
+      const published = batchesAtStart[0] ?? []
+      expect(published).toEqual(expect.arrayContaining([
         "workflow.run.registered",
         "definition.loaded",
         "definition.hash_recorded",
@@ -76,7 +90,6 @@ describe("startWorkflow atomic publish", () => {
         "workflow.control.initialized",
         "queue.created",
       ]))
-      const published = batches[0] ?? []
       const compiled = published.indexOf("workflow.compiled")
       const seeded = published.indexOf("context.input.seeded")
       const initialized = published.indexOf("workflow.control.initialized")
@@ -86,6 +99,7 @@ describe("startWorkflow atomic publish", () => {
       expect(initialized).toBeLessThan(queued)
       const reader = createWorkflowRunReader(asAsyncEventReadSurface(store))
       expect((await readStoredSession(parentId, projectRoot))?.childSessionIds ?? []).toEqual([])
+      expect(await readStoredSession(result.workflowId, projectRoot)).toBeNull()
       expect(await reader.read(result.workflowId)).toMatchObject({ launchedFrom: { parentSessionId: parentId }, roleAssignments: expect.any(Object) })
       const catalog = (await manager.listMetadata()).sessions
       expect(catalog.some(({ id }) => id === result.workflowId)).toBe(false)
@@ -103,7 +117,14 @@ describe("startWorkflow atomic publish", () => {
       expect(lineage.definitions["agent:investigate"]).toBeDefined()
       expect(lineage.definitions["agent:fix"]).toBeDefined()
       expect(lineage.definitions["agent:verify"]).toBeDefined()
-      expect(lineage.definitions["skill:root-cause-analysis"]).toBeDefined()
+      const { definitionIdentity } = await readWorkflowControl(asAsyncEventReadSurface(store), result.workflowId)
+      const skills = fixtureDefinitions().skills().skills
+      for (const id of ["root-cause-analysis", "test-driven-development", "verification"]) {
+        const skill = skills.get(id)
+        if (!skill) throw new Error(`bundled package not installed: ${id}`)
+        expect(lineage.definitions[`skill:${id}`]).toBeDefined()
+        expect(definitionIdentity.skills).toContainEqual(expect.objectContaining({ skillId: id, sha256: hashContent(renderSkillContext(skill)).sha256 }))
+      }
     } finally {
       store?.close()
       // Removal is the shared cleanup's: it closes every tracked store first.
@@ -115,7 +136,6 @@ describe("startWorkflow atomic publish", () => {
     trackProjectRoot(projectRoot)
     let store: LocalSqliteEventStore | undefined
     try {
-      const sessionStore = createMockSessionStore()
       store = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectRoot)))
       const parentManager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
       const parentId = await parentManager.createChat({ name: "Chat", authProfileId: "default" })
@@ -133,7 +153,7 @@ describe("startWorkflow atomic publish", () => {
       const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store, writer })
 
       const hosts = createMockWorkflowHosts()
-      const result = await createWorkflowController(createDeps({ sessionStore, manager, projectRoot, eventWriter: writer, workflowHosts: hosts }))
+      const result = await createWorkflowController(createDeps({ manager, projectRoot, eventWriter: writer, workflowHosts: hosts }))
         .startWorkflow({ source: fixtureSource({ projectRoot }, parentId), description: "x", origin: origin(parentId, parent.conversationId) })
 
       expect(result).toEqual({ error: "Workflow publish error: launch batch boom" })
@@ -143,35 +163,6 @@ describe("startWorkflow atomic publish", () => {
       expect(store.read({ aggregateId: `workflow:${childId}` })).toEqual([])
       expect((await readStoredSession(parentId, projectRoot))?.childSessionIds ?? []).toEqual([])
       expect(hosts._startCalls).toHaveLength(0)
-    } finally {
-      store?.close()
-      // Removal is the shared cleanup's: it closes every tracked store first.
-    }
-  })
-
-  it("retains the published run and parent binding when the workflow host cannot start", async () => {
-    const projectRoot = realpathSync(mkdtempSync(join(tmpdir(), "flywheel-atomic-start-fail-")))
-    trackProjectRoot(projectRoot)
-    let store: LocalSqliteEventStore | undefined
-    try {
-      const sessionStore = createMockSessionStore()
-      const hosts = createMockWorkflowHosts()
-      hosts.start = mock(async (): Promise<string> => { throw new Error("runner boom") })
-      const onRunnerError = mock(async () => {})
-      store = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectRoot)))
-      const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
-      const parentId = await manager.createChat({ name: "Chat", authProfileId: "default" })
-      const parent = await manager.read(parentId)
-      if (parent?.kind !== "chat") throw new Error("expected parent chat")
-      await seedModelWorkflowCall({ eventWriter: asAsyncEventWriter(store) }, parentId, "tool-1", "x")
-      const result = await createWorkflowController(createDeps({ sessionStore, manager, projectRoot, onRunnerError, workflowHosts: hosts })).startWorkflow({ source: fixtureSource({ projectRoot }, parentId), description: "x", origin: origin(parentId, parent.conversationId) })
-      if ("error" in result) throw new Error(result.error)
-      await until(() => onRunnerError.mock.calls.length > 0, "the start failure")
-      expect(onRunnerError).toHaveBeenCalledWith(result.workflowId, "runner boom")
-      expect((await readStoredSession(parentId, projectRoot))?.childSessionIds ?? []).toEqual([])
-      expect(await createWorkflowRunReader(asAsyncEventReadSurface(store)).read(result.workflowId)).toMatchObject({ launchedFrom: { parentSessionId: parentId } })
-      expect(await readStoredSession(result.workflowId, projectRoot)).toBeNull()
-      expect(await loadQueueSnapshotFromReader(asAsyncEventReadSurface(store), result.workflowId)).not.toBeNull()
     } finally {
       store?.close()
       // Removal is the shared cleanup's: it closes every tracked store first.

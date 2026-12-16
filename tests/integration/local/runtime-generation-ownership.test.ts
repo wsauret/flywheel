@@ -2,7 +2,6 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { Schema } from "effect"
 
 import { createCliLauncher } from "../../../src/cli/account-service/runtime-launch.js"
-import { guardianCommand } from "../../../src/infra/process-supervisor.js"
 import { serveOwnedProcessBridge } from "../../../src/infra/owned-process-bridge.js"
 import { ownedProcessBackend } from "../../../src/infra/supervision/launch/owned-subprocess-backend.js"
 import { createRealProcessFixture, processAlive, type RealProcessFixture } from "../../helpers/real-process-fixture.js"
@@ -34,50 +33,39 @@ afterEach(() => {
 })
 
 describe("the command launcher context", () => {
-  test("this CLI entry serves the guardian role it spawns itself as", async () => {
-    const command = guardianCommand()
-    const scratch = fixture("generation-guardian")
-    const launcher = await createCliLauncher()
-
-    try {
-      const owned = await launcher.scope.spawnOwned(payloadThatRunsForever())
-      scratch.guard(owned.pid)
-
-      expect(command.at(-1)).toBe("--internal-role=guardian")
-      expect(processAlive(owned.pid)).toBe(true)
-    } finally {
-      await launcher.dispose()
-    }
-  }, 30_000)
-
   test("closing the context ends every container its generations still hold", async () => {
     const scratch = fixture("generation-context-close")
     const launcher = await createCliLauncher()
     const generation = launcher.scope.open()
 
-    const direct = await launcher.scope.spawnOwned(payloadThatRunsForever())
-    const nested = await generation.spawnOwned(payloadThatRunsForever())
-    scratch.guard(direct.pid)
-    scratch.guard(nested.pid)
+    let direct: number
+    let nested: number
+    try {
+      direct = scratch.guard((await launcher.scope.spawnOwned(payloadThatRunsForever())).pid)
+      nested = scratch.guard((await generation.spawnOwned(payloadThatRunsForever())).pid)
+      expect(processAlive(direct)).toBe(true)
+      expect(processAlive(nested)).toBe(true)
+    } finally {
+      await launcher.dispose()
+    }
 
-    await launcher.dispose()
-    await scratch.waitForGone(direct.pid, 15_000)
-    await scratch.waitForGone(nested.pid, 15_000)
-
-    expect(processAlive(direct.pid)).toBe(false)
-    expect(processAlive(nested.pid)).toBe(false)
+    await scratch.waitForGone(direct, 15_000)
+    await scratch.waitForGone(nested, 15_000)
   }, 30_000)
 })
 
 describe("runtime generation ownership", () => {
-  test("a generation surrenders its containers when it closes, and its replacement launches into a live context", async () => {
+  test("replacing a generation ends only its containers and leaves its sibling running", async () => {
     const scratch = fixture("generation-replacement")
     const launcher = await createCliLauncher()
 
     try {
       const replaced = launcher.scope.open()
+      const sibling = launcher.scope.open()
       const held = await replaced.spawnOwned(payloadThatRunsForever())
       scratch.guard(held.pid)
+      const surviving = await sibling.spawnOwned(payloadThatRunsForever())
+      scratch.guard(surviving.pid)
 
       // Close is the whole settlement: it resolves only once the containers the
       // generation held have settled, which is what makes it safe to hand the
@@ -85,6 +73,7 @@ describe("runtime generation ownership", () => {
       await replaced.close()
 
       expect(processAlive(held.pid)).toBe(false)
+      expect(processAlive(surviving.pid)).toBe(true)
 
       const replacement = launcher.scope.open()
       const admitted = await replacement.spawnOwned(payloadThatRunsForever())
@@ -105,27 +94,6 @@ describe("runtime generation ownership", () => {
 
       expect(await dead.spawnOwned(payloadThatRunsForever()).catch((error: unknown) => error)).toHaveProperty("message", expect.stringContaining("launcher scope is closed"))
       expect(await dead.open().spawnOwned(payloadThatRunsForever()).catch((error: unknown) => error)).toHaveProperty("message", expect.stringContaining("launcher scope is closed"))
-    } finally {
-      await launcher.dispose()
-    }
-  }, 30_000)
-
-  test("closing one generation leaves the containers of its siblings alone", async () => {
-    const scratch = fixture("generation-sibling")
-    const launcher = await createCliLauncher()
-
-    try {
-      const first = launcher.scope.open()
-      const second = launcher.scope.open()
-      const ending = await first.spawnOwned(payloadThatRunsForever())
-      const surviving = await second.spawnOwned(payloadThatRunsForever())
-      scratch.guard(ending.pid)
-      scratch.guard(surviving.pid)
-
-      await first.close()
-
-      expect(processAlive(ending.pid)).toBe(false)
-      expect(processAlive(surviving.pid)).toBe(true)
     } finally {
       await launcher.dispose()
     }

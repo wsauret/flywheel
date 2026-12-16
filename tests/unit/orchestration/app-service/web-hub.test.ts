@@ -31,10 +31,19 @@ describe("the machine's project hub", () => {
     expect(page.status).toBe(200)
     expect(page.headers.get("Set-Cookie")).toContain("HttpOnly")
     expect(page.headers.get("Set-Cookie")).toContain("SameSite=Strict")
+    // A no-referrer policy would make the browser send Origin: null on its own form post.
+    expect(page.headers.get("Referrer-Policy")).toBe("same-origin")
+    expect((await handler(request({}, "/projects/opaque-a/status"))).headers.get("Referrer-Policy")).toBe("same-origin")
     expect(opens).toBe(0)
     expect((await handler(new Request("http://127.0.0.1:41000/", { method: "HEAD" }))).status).toBe(200)
     expect(opens).toBe(0)
 
+    const anonymous = await handler(new Request("http://127.0.0.1:41000/projects/opaque-a/open", {
+      method: "POST",
+      headers: { Origin: "null", Cookie: `flywheel_hub=${"a".repeat(48)}` },
+    }))
+    expect(anonymous.headers.get("Location")).toBe("/?notice=stale")
+    expect(opens).toBe(0)
     const rejected = await handler(new Request("http://127.0.0.1:41000/projects/opaque-a/open", {
       method: "POST",
       headers: { Origin: "http://127.0.0.1:41000", Cookie: `flywheel_hub=${"b".repeat(48)}` },
@@ -50,7 +59,7 @@ describe("the machine's project hub", () => {
     expect(freshHtml).toContain("The project list was out of date")
     // The notice page starts nothing by itself, even for one asleep project.
     expect(freshHtml).not.toContain('src="/hub.js"')
-    expect(await (await handler(request())).text()).toContain('src="/hub.js"')
+    expect(await page.text()).toContain('src="/hub.js"')
 
     const accepted = await handler(new Request("http://127.0.0.1:41000/projects/opaque-a/open", {
       method: "POST",
@@ -103,13 +112,14 @@ describe("the machine's project hub", () => {
     await Promise.resolve()
     expect(await (await handler(request({}, "/projects/opaque-a/status"))).text()).toContain("could not start")
 
-    project = { ...project, state: "open", link: "http://127.0.0.1:43111/#token=fresh" }
+    const freshLink = "http://127.0.0.1:43111/#token=fresh"
+    project = { ...project, state: "open", link: freshLink }
     const attachedElsewhere = await handler(request({}, "/projects/opaque-a/status"))
     expect(attachedElsewhere.status).toBe(302)
-    expect(attachedElsewhere.headers.get("Location")).toContain("fresh")
+    expect(attachedElsewhere.headers.get("Location")).toBe(freshLink)
   })
 
-  test("the address retries the one known project once when it failed to start, and a second failure shows the list", async () => {
+  test("offers one automatic retry and a themed return to the list after failure", async () => {
     const project: AccountHubProject = { id: "opaque-a", label: "alpha", projectRoot: "/work/alpha", state: "failed", error: "could not start" }
     const handler = createAccountHubHandler({
       lane: "installed",
@@ -120,11 +130,16 @@ describe("the machine's project hub", () => {
     }, "http://127.0.0.1:41000")
     expect(await (await handler(request())).text()).toContain('src="/hub.js"')
     const failure = await (await handler(request({}, "/projects/opaque-a/status"))).text()
-    expect(failure).toContain("could not start")
     const list = await (await handler(request({}, "/?notice=failed"))).text()
     expect(list).not.toContain('src="/hub.js"')
     expect(list).toContain("could not start")
     expect(list).toContain('aria-label="Retry alpha"')
+    for (const page of [list, failure]) {
+      expect(page).toContain("@media(prefers-color-scheme:light){:root{--fw-bg:#f7f7f5")
+      expect(page).toContain("background:var(--fw-bg)")
+    }
+    expect(failure).toContain('<p role="alert">could not start</p>')
+    expect(failure).toContain('<a href="/?notice=failed">Return to projects.</a>')
   })
 
   test("renders duplicate labels and a branded script-free starting page", async () => {
@@ -169,7 +184,6 @@ describe("the machine's project hub", () => {
     expect(closing).toContain('aria-label="Closing Flywheel"')
     expect(closing).toContain("Closing closing.")
   })
-
 })
 
 describe("removing a project from the list", () => {
@@ -241,26 +255,6 @@ describe("removing a project from the list", () => {
 })
 
 describe("the hub's browser posture", () => {
-  test("keeps the browser's Origin on its own form posts and refuses an anonymous one", async () => {
-    const handler = createAccountHubHandler({
-      lane: "installed",
-      listProjects: async () => [{ id: "opaque-a", label: "alpha", projectRoot: "/work/alpha", state: "asleep" }],
-      openProject: async () => "",
-      forgetProject: async () => {},
-      credential: "a".repeat(48),
-    }, "http://127.0.0.1:41000")
-    // A `no-referrer` policy makes browsers send `Origin: null` on the page's
-    // own same-origin form post, which the mutation check must refuse, so the
-    // page that hosts the form must state a policy that keeps the origin.
-    expect((await handler(request())).headers.get("Referrer-Policy")).toBe("same-origin")
-    expect((await handler(request({}, "/projects/opaque-a/status"))).headers.get("Referrer-Policy")).toBe("same-origin")
-    const anonymous = await handler(new Request("http://127.0.0.1:41000/projects/opaque-a/open", {
-      method: "POST",
-      headers: { Origin: "null", Cookie: `flywheel_hub=${"a".repeat(48)}` },
-    }))
-    expect(anonymous.headers.get("Location")).toBe("/?notice=stale")
-  })
-
   test("carries the web client's tile as its icon so a bookmark shows it", async () => {
     const handler = createAccountHubHandler({
       lane: "installed",
@@ -289,27 +283,6 @@ describe("the hub's browser posture", () => {
     } finally {
       server.stop(true)
     }
-  })
-
-  test("keeps one theme, light or dark as the browser asks, from the list through a failed start", async () => {
-    const handler = createAccountHubHandler({
-      lane: "installed",
-      listProjects: async () => [
-        { id: "a", label: "alpha", projectRoot: "/work/alpha", state: "failed", error: "store unreadable" },
-        { id: "b", label: "beta", projectRoot: "/work/beta", state: "asleep" },
-      ],
-      openProject: async () => "",
-      forgetProject: async () => {},
-      credential: "a".repeat(48),
-    }, "http://127.0.0.1:41000")
-    const list = await (await handler(request())).text()
-    const failed = await (await handler(request({}, "/projects/a/status"))).text()
-    for (const page of [list, failed]) {
-      expect(page).toContain("@media(prefers-color-scheme:light){:root{--fw-bg:#f7f7f5")
-      expect(page).toContain("background:var(--fw-bg)")
-    }
-    expect(failed).toContain('<p role="alert">store unreadable</p>')
-    expect(failed).toContain('<a href="/?notice=failed">Return to projects.</a>')
   })
 })
 

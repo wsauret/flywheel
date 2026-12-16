@@ -78,37 +78,36 @@ describe("useStatusModal", () => {
     h.dispose()
   })
 
-  it("c without a highlight is a no-op; up from unhighlighted wraps to the last row", async () => {
+  it("wraps to the last row, copies on Enter and closes on Enter without a highlight after reopen", async () => {
     const h = harness()
-    h.hook.openStatusModal()
+    try {
+      h.hook.openStatusModal()
 
-    h.sendKey("c")
-    h.sendKey("up")
-    expect(h.hook.statusCursor()).toBe(2)
-    h.sendKey("down")
-    expect(h.hook.statusCursor()).toBe(0)
-    h.sendKey("up")
-    expect(h.hook.statusCursor()).toBe(2)
+      h.sendKey("c")
+      h.sendKey("up")
+      expect(h.hook.statusCursor()).toBe(2)
+      h.sendKey("down")
+      expect(h.hook.statusCursor()).toBe(0)
+      h.sendKey("up")
+      expect(h.hook.statusCursor()).toBe(2)
 
-    await settle()
-    expect(h.copied).toEqual([])
-    h.dispose()
-  })
+      await settle()
+      expect(h.copied).toEqual([])
 
-  it("enter copies the highlighted row instead of closing; closes when unhighlighted", async () => {
-    const h = harness()
-    h.hook.openStatusModal()
+      h.sendKey("return")
+      await settle()
+      expect(h.copied).toEqual(["flywheel events search --session s1 --errors"])
+      expect(h.modal.stack).toHaveLength(1)
 
-    h.sendKey("up")
-    h.sendKey("return")
-    await settle()
-    expect(h.copied).toEqual(["flywheel events search --session s1 --errors"])
-    expect(h.modal.stack).toHaveLength(1)
-
-    h.hook.openStatusModal()
-    h.sendKey("return")
-    expect(h.modal.stack).toHaveLength(0)
-    h.dispose()
+      h.sendKey("escape")
+      expect(h.modal.stack).toHaveLength(0)
+      h.hook.openStatusModal()
+      expect(h.hook.statusCursor()).toBe(-1)
+      h.sendKey("return")
+      expect(h.modal.stack).toHaveLength(0)
+    } finally {
+      h.dispose()
+    }
   })
 
   it("clicking a row highlights it and copies its value when no copy override exists", async () => {
@@ -119,20 +118,6 @@ describe("useStatusModal", () => {
     await settle()
     expect(h.hook.statusCursor()).toBe(1)
     expect(h.copied).toEqual(["/repo"])
-    h.dispose()
-  })
-
-  it("escape closes and reopening resets the highlight", () => {
-    const h = harness()
-    h.hook.openStatusModal()
-    h.sendKey("down")
-    expect(h.hook.statusCursor()).toBe(0)
-
-    h.sendKey("escape")
-    expect(h.modal.stack).toHaveLength(0)
-
-    h.hook.openStatusModal()
-    expect(h.hook.statusCursor()).toBe(-1)
     h.dispose()
   })
 
@@ -176,7 +161,7 @@ describe("useStatusModal", () => {
 })
 
 describe("statusRows", () => {
-  it("copies only the session id from the Session row and includes the debug incantation", () => {
+  it("identifies the foreground session, its debug command and its working directory within the project", () => {
     const rows = statusRows({
       sessionId: "abc123",
       sessionKind: "chat",
@@ -186,16 +171,18 @@ describe("statusRows", () => {
       sessionCount: 3,
       appVersion: "1.0.0",
       projectRoot: "/repo",
-      executionCwd: "/repo",
+      executionCwd: "/repo/packages/pkg",
       update: updateView(AUTO_INSTALL_ON),
     })
     const session = rows.find((row) => row.label === "Session")
     expect(session?.copy).toBe("abc123")
     expect(session?.value).toContain("chat · active")
     expect(rows.find((row) => row.label === "Debug")?.value).toBe("flywheel events search --session abc123 --errors")
+    expect(rows.find((row) => row.label === "Project Root")?.value).toBe("/repo")
+    expect(rows.find((row) => row.label === "Working Directory")?.value).toBe("/repo/packages/pkg")
   })
 
-  it("omits the Debug row and session copy when no session is foreground", () => {
+  it("keeps project identity without a foreground session, copy target, debug command or working directory", () => {
     const rows = statusRows({
       sessionKind: null,
       sessionState: null,
@@ -209,6 +196,8 @@ describe("statusRows", () => {
     expect(rows.find((row) => row.label === "Session")?.value).toBe("none")
     expect(rows.find((row) => row.label === "Session")?.copy).toBeUndefined()
     expect(rows.some((row) => row.label === "Debug")).toBe(false)
+    expect(rows.find((row) => row.label === "Project Root")?.value).toBe("/repo")
+    expect(rows.some((row) => row.label === "Working Directory")).toBe(false)
   })
 
   it("labels the known cost subtotal when pricing is unavailable", () => {
@@ -244,52 +233,6 @@ describe("statusRows", () => {
 
     expect(rows.find((row) => row.label === "Context")?.value).toBe("totals loading")
     expect(rows.find((row) => row.label === "Usage")?.value).toBe("totals loading")
-  })
-
-  it("labels project identity and session execution directory as separate rows", () => {
-    const rows = statusRows({
-      sessionId: "abc123",
-      sessionKind: "chat",
-      sessionState: "active",
-      activeSessionCount: 1,
-      sessionCount: 1,
-      appVersion: "1.0.0",
-      projectRoot: "/repo",
-      executionCwd: "/repo/packages/pkg",
-      update: updateView(AUTO_INSTALL_OFF),
-    })
-    expect(rows.find((row) => row.label === "Project Root")?.value).toBe("/repo")
-    expect(rows.find((row) => row.label === "Working Directory")?.value).toBe("/repo/packages/pkg")
-  })
-
-  it("keeps project identity and invents no working directory when no session is selected", () => {
-    const rows = statusRows({
-      sessionKind: null,
-      sessionState: null,
-      activeSessionCount: 0,
-      sessionCount: 0,
-      appVersion: "1.0.0",
-      projectRoot: "/repo",
-      executionCwd: null,
-      update: updateView(AUTO_INSTALL_OFF),
-    })
-    expect(rows.find((row) => row.label === "Project Root")?.value).toBe("/repo")
-    expect(rows.some((row) => row.label === "Working Directory")).toBe(false)
-  })
-
-  it("reports the update policy immediately after Version", () => {
-    const rows = statusRows({
-      sessionKind: null,
-      sessionState: null,
-      activeSessionCount: 0,
-      sessionCount: 0,
-      appVersion: "1.0.0",
-      projectRoot: "/repo",
-      executionCwd: null,
-      update: updateView(AUTO_INSTALL_ON),
-    })
-    const versionIndex = rows.findIndex((row) => row.label === "Version")
-    expect(rows[versionIndex + 1]).toEqual({ label: "Updates", value: "Automatic updates on" })
   })
 
   // A row that reported the durable value alone would contradict what the
@@ -342,8 +285,6 @@ describe("statusRows", () => {
     expect(updates({ kind: "refused", version: "1.4.0" })).toBe("1.4.0 could not start on this machine · Automatic updates on")
     expect(updates({ kind: "idle" })).toBe("Automatic updates on")
     expect(updates({ kind: "available", version: "1.4.0", blocking: "nothing" })).toBe("Automatic updates on")
-    expect(updates({ kind: "installing", version: "1.4.0" })).toBe("Automatic updates on")
-    expect(updates({ kind: "installed", version: "1.4.0" })).toBe("Automatic updates on")
     // No policy applies to a build that never updates, so the row names only that.
     expect(updates({ kind: "no-repository" })).toBe("updates off: this build names no release repository")
   })

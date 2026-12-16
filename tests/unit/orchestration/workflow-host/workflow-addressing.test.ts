@@ -52,63 +52,69 @@ function finishedItems(view: LoadedWorkflowView): LoadedWorkflowView {
 }
 
 describe("the addresses of a workflow", () => {
-  it("lists one address per item with the agent that runs it now and its state, reaching its agent in every phase of its stream, and the agent of a phase of one agent by its record id", () => {
+  it("deduplicates stream items across phases and lists only open targets on refusal", () => {
     const view = fourItems()
-    expect(openAddresses(view).map(({ target, kind, agent, state }) => `${target} ${kind} ${agent} ${state}`)).toEqual([
+    const resolved = resolveWorkflowTargets(view, ["t2", "t3", "t4", "t3"])
+    if (!resolved.ok) throw new Error(resolved.reason)
+    expect(resolved.addresses.map(({ nodeId }) => nodeId)).toEqual([`${WIDE_GROUP}:item:2`, `${WIDE_GROUP}:item:3`, `${WIDE_GROUP}:item:4`])
+    expect(resolved.addresses[0]).toMatchObject({ groupId: WIDE_GROUP, agentNodeIds: [wideStage(2, 1), wideStage(2, 2)] })
+    const unknown = resolveWorkflowTargets(view, ["json"])
+    if (unknown.ok) throw new Error("an unknown key resolved")
+    expect(unknown.reason).toBe("unknown")
+    expect(unknown.valid.map(({ target, kind, agent, state }) => `${target} ${kind} ${agent} ${state}`)).toEqual([
       "t2 item Implement running",
       "t3 item Implement queued",
       "t4 item Implement queued",
       "tail agent Tail queued",
     ])
-    expect(resolveWorkflowTargets(view, ["t1"])).toMatchObject({ ok: false, reason: "finished", target: "t1" })
-    expect(workflowAddressLines(view)).toContain("- t1 | {\"id\":\"t1\",\"title\":\"Target 1 of the survey with a deliberat… | Review | done | \"done\"")
-    expect(resolveWorkflowTargets(view, ["t2"])).toMatchObject({ ok: true, addresses: [{ nodeId: `${WIDE_GROUP}:item:2`, groupId: WIDE_GROUP, agentNodeIds: [wideStage(2, 1), wideStage(2, 2)] }] })
-    expect(openAddresses(frontendView(phaseControl(false), phaseBindings(false))).map(({ target, kind }) => `${target} ${kind}`)).toEqual(["implement agent", "review agent", "tail agent"])
-  })
-
-  it("resolves two of four items and refuses a finished item or an unknown key with every key that takes a message and its state", () => {
-    const view = fourItems()
-    const resolved = resolveWorkflowTargets(view, ["t3", "t4", "t3"])
-    expect(resolved.ok && resolved.addresses.map(({ nodeId }) => nodeId)).toEqual([`${WIDE_GROUP}:item:3`, `${WIDE_GROUP}:item:4`])
-    const finished = resolveWorkflowTargets(view, ["t2", "t1"])
-    expect(finished).toMatchObject({ ok: false, reason: "finished", target: "t1" })
-    const unknown = resolveWorkflowTargets(view, ["json"])
-    if (unknown.ok) throw new Error("an unknown key resolved")
-    expect(unknown.reason).toBe("unknown")
     const refusal = workflowTargetRefusal(unknown)
+    expect(refusal).not.toContain("- t1 | ")
     expect(refusal).toStartWith('no item or agent of this workflow has the target "json".')
     expect(refusal).toContain("- t2 | {\"id\":\"t2\",\"title\":\"Target 2 of the survey with a deliberat… | Implement | running | working")
     expect(refusal).toContain("- t3 | ")
     expect(refusal).toContain("| Implement | queued | queued")
-    expect(resolveWorkflowTargets(frontendView(phaseControl(false), phaseBindings(false)), ["implement"])).toMatchObject({ ok: true, addresses: [{ target: "implement", kind: "agent" }] })
+  })
+
+  it("rejects the whole selection if one target has finished", () => {
+    const view = fourItems()
+    const finished = resolveWorkflowTargets(view, ["t2", "t1"])
+    if (finished.ok) throw new Error("a finished item resolved")
+    expect(finished).toMatchObject({ reason: "finished", target: "t1" })
+    const refusal = workflowTargetRefusal(finished)
+    expect(refusal).not.toContain("- t1 | ")
+    expect(refusal).toContain("- t2 | ")
+  })
+
+  it("addresses single-agent phases by record id", () => {
+    const view = frontendView(phaseControl(false), phaseBindings(false))
+    expect(openAddresses(view).map(({ target, kind }) => `${target} ${kind}`)).toEqual(["implement agent", "review agent", "tail agent"])
+    expect(resolveWorkflowTargets(view, ["implement"])).toMatchObject({ ok: true, addresses: [{ target: "implement", kind: "agent" }] })
   })
 
   it("resolves a key that a finished list shares to the item that has not finished", () => {
-    const view = afterEarlierList(fourItems())
+    const current = fourItems()
+    const view = afterEarlierList(current)
     const resolved = resolveWorkflowTargets(view, ["t2"])
     expect(resolved.ok && resolved.addresses.map(({ nodeId }) => nodeId)).toEqual([`${WIDE_GROUP}:item:2`])
     expect(workflowAgentAddress(view, workflowAgentModel(view, { agentNodeId: wideStage(2, 1), follow: false })!)).toEqual({ target: "t2", label: "item t2", placeholder: "Message item t2" })
     // Every item with key t1 finished, so t1 is finished, not ambiguous.
     expect(resolveWorkflowTargets(view, ["t1"])).toMatchObject({ ok: false, reason: "finished" })
-    const ambiguous = resolveWorkflowTargets(afterEarlierList(fourItems(), false), ["t2"])
+    const ambiguous = resolveWorkflowTargets(afterEarlierList(current, false), ["t2"])
     expect(ambiguous).toMatchObject({ ok: false, reason: "ambiguous", target: "t2" })
     if (ambiguous.ok) throw new Error("A shared unfinished key resolved")
     expect(workflowTargetRefusal(ambiguous)).toContain("more than one")
   })
 
-  it("lists only the targets that take a message in a refusal, and says why a workflow takes none", () => {
-    const finished = resolveWorkflowTargets(fourItems(), ["t1"])
-    if (finished.ok) throw new Error("a finished item resolved")
-    const refusal = workflowTargetRefusal(finished)
-    expect(refusal).not.toContain("- t1 | ")
-    expect(refusal).toContain("- t2 | ")
-    const done = resolveWorkflowTargets(finishedItems(fourItems()), ["t2"])
+  it("explains unavailable targets before expansion and after completion", () => {
+    const completed = finishedItems(fourItems())
+    expect(workflowAddressLines(completed)).toEqual(["phase Implement: 4 items, all finished", "phase Tail: one agent, finished"])
+    const done = resolveWorkflowTargets(completed, ["t2"])
     if (done.ok) throw new Error("a finished item resolved")
     expect(workflowTargetRefusal(done)).toBe('"t2" has finished and reads no more messages.\nNo item or agent of this workflow takes a message now. Send the message without targets to reach the whole workflow.')
     const unexpanded = resolveWorkflowTargets(frontendView(mapControl(), mapBindings), ["t1"])
     if (unexpanded.ok) throw new Error("a list that has not read its items resolved")
     expect(workflowTargetRefusal(unexpanded)).toContain("- plan | Plan | queued | queued")
-    const none = resolveWorkflowTargets(finishedItems(fourItems()), ["json"])
+    const none = resolveWorkflowTargets(completed, ["json"])
     if (none.ok) throw new Error("a finished workflow resolved")
     expect(workflowTargetRefusal(none)).toBe("this workflow has no item or agent that takes a message now: a list gets its items when it reads them, and a finished item or agent takes none.\nSend the message without targets to reach the whole workflow.")
   })
@@ -154,9 +160,5 @@ describe("the addresses of a workflow", () => {
     expect(line(interrupted, "t2")).toContain("| Implement | interrupted |")
     expect(line(interrupted, "t3")).toContain("| Implement | queued |")
     expect(line(workflowAddressLines(held), "t2")).toContain("| Implement | running |")
-  })
-
-  it("reads a list whose items all finished as one line, so a finished workflow's targets stay short", () => {
-    expect(workflowAddressLines(finishedItems(fourItems()))).toEqual(["phase Implement: 4 items, all finished", "phase Tail: one agent, finished"])
   })
 })

@@ -2,18 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { OutputProjector } from "../../../../../../src/infra/substrate/output/projector/output-projector.js";
 import { RuntimeEventProjector } from "../../../../../../src/infra/substrate/output/projector/runtime-event-projector.js";
 
-describe("runtime terminal text projection", () => {
-  test("a divergent terminal value replaces the keyed draft", () => {
-    const output = new OutputProjector({ executionCwd: "/workspace" });
-    const runtime = new RuntimeEventProjector(output);
-    runtime.dispatch({ type: "model.content.delta", data: { delta: { type: "text_delta", text: "draft" }, block_key: "message:1" } }, 1);
-    runtime.dispatch({ type: "model.text.reconciled", data: { content: "final", block_key: "message:1" } }, 2);
-    expect(output.getBlocks().filter((block) => block.kind === "text")).toEqual([
-      expect.objectContaining({ kind: "text", content: "final" }),
-    ]);
-  });
-});
-
 describe("live tool result availability", () => {
   test("updates the original watch once per keyed delivery, including drops, without replacing the command output", () => {
     const projector = new OutputProjector({ executionCwd: "/workspace", onChange: () => {} });

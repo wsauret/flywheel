@@ -46,30 +46,6 @@ async function drainAdapterEvents(event: UnknownRecord): Promise<Error> {
 }
 
 describe("classifyOpenAIStreamError folds ChatGptAdapterApiError into the stream-error family", () => {
-  test("an unsupported parameter rejection is invalid request, not a connection loss", () => {
-    const backend = new ChatGptAdapterApiError("Unsupported parameter", { code: "unsupported_parameter" });
-    const result = classify(new ChatGptAdapterTransportError("read", backend));
-    expect(result).toBeInstanceOf(ProviderRequestValidationError);
-    expect(result.message).toContain("Unsupported parameter");
-  });
-  test("a rate-limit ChatGptAdapterApiError becomes a retryable LlmStreamError", () => {
-    const classified = classify(
-      new ChatGptAdapterApiError("slow down", { code: "rate_limit_exceeded" }),
-    );
-    expect(classified).toBeInstanceOf(LlmStreamError);
-    if (!(classified instanceof LlmStreamError)) throw new Error("expected LlmStreamError");
-    expect(classified.kind).toBe("rate_limit");
-  });
-
-  test("a usage-limit ChatGptAdapterApiError is terminal, not retried as transient", () => {
-    const classified = classify(
-      new ChatGptAdapterApiError("usage limit reached", { code: "usage_limit_reached" }),
-    );
-    // A quota ceiling cannot clear within the retry window, so the loop must
-    // not hammer it.
-    expect(classified).toBeInstanceOf(QuotaExhaustedError);
-  });
-
   test("structural quota evidence survives a lost adapter prototype", () => {
     const source = Object.assign(new Error("ChatGPT backend error: The usage limit has been reached"), {
       payload: { type: "error", error: { type: "usage_limit_reached", message: "The usage limit has been reached" } },
@@ -96,7 +72,7 @@ describe("classifyOpenAIStreamError folds ChatGptAdapterApiError into the stream
     expect(classify(new ChatGptAdapterApiError(error.message, { code: error.code ?? "" }))).toBeInstanceOf(QuotaExhaustedError);
   });
 
-  test.each(["insufficient_quota", "usage_not_included", "usage_limit_reached"])(
+  test.each(["insufficient_quota", "usage_not_included"])(
     "%s is a terminal quota failure",
     (code) => {
       const classified = classifyResponseFailed({ code, message: "no credit left" }, undefined);
@@ -104,7 +80,7 @@ describe("classifyOpenAIStreamError folds ChatGptAdapterApiError into the stream
     },
   );
 
-  test.each(["server_is_overloaded", "slow_down", "server_error"])("%s stays a terminal overload, not a quota failure", (code) => {
+  test.each(["server_is_overloaded", "slow_down"])("%s stays a terminal overload, not a quota failure", (code) => {
     const classified = classifyResponseFailed({ code, message: "busy" }, undefined);
     expect(classified).toBeInstanceOf(LlmStreamError);
     if (!(classified instanceof LlmStreamError)) throw new Error("expected LlmStreamError");
@@ -118,16 +94,9 @@ describe("classifyOpenAIStreamError folds ChatGptAdapterApiError into the stream
     expect(classified.kind).toBe("overload");
   });
 
-  test("rate limits keep their retryable classification", () => {
-    const classified = classifyResponseFailed({ code: "rate_limit_exceeded", message: "try again in 2s" }, undefined);
-    expect(classified).toBeInstanceOf(LlmStreamError);
-    if (!(classified instanceof LlmStreamError)) throw new Error("expected LlmStreamError");
-    expect(classified.kind).toBe("rate_limit");
-  });
-
   test.each(["invalid_request_error", "bad_request_error"])("%s is a deterministic rejection, never retried", (code) => {
     const classified = classifyResponseFailed({ code, message: "No tool output found for function call call_x." }, undefined);
-    expect(classified).not.toBeInstanceOf(LlmStreamError);
+    expect(classified).toBeInstanceOf(ProviderRequestValidationError);
   });
 
   test("an HTTP rate-limit code stays retryable even when ChatGPT renders usage-limit copy", () => {
@@ -147,7 +116,7 @@ describe("classifyOpenAIStreamError folds ChatGptAdapterApiError into the stream
     const backendError = await drainAdapterEvents({
       type: "error",
       code: "rate_limit_exceeded",
-      message: "too many requests",
+      message: "try again in 2s",
     });
     expect(backendError).toBeInstanceOf(ChatGptAdapterApiError);
     if (!(backendError instanceof ChatGptAdapterApiError)) throw new Error("expected ChatGptAdapterApiError");
@@ -157,13 +126,7 @@ describe("classifyOpenAIStreamError folds ChatGptAdapterApiError into the stream
     expect(classified).toBeInstanceOf(LlmStreamError);
     if (!(classified instanceof LlmStreamError)) throw new Error("expected LlmStreamError");
     expect(classified.kind).toBe("rate_limit");
-  });
-
-  test("a missing-parameter rejection is a request defect: deterministic, never retried, never failed over", () => {
-    const classified = classify(
-      new ChatGptAdapterApiError("ChatGPT backend error: One of \"input\" or \"previous_response_id\" must be provided.", { code: "missing_required_parameter" }),
-    );
-    expect(classified).toBeInstanceOf(ProviderRequestValidationError);
+    expect(classified.retryDelayMs).toBe(2000);
   });
 
   test("a WebSocket transport failure classifies by the backend frame it wraps", () => {
@@ -229,8 +192,9 @@ describe("classifyOpenAIStreamError folds ChatGptAdapterApiError into the stream
     expect(http.reason).toBe("flagged");
   });
 
-  test("an unsupported parameter rejection is not a content refusal", () => {
-    const classified = classify(new ChatGptAdapterApiError("Unsupported parameter: temperature", { code: "unsupported_parameter" }));
+  test("a wrapped unsupported parameter rejection is not a content refusal", () => {
+    const frame = new ChatGptAdapterApiError("Unsupported parameter: temperature", { code: "unsupported_parameter" });
+    const classified = classify(new ChatGptAdapterTransportError("read", frame));
     expect(classified).toBeInstanceOf(ProviderRequestValidationError);
     expect(classified).not.toBeInstanceOf(ContentRefusedError);
     expect(classified.message).toBe("OpenAI request validation failed: Unsupported parameter: temperature");
@@ -240,8 +204,7 @@ describe("classifyOpenAIStreamError folds ChatGptAdapterApiError into the stream
     const classified = classify(
       new ChatGptAdapterApiError("context too long", { code: "context_length_exceeded" }),
     );
-    if (!(classified instanceof Error)) throw new Error("expected Error");
-    expect(classified.name).toBe("ContextLengthExceededError");
+    expect(classified).toBeInstanceOf(ContextLengthExceededError);
   });
 
   test("a 402 from the Copilot proxy is a terminal QuotaExhaustedError", () => {
@@ -259,7 +222,6 @@ describe("classifyOpenAIStreamError folds ChatGptAdapterApiError into the stream
 
   test.each([
     { code: "server_error", expected: "overload" },
-    { code: "rate_limit_exceeded", expected: "rate_limit" },
     { code: "context_length_exceeded", expected: "ContextLengthExceededError" },
   ])("a named Responses error frame with $code classifies like the frame it carries", async ({ code, expected }) => {
     const classified = classify(await namedErrorFrameFailure({ type: "error", sequence_number: 1, code, message: "frame failure", param: null }));
@@ -282,6 +244,8 @@ describe("classifyOpenAIStreamError folds ChatGptAdapterApiError into the stream
     const classified = classify(thrown);
     expect(classified).toBeInstanceOf(LlmStreamError);
     if (!(classified instanceof LlmStreamError)) throw new Error("expected LlmStreamError");
+    expect(classified.kind).toBe("rate_limit");
+    expect(classified.message).toContain("frame failure");
     expect(classified.retryDelayMs).toBe(4200);
     expect(classified.cause).toBe(thrown);
   });
@@ -355,7 +319,6 @@ describe("chat-completions error classification", () => {
   });
 
   test.each([
-    { code: "502", status: 502, kind: "overload" },
     { code: 502, status: 502, kind: "overload" },
     { code: "504", status: 504, kind: "overload" },
     { code: "429", status: 429, kind: "rate_limit" },

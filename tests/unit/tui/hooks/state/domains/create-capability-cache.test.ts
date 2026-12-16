@@ -26,15 +26,12 @@ function fakeAppService(initial: RuntimeModulesView) {
   const sequencer = createRuntimeUiPatchSequencer()
   const cursor = capabilitiesCursor()
   let snapshot = initial
-  let snapshotCalls = 0
   let deferNextSnapshot = false
   let settleDeferredSnapshot: (() => void) | null = null
   let listener: ((event: FrontendEvent) => void) | null = null
-  let lastPatch: (FrontendEvent & { type: "patch" }) | null = null
 
   const lanes = fakeLanes()
   const query = runtimeQuery({ moduleSnapshot: async () => {
-    snapshotCalls += 1
     const answer: RuntimeModuleSnapshotResult = { capabilities: snapshot, snapshotPosition: sequencer.snapshotPosition({ kind: "cursor", cursor }) }
     if (!deferNextSnapshot) return answer
     deferNextSnapshot = false
@@ -58,12 +55,9 @@ function fakeAppService(initial: RuntimeModulesView) {
      *  overtake the view it was taken from. */
     deferNextSnapshot: () => { deferNextSnapshot = true },
     settleSnapshot: () => { settleDeferredSnapshot?.(); settleDeferredSnapshot = null },
-    snapshotCalls: () => snapshotCalls,
     live: (next: RuntimeModulesView) => {
-      lastPatch = { type: "patch", patch: sequencer.publish({ cursor, payload: { kind: "modules.changed", capabilities: next } }) }
-      listener?.(lastPatch)
+      listener?.({ type: "patch", patch: sequencer.publish({ cursor, payload: { kind: "modules.changed", capabilities: next } }) })
     },
-    redeliverLastPatch: () => { if (lastPatch) listener?.(lastPatch) },
     skipThenLive: (next: RuntimeModulesView) => {
       sequencer.publish({ cursor, payload: { kind: "modules.changed", capabilities: view({ capabilities: [] , workflowsMode: "off" }) } })
       listener?.({ type: "patch", patch: sequencer.publish({ cursor, payload: { kind: "modules.changed", capabilities: next } }) })
@@ -82,47 +76,30 @@ async function settle(): Promise<void> {
 }
 
 describe("createModuleCache", () => {
-  it("holds no selection before the runtime publishes one", async () => {
+  it("hydrates on reconnect and replaces configuration errors and warnings on live publication", async () => {
     await createRoot(async (dispose) => {
-      const fake = fakeAppService(view())
-      const cache = createModuleCache({ appService: fake.service })
+      try {
+        const fake = fakeAppService(view())
+        const cache = createModuleCache({ appService: fake.service })
+        expect(cache.view()).toBeUndefined()
+        await settle()
+        expect(cache.view()).toEqual(view())
 
-      expect(cache.view()).toBeUndefined()
-      await settle()
+        const noTools = "No tools contributions are enabled"
+        const noProviders = "No providers contributions are enabled"
+        const reconnected = view({ warnings: [noTools], capabilities: [], workflowsMode: "off", error: "flywheel.toml cannot be parsed" })
+        fake.setSnapshot(reconnected)
+        fake.reconnect()
+        await settle()
+        expect(cache.view()).toEqual(reconnected)
 
-      expect(cache.view()).toEqual(view())
-      dispose()
-    })
-  })
-
-  it("replaces the held view outright, including the optional configuration error", async () => {
-    await createRoot(async (dispose) => {
-      const fake = fakeAppService(view({ capabilities: [], workflowsMode: "off", error: "features is invalid" }))
-      const cache = createModuleCache({ appService: fake.service })
-      await settle()
-
-      expect(cache.view()?.error).toBe("features is invalid")
-
-      fake.live(view({ capabilities: ["skills"], workflowsMode: "off" }))
-      expect(cache.view()).toEqual(view({ capabilities: ["skills"], workflowsMode: "off" }))
-      expect(cache.view()?.error).toBeUndefined()
-      dispose()
-    })
-  })
-
-  it("resnapshots on reconnect", async () => {
-    await createRoot(async (dispose) => {
-      const fake = fakeAppService(view())
-      const cache = createModuleCache({ appService: fake.service })
-      await settle()
-      const reconnected = view({ capabilities: [], workflowsMode: "off", error: "flywheel.toml cannot be parsed" })
-      fake.setSnapshot(reconnected)
-
-      fake.reconnect()
-      await settle()
-
-      expect(cache.view()).toEqual(reconnected)
-      dispose()
+        const next = view({ capabilities: ["skills"], workflowsMode: "off", warnings: [noTools, noProviders] })
+        fake.live(next)
+        expect(cache.view()).toEqual(next)
+        expect(cache.view()?.error).toBeUndefined()
+        fake.live(view())
+        expect(cache.view()?.warnings).toEqual([])
+      } finally { dispose() }
     })
   })
 
@@ -143,23 +120,6 @@ describe("createModuleCache", () => {
       for (let i = 0; i < 6; i++) await settle()
 
       expect(cache.view()?.capabilities).toEqual(["skills", "subagents"])
-      dispose()
-    })
-  })
-
-  it("retains warning state from runtime publications", async () => {
-    await createRoot(async (dispose) => {
-      const noTools = "No tools contributions are enabled"
-      const noProviders = "No providers contributions are enabled"
-      const fake = fakeAppService(view({ warnings: [noTools] }))
-      const cache = createModuleCache({ appService: fake.service })
-      await settle()
-
-      expect(cache.view()?.warnings).toEqual([noTools])
-      fake.live(view({ capabilities: [], warnings: [noTools, noProviders] }))
-      expect(cache.view()?.warnings).toEqual([noTools, noProviders])
-      fake.live(view())
-      expect(cache.view()?.warnings).toEqual([])
       dispose()
     })
   })

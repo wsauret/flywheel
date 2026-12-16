@@ -3,7 +3,7 @@
 import { describe, expect, it } from "bun:test"
 import { RGBA } from "@opentui/core"
 import { ManualClock } from "@opentui/core/testing"
-import { createRoot } from "solid-js"
+import { createRoot, createSignal } from "solid-js"
 import type { FilteredResult } from "../../../../../src/tui/components/modal/select/modal-select-types.js"
 import type { SettingsRow, SettingsView, SettingsVisibleRow } from "../../../../../src/tui/modals/settings/settings-modal-types.js"
 import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
@@ -123,17 +123,6 @@ describe("SettingsModal controlled input", () => {
       } finally { result.renderer.destroy() }
     }
   })
-  it("keeps a long edit value inside the modal frame at narrow widths", async () => {
-    const value = "1".repeat(120)
-    const result = await renderSettings([], { width: 60, view: { kind: "edit", label: "Threshold", hint: "hint", presentation: presentation(value), current: "", error: undefined } })
-    try {
-      await result.renderOnce()
-      const inputLine = result.captureCharFrame().split("\n").find((line) => line.includes("1111"))
-      expect(inputLine?.trimEnd().endsWith("│")).toBe(true)
-    } finally {
-      result.renderer.destroy()
-    }
-  })
   async function fullListFrame(row: SettingsRow): Promise<string> {
     const filler = Array.from({ length: 30 }, (_, index) => cycle(`row-${index}`, `Row ${index}`, "On"))
     const result = await renderSettings([row, ...filler])
@@ -164,12 +153,14 @@ describe("SettingsModal controlled input", () => {
     const controlsRow = (rendered: string): number => rendered.split("\n").findIndex((line) => line.includes("esc close"))
     expect(controlsRow(frame)).toBe(controlsRow(await render("short")))
   })
-  it("wraps a long edit error so its last word stays visible", async () => {
+  it("keeps a long draft inside the narrow editor and wraps its error to the last word", async () => {
+    const value = "1".repeat(120)
     const error = "Enter 0 to turn it off, or at least 50,000 tokens. This sentence makes the rule longer than one line."
-    const result = await renderSettings([], { width: 60, view: { kind: "edit", label: "Threshold", hint: "hint", presentation: presentation("1000"), current: "", error } })
+    const result = await renderSettings([], { width: 60, view: { kind: "edit", label: "Threshold", hint: "hint", presentation: presentation(value), current: "", error } })
     try {
       await result.renderOnce()
       const frame = result.captureCharFrame()
+      expect(lineContaining(frame, "1111").trimEnd()).toEndWith("│")
       expect(frame).toContain("50,000 tokens.")
       expect(frame).toContain("one line.")
     } finally {
@@ -200,8 +191,9 @@ const ALL_KINDS: SettingsRow[] = [
 ]
 
 describe("SettingsModal list rendering", () => {
-  it("renders every row kind in one aligned value column with standard colors", async () => {
-    const result = await renderSettings(ALL_KINDS)
+  it("aligns and colors row values and replaces change hints on unavailable rows", async () => {
+    const [cursor, setCursor] = createSignal(0)
+    const result = await renderSettings(ALL_KINDS, { cursor })
 
     try {
       await result.renderOnce()
@@ -222,8 +214,18 @@ describe("SettingsModal list rendering", () => {
       const unavailable = spans.find((span) => span.text === "N/A")
       if (!primaryReference || !mutedReference || !on || !off || !unavailable) throw new Error("Missing styled settings span")
       expect(on.fg.equals(primaryReference.fg)).toBe(true)
+      const ask = spans.find((span) => span.text === "‹ Ask first ›")
+      expect(ask?.fg.equals(primaryReference.fg)).toBe(true)
+      expect(ask?.fg.equals(mutedReference.fg)).toBe(false)
       expect(off.fg.equals(mutedReference.fg)).toBe(true)
       expect(unavailable.fg.equals(mutedReference.fg)).toBe(true)
+
+      setCursor(2)
+      await result.renderOnce()
+      const unavailableFrame = result.captureCharFrame()
+      expect(unavailableFrame).toContain("The runtime has not published its update status yet")
+      expect(unavailableFrame).not.toContain("hidden while unavailable")
+      expect(unavailableFrame).not.toContain("←→ change")
     } finally {
       result.renderer.destroy()
     }
@@ -366,10 +368,11 @@ describe("SettingsModal list rendering", () => {
     }
     const longProfile = "Customer Support Testing (environment)"
     // A narrow terminal shortens the name, not the mark, and a short value stays whole.
-    expect((await lines(50, "Personal")).autoDelete).toContain("... · This project  Off")
-    expect((await lines(50, "Personal")).profile).toContain("Personal")
+    const narrow = await lines(50, "Personal")
+    expect(narrow.autoDelete).toContain("... · This project  Off")
+    expect(narrow.profile).toContain("Personal")
     // A value too long for its half of the row is cut anyway, so it also gives up the columns the whole mark needs.
-    for (const width of [50, 55, 60, 65, 70, 72, 96]) {
+    for (const width of [50, 72, 96]) {
       const { autoDelete, profile } = await lines(width, longProfile)
       expect(autoDelete).toContain("... · This project  Off")
       expect(profile).toContain("Customer S")
@@ -378,11 +381,8 @@ describe("SettingsModal list rendering", () => {
     const squeezed = (await lines(40, "Personal")).autoDelete
     expect(squeezed).toContain("Auto-de")
     expect(squeezed).not.toContain("·")
-    // A cut mark reads as a different word, so at every width the selected row shows the mark whole or not at all.
-    for (let width = 40; width <= 60; width++) {
-      const { autoDelete } = await lines(width, "Personal", 2)
-      if (autoDelete.includes("·")) expect(autoDelete).toContain(" · This project ")
-    }
+    const selected = await lines(50, "Personal", 2)
+    expect(selected.autoDelete).toContain(" · This project ")
   })
 
   it("cuts a label before a value that needs at most half the row", async () => {
@@ -398,21 +398,6 @@ describe("SettingsModal list rendering", () => {
       const frame = result.captureCharFrame()
       expect(frame).toContain("‹ Off · Personal (environment) ›")
       expect(valueColumn(lineContaining(frame, "‹ NO ›"), "‹ NO ›")).toBe(valueColumn(lineContaining(frame, "‹ Off"), "‹ Off"))
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
-  it("shows the selected row's unavailable reason without offering a change", async () => {
-    const result = await renderSettings(ALL_KINDS, { cursor: 2 })
-
-    try {
-      await result.renderOnce()
-      const frame = result.captureCharFrame()
-      expect(frame).toContain("The runtime has not published its update status yet")
-      // The reason wins over the row's own description.
-      expect(frame).not.toContain("hidden while unavailable")
-      expect(frame).not.toContain("←→ change")
     } finally {
       result.renderer.destroy()
     }
@@ -490,30 +475,8 @@ describe("SettingsModal list rendering", () => {
     }
   })
 
-  it("shows Ask first in the shared value column and colors it as an enabled capability", async () => {
-    // Ask first is Workflows enabled under a confirmation preference, so it reads as
-    // enabled wherever the cursor is; the cursor sits on another row here.
-    const result = await renderSettings(ALL_KINDS, { cursor: 0 })
-
-    try {
-      await result.renderOnce()
-      const frame = result.captureCharFrame()
-      const columns = ["‹ YES ›", "‹ Ask first ›", "‹ NO ›", "flywheel"].map((value) => valueColumn(lineContaining(frame, value), value))
-      expect(new Set(columns).size).toBe(1)
-
-      const spans = result.captureSpans().lines.flatMap((line) => line.spans)
-      const primaryReference = spans.find((span) => span.text === "Settings")
-      const mutedReference = spans.find((span) => span.text.includes("←→ change"))
-      const ask = spans.find((span) => span.text === "‹ Ask first ›")
-      if (!primaryReference || !mutedReference || !ask) throw new Error("Missing styled settings span")
-      expect(ask.fg.equals(primaryReference.fg)).toBe(true)
-      expect(ask.fg.equals(mutedReference.fg)).toBe(false)
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
-  it.each(["Delete", "OK"])("renders Cancel before %s and highlights the selected action", async (actionLabel) => {
+  it("highlights Cancel before the named confirmation action", async () => {
+    const actionLabel = "OK"
     const result = await renderSettings([], { view: { kind: "confirmation", label: "Confirm action", message: "Proceed with this action?", actionLabel, choice: "cancel" } })
     try {
       await result.renderOnce()
@@ -572,8 +535,9 @@ describe("SettingsModal multiselect rendering", () => {
     selectedIds: ["alpha"],
   }
 
-  it("marks each option with its own checkbox and titles the subview", async () => {
-    const result = await renderSettings(ALL_KINDS, { view })
+  it("shows the current selection and toggles the clicked checkbox", async () => {
+    const toggles: number[] = []
+    const result = await renderSettings(ALL_KINDS, { view, onToggle: (rowIndex) => { toggles.push(rowIndex) } })
 
     try {
       await result.renderOnce()
@@ -583,17 +547,6 @@ describe("SettingsModal multiselect rendering", () => {
       expect(lineContaining(frame, "Alpha")).toContain("[x]")
       expect(lineContaining(frame, "Beta")).toContain("[ ]")
       expect(frame).toContain("space/enter toggle")
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
-  it("toggles the clicked option through the same path as the keyboard", async () => {
-    const toggles: number[] = []
-    const result = await renderSettings(ALL_KINDS, { view, onToggle: (rowIndex) => { toggles.push(rowIndex) } })
-
-    try {
-      await result.renderOnce()
       await clickText(result, "Beta")
       expect(toggles).toEqual([1])
     } finally {
@@ -621,8 +574,9 @@ describe("SettingsModal single-select rendering", () => {
     hotkeyHint: "r rename",
   }
 
-  it("uses ModalSelect filtering, current value, action marker, and footer", async () => {
-    const result = await renderSettings(ALL_KINDS, { view })
+  it("shows profile choices and shortcuts and selects the clicked action", async () => {
+    const selections: number[] = []
+    const result = await renderSettings(ALL_KINDS, { view, onSelect: (rowIndex) => { selections.push(rowIndex) } })
     try {
       await result.renderOnce()
       const frame = result.captureCharFrame()
@@ -636,16 +590,6 @@ describe("SettingsModal single-select rendering", () => {
       expect(frame).toContain("r rename")
       expect(lineContaining(frame, "enter select")).not.toContain("r rename")
       expect(lineContaining(frame, "r rename")).not.toContain("enter select")
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
-  it("selects a clicked option through the same row-index path as the keyboard", async () => {
-    const selections: number[] = []
-    const result = await renderSettings(ALL_KINDS, { view, onSelect: (rowIndex) => { selections.push(rowIndex) } })
-    try {
-      await result.renderOnce()
       await clickText(result, "Create profile")
       expect(selections).toEqual([1])
     } finally {

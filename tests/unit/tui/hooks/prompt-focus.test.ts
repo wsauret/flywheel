@@ -61,12 +61,12 @@ describe("createComposerFocus", () => {
     })
   })
 
-  it("reclaims the cursor after an external blur while it still owns focus", async () => {
+  it("reclaims an external blur but yields to a modal even across foreground changes", async () => {
     // A transcript click routed through the renderer's autoFocus walk blurs the
     // textarea without touching either ownership signal; the blurred hook must
     // win it back or typing silently goes nowhere.
-    const [shouldHold] = createSignal(true)
-    const [foregroundId] = createSignal("chat-1")
+    const [shouldHold, setShouldHold] = createSignal(true)
+    const [foregroundId, setForegroundId] = createSignal("chat-1")
 
     await withPrompt(shouldHold, foregroundId, async (prompt, calls) => {
       await flushFocusSync()
@@ -77,26 +77,18 @@ describe("createComposerFocus", () => {
 
       expect(prompt.focused).toBe(true)
       expect(calls.focus()).toBe(2)
-    })
-  })
 
-  it("does not refocus on foreground changes while the prompt should not hold focus", async () => {
-    const [shouldHold, setShouldHold] = createSignal(true)
-    const [foregroundId, setForegroundId] = createSignal("chat-1")
-
-    await withPrompt(shouldHold, foregroundId, async (prompt, calls) => {
-      await flushFocusSync()
       setShouldHold(false)
       await flushFocusSync()
 
       expect(prompt.focused).toBe(false)
-      expect(calls.blur()).toBe(1)
+      expect(calls.blur()).toBe(2)
 
       setForegroundId("chat-2")
       await flushFocusSync()
 
       expect(prompt.focused).toBe(false)
-      expect(calls.focus()).toBe(1)
+      expect(calls.focus()).toBe(2)
     })
   })
 })

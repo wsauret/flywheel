@@ -141,17 +141,7 @@ describe("project control client history routing", () => {
     }
   })
 
-  test("a transcript read of a session the executor does not hold reaches the executor", async () => {
-    const h = routingHarness()
-    await h.client.query({ type: "snapshot" })
-    expect(await h.owner("live")).toBe("history")
-
-    expect(await h.client.query({ type: "outputBlockBody", sessionId: "live", request: { blockId: "userMessage:live-user" } })).toMatchObject({ images: [{ data: "AA==" }] })
-    expect(h.historyDetailReads()).toBe(0)
-    await h.close()
-  })
-
-  test.each([["idle", false], ["awaiting_user", false], ["generating", false], ["absent", true], ["absent", false]] as const)("a freshly activated %s session keeps executor reads (kept command: %s)", async (activity, kept) => {
+  test.each([true, false])("an absent session stays on the executor for a kept command or pending sends (kept command: %s)", async (kept) => {
     const executor = privateExecutor()
     const send = Promise.withResolvers<{ ok: true; sessionId: string }>()
     const secondSend = Promise.withResolvers<{ ok: true; sessionId: string }>()
@@ -175,7 +165,7 @@ describe("project control client history routing", () => {
         },
       }),
       statusSnapshot: async (request) => ({
-        views: request.sessionIds.map((sessionId) => ({ sessionId, view: statusView(activity, kept) })),
+        views: request.sessionIds.map((sessionId) => ({ sessionId, view: statusView("absent", kept) })),
         snapshotPosition: 999,
       }),
     })
@@ -196,24 +186,21 @@ describe("project control client history routing", () => {
       },
     })
     await client.query({ type: "snapshot" })
-    const sending = activity === "absent" && !kept
-    // A held runner and a released session that still owes a command's output
-    // both carry an executor status; an in-flight send carries none.
-    if (!sending) executor.bus.publish({
+    if (kept) executor.bus.publish({
       cursor: statusCursor("live"),
-      payload: { kind: "status.updated", status: statusView(activity, kept) },
+      payload: { kind: "status.updated", status: statusView("absent", true) },
     })
     await executor.bus.drain()
 
-    const heldSend = sending ? client.dispatch({ type: "session.send", sessionId: "live", input: "steer" }) : undefined
-    const heldSecond = sending ? client.dispatch({ type: "session.send", sessionId: "live", input: "second" }).catch((error: unknown) => error) : undefined
+    const heldSend = !kept ? client.dispatch({ type: "session.send", sessionId: "live", input: "steer" }) : undefined
+    const heldSecond = !kept ? client.dispatch({ type: "session.send", sessionId: "live", input: "second" }).catch((error: unknown) => error) : undefined
     const owner = async () => budgetOwner(await client.query({ type: "budgetSnapshot", sessionIds: ["live"] }))
     expect(await owner()).toBe("executor")
     expect(await client.query({ type: "outputWindow", sessionId: "live", request: { range: { anchor: { kind: "tail" }, maxBlocks: 64, maxBytes: 32_000 } } })).toMatchObject({
       range: { blocks: [{ id: "live-tail", content: "streaming" }] },
     })
     expect(await client.query({ type: "statusSnapshot", sessionIds: ["live"] })).toMatchObject({
-      views: [{ sessionId: "live", view: { activity } }],
+      views: [{ sessionId: "live", view: { activity: "absent" } }],
     })
     expect(historyDetailReads).toBe(0)
 
@@ -231,10 +218,12 @@ describe("project control client history routing", () => {
     await executor.bus.clear()
   })
 
-  test("an attached runner's idle catalog row reads the executor before any status arrives", async () => {
+  test("a transcript reaches the executor even before an idle catalog row moves budget reads there", async () => {
     const h = routingHarness()
     await h.client.query({ type: "snapshot" })
     expect(await h.owner("live")).toBe("history")
+    expect(await h.client.query({ type: "outputBlockBody", sessionId: "live", request: { blockId: "userMessage:live-user" } })).toMatchObject({ images: [{ data: "AA==" }] })
+    expect(h.historyDetailReads()).toBe(0)
 
     h.executor.bus.publish({ cursor: sessionCursor("live"), payload: { kind: "session.updated", row: { ...listedRow(h.durable("live")), activity: "idle" } } })
     await h.executor.bus.drain()
@@ -244,20 +233,7 @@ describe("project control client history routing", () => {
     await h.close()
   })
 
-  test("status.removed routes a session back to history", async () => {
-    const h = routingHarness()
-    await h.client.query({ type: "snapshot" })
-    await h.publish("live", { kind: "status.updated", status: statusView("idle") })
-    expect(await h.owner("live")).toBe("executor")
-
-    await h.publish("live", { kind: "status.removed" })
-
-    expect(await h.owner("live")).toBe("history")
-    expect(h.historyDetailReads()).toBe(0)
-    await h.close()
-  })
-
-  test("an executor generation reset routes reads to history until a new status arrives", async () => {
+  test("a reset clears executor ownership until a new status arrives, and removal clears it again", async () => {
     const h = routingHarness()
     await h.client.query({ type: "snapshot" })
     await h.publish("live", { kind: "status.updated", status: statusView("idle") })
@@ -268,6 +244,9 @@ describe("project control client history routing", () => {
 
     await h.publish("live", { kind: "status.updated", status: statusView("idle") })
     expect(await h.owner("live")).toBe("executor")
+    await h.publish("live", { kind: "status.removed" })
+
+    expect(await h.owner("live")).toBe("history")
     expect(h.historyDetailReads()).toBe(0)
     await h.close()
   })

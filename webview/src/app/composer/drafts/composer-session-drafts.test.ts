@@ -60,9 +60,10 @@ test("each session keeps its own unsent words and files, and a session with none
   } finally { mounted.dispose() }
 })
 
-test("the ordinary child body retains its draft, model reading, and composer across equivalent publications", async () => {
-  const mounted = mountComposerSubmission()
+test("a child's draft and model survive refresh and a visit to a nested child with no model reading", async () => {
+  const mounted = mountComposerSubmission({ activeModel: { model: "session-model", effort: "low" } })
   try {
+    assert.equal(mounted.model(), "Model: session-model, low effort")
     mounted.type("parent draft")
     mounted.openSubagent()
     assert.equal(mounted.text(), "")
@@ -77,6 +78,7 @@ test("the ordinary child body retains its draft, model reading, and composer acr
     assert.equal(mounted.text(), "child draft")
     assert.deepEqual(mounted.roleSubscriptions, subscriptions)
     mounted.openSubagent("nested")
+    assert.equal(mounted.model(), undefined)
     mounted.type("nested draft")
     mounted.openSubagent()
     assert.equal(mounted.text(), "child draft")

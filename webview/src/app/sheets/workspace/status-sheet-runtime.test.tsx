@@ -8,15 +8,21 @@ test("Status copies current readings through the host without activating their r
   try {
     await mounted.settle()
     mounted.copy("Session")
+    const roles = mounted.row("Roles")
+    assert.ok(roles)
+    assert.match(mounted.rolesText(), /chat: chat-model/)
+    assert.doesNotMatch(mounted.rolesText(), /undefined/)
+    mounted.changeModel("next-model")
+    assert.equal(mounted.row("Roles"), roles)
     mounted.copy("Roles")
     mounted.copy("Runtime")
     mounted.setHealth({ kind: "faulted", since: 1 })
     mounted.copy("Runtime")
     mounted.copy("Debug")
-    assert.deepEqual(mounted.copies, ["session-a", "chat: chat-model", "answering", "not answering", "flywheel events search --session session-a --errors"])
+    assert.deepEqual(mounted.copies, ["session-a", "chat: next-model", "answering", "not answering", "flywheel events search --session session-a --errors"])
     assert.equal(mounted.reconnects(), 0)
     assert.deepEqual(mounted.opened, [])
-    const click = mounted.row("Roles")?.properties.onClick
+    const click = roles.properties.onClick
     assert.ok(typeof click === "function")
     click()
     assert.deepEqual(mounted.opened, ["models"])
@@ -30,100 +36,33 @@ test("Status retains its focused Runtime button and reconnects only while curren
   const mounted = fixture.mountStatusBudget()
   try {
     await mounted.settle()
-    assert.match(mounted.runtimeText(), /answering/)
     const row = mounted.runtimeRow()
-    assert.equal(row?.tag, "button")
     assert.ok(row)
+    assert.equal(row.tag, "button")
     row.focus()
-    const click = row?.properties.onClick
-    assert.equal(typeof click, "function")
-    let expected = 0
-    for (const health of [
-      { kind: "healthy" },
-      { kind: "faulted", since: 1 },
-      { kind: "healthy" },
-      { kind: "restarting", since: 1, cause: "replacement" },
-      { kind: "recovery_failed" },
-      { kind: "crash_loop", cause: "hub stopped" },
+    const click = row.properties.onClick
+    assert.ok(typeof click === "function")
+    for (const [health, tone, note, reconnects] of [
+      [{ kind: "healthy" }, "ok", /answering/, 0],
+      [{ kind: "faulted", since: 1 }, "error", /not answering/, 1],
+      [{ kind: "healthy" }, "ok", /answering/, 1],
+      [{ kind: "restarting", since: 1, cause: "replacement" }, "warn", /Restarting this project's process/, 1],
+      [{ kind: "recovery_failed" }, "error", /Could not restore this project's sessions/, 1],
+      [{ kind: "crash_loop", cause: "hub stopped" }, "warn", /The background service keeps stopping soon after it starts/, 1],
     ] as const) {
       mounted.setHealth(health)
-      assert.equal(mounted.runtimeRow(), row)
-      assert.equal(row.ownerDocument.activeElement, row)
-      assert.equal(row.properties["aria-disabled"], health.kind !== "faulted" || undefined)
-      if (typeof click === "function") click()
-      if (health.kind === "faulted") expected++
-      assert.equal(mounted.reconnects(), expected)
+      assert.equal(mounted.runtimeRow(), row, health.kind)
+      assert.equal(row.ownerDocument.activeElement, row, health.kind)
+      assert.equal(mounted.runtimeTone(), tone, health.kind)
+      assert.match(mounted.runtimeText(), note, health.kind)
+      if (health.kind !== "faulted") {
+        assert.match(mounted.runtimeText(), /answering/, health.kind)
+        assert.doesNotMatch(mounted.runtimeText(), /not answering/, health.kind)
+      }
+      assert.equal(row.properties["aria-disabled"], health.kind !== "faulted" || undefined, health.kind)
+      click()
+      assert.equal(mounted.reconnects(), reconnects, health.kind)
     }
-  } finally {
-    mounted.dispose()
-  }
-})
-
-test("Status gives a lost runtime and a failed recovery the same fault tone, and a restart a warning", async () => {
-  const fixture = await loadBudgetRenderFixture()
-  const mounted = fixture.mountStatusBudget()
-  try {
-    await mounted.settle()
-    assert.equal(mounted.runtimeTone(), "ok")
-    mounted.setHealth({ kind: "faulted", since: 1 })
-    const lost = mounted.runtimeTone()
-    mounted.setHealth({ kind: "recovery_failed" })
-    assert.equal(mounted.runtimeTone(), lost)
-    assert.equal(lost, "error")
-    mounted.setHealth({ kind: "restarting", since: 1, cause: "stopped by signal SIGKILL" })
-    assert.equal(mounted.runtimeTone(), "warn")
-  } finally {
-    mounted.dispose()
-  }
-})
-
-test("Status shows a runtime restarting its process as answering, with a plain note and nothing to click", async () => {
-  const fixture = await loadBudgetRenderFixture()
-  const mounted = fixture.mountStatusBudget()
-  try {
-    await mounted.settle()
-    mounted.setHealth({ kind: "restarting", since: 1, cause: "stopped by signal SIGKILL" })
-    assert.doesNotMatch(mounted.runtimeText(), /not answering/)
-    assert.match(mounted.runtimeText(), /answering/)
-    assert.match(mounted.runtimeText(), /Restarting this project's process/)
-    assert.equal(mounted.runtimeRow()?.properties["aria-disabled"], true)
-
-    mounted.setHealth({ kind: "recovery_failed", cause: "some commands it started did not stop" })
-    assert.doesNotMatch(mounted.runtimeText(), /not answering/)
-    assert.match(mounted.runtimeText(), /Could not restore this project's sessions/)
-    assert.equal(mounted.runtimeRow()?.properties["aria-disabled"], true)
-  } finally {
-    mounted.dispose()
-  }
-})
-
-test("Status shows a background service that keeps stopping as answering, with a warning, a plain note, and nothing to click", async () => {
-  const fixture = await loadBudgetRenderFixture()
-  const mounted = fixture.mountStatusBudget()
-  try {
-    await mounted.settle()
-    mounted.setHealth({ kind: "crash_loop", cause: "the hub stopped" })
-    assert.doesNotMatch(mounted.runtimeText(), /not answering/)
-    assert.match(mounted.runtimeText(), /The background service keeps stopping soon after it starts/)
-    assert.equal(mounted.runtimeTone(), "warn")
-    assert.equal(mounted.runtimeRow()?.properties["aria-disabled"], true)
-  } finally {
-    mounted.dispose()
-  }
-})
-
-test("Status lists each role with its assigned model", async () => {
-  const fixture = await loadBudgetRenderFixture()
-  const mounted = fixture.mountStatusBudget()
-  try {
-    await mounted.settle()
-    assert.match(mounted.rolesText(), /chat: chat-model/)
-    assert.doesNotMatch(mounted.rolesText(), /undefined/)
-    const row = mounted.row("Roles")
-    mounted.changeModel("next-model")
-    assert.equal(mounted.row("Roles"), row)
-    mounted.copy("Roles")
-    assert.deepEqual(mounted.copies, ["chat: next-model"])
   } finally {
     mounted.dispose()
   }

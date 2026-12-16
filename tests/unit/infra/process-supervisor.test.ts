@@ -85,17 +85,13 @@ test("launcher priority is inherited and cannot be widened by a nested scope", a
 })
 
 describe("launcher scope closure", () => {
-  test("proves settlement when it holds nothing", async () => {
-    const probe = scopeProbe()
-
-    expect(await probe.scope.close()).toEqual({ settled: true })
-  })
-
-  test("reports what it still holds past its deadline, and keeps holding it", async () => {
+  test("refuses new launches while closing and retains overdue containers until settlement", async () => {
     const probe = scopeProbe()
     const owned = await probe.scope.spawnOwned(["sleep", "60"])
+    const closing = probe.scope.close()
+    await expect(probe.scope.spawnOwned(["sleep", "60"])).rejects.toThrow("launcher scope is closed")
 
-    expect(await probe.scope.close()).toEqual({
+    expect(await closing).toEqual({
       settled: false,
       reason: expect.stringContaining(String(owned.pid)),
     })
@@ -109,6 +105,7 @@ describe("launcher scope closure", () => {
     probe.container(0).settle("surrendered")
 
     expect(await probe.scope.close()).toEqual({ settled: true })
+    await expect(probe.scope.spawnOwned(["sleep", "60"])).rejects.toThrow("launcher scope is closed")
     // One request per container, however many times settlement was asked for.
     expect(probe.terminated).toEqual([owned.pid])
   })
@@ -185,25 +182,13 @@ describe("launcher scope closure", () => {
   })
 
   test("waits a held container's stop hold beyond the close deadline, also from a parent scope", async () => {
-    const probe = scopeProbe(20)
+    const probe = scopeProbe(5)
     const stopHold = { path: join(temporary("stop-hold-"), ".oauth_refresh.lock"), boundMs: 200 }
     await probe.scope.open().spawnOwned(["claude"], { stopHold })
     // The container settles past the close deadline but inside the hold.
-    setTimeout(() => { probe.container(0).settle("surrendered") }, 60)
+    setTimeout(() => { probe.container(0).settle("surrendered") }, 20)
 
     expect(await probe.scope.close()).toEqual({ settled: true })
-  })
-
-  test("refuses every later launch from the moment a close begins", async () => {
-    const probe = scopeProbe()
-    const owned = await probe.scope.spawnOwned(["sleep", "60"])
-    const closing = probe.scope.close()
-
-    await expect(probe.scope.spawnOwned(["sleep", "60"])).rejects.toThrow("launcher scope is closed")
-    probe.container(0).settle("surrendered")
-    expect(await closing).toEqual({ settled: true })
-    await expect(probe.scope.spawnOwned(["sleep", "60"])).rejects.toThrow("launcher scope is closed")
-    expect(probe.terminated).toEqual([owned.pid])
   })
 })
 
@@ -250,11 +235,11 @@ const USER_DATA_ROOT = "/scratch/a/.flywheel"
 describe("handing over an owned command", () => {
   const request = (channel = "/scratch/a/.flywheel/serve/h0123456789") => ({ channel, recordPath: join(temporary("owned-handover-"), "command.outcome.json"), userDataRoot: USER_DATA_ROOT })
 
-  test("offers a handover only to a launch that asked for one", async () => {
+  test("a standard launch has no handover capability", async () => {
     const harness = handoverHarness()
 
     expect((await harness.scope.spawnOwned(["sleep", "60"])).handOver).toBeUndefined()
-    expect((await harness.scope.spawnOwned(["sleep", "60"], { handover: true })).handOver).toBeDefined()
+    expect(await harness.scope.close()).toEqual({ settled: true })
   })
 
   test("releases the guardian's lease once the supervisor acknowledges, and no scope close reaches the command after", async () => {
@@ -464,7 +449,7 @@ describe("adopting a handed-over command", () => {
     const harness = handoverHarness({ served: "adopted", lease: "silent" })
     const ref = reference(recordPath())
 
-    await expect(harness.scope.adoptOwned(ref)).rejects.toThrow()
+    await expect(harness.scope.adoptOwned(ref)).rejects.toThrow("operation exceeded its 50ms deadline")
     expect(harness.events).toEqual([`reach ${ref.channel}`, "adopt word 4242", `lease adopt ${TOKEN} 7070`, `hand back ${ref.channel}`, `lease release ${TOKEN}`])
   })
 
@@ -474,7 +459,8 @@ describe("adopting a handed-over command", () => {
     writeOutcomeRecord(path, ended)
 
     const answer = harness.scope.adoptOwned(reference(path))
-    await Bun.sleep(1)
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(harness.events.at(-1)).toBe(`lease adopt ${TOKEN} 7070`)
     harness.exit(0, { code: 3, signal: null, statusOf: "payload" })
 
     expect(await answer).toEqual({ kind: "ended", record: { kind: "record", record: ended } })

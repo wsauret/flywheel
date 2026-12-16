@@ -8,7 +8,6 @@ import type { ConversationMessage } from "../../../../src/infra/providers/llm/co
 import { createConversationTreeWriterController } from "../../../../src/orchestration/chat/tree-writer";
 import { ChatTurnMailbox } from "../../../../src/orchestration/chat/turn-mailbox";
 import { ConversationTreeFactSchemas, parseConversationTreeFact } from "../../../../src/orchestration/session/conversation/conversation-facts";
-import { extractTreeFactContent } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-content-extraction";
 import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle";
 import { QUEUED_USER_INPUT_IN_FLIGHT_KIND } from "../../../../src/orchestration/session/conversation/queued-user-inputs";
 import { RequestToolMap } from "../../../helpers/request-tool-surface";
@@ -44,7 +43,7 @@ async function reopenedMessages() {
 }
 
 describe("explicit human input provenance", () => {
-  test("idle human delivery survives canonical persistence and context rebuild", async () => {
+  test("idle and queued human input retain provenance in durable history and one provider request", async () => {
     await controller.commitUserTurn({ text: "review this", invocation: { label: "review", args: "this" }, submissionIds: ["idle-1"] });
     expect(await reopenedMessages()).toEqual([
       { kind: "user", content: "review this", origin: "human", invocation: { label: "review", args: "this" }, submissionIds: ["idle-1"] },
@@ -57,10 +56,7 @@ describe("explicit human input provenance", () => {
     for (const version of [1, 2]) {
       expect(() => parseConversationTreeFact({ type: fact.type, version, actor: fact.actor, payload: fact.payload })).toThrow();
     }
-  });
 
-  test("separate queued humans reach one provider request and durable history with explicit provenance", async () => {
-    await controller.commitUserTurn("initial request");
     const mailbox = new ChatTurnMailbox();
     const first = await controller.holdQueuedUserInput("first");
     const second = await controller.holdQueuedUserInput("second");
@@ -92,11 +88,11 @@ describe("explicit human input provenance", () => {
     ] satisfies ConversationMessage[];
     expect(capturedMessages).toHaveLength(1);
     expect(capturedMessages[0]?.filter(message => message.kind === "user" && message.origin === "human")).toEqual([
-      expect.objectContaining({ content: "initial request" }),
+      expect.objectContaining({ content: "review this" }),
       ...queued.map(message => expect.objectContaining(message)),
     ]);
     expect((await reopenedMessages()).filter(message => message.kind === "user" && message.origin === "human")).toEqual([
-      expect.objectContaining({ content: "initial request" }),
+      expect.objectContaining({ content: "review this" }),
       ...queued,
     ]);
     expect(ctx.store.readInFlight(ctx.sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND)).toEqual([]);
@@ -166,11 +162,12 @@ describe("explicit human input provenance", () => {
       projectionReader: asAsyncEventReadSurface(ctx.store),
     });
     await controller.commitUserTurn("resume");
-    expect(await reopenedMessages()).toContainEqual({ kind: "user", origin: "human", submissionIds: ["held-1"], content: [
+    const messages = await reopenedMessages();
+    expect(messages).toContainEqual({ kind: "user", origin: "human", submissionIds: ["held-1"], content: [
       { type: "text", text: "held human" }, { type: "image", mediaType: "image/png", data: "abc" },
     ] });
-    expect(await reopenedMessages()).toContainEqual({ kind: "user", content: "old held input" });
-    expect(await reopenedMessages()).toContainEqual({ kind: "user", content: [{ type: "text", text: "old image" }, { type: "image", mediaType: "image/png", data: "old" }] });
+    expect(messages).toContainEqual({ kind: "user", content: "old held input" });
+    expect(messages).toContainEqual({ kind: "user", content: [{ type: "text", text: "old image" }, { type: "image", mediaType: "image/png", data: "old" }] });
     expect(ctx.store.readInFlight(ctx.sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND)).toEqual([]);
   });
 
@@ -366,19 +363,6 @@ describe("explicit human input provenance", () => {
     ]);
   });
 
-  test("current referenced tool content keeps the human-capable fact version", () => {
-    const extracted = extractTreeFactContent({
-      type: "chat.entries.appended", version: 3, actor: "flywheel",
-      payload: { conversationId: ctx.conversationId, entries: [{
-        kind: "message", id: "result", parentId: "call", timestamp: new Date().toISOString(),
-        message: { kind: "toolResult", toolUseId: "tool", content: [{ type: "text", text: "large result ".repeat(1_000) }] },
-      }] },
-    });
-    expect(extracted.fact.version).toBe(3);
-    expect(extracted.contentRows).toHaveLength(1);
-    expect(() => parseConversationTreeFact(extracted.fact)).not.toThrow();
-  });
-
   test("current referenced tool content hydrates beside an explicit human turn", async () => {
     await controller.commitUserTurn("run this");
     controller.beginTurn();
@@ -386,6 +370,11 @@ describe("explicit human input provenance", () => {
     const result = { kind: "toolResult" as const, toolUseId: "tool", content: [{ type: "text" as const, text: "large result ".repeat(1_000) }] };
     await controller.recordCanonicalMessage(result);
     await controller.endTurn();
+    const stored = ctx.store.read({ aggregateId: `conversation:${ctx.conversationId}`, types: ["chat.entries.appended"] }).at(-1);
+    expect(stored).toMatchObject({ version: 3, payload: { entries: [
+      { message: { kind: "assistant" } },
+      { message: { kind: "toolResult", content: [{ type: "text_reference" }] } },
+    ] } });
     expect(await reopenedMessages()).toEqual([
       { kind: "user", content: "run this", origin: "human" },
       { kind: "assistant", content: [{ type: "tool_use", id: "tool", name: "read", input: {} }] },

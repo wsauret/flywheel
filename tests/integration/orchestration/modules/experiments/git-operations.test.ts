@@ -39,13 +39,14 @@ async function repository(): Promise<string> {
   return directory
 }
 
-test("keep commits all changes and revert preserves experiment controls", async () => {
+test("capture leaves the index clean, keep commits both files, and revert preserves experiment controls", async () => {
   const directory = await repository()
   await writeFile(join(directory, "tracked.txt"), "kept")
   await writeFile(join(directory, "new.txt"), "new")
   const scratch = await mkdtemp(join(tmpdir(), "flywheel-keep-index-"))
   directories.push(scratch)
   const measuredTree = await captureExperimentTree({ cwd: directory, scratchDir: scratch, run })
+  expect((await run(["git", "-C", directory, "diff", "--cached", "--quiet", "--exit-code"])).exitCode).toBe(0)
   const commit = await keepExperimentChanges({
     cwd: directory,
     scratchDir: scratch,
@@ -55,6 +56,7 @@ test("keep commits all changes and revert preserves experiment controls", async 
     run,
   })
   expect(commit).toHaveLength(7)
+  expect((await run(["git", "-C", directory, "rev-parse", "HEAD^{tree}"])).stdout.trim()).toBe(measuredTree)
 
   await writeFile(join(directory, "tracked.txt"), "discard")
   await writeFile(join(directory, "untracked.txt"), "discard")
@@ -62,23 +64,9 @@ test("keep commits all changes and revert preserves experiment controls", async 
   await revertExperimentChanges({ cwd: directory, run })
 
   expect(await readFile(join(directory, "tracked.txt"), "utf8")).toBe("kept")
+  expect(await readFile(join(directory, "new.txt"), "utf8")).toBe("new")
   expect(await readFile(join(directory, ".experiment"), "utf8")).toBe("preserved")
   expect(await Bun.file(join(directory, "untracked.txt")).exists()).toBe(false)
-})
-
-test("isolated tree capture includes tracked and untracked content without changing the real index", async () => {
-  const directory = await repository()
-  const scratch = await mkdtemp(join(tmpdir(), "flywheel-tree-index-"))
-  directories.push(scratch)
-  await writeFile(join(directory, "tracked.txt"), "candidate")
-  await writeFile(join(directory, "untracked.txt"), "candidate")
-
-  const tree = await captureExperimentTree({ cwd: directory, scratchDir: scratch, run })
-  const headTree = (await run(["git", "-C", directory, "rev-parse", "HEAD^{tree}"])).stdout.trim()
-  const cached = await run(["git", "-C", directory, "diff", "--cached", "--quiet", "--exit-code"])
-
-  expect(tree).not.toBe(headTree)
-  expect(cached.exitCode).toBe(0)
 })
 
 test("unchanged candidate tree equals HEAD", async () => {

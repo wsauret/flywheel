@@ -21,7 +21,6 @@ afterEach(() => {
 })
 
 test("folded answers load unique file metadata only and disclose one file's ordered patch windows", async () => {
-  const original = Object.getOwnPropertyDescriptor(globalThis, "IntersectionObserver")
   const observers = new Set<{ tag?: string; show: () => void }>()
   Object.defineProperty(globalThis, "IntersectionObserver", { configurable: true, value: class {
     entry?: { tag?: string; show: () => void }
@@ -106,7 +105,7 @@ test("folded answers load unique file metadata only and disclose one file's orde
     for (const observer of Array.from(observers)) if (observer.tag === "section") observer.show()
     await patchesShown
     assert.equal(requests.filter(request => request.type === "mutationPatchWindow").length, 2)
-    assert.ok(mounted.html().indexOf("first") < mounted.html().indexOf("second"))
+    assert.match(mounted.html(), /first[\s\S]*second/)
     assert.doesNotMatch(mounted.html(), /unrelated/)
     for (const observer of Array.from(observers)) if (observer.tag === "div") observer.show()
     await settle()
@@ -122,8 +121,6 @@ test("folded answers load unique file metadata only and disclose one file's orde
   } finally {
     mounted.dispose()
     reader.dispose()
-    if (original) Object.defineProperty(globalThis, "IntersectionObserver", original)
-    else Reflect.deleteProperty(globalThis, "IntersectionObserver")
   }
 })
 
@@ -182,6 +179,8 @@ test("person text exposes a control only beyond eight rendered lines and keeps e
   let mounted = mountUserMessage(block)
   try {
     await Promise.resolve()
+    assert.deepEqual(mounted.hydrationRequests, [])
+    assert.equal(mounted.images().length, 0)
     mounted.measureHeight(160)
     assert.doesNotMatch(mounted.text(), /Show more|Show less/)
     mounted.measureHeight(180)

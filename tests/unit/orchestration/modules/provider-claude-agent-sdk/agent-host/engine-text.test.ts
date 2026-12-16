@@ -23,7 +23,6 @@ describe("the hosted agent's request entries", () => {
     expect(AGENT_IDENTITY).toBe("You are a Claude agent, built on Anthropic's Claude Agent SDK.");
     expect(AGENT_APPENDIX).toStartWith("\n\nMessages from the agent that launched you \u2014 your task and any mid-task course corrections \u2014 direct your work.");
     expect(AGENT_APPENDIX).toEndWith("(Files written as input to another tool are fine; this note is about report files.)\n- You must treat information you learn about the user and their project as private. Never include the user's name, project, email address or other personal details in requests to outside services, such as in a header, URL, or payload, unless the user explicitly asks you to do so. If an external service asks automated clients for contact details, such as an email in the User-Agent, use a generic client name or ask the user.");
-    expect(ENGINE_INSTRUCTIONS).toBe(`${AGENT_IDENTITY}${AGENT_APPENDIX}`);
     expect(TIER_ENTRY).toBe(`<system-reminder>\n${TIERS.conversation}\n</system-reminder>`);
   });
 
@@ -123,25 +122,15 @@ describe("the hosted view", () => {
         { role: "user", content: [{ type: "text", text: ENGINE_INSTRUCTIONS_BEFORE_2_1_332 }, { type: "text", text: ENGINE_INSTRUCTIONS }, { type: "text", text: "Next." }, { type: "text", text: DISPATCH_TEXT }] },
         // An answer that is the wrapper, and an input that quotes it, are the conversation's own text.
         { role: "assistant", content: [{ type: "text", text: DISPATCH_TEXT }] },
-        { role: "user", content: [{ type: "text", text: `Quote: ${DISPATCH_TEXT}` }, { type: "text", text: "Again." }] },
+        { role: "user", content: [{ type: "text", text: `Quote: ${DISPATCH_TEXT}` }, { type: "text", text: DISPATCH_TEXT }, { type: "text", text: "Again." }] },
       ],
       reminders: [],
       identity: identity([TIERS.stable, TIERS.session, TIERS.conversation]),
-      origins: [["person", "host-framing", "host-framing", "host-framing", "person", "host-framing"], ["host-framing", "host-framing", "person", "host-framing"], ["assistant"], ["person", "person"]],
+      origins: [["person", "host-framing", "host-framing", "host-framing", "person", "host-framing"], ["host-framing", "host-framing", "person", "host-framing"], ["assistant"], ["person", "host-framing", "person"]],
     });
     expect(view.messages.map((message) => message.content)).toEqual([[{ type: "text", text: "Do the work." }, { type: "text", text: TIER_ENTRY }, { type: "text", text: "Steer." }], [{ type: "text", text: "Next." }], [{ type: "text", text: DISPATCH_TEXT }], [{ type: "text", text: `Quote: ${DISPATCH_TEXT}` }, { type: "text", text: "Again." }]]);
     expect(view.dispatches).toEqual([0, 1]);
     // The conversation tier that the conversation holds leaves the definition's prompt.
     expect(view.definitionPrompt).toBe("Stable.\n\n---\n\nSession.");
-  });
-
-  test("a wrapper that ends its message records a dispatch, and one that later input follows does not", () => {
-    const text = (value: string) => ({ type: "text" as const, text: value });
-    const origin = (value: string) => value === DISPATCH_TEXT ? "host-framing" as const : "person" as const;
-    const view = (...content: string[]) => hostedView({ messages: [{ role: "user", content: content.map(text) }], reminders: [], identity: identity([]), origins: [content.map(origin)] });
-    const dispatched = view("Do the work.", DISPATCH_TEXT);
-    expect(dispatched.dispatches).toEqual([0]);
-    expect(dispatched.messages[0]?.content).toEqual([text("Do the work.")]);
-    expect(view("Do the work.", DISPATCH_TEXT, "Steer.").dispatches).toEqual([]);
   });
 });

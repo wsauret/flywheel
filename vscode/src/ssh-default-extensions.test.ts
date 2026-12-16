@@ -25,29 +25,15 @@ function offerContext(overrides: Partial<SshAutoInstallOfferContext> = {}): SshA
 }
 
 describe("SSH default extensions", () => {
-  test("adds Flywheel after every existing default extension", () => {
-    assert.deepEqual(addDefaultExtension(["vendor.one", "vendor.two"], FLYWHEEL), [
-      "vendor.one",
-      "vendor.two",
-      FLYWHEEL,
-    ])
+  test("removes all case variants without reordering other defaults", () => {
+    const defaults = ["vendor.one", FLYWHEEL, "vendor.two", "Flywheel-Core-Team.Flywheel"]
+    assert.deepEqual(removeDefaultExtension(defaults, FLYWHEEL), ["vendor.one", "vendor.two"])
   })
 
   test("does not duplicate an existing extension with different casing", () => {
     assert.deepEqual(addDefaultExtension(["Flywheel-Core-Team.Flywheel"], FLYWHEEL), [
       "Flywheel-Core-Team.Flywheel",
     ])
-  })
-
-  test("removes only Flywheel and preserves every other extension", () => {
-    assert.deepEqual(
-      removeDefaultExtension(["vendor.one", "Flywheel-Core-Team.Flywheel", "vendor.two"], FLYWHEEL),
-      ["vendor.one", "vendor.two"],
-    )
-  })
-
-  test("offers automatic installation in an eligible local window", () => {
-    assert.equal(shouldOfferSshAutoInstall(offerContext()), true)
   })
 
   test("does not offer in a remote window", () => {
@@ -105,40 +91,63 @@ describe("SSH default extension updates", () => {
     assert.equal(wrote, false)
   })
 
-  test("reports a rejected settings write", async () => {
-    const failure = new Error("read only")
-    const result = await updateSshDefaultExtensions({
-      enabled: true,
-      remoteSshInstalled: true,
-      defaultExtensions: ["vendor.one"],
-      extensionId: FLYWHEEL,
-      write: () => Promise.reject(failure),
-    })
-
-    assert.equal(result.ok, false)
-    if (!result.ok) {
-      assert.equal(result.reason, "write_failed")
-      if (result.reason === "write_failed") assert.equal(result.cause, failure)
-    }
-  })
-
-  test("records an accepted offer before its confirmation closes", async () => {
+  test("an accepted offer appends Flywheel and records the answer before confirmation", async () => {
+    const context = offerContext({ defaultExtensions: ["vendor.one", "vendor.two"] })
+    assert.equal(shouldOfferSshAutoInstall(context), true)
     const steps: string[] = []
     await runSshAutoInstallOffer({
       ask: async () => "accept",
-      enable: async () => { steps.push("enable"); return true },
+      enable: async () => (await updateSshDefaultExtensions({
+        ...context,
+        enabled: true,
+        write: async (extensions) => { steps.push(...extensions) },
+      })).ok,
       recordOffered: async () => { steps.push("record") },
-      // A confirmation nobody closes: the offer must not wait for it.
-      confirm: () => { steps.push("confirm"); void new Promise(() => {}) },
+      confirm: () => { steps.push("confirm") },
     })
-    assert.deepEqual(steps, ["enable", "record", "confirm"])
+    assert.deepEqual(steps, ["vendor.one", "vendor.two", FLYWHEEL, "record", "confirm"])
   })
 
-  test("asks again after an accepted offer whose write failed, and never after a decline", async () => {
-    const recorded: string[] = []
-    await runSshAutoInstallOffer({ ask: async () => "accept", enable: async () => false, recordOffered: async () => { recorded.push("failed") }, confirm: () => {} })
-    await runSshAutoInstallOffer({ ask: async () => "decline", enable: async () => true, recordOffered: async () => { recorded.push("declined") }, confirm: () => {} })
-    assert.deepEqual(recorded, ["declined"])
+  test("disabling removes only Flywheel, regardless of casing", async () => {
+    const writes: (readonly string[])[] = []
+    const result = await updateSshDefaultExtensions({
+      ...offerContext({ defaultExtensions: ["vendor.one", "Flywheel-Core-Team.Flywheel", "vendor.two"] }),
+      enabled: false,
+      write: async (extensions) => { writes.push(extensions) },
+    })
+    assert.deepEqual(result, { ok: true })
+    assert.deepEqual(writes, [["vendor.one", "vendor.two"]])
+  })
+
+  test("a rejected settings write reports the cause and leaves the offer unanswered", async () => {
+    const failure = new Error("read only")
+    let rejected: unknown
+    await runSshAutoInstallOffer({
+      ask: async () => "accept",
+      enable: async () => {
+        const result = await updateSshDefaultExtensions({
+          ...offerContext(),
+          enabled: true,
+          write: () => Promise.reject(failure),
+        })
+        if (!result.ok && result.reason === "write_failed") rejected = result.cause
+        return result.ok
+      },
+      recordOffered: async () => assert.fail("recorded a failed write"),
+      confirm: () => assert.fail("confirmed a failed write"),
+    })
+    assert.equal(rejected, failure)
+  })
+
+  test("records a decline without installing or confirming", async () => {
+    let recorded = false
+    await runSshAutoInstallOffer({
+      ask: async () => "decline",
+      enable: async () => assert.fail("enabled after decline"),
+      recordOffered: async () => { recorded = true },
+      confirm: () => assert.fail("confirmed after decline"),
+    })
+    assert.equal(recorded, true)
   })
 
   test("names the cause of a refused settings write in plain words", () => {

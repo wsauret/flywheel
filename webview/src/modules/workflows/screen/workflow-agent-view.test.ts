@@ -28,14 +28,33 @@ const VIEW: LoadedWorkflowView = {
   ], currentAgentNodeId: "yaml" },
 }
 
-test("the real agent view scopes controls and busy state to the open agent and freezes its parked clock", async () => {
+function mountWithClock(view: LoadedWorkflowView) {
   const real = { now: Date.now, setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval }
   let now = 10_000
   const ticks = new Map<number, () => void>()
   let next = 0
   Date.now = () => now
   Object.assign(globalThis, { setInterval: (run: () => void) => { ticks.set(++next, run); return next }, clearInterval: (id: number) => ticks.delete(id) })
-  const mounted = fixture.mountAgentView(VIEW, "json")
+  const restore = () => {
+    Object.assign(globalThis, { setInterval: real.setInterval, clearInterval: real.clearInterval })
+    Date.now = real.now
+  }
+  try {
+    const mounted = fixture.mountAgentView(view, "json")
+    return {
+      ...mounted,
+      ticks,
+      advance(ms: number) { now += ms; for (const tick of ticks.values()) tick() },
+      dispose() { try { mounted.dispose() } finally { restore() } },
+    }
+  } catch (error) {
+    restore()
+    throw error
+  }
+}
+
+test("the real agent view scopes controls and busy state to the open agent and freezes its parked clock", async () => {
+  const mounted = mountWithClock(VIEW)
   try {
     assert.deepEqual(mounted.labels(), ["Interrupt"])
     mounted.setBusyKey(controlActionKey("interrupt", "member-yaml"))
@@ -48,15 +67,12 @@ test("the real agent view scopes controls and busy state to the open agent and f
     mounted.setLive([{ attemptId: "json", sessionId: "member-json", operations: 0, interruptedAt: 5_000, duration: 4_000, revision: 0 }])
     assert.deepEqual(mounted.labels(), ["Resume"])
     assert.match(mounted.text(), /json\s*interrupted.*4s/)
-    assert.equal(ticks.size, 0)
-    now += 10_000
-    for (const tick of ticks.values()) tick()
-    assert.match(mounted.text(), /json\s*interrupted.*4s/)
+    assert.equal(mounted.ticks.size, 0)
     await mounted.click("Resume")
     assert.deepEqual(mounted.sent[1], { type: "chat.resume", sessionId: "member-json" })
     mounted.setLeaf("yaml")
     assert.deepEqual(mounted.labels(), ["Interrupt"])
-    assert.equal(ticks.size, 1)
+    assert.equal(mounted.ticks.size, 1)
     mounted.setRow((row) => ({ ...row, lifecycleState: "inactive", active: false, working: false }))
     mounted.setInterruptible(false)
     assert.deepEqual(mounted.labels(), ["Resume"])
@@ -65,8 +81,6 @@ test("the real agent view scopes controls and busy state to the open agent and f
     assert.deepEqual(mounted.labels(), [])
   } finally {
     mounted.dispose()
-    Object.assign(globalThis, { setInterval: real.setInterval, clearInterval: real.clearInterval })
-    Date.now = real.now
   }
 })
 
@@ -103,19 +117,10 @@ test("the agent view's band names the way back and the whole workflow's progress
   }
 })
 
-test("the band names the chat by the title its row shows and the run by the one name its record carries", async () => {
+test("a chat-launched agent names its chat and run and drops only operations when the agent line narrows", () => {
   const mounted = fixture.mountAgentView({ ...VIEW, name: "Run follow workflow" }, "json", [], {
     origin: "chat", runTitle: "Run Workflow with Supplied Inputs", chat: { title: "Run Workflow", subtitle: "Launch Workflow with One Input" },
   })
-  try {
-    assert.match(mounted.band() ?? "", /^‹ Run Workflow\u2699\uFE0E Run follow workflowworkflow/)
-  } finally {
-    mounted.dispose()
-  }
-})
-
-test("a narrow agent line drops its operations, as the terminal's does, and keeps the phase, the agent, and its state", async () => {
-  const mounted = fixture.mountAgentView(VIEW, "json")
   try {
     mounted.setLive([{ attemptId: "json", sessionId: "member-json", operations: 3, duration: 0, revision: 0 }])
     assert.match(mounted.line() ?? "", /^formats›jsonrunning.*·3 ops$/)
@@ -134,20 +139,15 @@ test("a narrow agent line drops its operations, as the terminal's does, and keep
     assert.ok(mounted.elements().includes(state))
     assert.ok(mounted.elements().includes(name))
     assert.ok(!mounted.elements().includes(operations))
+    assert.match(mounted.band() ?? "", /^‹ Run Workflow\u2699\uFE0E Run follow workflowworkflow/)
   } finally {
     mounted.dispose()
   }
 })
 
 test("history and semantic header facts stay resident across live view publications", () => {
-  const real = { now: Date.now, setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval }
-  let now = 10_000
-  const ticks = new Map<number, () => void>()
-  let next = 0
-  Date.now = () => now
-  Object.assign(globalThis, { setInterval: (run: () => void) => { ticks.set(++next, run); return next }, clearInterval: (id: number) => ticks.delete(id) })
   const view = { ...VIEW, attempts: VIEW.attempts.map(attempt => ({ ...attempt, history: [{ sessionId: "earlier", conversationId: "conversation" }] })) }
-  const mounted = fixture.mountAgentView(view, "json")
+  const mounted = mountWithClock(view)
   try {
     mounted.setLive([{ attemptId: "json", sessionId: "member-json", operations: 0, duration: 0, activeStartedAt: 1_000, revision: 0 }])
     const state = mounted.elements().find(node => String(node.properties.class).includes("part-state"))
@@ -164,8 +164,7 @@ test("history and semantic header facts stay resident across live view publicati
     mounted.setLive([{ attemptId: "json", sessionId: "member-json", operations: 9, duration: 0, activeStartedAt: 1_000, revision: 1 }])
     assert.ok(mounted.elements().includes(state))
     assert.match(mounted.line() ?? "", /9 ops/)
-    now += 5_000
-    for (const tick of ticks.values()) tick()
+    mounted.advance(5_000)
     assert.ok(mounted.elements().includes(time))
     assert.match(mounted.line() ?? "", /14s/)
     const click = past.properties.onClick
@@ -174,7 +173,5 @@ test("history and semantic header facts stay resident across live view publicati
     assert.deepEqual(mounted.histories, ["earlier"])
   } finally {
     mounted.dispose()
-    Object.assign(globalThis, { setInterval: real.setInterval, clearInterval: real.clearInterval })
-    Date.now = real.now
   }
 })

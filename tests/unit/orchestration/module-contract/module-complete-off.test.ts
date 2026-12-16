@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
 import { createWebSearchProviderResolver } from "../../../../src/orchestration/agent-runtime/web-search/select.js";
 import { SHIPPED_MODULES } from "../../../../scripts/shipped-modules.js";
 import { composeFirstPartyModules, webAuthProviderDefinitions } from "../../../../src/orchestration/module-contract/module-composition.js";
@@ -333,6 +333,16 @@ describe("catalog-exhaustive complete-off behavior", () => {
     expect(shortcuts.map((entry) => entry.label).join("|")).toContain("Web search|Restrict Bash writes|Allow persistent processes|Ask user");
   });
 
+  const catalogs = [CATALOG, CATALOG.toReversed()];
+  const baselines = new Map<typeof catalogs[number], CapabilityObservations>();
+  beforeAll(async () => {
+    for (const catalog of catalogs) {
+      const enabled = composeFirstPartyModules(catalog, []);
+      expect(enabled.enabledModuleIds).toEqual(expect.arrayContaining(CATALOG.map(({ id }) => id)));
+      baselines.set(catalog, await observe(enabled));
+    }
+  });
+
   for (const module of CATALOG) {
     test(`${module.id} loses every observable active facet in canonical and reversed catalogs`, async () => {
       const row = COMPLETE_OFF_ROWS[module.id];
@@ -348,12 +358,10 @@ describe("catalog-exhaustive complete-off behavior", () => {
         }
       }
 
-      for (const catalog of [CATALOG, CATALOG.toReversed()]) {
-        const enabledComposition = composeFirstPartyModules(catalog, []);
-        const enabledObservations = await observe(enabledComposition);
+      for (const catalog of catalogs) {
+        const enabledObservations = baselines.get(catalog)!;
         const disabledComposition = composeFirstPartyModules(catalog, [...disabled]);
         const disabledObservations = await observe(disabledComposition);
-        expect(enabledComposition.enabledModuleIds).toContain(module.id);
         expect(disabledComposition.enabledModuleIds).not.toContain(module.id);
         expectFacet(row.contributions.providers, enabledObservations.providers, disabledObservations.providers);
         expectFacet(row.contributions.tools, enabledObservations.tools, disabledObservations.tools);
@@ -387,8 +395,7 @@ describe("catalog-exhaustive complete-off behavior", () => {
     expect([...(await plan({ handoff: {} })).tools.keys()]).toEqual(["handoff", "change_directory"]);
     const sessions = unusedSessionMessaging();
     expect([...(await plan({ sessions })).tools.keys()]).toEqual(["message_session", "list_sessions", "change_directory"]);
-    expect((await plan()).tools.has("handoff")).toBe(false);
-    expect((await plan()).tools.has("process")).toBe(false);
+    expect([...(await plan()).tools.keys()]).toEqual(["change_directory"]);
 
     for (const producer of ["background-commands", "subagents", "workflows"] as const) {
       expect((await plan({ capabilities: capabilityAccessHolding([producer]) })).tools.has("process")).toBe(true);

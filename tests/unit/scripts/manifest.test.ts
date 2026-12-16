@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   collectSkillPackageFiles,
   collectWorkflowAssets,
@@ -16,31 +17,37 @@ import { temporaryDirectories } from "../../helpers/directories.js";
 const REPO_ROOT = join(import.meta.dir, "..", "..", "..");
 const temporaryDirectory = temporaryDirectories();
 
-function withTempManifest(run: (dest: string) => Promise<void> | void): Promise<void> | void {
-  return run(join(temporaryDirectory("flywheel-manifest-"), "manifest.ts"));
-}
-
 describe("binary manifest generation", () => {
-  it("embeds every bundled skill package and keeps it out of workflowAssets", async () => {
-    await withTempManifest(async (dest) => {
-      const assets = await collectWorkflowAssets();
-      await writeWorkflowManifest(dest);
-      const generated = readFileSync(dest, "utf-8");
+  it("exports shipped skills separately from workflow assets and excludes development packages and the system prompt", async () => {
+    const dest = join(temporaryDirectory("flywheel-manifest-"), "workflow.ts");
+    await writeWorkflowManifest(dest);
+    const manifest: typeof import("../../../src/workflows/provenance/asset-manifest.js") = await import(pathToFileURL(dest).href);
+    const { workflowAssets: assets, skillDefinitions, moduleSkillDefinitions } = manifest;
+    expect(manifest).not.toHaveProperty("systemPromptText");
+    expect(skillDefinitions["code-review/SKILL.md"]).toBeDefined();
+    expect(skillDefinitions["implementation/SKILL.md"]).toBeDefined();
+    const experiments = moduleSkillDefinitions["experiments"];
+    expect(experiments?.["experiment-charter/SKILL.md"]).toBeDefined();
+    expect(experiments?.["experiment-finalize/SKILL.md"]).toBeDefined();
+    expect(experiments?.["experiment-finalize/finalize.sh"]).toBeDefined();
+    expect(moduleSkillDefinitions).not.toHaveProperty("development");
+    for (const skills of [skillDefinitions, ...Object.values(moduleSkillDefinitions)]) {
+      expect(skills["flywheel-uat/SKILL.md"]).toBeUndefined();
+      expect(skills["typescript-bun/SKILL.md"]).toBeUndefined();
+    }
 
-      expect(generated).toContain("export const skillDefinitions");
-      for (const id of ["code-review", "implementation", "experiment-charter", "experiment-finalize"]) {
-        expect(generated).toContain(`"${id}/SKILL.md"`);
-      }
-      // The development module's bundle is not a bundled source: a release
-      // manifest carries none of its packages or workflows.
-      for (const id of ["flywheel-uat", "typescript-bun"]) {
-        expect(generated).not.toContain(`"${id}/SKILL.md"`);
-      }
-      expect(generated).not.toContain('"bench-plan.yaml"');
-      // The finalizer script is a package resource, so the binary carries its exact text.
-      expect(generated).toContain('"experiment-finalize/finalize.sh"');
-      expect(Object.keys(assets).some((key) => key.startsWith("skills/"))).toBe(false);
-    });
+    expect(assets).toEqual(await collectWorkflowAssets());
+    expect(assets["agents/personas/reviewer-code-quality.md"]).toContain("reviewer-code-quality");
+    expect(assets["references/reviewer-protocol.md"]).toContain("Reviewer Protocol");
+    expect(assets["workflows/contracts/implementation-plan.json"]).toBeDefined();
+    expect(assets["docs/configuration.md"]).toBe(readFileSync(join(REPO_ROOT, "src", "workflows", "docs", "configuration.md"), "utf8"));
+    for (const key of Object.keys(assets)) {
+      expect(key).not.toStartWith("/");
+      expect(key).not.toContain("\\");
+      expect(key).not.toStartWith("skills/");
+      expect(key).not.toMatch(/^workflows\/[^/]+\.ya?ml$/);
+      expect(key).not.toBe("bench-plan.yaml");
+    }
   });
 
   it("keeps agent references out of the package manifest", async () => {
@@ -56,48 +63,14 @@ describe("binary manifest generation", () => {
     expect(packages).toEqual({ "review/SKILL.md": "---\ndescription: Review\n---\nReview." });
   });
 
-  it("leaves the runner-universal system prompt to the agent asset manifest", async () => {
-    await withTempManifest(async (dest) => {
-      await writeWorkflowManifest(dest);
-      expect(readFileSync(dest, "utf-8")).not.toContain("systemPromptText");
-    });
-  });
-
-  it("embeds the system prompt and engineering doctrine source files in the agent asset manifest", async () => {
-    await withTempManifest(async (dest) => {
-      await writeAgentAssetsManifest(dest);
-      const generated = readFileSync(dest, "utf-8");
-      const sourceText = readFileSync(join(REPO_ROOT, "src", "infra", "definitions", "agent-assets", "system-prompt.md"), "utf-8");
-      const doctrineText = readFileSync(join(REPO_ROOT, "src", "infra", "definitions", "agent-assets", "engineering-doctrine.md"), "utf-8");
-
-      expect(generated).toContain("export const systemPromptText");
-      expect(generated).toContain(JSON.stringify(sourceText));
-      expect(generated).toContain("export const engineeringDoctrineText");
-      expect(generated).toContain(JSON.stringify(doctrineText));
-      expect(generated).not.toContain("conventionsText");
-    });
-  });
-
-  it("embeds every workflow asset under its preserved relative path", async () => {
-    await withTempManifest(async (dest) => {
-      const assets = await collectWorkflowAssets();
-      await writeWorkflowManifest(dest);
-      const generated = readFileSync(dest, "utf-8");
-
-      expect(assets["agents/personas/reviewer-code-quality.md"]).toContain("reviewer-code-quality");
-      expect(assets["references/reviewer-protocol.md"]).toContain("Reviewer Protocol");
-      expect(Object.keys(assets).filter((path) => /^workflows\/[^/]+\.ya?ml$/.test(path))).toEqual([]);
-      expect(assets["workflows/contracts/implementation-plan.json"]).toBeDefined();
-      expect(assets["workflows/implement.yaml"]).toBeUndefined();
-      const configurationSource = readFileSync(join(REPO_ROOT, "src", "workflows", "docs", "configuration.md"));
-      expect(Buffer.from(assets["docs/configuration.md"] ?? "")).toEqual(configurationSource);
-      expect(generated).toContain(JSON.stringify(configurationSource.toString("utf-8")));
-      for (const key of Object.keys(assets)) {
-        expect(key.startsWith("/")).toBe(false);
-        expect(key.includes("\\")).toBe(false);
-        expect(generated).toContain(JSON.stringify(key));
-      }
-    });
+  it("exports the system prompt and engineering doctrine from the agent asset manifest", async () => {
+    const dest = join(temporaryDirectory("flywheel-manifest-"), "agent.ts");
+    await writeAgentAssetsManifest(dest);
+    const manifest: typeof import("../../../src/infra/definitions/agent-assets/manifest.js") = await import(pathToFileURL(dest).href);
+    const source = join(REPO_ROOT, "src", "infra", "definitions", "agent-assets");
+    expect(manifest.systemPromptText).toBe(readFileSync(join(source, "system-prompt.md"), "utf8"));
+    expect(manifest.engineeringDoctrineText).toBe(readFileSync(join(source, "engineering-doctrine.md"), "utf8"));
+    expect(manifest).not.toHaveProperty("conventionsText");
   });
 
   // The restore sources are what build-binary.ts writes back after bundling, so

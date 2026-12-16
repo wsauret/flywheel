@@ -175,17 +175,8 @@ describe("workflow full-size card", () => {
     expect(events.at(-1)).toBe(`models:${waiting.id}`)
   })
 
-  it("opens the run's model settings from its Models control", async () => {
-    const { render, events } = await renderCard(mapRun())
-    const y = render.captureCharFrame().split("\n").findIndex((line) => line.includes("Models"))
-    const x = render.captureCharFrame().split("\n")[y]?.indexOf("Models") ?? -1
-    await render.mockMouse.click(x + 1, y)
-    await render.flush()
-    expect(events.at(-1)).toBe("models:")
-  })
-
-  it("names the chat to go back to, the workflow, and its controls, lists every phase and every agent of a running phase, and pins the plan bar and the keys", async () => {
-    const { frame, render } = await renderCard(mapRun())
+  it("shows the workflow outline and opens the run's settings from its Models control", async () => {
+    const { frame, render, events } = await renderCard(mapRun())
     // The run's name that its view carries names it, as its inline card
     // does, and not the session's generated title.
     expect(frame()).toMatch(/‹ Fanout-fail\s+⚙ Probe each surface[^\n]*Interrupt\s+Cancel\s+x/)
@@ -197,13 +188,12 @@ describe("workflow full-size card", () => {
     expect(frame()).toMatch(/✓ plan[\s\S]*implement[\s\S]*├ ✗ a[\s\S]*├ ● b[\s\S]*└ ○ c[\s\S]*review[\s\S]*tail/)
     expect(frame()).toMatch(/done · 1 running · 1 failed/)
     expect(frame()).toContain("↑↓ select · enter open · m models · → expand · ← fold · esc back")
-  })
-
-  it("wraps the keys whole onto more lines in a 40 column terminal (PI-INTERACTION-192)", async () => {
-    const { frame } = await renderCard(mapRun(), {}, {}, 40)
-    expect(frame()).toContain("↑↓ select · enter open")
-    expect(frame()).toContain("m models · → expand · ← fold")
-    expect(frame()).toContain("╰")
+    const rows = frame().split("\n")
+    const y = rows.findIndex((line) => line.includes("Models"))
+    expect(y).toBeGreaterThanOrEqual(0)
+    await render.mockMouse.click(rows[y]!.indexOf("Models") + 1, y)
+    await render.flush()
+    expect(events).toEqual(["models:"])
   })
 
   it("moves the selection with Up and Down, opens an agent with Enter, folds and expands a phase, and goes back to the chat", async () => {
@@ -270,13 +260,14 @@ describe("workflow full-size card", () => {
     expect(frame()).toMatch(/Cannot continue[^\n]*Resume/)
   })
 
-  it("reads the terminal size from the one renderer resize listener the app holds", async () => {
-    const { render } = await renderCard(mapRun())
+  it("wraps keys at 40 columns and uses the full frame when widened (PI-INTERACTION-192)", async () => {
+    const { frame, render } = await renderCard(mapRun(), {}, {}, 40)
     expect(render.renderer.listenerCount("resize")).toBe(1)
-  })
-
-  it("lays its lines across the whole frame, so a wide terminal leaves no empty columns at the right of a line", async () => {
-    const { frame } = await renderCard(mapRun(), {}, {}, 200)
+    expect(frame()).toContain("↑↓ select · enter open")
+    expect(frame()).toContain("m models · → expand · ← fold")
+    expect(frame()).toContain("╰")
+    render.resize(200, 36)
+    await render.flush()
     const rows = frame().split("\n")
     // A phase's count stands in the last columns of the frame, before the
     // time's column, and not at a fixed column in the middle of it.
@@ -288,12 +279,13 @@ describe("workflow full-size card", () => {
 
   it("omits tokens, keeps cost when it fits, and preserves the name, state, time, and controls", async () => {
     const paused = { ...mapRun(), state: "paused" as const }
-    const wide = await renderCard(paused, { admittedActions: ["workflow.resume", "session.delete"], totalTokens: 18_000, totalCost: 12.34 })
-    expect(wide.frame()).toMatch(/⚙ Probe each surface · Interrupted · 1m 20s · \$12\.34\s+Resume/)
-    expect(wide.frame()).not.toContain("tokens")
-    const narrow = await renderCard(paused, { admittedActions: ["workflow.resume", "session.delete"], totalTokens: 18_000, totalCost: 12.34 }, {}, 84)
-    expect(narrow.frame()).toMatch(/⚙ Probe each surface · Interrupted · 1m 20s\s+Resume\s+x/)
-    expect(narrow.frame()).not.toContain("tok")
+    const { frame, render } = await renderCard(paused, { admittedActions: ["workflow.resume", "session.delete"], totalTokens: 18_000, totalCost: 12.34 })
+    expect(frame()).toMatch(/⚙ Probe each surface · Interrupted · 1m 20s · \$12\.34\s+Resume/)
+    expect(frame()).not.toContain("tokens")
+    render.resize(84, 36)
+    await render.flush()
+    expect(frame()).toMatch(/⚙ Probe each surface · Interrupted · 1m 20s\s+Resume\s+x/)
+    expect(frame()).not.toContain("tok")
   })
 
   it("shortens a long name before it drops the state or the time", async () => {
@@ -307,8 +299,9 @@ describe("workflow full-size card", () => {
     const chat = "Investigate the flaky login tests on the CI runners"
     const wide = await renderCard(paused, { admittedActions: ["workflow.resume", "session.delete"] }, { title: () => chat }, 160)
     expect(wide.frame()).toContain(`‹ ${chat}  ⚙ Probe each surface · Interrupted · 1m 20s`)
-    const full = await renderCard(paused, { admittedActions: ["workflow.resume", "session.delete"] }, { title: () => chat }, 100)
-    expect(full.frame()).toMatch(/‹ Investigate the flaky login tes…\s+⚙ Probe each surface · Interrupted · 1m 20s\s+Resume\s+x/)
+    wide.render.resize(100, 36)
+    await wide.render.flush()
+    expect(wide.frame()).toMatch(/‹ Investigate the flaky login tes…\s+⚙ Probe each surface · Interrupted · 1m 20s\s+Resume\s+x/)
     const { frame } = await renderCard({ ...paused, name: "Run workflow with supplied surfaces and files for every reviewer" }, { admittedActions: ["workflow.resume", "background.terminate", "session.delete"], totalTokens: 18_000 }, {}, 60)
     expect(frame()).toMatch(/‹\s+⚙ \S+ · Interrupted · 1m 20s\s+Resume\s+Cancel\s+x/)
   })

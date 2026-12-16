@@ -46,7 +46,7 @@ function cappedRun(runNumber: number): ExperimentRun {
   return { run: runNumber, segment: 1, commit: "abc", metric: 10, metrics: {}, status: "keep", description: "kept", timestamp: runNumber, confidence: null, durationMs: null }
 }
 
-test("replays state, measures recorded commands, and retains the pending result a settlement reads", async () => {
+test("refuses a run outside the worktree, then measures there and holds the result for settlement", async () => {
   const operation = testExperimentOperation()
   const commands: string[][] = []
   const responses = ["METRIC latency=9\nMETRIC memory=4", "ok"]
@@ -55,12 +55,19 @@ test("replays state, measures recorded commands, and retains the pending result 
     const stdout = responses.shift()!
     return { exitCode: 0, stdout, stderr: "", stdoutBytes: new TextEncoder().encode(stdout), timedOut: false }
   }
-  const tool = createRunExperimentTool({ replay: async () => snapshot, operation, run, platform: "linux", scratchDir: "/scratch", prepareScratch: async () => {}, record: async () => {}, captureTree: async () => "tree-before" })
+  const captured: string[] = []
+  const tool = createRunExperimentTool({ replay: async () => snapshot, operation, run, platform: "linux", scratchDir: "/scratch", prepareScratch: async () => {}, record: async () => {}, captureTree: async ({ cwd }) => { captured.push(cwd); return "tree-before" } })
+
+  expect(await tool.execute({}, inDirectory("/repo"))).toEqual({ outcome: "error", content: "The chat's current directory is not the experiment worktree /experiment. Call change_directory with that path first." })
+  expect(operation.snapshot().status).toBe("idle")
+  expect(commands).toEqual([])
+  expect(captured).toEqual([])
 
   const response = await tool.execute({}, context)
 
   expect(response.outcome).toBe("ok")
   expect(commands).toEqual([["bash", "-lc", "measure"], ["bash", "-lc", "checks"]])
+  expect(captured).toEqual(["/experiment", "/experiment"])
   expect(operation.snapshot()).toEqual({
     status: "pending",
     value: {
@@ -91,22 +98,6 @@ test("refuses an exhausted cap without running a command", async () => {
   const response = await tool.execute({}, context)
   expect(response).toEqual({ outcome: "error", content: "Experiment iteration limit reached (2)." })
   expect(ran).toBe(false)
-})
-
-test("refuses without a hold or a command while the chat's current directory is not the experiment worktree", async () => {
-  const operation = testExperimentOperation()
-  const tool = createRunExperimentTool({
-    replay: async () => snapshot,
-    operation,
-    run: async () => { throw new Error("unexpected") },
-    platform: "linux",
-    scratchDir: "/scratch",
-    prepareScratch: async () => {}, record: async () => {},
-    captureTree: async () => { throw new Error("unexpected") },
-  })
-
-  expect(await tool.execute({}, inDirectory("/repo"))).toEqual({ outcome: "error", content: "The chat's current directory is not the experiment worktree /experiment. Call change_directory with that path first." })
-  expect(operation.snapshot().status).toBe("idle")
 })
 
 test("a successful command without the primary metric fails and interrupts the operation", async () => {
@@ -144,31 +135,9 @@ test("requires the primary metric even when later checks fail", async () => {
   })
 
   const response = await tool.execute({}, context)
-  expect(response.outcome).toBe("error")
+  expect(response).toEqual({ outcome: "error", content: 'Measurement succeeded but did not emit primary METRIC "latency".' })
+  expect(responses).toHaveLength(0)
   expect(operation.snapshot()).toEqual({ status: "interrupted" })
-})
-
-test("retains the measured tree when measurement or checks change candidate content", async () => {
-  const operation = testExperimentOperation()
-  const trees = ["measured-tree", "changed-tree"]
-  const tool = createRunExperimentTool({
-    replay: async () => snapshot,
-    operation,
-    run: async (command) => ({
-      exitCode: 0,
-      stdout: command.includes("measure") ? "METRIC latency=8" : "ok",
-      stderr: "",
-      stdoutBytes: new Uint8Array(),
-      timedOut: false,
-    }),
-    platform: "linux",
-    scratchDir: "/scratch",
-    prepareScratch: async () => {}, record: async () => {},
-    captureTree: async () => trees.shift()!,
-  })
-
-  expect((await tool.execute({}, context)).outcome).toBe("ok")
-  expect(operation.snapshot()).toMatchObject({ status: "pending", value: { measuredTree: "measured-tree", resultTree: "changed-tree" } })
 })
 
 test("records the operation marker before commands and blocks redispatch after an unknown outcome", async () => {
@@ -197,6 +166,7 @@ test("records the operation marker before commands and blocks redispatch after a
 
   expect(await tool.execute({}, context)).toEqual({ outcome: "error", content: "command outcome unavailable" })
   expect(order).toEqual(["marker", "tree", "command"])
+  expect(operation.snapshot()).toEqual({ status: "interrupted" })
   expect(await operation.blocker()).toBe(experimentInterruptionMessage)
   expect(await tool.execute({}, context)).toEqual({ outcome: "error", content: experimentInterruptionMessage })
   expect(order).toEqual(["marker", "tree", "command"])
@@ -302,6 +272,7 @@ test("the proxy screens only the measured tree: a check that changes the candida
 
   const response = await tool.execute({ proxy_command: `bash ${proxyFile}`, proxy_files: [proxyFile] }, inDirectory(workDir))
 
+  expect(response.outcome).toBe("ok")
   expect(response.content).toContain("did not run on it")
   expect(commands.filter((line) => line === `bash -lc bash ${proxyFile}`)).toHaveLength(1)
   expect(operation.snapshot()).toMatchObject({ status: "pending", value: { measuredTree: "measured", resultTree: "changed-by-checks" } })

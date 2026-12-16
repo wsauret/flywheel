@@ -68,21 +68,22 @@ describe("provider reasoning effort boundaries", () => {
   it("sends prompt-cache options only to direct OpenAI models with positive cache-write cost", () => {
     const capable = { ...baseInfo, reasoning: false, cost: { ...baseInfo.cost, cacheWrite: 1 } };
     const incapable = { ...baseInfo, reasoning: false, cost: { ...baseInfo.cost, cacheWrite: 0 } };
-    for (const cacheRetention of ["none", "1h", "in_memory", "24h"] as const) {
-      const direct = buildOpenAIParams("gpt-test", [], [], false, "off", capable, options(cacheRetention), "openai_api");
-      const chatgpt = buildOpenAIParams("gpt-test", [], [], true, "off", capable, options(cacheRetention), "chatgpt");
-      const noWrite = buildOpenAIParams("gpt-test", [], [], false, "off", incapable, options(cacheRetention), "openai_api");
-      // An uncached request opts out explicitly; a cached one asks for the provider default lifetime, so that the
-      // response states it. A model that takes the options never gets the older retention policy field, which only an
-      // older model on the API path gets. The ChatGPT backend rejects every cache field but the key.
-      expect(direct.prompt_cache_options).toEqual(cacheRetention === "none" ? { mode: "explicit" } : { ttl: "30m" });
-      expect(direct).not.toHaveProperty("prompt_cache_retention");
-      expect(chatgpt).not.toHaveProperty("prompt_cache_options");
-      expect(chatgpt).not.toHaveProperty("prompt_cache_retention");
-      expect(chatgpt).not.toHaveProperty("prompt_cache_breakpoint");
-      expect(noWrite).not.toHaveProperty("prompt_cache_options");
-      expect(noWrite.prompt_cache_retention).toBe(cacheRetention === "in_memory" || cacheRetention === "24h" ? cacheRetention : undefined);
-    }
+    const direct = (info: ModelInfo, retention: StreamOptions["cacheRetention"]) =>
+      buildOpenAIParams("gpt-test", [], [], false, "off", info, options(retention), "openai_api");
+    const cached = direct(capable, "24h");
+    expect(cached.prompt_cache_options).toEqual({ ttl: "30m" });
+    expect(cached).not.toHaveProperty("prompt_cache_retention");
+    expect(direct(capable, "none").prompt_cache_options).toEqual({ mode: "explicit" });
+
+    const chatgpt = buildOpenAIParams("gpt-test", [], [], true, "off", capable, options("24h"), "chatgpt");
+    expect(chatgpt).not.toHaveProperty("prompt_cache_options");
+    expect(chatgpt).not.toHaveProperty("prompt_cache_retention");
+    expect(chatgpt).not.toHaveProperty("prompt_cache_breakpoint");
+
+    const noWrite = direct(incapable, "in_memory");
+    expect(noWrite).not.toHaveProperty("prompt_cache_options");
+    expect(noWrite.prompt_cache_retention).toBe("in_memory");
+    expect(direct(incapable, "1h")).not.toHaveProperty("prompt_cache_retention");
   });
 });
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";

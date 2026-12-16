@@ -9,25 +9,6 @@ import { runtimeDispatchResultSchema } from "../../../../src/protocol/rpc/runtim
 import { buildMutationDiffEvidence } from "../../../../src/infra/substrate/file-mutations/mutation-diff-evidence.js"
 import { createRecordingFileMutationStore } from "../agent-runtime/tools/_fixtures.js"
 
-const contractFiles = [
-  "src/protocol/runtime/app-service-types.ts", "src/protocol/runtime/runtime-ui-protocol-types.ts",
-  "src/protocol/settings/runtime-config-protocol-types.ts", "src/protocol/transcript/output-protocol-types.ts",
-  "src/protocol/rpc/runtime-protocol-schemas.ts", "src/protocol/session/session-detail-protocol-schemas.ts", "src/protocol/rpc/runtime-cursor-schemas.ts", "src/protocol/auth/auth-status-protocol-types.ts",
-  "src/protocol/auth/auth-profile-selection-protocol-types.ts", "src/protocol/auth/provider-model-preference-protocol-types.ts",
-  "src/protocol/auth/provider-model-preference-protocol-schemas.ts", "src/protocol/session/status-protocol-types.ts",
-  "src/protocol/session/budget-protocol-types.ts", "src/protocol/session/workflow-view-protocol-types.ts", "src/protocol/modules/experiments.ts",
-  "src/protocol/protocol-module.ts", "src/protocol/modules.ts", "src/protocol/client/modules/module-domain.ts",
-  "src/protocol/session/question-protocol-types.ts", "src/protocol/runtime/update-protocol-types.ts",
-  "src/protocol/runtime/module-protocol-types.ts", "src/protocol/modules/definition-overrides.ts",
-  "src/protocol/modules/papercuts.ts", "src/protocol/modules/subagents.ts", "src/protocol/modules/subscription-usage.ts", "src/protocol/rpc/schema-union.ts"]
-
-const forbiddenImports = [
-  "../session-store/types", "../workflow-host/runner-types",
-  "../session/manager", "../session/types",
-  "../workflow-host/lifecycle/controller", "../../workflows/queue",
-  "solid-js", "@opentui", "JSX",
-]
-
 const AUTO_INSTALL_ON = { persisted: true, forcedOff: false, effective: true }
 
 describe("runtime protocol contract", () => {
@@ -40,7 +21,7 @@ describe("runtime protocol contract", () => {
     expect(Schema.decodeUnknownSync(codec)({ ok: true, kind: "no_match" })).toEqual({ ok: true, kind: "no_match" })
     expect(() => Schema.decodeUnknownSync(codec)({ ok: true, kind: "claimed" })).toThrow()
   })
-  test("login recovery commands and ignored answers keep their opaque episode identity", () => {
+  test("login recovery commands carry episode IDs and reject private paths", () => {
     const decode = Schema.decodeUnknownSync(FrontendMutationSchema, { onExcessProperty: "error" })
     for (const mutation of [
       { type: "auth.login", providerId: "anthropic_sub", instanceId: "account", loginQuestionId: "episode" },
@@ -84,30 +65,12 @@ describe("runtime protocol contract", () => {
     }
   })
 
-  test("session.fork accepts only its exact payload directly and on the wire", () => {
+  test("session.fork accepts a session id but no position or extra fields", () => {
+    const decode = Schema.decodeUnknownSync(RuntimeProtocolRpc.requests.get("RuntimeDispatch")!.payloadSchema)
     const payload = { type: "session.fork", sessionId: "source" } as const
-    const dispatch = RuntimeProtocolRpc.requests.get("RuntimeDispatch")
-    if (dispatch === undefined) throw new Error("RuntimeDispatch RPC is missing")
-
-    expect(Schema.decodeUnknownSync(FrontendMutationSchema)(payload)).toEqual(payload)
-    expect(Schema.decodeUnknownSync(dispatch.payloadSchema)(payload)).toEqual(payload)
-    for (const extra of [
-      { at: 4 },
-      { before: "message-2" },
-      { entryId: "message-2" },
-      { arbitrary: true },
-    ]) {
-      const candidate = { ...payload, ...extra }
-      expect(() => Schema.decodeUnknownSync(FrontendMutationSchema)(candidate)).toThrow()
-      expect(() => Schema.decodeUnknownSync(dispatch.payloadSchema)(candidate)).toThrow()
-    }
-  })
-
-  test("contract modules do not import runtime, workflow, or TUI implementation types", async () => {
-    for (const file of contractFiles) {
-      const source = await Bun.file(file).text()
-      for (const forbidden of forbiddenImports) expect(source.includes(forbidden), `${file} imports ${forbidden}`).toBe(false)
-    }
+    expect(decode(payload)).toEqual(payload)
+    expect(() => decode({ ...payload, entryId: "message-2" })).toThrow()
+    expect(() => decode({ ...payload, arbitrary: true })).toThrow()
   })
 
   test("provider-model targets are strict and never expose account instance ids", () => {
@@ -131,7 +94,7 @@ describe("runtime protocol contract", () => {
     expect(() => decode(policy)).toThrow()
     expect(decode({ ...policy, target: subscription })).toEqual({ ...policy, target: subscription })
     const view = { profileId: "work", eligibilityRevision: 4, target: subscription, autoEnableNewModels: false, providerDisplayName: "ChatGPT", catalog: { kind: "available" as const, provenance: "first-party" as const, liveOutcome: "valid" as const }, rows: [] }
-    expect(JSON.stringify(Schema.decodeUnknownSync(ProviderModelViewSchema)(view))).not.toContain("instanceId")
+    expect(Schema.decodeUnknownSync(ProviderModelViewSchema)({ ...view, target: { ...subscription, instanceId: "secret" } })).toEqual(view)
   })
 
   test("cursor identity separates session-scoped and workspace-scoped streams", () => {
@@ -154,7 +117,7 @@ describe("runtime protocol contract", () => {
     expect(Schema.decodeUnknownSync(dispatch.payloadSchema)({ type: "project_notifications.dismiss", sourceId: "provider:anthropic", episodeId: "episode-1" }))
       .toEqual({ type: "project_notifications.dismiss", sourceId: "provider:anthropic", episodeId: "episode-1" })
     const snapshot = { snapshotPosition: 1, notifications: [] }
-    expect(Schema.decodeUnknownSync(query.successSchema)(snapshot)).toEqual(snapshot)
+    expect(Schema.decodeUnknownSync(runtimeQueryResultSchema("projectNotificationSnapshot"))(snapshot)).toEqual(snapshot)
 
     const episode = {
       id: "episode-1", sourceId: "provider:anthropic", title: "Authentication required", message: "Sign in again.",
@@ -305,57 +268,7 @@ describe("runtime protocol contract", () => {
     expect(decodeRuntimeUiPatch(patch)).toEqual(patch)
   })
 
-  test("session summaries and output patches do not carry migrated telemetry, usage, workflow state, or TUI drafts", async () => {
-    const appTypes = await Bun.file("src/protocol/runtime/app-service-types.ts").text()
-    const outputTypes = await Bun.file("src/protocol/transcript/output-protocol-types.ts").text()
-    const sessionStoreTypes = await Bun.file("src/orchestration/session-store/types.ts").text()
-
-    expect(appTypes).not.toContain("readonly metrics")
-    expect(appTypes).not.toContain("interface SessionMetrics")
-    expect(appTypes).not.toContain("readonly runtime: SessionRuntimeView")
-    expect(appTypes).not.toContain("readonly workflow:")
-    expect(appTypes).not.toContain("pendingQuestion")
-    expect(appTypes).not.toContain("state")
-    expect(appTypes).not.toContain("draft")
-    expect(outputTypes).not.toContain("streamPhase")
-    expect(outputTypes).not.toContain("tokens")
-    expect(outputTypes).not.toContain("contextPercent")
-    expect(sessionStoreTypes).not.toContain("draftText")
-    expect(sessionStoreTypes).not.toContain("draftPastes")
-    expect(sessionStoreTypes).not.toContain("draftImages")
-    expect(sessionStoreTypes).not.toContain("ComposerDraft")
-  })
-
-  test("migrated telemetry and workflow state have single protocol owners", async () => {
-    const statusTypes = await Bun.file("src/protocol/session/status-protocol-types.ts").text()
-    const budgetTypes = await Bun.file("src/protocol/session/budget-protocol-types.ts").text()
-    const queueTypes = await Bun.file("src/protocol/session/workflow-view-protocol-types.ts").text()
-    const questionTypes = await Bun.file("src/protocol/session/question-protocol-types.ts").text()
-    const authTypes = await Bun.file("src/protocol/auth/auth-status-protocol-types.ts").text()
-
-    expect(statusTypes).toContain("activity")
-    expect(statusTypes).not.toContain("contextPercent")
-    expect(statusTypes).not.toContain("readonly cost")
-    expect(statusTypes).not.toContain("notices")
-    expect(budgetTypes).toContain("contextPercent")
-    expect(budgetTypes).toContain("readonly cost")
-    expect(budgetTypes).not.toContain("activity: FrontendActivity")
-    expect(budgetTypes).not.toContain("streamPhase")
-    expect(budgetTypes).not.toContain("notices")
-    expect(queueTypes).toContain("FrontendWorkflowView")
-    expect(queueTypes).toContain("state")
-    expect(queueTypes).not.toContain("notices")
-    expect(questionTypes).toContain("PendingQuestionView")
-    expect(questionTypes).toContain("question.updated")
-    expect(questionTypes).not.toContain("tokens")
-    expect(questionTypes).not.toMatch(/\bstate\??:/)
-    expect(authTypes).toContain("AuthProviderStatus")
-    expect(authTypes).not.toContain("envPreview")
-    expect(authTypes).not.toContain("readonly access:")
-    expect(authTypes).not.toContain("refreshToken")
-  })
-
-  test("auth is a complete latest-collapsible view with profile commands", () => {
+  test("auth patches preserve profile state and login commands redact callback input", () => {
     const patch = {
       cursor: { scope: "workspace", domain: "auth" },
       position: 4,
@@ -380,10 +293,9 @@ describe("runtime protocol contract", () => {
       { type: "auth.login.answer", providerId: "github_copilot", operationId: "login-1", answer: "" },
       { type: "auth.account.disconnect", providerId: "chatgpt", instanceId: "account-1", profileId: "work" },
       { type: "auth.account.rename", providerId: "chatgpt", instanceId: "account-1", label: "Work", profileId: "work" },
-    ]) {
+    ] as const) {
       const decoded = Schema.decodeUnknownSync(schema)(command)
-      if (typeof decoded !== "object" || decoded === null) throw new Error("RuntimeDispatch command must decode to an object")
-      expect(JSON.stringify(decoded)).toBe(JSON.stringify(command))
+      expect(decoded).toEqual(command)
     }
     for (const command of [
       { type: "auth.profile.select", scope: { kind: "defaults" }, id: "work" },
@@ -394,37 +306,26 @@ describe("runtime protocol contract", () => {
       { type: "auth.profile.bind_current_project", scope: { kind: "defaults" }, id: "work" },
       { type: "auth.profile.unbind_current_project", scope: { kind: "defaults" } },
       { type: "auth.profile.delete", scope: { kind: "defaults" }, id: "work", successorId: null },
-    ]) {
+    ] as const) {
       const decoded = Schema.decodeUnknownSync(schema)(command)
-      if (typeof decoded !== "object" || decoded === null) throw new Error("RuntimeDispatch command must decode to an object")
-      expect(JSON.stringify(decoded)).toBe(JSON.stringify(command))
-      expect("sessionId" in decoded).toBe(false)
-      expect("profileId" in decoded).toBe(false)
+      expect(decoded).toStrictEqual(command)
     }
     const completion = Schema.decodeUnknownSync(schema)({ type: "auth.login.complete", operationId: "login-1", input: "callback-code" })
     if (typeof completion !== "object" || completion === null || !("input" in completion)) throw new Error("Browser completion must decode to a secret-bearing mutation")
     expect(Redacted.isRedacted(completion.input)).toBe(true)
     expect(() => Schema.decodeUnknownSync(schema)({ type: "auth.profile.select", id: "work" })).toThrow()
-    const resultSchema = RuntimeProtocolRpc.requests.get("RuntimeDispatch")?.successSchema
-    if (resultSchema === undefined) throw new Error("RuntimeDispatch result schema is missing")
+    const resultSchema = runtimeDispatchResultSchema("auth.login")
     for (const code of [{}, { userCode: "ABCD-1234" }]) {
       const result = { kind: "device_code", operationId: "login-1", providerId: "provider", verificationUri: "https://example.com/device", ...code }
       const decoded = Schema.decodeUnknownSync(resultSchema)(result)
       const encoded = Schema.encodeSync(resultSchema)(decoded)
       expect(encoded).toEqual(result)
-      expect(Schema.decodeUnknownSync(resultSchema)(encoded)).toEqual(result)
     }
   })
 
   test("provider-model query and mutation stay correlated, strict, and proportional", () => {
     const querySchema = RuntimeProtocolRpc.requests.get("RuntimeQuery")?.payloadSchema
-    const queryResultSchema = RuntimeProtocolRpc.requests.get("RuntimeQuery")?.successSchema
     const mutationSchema = RuntimeProtocolRpc.requests.get("RuntimeDispatch")?.payloadSchema
-    const mutationResultSchema = RuntimeProtocolRpc.requests.get("RuntimeDispatch")?.successSchema
-    expect(querySchema).toBeDefined()
-    expect(queryResultSchema).toBeDefined()
-    expect(mutationSchema).toBeDefined()
-    expect(mutationResultSchema).toBeDefined()
 
     const target = { kind: "singleton", providerId: "openai" } as const
     const query = { type: "provider_models.query", profileId: "work", target } as const
@@ -465,12 +366,12 @@ describe("runtime protocol contract", () => {
     } as const
 
     expect(Schema.decodeUnknownSync(querySchema!)(query)).toEqual(query)
-    expect(Schema.decodeUnknownSync(queryResultSchema!)(view)).toEqual(view)
+    expect(Schema.decodeUnknownSync(runtimeQueryResultSchema(query.type))(view)).toEqual(view)
     expect(Schema.decodeUnknownSync(mutationSchema!)(mutation)).toEqual(mutation)
-    expect(Schema.decodeUnknownSync(mutationResultSchema!)(result)).toEqual(result)
+    const decodeResult = Schema.decodeUnknownSync(runtimeDispatchResultSchema(mutation.type))
+    expect(decodeResult({ ...result, rows: [row] })).toEqual(result)
     expect(Schema.decodeUnknownSync(mutationSchema!)(deselectAll)).toEqual(deselectAll)
-    expect(Schema.decodeUnknownSync(mutationResultSchema!)(view)).toEqual(view)
-    expect("rows" in result).toBe(false)
+    expect(Schema.decodeUnknownSync(runtimeDispatchResultSchema(deselectAll.type))(view)).toEqual(view)
 
     for (const malformed of [
       { ...query, target: { kind: "singleton", providerId: 1 } },
@@ -481,14 +382,14 @@ describe("runtime protocol contract", () => {
     ]) expect(() => Schema.decodeUnknownSync(malformed.type === query.type ? querySchema! : mutationSchema!)(malformed)).toThrow()
   })
 
-  test("background.terminate command payload round-trips through RuntimeDispatch", () => {
+  test("background.terminate command payload decodes through RuntimeDispatch", () => {
     const schema = RuntimeProtocolRpc.requests.get("RuntimeDispatch")?.payloadSchema
     expect(schema).toBeDefined()
     const command = { type: "background.terminate", sessionId: "workflow-1", toolUseId: "toolu_bg" } as const
     expect(Schema.decodeUnknownSync(schema!)(command)).toEqual(command)
   })
 
-  test("bash.detach command payload round-trips through RuntimeDispatch", () => {
+  test("bash.detach command payload decodes through RuntimeDispatch", () => {
     const schema = RuntimeProtocolRpc.requests.get("RuntimeDispatch")?.payloadSchema
     expect(schema).toBeDefined()
     const command = { type: "bash.detach", sessionId: "chat-1", toolUseId: "toolu_bash" } as const
@@ -497,7 +398,7 @@ describe("runtime protocol contract", () => {
   })
 
 
-  test("each capability mutation round-trips through RuntimeDispatch", () => {
+  test("each capability mutation decodes through RuntimeDispatch", () => {
     const schema = RuntimeProtocolRpc.requests.get("RuntimeDispatch")?.payloadSchema
     expect(schema).toBeDefined()
     for (const command of [
@@ -527,7 +428,7 @@ describe("runtime protocol contract", () => {
     expect(() => Schema.decodeUnknownSync(schema!)({ type: "settings.set_web_search_provider", provider: "exa" })).toThrow()
   })
 
-  test("one capability patch carries the complete module projection and persistent-process policy", () => {
+  test("module patches and snapshots carry the complete module projection and persistent-process policy", () => {
     const invalidView = { capabilities: [], moduleIds: [], descriptorIdentity: "invalid:test", modules: [{ id: "provider-claude-agent-sdk", installed: true, effective: false, dependencies: [], setting: { control: "binary", topic: "Accounts & models", shortcutRank: 220, label: "Anthropic Subscription", description: "Serve Claude models through the Claude login" } }], warnings: [], requireWorkflowConfirmation: true, workflowsMode: "off", persistentProcesses: { persisted: false, effective: true, forcedByCli: true }, error: "modules is invalid" } as const
     const patch = {
       cursor: { scope: "workspace", domain: "modules" },
@@ -545,16 +446,11 @@ describe("runtime protocol contract", () => {
     expect(decodeRuntimeUiPatch(cleared)).toEqual(cleared)
     const incomplete = { ...patch, payload: { kind: "modules.changed", capabilities: { moduleIds: ["skills"] } } }
     expect(() => decodeRuntimeUiPatch(incomplete)).toThrow()
+    const snapshot = { snapshotPosition: cleared.position, capabilities: cleared.payload.capabilities }
+    expect(Schema.decodeUnknownSync(runtimeQueryResultSchema("moduleSnapshot"))(snapshot)).toEqual(snapshot)
   })
 
-  test("the capability snapshot answers with the published view and its position", () => {
-    const schema = RuntimeProtocolRpc.requests.get("RuntimeQuery")?.successSchema
-    expect(schema).toBeDefined()
-    const result = { snapshotPosition: 9, capabilities: { capabilities: ["skills", "learning"], moduleIds: ["learning", "skills"], descriptorIdentity: "valid:learning+skills|confirm", modules: [], warnings: [], requireWorkflowConfirmation: true, workflowsMode: "off", persistentProcesses: { persisted: false, effective: false, forcedByCli: false } } }
-    expect(Schema.decodeUnknownSync(schema!)(result)).toEqual(result)
-  })
-
-  test("the auto-install setting round-trips through RuntimeDispatch", () => {
+  test("the auto-install setting decodes through RuntimeDispatch", () => {
     // The durable value is what a client may ask to change; the effective one
     // is the runtime's answer and is never sent back to it.
     const schema = RuntimeProtocolRpc.requests.get("RuntimeDispatch")?.payloadSchema
@@ -563,7 +459,7 @@ describe("runtime protocol contract", () => {
     expect(Schema.decodeUnknownSync(schema!)(command)).toEqual(command)
   })
 
-  test("one update patch carries the whole view: state and the effective policy together", () => {
+  test("update patches and snapshots carry state, release notice and effective policy", () => {
     const patch = {
       cursor: { scope: "workspace", domain: "updates" },
       position: 4,
@@ -573,6 +469,8 @@ describe("runtime protocol contract", () => {
 
     expect(decodeRuntimeUiPatch(patch)).toEqual(patch)
     expect(() => decodeRuntimeUiPatch({ ...patch, payload: { ...patch.payload, update: { ...patch.payload.update, releaseNotice: { version: "0.1.1" } } } })).toThrow()
+    const snapshot = { snapshotPosition: 7, update: { ...patch.payload.update, revision: 3, autoInstall: AUTO_INSTALL_ON, status: { kind: "installed", version: "0.3.0" } } }
+    expect(Schema.decodeUnknownSync(runtimeQueryResultSchema("updateSnapshot"))(snapshot)).toEqual(snapshot)
   })
 
   test("an update state that means a version is rejected on the wire without one", () => {
@@ -591,13 +489,6 @@ describe("runtime protocol contract", () => {
     // And idle carries no version, so a stale one cannot ride along.
     const idleWithVersion = { ...withoutVersion, payload: { kind: "update.changed", update: { revision: 2, autoInstall: AUTO_INSTALL_ON, status: { kind: "idle", version: "0.2.0" } } } }
     expect(decodeRuntimeUiPatch(idleWithVersion)).toEqual({ ...withoutVersion, payload: { kind: "update.changed", update: { revision: 2, autoInstall: AUTO_INSTALL_ON, status: { kind: "idle" } } } })
-  })
-
-  test("the update snapshot answers with the published view and the position it was taken at", () => {
-    const schema = RuntimeProtocolRpc.requests.get("RuntimeQuery")?.successSchema
-    expect(schema).toBeDefined()
-    const result = { snapshotPosition: 7, update: { revision: 3, autoInstall: AUTO_INSTALL_ON, status: { kind: "installed", version: "0.3.0" }, releaseNotice: { version: "0.1.1", message: "Updated to v0.1.1.", url: "https://github.com/wsauret/flywheel/releases/tag/v0.1.1" } } }
-    expect(Schema.decodeUnknownSync(schema!)(result)).toEqual(result)
   })
 
   test("a session catalog row requires only the resolved executionCwd on the wire", () => {

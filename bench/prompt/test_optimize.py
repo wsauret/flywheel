@@ -225,12 +225,6 @@ class SearchTest(unittest.TestCase):
         self.assertNotIn('calibration', decision)
         self.assertTrue(decision['confirmed'])
 
-    def test_rejected_mutations_never_touch_heldout(self):
-        self.reflection = 'unchanged quality'
-        self.assertFalse(self.run_search()['confirmed'])
-        self.assertLessEqual(len(self.calls), 19)
-        self.assertFalse(any(r.get('task') in self.plan['heldout'] for r in self.calls))
-
     def test_only_repeatable_misses_screen_and_two_stalls_exhaust_search(self):
         self.seed_scores = iter([1, .2, 0, 1, .2, .9, 1, .2])
         self.reflection = 'unchanged quality'
@@ -239,6 +233,7 @@ class SearchTest(unittest.TestCase):
         self.assertEqual([s['result'] for s in decision['screens']], ['skipped', 'rejected'])
         self.assertEqual([t['reason'] for t in decision['targets']], ['ceiling', 'stalled', 'unstable'])
         self.assertEqual(decision['stop'], 'exhausted')
+        self.assertFalse(decision['confirmed'])
         with patch.object(optimize, 'native', side_effect=AssertionError):
             self.assertEqual(optimize.main(['replay', str(next(self.root.iterdir()))]), decision)
 

@@ -112,7 +112,6 @@ const progressReminderCount = (history: readonly ConversationMessage[]): number 
     && message.content.includes("The user hasn't heard from you in a while"),
   ).length
 
-
 describe("silent-reply nudge", () => {
   it("does not accept a progress update as the final answer", async () => {
     const history: ConversationMessage[] = [];
@@ -128,32 +127,13 @@ describe("silent-reply nudge", () => {
     expect(history.at(-1)).toMatchObject({ kind: "assistant", content: [{ type: "text", text: "The fix passed." }] });
   });
 
-  it("injects the nudge instead of parking when a user message got no visible text", async () => {
+  it("nudges a silent human turn once before parking, even if the retry is silent", async () => {
     const history: ConversationMessage[] = []
-    await runLoop({
-      history,
-      humanFacing: true,
-      responses: [
-        silentTurn,
-        { events: [{ kind: "text_delta", text: "here is your answer", blockKey: "answer" }, { kind: "done", stopReason: "end_turn" }] },
-      ],
-    })
-    expect(nudgeCount(history)).toBe(1)
-    const nudge = history.find((message) => message.kind === "user" && message.content === SILENT_REPLY_NUDGE)
-    if (nudge?.kind !== "user") throw new Error("expected a user nudge")
-    expect(nudge?.origin).toBe("system")
-    const nudgeIndex = history.findIndex((m) => m.kind === "user" && m.content === SILENT_REPLY_NUDGE)
-    const replyIndex = history.findIndex((m) => m.kind === "assistant")
-    expect(replyIndex).toBeGreaterThan(nudgeIndex)
-  })
-
-  it("nudges at most once per owed reply, then parks normally", async () => {
-    const history: ConversationMessage[] = []
-    await runLoop({
-      history,
-      humanFacing: true,
-      responses: [silentTurn, silentTurn],
-    })
+    const requests: ConversationMessage[][] = []
+    const result = await runLoop({ history, requests, humanFacing: true, responses: [silentTurn, silentTurn] })
+    expect(result.kind).toBe("input_closed")
+    expect(requests).toHaveLength(2)
+    expect(requests[1]?.at(-1)).toMatchObject({ kind: "user", content: SILENT_REPLY_NUDGE, origin: "system" })
     expect(nudgeCount(history)).toBe(1)
   })
 
@@ -259,7 +239,6 @@ describe("silent-reply nudge", () => {
     expect(nudgeCount(history)).toBe(0)
   })
 
-
   it("does not nudge loops without a human audience (subagents, workflows)", async () => {
     const history: ConversationMessage[] = []
     await runLoop({
@@ -289,28 +268,6 @@ describe("silent-reply nudge", () => {
       ],
     })
     expect(nudgeCount(history)).toBe(0)
-  })
-
-  it("records a progress reminder once after five silent tool turns", async () => {
-    const history: ConversationMessage[] = []
-    const requests: ConversationMessage[][] = []
-    await runLoop({
-      history,
-      requests,
-      humanFacing: true,
-      tools: new RequestToolMap([["probe", probe]]),
-      responses: [toolTurn(1), toolTurn(2), toolTurn(3), toolTurn(4), toolTurn(5), toolTurn(6), terminalTurn],
-    })
-
-    expect(progressReminderCount(history)).toBe(1)
-    const reminder = requests[5]?.at(-1)
-    expect(reminder).toMatchObject({ kind: "user", origin: "system", framing: "turn-context" })
-    expect(reminder?.content).toContain("Do not mention or acknowledge this reminder")
-    expect(reminder?.content).toContain("Do not apologize")
-    // The request after the reminder carries it in place.
-    expect(requests).toHaveLength(7)
-    expect(progressReminderCount(requests[6]!)).toBe(1)
-    expectAppendOnly(requests)
   })
 
   it.each([
@@ -377,10 +334,8 @@ describe("silent-reply nudge", () => {
 
   it("resets the progress-reminder stretch when visible text is delivered", async () => {
     const history: ConversationMessage[] = []
-    const requests: ConversationMessage[][] = []
     await runLoop({
       history,
-      requests,
       humanFacing: true,
       tools: new RequestToolMap([["probe", probe]]),
       responses: [
@@ -393,7 +348,30 @@ describe("silent-reply nudge", () => {
     expect(progressReminderCount(history)).toBe(0)
   })
 
-  it("does not reset the progress stretch when ask_user is cancelled", async () => {
+  it("starts a new progress stretch when queued human input arrives", async () => {
+    const history: ConversationMessage[] = []
+    const requests: ConversationMessage[][] = []
+    let sent = false
+    await runLoop({
+      history,
+      requests,
+      humanFacing: true,
+      tools: new RequestToolMap([["probe", probe]]),
+      pending: () => {
+        if (requests.length < 4 || sent) return null
+        sent = true
+        return messageInput("Check the other path.", { origin: "human" })
+      },
+      responses: [
+        toolTurn(1), toolTurn(2), toolTurn(3), toolTurn(4),
+        toolTurn(5), toolTurn(6), toolTurn(7), toolTurn(8), terminalTurn,
+      ],
+    })
+
+    expect(progressReminderCount(history)).toBe(0)
+  })
+
+  it("reminds every five silent tool turns including a cancelled ask_user, capped at three reminders", async () => {
     const askUser: RuntimeTool = {
       name: "ask_user",
       action: "ask_user",
@@ -409,46 +387,16 @@ describe("silent-reply nudge", () => {
       requests,
       humanFacing: true,
       tools: new RequestToolMap([["probe", probe], ["ask_user", askUser]]),
-      responses: [toolTurn(1), toolTurn(2), toolTurn(3), toolTurn(4), toolTurn(5, undefined, "ask_user"), terminalTurn],
+      responses: [...Array.from({ length: 20 }, (_, index) => toolTurn(index, undefined, index === 4 ? "ask_user" : "probe")), terminalTurn],
     })
 
-    expect(progressReminderCount(history)).toBe(1)
-  })
-
-  it("starts a new progress stretch when queued human input arrives", async () => {
-    const history: ConversationMessage[] = []
-    const requests: ConversationMessage[][] = []
-    let sent = false
-    await runLoop({
-      history,
-      requests,
-      humanFacing: true,
-      tools: new RequestToolMap([["probe", probe]]),
-      pending: () => {
-        if (requests.length < 4 || sent) return null
-        sent = true
-        return { kind: "message", text: "Check the other path." }
-      },
-      responses: [
-        toolTurn(1), toolTurn(2), toolTurn(3), toolTurn(4),
-        toolTurn(5), toolTurn(6), toolTurn(7), toolTurn(8), terminalTurn,
-      ],
-    })
-
-    expect(progressReminderCount(history)).toBe(0)
-  })
-
-  it("caps progress reminders at three during one silent stretch", async () => {
-    const history: ConversationMessage[] = []
-    const requests: ConversationMessage[][] = []
-    await runLoop({
-      history,
-      requests,
-      humanFacing: true,
-      tools: new RequestToolMap([["probe", probe]]),
-      responses: [...Array.from({ length: 20 }, (_, index) => toolTurn(index)), terminalTurn],
-    })
-
+    expect(requests).toHaveLength(21)
     expect(progressReminderCount(history)).toBe(3)
+    const reminder = requests[5]?.at(-1)
+    expect(reminder).toMatchObject({ kind: "user", origin: "system", framing: "turn-context" })
+    expect(reminder?.content).toContain("Do not mention or acknowledge this reminder")
+    expect(reminder?.content).toContain("Do not apologize")
+    expect(requests.flatMap((request, index) => request.at(-1)?.content === reminder?.content ? [index] : [])).toEqual([5, 10, 15])
+    expectAppendOnly(requests)
   })
 })

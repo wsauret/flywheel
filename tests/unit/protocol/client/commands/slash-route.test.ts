@@ -15,7 +15,7 @@ function catalog(initial: readonly string[] | undefined) {
 }
 
 describe("routeSlashToken", () => {
-  it("waits at most as long as the command catalog read itself", async () => {
+  it("keeps the command in the prompt when the command catalog deadline expires", async () => {
     jest.useFakeTimers()
     try {
       const early = catalog(undefined)
@@ -38,11 +38,6 @@ describe("routeSlashToken", () => {
     expect(routeSlashToken(early.readiness, early.route("new"))).toEqual({ kind: "routed", route: "new" })
   })
 
-  it("answers an unowned token at once when the catalog is known", () => {
-    const known = catalog(["doctor"])
-    expect(routeSlashToken(known.readiness, known.route("nope"))).toEqual({ kind: "unowned" })
-  })
-
   it("routes a token typed before the catalog once the catalog that owns it arrives", async () => {
     const early = catalog(undefined)
     const routing = routeSlashToken(early.readiness, early.route("doctor"))
@@ -51,18 +46,12 @@ describe("routeSlashToken", () => {
     expect(await routing.settled).toEqual({ kind: "routed", route: "doctor" })
   })
 
-  it("calls a token unowned only once the catalog is known", async () => {
+  it("waits for the first catalog before calling a token unowned, then answers immediately", async () => {
     const early = catalog(undefined)
     const routing = routeSlashToken(early.readiness, early.route("nope"))
     if (routing.kind !== "waiting") throw new Error(`expected a wait, got ${routing.kind}`)
     early.arrive(["doctor"])
     expect(await routing.settled).toEqual({ kind: "unowned" })
-  })
-
-  it("keeps the command with the loading notice when the catalog does not arrive in time", async () => {
-    const early = catalog(undefined)
-    const routing = routeSlashToken(early.readiness, early.route("doctor"), 5)
-    if (routing.kind !== "waiting") throw new Error(`expected a wait, got ${routing.kind}`)
-    expect(await routing.settled).toEqual({ kind: "loading", notice: "Commands are still loading; your command stays in the prompt" })
+    expect(routeSlashToken(early.readiness, early.route("nope"))).toEqual({ kind: "unowned" })
   })
 })

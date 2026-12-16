@@ -74,21 +74,6 @@ describe("LiveAgent parentToolUseId threading", () => {
     for (const e of resultEvents) {
       expect(e.data.parent_tool_use_id).toBe("parent-abc");
     }
-  });
-
-  test("user events carry parent_tool_use_id when set", async () => {
-    const events: RuntimeEvent[] = [];
-    const runner = newTestRunner(
-      makeOptions({
-        purpose: { kind: "subagent", renderAs: "chat", parentToolUseId: "parent-abc" },
-        onEvent: (e) => events.push(e),
-      }),
-      async () => makeFakeClient(),
-    );
-
-    runner.send("instruction");
-    await runner.done;
-
     const userEvents = events.filter((e) => e.type === "model.user_message.recorded");
     expect(userEvents.length).toBeGreaterThan(0);
     for (const e of userEvents) {
@@ -109,14 +94,12 @@ describe("LiveAgent parentToolUseId threading", () => {
     await runner.done;
 
     const assistantEvents = events.filter((e) => e.type === "model.assistant_message.recorded");
-    const toolResultEvents = events.filter((e) => e.type === "tool.result.recorded");
     const contentBlockDeltaEvents = events.filter((e) => e.type === "model.content.delta");
     const resultEvents = events.filter((e) => e.type === "model.turn.completed");
-
+    expect(assistantEvents.length).toBeGreaterThan(0);
+    expect(contentBlockDeltaEvents.length).toBeGreaterThan(0);
+    expect(resultEvents).toHaveLength(1);
     for (const e of assistantEvents) {
-      expect(e.data.parent_tool_use_id).toBeUndefined();
-    }
-    for (const e of toolResultEvents) {
       expect(e.data.parent_tool_use_id).toBeUndefined();
     }
     for (const e of contentBlockDeltaEvents) {
@@ -128,14 +111,12 @@ describe("LiveAgent parentToolUseId threading", () => {
   });
 });
 
-describe("LiveAgent maxLLMCalls and agentRegistry options", () => {
+describe("LiveAgent maxLLMCalls", () => {
   test("honors maxLLMCalls by forcing a final summary turn", async () => {
-    const events: RuntimeEvent[] = [];
     let streamInvocations = 0;
     const runner = newTestRunner(
       makeOptions({
         maxLLMCalls: 1,
-        onEvent: (e) => events.push(e),
       }),
       async () => asModelClient({
         accessProvider: "anthropic_api",
@@ -165,27 +146,21 @@ describe("LiveAgent maxLLMCalls and agentRegistry options", () => {
 
     runner.send("instruction");
     const result = await runner.done;
-
-    // maxLLMCalls=1 lets the first turn stream normally, then the next loop
-    // iteration enters the budget-exhausted branch which makes a final summary
-    // call with tools=[]. So at most 2 stream invocations under the cap.
-    expect(streamInvocations).toBeLessThanOrEqual(2);
+    expect(streamInvocations).toBe(2);
     expect(result.terminal).toEqual({ kind: "budget_exhausted" });
   });
 
 });
 
-// Characterization tests that pin the runner's pre-phase-3 behavior so the
-// runtime-assembly / assistant-turn-stream refactor cannot drift.
-describe("LiveAgent runtime assembly + stream characterization", () => {
-  test("priorMessages skips instruction seeding", async () => {
-    const observedMessages: ReadonlyArray<{ kind: string; content: unknown }>[] = [];
+describe("LiveAgent provider requests", () => {
+  test("replays the previous user message under its supplied session key without seeding an instruction", async () => {
+    const requests: StreamOptions[] = [];
     const runner = newTestRunner(
       makeOptions({
         agentRegistry: new Map(),
         agentsMd: "",
         // Chat path: trailing-user IS the current instruction; no seed.
-        conversation: { kind: "replay", priorMessages: [{ kind: "user", content: "external history user" }] },
+        conversation: { kind: "replay", priorMessages: [{ kind: "user", content: "external history user" }], providerSessionKey: "resume-xyz" },
         onEvent: () => {},
       }),
       async () => asModelClient({
@@ -197,7 +172,7 @@ describe("LiveAgent runtime assembly + stream characterization", () => {
         supportsReasoning: false,
         priceFor() { return { status: "unavailable", reason: "missing-rate-card" }; },
         async *streamWithTools(opts: StreamOptions) {
-          observedMessages.push(opts.messages.map((m) => ({ kind: m.kind, content: m.content })));
+          requests.push(opts);
           yield { kind: "done", stopReason: "end_turn" } as const;
         },
       }),
@@ -206,70 +181,39 @@ describe("LiveAgent runtime assembly + stream characterization", () => {
     runner.send("instruction");
     await runner.done;
 
-    // Exactly one streamed turn. The model saw priorMessages and no
-    // instruction-seed turn was appended.
-    expect(observedMessages.length).toBe(1);
-    const turn = observedMessages[0]!;
-    expect(turn.length).toBe(1);
-    expect(turn[0]).toEqual({ kind: "user", content: "external history user" });
-  });
-
-  test("provider receives a session identity equal to the runtime conversation id", async () => {
-    let observedCacheKey: string | undefined;
-    const runner = newTestRunner(
-      makeOptions({
-        agentRegistry: new Map(),
-        agentsMd: "",
-        onEvent: () => {},
-      }),
-      async () => asModelClient({
-        accessProvider: "anthropic_api" as const,
-        modelFamily: "anthropic" as const,
-        model: "test",
-        contextLimit: 100_000,
-        outputLimit: 8_000,
-        supportsReasoning: false,
-        priceFor() { return { status: "unavailable", reason: "missing-rate-card" }; },
-        async *streamWithTools(opts: StreamOptions) {
-          observedCacheKey = opts.providerSessionKey;
-          yield { kind: "done", stopReason: "end_turn" } as const;
-        },
-      }),
-    );
-
-    runner.send("hi");
-    await runner.done;
-    expect(observedCacheKey).toBe(runner.providerSessionKey);
-  });
-
-  test("provider request identity equals the providerSessionKey when one is supplied", async () => {
-    let observedCacheKey: string | undefined;
-    const runner = newTestRunner(
-      makeOptions({
-        agentRegistry: new Map(),
-        agentsMd: "",
-        conversation: { kind: "replay", priorMessages: [], providerSessionKey: "resume-xyz" },
-        onEvent: () => {},
-      }),
-      async () => asModelClient({
-        accessProvider: "anthropic_api" as const,
-        modelFamily: "anthropic" as const,
-        model: "test",
-        contextLimit: 100_000,
-        outputLimit: 8_000,
-        supportsReasoning: false,
-        priceFor() { return { status: "unavailable", reason: "missing-rate-card" }; },
-        async *streamWithTools(opts: StreamOptions) {
-          observedCacheKey = opts.providerSessionKey;
-          yield { kind: "done", stopReason: "end_turn" } as const;
-        },
-      }),
-    );
-
-    runner.send("hi");
-    await runner.done;
-    expect(observedCacheKey).toBe("resume-xyz");
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.messages.map(({ kind, content }) => ({ kind, content }))).toEqual([{ kind: "user", content: "external history user" }]);
+    expect(requests[0]!.providerSessionKey).toBe("resume-xyz");
     expect(runner.providerSessionKey).toBe("resume-xyz");
+  });
+
+  test("sends the runner's generated provider session key on a stateless request", async () => {
+    let observedKey: string | undefined;
+    const runner = newTestRunner(
+      makeOptions({
+        agentRegistry: new Map(),
+        agentsMd: "",
+        onEvent: () => {},
+      }),
+      async () => asModelClient({
+        accessProvider: "anthropic_api" as const,
+        modelFamily: "anthropic" as const,
+        model: "test",
+        contextLimit: 100_000,
+        outputLimit: 8_000,
+        supportsReasoning: false,
+        priceFor() { return { status: "unavailable", reason: "missing-rate-card" }; },
+        async *streamWithTools(opts: StreamOptions) {
+          observedKey = opts.providerSessionKey;
+          yield { kind: "done", stopReason: "end_turn" } as const;
+        },
+      }),
+    );
+
+    runner.send("hi");
+    await runner.done;
+    expect(observedKey).toBeTruthy();
+    expect(observedKey).toBe(runner.providerSessionKey);
   });
 
   test("stream retry updates connection state without producing a render content_block_delta", async () => {
@@ -312,7 +256,7 @@ describe("LiveAgent runtime assembly + stream characterization", () => {
     expect(deltas.length).toBe(1);
   });
 
-  test("interrupt during stream retry clears retrying connection state", async () => {
+  test("interrupts during retry without reporting a successful reconnection", async () => {
     const connectionStates: ConnectionState[] = [];
     let markRetrying: () => void = () => {};
     const retrying = new Promise<void>((resolve) => { markRetrying = resolve; });

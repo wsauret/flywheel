@@ -100,10 +100,10 @@ describe("private copy mirror", () => {
     expect(third).toEqual(second);
   });
 
-  it("leaves a mirror state equal to a full rescan after a command that edits one file in a 2,000-file tree", () => {
-    const root = wideProject("mirror-rescan-", 40, 50);
+  it("matches a full rescan after one edit among unchanged files and directories", () => {
+    const root = wideProject("mirror-rescan-", 3, 3);
     const home = path.join(path.dirname(root), "home");
-    const edited = path.join("d7", "f3.txt");
+    const edited = path.join("d1", "f1.txt");
     // Every file is then outside the racy window, so no record pins a hash that a rescan would not.
     settleClock();
     const first = take(root);

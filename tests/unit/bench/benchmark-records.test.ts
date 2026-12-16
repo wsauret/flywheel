@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AttemptRecord } from "../../../src/orchestration/modules/development/benchmark/scoring/run-store.js";
 import {
@@ -47,12 +47,11 @@ describe("benchmark records", () => {
     expect(await appendCampaignRecords(file, HEADER, { cells: [cell("t1")], scores: [score("t1")] })).toEqual({ cells: 1, scores: 1, grades: 0, failures: 0 });
     const other = { model: "other-judge", effort: "high" };
     expect(await appendCampaignRecords(file, HEADER, { cells: [cell("t1"), cell("t2")], scores: [score("t1"), score("t1", other), score("t2")] })).toEqual({ cells: 1, scores: 2, grades: 0, failures: 0 });
-    expect(await loadCampaign(file)).toEqual({ file, header: HEADER, cells: [cell("t1"), cell("t2")], scores: [score("t1"), score("t1", other), score("t2")], grades: [], failures: [] });
     // The same header written in another key order is the same campaign.
     const { kind, version, persona, mode, stamp, judge, scoringVersion, personaGuidanceIdentity } = HEADER;
     const reordered: CampaignHeader = { personaGuidanceIdentity, scoringVersion, judge: { effort: judge.effort, model: judge.model }, stamp, mode, persona, version, kind };
     expect(await appendCampaignRecords(file, reordered, {})).toEqual({ cells: 0, scores: 0, grades: 0, failures: 0 });
-    expect((await loadAllCampaignRecords(root)).map((records) => records.file)).toEqual([file]);
+    expect(await loadAllCampaignRecords(root)).toEqual([{ file, header: HEADER, cells: [cell("t1"), cell("t2")], scores: [score("t1"), score("t1", other), score("t2")], grades: [], failures: [] }]);
     await expect(appendCampaignRecords(file, { ...HEADER, scoringVersion: "persona-v4" }, {})).rejects.toThrow("holds another campaign header");
     await expect(appendCampaignRecords(file, HEADER, { scores: [score("t3")] })).rejects.toThrow("has no cell");
   });
@@ -87,16 +86,13 @@ describe("benchmark records", () => {
       ["duplicate failed attempt", [HEADER, FAILURE, FAILURE], ":3 repeats failed attempt a1"],
       ["wrong scorer", [HEADER, cell("t1"), { ...score("t1"), scorer: "trap", score: { variant: "model-a@medium", task: "t1", repeat: 0, traps: [] } }], ":3 is a trap score in a reviewer campaign"],
     ];
+    const file = recordsFile(directory("benchmark-records-invalid-"));
+    mkdirSync(dirname(file));
     for (const [name, lines, message] of cases) {
-      const file = recordsFile(directory(`benchmark-records-${name.replace(" ", "-")}-`));
-      mkdirSync(join(file, ".."), { recursive: true });
       writeFileSync(file, lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
       await expect(loadCampaign(file), name).rejects.toThrow(message);
     }
-    const torn = recordsFile(directory("benchmark-records-torn-"));
-    mkdirSync(join(torn, ".."), { recursive: true });
-    writeFileSync(torn, `${JSON.stringify(HEADER)}\n`);
-    appendFileSync(torn, JSON.stringify(cell("t1")).slice(0, 20));
-    await expect(loadCampaign(torn)).rejects.toThrow(":2 is not valid JSON");
+    writeFileSync(file, `${JSON.stringify(HEADER)}\n${JSON.stringify(cell("t1")).slice(0, 20)}`);
+    await expect(loadCampaign(file), "torn last line").rejects.toThrow(":2 is not valid JSON");
   });
 });

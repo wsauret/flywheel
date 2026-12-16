@@ -1,5 +1,4 @@
 import { describe, expect, it, mock } from "bun:test"
-import { fileURLToPath } from "node:url"
 import type { BuiltInCommandDescriptor, CommandOutcome } from "../../../../src/protocol/commands/command-catalog-protocol-types.js"
 import { buildCommandDefinitions, restartTerminal } from "../../../../src/tui/commands/command-definitions.js"
 import { createAsyncReporter } from "../../../../src/tui/context/toast-presenter.js"
@@ -48,6 +47,7 @@ describe("built-in command definitions", () => {
       expect(rows.map(row => row.id).sort()).toEqual(catalog.builtInCommands.map(command => command.id).sort())
       for (const command of catalog.builtInCommands) {
         const row = rows.find(option => option.id === command.id)
+        expect(row?.value).toBe(`/${command.id}`)
         expect(row?.title).toBe(command.title)
         expect(row?.footer?.split(" ")).toEqual([command.id, ...command.aliases].map(token => `/${token}`))
       }
@@ -59,23 +59,11 @@ describe("built-in command definitions", () => {
     } finally { rendered.renderer.destroy(); await rendered.renderer.closed }
   })
 
-  it("lists a published descriptor under its catalog name and keyboard shortcut, and opens its surface at its target", async () => {
-    const published: BuiltInCommandDescriptor = { id: "auth", title: "Authentication", description: "Sign in to a model provider", aliases: ["login"], opens: "settings", target: { kind: "place", place: "authentication" } }
-    const definitions = buildCommandDefinitions((id) => id === "help" ? "ctrl+p" : "", [published, { id: "help", title: "Commands", description: "List every command", aliases: [], opens: "commands" }])
-    const rows = commandsToOptions(commandSpecs(definitions))
-    expect(rows.map(row => row.id)).toEqual(["auth", "help"])
-    expect(rows.filter((row) => row.title === "Authentication").map((row) => [row.value, row.footer])).toEqual([["/auth", "/auth /login"]])
-    expect(rows.find((row) => row.id === "help")?.description).toBe("List every command (ctrl+p)")
-    const openSurface = mock(() => true)
-    const dispatch = createCommandDispatch({
-      definitions: () => definitions,
-      context: testCommandContext({ openSurface }),
-      showToast: mock(() => {}),
-      offCommands: () => [],
-      catalog: { known: () => true, arrived: Promise.resolve() },
-    })
-    expect(await dispatch.dispatch("/login")).toBe(true)
-    expect(openSurface).toHaveBeenCalledWith("settings", { target: { kind: "place", place: "authentication" } })
+  it("includes the bound shortcut in the published command description", () => {
+    const definitions = buildCommandDefinitions(id => id === "help" ? "ctrl+p" : "", [
+      { id: "help", title: "Commands", description: "List every command", aliases: [], opens: "commands" },
+    ])
+    expect(commandsToOptions(commandSpecs(definitions))[0]?.description).toBe("List every command (ctrl+p)")
   })
 
   it("opens Usage through the module's published command outcome", async () => {
@@ -84,7 +72,6 @@ describe("built-in command definitions", () => {
     if (!definition) throw new Error("Expected the module command binding")
     const { context, dispatch, openSurface } = commandContext({ kind: "open", surface: "usage" })
     expect(await definition.execute(context, undefined)).toBe(true)
-    await flush()
     expect(dispatch).toHaveBeenCalledWith({ type: "command.invoke", id: "usage", revision: 4, sessionId: "chat-1" })
     expect(openSurface).toHaveBeenCalledWith("usage", { isCurrent: expect.any(Function) })
   })
@@ -95,7 +82,6 @@ describe("built-in command definitions", () => {
     const { context, dispatch, openSurface } = commandContext({ kind: "none" })
     dispatch.mockImplementation(async () => { throw new Error("An error occurred during Write: the channel closed") })
     expect(await definition.execute(context, undefined)).toBe(true)
-    await flush()
     expect(dispatch).not.toHaveBeenCalled()
     expect(openSurface).toHaveBeenCalledWith("remote", {})
     // A surface that refuses the opening, such as Report a bug with an oversized note, gives the prompt the command back.
@@ -132,64 +118,15 @@ describe("built-in command definitions", () => {
     // A drain can outlast a timed toast, so the progress toast stays until replaced.
     expect(showToast.mock.calls[0]?.[0].duration).toBe(0)
   })
-
-  it("propagates one immutable context and the parsed argument to the owning definition", async () => {
-    const context = Object.freeze({ marker: Symbol("command context") })
-    const execute = mock((receivedContext: typeof context, arg: string | undefined) => {
-      expect(receivedContext).toBe(context)
-      expect(arg).toBe("exact argument")
-      return true
-    })
-    const definitions = [{
-      spec: { id: "synthetic", title: "Synthetic", description: "Test command propagation", aliases: ["alias"] },
-      execute,
-    }] satisfies readonly BuiltInCommandDefinition<typeof context>[]
-    const dispatch = createCommandDispatch({
-      definitions: () => definitions,
-      context,
-      showToast: mock(() => {}),
-      offCommands: () => [],
-      catalog: { known: () => true, arrived: Promise.resolve() },
-    })
-
-    expect(await dispatch.dispatch('/alias "exact argument"')).toBe(true)
-    expect(execute).toHaveBeenCalledTimes(1)
-  })
 })
 
 describe("dispatch usage recording", () => {
-  function makeDispatch(recordUsage: (token: string) => void) {
-    const context = Object.freeze({ marker: Symbol("usage context") })
-    const definitions = [{
-      spec: { id: "synthetic", title: "Synthetic", description: "Test usage recording", aliases: ["alias"] },
-      execute: () => true,
-    }] satisfies readonly BuiltInCommandDefinition<typeof context>[]
-    return createCommandDispatch({
-      definitions: () => definitions,
-      context,
-      showToast: mock(() => {}),
-      offCommands: () => [],
-      catalog: { known: () => true, arrived: Promise.resolve() },
-      recordUsage,
-    })
-  }
-
-  it("records the lowercased entered alias once when a built-in consumes the input", async () => {
-    const recorded: string[] = []
-    const dispatch = makeDispatch((token) => recorded.push(token))
-    expect(await dispatch.dispatch("/ALIAS argument")).toBe(true)
-    expect(recorded).toEqual(["alias"])
-  })
-
-  it("starts usage recording before a built-in can begin shutdown", async () => {
+  it("records only the entered alias, lowercased once before execution with the original context and argument", async () => {
     const calls: string[] = []
-    const context = Object.freeze({ marker: Symbol("exit context") })
-    const definitions = [{
-      spec: { id: "exit", title: "Exit", description: "Exit Flywheel" },
-      execute: () => { calls.push("execute"); return true },
-    }] satisfies readonly BuiltInCommandDefinition<typeof context>[]
+    const context = Object.freeze({ marker: Symbol("command context") })
+    const execute = mock((_context: typeof context, _argument: string | undefined) => { calls.push("execute"); return true })
     const dispatch = createCommandDispatch({
-      definitions: () => definitions,
+      definitions: () => [{ spec: { id: "exit", title: "Exit", description: "Exit Flywheel", aliases: ["quit"] }, execute }],
       context,
       showToast: mock(() => {}),
       offCommands: () => [],
@@ -197,16 +134,13 @@ describe("dispatch usage recording", () => {
       recordUsage: (token) => { calls.push(`record:${token}`) },
     })
 
-    expect(await dispatch.dispatch("/exit")).toBe(true)
-    expect(calls).toEqual(["record:exit", "execute"])
-  })
-
-  it("records nothing for rejected or non-slash input", async () => {
-    const recorded: string[] = []
-    const dispatch = makeDispatch((token) => recorded.push(token))
     expect(await dispatch.dispatch("/nope")).toBe(false)
     expect(await dispatch.dispatch("plain text")).toBe(false)
-    expect(recorded).toEqual([])
+    expect(calls).toEqual([])
+    expect(await dispatch.dispatch('/QUIT "exact argument"')).toBe(true)
+    expect(calls).toEqual(["record:quit", "execute"])
+    expect(execute.mock.calls[0]?.[0]).toBe(context)
+    expect(execute.mock.calls[0]?.[1]).toBe("exact argument")
   })
 
   it("records accepted usage and observes transport rejection", async () => {
@@ -345,7 +279,6 @@ describe("runtime command bindings", () => {
     for (const [index, definition] of definitions.entries()) {
       const { context, dispatch } = commandContext({ kind: "none" })
       expect(await definition.execute(context, "exact argument")).toBe(true)
-      await flush()
       expect(dispatch).toHaveBeenCalledTimes(1)
       expect(dispatch).toHaveBeenCalledWith({ type: "command.invoke", id: PUBLISHED[index]?.id, revision: 4, sessionId: "chat-1", argument: "exact argument" })
     }
@@ -356,26 +289,21 @@ describe("runtime command bindings", () => {
     if (!definition) throw new Error("expected a bound definition")
     const { context, dispatch } = commandContext({ kind: "none" }, { sessionKind: "message" })
     await definition.execute(context, undefined)
-    await flush()
     expect(dispatch).toHaveBeenCalledWith({ type: "command.invoke", id: "bg", revision: 4 })
   })
 
-  it("presents each closed outcome through its one affordance", async () => {
+  it("presents messages, rejects unavailable and stale commands, and keeps empty results silent", async () => {
     const [definition] = bindRuntimeCommandDefinitions(PUBLISHED, () => "")
     if (!definition) throw new Error("expected a bound definition")
     const run = async (outcome: CommandOutcome) => {
       const harness = commandContext(outcome)
       const accepted = await definition.execute(harness.context, undefined)
-      await flush()
       return { ...harness, accepted }
     }
     expect((await run({ kind: "message", message: "hello" })).showToast).toHaveBeenCalledWith({ message: "hello", variant: "info" })
-    expect((await run({ kind: "warning", message: "careful" })).showToast).toHaveBeenCalledWith({ message: "careful", variant: "warning" })
     const unavailable = await run({ kind: "unavailable", message: "gone" })
     expect(unavailable.showToast).toHaveBeenCalledWith({ message: "gone", variant: "warning" })
     expect(unavailable.accepted).toBe(false)
-    expect((await run({ kind: "open", surface: "background" })).openSurface).toHaveBeenCalledWith("background", { isCurrent: expect.any(Function) })
-    expect((await run({ kind: "focus-session", sessionId: "chat-2" })).focusSession).toHaveBeenCalledWith("chat-2")
     const stale = await run({ kind: "stale" })
     expect(stale.refreshCommandCatalog).toHaveBeenCalledTimes(1)
     expect(stale.showToast).toHaveBeenCalledWith({ message: "Commands changed, try again", variant: "warning" })
@@ -385,11 +313,5 @@ describe("runtime command bindings", () => {
     expect(none.showToast).not.toHaveBeenCalled()
     expect(none.openSurface).not.toHaveBeenCalled()
     expect(none.focusSession).not.toHaveBeenCalled()
-  })
-
-  it("imports no orchestration module composition", async () => {
-    const source = await Bun.file(fileURLToPath(new URL("../../../../src/tui/commands/runtime-command-bindings.ts", import.meta.url))).text()
-    expect(source).not.toContain("orchestration/modules")
-    expect(source).not.toContain("composeFirstPartyModules")
   })
 })

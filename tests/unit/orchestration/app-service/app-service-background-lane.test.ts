@@ -2,20 +2,7 @@ import { tmpdir } from "node:os"
 import { describe, expect, test } from "bun:test"
 import { createFlywheelAppService } from "../../../../src/orchestration/app-service/app-service.js"
 import { createRuntimeUiBus } from "../../../../src/orchestration/app-service/projections/runtime-ui-bus.js"
-import type { RuntimeBackgroundLane } from "../../../../src/orchestration/app-service/background/runtime-background-lane.js"
 import { fakeProjections, runtimeSupervisor } from "./app-service-doubles.js"
-
-function lane(overrides: Partial<RuntimeBackgroundLane> = {}): RuntimeBackgroundLane {
-  return {
-    start() {}, snapshot: async () => ({ rows: [], errors: [], totalsLoading: false, generationSpeeds: {} }),
-    sessionSummaryImmediate: async () => ({ rows: [], errors: [], totalsLoading: false, generationSpeeds: {} }),
-    waitForTotals: async () => ({ rows: [], errors: [], totalsLoading: false, generationSpeeds: {} }),
-    sessionDetail: async () => ({ view: null }),
-    moduleSnapshot: async () => { throw new Error("unused") },
-    transcriptSearch: async () => { throw new Error("unused") }, findChats: async () => { throw new Error("unused") }, recall: async () => { throw new Error("unused") }, dispose: async () => {},
-    ...overrides,
-  }
-}
 
 function projection() {
   return {
@@ -36,9 +23,10 @@ describe("FlywheelAppService background lane", () => {
         ...projections.historyProjection,
         sessionDetail: async (sessionId: string) => { calls.push({ owner: "local", sessionId }); return { view: null } },
       },
-      backgroundLane: lane({
+      backgroundLane: {
+        ...projections.backgroundLane,
         sessionDetail: async ({ sessionId }) => { calls.push({ owner: "background", sessionId }); return { view: null } },
-      }),
+      },
     })
     await service.query({ type: "sessionDetail", sessionId: "s1" })
     await service.query({ type: "budgetSnapshot", sessionIds: ["s1"] })
@@ -49,27 +37,24 @@ describe("FlywheelAppService background lane", () => {
     ])
   })
 
-  test("foreground snapshot does not read or warm background summaries", async () => {
+  test("the foreground snapshot leaves the lane idle until explicit warm starts it once", async () => {
     let summaryReads = 0
     let starts = 0
+    let snapshots = 0
+    const projections = fakeProjections()
     const service = createFlywheelAppService({
-      ...fakeProjections(), projectRoot: tmpdir(), projection: projection(),
+      ...projections, projectRoot: tmpdir(), projection: projection(),
       bus: createRuntimeUiBus(), runtimeSupervisor: runtimeSupervisor(),
-      backgroundLane: lane({ start: () => { starts++ }, sessionSummaryImmediate: async () => { summaryReads++; return { rows: [], errors: [], totalsLoading: false, generationSpeeds: {} } } }),
+      backgroundLane: {
+        ...projections.backgroundLane,
+        start: () => { starts++ },
+        sessionSummaryImmediate: async () => { summaryReads++; return projections.backgroundLane.sessionSummaryImmediate() },
+        snapshot: async () => { snapshots++; return projections.backgroundLane.snapshot() },
+      },
     })
 
     await service.query({ type: "snapshot" })
-    expect({ starts, summaryReads }).toEqual({ starts: 0, summaryReads: 0 })
-  })
-
-  test("background warm starts the existing lane but does not run a catalog snapshot", async () => {
-    let starts = 0
-    let snapshots = 0
-    const service = createFlywheelAppService({
-      ...fakeProjections(), projectRoot: tmpdir(), projection: projection(),
-      bus: createRuntimeUiBus(), runtimeSupervisor: runtimeSupervisor(),
-      backgroundLane: lane({ start: () => { starts++ }, snapshot: async () => { snapshots++; return { rows: [], errors: [], totalsLoading: false, generationSpeeds: {} } } }),
-    })
+    expect({ starts, summaryReads, snapshots }).toEqual({ starts: 0, summaryReads: 0, snapshots: 0 })
 
     await service.dispatch({ type: "background.warm" })
     await service.dispatch({ type: "background.warm" })
@@ -82,7 +67,6 @@ describe("FlywheelAppService background lane", () => {
       ...fakeProjections(), projectRoot: tmpdir(), projection: projection(),
       bus: createRuntimeUiBus(),
       runtimeSupervisor: runtimeSupervisor({ warmChatRunner: async () => { if (++attempts === 1) throw new Error("failed") } }),
-      backgroundLane: lane(),
     })
 
     await expect(service.dispatch({ type: "background.warm" })).rejects.toThrow("failed")

@@ -37,22 +37,24 @@ function ownedLiveness(options: Partial<StreamLivenessOptions> = {}) {
 }
 
 describe("isHeartbeatStreamEvent", () => {
-  test("classifies OpenAI Responses keepalive frames as heartbeats", () => {
+  test("distinguishes OpenAI keepalives from progress frames", () => {
     expect(isHeartbeatStreamEvent("keepalive")).toBe(true);
-  });
-
-  test("real progress events are not heartbeats", () => {
     expect(isHeartbeatStreamEvent("response.output_text.delta")).toBe(false);
     expect(isHeartbeatStreamEvent("response.created")).toBe(false);
   });
 });
 
 describe("stream liveness deadline", () => {
-  test("a stream silent past its deadline still fails with the stall error, once", async () => {
+  test("a silent stream fails once at the idle deadline measured from the last frame", async () => {
     const { time, liveness, timeouts, expiredCount } = ownedLiveness({ idleTimeoutMs: 100, timeoutMessage: () => "Test stream idle timeout" });
+    liveness.frame();
+    await time.advance(60);
+    liveness.frame();
+    await time.advance(60);
     liveness.frame();
     await time.advance(99);
     expect(liveness.failure).toBeUndefined();
+    expect(timeouts()).toEqual([]);
     await time.advance(1);
     expect(timeouts()).toEqual([{ phase: "idle", idleTimeoutMs: 100 }]);
     expect(expiredCount()).toBe(1);
@@ -61,21 +63,6 @@ describe("stream liveness deadline", () => {
     expect(failure).toMatchObject({ message: "Test stream idle timeout" });
     await time.advance(1_000);
     expect(expiredCount()).toBe(1);
-  });
-
-  test("frames that only extend the deadline still time out from the last frame", async () => {
-    // Each frame moves the deadline later and leaves the pending timer alone;
-    // the timeout is still measured from the last frame.
-    const { time, liveness, timeouts } = ownedLiveness({ idleTimeoutMs: 100 });
-    liveness.frame();
-    await time.advance(60);
-    liveness.frame();
-    await time.advance(60);
-    liveness.frame();
-    await time.advance(99);
-    expect(timeouts()).toEqual([]);
-    await time.advance(1);
-    expect(timeouts()).toEqual([{ phase: "idle", idleTimeoutMs: 100 }]);
   });
 
   test("a frame that moves the deadline earlier fires at the earlier time", async () => {
@@ -87,20 +74,6 @@ describe("stream liveness deadline", () => {
     expect(timeouts()).toEqual([]);
     await time.advance(1);
     expect(timeouts()).toEqual([{ phase: "idle", idleTimeoutMs: 50 }]);
-  });
-
-  test("a pause holds the deadline", async () => {
-    const { time, liveness, timeouts } = ownedLiveness({ idleTimeoutMs: 100 });
-    liveness.frame();
-    await time.advance(30);
-    const resume = liveness.pause();
-    await time.advance(1_000);
-    expect(timeouts()).toEqual([]);
-    resume();
-    await time.advance(69);
-    expect(timeouts()).toEqual([]);
-    await time.advance(1);
-    expect(timeouts()).toEqual([{ phase: "idle", idleTimeoutMs: 100 }]);
   });
 
   test("frames during a pause do not count: they arm from the pause start, so the paused time gives no credit", async () => {
@@ -200,21 +173,14 @@ describe("stream liveness deadline", () => {
     expect(timeouts()).toEqual([]);
   });
 
-  test("keepalives re-arm the frame clock so a quiet stream survives", async () => {
-    const { time, liveness } = ownedLiveness({ idleTimeoutMs: 20 });
-    liveness.frame();
-    await time.advance(15);
-    liveness.keepalive();
-    await time.advance(15);
-    expect(liveness.failure).toBeUndefined();
-  });
-
-  test("frame silence after a keepalive still fires the idle deadline", async () => {
+  test("a keepalive moves the idle deadline to one full interval after the frame", async () => {
     const { time, liveness, timeouts } = ownedLiveness({ idleTimeoutMs: 20 });
     liveness.frame();
-    await time.advance(5);
+    await time.advance(15);
     liveness.keepalive();
-    await time.advance(20);
+    await time.advance(19);
+    expect(timeouts()).toEqual([]);
+    await time.advance(1);
     expect(timeouts()).toEqual([{ phase: "idle", idleTimeoutMs: 20 }]);
   });
 
@@ -226,15 +192,6 @@ describe("stream liveness deadline", () => {
       liveness.keepalive();
     }
     expect(timeouts()).toEqual([{ phase: "idle", idleTimeoutMs: 100_000 }]);
-  });
-
-  test("a TTFT-length deadline is never shortened by the progress cap", async () => {
-    const { time, liveness, timeouts } = ownedLiveness({ idleTimeoutMs: 200 });
-    liveness.preStream();
-    await time.advance(STREAM_TTFT_TIMEOUT_MS - 1);
-    expect(timeouts()).toEqual([]);
-    await time.advance(1);
-    expect(timeouts()).toEqual([{ phase: "pre-stream", idleTimeoutMs: STREAM_TTFT_TIMEOUT_MS }]);
   });
 });
 

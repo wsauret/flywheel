@@ -3,120 +3,77 @@ import { test } from "node:test"
 import { UNKNOWN_COMMAND_NOTICE } from "../../../../src/protocol/client/commands/slash-route.js"
 import { mountComposerSubmission } from "./composer-submission-loader-fixture.js"
 
-for (const [name, args, id] of [
-  ["compact", "now", "compact"],
-  ["probe", "requested change", "review"],
-  ["stats", 'add a "dark mode" toggle', "stats"],
-] as const) {
-  test(`exact /${name} accepts arguments without opening the panel or sending a message`, () => {
-    const mounted = mountComposerSubmission()
-    try {
-      mounted.type(`/${name} ${args}`)
-      assert.deepEqual(mounted.labels(), [])
+test("Tab preserves an exact alias and Send runs its canonical command", () => {
+  const mounted = mountComposerSubmission()
+  try {
+    mounted.type("/examine")
+    assert.deepEqual(mounted.selected(), ["Review"])
+    mounted.key("Tab")
+    assert.equal(mounted.text(), "/examine ")
+    assert.deepEqual(mounted.commands, [])
+    mounted.send()
+    assert.deepEqual(mounted.commands, [{ name: "review", args: undefined }])
+    assert.equal(mounted.text(), "")
+    assert.deepEqual(mounted.sent, [])
+  } finally { mounted.dispose() }
+})
+
+test("the arrow selection overrides an exact token for completion and execution", () => {
+  const mounted = mountComposerSubmission()
+  try {
+    mounted.type("/status")
+    assert.deepEqual(mounted.labels(), ["Status", "Inspect"])
+    assert.deepEqual(mounted.selected(), ["Status"])
+    mounted.key("ArrowDown")
+    assert.deepEqual(mounted.selected(), ["Inspect"])
+    mounted.key("Tab")
+    assert.equal(mounted.text(), "/inspect ")
+    assert.deepEqual(mounted.commands, [])
+    mounted.type("/status")
+    mounted.key("ArrowUp")
+    assert.deepEqual(mounted.selected(), ["Inspect"])
+    mounted.enter()
+    assert.deepEqual(mounted.commands, [{ name: "inspect", args: undefined }])
+    assert.deepEqual(mounted.opened, [])
+    assert.deepEqual(mounted.sent, [])
+  } finally { mounted.dispose() }
+})
+
+test("Tab completes a label prefix to its token, then Enter opens that surface", () => {
+  const mounted = mountComposerSubmission()
+  try {
+    mounted.type("/key")
+    assert.deepEqual(mounted.selected(), ["Keyboard shortcuts"])
+    mounted.key("Tab")
+    assert.equal(mounted.text(), "/shortcuts ")
+    assert.deepEqual(mounted.opened, [])
+    mounted.enter()
+    assert.deepEqual(mounted.opened, ["shortcuts"])
+    assert.equal(mounted.text(), "")
+  } finally { mounted.dispose() }
+})
+
+test("Enter opens the ranked surface for search terms and exact tokens", () => {
+  const mounted = mountComposerSubmission()
+  try {
+    for (const [query, label, surface] of [
+      ["/credentials", "Authentication", "providers"],
+      ["/offered models", "Available models", "provider-models"],
+      ["/search", "Find in transcripts", "find"],
+      ["/model", "Models", "models"],
+      ["/effort", "Model and effort", "model"],
+    ] as const) {
+      mounted.type(query)
+      assert.deepEqual(mounted.selected(), [label], query)
       mounted.enter()
-      assert.deepEqual(mounted.commands, [{ name: id, args }])
+      assert.deepEqual(mounted.opened.splice(0), [surface], query)
       assert.equal(mounted.text(), "")
-      assert.equal(mounted.sent.length, 0)
-    } finally { mounted.dispose() }
-  })
-
-  test(`Send invokes /${name} with or without arguments instead of sending a message`, () => {
-    const mounted = mountComposerSubmission()
-    try {
-      for (const argument of ["", args]) {
-        mounted.type(`/${name}${argument ? ` ${argument}` : ""}`)
-        const count = mounted.commands.length
-        mounted.send()
-        assert.equal(mounted.commands.length, count + 1)
-        assert.deepEqual(mounted.commands.at(-1), { name: id, args: argument || undefined })
-        assert.equal(mounted.text(), "")
-        assert.equal(mounted.sent.length, 0)
-      }
-    } finally { mounted.dispose() }
-  })
-}
-
-for (const key of ["Enter", "Tab"]) {
-  for (const [query, label, name, token] of [["/insp", "Inspect", "inspect", "inspect"], ["/probe", "Review", "review", "probe"], ["/examine", "Review", "review", "examine"]] as const) {
-    test(`${key} on ${query} ${key === "Enter" ? "runs" : "completes"} the command`, () => {
-      const mounted = mountComposerSubmission()
-      try {
-        mounted.type(query)
-        assert.deepEqual(mounted.selected(), [label])
-        mounted.key(key)
-        assert.deepEqual(mounted.commands, key === "Enter" ? [{ name, args: undefined }] : [])
-        assert.equal(mounted.text(), key === "Enter" ? "" : `/${token} `)
-        assert.equal(mounted.sent.length, 0)
-      } finally { mounted.dispose() }
-    })
-  }
-
-  test(`${key} chooses the visible label-prefix match across groups`, () => {
-    const mounted = mountComposerSubmission()
-    try {
-      for (const [query, label, surface] of [
-        ["/status", "Status", "status"],
-        ["/key", "Keyboard shortcuts", "shortcuts"],
-        ["/search", "Find in transcripts", "find"],
-        ["/find", "Find in transcripts", "find"],
-        ["/credentials", "Authentication", "providers"],
-        ["/offered models", "Available models", "provider-models"],
-      ] as const) {
-        mounted.type(query)
-        assert.deepEqual(mounted.selected(), [label])
-        if (query === "/status") assert.deepEqual(mounted.labels(), ["Status", "Inspect"])
-        mounted.key(key)
-        if (key === "Tab") {
-          assert.match(String(mounted.text()), /^\/\S+ $/)
-          mounted.enter()
-        }
-        assert.equal(mounted.opened.at(-1), surface)
-        assert.equal(mounted.text(), "")
-      }
-      assert.deepEqual(mounted.commands, [])
-      assert.deepEqual(mounted.settings, [])
-      assert.deepEqual(mounted.sent, [])
-    } finally { mounted.dispose() }
-  })
-
-  test(`${key} honors explicit arrow selection rather than the default match`, () => {
-    const mounted = mountComposerSubmission()
-    try {
-      mounted.type("/s")
-      const [first, second] = mounted.labels()
-      assert.deepEqual(mounted.selected(), [first])
-      mounted.key("ArrowDown")
-      assert.deepEqual(mounted.selected(), [second])
-      assert.notEqual(first, second)
-      mounted.type("/key")
-      mounted.key("ArrowDown")
-      mounted.key("ArrowUp")
-      assert.deepEqual(mounted.selected(), ["Keyboard shortcuts"])
-      mounted.key(key)
-      if (key === "Tab") {
-        assert.equal(mounted.text(), "/shortcuts ")
-        mounted.enter()
-      }
-      assert.deepEqual(mounted.opened, ["shortcuts"])
-      assert.equal(mounted.sent.length, 0)
-    } finally { mounted.dispose() }
-  })
-  test(`${key} prefers an exact token to a command whose name starts with the word`, () => {
-    const mounted = mountComposerSubmission()
-    try {
-      for (const [query, label, sheet] of [["/model", "Models", "models"], ["/effort", "Model and effort", "model"]] as const) {
-        mounted.type(query)
-        assert.deepEqual(mounted.selected(), [label])
-        mounted.key(key)
-        if (key === "Tab") {
-          assert.equal(mounted.text(), `${query} `)
-          mounted.enter()
-        }
-        assert.equal(mounted.opened.at(-1), sheet)
-      }
-    } finally { mounted.dispose() }
-  })
-}
+    }
+    assert.deepEqual(mounted.commands, [])
+    assert.deepEqual(mounted.settings, [])
+    assert.deepEqual(mounted.sent, [])
+  } finally { mounted.dispose() }
+})
 
 test("Send and Enter reach one restart confirmation without a provider, but never send a message", async () => {
   const mounted = mountComposerSubmission()
@@ -215,31 +172,29 @@ test("a slash draft is not executed while the chosen attachment is still loading
 test("Send and Enter ignore command case but keep arguments, flags and paths intact", async () => {
   const mounted = mountComposerSubmission()
   try {
-    for (const submit of [mounted.send, mounted.enter]) {
-      for (const [text, opened] of [
-        ["/Auth", "providers"], ["/LOGIN", "providers"], ["/AvAiLabLe", "provider-models"],
-        ["/find error", "find:error"], ["/Search Src/README.md", "find:Src/README.md"],
-        ['  /SeArCh\t "Src/My File.md"  ', "find:Src/My File.md"],
-        ["/Profile Personal", "profiles:Personal"], ["/profile", "profiles:pick"],
-      ] as const) {
-        mounted.type(text)
-        const before = mounted.opened.length
-        submit()
-        assert.deepEqual(mounted.opened.slice(before), [opened], text)
-        assert.equal(mounted.text(), "")
-      }
-      for (const [typed, name, args] of [
-        ["ProBe", "review", "--Base Main /Users/Example/App.ts"],
-        ["Compact", "compact", "Conversation"],
-      ] as const) {
-        mounted.type(`/${typed} ${args}`)
-        assert.deepEqual(mounted.labels(), [])
-        const before = mounted.commands.length
-        submit()
-        assert.deepEqual(mounted.commands.slice(before), [{ name, args }])
-      }
-      await mounted.settle()
+    for (const [text, opened] of [
+      ["/LOGIN", "providers"], ["/AvAiLabLe", "provider-models"],
+      ['  /SeArCh\t "Src/My File.md"  ', "find:Src/My File.md"],
+      ["/Profile Personal", "profiles:Personal"], ["/profile", "profiles:pick"],
+    ] as const) {
+      mounted.type(text)
+      mounted.enter()
+      assert.deepEqual(mounted.opened.splice(0), [opened], text)
+      assert.equal(mounted.text(), "")
     }
+    mounted.type("/ProBe --Base Main /Users/Example/App.ts")
+    assert.deepEqual(mounted.labels(), [])
+    mounted.send()
+    assert.equal(mounted.text(), "")
+    mounted.type('/Stats add a "dark mode" toggle')
+    assert.deepEqual(mounted.labels(), [])
+    mounted.enter()
+    assert.equal(mounted.text(), "")
+    assert.deepEqual(mounted.commands, [
+      { name: "review", args: "--Base Main /Users/Example/App.ts" },
+      { name: "stats", args: 'add a "dark mode" toggle' },
+    ])
+    await mounted.settle()
     assert.equal(mounted.sent.length, 0)
   } finally { mounted.dispose() }
 })
@@ -370,12 +325,12 @@ test("a typed skill id is unknown text: refused and kept unless a built-in match
   const mounted = mountComposerSubmission({ catalog: { revision: 1, builtInCommands: [{ id: "experiment", title: "Experiment", description: "Run an experiment loop: design <goal>, start, off, clear, finalize, or dashboard", aliases: [] }], offCommands: [] } })
   try {
     // "/design" matches the Experiment row: send refuses the typed token, and Enter runs the top row.
-    for (const [text, submit] of [["/learned.conventions", mounted.send], ["/learned.conventions", mounted.enter], ["/plan add a dark mode toggle", mounted.send], ["/plan add a dark mode toggle", mounted.enter], ["/design", mounted.send]] as const) {
+    for (const [text, submit] of [["/learned.conventions", mounted.enter], ["/plan add a dark mode toggle", mounted.send], ["/design", mounted.send]] as const) {
       mounted.type(text)
       submit()
       assert.deepEqual([mounted.text(), mounted.reports.at(-1), mounted.commands], [text, UNKNOWN_COMMAND_NOTICE, []])
     }
-    assert.deepEqual([mounted.reports.length, mounted.labels()], [5, ["Experiment"]])
+    assert.deepEqual([mounted.reports.length, mounted.labels()], [3, ["Experiment"]])
     mounted.enter()
     assert.deepEqual([mounted.sent, mounted.commands.map((command) => command.name)], [[], ["experiment"]])
   } finally { mounted.dispose() }
@@ -384,7 +339,7 @@ test("a typed skill id is unknown text: refused and kept unless a built-in match
 test("slash text no command owns is refused with the one notice and kept, and attached commands and multiword actions stay messages", async () => {
   const mounted = mountComposerSubmission()
   try {
-    const invalid = ["/SuMm", "/No matching Action", "/?bad", "/ status", "//status", "   /", "/"]
+    const invalid = ["/SuMm", "/?bad", "/ status", "//status", "/"]
     for (const text of invalid) {
       mounted.type(text)
       mounted.send()
@@ -394,7 +349,7 @@ test("slash text no command owns is refused with the one notice and kept, and at
     }
     assert.deepEqual(mounted.reports, Array.from({ length: invalid.length * 2 }, () => UNKNOWN_COMMAND_NOTICE))
     assert.equal(mounted.sent.length, 0)
-    for (const text of ["/compact now", "/probe requested change", "/auto compact"]) {
+    for (const text of ["/probe requested change", "/auto compact"]) {
       mounted.type(text)
       await mounted.attach("draft.txt")
       assert.deepEqual(mounted.labels(), [])

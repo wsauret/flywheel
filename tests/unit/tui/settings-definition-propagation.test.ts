@@ -35,7 +35,7 @@ describe("settings definition propagation", () => {
     expect(feedback).toEqual(["Synthetic setting enabled"])
   })
 
-  it("steps labeled enum values in both directions", () => {
+  it("wraps backward to the last labeled enum value", () => {
     const definition = {
       kind: "nested-scalar",
       ownership: "generated-writer",

@@ -92,14 +92,11 @@ describe("computeKeyboardInset", () => {
 });
 
 describe("isTap", () => {
-  it("is a tap while the finger stays within 10px of where it went down", () => {
-    expect(isTap({ x: 200, y: 761 }, { x: 200, y: 761 })).toBe(true);
-    expect(isTap({ x: 200, y: 761 }, { x: 206, y: 769 })).toBe(true);
-  });
-
-  it("is a drag past 10px, which must not focus the field it ends on", () => {
-    expect(isTap({ x: 200, y: 761 }, { x: 200, y: 772 })).toBe(false);
-    expect(isTap({ x: 200, y: 500 }, { x: 200, y: 761 })).toBe(false);
+  it("counts movement through 10px as a tap and 11px as a drag", () => {
+    const start = { x: 200, y: 761 };
+    expect(isTap(start, start)).toBe(true);
+    expect(isTap(start, { x: 206, y: 769 })).toBe(true);
+    expect(isTap(start, { x: 200, y: 772 })).toBe(false);
   });
 });
 

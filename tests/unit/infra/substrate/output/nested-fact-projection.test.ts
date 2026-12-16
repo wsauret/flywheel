@@ -19,8 +19,8 @@ function stored(type: string, actor: string, payload: StoredFact["payload"], tim
 }
 
 describe("nestedFactProjectionEvents", () => {
-  it("maps nested input, result, and execution output facts", () => {
-    expect(nestedFactProjectionEvents(stored("tool.input.completed", "agent", {
+  it("maps nested input, output and result facts into a completed execute child", () => {
+    const input = nestedFactProjectionEvents(stored("tool.input.completed", "agent", {
       toolUseId: "nested-1",
       toolName: "list",
       input: { path: "." },
@@ -31,44 +31,57 @@ describe("nestedFactProjectionEvents", () => {
       traceKind: "tool",
       childHasOwnViewport: false,
       parentToolUseId: "code-1",
-    }))).toEqual([{
+    }, 2))
+    expect(input).toEqual([{
       type: "tool-input-complete",
       toolUseId: "nested-1",
       name: "list",
       input: { path: "." },
-      timestamp: 42,
+      timestamp: 2,
       parentToolUseId: "code-1",
       nestedInCode: true,
     }])
 
-    expect(nestedFactProjectionEvents(stored("tool.result.recorded", "flywheel", {
+    const result = nestedFactProjectionEvents(stored("tool.result.recorded", "flywheel", {
       toolUseId: "nested-1",
       outcome: "ok",
       content: "three entries",
       contentPreview: "preview",
       details: { count: 3 },
       parentToolUseId: "code-1",
-    }))).toEqual([{
+    }, 4))
+    expect(result).toEqual([{
       type: "tool-result",
       toolUseId: "nested-1",
       outcome: "ok",
       content: [{ type: "text", text: "three entries" }],
       source: "render",
-      timestamp: 42,
+      timestamp: 4,
       parentToolUseId: "code-1",
       details: { count: 3 },
     }])
 
-    expect(nestedFactProjectionEvents(stored("tool.execution_output.recorded", "flywheel", {
+    const output = nestedFactProjectionEvents(stored("tool.execution_output.recorded", "flywheel", {
       toolUseId: "nested-1",
       output: "progress",
       parentToolUseId: "code-1",
-    }))).toEqual([{
+    }, 3))
+    expect(output).toEqual([{
       type: "tool-execution-output-recorded",
       toolUseId: "nested-1",
       output: "progress",
       parentToolUseId: "code-1",
     }])
+
+    const projector = new OutputProjector({ executionCwd: "/workspace" })
+    projector.apply({ type: "tool-input-complete", toolUseId: "code-1", name: "code", input: { source: "return tools.list({ path: '.' })" }, timestamp: 1 })
+    for (const event of [...input, ...output, ...result]) projector.apply(event)
+
+    expect(projector.getBlocks()).toMatchObject([
+      { kind: "tool", name: "code" },
+      { kind: "tool", name: "list", runCategoryOverride: "execute", content: "three entries", status: "completed" },
+    ])
+    expect(projector.getBlocks()[1]).not.toHaveProperty("invocationBody")
   })
 
   it("ignores supported top-level facts and unrelated facts", () => {
@@ -80,24 +93,6 @@ describe("nestedFactProjectionEvents", () => {
     expect(nestedFactProjectionEvents(stored("model.turn.completed", "provider", {
       isError: false,
     }))).toEqual([])
-  })
-
-  it("materializes a translated nested row as an execute child", () => {
-    const projector = new OutputProjector({ executionCwd: "/workspace" })
-    projector.apply({ type: "tool-input-complete", toolUseId: "code-1", name: "code", input: { source: "return tools.list({ path: '.' })" }, timestamp: 1 })
-    const facts = [
-      stored("tool.input.completed", "agent", {
-        toolUseId: "nested-1", toolName: "list", input: { path: "." }, inputBytes: 12, inputSha256: "hash", inputPreview: "preview", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false, parentToolUseId: "code-1",
-      }, 2),
-      stored("tool.result.recorded", "flywheel", { toolUseId: "nested-1", outcome: "ok", content: "three entries", parentToolUseId: "code-1" }, 3),
-    ]
-    for (const fact of facts) for (const event of nestedFactProjectionEvents(fact)) projector.apply(event)
-
-    expect(projector.getBlocks()).toMatchObject([
-      { kind: "tool", name: "code" },
-      { kind: "tool", name: "list", runCategoryOverride: "execute", content: "three entries", status: "completed" },
-    ])
-    expect(projector.getBlocks()[1]).not.toHaveProperty("invocationBody")
   })
 
   it("refines one visible child by id without a live body and omits hidden children", () => {

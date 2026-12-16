@@ -54,51 +54,24 @@ describe("local browser token", () => {
     expect(storedToken("http://127.0.0.1:4312", storage)).toBe("padded")
   })
 
-  test("consumes a fragment token before mount and preserves other URL fields", () => {
+  test("removes only the fragment token and reloads it without another history replacement", () => {
     const storage = new MemoryStorage()
     const replacements: string[] = []
-    const token = consumeLocalBrowserToken(
-      {
-        origin: "http://127.0.0.1:4312",
-        pathname: "/sessions",
-        search: "?view=active",
-        hash: "#token=secret%20value&panel=detail",
-      },
-      {
-        state: { navigation: 1 },
-        replaceState: (_state, _unused, url) => replacements.push(String(url)),
-      },
-      storage,
-    )
+    const history: Pick<History, "state" | "replaceState"> = {
+      state: { navigation: 1 },
+      replaceState: (_state, _unused, url) => replacements.push(String(url)),
+    }
+    const location = {
+      origin: "https://localhost:4312",
+      pathname: "/sessions",
+      search: "?view=active",
+      hash: "#token=secret%20value&panel=detail",
+    }
 
-    expect(token).toBe("secret value")
-    expect(storedToken("http://127.0.0.1:4312", storage)).toBe("secret value")
+    expect(consumeLocalBrowserToken(location, history, storage)).toBe("secret value")
     expect(replacements).toEqual(["/sessions?view=active#panel=detail"])
-  })
-
-  test("reloads the origin token without replacing clean history", () => {
-    const storage = new MemoryStorage()
-    openLink("https://localhost:4312", "persisted", storage)
-    let replacements = 0
-
-    const token = consumeLocalBrowserToken(
-      {
-        origin: "https://localhost:4312",
-        pathname: "/",
-        search: "",
-        hash: "",
-      },
-      {
-        state: null,
-        replaceState: () => {
-          replacements += 1
-        },
-      },
-      storage,
-    )
-
-    expect(token).toBe("persisted")
-    expect(replacements).toBe(0)
+    expect(consumeLocalBrowserToken({ origin: location.origin, pathname: "/", search: "", hash: "" }, history, storage)).toBe("secret value")
+    expect(replacements).toHaveLength(1)
   })
 
   test("removes an empty fragment token and clears the stored token", () => {

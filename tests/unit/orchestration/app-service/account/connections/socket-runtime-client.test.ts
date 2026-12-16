@@ -84,7 +84,6 @@ describe("socket runtime client shutdown", () => {
     const diagnostics = spyOn(DebugLog, "record").mockImplementation(() => {})
     const { client } = await attachedClient(runtime)
     try {
-      await client.query({ type: "commandUsageSnapshot" }).catch(() => {})
       const attaches = diagnostics.mock.calls.filter(([record]) => record.type === "runtime.client.socket_attached")
       expect(attaches).toEqual([[{
         type: "runtime.client.socket_attached",

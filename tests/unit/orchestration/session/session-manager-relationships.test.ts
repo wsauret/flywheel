@@ -8,7 +8,7 @@ import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/pa
 import { createSessionManager, ParentPublicationContendedError } from "../../../../src/orchestration/session/manager";
 import { buildWorkflowPausedFact } from "../../../../src/workflows/vm/transitions/fact-drafts";
 import { readStoredSession } from "./_session-metadata-test-helpers";
-import { adoptTestWorkflow, cleanupTmpRoot, makeDeps, makeDepsWithStore, makeTmpDir, publishTestWorkflow, racingPublicationWriter } from "./_session-manager-fixtures";
+import { adoptTestWorkflow, cleanupTmpRoot, finalizeTestSessionDeletion, makeDepsWithStore, makeTmpDir, publishTestWorkflow, racingPublicationWriter } from "./_session-manager-fixtures";
 import { workflowParentBinding } from "../../../helpers/workflow-parent.js";
 import { WorkflowParentRefusal } from "../../../../src/orchestration/session/control/children/child-session-publication";
 import { workflowRunReader, workflowRunWriter } from "../../../../src/orchestration/module-contract/module-catalog.js";
@@ -135,14 +135,15 @@ describe("SessionManager workflow relationships", () => {
     const members = await workflowMembershipReader(launch.deps.projectionReader).list(launch.workflowId);
     expect(members).toHaveLength(1);
     const member = members[0]!;
-    expect(await launch.manager.read(member.sessionId)).toMatchObject({
+    const session = await launch.manager.read(member.sessionId);
+    expect(session).toMatchObject({
       kind: "workflow-agent", conversationId: "member-conversation",
       launchedFrom: { parentSessionId: launch.parentId },
       workflowMembership: { kind: "attempt", workflowId: launch.workflowId, attemptId: launch.attemptId },
     });
     expect((await launch.manager.read(launch.parentId))?.childSessionIds).toEqual([member.sessionId]);
-    expect(await launch.manager.read(member.sessionId)).not.toHaveProperty("roleAssignments");
-    expect(await launch.manager.read(member.sessionId)).not.toHaveProperty("authProfileId");
+    expect(session).not.toHaveProperty("roleAssignments");
+    expect(session).not.toHaveProperty("authProfileId");
     expect(launch.store.read({ aggregateId: "conversation:member-conversation" })).toHaveLength(1);
     expect(launch.store.read({ types: ["session.created"] }).filter(({ payload }) => payload.kind === "workflow-agent")).toHaveLength(1);
     expect((await launch.manager.listMetadata()).sessions.filter(({ kind }) => kind === "chat")).toHaveLength(1);
@@ -231,7 +232,7 @@ describe("SessionManager workflow relationships", () => {
     expect(payloadReadsBeforeAppend).toBe(0);
   });
 
-  it("publishes run ownership without a workflow session or a chat child link", async () => {
+  it("owns a run outside the session catalog until its launching chat is deleted", async () => {
     const baseDir = makeTmpDir();
     const { deps } = makeDepsWithStore(baseDir);
     const manager = createSessionManager(deps);
@@ -244,12 +245,19 @@ describe("SessionManager workflow relationships", () => {
     });
     const childId = await publishTestWorkflow(manager, { name: "Debug Run", workflowDefinitionId: "debug", launchedFrom });
 
-    const parent = await readStoredSession(parentId, baseDir);
-    const child = await readStoredSession(childId, baseDir);
-    expect(parent?.childSessionIds).toBeUndefined();
-    expect(child).toBeNull();
-    expect(await workflowRunReader(deps.projectionReader).read(childId)).toMatchObject({ launchedFrom, label: "Debug Run" });
-    expect((await workflowRunReader(deps.projectionReader).listForParent(parentId)).map(({ workflowId }) => workflowId)).toEqual([childId]);
+    const runs = workflowRunReader(deps.projectionReader);
+    expect((await readStoredSession(parentId, baseDir))?.childSessionIds).toBeUndefined();
+    expect(await readStoredSession(childId, baseDir)).toBeNull();
+    const { sessions } = await manager.listMetadata();
+    expect(sessions.map(({ id }) => id)).toEqual([parentId]);
+    expect(sessions[0]?.childSessionIds).toBeUndefined();
+    expect(await runs.read(childId)).toMatchObject({ launchedFrom, label: "Debug Run" });
+    expect((await runs.listForParent(parentId)).map(({ workflowId }) => workflowId)).toEqual([childId]);
+
+    await finalizeTestSessionDeletion(manager, parentId);
+    expect(await runs.read(childId)).toBeNull();
+    expect(await runs.listForParent(parentId)).toEqual([]);
+    expect((await manager.listMetadata()).sessions).toEqual([]);
   });
 
   it("refuses a workflow whose parent is missing, is not a chat, or names another conversation, and writes nothing", async () => {
@@ -434,39 +442,6 @@ describe("SessionManager workflow relationships", () => {
     } finally {
       reopenedStore.close();
     }
-  });
-
-  it("removes an owned workflow from metadata after its parent is deleted", async () => {
-    const baseDir = makeTmpDir();
-    const manager = createSessionManager(makeDeps(baseDir));
-    const parentId = await manager.createChat({ name: "Chat" });
-    const childId = await publishTestWorkflow(manager, {
-      name: "Debug",
-      workflowDefinitionId: "debug",
-      launchedFrom: await workflowParentBinding(manager, { parentSessionId: parentId, workflowDefinitionId: "debug", description: "fix" }),
-    });
-
-    const deletion = await manager.admitDeletion(parentId);
-    for (const target of deletion.targets) await manager.finalizeDeletionTarget(target);
-
-    expect(await readStoredSession(childId, baseDir)).toBeNull();
-    expect((await manager.listMetadata()).sessions.find((session) => session.id === childId)).toBeUndefined();
-  });
-
-  it("lists only chats when a workflow has no started member", async () => {
-    const baseDir = makeTmpDir();
-    const manager = createSessionManager(makeDeps(baseDir));
-    const parentId = await manager.createChat({ name: "Chat" });
-    const childId = await publishTestWorkflow(manager, {
-      name: "Debug",
-      workflowDefinitionId: "debug",
-      launchedFrom: await workflowParentBinding(manager, { parentSessionId: parentId, workflowDefinitionId: "debug", description: "x" }),
-    });
-
-    const sessions = (await manager.listMetadata()).sessions;
-    expect(sessions.map(({ id }) => id)).toEqual([parentId]);
-    expect(sessions.find((session) => session.id === parentId)?.childSessionIds).toBeUndefined();
-    expect(sessions.find((session) => session.id === childId)).toBeUndefined();
   });
 });
 

@@ -15,47 +15,29 @@ function createHarness() {
 }
 
 describe("settings tree", () => {
-  it("opens the settings root under a directly opened child", () => {
+  it("keeps the settings root through sibling replacement and child close until clear", () => {
     createRoot((dispose) => {
-      const { modal, tree } = createHarness()
+      try {
+        const { modal, tree } = createHarness()
+        let siblingClosed = false
+        tree.childModal.replace("auth", { onClose: () => { siblingClosed = true } })
+        expect(modal.stack.map((entry) => entry.element)).toEqual(["settings-root", "auth"])
+        const root = modal.stack[0]
 
-      tree.childModal.replace("auth")
+        const child = tree.childModal.replace("profile")
+        expect(modal.stack[0]).toBe(root)
+        expect(modal.stack.map((entry) => entry.element)).toEqual(["settings-root", "profile"])
+        expect(siblingClosed).toBe(true)
 
-      expect(modal.stack.length).toBe(2)
-      expect(modal.stack[0]?.element).toBe("settings-root")
-      expect(modal.stack[1]?.element).toBe("auth")
-      dispose()
-    })
-  })
+        child.close()
+        expect(modal.stack.map((entry) => entry.element)).toEqual(["settings-root"])
 
-  it("keeps an already open settings root and swaps a sibling child", () => {
-    createRoot((dispose) => {
-      const { modal, tree } = createHarness()
-      tree.childModal.replace("auth")
-      let siblingClosed = false
-
-      tree.childModal.replace("theme", { onClose: () => { siblingClosed = true } })
-      tree.childModal.replace("models")
-      tree.childModal.replace("profile")
-
-      expect(modal.stack.map((entry) => entry.element)).toEqual(["settings-root", "profile"])
-      expect(siblingClosed).toBe(true)
-      dispose()
-    })
-  })
-
-  it("pops a child back to the settings root and clears the whole stack", () => {
-    createRoot((dispose) => {
-      const { modal, tree } = createHarness()
-      const child = tree.childModal.replace("auth")
-
-      child.close()
-      expect(modal.stack.map((entry) => entry.element)).toEqual(["settings-root"])
-
-      tree.childModal.replace("auth")
-      tree.childModal.clear()
-      expect(modal.stack.length).toBe(0)
-      dispose()
+        tree.childModal.replace("auth")
+        tree.childModal.clear()
+        expect(modal.stack.length).toBe(0)
+      } finally {
+        dispose()
+      }
     })
   })
 

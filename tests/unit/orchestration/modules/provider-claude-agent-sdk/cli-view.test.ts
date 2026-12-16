@@ -6,7 +6,7 @@ import { ProviderRequestValidationError } from "../../../../../src/orchestration
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import type { StreamOptions } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js";
-import { cliView, identityDifference, sameCliValue, type BridgeRequest } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/cli-view.js";
+import { cliView, identityDifference, type BridgeRequest } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/cli-view.js";
 import { CLAUDE_AGENT_SDK_PROVIDER_ID } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/names.js";
 import { originsOf } from "./_bridge-harness.js";
 import { SHELL_CAPABILITIES } from "../../../../helpers/prompt-capabilities.js";
@@ -123,22 +123,17 @@ describe("the CLI view of a request", () => {
     expect(identityDifference(identity({ type: "adaptive", display: "omitted" }), identity({ display: "omitted", type: "adaptive" }))).toBeUndefined();
   });
 
-  test("states whether the request carries a cache mark and its effort, and needs a new query when either changes", () => {
+  test("projects cache marks and effort from the native request and rotates when caching changes", () => {
     const U1: ConversationMessage[] = [{ kind: "user", origin: "human", content: "Hi." }];
     const cached = preparedView(U1).identity;
-    const uncached = preparedView(U1, { cacheRetention: "none" });
-    const off = preparedView(U1, { reasoningEffort: "off" });
-
-    expect(JSON.stringify(prepared(U1, { cacheRetention: "none" }).params)).not.toContain("cache_control");
-    expect(uncached.identity).toMatchObject({ promptCaching: false, effort: "medium" });
-    expect(identityDifference(cached, uncached.identity)).toBe("promptCaching");
-    // Native sends no effort with effort off: the engine must not add its own default.
-    expect(prepared(U1, { reasoningEffort: "off" }).params.output_config).toBeUndefined();
-    expect(off.identity).toMatchObject({ promptCaching: true, effort: undefined });
-    expect(identityDifference({ ...cached, thinking: off.identity.thinking }, off.identity)).toBe("effort");
-    expect(identityDifference(off.identity, { ...cached, thinking: off.identity.thinking })).toBe("effort");
-    // A change of level needs a new query too: every turn of a query runs at one effort (withPerTurnEffort).
-    expect(identityDifference(cached, preparedView(U1, { reasoningEffort: "high" }).identity)).toBe("effort");
+    const uncached = prepared(U1, { cacheRetention: "none" });
+    const off = prepared(U1, { reasoningEffort: "off" });
+    const uncachedIdentity = cliView(uncached.params, uncached.origins, "/fallback").identity;
+    expect(JSON.stringify(uncached.params)).not.toContain("cache_control");
+    expect(uncachedIdentity).toMatchObject({ promptCaching: false, effort: "medium" });
+    expect(identityDifference(cached, uncachedIdentity)).toBe("promptCaching");
+    expect(off.params.output_config).toBeUndefined();
+    expect(cliView(off.params, off.origins, "/fallback").identity).toMatchObject({ promptCaching: true, effort: undefined });
     // A mark on a tool result or on a tool counts as much as one on the last message.
     expect(viewOf(request({ messages: [{ role: "user", content: [{ type: "tool_result", tool_use_id: "t", content: [{ type: "text", text: "x" }], cache_control: { type: "ephemeral" } }] }] })).identity.promptCaching).toBe(true);
     expect(viewOf(request({ tools: [{ name: "mcp__runtime__read", description: "Reads.", input_schema: { type: "object" }, cache_control: { type: "ephemeral" } }] })).identity.promptCaching).toBe(true);
@@ -169,10 +164,7 @@ describe("the CLI view of a request", () => {
     for (const [label, refused] of refusals) expect(() => viewOf(refused), label).toThrow(ProviderRequestValidationError);
   });
 
-  test("compares values without regard to key order and names the first identity difference", () => {
-    expect(sameCliValue({ type: "tool_result", tool_use_id: "t", content: [] }, { tool_use_id: "t", content: [], type: "tool_result" })).toBe(true);
-    expect(sameCliValue({ input: { a: 1, b: 2 } }, { input: { b: 2, a: 1 } })).toBe(true);
-    expect(sameCliValue({ input: { a: 1 } }, { input: { a: 2 } })).toBe(false);
+  test("identifies changes to tools, tool choice, token limit, working directory and input streaming", () => {
     const base = viewOf(request({ tools: [{ name: "mcp__runtime__read", description: "Reads.", input_schema: { type: "object" } }] }), "/a").identity;
     expect(identityDifference(base, { ...base })).toBeUndefined();
     expect(identityDifference(base, { ...base, tools: [{ ...base.tools[0]!, description: "Reads files." }] })).toBe("tools");

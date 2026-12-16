@@ -1,46 +1,19 @@
 import { parseSchema } from "../../../../../helpers/schema-assertions.js";
 import { describe, expect, test } from "bun:test";
 import { Schema } from "effect";
-import { PersistedAuthStoreSchema, createAuthStoreSchema, CredentialSchema, MeteredCredentialRecordSchema } from "../../../../../../src/infra/providers/auth/store/auth-store-types.js";
+import { type PersistedAuthStore, PersistedAuthStoreSchema, createAuthStoreSchema, CredentialSchema, MeteredCredentialRecordSchema } from "../../../../../../src/infra/providers/auth/store/auth-store-types.js";
 
 describe("CredentialSchema", () => {
-  test("parses valid api_key credential", () => {
-    const result = parseSchema(CredentialSchema, { type: "api_key", key: "sk-123" });
-    expect(result).toEqual({ type: "api_key", key: "sk-123" });
-  });
-
-  test("parses valid oauth credential with all fields", () => {
-    const result = parseSchema(CredentialSchema, {
-      type: "oauth",
-      access: "ghu_abc",
-      refresh: "ghr_xyz",
-      expires: 1700000000000,
-      accountId: "acct-1",
-      enterpriseDomain: "corp.github.com",
-    });
-    expect(result).toEqual({
-      type: "oauth",
-      access: "ghu_abc",
-      refresh: "ghr_xyz",
-      expires: 1700000000000,
-      accountId: "acct-1",
-      enterpriseDomain: "corp.github.com",
-    });
-  });
-
   test("rejects credential with unknown type", () => {
-    expect(() => parseSchema(CredentialSchema, { type: "bearer", token: "x" })).toThrow();
+    const unknown = { type: "bearer", key: "x" };
+    expect(() => parseSchema(CredentialSchema, unknown)).toThrow();
+    expect(() => parseSchema(PersistedAuthStoreSchema, { openai_api: { ...unknown, lineageId: crypto.randomUUID() } })).toThrow();
   });
 
   test("rejects oauth credential missing access", () => {
     expect(() =>
       parseSchema(CredentialSchema, { type: "oauth", refresh: "r", expires: 1 }),
     ).toThrow();
-  });
-
-  test("parses oauth credential without a refresh token (provider issued none)", () => {
-    const result = parseSchema(CredentialSchema, { type: "oauth", access: "a", expires: 1 });
-    expect(result).toEqual({ type: "oauth", access: "a", expires: 1 });
   });
 
   test("rejects oversized and invalid persisted credential fields", () => {
@@ -64,31 +37,24 @@ describe("MeteredCredentialRecordSchema", () => {
 describe("PersistedAuthStoreSchema", () => {
   test("parses valid store with mixed credential types", () => {
     const store = {
-      anthropic_api: { type: "api_key" as const, key: "sk-ant", lineageId: crypto.randomUUID() },
+      anthropic_api: { type: "api_key", key: "sk-ant", lineageId: crypto.randomUUID() },
+      chatgpt: [{ id: "account", identity: "person", credential: { type: "oauth", access: "a", expires: 1 } }],
       github_copilot: {
-        type: "oauth" as const,
+        type: "oauth",
         access: "cop-tok",
         refresh: "gh-tok",
+        accountId: "acct-1",
+        enterpriseDomain: "corp.github.com",
         expires: 1700000000000,
         lineageId: crypto.randomUUID(),
       },
-    };
+    } satisfies PersistedAuthStore;
     expect(parseSchema(PersistedAuthStoreSchema, store)).toEqual(store);
-  });
-
-  test("parses empty object", () => {
-    expect(parseSchema(PersistedAuthStoreSchema, {})).toEqual({});
-  });
-
-  test("rejects store with invalid credential", () => {
-    expect(() =>
-      parseSchema(PersistedAuthStoreSchema, { bad: { type: "unknown" } }),
-    ).toThrow();
   });
 
   test("catalog-derived schema rejects an unknown provider id", () => {
     const schema = createAuthStoreSchema(["chatgpt", "openai_api"]);
-    expect(() => parseSchema(schema, { removed_provider: { type: "api_key", key: "secret" } })).toThrow();
+    expect(() => parseSchema(schema, { removed_provider: { type: "api_key", key: "secret", lineageId: crypto.randomUUID() } })).toThrow("removed_provider");
   });
 
   test("rejects duplicate stable instance IDs in one provider collection", () => {

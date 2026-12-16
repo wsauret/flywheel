@@ -54,8 +54,11 @@ interface SeededRow {
 }
 
 describe("migrateStepRowContentId", () => {
-  it("names the seat of every recorded step row by its content id and advances each family to its current version", () => {
+  it("keeps a queue missing its seat intact and converts the remaining step rows to content ids once", () => {
+    const { skillId: _absent, ...withoutSeat } = RECORDED_STEP
+    const refused = { queue: { steps: [withoutSeat], cursor: 0, status: "paused", mutationLog: [] } }
     const dbFile = seed([
+      { type: "queue.created", version: 7, payload: refused },
       { type: "queue.created", version: 7, payload: { queue: { steps: [RECORDED_STEP], cursor: 1, status: "paused", mutationLog: [] } } },
       { type: "queue.mutated", version: 7, payload: { mutation: MUTATION, insertedSteps: [INSERTED_STEP], insertIndex: 1 } },
       { type: "queue.mutated", version: 7, payload: { mutation: { ...MUTATION, action: "status-change" } } },
@@ -67,10 +70,11 @@ describe("migrateStepRowContentId", () => {
 
     const rows = readRows(dbFile)
     expect(rows.map(({ type, version }) => `${type}@${version}`)).toEqual([
-      "queue.created@9", "queue.mutated@9", "queue.mutated@9", "queue.plan.changed@2", "workflow.compiled@8",
+      "queue.created@7", "queue.created@9", "queue.mutated@9", "queue.mutated@9", "queue.plan.changed@2", "workflow.compiled@8",
     ])
     expect(rows.some(({ payload }) => payload.includes(`"skillId"`))).toBe(false)
-    const [created, inserted, statusChange, plan, compiled] = rows
+    const [kept, created, inserted, statusChange, plan, compiled] = rows
+    expect(JSON.parse(kept?.payload ?? "null")).toEqual(refused)
     expect(parseWorkflowQueueFact(fact(created)).payload).toEqual({ queue: { steps: [CURRENT_STEP], cursor: 1, status: "paused", mutationLog: [] } })
     expect(parseWorkflowQueueFact(fact(inserted)).payload).toMatchObject({ insertedSteps: [{
       ...CURRENT_STEP,
@@ -86,34 +90,9 @@ describe("migrateStepRowContentId", () => {
     const { skillId: plannedSeat, ...plannedFields } = RECORDED_PLANNED
     expect(parseWorkflowQueueFact(fact(plan)).payload).toEqual({ plan: { conditionalStepIds: [], steps: [{ ...plannedFields, contentId: plannedSeat }] } })
     expect(parseDefinitionProvenanceFact(fact(compiled)).payload).toEqual(compiledPayload([CURRENT_STEP]))
-  })
-
-  it("leaves a row it cannot convert unchanged and still converts the rest", () => {
-    const { skillId: _absent, ...withoutSeat } = RECORDED_STEP
-    const refused = { queue: { steps: [withoutSeat], cursor: 0, status: "paused", mutationLog: [] } }
-    const dbFile = seed([
-      { type: "queue.created", version: 7, payload: refused },
-      { type: "queue.created", version: 7, payload: { queue: { steps: [RECORDED_STEP], cursor: 0, status: "paused", mutationLog: [] } } },
-    ])
-
-    expect(migrateStepRowContentId(dbFile)).toEqual({ repaired: 1 })
-
-    const [kept, converted] = readRows(dbFile)
-    expect(kept?.version).toBe(7)
-    expect(JSON.parse(kept?.payload ?? "null")).toEqual(refused)
-    expect(converted?.version).toBe(9)
-  })
-
-  it("is a no-op on a second run", () => {
-    const dbFile = seed([
-      { type: "queue.created", version: 7, payload: { queue: { steps: [RECORDED_STEP], cursor: 0, status: "paused", mutationLog: [] } } },
-      { type: "workflow.compiled", version: 6, payload: compiledPayload([RECORDED_STEP]) },
-    ])
-    migrateStepRowContentId(dbFile)
-    const migrated = readRows(dbFile)
 
     expect(migrateStepRowContentId(dbFile)).toEqual({ repaired: 0 })
-    expect(readRows(dbFile)).toEqual(migrated)
+    expect(readRows(dbFile)).toEqual(rows)
   })
 })
 

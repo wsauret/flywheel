@@ -158,8 +158,10 @@ test("the editor offers device and project management while a restricted host st
     assert.ok(controls.includes(action), action)
     assert.ok(!restricted.includes(action), action)
   }
-  const pairing = { ...remote, pairing: { windowId: "w", code: "https://example.test", expiresAt: Date.now() + 60_000 } }
-  assert.match(renderRemoteSheet(pairing, editor), /Cancel pairing/)
+  const pairing = { ...remote, pairing: { windowId: "w", code: "https://remote.flywl.sh/#p=1.abc", expiresAt: Date.now() + 60_000 } }
+  const pairingSheet = renderRemoteSheet(pairing, editor)
+  assert.match(pairingSheet, /Cancel pairing/)
+  assert.match(pairingSheet, /If Flywheel is on your phone(&#39;|')s Home Screen, open it, open Machines, and tap Scan a code\./)
   assert.doesNotMatch(renderRemoteSheet(pairing, false), /Cancel pairing/)
 })
 
@@ -169,22 +171,14 @@ test("installed status failure offers Repair", () => {
   assert.match(html, />Repair</)
 })
 
-test("installed status states show explicit actions", () => {
-  assert.match(renderRemoteSheet({ ...base, processInitiation: "on" }), />Turn off</)
-  assert.match(renderRemoteSheet(base), />Turn on</)
-})
-
-test("a pairing code tells a phone that has Flywheel installed to scan it from inside the app", () => {
-  const html = renderRemoteSheet({ ...base, pairing: { windowId: "w", code: "https://remote.flywl.sh/#p=1.abc", expiresAt: Date.now() + 60_000 } })
-  assert.match(html, /If Flywheel is on your phone(&#39;|')s Home Screen, open it, open Machines, and tap Scan a code\./)
-})
-
 const LINGER_NOTICE = "Flywheel stops when you log out, because lingering is off for wes. To keep Flywheel running after you log out, run `sudo loginctl enable-linger wes` on this machine."
 
 test("an account whose lingering is off reads the logout notice as a warning under Process initiation, whether or not this host can change it", () => {
   for (const mutable of [true, false]) {
     assert.ok(renderRemoteSheet({ ...base, processInitiation: "on", lingerOffFor: "wes" }, mutable).includes(`<span class="remote-notice warn">${LINGER_NOTICE}</span>`))
-    assert.doesNotMatch(renderRemoteSheet({ ...base, processInitiation: "on" }, mutable), /lingering/)
+    const running = renderRemoteSheet({ ...base, processInitiation: "on" }, mutable)
+    assert.doesNotMatch(running, /lingering/)
+    if (mutable) assert.match(running, />Turn off</)
   }
 })
 

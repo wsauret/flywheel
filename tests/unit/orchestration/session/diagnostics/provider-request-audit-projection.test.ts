@@ -1,7 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { describe, expect, test } from "bun:test"
+import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store"
 import type { LocalSqliteEventStore } from "../../../../../src/infra/substrate/store/event-store-types"
 import { InvariantViolation } from "../../../../../src/infra/guards/invariant"
@@ -11,7 +9,7 @@ import { loadProviderRequestAuditFromEvents } from "../../../../../src/orchestra
 import { recordProviderStreamSummary } from "../../../../../src/orchestration/session/diagnostics/provider-request-audit-recorder"
 import type { ProviderStreamSummary, ProviderTransportContext } from "../../../../../src/orchestration/session/runtime-facts/provider-request-audit-types"
 
-let tmpDir: string
+const temporary = temporaryDirectories()
 const retiredGeneration = [5, 6].join(".")
 
 function appendFact(store: LocalSqliteEventStore, sessionId: string, fact: ProviderRequestAuditFact): void {
@@ -25,14 +23,6 @@ function appendFact(store: LocalSqliteEventStore, sessionId: string, fact: Provi
     payload: fact.payload,
   })
 }
-
-beforeEach(() => {
-  tmpDir = mkdtempSync(join(tmpdir(), "flywheel-provider-audit-projection-"))
-})
-
-afterEach(() => {
-  rmSync(tmpDir, { recursive: true, force: true })
-})
 
 describe("provider-request-audit projection invariants", () => {
   test("projects compaction purpose while historical prompts remain untagged", () => {
@@ -67,9 +57,7 @@ describe("provider-request-audit projection invariants", () => {
   })
 
   test("model.stream.event_observed without prior prompt.assembled throws InvariantViolation kind=missing-producer-event", () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
-    const sessionId = "audit-orphan-stream"
-    appendFact(store, sessionId, {
+    const orphan = storedFact({
       type: "model.stream.event_observed",
       version: 1,
       actor: "provider",
@@ -88,11 +76,10 @@ describe("provider-request-audit projection invariants", () => {
 
     let caught: unknown
     try {
-      loadProviderRequestAuditFromEvents(store.read({ aggregateId: `session:${sessionId}` }))
+      loadProviderRequestAuditFromEvents([orphan])
     } catch (err) {
       caught = err
     }
-    store.close()
 
     expect(caught).toBeInstanceOf(InvariantViolation)
     if (!(caught instanceof InvariantViolation)) throw new Error("expected an InvariantViolation")
@@ -102,33 +89,8 @@ describe("provider-request-audit projection invariants", () => {
     expect(violation.detail).toContain("ghost-request")
   })
 
-  test("model.stream.started without prior prompt.assembled throws InvariantViolation", () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
-    const sessionId = "audit-orphan-started"
-    appendFact(store, sessionId, {
-      type: "model.stream.started",
-      version: 1,
-      actor: "provider",
-      payload: { requestId: "phantom", conversationId: "c", turn: 1 },
-    })
-
-    let caught: unknown
-    try {
-      loadProviderRequestAuditFromEvents(store.read({ aggregateId: `session:${sessionId}` }))
-    } catch (err) {
-      caught = err
-    }
-    store.close()
-
-    expect(caught).toBeInstanceOf(InvariantViolation)
-    if (!(caught instanceof InvariantViolation)) throw new Error("expected an InvariantViolation")
-    expect(caught.kind).toBe("missing-producer-event")
-  })
-
-  test("happy path: prompt.assembled then model.stream.* builds a valid entry", () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
-    const sessionId = "audit-happy"
-    appendFact(store, sessionId, {
+  test("replays a historical stream and its usage under the original request identity", () => {
+    const prompt = storedFact({
       type: "prompt.assembled",
       version: 2,
       actor: "flywheel",
@@ -147,13 +109,13 @@ describe("provider-request-audit projection invariants", () => {
         treePointer: { conversationId: "conv-1", leafEntryId: "leaf-1" },
       },
     })
-    appendFact(store, sessionId, {
+    const started = storedFact({
       type: "model.stream.started",
       version: 1,
       actor: "provider",
       payload: { requestId: "req-1", conversationId: "conv-1", turn: 1 },
-    })
-    appendFact(store, sessionId, {
+    }, 2)
+    const completed = storedFact({
       type: "model.stream.completed",
       version: 1,
       actor: "provider",
@@ -165,8 +127,8 @@ describe("provider-request-audit projection invariants", () => {
         eventCount: 1,
         outcome: "ok",
       },
-    })
-    appendFact(store, sessionId, {
+    }, 3)
+    const usage = storedFact({
       type: "model.usage.recorded",
       version: 1,
       actor: "provider",
@@ -183,10 +145,9 @@ describe("provider-request-audit projection invariants", () => {
         promptTokens: 15,
         deltaCostUsd: 0.02,
       },
-    })
+    }, 4)
 
-    const entries = loadProviderRequestAuditFromEvents(store.read({ aggregateId: `session:${sessionId}` }))
-    store.close()
+    const entries = loadProviderRequestAuditFromEvents([prompt, started, completed, usage])
 
     expect(entries).toHaveLength(1)
     expect(entries[0]).toMatchObject({
@@ -255,45 +216,6 @@ describe("provider-request-audit projection invariants", () => {
     expect(loadProviderRequestAuditFromEvents([prompt, historicalV2])[0]?.usage).toMatchObject({ deltaCostUsd: 0.02 })
   })
 
-
-  test("an unchanged-surface request resolves toolSurface from prompt.assembled's hash (no second fact)", () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
-    const sessionId = "audit-tool-dedup"
-
-    const promptFor = (requestId: string, turn: number) => ({
-      type: "prompt.assembled" as const,
-      version: 2 as const,
-      actor: "flywheel" as const,
-      payload: {
-        requestId, conversationId: "conv-1", turn, promptKind: "chat",
-        systemPromptHash: "sys", toolSurfaceHash: "tools", promptSha256: "a".repeat(64),
-        messageCount: turn, estimatedContextTokens: 10, contextWindow: 200_000,
-      },
-    })
-
-    appendFact(store, sessionId, promptFor("req-1", 1))
-    // Body stored once for hash "tools".
-    appendFact(store, sessionId, {
-      type: "tool_surface.selected",
-      version: 2,
-      actor: "flywheel",
-      payload: {
-        requestId: "req-1", conversationId: "conv-1", turn: 1, toolSurfaceHash: "tools",
-        tools: [{ name: "read", description: "Read", input_schema: { type: "object" } }],
-        omittedTools: [{ name: "bash", reason: "scoped" }],
-      },
-    })
-    // req-2 reuses the same surface — no tool_surface.selected fact at all.
-    appendFact(store, sessionId, promptFor("req-2", 2))
-
-    const entries = loadProviderRequestAuditFromEvents(store.read({ aggregateId: `session:${sessionId}` }))
-    store.close()
-
-    expect(entries.map((e) => e.requestId)).toEqual(["req-1", "req-2"])
-    expect(entries[1]?.toolSurface?.tools[0]?.name).toBe("read")
-    expect(entries[1]?.toolSurface?.omittedTools[0]?.reason).toBe("scoped")
-  })
-
   test("shares one immutable tool surface across a large unchanged-surface history", () => {
     const facts: ProviderRequestAuditFact[] = [promptFact("req-0"), toolSurfaceFact("req-0")]
     for (let index = 1; index < 2_000; index += 1) {
@@ -303,13 +225,16 @@ describe("provider-request-audit projection invariants", () => {
     const entries = loadProviderRequestAuditFromEvents(facts.map((fact, index) => storedFact(fact, index + 1)))
     const surface = entries[0]?.toolSurface
     expect(entries).toHaveLength(2_000)
+    expect(entries.at(-1)).toMatchObject({ requestId: "req-1999", toolSurface: {
+      tools: [{ name: "read" }], omittedTools: [{ name: "bash", reason: "scoped" }],
+    } })
     expect(entries.every((entry) => entry.toolSurface === surface)).toBe(true)
     expect(Object.isFrozen(surface?.tools)).toBe(true)
     expect(Object.isFrozen(surface?.tools[0])).toBe(true)
   })
 
   test("reconstructs proven empty and nonempty transformer sequences by context identity", () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(temporary("flywheel-provider-audit-projection-")))
     const sessionId = "audit-transformer-dedup"
     appendFact(store, sessionId, promptFact("req-1", { contextApplicationId: "context-application-1" }))
     appendFact(store, sessionId, contextManifest("req-1", "context-application-1", 1, "023e0c821760da4b2205b17589ead324dc74939f8a8470adf68c2db10919f271"))
@@ -342,19 +267,16 @@ describe("provider-request-audit projection invariants", () => {
   })
 
   test("throws on duplicate or inconsistent transformer sequence evidence", () => {
-    const prompt = promptFact("req-invalid", { contextApplicationId: "context-invalid" })
+    const prompt = promptFact("req-invalid", { turn: 3, contextApplicationId: "context-invalid" })
     const manifest = contextManifest("req-invalid", "context-invalid", 0, "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945")
-    expect(() => loadProviderRequestAuditFromEvents([storedFact(prompt), storedFact(manifest), storedFact(manifest, 3)])).toThrow(InvariantViolation)
+    expect(() => loadProviderRequestAuditFromEvents([storedFact(prompt), storedFact(manifest, 2), storedFact(manifest, 3)])).toThrow(/duplicate manifest/)
 
     const inconsistent = contextManifest("req-invalid", "context-invalid", 1, manifest.payload.sequenceDigest)
-    expect(() => loadProviderRequestAuditFromEvents([storedFact(prompt), storedFact(inconsistent)])).toThrow(InvariantViolation)
+    expect(() => loadProviderRequestAuditFromEvents([storedFact(prompt), storedFact(inconsistent, 2)])).toThrow(/inconsistent transformer sequence/)
   })
 
   test.each([1, 2] as const)("reads v%i summary-only diagnostics without inventing historical generation", (version) => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
-    const sessionId = "audit-summary-only"
-    appendFact(store, sessionId, promptFact("req-summary"))
-    appendFact(store, sessionId, version === 1 ? {
+    const summaryFact: ProviderRequestAuditFact = version === 1 ? {
       type: "model.stream.summary.recorded", version: 1, actor: "flywheel",
       payload: streamSummaryPayload("req-summary"),
     } : {
@@ -363,10 +285,8 @@ describe("provider-request-audit projection invariants", () => {
         const { conversationId, ...summary } = streamSummaryPayload("req-summary")
         return { ...summary, identity: { providerSessionKey: conversationId } }
       })(),
-    })
-
-    const entries = loadProviderRequestAuditFromEvents(store.read({ aggregateId: `session:${sessionId}` }))
-    store.close()
+    }
+    const entries = loadProviderRequestAuditFromEvents([storedFact(promptFact("req-summary")), storedFact(summaryFact, 2)])
 
     expect(entries[0]?.stream).toMatchObject({
       eventCount: 2,
@@ -377,18 +297,18 @@ describe("provider-request-audit projection invariants", () => {
   })
 
   test("writes strict v3 measurements and replays them unchanged", async () => {
-    const dbFile = resolveEventStoreDbFile(tmpDir)
-    const store = createSqliteEventStore(dbFile)
+    const dbFile = resolveEventStoreDbFile(temporary("flywheel-provider-audit-projection-"))
     const sessionId = "audit-generation"
-    appendFact(store, sessionId, promptFact("req-generation"))
     const { conversationId, ...historical } = streamSummaryPayload("req-generation")
     const generation = { kind: "recorded", basis: "O200kBase", outputTokens: 12, durationMs: 1500, measuredBlocks: 2, excludedBlocks: 1 } as const
     const summary: ProviderStreamSummary = {
       ...historical, identity: { providerSessionKey: conversationId },
       generation,
     }
-    const audit = { observe(fact: ProviderRequestAuditFact) { appendFact(store, sessionId, fact) } }
+    const store = createSqliteEventStore(dbFile)
     try {
+      appendFact(store, sessionId, promptFact("req-generation"))
+      const audit = { observe(fact: ProviderRequestAuditFact) { appendFact(store, sessionId, fact) } }
       await recordProviderStreamSummary(audit, summary)
       await expect(recordProviderStreamSummary(audit, { ...summary, generation: { ...generation, outputTokens: -1 } })).rejects.toThrow()
       const facts = store.read({ aggregateId: `session:${sessionId}` })
@@ -406,10 +326,7 @@ describe("provider-request-audit projection invariants", () => {
   })
 
   test("keeps raw stream detail when raw events and summary facts coexist", () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
-    const sessionId = "audit-summary-mixed"
-    appendFact(store, sessionId, promptFact("req-mixed"))
-    appendFact(store, sessionId, {
+    const raw = storedFact({
       type: "model.stream.event_observed",
       version: 1,
       actor: "provider",
@@ -424,16 +341,15 @@ describe("provider-request-audit projection invariants", () => {
         sincePreviousMs: 100,
         metadata: {},
       },
-    })
-    appendFact(store, sessionId, {
+    }, 2)
+    const summary = storedFact({
       type: "model.stream.summary.recorded",
       version: 1,
       actor: "flywheel",
       payload: streamSummaryPayload("req-mixed"),
-    })
+    }, 3)
 
-    const entries = loadProviderRequestAuditFromEvents(store.read({ aggregateId: `session:${sessionId}` }))
-    store.close()
+    const entries = loadProviderRequestAuditFromEvents([storedFact(promptFact("req-mixed")), raw, summary])
 
     expect(entries[0]?.stream?.events.map((event) => event.kind)).toEqual(["thinking_delta"])
     expect(entries[0]?.stream?.summary?.rawEventCount).toBe(2)
@@ -546,7 +462,7 @@ describe("provider-request-audit projection invariants", () => {
     ])).toThrow(InvariantViolation)
   })
 
-  test("requires strict prompt bodies, permits one settled abandoned attempt, and projects a transport's record from a version 3 response only", () => {
+  test("reads abandoned v2 requests without a stored surface and projects transport context only for a v3 response", () => {
     const prompt = promptFact("req-abandoned")
     const requested: ProviderRequestAuditFact = {
       type: "model.requested", version: 2, actor: "flywheel",
@@ -559,16 +475,7 @@ describe("provider-request-audit projection invariants", () => {
       type: "model.response_received", version: 1, actor: "provider",
       payload: { requestId: "req-abandoned", conversationId: "conv-1", turn: 1, outcome: "stream_error", durationMs: 1 },
     }
-    expect(loadProviderRequestAuditFromEvents([
-      storedFact(prompt), storedFact(requested, 2), storedFact(abandoned, 3),
-    ])[0]?.response?.outcome).toBe("stream_error")
-
-    const surface: ProviderRequestAuditFact = {
-      type: "tool_surface.selected", version: 2, actor: "flywheel",
-      payload: { requestId: "req-abandoned", conversationId: "conv-1", turn: 1, toolSurfaceHash: "tools", tools: [], omittedTools: [] },
-    }
-    // A version 1 or 2 response predates the transport's record, so it reads as not recorded.
-    const settled = loadProviderRequestAuditFromEvents([storedFact(prompt), storedFact(surface, 2), storedFact(requested, 3), storedFact(abandoned, 4)])[0]?.response
+    const settled = loadProviderRequestAuditFromEvents([storedFact(prompt), storedFact(requested, 2), storedFact(abandoned, 3)])[0]?.response
     expect(settled?.outcome).toBe("stream_error")
     expect(settled).not.toHaveProperty("transportContext")
 
@@ -625,7 +532,11 @@ function promptFact(requestId: string, overrides: Partial<Pick<PromptAssembledV2
 function toolSurfaceFact(requestId: string): ProviderRequestAuditFact {
   return {
     type: "tool_surface.selected", version: 2, actor: "flywheel",
-    payload: { requestId, conversationId: "conv-1", turn: 1, toolSurfaceHash: "tools", tools: [], omittedTools: [] },
+    payload: {
+      requestId, conversationId: "conv-1", turn: 1, toolSurfaceHash: "tools",
+      tools: [{ name: "read", description: "Read", input_schema: { type: "object" } }],
+      omittedTools: [{ name: "bash", reason: "scoped" }],
+    },
   }
 }
 

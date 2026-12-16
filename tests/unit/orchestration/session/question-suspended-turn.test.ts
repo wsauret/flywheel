@@ -121,8 +121,17 @@ describe.each<ResultLanding>(["loop", "checkpoint"])("a turn suspended on a ques
     await writer.settleSuspendedTurn();
   }
 
-  it("keeps its question open behind the results its other calls finished, and its answer continues the turn", async () => {
+  it("keeps the question open through recovery, holds new input and continues on the answer", async () => {
     await stopWhileAsking();
+
+    expect(chatTurnEndOf(await tree.getBranch())).toBeUndefined();
+    const resumed = await attachingProcess(ctx);
+    await resumed.recordInterruptedTurn("crash", { ownerDead: true });
+    // The question still waits, so the message waits in its hold (ARCH-SESSIONS-050).
+    const held: ConversationMessage[] = [];
+    expect(await createConversationTreeWriter({ tree: resumed, holdBehindQuestion: async (message) => { held.push(message); } }).commitUserTurn(userMessage("one more thing"))).toBeNull();
+    expect(held).toHaveLength(1);
+    expect(JSON.stringify(await resumed.getBranch())).not.toContain("exited before the turn finished");
 
     const reopened = await reconcile();
     expect(reopened.pendingToolUseIds).toEqual(["ask-1"]);
@@ -142,19 +151,6 @@ describe.each<ResultLanding>(["loop", "checkpoint"])("a turn suspended on a ques
     const answered = await reconcile();
     expect(answered.pendingToolUseIds).toEqual([]);
     expect(answered.completedLeaf).toBe(true);
-  });
-
-  it("reads as waiting, not crashed, to the next activation and to recovery over its process", async () => {
-    await stopWhileAsking();
-
-    expect(chatTurnEndOf(await tree.getBranch())).toBeUndefined();
-    const resumed = await attachingProcess(ctx);
-    await resumed.recordInterruptedTurn("crash", { ownerDead: true });
-    // The question still waits, so the message waits in its hold (ARCH-SESSIONS-050).
-    const held: ConversationMessage[] = [];
-    expect(await createConversationTreeWriter({ tree: resumed, holdBehindQuestion: async (message) => { held.push(message); } }).commitUserTurn(userMessage("one more thing"))).toBeNull();
-    expect(held).toHaveLength(1);
-    expect(JSON.stringify(await resumed.getBranch())).not.toContain("exited before the turn finished");
   });
 
   it("records no interruption when the person skips it after the reopen and writes before the turn continues", async () => {

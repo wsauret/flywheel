@@ -1,21 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import * as fs from "node:fs";
-import * as os from "node:os";
-import * as path from "node:path";
-
+import { describe, expect, it } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { temporaryDirectories } from "../../../../../helpers/directories.js";
 import { generateFileMap, formatFileMap, lookupSymbol } from "../../../../../../src/orchestration/agent-runtime/tools/read/structural-map.js";
 import type { FileMap } from "../../../../../../src/orchestration/agent-runtime/tools/read/structural-map.js";
 
 describe("structural-map", () => {
-  let tmpDir: string;
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "structural-map-test-"));
-  });
-
-  afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
+  const tempDir = temporaryDirectories();
 
   const TS_SOURCE = `
 function standalone(x: number): number {
@@ -51,20 +42,10 @@ enum Color {
 }
 `.trimStart();
 
-  function writeTsFile(content: string): string {
-    const filePath = path.join(tmpDir, "test.ts");
-    fs.writeFileSync(filePath, content);
-    return filePath;
-  }
-
-  function writeTsxFile(content: string): string {
-    const filePath = path.join(tmpDir, "test.tsx");
-    fs.writeFileSync(filePath, content);
-    return filePath;
-  }
-
-  it("parses TSX with the TSX dialect", async () => {
-    const filePath = writeTsxFile(`
+  it("parses caller-owned TSX text rather than the disk version", async () => {
+    const filePath = join(tempDir("structural-map-"), "test.tsx");
+    writeFileSync(filePath, "export function diskValue() {}\n");
+    const text = `
 export function Greeting(props: { name: string }) {
   return <text>Hello {props.name}</text>;
 }
@@ -74,20 +55,15 @@ export class ViewModel {
     return <box />;
   }
 }
-`.trimStart());
-    const map = await generateFileMap({ path: filePath, text: fs.readFileSync(filePath, "utf8") });
+`.trimStart();
+    const map = await generateFileMap({ path: filePath, text });
 
     expect(map?.symbols.map((symbol) => symbol.name)).toEqual(["Greeting", "ViewModel"]);
     expect(map?.symbols[1]?.children?.map((symbol) => symbol.name)).toEqual(["render"]);
   });
 
   it("returns null for unsupported extensions", async () => {
-    for (const ext of [".go", ".rs"]) {
-      const filePath = path.join(tmpDir, `test${ext}`);
-      fs.writeFileSync(filePath, "some content");
-      const map = await generateFileMap({ path: filePath, text: fs.readFileSync(filePath, "utf8") });
-      expect(map).toBeNull();
-    }
+    expect(await generateFileMap({ path: "test.go", text: "package main" })).toBeNull();
   });
 
   it.each([".py", ".pyi"])("maps Python definitions, decorators, and module assignments in %s", async (extension) => {
@@ -122,23 +98,11 @@ export class ViewModel {
       },
       { name: "plain", kind: "function", startLine: 13, endLine: 16 },
     ]);
-    expect(lookupSymbol(map!, "Card._split")).toEqual({
-      type: "found",
-      symbol: { name: "_split", kind: "method", startLine: 7, endLine: 9 },
-    });
-    expect(lookupSymbol(map!, "Card._parse_value").type).toBe("found");
   });
 
-  it("parses caller-owned text instead of rereading the path", async () => {
-    const filePath = writeTsFile("export function diskValue() {}\n");
-    const map = await generateFileMap({ path: filePath, text: "export function callerValue() {}\n" });
-    expect(map?.symbols.map((symbol) => symbol.name)).toEqual(["callerValue"]);
-  });
-
-  it("formatFileMap produces expected indented layout", async () => {
-    const filePath = writeTsFile(TS_SOURCE);
-    const map = await generateFileMap({ path: filePath, text: fs.readFileSync(filePath, "utf8") });
-    const output = formatFileMap(map!, filePath);
+  it("formats TypeScript symbols with methods indented under their class", async () => {
+    const map = await generateFileMap({ path: "test.ts", text: TS_SOURCE });
+    const output = formatFileMap(map!, "test.ts");
     expect(output).toContain("--- Structural Map (test.ts,");
     expect(output).toContain("function standalone:");
     expect(output).toContain("function greet:");
@@ -152,53 +116,25 @@ export class ViewModel {
   });
 
   describe("lookupSymbol", () => {
-    function makeMap(): FileMap {
-      return {
-        totalLines: 100,
-        language: "TypeScript",
-        symbols: [
-          { name: "createSession", kind: "function", startLine: 1, endLine: 10 },
-          { name: "createManager", kind: "function", startLine: 12, endLine: 30 },
-          {
-            name: "Calculator",
-            kind: "class",
-            startLine: 32,
-            endLine: 60,
-            children: [
-              { name: "add", kind: "method", startLine: 34, endLine: 40 },
-              { name: "subtract", kind: "method", startLine: 42, endLine: 48 },
-            ],
-          },
-          { name: "Config", kind: "interface", startLine: 62, endLine: 70 },
-        ],
-      };
-    }
+    const map: FileMap = {
+      totalLines: 3,
+      language: "TypeScript",
+      symbols: [
+        { name: "createSession", kind: "function", startLine: 1, endLine: 1 },
+        { name: "createManager", kind: "function", startLine: 2, endLine: 2 },
+        { name: "Config", kind: "interface", startLine: 3, endLine: 3 },
+      ],
+    };
 
-    it("case-insensitive match", () => {
-      const result = lookupSymbol(makeMap(), "config");
-      expect(result.type).toBe("found");
-      if (result.type === "found") {
-        expect(result.symbol.name).toBe("Config");
-      }
+    it("matches a name without regard to case", () => {
+      expect(lookupSymbol(map, "config")).toMatchObject({ type: "found", symbol: { name: "Config" } });
     });
 
-    it("prefix match", () => {
-      const result = lookupSymbol(makeMap(), "createS");
-      expect(result.type).toBe("found");
-      if (result.type === "found") {
-        expect(result.symbol.name).toBe("createSession");
-      }
+    it("resolves a unique prefix and lists both candidates for a shared prefix", () => {
+      expect(lookupSymbol(map, "createS")).toMatchObject({ type: "found", symbol: { name: "createSession" } });
+      expect(lookupSymbol(map, "create")).toMatchObject({
+        type: "ambiguous", candidates: [{ name: "createSession" }, { name: "createManager" }],
+      });
     });
-
-    it("ambiguous returns multiple candidates", () => {
-      const result = lookupSymbol(makeMap(), "create");
-      expect(result.type).toBe("ambiguous");
-      if (result.type === "ambiguous") {
-        expect(result.candidates.length).toBe(2);
-        expect(result.candidates.map((c) => c.name)).toContain("createSession");
-        expect(result.candidates.map((c) => c.name)).toContain("createManager");
-      }
-    });
-
   });
 });

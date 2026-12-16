@@ -20,7 +20,10 @@ describe("extractToolContentFact", () => {
       },
     }
 
-    expect(extractToolContentFact(fact).contentRows).toHaveLength(1)
+    const { fact: stored, contentRows } = extractToolContentFact(fact)
+    expect(contentRows).toHaveLength(1)
+    expect(contentRows?.[0]?.content).toBe(LARGE_TEXT)
+    const reference = { sha256: contentRows?.[0]?.sha256 }
+    expect(stored.payload).toMatchObject({ content: reference, details: { displayContent: reference } })
   })
-
 })

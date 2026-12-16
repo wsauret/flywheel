@@ -35,6 +35,7 @@ describe("background index rows", () => {
   test("round-trips typed workflow and session destinations without a workflow session alias", () => {
     const result = Schema.decodeUnknownSync(SessionBackgroundWorkResultSchema, { onExcessProperty: "error" })(JSON.parse(JSON.stringify({ snapshotPosition: 4, rows: ROWS })))
     expect(result.rows[0]?.target).toEqual({ kind: "workflow", workflowId: "workflow" })
+    expect(result.rows[2]?.cardToolUseId).toBe("toolu_workflow")
     expect(result.rows[1]?.target).toEqual({ kind: "session", sessionId: "reviewer" })
     expect(result.rows.every(entry => !("sessionId" in entry))).toBe(true)
   })
@@ -78,7 +79,7 @@ describe("background index rows", () => {
     expect(backgroundIndexEntries(rows, "all").map((entry) => [entry.row.id, entry.depth])).toEqual([["orphan", 0], ["a", 0], ["b", 0]])
   })
 
-  test("a row states its status, a finished command its exit code and duration, a stopped command no exit code, and a nested row lands on its top-level card", () => {
+  test("a row states its status, a finished command its exit code and duration, a stopped command no exit code", () => {
     expect(ROWS.map(backgroundRowDetail)).toEqual(["Completed", "Waiting on parent", "Failed", "Running", "Failed · exit 2 · 1.5s"])
     // A command that traps the stop signal still exits with a code, and Windows termination always exits 1: neither is the command's outcome.
     expect(backgroundRowDetail(row({ id: "dev", status: "stopped", exitCode: 1, durationMs: 195_000 }))).toBe("Stopped · 3m 15s")
@@ -87,7 +88,6 @@ describe("background index rows", () => {
     expect(backgroundRowDetail(row({ id: "reviewer", kind: "subagent", status: "stopped" }))).toBe("Canceled")
     expect(backgroundRowDetail(row({ id: "plan", kind: "workflow", status: "cancelled" }))).toBe("Canceled by the parent")
     expect(backgroundRowDetail(row({ id: "watch", status: "completed", exitCode: 0, durationMs: 1_500, watch: true }))).toBe("Completed · watch · exit 0 · 1.5s")
-    expect(ROWS.find((candidate) => candidate.id === "explorer")?.cardToolUseId).toBe("toolu_workflow")
   })
 
   test("a workflow row states its progress, names its running agents only while it runs, and counts names past three", () => {
@@ -173,7 +173,7 @@ describe("background index readings", () => {
     }
   }
 
-  test("following reads once; row patches change the held rows in place with no read, and another session's patches cost nothing", async () => {
+  test("following reads once, patches need no reread, and disposal releases the follow", async () => {
     const server = runtime()
     expect(server.state("chat")).toEqual({ status: "loading" })
     server.readings.ensure(["chat"])
@@ -193,6 +193,8 @@ describe("background index readings", () => {
     expect(server.readings.sessionIds()).toEqual(["chat"])
     expect(server.counter.take()).toEqual([])
     server.readings.dispose()
+    await server.settle()
+    expect(server.released).toEqual([{ type: "background.release", sessionId: "chat" }])
   })
 
   test("a failed read states the error and keeps the rows held, and the read is retried with backoff", async () => {
@@ -241,15 +243,6 @@ describe("background index readings", () => {
     await server.settle()
     expect(server.released).toEqual([{ type: "background.release", sessionId: "chat" }])
     server.readings.dispose()
-  })
-
-  test("dispose releases every followed session", async () => {
-    const server = runtime()
-    server.readings.ensure(["chat"])
-    await server.settle()
-    server.readings.dispose()
-    await server.settle()
-    expect(server.released).toEqual([{ type: "background.release", sessionId: "chat" }])
   })
 
   test("a lane break keeps the rows held and the next lane reads once", async () => {

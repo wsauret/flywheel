@@ -12,6 +12,7 @@ function controlledAvailability(initial: Readonly<{ [provider: string]: QuotaSta
   let claims = 0;
   let releases = 0;
   const gate = Promise.withResolvers<void>();
+  const waiting = Promise.withResolvers<void>();
   const availability: ProviderAvailability = {
     ...base,
     genericQuotaStanding: (candidate) => standings.get(candidate.providerId) ?? { kind: "live" },
@@ -20,6 +21,7 @@ function controlledAvailability(initial: Readonly<{ [provider: string]: QuotaSta
     releaseQuotaProbe: () => { releases += 1; },
     waitForChange: async (value, signal) => {
       waits.push(value);
+      waiting.resolve();
       await Promise.race([
         gate.promise,
         new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true })),
@@ -29,6 +31,7 @@ function controlledAvailability(initial: Readonly<{ [provider: string]: QuotaSta
   return {
     availability,
     waits,
+    waiting: waiting.promise,
     get claims() { return claims; },
     get releases() { return releases; },
     set(provider: AccessProviderId, standing: QuotaStanding) { standings.set(provider, standing); },
@@ -36,21 +39,7 @@ function controlledAvailability(initial: Readonly<{ [provider: string]: QuotaSta
   };
 }
 
-async function flush(): Promise<void> {
-  await Promise.resolve();
-  await Promise.resolve();
-}
-
 describe("pending provider coordination", () => {
-  test("an admitted run waits and serves a candidate that becomes ready later", async () => {
-    const controlled = controlledAvailability({ chatgpt: pending() });
-    const request = await chain({ availability: controlled.availability, candidates: ["chatgpt"] }).admitRequest();
-    const running = request.run({ prepare: preparedRequest, execute: async ({ attempt }) => ({ kind: "success", value: attempt.accessProvider }) });
-    await flush();
-    controlled.set("chatgpt", { kind: "live" });
-    controlled.releaseWait();
-    expect(await running).toBe("chatgpt");
-  });
   test("scans every candidate and serves a ready fallback without waiting", async () => {
     const state = controlledAvailability({ chatgpt: pending() });
     let prepares = 0;
@@ -60,8 +49,8 @@ describe("pending provider coordination", () => {
     });
 
     const events = await (await client.admitRequest()).run({
-      prepare: preparedRequest,
-      execute: async ({ client: adapter }) => { prepares += 1; return executeStream(adapter, streamOptions); },
+      prepare: (attempt) => { prepares += 1; return preparedRequest(attempt); },
+      execute: ({ client: adapter }) => executeStream(adapter, streamOptions),
     });
 
     expect(events).toEqual([textDelta("openai_api")]);
@@ -71,7 +60,7 @@ describe("pending provider coordination", () => {
     expect(state.releases).toBe(0);
   });
 
-  test("waits before preparation, then rescans the same immutable chain", async () => {
+  test("planning predicts the pending candidate without waiting, serving waits before preparation", async () => {
     const state = controlledAvailability({ openai_api: pending(7) });
     let prepares = 0;
     let wires = 0;
@@ -81,11 +70,16 @@ describe("pending provider coordination", () => {
       build: async (provider) => fakeClient(provider, async function* () { wires += 1; yield textDelta(provider); }),
     });
 
+    expect((await client.plannedAttempt()).accessProvider).toBe("openai_api");
+    expect(state.waits).toEqual([]);
+    expect(state.claims).toBe(0);
+    expect(state.releases).toBe(0);
+
     const running = (await client.admitRequest()).run({
-      prepare: preparedRequest,
-      execute: async ({ client: adapter }) => { prepares += 1; return executeStream(adapter, streamOptions); },
+      prepare: (attempt) => { prepares += 1; return preparedRequest(attempt); },
+      execute: ({ client: adapter }) => executeStream(adapter, streamOptions),
     });
-    await flush();
+    await state.waiting;
 
     expect(state.waits).toHaveLength(1);
     expect(prepares).toBe(0);
@@ -109,11 +103,11 @@ describe("pending provider coordination", () => {
       build: async (provider) => { builds += 1; return fakeClient(provider, textStream(provider)); },
     });
     const running = (await client.admitRequest()).run({
-      prepare: preparedRequest,
+      prepare: (attempt) => { prepares += 1; return preparedRequest(attempt); },
       signal: abort.signal,
-      execute: async ({ client: adapter }) => { prepares += 1; return executeStream(adapter, streamOptions); },
+      execute: ({ client: adapter }) => executeStream(adapter, streamOptions),
     });
-    await flush();
+    await state.waiting;
     abort.abort(new DOMException("stopped", "AbortError"));
 
     await expect(running).rejects.toHaveProperty("name", "AbortError");
@@ -134,7 +128,7 @@ describe("pending provider coordination", () => {
       build: async (provider) => fakeClient(provider, async function* () { wires += 1; yield textDelta(provider); }),
     });
     const preparing = (await client.admitRequest()).prepare({ prepare: preparedRequest });
-    await flush();
+    await state.waiting;
     expect(state.waits).toHaveLength(1);
 
     state.set("chatgpt", { kind: "probe_due" });
@@ -164,13 +158,4 @@ describe("pending provider coordination", () => {
     await expect((await client.admitRequest()).prepare({ prepare: preparedRequest, signal: abort.signal })).rejects.toHaveProperty("name", "AbortError");
   });
 
-  test("planning predicts the pending head without claiming or waiting", async () => {
-    const state = controlledAvailability({ openai_api: pending() });
-    const client = chain({ candidates: [singletonCandidate("openai_api")], availability: state.availability });
-
-    expect((await client.plannedAttempt()).accessProvider).toBe("openai_api");
-    expect(state.waits).toEqual([]);
-    expect(state.claims).toBe(0);
-    expect(state.releases).toBe(0);
-  });
 });

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 
 import { entryRuntimeDefaults, foldStreamingEpisode } from "../../../../src/orchestration/session-store/entry-defaults.js"
 import type { SessionEntryBasePatch } from "../../../../src/orchestration/session-store/types.js"
@@ -17,13 +17,16 @@ function entry(overrides: Partial<ChatSessionEntry>): ChatSessionEntry {
 
 describe("foldStreamingEpisode", () => {
   it("folds the live episode into accumulatedActiveMs when the anchor clears to null", () => {
-    const startedAt = Date.now() - 5_000
-    const folded = foldStreamingEpisode<SessionEntryBasePatch>(
-      entry({ streamingStartedAt: startedAt, accumulatedActiveMs: 1_000 }),
-      { streamingStartedAt: null },
-    )
-    expect(folded.accumulatedActiveMs).toBeGreaterThanOrEqual(6_000)
-    expect(folded.accumulatedActiveMs).toBeLessThan(7_000)
+    const clock = spyOn(Date, "now").mockReturnValue(15_000)
+    try {
+      const folded = foldStreamingEpisode<SessionEntryBasePatch>(
+        entry({ streamingStartedAt: 10_000, accumulatedActiveMs: 1_000 }),
+        { streamingStartedAt: null },
+      )
+      expect(folded.accumulatedActiveMs).toBe(6_000)
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   it("folds exactly [old anchor, new anchor] when the patch re-anchors a running episode", () => {
@@ -37,7 +40,7 @@ describe("foldStreamingEpisode", () => {
 
   it("passes through when the patch does not touch the anchor", () => {
     const folded = foldStreamingEpisode(
-      entry({ streamingStartedAt: Date.now(), accumulatedActiveMs: 1_000 }),
+      entry({ streamingStartedAt: 10_000, accumulatedActiveMs: 1_000 }),
       { runnerState: "idle" as const },
     )
     expect(folded).toEqual({ runnerState: "idle" })

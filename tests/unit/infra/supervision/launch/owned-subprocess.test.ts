@@ -23,7 +23,7 @@ function fakeChild() {
 }
 
 describe("owned process settlement", () => {
-  test("surrenders ownership before any caller observes the exit", async () => {
+  test("releases once before either caller observes the shared exit", async () => {
     const order: string[] = []
     const fake = fakeChild()
     const owned = createOwnedProcess({
@@ -34,54 +34,18 @@ describe("owned process settlement", () => {
       stop: () => {},
     })
 
-    fake.exit(0, null)
-    await owned.exited
-    order.push("observed")
-
-    expect(order).toEqual(["release", "observed"])
-  })
-
-  test("releases ownership once no matter how many callers await the settlement", async () => {
-    let releases = 0
-    const fake = fakeChild()
-    const owned = createOwnedProcess({
-      pid: 7,
-      token: "owned:1",
-      child: fake.child,
-      release: async () => { releases += 1 },
-      stop: () => {},
-    })
-
+    const observe = () => owned.exited.then((exit) => { order.push("observed"); return exit })
+    const waiting = Promise.all([observe(), observe()])
     fake.exit(3, null)
-    const [first, second] = await Promise.all([owned.exited, owned.exited])
+    const [first, second] = await waiting
 
     expect(first).toEqual({ code: 3, signal: null, statusOf: "payload", ownership: "surrendered" })
-    expect(second).toEqual({ code: 3, signal: null, statusOf: "payload", ownership: "surrendered" })
-    expect(releases).toBe(1)
-  })
-
-  test("asks the container to stop once and yields one settlement", async () => {
-    let stops = 0
-    const fake = fakeChild()
-    const owned = createOwnedProcess({
-      pid: 7,
-      token: "owned:1",
-      child: fake.child,
-      release: async () => {},
-      stop: () => {
-        stops += 1
-        fake.exit(null, "SIGKILL")
-      },
-    })
-
-    const [first, second] = await Promise.all([owned.terminate(), owned.terminate()])
-
-    expect(stops).toBe(1)
-    expect(first.signal).toBe("SIGKILL")
     expect(second).toBe(first)
+    expect(order).toEqual(["release", "observed", "observed"])
   })
 
-  test("neither settles nor releases while the container is still alive", async () => {
+  test("concurrent stop requests share one settlement and wait for the container to exit", async () => {
+    let stops = 0
     let released = false
     let settled = false
     const fake = fakeChild()
@@ -90,21 +54,22 @@ describe("owned process settlement", () => {
       token: "owned:1",
       child: fake.child,
       release: async () => { released = true },
-      // A container whose leader exited while a descendant held the group has
-      // not ended: its supervisor is still emptying it, so nothing settles.
-      stop: () => {},
+      stop: () => { stops += 1 },
     })
-    void owned.exited.then(() => { settled = true })
-
-    void owned.terminate()
-    await Bun.sleep(5)
+    const first = owned.terminate()
+    const second = owned.terminate()
+    void first.then(() => { settled = true })
+    await Bun.sleep(0)
+    expect(stops).toBe(1)
 
     expect(settled).toBe(false)
     expect(released).toBe(false)
 
-    fake.exit(0, null)
-    await owned.exited
-
+    fake.exit(null, "SIGKILL")
+    const exit = await first
+    expect(exit).toEqual({ code: null, signal: "SIGKILL", statusOf: "payload", ownership: "surrendered" })
+    expect(await second).toBe(exit)
+    expect(await owned.exited).toBe(exit)
     expect(released).toBe(true)
   })
 
@@ -146,6 +111,7 @@ interface BridgeBackendProbe {
   readonly backend: OwnedProcessBackend
   readonly launched: number[]
   readonly admitted: number[]
+  readonly guardianPids: number[]
   readonly stopped: number[]
   /** Ends one container the way an outside kill does, so a test can act as the
    *  guardian emptying what a generation still held. */
@@ -158,6 +124,7 @@ interface BridgeBackendProbe {
 function bridgeBackend(): BridgeBackendProbe {
   const launched: number[] = []
   const admitted: number[] = []
+  const guardianPids: number[] = []
   const stopped: number[] = []
   const children = new Map<number, ReturnType<typeof fakeChild>>()
   let nextPid = 100
@@ -170,10 +137,12 @@ function bridgeBackend(): BridgeBackendProbe {
   return {
     launched,
     admitted,
+    guardianPids,
     stopped,
     end: stop,
     backend: {
-      launch() {
+      launch(_command, options) {
+        guardianPids.push(options.guardianPid)
         const pid = ++nextPid
         const fake = fakeChild()
         children.set(pid, fake)
@@ -285,28 +254,18 @@ function bridgeProbe(options: { readonly closeDeadlineMs?: number; readonly requ
 }
 
 describe("owned process bridge", () => {
-  test("admits a Worker-side payload only after the main-side guardian adopted it", async () => {
+  test("launches under the main guardian and releases its lease when the Worker terminates the payload", async () => {
     const probe = bridgeProbe()
 
     const owned = await probe.scope.spawnOwned(["/bin/sh", "-c", "true"])
 
-    expect(probe.commands).toHaveLength(1)
-    expect(probe.commands[0]).toMatchObject({ kind: "adopt", pid: owned.pid })
+    expect(probe.backend.guardianPids).toEqual([GUARDIAN_PID])
+    expect(probe.commands).toEqual([{ kind: "adopt", token: owned.token, pid: owned.pid, stopHold: null }])
     expect(probe.backend.admitted).toEqual([owned.pid])
-    await probe.bridge.close()
-  })
-
-  test("carries the guardian's identity across the bridge so a Worker container watches it", async () => {
-    const probe = bridgeProbe()
-    const launched: string[] = []
-    probe.serverPort.addEventListener("message", (event: MessageEvent) => {
-      const data = event.data
-      if (typeof data === "object" && data !== null && "kind" in data && data.kind === "guardian-pid") launched.push("asked")
-    })
-
-    await probe.scope.spawnOwned(["/bin/sh", "-c", "true"])
-
-    expect(launched).toEqual(["asked"])
+    await owned.terminate()
+    expect(probe.commands[1]).toEqual({ kind: "release", token: owned.token })
+    expect(probe.commands).toHaveLength(2)
+    expect(probe.generations[0]?.leased.size).toBe(0)
     await probe.bridge.close()
   })
 
@@ -319,17 +278,6 @@ describe("owned process bridge", () => {
     expect(probe.commands).toEqual([{ kind: "adopt", token: "owned:handed-over", pid: 7070, stopHold: null }])
     expect(await probe.bridge.close()).toEqual({ settled: true })
     expect(probe.backend.stopped).toEqual([7070])
-  })
-
-  test("surrenders ownership through the bridge when the container exits", async () => {
-    const probe = bridgeProbe()
-
-    const owned = await probe.scope.spawnOwned(["/bin/sh", "-c", "true"])
-    await owned.terminate()
-
-    expect(probe.commands.map((command) => command.kind)).toEqual(["adopt", "release"])
-    expect(probe.generations[0]?.leased.size).toBe(0)
-    await probe.bridge.close()
   })
 
   test("generation close aborts the Worker's lifetime, then settles the containers the Worker still owns before it resolves", async () => {

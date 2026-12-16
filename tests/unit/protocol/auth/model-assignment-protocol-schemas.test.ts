@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { Schema } from "effect";
 import {
-  RuntimeSaveModelEffortMutationSchema,
   RuntimeModelAssignmentRowSchema,
   RuntimeModelOptionRowSchema,
 } from "../../../../src/protocol/auth/model-assignment-protocol-schemas.js";
@@ -12,6 +11,7 @@ const slot = { kind: "role" as const, roleId: "reviewer" };
 describe("model assignment protocol schemas", () => {
   it("preserves role-scoped effort across the wire boundary", () => {
     const mutation = {
+      type: "model.save_effort" as const,
       scope: { kind: "defaults" as const },
       slot,
       model: "gpt-6-luna",
@@ -19,9 +19,9 @@ describe("model assignment protocol schemas", () => {
       expected: { kind: "value" as const, value: { model: "gpt-6-astra", effort: null } },
     };
 
-    expect(Schema.decodeUnknownSync(RuntimeSaveModelEffortMutationSchema)(JSON.parse(JSON.stringify(mutation)))).toEqual(mutation);
-    expect(Schema.decodeUnknownSync(FrontendMutationSchema)({ type: "model.save_effort", ...mutation })).toEqual({ type: "model.save_effort", ...mutation });
-    expect(() => Schema.decodeUnknownSync(FrontendMutationSchema)({ type: "model.remember_effort", model: mutation.model, effort: mutation.effort })).toThrow();
+    const decode = Schema.decodeUnknownSync(FrontendMutationSchema);
+    expect(decode(Schema.encodeUnknownSync(FrontendMutationSchema)(mutation))).toEqual(mutation);
+    expect(() => decode({ ...mutation, type: "model.remember_effort" })).toThrow();
   });
 
   it("preserves role-default state across the wire boundary", () => {

@@ -268,24 +268,14 @@ describe("child session viewer input owner", () => {
 
   it("preserves a multiline message and uses modified Enter for a newline", async () => {
     const submit = mock(async (_input: ChatInput) => true)
-    const input = await createChildSessionViewerInput({ onClose: () => {}, onSubmit: submit })
+    const close = mock(() => {})
+    const input = await createChildSessionViewerInput({ onClose: close, onSubmit: submit })
     input.onPaste("first\nsecond")
     input.onKey({ name: "return", shift: true })
     input.onPaste("third")
     input.onKey({ name: "return" })
     await Promise.resolve()
-    expect(submit).toHaveBeenCalledWith({ text: "first\nsecond\nthird" })
-  })
-  it("owns paste and submission without touching foreground input", async () => {
-    const submit = mock(async (_input: ChatInput) => true)
-    const close = mock(() => {})
-    const input = await createChildSessionViewerInput({ onClose: close, onSubmit: submit })
-
-    input.onPaste("inspect this")
-    input.onKey({ name: "return" })
-    await Promise.resolve()
-
-    expect(submit).toHaveBeenCalledWith({ text: "inspect this" })
+    expect(submit.mock.calls).toEqual([[{ text: "first\nsecond\nthird" }]])
     expect(close).not.toHaveBeenCalled()
   })
 
@@ -301,11 +291,13 @@ describe("child session viewer input owner", () => {
     expect(output).toHaveBeenNthCalledWith(2, "page-down")
   })
 
-  it("closes the viewer on Escape and sends nothing", async () => {
+  it("keeps the viewer open on Left and closes on Escape without sending", async () => {
     const submit = mock(async (_input: ChatInput) => true)
     const close = mock(() => {})
     const input = await createChildSessionViewerInput({ onClose: close, onSubmit: submit })
 
+    input.onKey({ name: "left" })
+    expect(close).not.toHaveBeenCalled()
     input.onPaste("draft")
     input.onKey({ name: "escape" })
 

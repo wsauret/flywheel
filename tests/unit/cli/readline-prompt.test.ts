@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test"
 import { PassThrough, Writable } from "node:stream"
 
 import { chooseStartupDirectory, PromptCancelled, promptCancelledExitCode, promptFromReadline } from "../../../src/cli/readline-prompt.js"
-import { apiKeyHint } from "../../../src/infra/providers/auth/store/api-key-hint.js"
 import type { StartupDirectoryFallbackCandidate } from "../../../src/infra/platform/files/directory-authorities.js"
 
 const STARTUP_CANDIDATES: readonly StartupDirectoryFallbackCandidate[] = [
@@ -55,7 +54,7 @@ function occurrences(text: string, part: string): number {
 }
 
 describe("promptFromReadline secret answers on a terminal", () => {
-  test("print the question once and redraw only a count that follows the line editor", async () => {
+  test("print the question once and redraw only the count on edits and resizes until Enter", async () => {
     const terminal = fakeTerminal()
     const answer = promptFromReadline(QUESTION, { secret: true }, terminal)
     expect(terminal.written().startsWith(QUESTION_LINE)).toBe(true)
@@ -80,6 +79,13 @@ describe("promptFromReadline secret answers on a terminal", () => {
 
     terminal.input.write(KEY)
     await settle()
+    const beforeResize = terminal.draws()
+    terminal.output.columns = 8
+    terminal.output.emit("resize")
+    await settle()
+    expect(terminal.draws()).toBe(beforeResize + 1)
+    expect(terminal.counter()).toBe("40")
+
     terminal.input.write(ENTER)
 
     expect(await answer).toBe(KEY)
@@ -87,23 +93,7 @@ describe("promptFromReadline secret answers on a terminal", () => {
     const confirmation = `\r\nReceived API key ••••${KEY.slice(-4)}.\n`
     expect(terminal.written().endsWith(confirmation)).toBe(true)
     expect(keyCharacters(terminal.written().slice(0, -confirmation.length))).toBe("")
-  })
 
-  test("draw the count again when the terminal resizes, even when the count is unchanged", async () => {
-    const terminal = fakeTerminal()
-    const answer = promptFromReadline(QUESTION, { secret: true }, terminal)
-    terminal.input.write(KEY)
-    await settle()
-    const before = terminal.draws()
-
-    terminal.output.columns = 8
-    terminal.output.emit("resize")
-    await settle()
-    expect(terminal.draws()).toBe(before + 1)
-    expect(terminal.counter()).toBe("40")
-
-    terminal.input.write(ENTER)
-    await answer
     const afterAnswer = terminal.draws()
     terminal.output.emit("resize")
     await settle()
@@ -133,8 +123,7 @@ describe("promptFromReadline secret answers on a terminal", () => {
   })
 
   test.each([
-    ["a long key shows the stored-key hint", "BCDFGHJLMNOQ", "Received API key ••••MNOQ."],
-    ["a short key shows the same hint as when it is stored", "B", `Received API key ${apiKeyHint("B")}.`],
+    ["a short key still has a mask", "B", "Received API key ••••B."],
     ["a command reference shows the stored-key hint for a command", "!op read op://vault/exa", "Received API key !command."],
   ])("confirm the answer on Enter: %s", async (_name, key, confirmation) => {
     const terminal = fakeTerminal()
@@ -143,7 +132,6 @@ describe("promptFromReadline secret answers on a terminal", () => {
 
     expect(await answer).toBe(key)
     expect(terminal.written()).toEndWith(`\r\n${confirmation}\n`)
-    expect(confirmation).toBe(`Received API key ${apiKeyHint(key)}.`)
     expect(terminal.counter()).toBe(`${key.length} ${key.length === 1 ? "character" : "characters"}`)
   })
 
@@ -201,7 +189,6 @@ describe("promptFromReadline secret answers on a terminal", () => {
 describe("chooseStartupDirectory", () => {
   test("maps terminal project choices, asks again after an invalid answer, and cancels on an empty one", async () => {
     expect(await chooseStartupDirectory(STARTUP_CANDIDATES, async () => "1")).toBe("git-root")
-    expect(await chooseStartupDirectory(STARTUP_CANDIDATES, async () => "2")).toBe("starting-directory")
     const answers = ["3", "two", "2"]
     const questions: string[] = []
     expect(await chooseStartupDirectory(STARTUP_CANDIDATES, async (question) => {
@@ -214,13 +201,11 @@ describe("chooseStartupDirectory", () => {
     expect(promptCancelledExitCode(cancelled)).toBe(1)
   })
 
-  test("offers a project on a paired machine as a third choice only when the terminal is paired", async () => {
+  test("offers a project on a paired machine as a third choice when paired", async () => {
     const questions: string[] = []
     const paired = ["3"]
     expect(await chooseStartupDirectory(STARTUP_CANDIDATES, async (question) => { questions.push(question); return paired.shift() ?? "" }, { pairedMachines: 1 })).toBe("another-machine")
     expect(questions[0]).toContain("  3. A project on a paired machine")
     expect(questions[0]).toEndWith("Choice [1-3]: ")
-    const answers = ["3", "1"]
-    expect(await chooseStartupDirectory(STARTUP_CANDIDATES, async () => answers.shift() ?? "")).toBe("git-root")
   })
 })

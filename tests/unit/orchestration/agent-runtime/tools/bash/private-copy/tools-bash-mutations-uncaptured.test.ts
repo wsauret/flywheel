@@ -23,23 +23,6 @@ beforeAll(async () => {
 describe("bash tool: mutation capture failures", () => {
   const { project, runMutation, caseShell, closeShells } = bashMutationHarness(createDirectory);
 
-  it("keeps the wrapper outside captured-copy cleanup", async () => {
-    const root = project([["a.txt", "old\n"]]);
-    const { result, launches } = await runMutation(root, (cwd) => {
-      fs.writeFileSync(path.join(cwd, "a.txt"), "new\n");
-    });
-    expect(result.outcome).toBe("ok");
-    const launch = launches.find((entry) => entry.cwd !== undefined);
-    expect(launch?.cwd).not.toBe(root);
-    const env = launch?.env ?? {};
-    const pathKey = process.platform === "win32" ? Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH" : "PATH";
-    const wrapper = env[pathKey]?.split(path.delimiter)[0] ?? "";
-    await closeShells();
-    expect(fs.existsSync(launch?.cwd ?? "")).toBe(false);
-    expect(fs.existsSync(path.join(wrapper, process.platform === "win32" ? "git.exe" : "git"))).toBe(true);
-    expect(fs.readFileSync(path.join(root, "a.txt"), "utf8")).toBe("new\n");
-  });
-
   it.each(["preparation", "publication"] as const)("ends a turn on a %s refusal without losing the changed copy or continuing", async (stage) => {
     const root = project([["a.txt", "old\n"]]);
     const store = createRecordingFileMutationStore();

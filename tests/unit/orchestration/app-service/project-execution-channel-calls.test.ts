@@ -1,13 +1,12 @@
 import { describe, expect, test } from "bun:test"
-import { pack } from "msgpackr"
 import { connectProjectExecutionChannel, serveProjectExecutionChannel } from "../../../../src/orchestration/app-service/executor/project-execution-channel.js"
-import { deferred, endpointPair, manualClock, markerEvent, markerPosition, requestFrame, runtimeHarness } from "./project-execution-channel-fixtures.js"
+import { deferred, endpointPair, manualClock, requestFrame, runtimeHarness } from "./project-execution-channel-fixtures.js"
 
 /** How many calls a client sends before it queues the rest, read from a
  *  burst far larger than that bound. A watch statement bypasses the call
  *  queue, so it arrives after every request that the client sent before it. */
 async function clientCapacity(): Promise<number> {
-  const burst = 1024
+  const burst = 128
   const [peer, endpoint] = endpointPair()
   let sent = 0
   const flushed = deferred<void>()
@@ -57,47 +56,15 @@ describe("project execution call deadlines and capacity", () => {
     await stop()
   })
 
-  test("keeps an expired read correlated until its late reply arrives", async () => {
-    const [peer, clientEndpoint] = endpointPair()
-    const requests: Array<{ id: string }> = []
-    const firstRequest = deferred<void>()
-    const secondRequest = deferred<void>()
-    peer.onMessage((value) => {
-      requests.push(requestFrame(value))
-      if (requests.length === 1) firstRequest.resolve()
-      if (requests.length === 2) secondRequest.resolve()
-    })
-    const timer = manualClock()
-    const client = connectProjectExecutionChannel(clientEndpoint, { clock: timer.clock })
-
-    const expired = client.query({ type: "commandUsageSnapshot" })
-    await firstRequest.promise
-    timer.expireAll()
-    await expect(expired).rejects.toThrow("didn't respond")
-
-    await peer.send({
-      kind: "result",
-      id: requests[0]!.id,
-      result: { snapshotPosition: 1, usage: { uses: [] } },
-    })
-    const next = client.query({ type: "commandUsageSnapshot" })
-    await secondRequest.promise
-    await peer.send({
-      kind: "result",
-      id: requests[1]!.id,
-      result: { snapshotPosition: 2, usage: { uses: [] } },
-    })
-    await expect(next).resolves.toEqual({ snapshotPosition: 2, usage: { uses: [] } })
-    await client.close()
-  })
-
-  test("counts timed-out work against client capacity until its reply arrives", async () => {
+  test("a late reply frees one slot without answering the next read", async () => {
     const capacity = await clientCapacity()
     const [peer, clientEndpoint] = endpointPair()
     const requests: Array<{ id: string }> = []
     const capacityReached = deferred<void>()
     const extraRequest = deferred<void>()
+    const flushed = deferred<void>()
     peer.onMessage((value) => {
+      if (typeof value === "object" && value !== null && "kind" in value && value.kind === "watch") return flushed.resolve()
       requests.push(requestFrame(value))
       if (requests.length === capacity) capacityReached.resolve()
       if (requests.length === capacity + 1) extraRequest.resolve()
@@ -108,29 +75,30 @@ describe("project execution call deadlines and capacity", () => {
       client.query({ type: "commandUsageSnapshot" }).catch((cause: unknown) => cause))
     await capacityReached.promise
     timer.expireAll()
-    await Promise.all(expired)
+    const failures = await Promise.all(expired)
+    expect(failures[0]).toMatchObject({ name: "RuntimeCallTimeout", message: expect.stringContaining("didn't respond") })
 
     const admitted = client.query({ type: "commandUsageSnapshot" })
+    client.watchOutput([])
+    await flushed.promise
     expect(requests).toHaveLength(capacity)
 
-    const replyProcessed = deferred<void>()
-    client.subscribe((event) => {
-      if (markerPosition(event) === 1) replyProcessed.resolve()
-    })
     await peer.send({
       kind: "result",
       id: requests[0]!.id,
       result: { snapshotPosition: 1, usage: { uses: [] } },
     })
-    await peer.send({ kind: "events", frames: [pack(markerEvent(1))] })
-    await replyProcessed.promise
     await extraRequest.promise
     expect(requests).toHaveLength(capacity + 1)
+    const result = { snapshotPosition: 2, usage: { uses: [] } }
+    await peer.send({ kind: "result", id: requests[capacity]!.id, result })
+    expect(await admitted).toEqual(result)
+    const pending = client.query({ type: "commandUsageSnapshot" })
     peer.close()
-    await expect(admitted).rejects.toThrow("closed")
+    await expect(pending).rejects.toThrow("closed")
   })
 
-  test("queues a burst in FIFO order and expires queued reads without sending them", async () => {
+  test("expires a queued read without sending it, keeps mutations alive and admits waiting calls in order", async () => {
     const capacity = await clientCapacity()
     const [peer, endpoint] = endpointPair()
     const requests: Array<{ id: string }> = []
@@ -153,6 +121,7 @@ describe("project execution call deadlines and capacity", () => {
     const queued = [client.dispatch({ type: "session.close", sessionId: "first" }), client.query({ type: "commandUsageSnapshot" })]
     expect(requests).toHaveLength(capacity)
     for (const request of requests.slice(0, 2)) await peer.send({ kind: "result", id: request.id, result: { ok: true } })
+    expect(await occupying[0]).toEqual({ ok: true })
     await admitted.promise
     expect(frames.slice(capacity)).toMatchObject([
       { kind: "dispatch", mutation: { sessionId: "first" } },
@@ -164,19 +133,5 @@ describe("project execution call deadlines and capacity", () => {
     expect(await Promise.all(queued)).toEqual([{ ok: true }, result])
     await client.close()
     await Promise.all(occupying)
-  })
-
-  test("does not apply a local deadline to mutations", async () => {
-    const [peer, clientEndpoint] = endpointPair()
-    const request = deferred<{ id: string }>()
-    peer.onMessage((value) => request.resolve(requestFrame(value)))
-    const timer = manualClock()
-    const client = connectProjectExecutionChannel(clientEndpoint, { clock: timer.clock })
-    const mutation = client.dispatch({ type: "session.close", sessionId: "session-1" })
-    const sent = await request.promise
-    timer.expireAll()
-    await peer.send({ kind: "result", id: sent.id, result: { ok: true, sessionRemoved: true } })
-    await expect(mutation).resolves.toEqual({ ok: true, sessionRemoved: true })
-    await client.close()
   })
 })

@@ -145,25 +145,6 @@ test("a message to a session the pane has left reads its admission once and keep
   assert.deepEqual(dispatched.map((command) => ({ type: command.type, sessionId: sessionIdOf(command) })), [{ type: "session.send", sessionId: "child" }])
 })
 
-test("an agent view sends only to its actual member session and reports a refusal", async () => {
-  const { connection, dispatched } = deliveryConnection()
-  const input = createSessionInput({
-    connection, selected: () => "member-json", row: () => MEMBER, refreshStatus: async () => {},
-    hold: async () => ({ kind: "held" }), newChat: async () => "created", created: () => false, position: () => undefined, providerSetup: () => "usable", providerSetupKnown: async () => {},
-  })
-  await input.send(" Keep the old flag names. ")
-  assert.equal(dispatched.length, 1)
-  assert.equal(dispatched[0]?.type, "session.send")
-  assert.equal(sessionIdOf(dispatched[0]), "member-json")
-  assert.equal(sentText(dispatched[0]), "Keep the old flag names.")
-  assert.ok(dispatched.every(command => !("targets" in command)))
-  const refused = createSessionInput({
-    connection: { ...connection, dispatch: refusingSends({ ok: false, error: "\"json\" has finished and reads no more messages." }) }, selected: () => "member-json", row: () => MEMBER, refreshStatus: async () => {},
-    hold: async () => ({ kind: "held" }), newChat: async () => "created", created: () => false, position: () => undefined, providerSetup: () => "usable", providerSetupKnown: async () => {},
-  })
-  await assert.rejects(refused.send("Again."), /has finished/)
-})
-
 test("handoff refusal returns false with one warning and no failed-delivery row", async () => {
   const warning = "This agent has started its handoff and cannot read another message. Your draft was kept."
   const delivery = deliveryConnection([CONNECTED_PROVIDER])

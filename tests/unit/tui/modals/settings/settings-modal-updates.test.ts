@@ -3,51 +3,27 @@ import { createRoot } from "solid-js"
 import { activate, clearMocks, createModal, flush, fontStatus, installBundledFont, okWrite, rowOf, valueOf, type WriteResult } from "./_settings-modal-fixtures.js"
 
 describe("useSettingsModal updates", () => {
-  it("font action row calls bundled font installer", async () => {
-    clearMocks()
-    await new Promise<void>((resolve) => {
-      createRoot((dispose) => {
-        const { modal } = createModal()
-        modal.openSettingsModal()
-        activate(modal, "font")
-        queueMicrotask(() => {
-          expect(installBundledFont).toHaveBeenCalledTimes(1)
-          dispose()
-          resolve()
-        })
-      })
-    })
-  })
-
-  it("drops font-install settlement after close", async () => {
+  it.each([false, true])("reports a completed font install only while the settings dialog stays open (closed=%s)", async (closed) => {
     clearMocks()
     const pending = Promise.withResolvers<Awaited<ReturnType<typeof installBundledFont>>>()
     installBundledFont.mockImplementationOnce(() => pending.promise)
     await createRoot(async (dispose) => {
       const { modal, modals, showToast } = createModal()
       modal.openSettingsModal()
+      expect(rowOf(modal, "font").kind).toBe("action")
+      expect(valueOf(modal, "font")).toBe("Not installed")
       activate(modal, "font")
-      modals.input({ name: "escape" })
+      expect(installBundledFont).toHaveBeenCalledTimes(1)
+      if (closed) modals.input({ name: "escape" })
 
-      pending.resolve({ status: fontStatus, installedFiles: [], targetDir: "/scratch/fonts", warnings: [] })
+      pending.resolve({ status: { ...fontStatus, installed: true, missingFiles: [] }, installedFiles: [], targetDir: "/scratch/fonts", warnings: [] })
       await flush()
 
-      expect(showToast).not.toHaveBeenCalled()
-      dispose()
-    })
-  })
-
-  it("reads Automatic updates from the published runtime view", () => {
-    clearMocks()
-    createRoot((dispose) => {
-      const { modal } = createModal({ initialUpdateAutoInstall: false })
-      modal.openSettingsModal()
-
-      const row = rowOf(modal, "auto-install")
-      expect(row.kind).toBe("cycle")
-      expect(row.label).toBe("Automatic updates")
-      expect(valueOf(modal, "auto-install")).toBe("NO")
-      expect(row.unavailableReason?.()).toBeUndefined()
+      if (closed) expect(showToast).not.toHaveBeenCalled()
+      else {
+        expect(valueOf(modal, "font")).toBe("Installed")
+        expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ message: "Installed font", variant: "success" }))
+      }
       dispose()
     })
   })
@@ -86,7 +62,11 @@ describe("useSettingsModal updates", () => {
       await flush()
 
       expect(setUpdateAutoInstall).toHaveBeenCalledWith(true, false)
+      const row = rowOf(modal, "auto-install")
+      expect(row.kind).toBe("cycle")
+      expect(row.label).toBe("Automatic updates")
       expect(valueOf(modal, "auto-install")).toBe("NO")
+      expect(row.unavailableReason?.()).toBeUndefined()
       dispose()
     })
   })
@@ -113,7 +93,7 @@ describe("useSettingsModal updates", () => {
     })
   })
 
-  it.each([false, true])("reports a failed setting write with the modal closed: %s", async (close) => {
+  it.each([false, true])("reports an update policy failure (closed=%s)", async (close) => {
     clearMocks()
     await createRoot(async (dispose) => {
       const { modal, showToast, setUpdateAutoInstall } = createModal({ initialUpdateAutoInstall: true })

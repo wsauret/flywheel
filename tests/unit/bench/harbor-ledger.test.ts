@@ -37,7 +37,14 @@ describe("Harbor disclosure ledger", () => {
     // The store's usage summary is the cost; Harbor's reported cost is not read.
     await trial(root, "a__hash1", "terminal-bench/a", "a__hash1", {}, 1, undefined, undefined, analysis("ok", 1.25));
     await trial(root, "a__hash2", "terminal-bench/a", "a__hash2", {}, 0, undefined, 9, analysis("ok", 0.75));
+    // Harbor writes a job-level result.json beside the trial directories; it has no trial identity.
+    await writeFile(join(root, "result.json"), JSON.stringify({ stats: { mean: 1 } }));
+    // Trial artifacts may nest their own result.json files; those are not trial evidence either.
+    await mkdir(join(root, "a__hash1", "artifacts", "logs"), { recursive: true });
+    await writeFile(join(root, "a__hash1", "artifacts", "logs", "result.json"), JSON.stringify({ unrelated: true }));
     const ledger = await reconcileDisclosureLedger({ trialsDirectory: root, taskNames: ["terminal-bench/a"], attempts: 2, harborExitCode: 0 });
+    expect(ledger.reconciled).toBeTrue();
+    expect(ledger.exitCode).toBe(0);
     expect(ledger.counts).toEqual({ provider_refusal: 0, provider_infra: 0, verifier_infra: 0, cancelled: 0, cost_truncated: 0, genuine: 1, other: 0 });
     expect(ledger.rewardDistribution).toEqual({ "0": 1, "1": 1 });
     expect(ledger.exceptionHistogram).toEqual({});
@@ -125,16 +132,13 @@ describe("Harbor disclosure ledger", () => {
   });
 
   test("a total of settled trials is a lower bound when a trial has unmeasured, unpriced, or undecoded usage", async () => {
-    const root = temporaryDirectory("tb-ledger-incomplete-usage-");
-    await trial(root, "a__clean", "a", "a__clean", {}, 1, undefined, undefined, analysis("ok", 0.5));
-    const clean = await reconcileDisclosureLedger({ trialsDirectory: root, taskNames: ["a"], attempts: 1, harborExitCode: 0 });
-    expect(clean.costLowerBound).toBeFalse();
-    for (const [index, usage] of [{ unmeasured: 1 }, { unpriced: 1 }, { undecoded: 1 }].entries()) {
-      const directory = temporaryDirectory("tb-ledger-incomplete-usage-");
-      await trial(directory, "a__clean", "a", "a__clean", {}, 1, undefined, undefined, analysis("ok", 0.5));
+    const directory = temporaryDirectory("tb-ledger-incomplete-usage-");
+    await trial(directory, "a__clean", "a", "a__clean", {}, 1, undefined, undefined, analysis("ok", 0.5));
+    for (const usage of [{ unmeasured: 1 }, { unpriced: 1 }, { undecoded: 1 }]) {
       await trial(directory, "a__incomplete", "a", "a__incomplete", {}, 1, undefined, undefined, analysis("ok", 0.25, usage));
       const ledger = await reconcileDisclosureLedger({ trialsDirectory: directory, taskNames: ["a"], attempts: 2, harborExitCode: 0 });
-      expect([index, ledger.rows.map((row) => row.costBasis), ledger.totalCost, ledger.costLowerBound]).toEqual([index, ["settled", "settled"], 0.75, true]);
+      expect(ledger, JSON.stringify(usage)).toMatchObject({ totalCost: 0.75, costLowerBound: true });
+      expect(ledger.rows.map((row) => row.costBasis), JSON.stringify(usage)).toEqual(["settled", "settled"]);
     }
   });
 
@@ -198,20 +202,6 @@ describe("Harbor disclosure ledger", () => {
     }
   });
 
-  test("ignores Harbor's job-level result.json and nested artifact results", async () => {
-    const root = temporaryDirectory("tb-ledger-joblevel-");
-    await trial(root, "a__hash", "terminal-bench/a", "a__hash", {}, 1);
-    // Harbor writes a job-level result.json beside the trial directories; it has no trial identity.
-    await writeFile(join(root, "result.json"), JSON.stringify({ stats: { mean: 1 } }));
-    // Trial artifacts may nest their own result.json files; those are not trial evidence either.
-    await mkdir(join(root, "a__hash", "artifacts", "logs"), { recursive: true });
-    await writeFile(join(root, "a__hash", "artifacts", "logs", "result.json"), JSON.stringify({ unrelated: true }));
-    const ledger = await reconcileDisclosureLedger({ trialsDirectory: root, taskNames: ["terminal-bench/a"], attempts: 1, harborExitCode: 0 });
-    expect(ledger.reconciled).toBeTrue();
-    expect(ledger.outcome).toBe("completed");
-    expect(ledger.exitCode).toBe(0);
-  });
-
   test("excludes symlinked trial directories and symlinked trial results", async () => {
     const root = temporaryDirectory("tb-ledger-symlink-");
     const outside = temporaryDirectory("tb-ledger-outside-");
@@ -229,14 +219,13 @@ describe("Harbor disclosure ledger", () => {
   test("an absent trials root fails closed instead of reconciling empty evidence", async () => {
     const root = temporaryDirectory("tb-ledger-absent-");
     const missing = join(root, "never-created");
-    expect(reconcileDisclosureLedger({ trialsDirectory: missing, expectedTrials: 0, harborExitCode: 0 })).rejects.toThrow();
+    await expect(reconcileDisclosureLedger({ trialsDirectory: missing, expectedTrials: 0, harborExitCode: 0 })).rejects.toThrow(/ENOENT/);
   });
 
-  test("rejects duplicate, unexpected, missing, and malformed Harbor trial evidence", async () => {
+  test("rejects duplicate trial identities even when the task and attempt counts match", async () => {
     const root = temporaryDirectory("tb-ledger-identities-");
     await trial(root, "first", "a", "duplicate", {}, 1);
     await trial(root, "second", "a", "duplicate", {}, 1);
-    await trial(root, "unexpected", "b", "b__hash", {}, 1);
     const ledger = await reconcileDisclosureLedger({ trialsDirectory: root, taskNames: ["a"], attempts: 2, harborExitCode: 0 });
     expect(ledger.reconciled).toBeFalse();
     expect(ledger.outcome).toBe("trials_unverified");

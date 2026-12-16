@@ -45,46 +45,21 @@ describe("code tool logs and live output", () => {
     }, run.context);
     const [returned, logs] = String(result.content).split("\n\nLogs:\n");
     expect(returned).toBe(expected);
-    expect(logs?.length).toBeLessThan(200);
     expect(logs).toBe("prefix\n[2 more console lines dropped after the 51200-byte retention budget]");
     expect(run.outputs.at(-1)).toBe("prefix\n[2 more console lines dropped after the 51200-byte retention budget]");
   });
 
-  it("redacts a retained private-key prefix whose END line is cut without consuming the return", async () => {
-    const begin = `-----BEGIN ${"RSA PRIVATE KEY"}-----`;
-    const end = `-----END ${"RSA PRIVATE KEY"}-----`;
-    const body = "private-body";
-    const run = fixture([], { maxLogBytes: Buffer.byteLength(`${begin}\n${body}\n`) });
-    const result = await run.tool.execute({
-      source: `console.log(${JSON.stringify(begin)}); console.log(${JSON.stringify(body)}); console.log(${JSON.stringify(end)}); console.log("later"); return "full-return"`,
-    }, run.context);
-    expect(result.content).toBe("full-return\n\nLogs:\n[redacted secret]");
-    expect(run.outputs.at(-1)).toBe("[redacted secret]\n\n");
-    expect(JSON.stringify(result)).not.toContain(body);
-  });
-
-  it("keeps complete-mode redaction for untruncated logs and returned values", async () => {
-    const incomplete = `-----BEGIN ${"PRIVATE KEY"}-----\nordinary-incomplete-body`;
-    const run = fixture([], { maxLogBytes: 1 });
-    const result = await run.tool.execute({
-      source: `console.log("dropped"); return ${JSON.stringify(incomplete)}`,
-    }, run.context);
-    expect(String(result.content).startsWith(incomplete)).toBe(true);
-    const untruncated = fixture([]);
-    const logs = await untruncated.tool.execute({ source: `console.log(${JSON.stringify(incomplete)}); return "done"` }, untruncated.context);
-    expect(logs.content).toBe(`done\n\nLogs:\n${incomplete}`);
-  });
-
-  it("does not let a nested END expose a truncated console private-key body at any flush", async () => {
+  it("redacts a truncated console key at every flush despite a nested END, without cutting the return", async () => {
     const begin = `-----BEGIN ${"RSA PRIVATE KEY"}-----`;
     const end = `-----END ${"RSA PRIVATE KEY"}-----`;
     const body = "console-private-body";
+    const incomplete = `-----BEGIN ${"PRIVATE KEY"}-----\nordinary-incomplete-body`;
     const nested = runtimeTool("read", async () => ({ content: "ok", outcome: "ok" }), TEXT_INPUT);
     const run = fixture([nested], { maxLogBytes: Buffer.byteLength(`${begin}\n${body}\n`) });
     const timers = captureLogTimers();
     try {
       const result = await run.tool.execute({
-        source: `console.log(${JSON.stringify(begin)}); await tools.read({text: ${JSON.stringify(end)}}); console.log(${JSON.stringify(body)}); console.log(${JSON.stringify(end)}); return "full-return"`,
+        source: `console.log(${JSON.stringify(begin)}); await tools.read({text: ${JSON.stringify(end)}}); console.log(${JSON.stringify(body)}); console.log(${JSON.stringify(end)}); console.log("later"); return ${JSON.stringify(incomplete)}`,
       }, run.context);
       for (const output of run.outputs) expect(output).not.toContain(body);
       const row = `-> tools.read ${JSON.stringify({ text: end })}`;
@@ -92,7 +67,8 @@ describe("code tool logs and live output", () => {
         `${begin}\n${row}`,
         `[redacted secret]\n${row}\n\n`,
       ]);
-      expect(result.content).toBe("full-return\n\nLogs:\n[redacted secret]");
+      expect(result.content).toBe(`${incomplete}\n\nLogs:\n[redacted secret]`);
+      expect(JSON.stringify(result)).not.toContain(body);
       expect(timers.callbacks.size).toBe(0);
       timers.tick();
       expect(run.outputs).toHaveLength(2);
@@ -207,16 +183,6 @@ describe("code tool logs and live output", () => {
     expect(run.outputs).toEqual(["-> fixture [redacted secret]", "-> fixture [redacted secret]\n-> fixture [redacted secret]"]);
   });
 
-  it("publishes cumulative log snapshots and flushes the final tail once", async () => {
-    const run = fixture([]);
-    const source = `${Array.from({ length: 65 }, (_, index) => `console.log("line-${index}")`).join(";")}; return "done"`;
-    const result = await run.tool.execute({ source }, run.context);
-    expect(result.outcome).toBe("ok");
-    expect(run.outputs).toHaveLength(1);
-    expect(run.outputs[0]?.split("\n")).toHaveLength(65);
-    expect(run.outputs[0]).toContain("line-64");
-  });
-
   it("coalesces logs on the trailing timer and cancels the final timer with no after-close output", async () => {
     const timers = captureLogTimers();
     const started = Promise.withResolvers<void>();
@@ -239,11 +205,11 @@ describe("code tool logs and live output", () => {
       expect(timers.callbacks.size).toBe(1);
       timers.tick();
       expect(run.outputs).toHaveLength(1);
-      expect(run.outputs[0]).toContain("line 64");
+      const prefix = Array.from({ length: 65 }, (_, index) => `line ${index}`).join("\n");
+      expect(run.outputs[0]).toBe(prefix);
       release.resolve();
-      await execution;
-      expect(run.outputs).toHaveLength(2);
-      expect(run.outputs[1]).toEndWith("tail");
+      expect((await execution).outcome).toBe("ok");
+      expect(run.outputs).toEqual([prefix, `${prefix}\ntail`]);
       expect(timers.callbacks.size).toBe(0);
       timers.tick();
       expect(run.outputs).toHaveLength(2);

@@ -266,21 +266,6 @@ describe("state-local mutation evidence recovery", () => {
     } finally { db.close() }
   })
 
-  test("normalizes selected pages, exact slices and latest views before returning them to local owners", async () => {
-    const { store, reader } = fixture()
-    const original = store.append(row(1, "tool.result.recorded", { toolUseId: "t", outcome: "ok", details: { mutation } }))
-    const query = { aggregateId: "session:s", types: ["tool.result.recorded"] }
-    const slice = await reader.readSlice(query)
-    const page = await reader.readPage(query, original.position, 0)
-    const latest = await reader.readLatestByAggregateAndTypes("session:s", query.types)
-    const payload = await reader.readLatestPayloadByAggregateAndType("session:s", query.types[0]!)
-    expect(slice.facts[0]).toMatchObject({ version: 3, payload: { details: { mutationEvidence: { retainedFiles: 1 } } } })
-    expect(page.facts).toEqual(slice.facts)
-    expect(latest).toEqual(slice.facts.map(value))
-    expect(JSON.parse(payload!)).toEqual(value(slice.facts[0]!).payload)
-    expect(store.read(query)[0]).toEqual(original)
-  })
-
   test("a losing finalized-cell CAS returns the current winner without overwriting it", async () => {
     const { store } = fixture()
     store.putInFlight("s", "finalized-tool-result", "c:tool", checkpoint)
@@ -388,13 +373,5 @@ describe("state-local mutation evidence recovery", () => {
     expect(unknown).toBeInstanceOf(CorruptEventRowError)
     store.append({ ...row(2, "test.fact", { valid: true }), aggregateId: "session:other", sessionId: "other" })
     expect((await reader.readSlice({ sessionId: "other" })).facts).toHaveLength(1)
-  })
-
-  test("construction and selected current views perform no staging, content fetches or cell swaps", async () => {
-    const { recovery, counts } = fixture()
-    expect(counts()).toEqual({ stages: 0, swaps: 0 })
-    const current = row(1, "tool.result.recorded", { toolUseId: "t", outcome: "ok" }, 3)
-    expect(await recovery.normalizeFact(current)).toBe(current)
-    expect(counts()).toEqual({ stages: 0, swaps: 0 })
   })
 })

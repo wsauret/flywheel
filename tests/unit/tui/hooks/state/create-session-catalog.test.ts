@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { createEffect, createRoot } from "solid-js"
 import type { AttachedRuntimeClient, FrontendEvent, RuntimeChatDefault, SessionCatalogError } from "../../../../../src/protocol/runtime/app-service-types.js"
-import { createRuntimeUiPatchSequencer } from "../../../../../src/orchestration/app-service/projections/runtime-ui-patch-sequencer.js"
 import type { RuntimeUiSnapshot } from "../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import type { RuntimeIdentity } from "../../../../../src/protocol/client/runtime/runtime-identity.js"
 import { createSessionCatalog as createCatalog } from "../../../../../src/tui/hooks/state/create-session-catalog.js"
@@ -15,37 +14,6 @@ function createSessionCatalog(deps: Omit<Parameters<typeof createCatalog>[0], "p
 }
 
 describe("createSessionCatalog (TUI protocol cache)", () => {
-  it("counts every catalog row: the runtime lists sessions only, never a child", async () => {
-    await createRoot(async (dispose) => {
-      const chat = { ...catalogRow("chat", "Chat"), childSessionIds: ["child"] }
-      const otherChat = catalogRow("other-chat", "Other chat")
-      const fake = fakeAppService([chat, otherChat])
-      const catalog = createSessionCatalog({ appService: fake.service, projectRoot: "/workspace" })
-
-      await awaitSnapshot()
-      expect(catalog.rows()).toHaveLength(2)
-      dispose()
-    })
-  })
-
-  it("applies a contiguous chat default patch atomically", async () => {
-    await createRoot(async (dispose) => {
-      const fake = fakeAppService([], [], { kind: "model", model: "openai/gpt-5", effort: "low" })
-      const catalog = createSessionCatalog({ appService: fake.service, projectRoot: "/workspace" })
-      const observed: RuntimeChatDefault[] = []
-      createEffect(() => {
-        observed.push(catalog.chatDefault())
-      })
-      await awaitSnapshot()
-
-      fake.changeChatDefault({ kind: "model", model: "anthropic/claude-opus-4", effort: "high" })
-
-      expect(catalog.chatDefault()).toEqual({ kind: "model", model: "anthropic/claude-opus-4", effort: "high" })
-      expect(observed).not.toContainEqual({ kind: "model", model: "anthropic/claude-opus-4", effort: "low" })
-      dispose()
-    })
-  })
-
   it("seeds the executor state from the snapshot and follows each executor patch", async () => {
     await createRoot(async (dispose) => {
       const fake = fakeAppService([])
@@ -137,7 +105,7 @@ describe("createSessionCatalog (TUI protocol cache)", () => {
     })
   })
 
-  it("keeps the resident chat default through gaps and reconnects until each replacement snapshot lands", async () => {
+  it("switches defaults atomically and keeps the resident choice until gap and reconnect snapshots land", async () => {
     await createRoot(async (dispose) => {
       const resident = { kind: "model", model: "openai/gpt-5", effort: "medium" as const } satisfies RuntimeChatDefault
       const canonical = { kind: "model", model: "anthropic/claude-sonnet-4", effort: "high" as const } satisfies RuntimeChatDefault
@@ -145,7 +113,6 @@ describe("createSessionCatalog (TUI protocol cache)", () => {
       const catalog = createSessionCatalog({ appService: fake.service, projectRoot: "/workspace" })
       await awaitSnapshot()
 
-      fake.setChatDefault(canonical)
       fake.skipThenChangeChatDefault(canonical)
       expect(catalog.chatDefault()).toEqual(resident)
 
@@ -154,7 +121,10 @@ describe("createSessionCatalog (TUI protocol cache)", () => {
 
       const nextResident = { kind: "model", model: "openai/gpt-5.1", effort: "low" as const } satisfies RuntimeChatDefault
       const nextCanonical = { kind: "model", model: "anthropic/claude-opus-4", effort: "max" as const } satisfies RuntimeChatDefault
+      const observed: RuntimeChatDefault[] = []
+      createEffect(() => { observed.push(catalog.chatDefault()) })
       fake.changeChatDefault(nextResident)
+      expect(observed).toEqual([canonical, nextResident])
       fake.setChatDefault(nextCanonical)
       fake.reconnect()
       expect(catalog.chatDefault()).toEqual(nextResident)
@@ -165,127 +135,70 @@ describe("createSessionCatalog (TUI protocol cache)", () => {
     })
   })
 
-  it("defers the connected snapshot off the synchronous subscription path", async () => {
+  it("reconciles row patches in place and keeps only known totals through loading updates", async () => {
     await createRoot(async (dispose) => {
-      const sequencer = createRuntimeUiPatchSequencer()
-      let snapshotCalls = 0
-      const query = runtimeQuery({ snapshot: async () => {
-        snapshotCalls += 1
-        return snapshotResult([catalogRow("chat-1", "Deferred")], sequencer.snapshotPosition({ kind: "workspace", domains: ["session"] }))
-      } })
-      const lanes = fakeLanes()
-      const service = {
-        query,
-        subscribe: () => () => {},
-        onLane: lanes.onLane,
-      } satisfies Pick<AttachedRuntimeClient, "query" | "subscribe" | "onLane">
+      try {
+        const fake = fakeAppService([{ ...catalogRow("chat-1", "First"), shortTitle: "F" }])
+        const { row: read } = createSessionCatalog({ appService: fake.service })
+        await awaitSnapshot()
 
-      const catalog = createSessionCatalog({ appService: service })
+        // Subscribers of an unchanged leaf must not re-run on an unrelated patch:
+        // the streaming patch rate makes whole-row invalidation a render stall.
+        let identityRuns = 0
+        let titleRuns = 0
+        createEffect(() => { void read("chat-1"); identityRuns += 1 })
+        createEffect(() => { void read("chat-1")?.title; titleRuns += 1 })
+        expect(identityRuns).toBe(1)
+        expect(titleRuns).toBe(1)
 
-      expect(snapshotCalls).toBe(0)
-      expect(catalog.rows()).toHaveLength(0)
-      await awaitSnapshot()
-      expect(snapshotCalls).toBe(1)
-      expect(catalog.row("chat-1")?.title).toBe("Deferred")
-      dispose()
+        const before = read("chat-1")
+        fake.update({ ...catalogRow("chat-1", "Renamed"), shortTitle: "F" })
+        expect(read("chat-1")?.title).toBe("Renamed")
+        // The row proxy keeps its identity, so row-existence subscribers stay quiet.
+        expect(read("chat-1")).toBe(before)
+        expect(identityRuns).toBe(1)
+        expect(titleRuns).toBe(2)
+
+        // A leaf update that changes nothing visible must not invalidate title readers.
+        const diffStats = { added: 1, modified: 2, removed: 3 }
+        fake.update(readyCatalogRow("chat-1", "Renamed", { shortTitle: "F", diffStats }))
+        expect(read("chat-1")?.totalCost).toBe(1.25)
+        expect(titleRuns).toBe(2)
+
+        // A non-stat optional field omitted by the fresh row is deleted (stats are
+        // sparse by contract and survive; shortTitle is not a stat).
+        fake.update(catalogRow("chat-1", "Updated"))
+        expect(read("chat-1")?.shortTitle).toBeUndefined()
+        expect(read("chat-1")).toEqual(readyCatalogRow("chat-1", "Updated", { diffStats }))
+
+        fake.update(readyCatalogRow("chat-1", "First", {
+          totalCost: 2.5, totalTokens: 900, durationMs: 12000, contextPercent: 20,
+          diffStats: { added: 4, modified: 5, removed: 6 },
+        }))
+        expect(read("chat-1")?.totalCost).toBe(2.5)
+        expect(read("chat-1")?.diffStats).toEqual({ added: 4, modified: 5, removed: 6 })
+
+      } finally { dispose() }
     })
   })
 
-  it("seeds from the app-service snapshot and applies ordered catalog row patches", async () => {
+  it("applies added rows and duplicate removals in order without losing known totals", async () => {
     await createRoot(async (dispose) => {
       const fake = fakeAppService([catalogRow("chat-1", "First")])
       const { row: read, rows } = createSessionCatalog({ appService: fake.service })
-
       await awaitSnapshot()
       expect(read("chat-1")?.title).toBe("First")
-      expect(rows()).toHaveLength(1)
-
-      fake.update(catalogRow("chat-1", "Renamed"))
-      expect(read("chat-1")?.title).toBe("Renamed")
-
       fake.add(catalogRow("chat-2", "Second"))
-      expect(read("chat-2")?.title).toBe("Second")
       expect(rows()).toHaveLength(2)
-
-      fake.remove("chat-1")
-      expect(read("chat-1")).toBeUndefined()
-      expect(rows()).toHaveLength(1)
-
-      dispose()
-    })
-  })
-
-  it("keeps known totals under a loading row until a ready row replaces them", async () => {
-    await createRoot(async (dispose) => {
-      const fake = fakeAppService([catalogRow("chat-1", "First")])
-      const { row: read } = createSessionCatalog({ appService: fake.service })
-      await awaitSnapshot()
-
-      fake.update(readyCatalogRow("chat-1", "First", { diffStats: { added: 1, modified: 2, removed: 3 } }))
-      expect(read("chat-1")?.totalCost).toBe(1.25)
-
-      fake.update(catalogRow("chat-1", "Renamed"))
-      expect(read("chat-1")).toEqual(readyCatalogRow("chat-1", "Renamed", { diffStats: { added: 1, modified: 2, removed: 3 } }))
-
-      fake.update(readyCatalogRow("chat-1", "First", {
-        totalCost: 2.5, totalTokens: 900, durationMs: 12000, contextPercent: 20,
-        diffStats: { added: 4, modified: 5, removed: 6 },
-      }))
-      expect(read("chat-1")?.totalCost).toBe(2.5)
-      expect(read("chat-1")?.diffStats).toEqual({ added: 4, modified: 5, removed: 6 })
-
-      dispose()
-    })
-  })
-
-  it("reconciles patches in place: stable row identity, leaf-level invalidation, omitted non-stat fields deleted", async () => {
-    await createRoot(async (dispose) => {
-      const fake = fakeAppService([{ ...catalogRow("chat-1", "First"), shortTitle: "F" }])
-      const { row: read } = createSessionCatalog({ appService: fake.service })
-      await awaitSnapshot()
-
-      // Subscribers of an unchanged leaf must not re-run on an unrelated patch:
-      // the streaming patch rate makes whole-row invalidation a render stall.
-      let identityRuns = 0
-      let titleRuns = 0
-      createEffect(() => { void read("chat-1"); identityRuns += 1 })
-      createEffect(() => { void read("chat-1")?.title; titleRuns += 1 })
-      expect(identityRuns).toBe(1)
-      expect(titleRuns).toBe(1)
-
-      const before = read("chat-1")
-      fake.update({ ...catalogRow("chat-1", "Renamed"), shortTitle: "F" })
-      expect(read("chat-1")?.title).toBe("Renamed")
-      // The row proxy keeps its identity, so row-existence subscribers stay quiet.
-      expect(read("chat-1")).toBe(before)
-      expect(identityRuns).toBe(1)
-      expect(titleRuns).toBe(2)
-
-      // A leaf update that changes nothing visible must not invalidate title readers.
-      fake.update(readyCatalogRow("chat-1", "Renamed", { shortTitle: "F", totalTokens: 100 }))
-      expect(titleRuns).toBe(2)
-
-      // A non-stat optional field omitted by the fresh row is deleted (stats are
-      // sparse by contract and survive; shortTitle is not a stat).
-      fake.update(catalogRow("chat-1", "Renamed"))
-      expect(read("chat-1")?.shortTitle).toBeUndefined()
-
-      dispose()
-    })
-  })
-
-
-  it("applies a duplicate removal in order instead of resnapshotting (delete publishes twice)", async () => {
-    await createRoot(async (dispose) => {
-      const fake = fakeAppService([catalogRow("chat-1", "First"), catalogRow("chat-2", "Second")])
-      const { row: read, rows } = createSessionCatalog({ appService: fake.service })
-      await awaitSnapshot()
+      expect(read("chat-2")?.title).toBe("Second")
       fake.update(readyCatalogRow("chat-2", "Second"))
 
       // Receiver robustness: a duplicate removal on one cursor must chain in
       // order (a no-op), never classify as a gap that rebuilds the whole
       // catalog from the stat-less metadata snapshot.
       fake.remove("chat-1")
+      expect(read("chat-1")).toBeUndefined()
+      expect(rows()).toHaveLength(1)
       fake.remove("chat-1")
       await awaitSnapshot()
 
@@ -298,62 +211,32 @@ describe("createSessionCatalog (TUI protocol cache)", () => {
     })
   })
 
-  it("keeps known totals through a reconnect whose snapshot is still loading them", async () => {
+  it("replaces observed rows atomically on reconnect while retaining known totals", async () => {
     await createRoot(async (dispose) => {
-      const fake = fakeAppService([catalogRow("chat-1", "First")])
-      const { row: read } = createSessionCatalog({ appService: fake.service })
-      await awaitSnapshot()
-      fake.update(readyCatalogRow("chat-1", "First"))
+      try {
+        const second = { ...catalogRow("chat-2", "Second"), childSessionIds: ["child"] }
+        const first = catalogRow("chat-1", "First")
+        const fake = fakeAppService([second, first])
+        const catalog = createSessionCatalog({ appService: fake.service })
+        const observed: string[][] = []
+        createEffect(() => {
+          observed.push(catalog.rows().map((row) => row.id))
+        })
 
-      fake.setSessions([catalogRow("chat-1", "First"), catalogRow("chat-2", "Second")])
-      fake.reconnect()
-      await awaitSnapshot()
+        await awaitSnapshot()
+        expect(catalog.rows()).toEqual([second, first])
+        expect(observed.at(-1)).toEqual(["chat-2", "chat-1"])
+        fake.update(readyCatalogRow("chat-2", "Stale local edit"))
+        observed.length = 0
 
-      expect(read("chat-1")).toEqual(readyCatalogRow("chat-1", "First"))
-      expect(read("chat-2")).toEqual(catalogRow("chat-2", "Second"))
-      dispose()
-    })
-  })
+        const third = catalogRow("chat-3", "Third")
+        fake.setSessions([catalogRow("chat-2", "Authoritative"), third])
+        fake.reconnect()
+        await awaitSnapshot()
 
-  it("discards and rebuilds the cache from a fresh snapshot when the runtime reconnects (gap)", async () => {
-    await createRoot(async (dispose) => {
-      const fake = fakeAppService([catalogRow("chat-1", "Original")])
-      const { row: read } = createSessionCatalog({ appService: fake.service })
-      await awaitSnapshot()
-      fake.update(catalogRow("chat-1", "Stale local edit"))
-
-      // The runtime moves on while we are not looking; the next snapshot is the
-      // source of truth, rebuilt without touching any SessionStore.
-      fake.setSessions([catalogRow("chat-1", "Authoritative"), catalogRow("chat-9", "New")])
-      fake.reconnect()
-      await awaitSnapshot()
-
-      expect(read("chat-1")?.title).toBe("Authoritative")
-      expect(read("chat-9")?.title).toBe("New")
-
-      dispose()
-    })
-  })
-
-  it("applies snapshot cache/order replacements atomically for observed rows", async () => {
-    await createRoot(async (dispose) => {
-      const fake = fakeAppService([catalogRow("chat-1", "First"), catalogRow("chat-2", "Second")])
-      const catalog = createSessionCatalog({ appService: fake.service })
-      const observed: string[][] = []
-      createEffect(() => {
-        observed.push(catalog.rows().map((row) => row.id))
-      })
-
-      await awaitSnapshot()
-      expect(observed.at(-1)).toEqual(["chat-1", "chat-2"])
-
-      fake.setSessions([catalogRow("chat-2", "Second")])
-      fake.reconnect()
-      await awaitSnapshot()
-
-      expect(catalog.rows().map((row) => row.id)).toEqual(["chat-2"])
-      expect(observed.at(-1)).toEqual(["chat-2"])
-      dispose()
+        expect(catalog.rows()).toEqual([readyCatalogRow("chat-2", "Authoritative"), third])
+        expect(observed).toEqual([["chat-2", "chat-3"]])
+      } finally { dispose() }
     })
   })
 
@@ -407,60 +290,46 @@ describe("createSessionCatalog (TUI protocol cache)", () => {
     })
   })
 
-  it("keeps seeded errors through row and totals patches until an authoritative snapshot replaces them", async () => {
+  it("clears only the removed session's error and keeps the rest through patches until a snapshot", async () => {
     await createRoot(async (dispose) => {
-      const brokenError: SessionCatalogError = { sessionId: "broken", scope: "metadata", reason: "bad fact" }
-      const fake = fakeAppService([catalogRow("chat-1", "First")], [brokenError])
-      const catalog = createSessionCatalog({ appService: fake.service })
-      await awaitSnapshot()
-      expect(catalog.errors()).toEqual([brokenError])
+      try {
+        const brokenError: SessionCatalogError = { sessionId: "broken", scope: "metadata", reason: "bad fact" }
+        const removedError = { ...brokenError, sessionId: "removed" }
+        const fake = fakeAppService([catalogRow("chat-1", "First")], [brokenError, removedError])
+        const catalog = createSessionCatalog({ appService: fake.service })
+        await awaitSnapshot()
+        expect(catalog.errors()).toEqual([brokenError, removedError])
+        fake.remove("removed")
+        expect(catalog.errors()).toEqual([brokenError])
 
-      fake.add(catalogRow("broken", "Repaired"))
-      fake.update(readyCatalogRow("broken", "Repaired"))
-      expect(catalog.errors()).toEqual([brokenError])
-      expect(catalog.row("broken")?.title).toBe("Repaired")
+        fake.add(catalogRow("broken", "Repaired"))
+        fake.update(readyCatalogRow("broken", "Repaired"))
+        expect(catalog.errors()).toEqual([brokenError])
+        expect(catalog.row("broken")?.title).toBe("Repaired")
 
-      fake.setSessions([readyCatalogRow("broken", "Repaired")])
-      fake.setErrors([])
-      fake.reconnect()
-      await awaitSnapshot()
-      expect(catalog.errors()).toEqual([])
-      dispose()
+        fake.setSessions([readyCatalogRow("broken", "Repaired")])
+        fake.setErrors([])
+        fake.reconnect()
+        await awaitSnapshot()
+        expect(catalog.errors()).toEqual([])
+      } finally { dispose() }
     })
   })
 
-  it("clears a seeded error entry when the corrupt session is removed", async () => {
+  it("defers the connected snapshot until after subscribing and unsubscribes on cleanup", async () => {
+    const fake = fakeAppService([catalogRow("chat-1", "Deferred")])
     await createRoot(async (dispose) => {
-      const brokenError: SessionCatalogError = { sessionId: "broken", scope: "metadata", reason: "bad fact" }
-      const fake = fakeAppService([], [brokenError])
-      const catalog = createSessionCatalog({ appService: fake.service })
-      await awaitSnapshot()
-      expect(catalog.errors()).toEqual([brokenError])
-
-      fake.remove("broken")
-      expect(catalog.errors()).toEqual([])
-      dispose()
-    })
-  })
-
-  it("lists rows in the snapshot's order", async () => {
-    await createRoot(async (dispose) => {
-      const first = catalogRow("chat-1", "First")
-      const second = catalogRow("chat-2", "Second")
-      const catalog = createSessionCatalog({ appService: fakeAppService([second, first]).service })
-
-      await awaitSnapshot()
-      expect(catalog.rows()).toEqual([second, first])
-      dispose()
-    })
-  })
-
-  it("unsubscribes on cleanup", () => {
-    const fake = fakeAppService([])
-    createRoot((dispose) => {
-      createSessionCatalog({ appService: fake.service })
-      expect(fake.isSubscribed()).toBe(true)
-      dispose()
+      try {
+        const catalog = createSessionCatalog({ appService: fake.service })
+        expect(fake.isSubscribed()).toBe(true)
+        expect(fake.snapshotCalls()).toBe(0)
+        expect(catalog.rows()).toHaveLength(0)
+        await awaitSnapshot()
+        expect(fake.snapshotCalls()).toBe(1)
+        expect(catalog.row("chat-1")?.title).toBe("Deferred")
+      } finally {
+        dispose()
+      }
     })
     expect(fake.isSubscribed()).toBe(false)
   })

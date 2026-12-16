@@ -139,47 +139,26 @@ function currentChat(executionCwd?: string): SessionCreatedPayload {
 }
 
 describe("a session created inside a nested package", () => {
-  it("selects the repository as projectRoot, records the package as executionCwd, and keeps durable state at the repository", async () => {
+  it("keeps state at the repository and resolves tool paths in the package across a restart and package removal", async () => {
     const repo = repository("flywheel-nested-package-")
     try {
-      const directories = selectStartupDirectories({ env: {}, cwd: repo.pkg, home: repo.home })
-
-      expect(directories.projectRoot).toBe(repo.root)
-      expect(directories.executionCwd).toBe(repo.pkg)
-
-      const store = openProjectStore(directories)
-      try {
-        const manager = createSessionManager({ projectRoot: directories.projectRoot, executionCwd: directories.executionCwd, store })
-        const sessionId = await manager.createChat({ name: "Nested" })
-
-        expect((await manager.read(sessionId))?.executionCwd).toBe(repo.pkg)
-        expect((await manager.listMetadata()).sessions[0]?.executionCwd).toBe(repo.pkg)
-        expect(existsSync(join(repo.root, ".flywheel", "flywheel.sqlite"))).toBe(true)
-        expect(existsSync(join(repo.pkg, ".flywheel"))).toBe(false)
-
-        await writeFileWithTool(await requireSessionExecutionCwd(manager, sessionId, directories.projectRoot), directories.projectRoot, "notes.txt")
-        expect(readFileSync(join(repo.pkg, "notes.txt"), "utf8")).toBe("tool output\n")
-        expect(existsSync(join(repo.root, "notes.txt"))).toBe(false)
-      } finally {
-        store.close()
-      }
-    } finally {
-      repo.cleanup()
-    }
-  })
-})
-
-describe("a restart from the repository root", () => {
-  it("reopens the session in its recorded package directory and resolves historical relative paths there, also after the directory is removed", async () => {
-    const repo = repository("flywheel-restart-")
-    try {
       const launch = selectStartupDirectories({ env: {}, cwd: repo.pkg, home: repo.home })
+      expect(launch.projectRoot).toBe(repo.root)
+      expect(launch.executionCwd).toBe(repo.pkg)
       const conversationId = "conv-restart"
       const first = openProjectStore(launch)
       let sessionId: string
       try {
         const manager = createSessionManager({ projectRoot: launch.projectRoot, executionCwd: launch.executionCwd, store: first })
         sessionId = await manager.createChat({ name: "Nested", conversationId })
+        expect((await manager.read(sessionId))?.executionCwd).toBe(repo.pkg)
+        expect((await manager.listMetadata()).sessions[0]?.executionCwd).toBe(repo.pkg)
+        expect(existsSync(join(repo.root, ".flywheel", "flywheel.sqlite"))).toBe(true)
+        expect(existsSync(join(repo.pkg, ".flywheel"))).toBe(false)
+
+        await writeFileWithTool(await requireSessionExecutionCwd(manager, sessionId, launch.projectRoot), launch.projectRoot, "notes.txt")
+        expect(readFileSync(join(repo.pkg, "notes.txt"), "utf8")).toBe("tool output\n")
+        expect(existsSync(join(repo.root, "notes.txt"))).toBe(false)
         await recordRelativeToolCall(first, sessionId, conversationId, "notes.txt")
       } finally {
         first.close()
@@ -313,7 +292,7 @@ describe("an explicit project root inside an enclosing repository", () => {
 })
 
 describe("session execution-directory resolution", () => {
-  it("uses a canonical recorded directory when it exists", async () => {
+  it("uses the canonical recorded directory until removal, then refuses work and names the directory", async () => {
     const repo = repository("flywheel-resolver-recorded-")
     const store = openProjectStore(selectStartupDirectories({ env: {}, cwd: repo.root, home: repo.home }))
     try {
@@ -321,30 +300,18 @@ describe("session execution-directory resolution", () => {
       const manager = createSessionManager({ projectRoot: repo.root, executionCwd: repo.root, store })
 
       expect(await requireSessionExecutionCwd(manager, "recorded", repo.root)).toBe(repo.pkg)
+
+      rmSync(repo.pkg, { recursive: true, force: true })
+      const refusal = `session execution directory does not exist: ${repo.pkg}. Restore the directory to continue.`
+      expect(() => executionCwdFromSession({ executionCwd: repo.pkg }, "recorded", repo.root)).toThrow(refusal)
+      await expect(requireSessionExecutionCwd(manager, "recorded", repo.root)).rejects.toThrow(refusal)
     } finally {
       store.close()
       repo.cleanup()
     }
   })
 
-  it("refuses to start work in a removed recorded directory and names it", async () => {
-    const repo = repository("flywheel-resolver-missing-")
-    const store = openProjectStore(selectStartupDirectories({ env: {}, cwd: repo.root, home: repo.home }))
-    try {
-      const removed = join(repo.root, "removed")
-      appendChatSession(store, "missing", 3, currentChat(removed))
-      const manager = createSessionManager({ projectRoot: repo.root, executionCwd: repo.root, store })
-      const refusal = `session execution directory does not exist: ${removed}. Restore the directory to continue.`
-
-      expect(() => executionCwdFromSession({ executionCwd: removed }, "missing", repo.root)).toThrow(refusal)
-      await expect(requireSessionExecutionCwd(manager, "missing", repo.root)).rejects.toThrow(refusal)
-    } finally {
-      store.close()
-      repo.cleanup()
-    }
-  })
-
-  it("uses the canonical project root for identity-only metadata", async () => {
+  it("uses the project root for identity-only metadata without writing a directory update", async () => {
     const repo = repository("flywheel-resolver-identity-")
     const store = openProjectStore(selectStartupDirectories({ env: {}, cwd: repo.root, home: repo.home }))
     try {
@@ -352,8 +319,10 @@ describe("session execution-directory resolution", () => {
       const manager = createSessionManager({ projectRoot: repo.root, executionCwd: repo.root, store })
 
       expect((await manager.read("identity"))?.executionCwd).toBeUndefined()
-
+      const before = store.currentPosition()
       expect(await requireSessionExecutionCwd(manager, "identity", repo.root)).toBe(repo.root)
+      expect(store.currentPosition()).toBe(before)
+      expect(store.read({ aggregateId: "session:identity" }).map((event) => event.type)).toEqual(["session.created"])
     } finally {
       store.close()
       repo.cleanup()
@@ -409,24 +378,6 @@ describe("session execution-directory resolution", () => {
       const manager = createSessionManager({ projectRoot: repo.root, executionCwd: repo.root, store })
 
       await expect(requireSessionExecutionCwd(manager, "absent", repo.root)).rejects.toThrow("session absent has no durable metadata")
-    } finally {
-      store.close()
-      repo.cleanup()
-    }
-  })
-
-  it("does not append an execution-directory update fact", async () => {
-    const repo = repository("flywheel-resolver-no-write-")
-    const store = openProjectStore(selectStartupDirectories({ env: {}, cwd: repo.root, home: repo.home }))
-    try {
-      appendChatSession(store, "no-write", 3, currentChat())
-      const manager = createSessionManager({ projectRoot: repo.root, executionCwd: repo.root, store })
-      const before = store.currentPosition()
-
-      await requireSessionExecutionCwd(manager, "no-write", repo.root)
-
-      expect(store.currentPosition()).toBe(before)
-      expect(store.read({ aggregateId: "session:no-write" }).map((event) => event.type)).toEqual(["session.created"])
     } finally {
       store.close()
       repo.cleanup()

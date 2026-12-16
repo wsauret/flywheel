@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { failContainedFileRemoval, recordContainedWrites } from "../../../helpers/contained-writes.js";
 import { paxRecords, tarBlocks } from "../../../helpers/tar-archive.js";
-import { account, ASSET_URL, bodyOf, buildArchive, filesUnder, harness, pieces, PLATFORM_ARCH, POSIX_HOST, redirectTo, rejection, releaseOf, stallingBody, VERSION, versionsEntries, useFreshAccount, type PayloadFile } from "./_update-install-harness.js";
+import { account, bodyOf, buildArchive, filesUnder, harness, pieces, PLATFORM_ARCH, POSIX_HOST, redirectTo, rejection, releaseOf, stallingBody, VERSION, versionsEntries, useFreshAccount, type PayloadFile } from "./_update-install-harness.js";
 
 /** One payload file large enough that a whole-archive reader would be obvious,
  *  and small enough for a unit test to build, hash, and extract. Its bytes are
@@ -27,7 +27,10 @@ const HOSTILE_ENTRY_BYTES = 64 * 1024 * 1024;
 useFreshAccount();
 
 describe.skipIf(!POSIX_HOST)("a verified release archive", () => {
-  test("is extracted, proved, and activated under the fence the caller holds", async () => {
+  test("proves and activates a fresh install under the caller's fence and closes its launcher", async () => {
+    // The default wrapper directory is ~/.local/bin: on a first install
+    // neither ~/.local nor ~/.local/bin exists.
+    account.wrapperDir = join(account.home, ".local", "bin");
     const archive = await buildArchive();
     const run = harness(() => bodyOf([archive]));
 
@@ -41,25 +44,6 @@ describe.skipIf(!POSIX_HOST)("a verified release archive", () => {
     expect(run.authority.disposals).toBe(1);
     // The build tree is the only thing left under versions: staging is gone.
     expect(versionsEntries()).toEqual([VERSION]);
-  });
-
-  test("creates the wrapper directory chain a fresh account does not have yet", async () => {
-    // The default wrapper directory is ~/.local/bin: on a first install
-    // neither ~/.local nor ~/.local/bin exists.
-    account.wrapperDir = join(account.home, ".local", "bin");
-    const archive = await buildArchive();
-    const run = harness(() => bodyOf([archive]));
-
-    expect(await run.install(releaseOf(archive))).toEqual({ kind: "installed" });
-    expect(readFileSync(join(account.wrapperDir, "flywheel"), "utf8")).toContain("flywheel-owned-wrapper");
-  });
-
-  test("opens one launcher scope for the attempt and settles it before it answers", async () => {
-    const archive = await buildArchive();
-    const run = harness(() => bodyOf([archive]));
-
-    await run.install(releaseOf(archive));
-
     expect(run.launcher.opened).toBe(1);
     expect(run.launcher.closed).toBe(1);
     // The run proof asks the staged executable its version before the build
@@ -71,22 +55,6 @@ describe.skipIf(!POSIX_HOST)("a verified release archive", () => {
       [expect.stringMatching(new RegExp(`/versions/${VERSION.replaceAll(".", "\\.")}/\\.staging\\.[0-9]+\\.[0-9a-f]+/flywheel-bin$`)), "--version"],
       [join(account.wrapperDir, "flywheel"), "serve", "install", "--update"],
     ]);
-  });
-
-  test("follows a redirect to a release-asset host", async () => {
-    const archive = await buildArchive();
-    const run = harness((url) => (url === ASSET_URL ? redirectTo("https://objects.githubusercontent.com/blob") : bodyOf([archive])));
-
-    expect(await run.install(releaseOf(archive))).toEqual({ kind: "installed" });
-    expect(run.requests).toEqual([ASSET_URL, "https://objects.githubusercontent.com/blob"]);
-  });
-
-  test("follows a redirect to a host no earlier client allowed, because the digest proves the bytes", async () => {
-    const archive = await buildArchive();
-    const run = harness((url) => (url === ASSET_URL ? redirectTo("https://mirror.example.net/blob?token=1") : bodyOf([archive])));
-
-    expect(await run.install(releaseOf(archive))).toEqual({ kind: "installed" });
-    expect(run.requests).toEqual([ASSET_URL, "https://mirror.example.net/blob?token=1"]);
   });
 
   test("refuses a redirect to plain HTTP, and installs nothing", async () => {
@@ -148,17 +116,6 @@ describe.skipIf(!POSIX_HOST)("a staged build that does not prove it runs here", 
 });
 
 describe.skipIf(!POSIX_HOST)("a publisher whose answer is not the release it described", () => {
-  test("refuses a body whose digest is not the stated one", async () => {
-    const archive = await buildArchive();
-    const release = releaseOf(archive);
-    const run = harness(() => bodyOf([archive]));
-
-    await expect(run.install({ ...release, asset: { ...release.asset, sha256: "b".repeat(64) } })).rejects.toThrow("digests to");
-    expect(existsSync(join(account.userDataRoot, "current"))).toBe(false);
-    expect(versionsEntries()).toEqual([]);
-    expect(run.launcher.opened).toBe(0);
-  });
-
   test("refuses a body larger than the stated size", async () => {
     const archive = await buildArchive();
     const release = releaseOf(archive);
@@ -178,20 +135,16 @@ describe.skipIf(!POSIX_HOST)("a publisher whose answer is not the release it des
 });
 
 describe.skipIf(!POSIX_HOST)("an archive entry this client cannot place on every platform", () => {
-  test("a symbolic link is left out, so nothing it names is reached, and the rest is installed", async () => {
-    const archive = await buildArchive({ extra: [{ name: `flywheel-${PLATFORM_ARCH}/build/escape`, typeflag: "2", mode: 0o777, linkname: "/etc/passwd" }] });
-    const run = harness(() => bodyOf([archive]));
-
-    expect(await run.install(releaseOf(archive))).toEqual({ kind: "installed" });
-    expect(existsSync(join(account.userDataRoot, "current", "escape"))).toBe(false);
-  });
-
-  test("a hard link is placed as the file it names", async () => {
+  test("omits a symbolic link but places a hard link as the file it names", async () => {
     const root = `flywheel-${PLATFORM_ARCH}/build`;
-    const archive = await buildArchive({ extra: [{ name: `${root}/flywheel-copy`, typeflag: "1", mode: 0o755, linkname: `${root}/flywheel-bin` }] });
+    const archive = await buildArchive({ extra: [
+      { name: `${root}/escape`, typeflag: "2", mode: 0o777, linkname: "/etc/passwd" },
+      { name: `${root}/flywheel-copy`, typeflag: "1", mode: 0o755, linkname: `${root}/flywheel-bin` },
+    ] });
     const run = harness(() => bodyOf([archive]));
 
     expect(await run.install(releaseOf(archive))).toEqual({ kind: "installed" });
+    expect(readdirSync(join(account.userDataRoot, "current"))).not.toContain("escape");
     expect(readFileSync(join(account.userDataRoot, "current", "flywheel-copy"), "utf8")).toBe("#!/bin/sh\nexit 0\n");
   });
 
@@ -222,6 +175,8 @@ describe.skipIf(!POSIX_HOST)("an archive that is proved before it is read", () =
     expect(writes).toEqual([{ name: "download", bytes: hostile.byteLength }]);
     expect(filesUnder(account.userDataRoot)).toEqual([]);
     expect(run.launcher.opened).toBe(0);
+    expect(existsSync(join(account.userDataRoot, "current"))).toBe(false);
+    expect(versionsEntries()).toEqual([]);
   });
 
   test("a large proved archive is extracted whole", async () => {

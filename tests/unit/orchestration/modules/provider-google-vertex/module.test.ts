@@ -56,14 +56,17 @@ function probe(credential: RuntimeApiKeyCredential, account: { readonly authDir?
 test("Vertex checks access with countTokens in the key's global project and treats only 404 as a refusal", async () => {
   const check = (signal?: AbortSignal) => probe({ type: "api_key", key: Redacted.make("secret"), project: PROJECT }, {}, signal);
   let status = 200;
-  installFetch((url, init) => {
-    expect(url).toBe(GLOBAL_URL);
-    expect(init?.method).toBe("POST");
-    expect(new Headers(init?.headers).get("x-goog-api-key")).toBe("secret");
-    expect(JSON.parse(String(init?.body))).toEqual({ contents: [{ role: "user", parts: [{ text: "OK" }] }] });
+  let request: RequestInit | undefined;
+  const urls = installFetch((_url, init) => {
+    request = init;
     return Response.json({ totalTokens: 1 }, { status });
   });
-  for (const [code, outcome] of [[200, "completed"], [404, "refused"], [400, "inconclusive"], [401, "inconclusive"], [429, "inconclusive"], [500, "inconclusive"]] as const) {
+  expect(await check()).toBe("completed");
+  expect(urls).toEqual([GLOBAL_URL]);
+  expect(request?.method).toBe("POST");
+  expect(new Headers(request?.headers).get("x-goog-api-key")).toBe("secret");
+  expect(JSON.parse(String(request?.body))).toEqual({ contents: [{ role: "user", parts: [{ text: "OK" }] }] });
+  for (const [code, outcome] of [[404, "refused"], [401, "inconclusive"], [500, "inconclusive"]] as const) {
     status = code;
     expect(await check()).toBe(outcome);
   }

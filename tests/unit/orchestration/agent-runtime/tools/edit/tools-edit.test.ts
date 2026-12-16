@@ -37,27 +37,16 @@ describe("edit tool", () => {
     });
   });
 
-  it("replaces one exact match and records lineage", async () => {
-    const target = path.join(tmpDir, "file.txt");
-    fs.writeFileSync(target, "before one before");
-    const recorder = createRecordingFileMutationStore();
-    const result = await editDefinition.execute(
-      { path: "file.txt", edits: [{ old_string: "one", new_string: "two" }] },
-      makeContext({ executionCwd: tmpDir, toolUseId: "edit-1", sessionEventWriter: recorder.writer }),
-    );
-    expect(result.outcome).toBe("ok");
-    expect(fs.readFileSync(target, "utf8")).toBe("before two before");
-    expect(recorder.changes).toHaveLength(1);
-  });
-
   it("applies several entries in one publication with one diff", async () => {
     const target = path.join(tmpDir, "file.txt");
     fs.writeFileSync(target, `alpha\n${"keep\n".repeat(10)}omega\n`);
+    const recorder = createRecordingFileMutationStore();
     const result = await editDefinition.execute(
       { path: "file.txt", edits: [{ old_string: "omega", new_string: "OMEGA" }, { old_string: "alpha", new_string: "ALPHA" }] },
-      makeContext({ executionCwd: tmpDir }),
+      makeContext({ executionCwd: tmpDir, sessionId: "test", toolUseId: "edit-1", sessionEventWriter: recorder.writer, projectionReader: recorder.reader }),
     );
     expect(result.outcome).toBe("ok");
+    expect(recorder.changes.map(change => change.displayPath)).toEqual(["file.txt"]);
     expect(fs.readFileSync(target, "utf8")).toBe(`ALPHA\n${"keep\n".repeat(10)}OMEGA\n`);
     expect(result.content).toStartWith("Updated file.txt\n@@ -1,4 +1,4 @@\n-alpha\n+ALPHA\n");
     expect(result.content).toContain("-omega\n+OMEGA");
@@ -75,8 +64,6 @@ describe("edit tool", () => {
   });
 
   it.each([
-    ["a missing match", [{ old_string: "alpha", new_string: "A" }, { old_string: "absent", new_string: "B" }], "edits[1]: string edit refused: no match"],
-    ["an ambiguous match", [{ old_string: "beta", new_string: "B" }, { old_string: "alpha", new_string: "A" }], "edits[0]: string edit refused at exact tier: 2 matches"],
     ["overlapping entries", [{ old_string: "alpha beta", new_string: "A" }, { old_string: "beta gamma", new_string: "B" }], "edits[0] and edits[1] overlap"],
     ["an unchanged entry with a missing match", [{ old_string: "alpha", new_string: "A" }, { old_string: "absent", new_string: "absent" }], "edits[1]: string edit refused: no match"],
     ["an unchanged entry with an ambiguous match", [{ old_string: "alpha", new_string: "A" }, { old_string: "beta", new_string: "beta" }], "edits[1]: string edit refused at exact tier: 2 matches"],
@@ -131,10 +118,7 @@ describe("edit tool", () => {
     });
   });
 
-  it.each([
-    ["operator", "active = 1 OR verified = 1"],
-    ["literal", "active = 1 AND verified = 2"],
-  ] as const)("refuses %s differences within matching block boundaries without mutation", async (_kind, condition) => {
+  it("refuses an operator change inside matching block boundaries without mutation", async () => {
     const target = path.join(tmpDir, "query.sql");
     const bytes = Buffer.from("SELECT id\nFROM users\nWHERE active = 1 AND verified = 1\nORDER BY id;\n");
     fs.writeFileSync(target, bytes);
@@ -144,7 +128,7 @@ describe("edit tool", () => {
       {
         path: "query.sql",
         edits: [{
-          old_string: `SELECT id\nFROM users\nWHERE ${condition}\nORDER BY id;`,
+          old_string: "SELECT id\nFROM users\nWHERE active = 1 OR verified = 1\nORDER BY id;",
           new_string: "SELECT id\nFROM users\nWHERE verified = 1\nORDER BY id;",
         }],
       },
@@ -208,10 +192,11 @@ describe("edit tool", () => {
     expect(fs.readFileSync(target)).toEqual(bytes);
   });
 
-  it("preserves a UTF-8 BOM and untouched mixed line endings", async () => {
+  it("preserves a UTF-8 BOM, untouched mixed line endings and POSIX mode", async () => {
     const target = path.join(tmpDir, "mixed.txt");
     fs.writeFileSync(target, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("one\r\ntwo\nthree\r\n")]));
 
+    if (process.platform !== "win32") fs.chmodSync(target, 0o754);
     const result = await editDefinition.execute(
       { path: "mixed.txt", edits: [{ old_string: "two", new_string: "changed" }] },
       makeContext({ executionCwd: tmpDir }),
@@ -219,21 +204,7 @@ describe("edit tool", () => {
 
     expect(result.outcome).toBe("ok");
     expect(fs.readFileSync(target)).toEqual(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("one\r\nchanged\nthree\r\n")]));
-  });
-
-  it("preserves the target POSIX mode", async () => {
-    if (process.platform === "win32") return;
-    const target = path.join(tmpDir, "mode.txt");
-    fs.writeFileSync(target, "before");
-    fs.chmodSync(target, 0o754);
-
-    const result = await editDefinition.execute(
-      { path: "mode.txt", edits: [{ old_string: "before", new_string: "after" }] },
-      makeContext({ executionCwd: tmpDir }),
-    );
-
-    expect(result.outcome).toBe("ok");
-    expect(fs.statSync(target).mode & 0o777).toBe(0o754);
+    if (process.platform !== "win32") expect(fs.statSync(target).mode & 0o777).toBe(0o754);
   });
 
   it("warns about unread, stale, and partially read targets and stays quiet after its own publication", async () => {

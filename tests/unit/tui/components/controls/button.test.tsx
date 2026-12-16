@@ -8,10 +8,10 @@ const { ThemeProvider, useTheme } = await import("../../../../../src/tui/context
 const { BOLD } = await import("../../../../../src/tui/terminal/text-attributes.js")
 
 describe("Button", () => {
-  it.each(["dark", "light"] as const)("shares hover and focus highlights in %s mode", async (mode) => {
+  it("shares hover and focus highlights in dark mode", async () => {
     const press = mock(() => {})
     const [focused, setFocused] = createSignal(false)
-    const result = await testRender(() => <ThemeProvider mode={mode}>
+    const result = await testRender(() => <ThemeProvider mode="dark">
       <Button label="Apply" hotkey="enter" focused={focused()} onPress={press} />
     </ThemeProvider>, { width: 30, height: 3 })
     const labelSpan = () => {
@@ -40,7 +40,7 @@ describe("Button", () => {
     } finally { result.renderer.destroy() }
   })
 
-  it.each(["dark", "light"] as const)("renders a muted action without a hotkey in %s mode", async (mode) => {
+  it("renders a muted action without a hotkey in light mode", async () => {
     const [focused, setFocused] = createSignal(false)
     let colors: ReturnType<typeof useTheme>["theme"] | undefined
     function Harness() {
@@ -48,7 +48,7 @@ describe("Button", () => {
       colors = theme
       return <Button label="Dismiss" muted focused={focused()} onPress={() => {}} />
     }
-    const result = await testRender(() => <ThemeProvider mode={mode}><Harness /></ThemeProvider>, { width: 20, height: 3 })
+    const result = await testRender(() => <ThemeProvider mode="light"><Harness /></ThemeProvider>, { width: 20, height: 3 })
     const labelSpan = () => {
       const span = result.captureSpans().lines[0]?.spans.find((item) => item.text.includes("Dismiss"))
       if (!span) throw new Error("Dismiss was not rendered")

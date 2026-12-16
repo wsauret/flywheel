@@ -16,13 +16,17 @@ function call(name: string, input: ToolCall["input"] = {}): ToolCall {
 const none = new Set<string>();
 
 describe("RepetitionGuard", () => {
-  it("sends its notice in the batch where the third identical call settles", () => {
+  it("reports the third identical call, then only new repetitions until reset", () => {
     const guard = createRepetitionGuard();
     expect(guard.observeBatch([call("bash", { command: "bun run test" })], none)).toBeNull();
     expect(guard.observeBatch([call("bash", { command: "bun run test" })], none)).toBeNull();
     const notice = guard.observeBatch([call("bash", { command: "bun run test" })], none);
     expect(notice).toContain("<repetition_notice>");
     expect(notice).toContain("The same tool call has repeated 3 or more times");
+    expect(guard.observeBatch([], none)).toBeNull();
+    expect(guard.observeBatch([call("bash", { command: "bun run test" })], none)).toContain("<repetition_notice>");
+    guard.reset();
+    expect(guard.observeBatch([call("bash", { command: "bun run test" })], none)).toBeNull();
   });
 
   it("finds an ABAB cycle inside one batch", () => {
@@ -38,9 +42,8 @@ describe("RepetitionGuard", () => {
     expect(guard.observeBatch(batch, none)).toBeNull();
   });
 
-  it("does not fire for varied calls or calls that differ only in object-valued arguments", () => {
+  it("distinguishes calls by their object-valued arguments", () => {
     const guard = createRepetitionGuard();
-    expect(guard.observeBatch([call("Read", { file_path: "/a.ts" }), call("Write", { file_path: "/b.ts" }), call("Bash", { command: "ls" })], none)).toBeNull();
     expect(guard.observeBatch([
       call("edit", { ops: { path: "/a.ts", line: 1 } }),
       call("edit", { ops: { path: "/b.ts", line: 9 } }),
@@ -48,21 +51,14 @@ describe("RepetitionGuard", () => {
     ], none)).toBeNull();
   });
 
-  it("reports a pattern once, until a new call extends it", () => {
-    const guard = createRepetitionGuard();
-    expect(guard.observeBatch([call("Read", { file_path: "/foo.ts" }), call("Read", { file_path: "/foo.ts" }), call("Read", { file_path: "/foo.ts" })], none)).not.toBeNull();
-    expect(guard.observeBatch([], none)).toBeNull();
-    expect(guard.observeBatch([call("Read", { file_path: "/foo.ts" })], none)).not.toBeNull();
-  });
-
   it("leaves a parked wait out of the history and keeps a wait that found nothing to wait for", () => {
-    const parked = createRepetitionGuard();
+    const guard = createRepetitionGuard();
     for (let i = 0; i < 3; i++) {
       const wait = call("process", { action: "wait" });
-      expect(parked.observeBatch([wait], new Set([wait.id]))).toBeNull();
+      expect(guard.observeBatch([wait], new Set([wait.id]))).toBeNull();
     }
-    const empty = createRepetitionGuard();
-    const notices = Array.from({ length: 3 }, () => empty.observeBatch([call("process", { action: "wait" })], none));
+    const notices = Array.from({ length: 3 }, () => guard.observeBatch([call("process", { action: "wait" })], none));
+    expect(notices.slice(0, 2)).toEqual([null, null]);
     expect(notices.at(-1)).toContain("<repetition_notice>");
   });
 
@@ -74,13 +70,6 @@ describe("RepetitionGuard", () => {
     });
     expect(notices.slice(0, 2)).toEqual([null, null]);
     expect(notices[2]).toContain("The same tool call");
-  });
-
-  it("starts its history again at reset", () => {
-    const guard = createRepetitionGuard();
-    guard.observeBatch([call("Read", { file_path: "/foo.ts" }), call("Read", { file_path: "/foo.ts" })], none);
-    guard.reset();
-    expect(guard.observeBatch([call("Read", { file_path: "/foo.ts" })], none)).toBeNull();
   });
 });
 
@@ -100,9 +89,13 @@ describe("ObserverChain", () => {
 });
 
 describe("BudgetAwarenessObserver", () => {
-  it("names only the low limit once, again when another limit joins it, and again after reset", async () => {
-    let info = { remainingCalls: Number.POSITIVE_INFINITY, remainingTokens: 5_000 };
+  it("stays silent until a limit runs low and repeats the notice only for another low limit or after reset", async () => {
+    let info: { remainingCalls: number; remainingTokens: number } | null = null;
     const observer = createBudgetAwarenessObserver(() => info);
+    expect(await observer.onBatchSettled()).toBeNull();
+    info = { remainingCalls: 5, remainingTokens: 10_000 };
+    expect(await observer.onBatchSettled()).toBeNull();
+    info = { remainingCalls: Number.POSITIVE_INFINITY, remainingTokens: 5_000 };
     const first = await observer.onBatchSettled();
     expect(first).toContain("<workflow_budget_notice>");
     expect(first).toContain("Workflow budget running low: 5000 tokens remain. This agent can finish, but no attempt starts after the budget runs out.");
@@ -112,17 +105,14 @@ describe("BudgetAwarenessObserver", () => {
     observer.reset();
     expect(await observer.onBatchSettled()).not.toBeNull();
   });
-
-  it("does not fire when the budget is unlimited or at the boundary", async () => {
-    expect(await createBudgetAwarenessObserver(() => null).onBatchSettled()).toBeNull();
-    expect(await createBudgetAwarenessObserver(() => ({ remainingCalls: 5, remainingTokens: 100_000 })).onBatchSettled()).toBeNull();
-  });
 });
 
 describe("ContextPressureObserver", () => {
   it("fires once above 60% and not at exactly 60%", async () => {
-    expect(await createContextPressureObserver(() => 60).onBatchSettled()).toBeNull();
-    const observer = createContextPressureObserver(() => 61);
+    let percent = 60;
+    const observer = createContextPressureObserver(() => percent);
+    expect(await observer.onBatchSettled()).toBeNull();
+    percent = 61;
     expect(await observer.onBatchSettled()).toContain("Context is filling up.");
     expect(await observer.onBatchSettled()).toBeNull();
   });

@@ -81,92 +81,41 @@ describe("createKeyboardHandler", () => {
       expect(closeTab).toHaveBeenCalledWith("local")
       handleKey({ name: "tab", shift: true })
       expect(foreground()).toEqual({ kind: "session", sessionId: "durable" })
-      handleKey({ name: "2", ctrl: true })
+      const preventDefault = mock(() => {})
+      handleKey({ name: "2", ctrl: true, preventDefault })
+      expect(preventDefault).toHaveBeenCalledTimes(1)
       expect(foreground()).toEqual({ kind: "pending", key: "local" })
       expect(durableSelections).toEqual(["durable"])
       dispose()
     })
   })
 
-  it("treats double Escape as repeated chat interrupt, not exit", () => {
-    const interruptChat = mock(() => {})
-    const showToast = mock(() => {})
-    const deps = createDeps({
-      signals: {
-        interruptible: () => true,
-      },
-      chat: {
-        interruptChat,
-      },
-      showToast,
-    })
-
-    const { handleKey } = createKeyboardHandler(deps)
-
-    handleKey({ name: "escape" })
-    handleKey({ name: "escape" })
-
-    expect(interruptChat).toHaveBeenCalledTimes(2)
-    expect(showToast).not.toHaveBeenCalled()
-    expect(deps.exit).not.toHaveBeenCalled()
-  })
-
-
-  it("does not interrupt on Escape when the foreground session is idle (no running turn)", () => {
-    const interruptChat = mock(() => {})
-    const deps = createDeps({
-      chat: { interruptChat },
-    })
-
-    createKeyboardHandler(deps).handleKey({ name: "escape" })
-
-    expect(interruptChat).not.toHaveBeenCalled()
-  })
-
-  it("does nothing on Escape for an inactive chat: the tab keeps its runner, so there is nothing to leave", () => {
-    const deps = createDeps({ tabs: () => [tab("chat-1", true), tab("chat-2", false)] })
-
-    createKeyboardHandler(deps).handleKey({ name: "escape" })
-
-    expect(deps.chat.interruptChat).not.toHaveBeenCalled()
-    expect(deps.switchForeground).not.toHaveBeenCalled()
-    expect(deps.closeTab).not.toHaveBeenCalled()
-    expect(deps.showToast).not.toHaveBeenCalled()
-    expect(deps.exit).not.toHaveBeenCalled()
-  })
-
-  it("interrupts on Escape while the turn waits on background work, and not once the interrupt has settled it", () => {
-    const interruptChat = mock(() => {})
+  it("repeated Escape interrupts only while waiting on background work and never closes a tab or exits", () => {
     const [status, setStatus] = createSignal<Pick<StatusView, "activity" | "waitingOnBackgroundWork">>({ activity: "idle", waitingOnBackgroundWork: true })
     const deps = createDeps({
       signals: {
         interruptible: () => isInterruptible(status()),
       },
-      chat: { interruptChat },
+      tabs: () => [tab("chat-1", true), tab("chat-2", false)],
     })
     const { handleKey, activeEscapeMode } = createKeyboardHandler(deps)
 
     expect(activeEscapeMode()).toBe("interrupt")
     handleKey({ name: "escape" })
-    expect(interruptChat).toHaveBeenCalledTimes(1)
+    expect(deps.chat.interruptChat).toHaveBeenCalledTimes(1)
+    handleKey({ name: "escape" })
+    expect(deps.chat.interruptChat).toHaveBeenCalledTimes(2)
 
     // The interrupted park waits for the person; the subagent still runs,
     // but there is nothing left to interrupt.
     setStatus({ activity: "idle", waitingOnBackgroundWork: false })
     expect(activeEscapeMode()).toBeNull()
     handleKey({ name: "escape" })
-    expect(interruptChat).toHaveBeenCalledTimes(1)
-  })
-
-  it("ignores Escape when no mode handles it", () => {
-    const showToast = mock(() => {})
-    const deps = createDeps({ showToast })
-
-    const { handleKey } = createKeyboardHandler(deps)
     handleKey({ name: "escape" })
-    handleKey({ name: "escape" })
-
-    expect(showToast).not.toHaveBeenCalled()
+    expect(deps.chat.interruptChat).toHaveBeenCalledTimes(2)
+    expect(deps.switchForeground).not.toHaveBeenCalled()
+    expect(deps.closeTab).not.toHaveBeenCalled()
+    expect(deps.showToast).not.toHaveBeenCalled()
     expect(deps.exit).not.toHaveBeenCalled()
   })
 
@@ -183,23 +132,20 @@ describe("createKeyboardHandler", () => {
     expect(preventDefault).toHaveBeenCalledTimes(1)
   })
 
-  it("opens the find bar with Ctrl+F, preventing the textarea's move-right default", () => {
+  it("consumes Ctrl+F and lets the open find bar take Escape before the chat", () => {
     const open = mock(() => {})
     const preventDefault = mock(() => {})
+    const deps = createDeps({
+      findBar: { open, input: (event) => event.name === "escape" },
+      signals: { interruptible: () => true },
+    })
+    const { handleKey } = createKeyboardHandler(deps)
 
-    createKeyboardHandler(createDeps({ findBar: { open, input: () => false } })).handleKey({ name: "f", ctrl: true, preventDefault })
-
+    handleKey({ name: "f", ctrl: true, preventDefault })
     expect(open).toHaveBeenCalledTimes(1)
     expect(preventDefault).toHaveBeenCalledTimes(1)
-  })
-
-  it("gives the focused find bar its keys before escape interrupts the chat", () => {
-    const interruptChat = mock(() => {})
-    const deps = createDeps({ findBar: { open: mock(() => {}), input: (event) => event.name === "escape" }, signals: { interruptible: () => true }, chat: { interruptChat } })
-
-    createKeyboardHandler(deps).handleKey({ name: "escape" })
-
-    expect(interruptChat).not.toHaveBeenCalled()
+    handleKey({ name: "escape" })
+    expect(deps.chat.interruptChat).not.toHaveBeenCalled()
   })
 
   it("starts a fresh chat with Ctrl+N", () => {
@@ -227,53 +173,21 @@ describe("createKeyboardHandler", () => {
     expect(preventDefault).toHaveBeenCalledTimes(1)
   })
 
-  it("exits with Ctrl+C and prevents the focused input default", () => {
-    const preventDefault = mock(() => {})
-    const exit = mock(() => {})
-
-    createKeyboardHandler(createDeps({ exit })).handleKey({ name: "c", ctrl: true, preventDefault })
-
-    expect(preventDefault).toHaveBeenCalledTimes(1)
-    expect(exit).toHaveBeenCalledTimes(1)
-  })
-
-  it("routes output window shortcuts through the shell-level keyboard path", () => {
-    const dispatchOutputCommand = mock(() => {})
+  it("scrolls full pages by default, half pages with Ctrl, and leaves Meta to the editor", () => {
+    const dispatchOutputCommand = mock<KeyboardDeps["dispatchOutputCommand"]>(() => {})
     const preventDefault = mock(() => {})
     const deps = createDeps({ dispatchOutputCommand })
     const { handleKey } = createKeyboardHandler(deps)
 
     handleKey({ name: "pageup", preventDefault })
     handleKey({ name: "pagedown", preventDefault })
-
-    expect(dispatchOutputCommand).toHaveBeenNthCalledWith(1, "page-up")
-    expect(dispatchOutputCommand).toHaveBeenNthCalledWith(2, "page-down")
-    expect(preventDefault).toHaveBeenCalledTimes(2)
-  })
-
-  it("routes Ctrl+PageUp/PageDown to half-page scrolling", () => {
-    const dispatchOutputCommand = mock(() => {})
-    const preventDefault = mock(() => {})
-    const deps = createDeps({ dispatchOutputCommand })
-    const { handleKey } = createKeyboardHandler(deps)
-
     handleKey({ name: "pageup", ctrl: true, preventDefault })
     handleKey({ name: "pagedown", ctrl: true, preventDefault })
+    handleKey({ name: "pageup", meta: true, preventDefault })
+    handleKey({ name: "pagedown", meta: true, preventDefault })
 
-    expect(dispatchOutputCommand).toHaveBeenNthCalledWith(1, "half-page-up")
-    expect(dispatchOutputCommand).toHaveBeenNthCalledWith(2, "half-page-down")
-    expect(preventDefault).toHaveBeenCalledTimes(2)
-  })
-
-  it("does not route meta-modified page keys to output scrolling", () => {
-    const dispatchOutputCommand = mock(() => {})
-    const deps = createDeps({ dispatchOutputCommand })
-    const { handleKey } = createKeyboardHandler(deps)
-
-    handleKey({ name: "pageup", meta: true })
-    handleKey({ name: "pagedown", meta: true })
-
-    expect(dispatchOutputCommand).not.toHaveBeenCalled()
+    expect(dispatchOutputCommand.mock.calls).toEqual([["page-up"], ["page-down"], ["half-page-up"], ["half-page-down"]])
+    expect(preventDefault).toHaveBeenCalledTimes(4)
   })
 
   it("exposes prompt controls through the same keymap actions", () => {
@@ -305,23 +219,6 @@ describe("createKeyboardHandler", () => {
     expect(openSessionsModal).toHaveBeenCalledTimes(1)
   })
 
-  it("activates a tab by index with Ctrl+1..9", () => {
-    const switchForeground = mock(() => {})
-    const preventDefault = mock(() => {})
-    const deps = createDeps({
-      tabs: () => [
-        tab("chat-1", true),
-        tab("chat-2", false),
-      ],
-      switchForeground,
-    })
-
-    createKeyboardHandler(deps).handleKey({ name: "2", ctrl: true, preventDefault })
-
-    expect(switchForeground).toHaveBeenCalledWith("chat-2")
-    expect(preventDefault).toHaveBeenCalledTimes(1)
-  })
-
   it("consults user keybinding overrides: remapped chord fires, old chord is inert", () => {
     const openCommandPalette = mock(() => {})
     const preventDefault = mock(() => {})
@@ -332,6 +229,8 @@ describe("createKeyboardHandler", () => {
 
     const { handleKey } = createKeyboardHandler(deps)
     handleKey({ name: "g", ctrl: true, preventDefault })
+    expect(openCommandPalette).toHaveBeenCalledTimes(1)
+    expect(preventDefault).toHaveBeenCalledTimes(1)
     handleKey({ name: "p", ctrl: true, preventDefault })
 
     expect(openCommandPalette).toHaveBeenCalledTimes(1)
@@ -383,42 +282,26 @@ describe("createKeyboardHandler", () => {
   })
 
   it("leaves keyboard ownership with the question dock while a question is pending", () => {
-    const interruptChat = mock(() => {})
-    const startNewChat = mock(async () => {})
-    const openSessionsModal = mock(() => {})
-    const switchForeground = mock(() => {})
-    // Mirrors QuestionDock's registration (question-dock.tsx) instead of the
-    // old pendingQuestion() short-circuit: the form's own handler now owns
-    // the keystroke, exactly like a modal stack entry would.
     const handleQuestionKey = mock(() => true)
     const questionInput = createQuestionInputRegistry()
     questionInput.register({ onKey: handleQuestionKey, onPaste: () => {} })
     const deps = createDeps({
-      tabs: () => [
-        tab("chat-1", true),
-        tab("chat-2", false),
-      ],
-      chat: {
-        interruptChat,
-      },
-      startNewChat,
-      openSessionsModal,
-      switchForeground,
+      signals: { interruptible: () => true },
+      tabs: () => [tab("chat-1", true), tab("chat-2", false)],
       questionInput,
     })
-
     const { handleKey } = createKeyboardHandler(deps)
 
     handleKey({ name: "escape" })
     handleKey({ name: "tab" })
     handleKey({ name: "n", ctrl: true })
-    handleKey({ name: "b", ctrl: true })
+    handleKey({ name: "s", ctrl: true })
 
     expect(handleQuestionKey).toHaveBeenCalledTimes(4)
-    expect(interruptChat).not.toHaveBeenCalled()
-    expect(switchForeground).not.toHaveBeenCalled()
-    expect(startNewChat).not.toHaveBeenCalled()
-    expect(openSessionsModal).not.toHaveBeenCalled()
+    expect(deps.chat.interruptChat).not.toHaveBeenCalled()
+    expect(deps.switchForeground).not.toHaveBeenCalled()
+    expect(deps.startNewChat).not.toHaveBeenCalled()
+    expect(deps.openSessionsModal).not.toHaveBeenCalled()
   })
 
   it("gives a real modal precedence over a pending question underneath it", () => {
@@ -462,7 +345,9 @@ describe("createKeyboardHandler", () => {
       expect(exit).not.toHaveBeenCalled()
 
       overlay.viewer.pop()
-      handleKey({ name: "c", ctrl: true })
+      const preventDefault = mock(() => {})
+      handleKey({ name: "c", ctrl: true, preventDefault })
+      expect(preventDefault).toHaveBeenCalledTimes(1)
       expect(exit).toHaveBeenCalledTimes(1)
       dispose()
     })

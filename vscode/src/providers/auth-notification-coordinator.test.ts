@@ -54,14 +54,8 @@ function scriptedConnection(handlers: {
   return { onLane: handlers.onLane, subscribe: handlers.subscribe, query, dispatch }
 }
 
-function withoutPendingReview(snapshot: RuntimeAuthStatusSnapshotResult): RuntimeAuthStatusSnapshotResult {
-  const consent = snapshot.auth.subscriptionSpendConsent
-  if (consent.kind !== "available") throw new Error("expected available consent fixture")
-  return { ...snapshot, auth: { ...snapshot.auth, subscriptionSpendConsent: { ...consent, accounts: [] } } }
-}
-
 function episode(id: string, action: ProjectNotificationEpisode["action"], createdAt = 1): ProjectNotificationEpisode {
-  return { id, sourceId: `${id}-source`, title: `Notice ${id}`, message: "Something needs attention.", severity: "warning", action, createdAt, expiresAt: Date.now() + 10_000 }
+  return { id, sourceId: `${id}-source`, title: `Notice ${id}`, message: "Something needs attention.", severity: "warning", action, createdAt, expiresAt: Number.MAX_SAFE_INTEGER }
 }
 
 function harness(
@@ -137,33 +131,27 @@ describe("VS Code auth and notification coordinator", () => {
     const targeted = { ...complete, auth: { ...complete.auth, subscriptionSpendConsent: { ...consent, accounts: consent.accounts.map((account) => ({ ...account, modes: account.modes.map((mode) => ({ ...mode, decision: "accepted" as const })) })) } } }
     const run = harness(targeted)
     run.openLane()
-    await Promise.resolve(); await Promise.resolve()
+    await new Promise<void>((resolve) => { setImmediate(resolve) })
     run.setBusy(false)
-    run.emit({ type: "patch", patch: { cursor: { scope: "workspace", domain: "project_notifications" }, prevPosition: 20, position: 21, payload: { kind: "project_notifications.raised", episode: { id: "episode", sourceId: "source", title: "Review", message: "Paid use changed", severity: "warning", action: { kind: "open-auth", providerId: "chatgpt", accountCorrelationId: "account", envelopeId: "paid" }, createdAt: 1, expiresAt: Date.now() + 10_000 } } } })
+    run.emit({ type: "patch", patch: { cursor: { scope: "workspace", domain: "project_notifications" }, prevPosition: 20, position: 21, payload: { kind: "project_notifications.raised", episode: episode("episode", { kind: "open-auth", providerId: "chatgpt", accountCorrelationId: "account", envelopeId: "paid" }) } } })
     await new Promise<void>((resolve) => { setImmediate(resolve) })
     assert.deepEqual(run.opened, [{ type: "openSheet", sheet: "providers", focus: { kind: "review-paid-use", providerId: "chatgpt", accountCorrelationId: "account", envelopeId: "paid" } }])
-    assert.deepEqual(run.mutations, [{ type: "project_notifications.dismiss", sourceId: "source", episodeId: "episode" }])
+    assert.deepEqual(run.mutations, [{ type: "project_notifications.dismiss", sourceId: "episode-source", episodeId: "episode" }])
     run.coordinator.dispose()
   })
 
-  test("does not open or dismiss a missing targeted auth account", async () => {
-    const run = harness(withoutPendingReview(authSnapshot(10)), { snapshotPosition: 20, notifications: [{ id: "episode", sourceId: "source", title: "Review", message: "Paid use changed", severity: "warning", action: { kind: "open-auth", providerId: "chatgpt", accountCorrelationId: "replaced" }, createdAt: 1, expiresAt: Date.now() + 10_000 }] })
+  test("opens and dismisses only the provider notice when the targeted account is missing", async (t) => {
+    const run = harness(authSnapshot(10), { snapshotPosition: 20, notifications: [
+      episode("absent", { kind: "open-auth-provider", providerId: "google_api" }, 2),
+      episode("stale", { kind: "open-auth", providerId: "chatgpt", accountCorrelationId: "replaced", envelopeId: "paid" }),
+    ] })
+    t.after(() => run.coordinator.dispose())
     run.setBusy(false)
     run.openLane()
     await new Promise<void>((resolve) => { setImmediate(resolve) })
-    assert.deepEqual(run.opened, [])
-    assert.deepEqual(run.toasts, [])
-    assert.deepEqual(run.mutations, [])
-    run.coordinator.dispose()
-  })
-
-  test("opens a provider notice at its provider, as the client's own list does", async () => {
-    const run = harness(authSnapshot(10), { snapshotPosition: 20, notifications: [episode("absent", { kind: "open-auth-provider", providerId: "google_api" })] })
-    run.setBusy(false)
-    run.openLane()
-    await new Promise<void>((resolve) => { setImmediate(resolve) })
+    assert.deepEqual(run.toasts.map((toast) => toast.action), ["Open provider"])
     assert.deepEqual(run.opened, [{ type: "openSheet", sheet: "providers", focus: { kind: "focus-provider", providerId: "google_api" } }])
-    run.coordinator.dispose()
+    assert.deepEqual(run.mutations, [{ type: "project_notifications.dismiss", sourceId: "absent-source", episodeId: "absent" }])
   })
 
   test("an unanswered notice holds back neither later events nor a later notice", async () => {
@@ -181,9 +169,9 @@ describe("VS Code auth and notification coordinator", () => {
 
   test("presents every unresolved notice at once, oldest first", async () => {
     const run = harness(authSnapshot(10), { snapshotPosition: 20, notifications: [
-      episode("newer", { kind: "open-auth" }),
-      { ...episode("resolved", { kind: "open-settings" }), resolvedAt: 3 },
-      episode("notice", undefined),
+      episode("newer", { kind: "open-auth" }, 4),
+      { ...episode("resolved", { kind: "open-settings" }, 3), resolvedAt: 3 },
+      episode("notice", undefined, 2),
       episode("older", { kind: "open-settings" }),
     ] }, async () => false)
     run.setBusy(false)
@@ -200,10 +188,7 @@ describe("VS Code auth and notification coordinator", () => {
       text: "Notice auth: Something needs attention. Raised Oct 6, 09:05.",
       action: "Open providers",
     })
-    assert.equal(notificationToast(episode("settings", { kind: "open-settings" }, raised), raised).action, "Open settings")
-    assert.equal(notificationToast(episode("provider", { kind: "open-auth-provider", providerId: "google_api" }, raised), raised).action, "Open provider")
-    const { action: _action, ...notice } = episode("notice", { kind: "open-settings" }, raised)
-    assert.deepEqual(notificationToast(notice, raised), {
+    assert.deepEqual(notificationToast(episode("notice", undefined, raised), raised), {
       text: "Notice notice: Something needs attention. Raised Oct 6, 09:05.",
     })
   })

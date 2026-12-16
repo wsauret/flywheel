@@ -196,18 +196,11 @@ describe("sending a profile to a paired machine", () => {
     expect(remote.sent.map((mutation) => mutation.type)).toEqual(["auth.profile.select", "auth.login", "auth.login", "auth.login.cancel"])
   })
 
-  test("with no person at the terminal, reports nothing done as a failure when every sign-in waits for a person", async () => {
-    const remote = fakeRuntime({ profiles: [{ id: "default", displayName: "Default" }, { id: "work", displayName: "Work" }], providers: [provider("chatgpt", "ChatGPT", 0)] })
-    const { io } = terminal([], false)
-    const providers: ProfileProvider[] = [{ providerId: "chatgpt", displayName: "ChatGPT", credential: { kind: "sign-in" } }]
-    expect(await sendProfile(remote.runtime, { displayName: "Work", providers, models: noModels }, { machine: "box", project: "tool" }, io)).toBe(false)
-  })
-
-  test("with no person at the terminal, cancels a device-code sign-in that asks to replace an account, and reads no answer", async () => {
+  test("without a terminal, cancels account replacement and reports failure when no sign-in can finish", async () => {
     const remote = fakeRuntime({ profiles: [{ id: "default", displayName: "Default" }, { id: "work", displayName: "Work" }], providers: [provider("copilot", "GitHub Copilot", 0)], deviceCodeConfirmation: "Replace the free-plan account?" })
     const { io, printed } = terminal(["yes"], false)
     const providers: ProfileProvider[] = [{ providerId: "copilot", displayName: "GitHub Copilot", credential: { kind: "sign-in" } }]
-    await sendProfile(remote.runtime, { displayName: "Work", providers, models: noModels }, { machine: "box", project: "tool" }, io)
+    expect(await sendProfile(remote.runtime, { displayName: "Work", providers, models: noModels }, { machine: "box", project: "tool" }, io)).toBe(false)
     expect(printed).toEqual([
       "Work is now the default profile on box.",
       `GitHub Copilot: open ${AUTHORIZE} and enter the code ABCD-1234.`,

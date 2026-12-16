@@ -44,11 +44,6 @@ describe("useSettingsModal controls", () => {
       expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", setting: { id: "diffColors", expected: { kind: "value", value: "theme" }, desired: "standard" } })
       expect(settings.values.diffColors).toBe("standard")
 
-      activate(modal, "show-thinking")
-      expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", setting: { id: "showThinking", expected: { kind: "value", value: true }, desired: false } })
-      expect(settings.values.showThinking).toBe(false)
-
-
       activate(modal, "compatible-rendering")
       expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", setting: { id: "compatibleRendering", expected: { kind: "value", value: "auto" }, desired: "on" } })
       activate(modal, "compatible-rendering")
@@ -59,7 +54,7 @@ describe("useSettingsModal controls", () => {
     })
   })
 
-  it("shows every boolean setting as a YES or NO cycle", () => {
+  it("shows binary controls as YES or NO cycles", () => {
     clearMocks()
     createRoot((dispose) => {
       const { modal } = createModal({ initialUpdateAutoInstall: true })
@@ -69,30 +64,6 @@ describe("useSettingsModal controls", () => {
         expect(rowOf(modal, id).kind).toBe("cycle")
         expect(["YES", "NO"]).toContain(valueOf(modal, id))
       }
-      dispose()
-    })
-  })
-
-  it("shows Theme as a picker carrying the theme in effect", () => {
-    clearMocks()
-    createRoot((dispose) => {
-      const { modal } = createModal()
-      modal.openSettingsModal()
-
-      expect(rowOf(modal, "theme").kind).toBe("picker")
-      expect(valueOf(modal, "theme")).toBe("flywheel")
-      dispose()
-    })
-  })
-
-  it("shows a compact font status label on the font action row", () => {
-    clearMocks()
-    createRoot((dispose) => {
-      const { modal } = createModal()
-      modal.openSettingsModal()
-
-      expect(rowOf(modal, "font").kind).toBe("action")
-      expect(valueOf(modal, "font")).toBe("Not installed")
       dispose()
     })
   })
@@ -151,10 +122,9 @@ describe("useSettingsModal controls", () => {
     })
   })
   it.each([
-    ["auto-delete-session-days", "14"],
-    ["proactive-compaction-threshold", "300000"],
-    [COPILOT_CAP_ROW_ID, "4100"],
-  ])("shows a pending %s write in the editor and after leaving", async (id, value) => {
+    ["auto-delete-session-days", "14", "Off"],
+    [COPILOT_CAP_ROW_ID, "4100", "3,900"],
+  ])("shows a pending %s write in the editor and after leaving", async (id, value, saved) => {
     await createRoot(async (dispose) => {
       const { modal, modals, configDispatch, showToast } = createModal()
       const pending = Promise.withResolvers<never>()
@@ -166,12 +136,15 @@ describe("useSettingsModal controls", () => {
       expect(modal.settingsView()).toMatchObject({ kind: "edit", saving: true })
       modals.input({ name: "tab" })
       expect(modal.settingsView().kind).toBe("list")
-      const view = modal.settingsView()
-      const row = view.kind === "list" ? view.rows.find((candidate) => candidate.kind === "edit" && candidate.id === id) : undefined
-      expect(row?.kind === "edit" ? row.value() : undefined).toBe("Saving...")
+      const displayedValue = () => {
+        const view = modal.settingsView()
+        const row = view.kind === "list" ? view.rows.find((candidate) => candidate.id === id) : undefined
+        return row?.kind === "edit" ? row.value() : undefined
+      }
+      expect(displayedValue()).toBe("Saving...")
       pending.reject(new Error("disk unavailable"))
       await flush()
-      expect(valueOf(modal, id)).not.toBe("Saving...")
+      expect(displayedValue()).toBe(saved)
       expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ variant: "error", message: expect.stringContaining("disk unavailable") }))
       dispose()
     })
@@ -188,16 +161,12 @@ describe("useSettingsModal controls", () => {
       dispose()
     })
   })
-  it.each([
-    ["auto-delete-session-days", "14"],
-    ["proactive-compaction-threshold", "300000"],
-    [COPILOT_CAP_ROW_ID, "4100"],
-  ])("reports a numeric write rejection after close: %s", async (id, value) => {
+  it("reports a rejected threshold write after the modal closes", async () => {
     await createRoot(async (dispose) => {
       const { modal, modals, configDispatch, showToast } = createModal()
       modal.openSettingsModal()
-      activate(modal, id)
-      modals.paste(value)
+      activate(modal, "proactive-compaction-threshold")
+      modals.paste("300000")
       configDispatch.mockRejectedValueOnce(new Error("disk unavailable"))
       modal.closeSettingsModal()
       await flush()
@@ -205,7 +174,7 @@ describe("useSettingsModal controls", () => {
       dispose()
     })
   })
-  it("edits proactive compaction threshold", async () => {
+  it("regroups and saves a compaction threshold, then disables it with zero", async () => {
     clearMocks()
     await createRoot(async (dispose) => {
       const { modal, modals, settings, configDispatch } = createModal()
@@ -215,13 +184,10 @@ describe("useSettingsModal controls", () => {
       expect(valueOf(modal, "proactive-compaction-threshold")).toBe("500k")
 
       activate(modal, "proactive-compaction-threshold")
-      const emptyEditView = modal.settingsView()
-      expect(emptyEditView.kind).toBe("edit")
-      if (emptyEditView.kind === "edit") expect(emptyEditView.current).toBe("500,000")
-
-      modals.paste("1,000,000")
-      const draftedEditView = modal.settingsView()
-      if (draftedEditView.kind === "edit") expect(draftedEditView.presentation.value).toBe("1,000,000")
+      expect(modal.settingsView()).toMatchObject({ kind: "edit", current: "500,000" })
+      modals.paste("100,000")
+      modals.input({ name: "0", raw: "0" })
+      expect(modal.settingsView()).toMatchObject({ kind: "edit", presentation: { value: "1,000,000" } })
       modals.input({ name: "return" })
 
       expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", setting: { id: "proactiveCompactionThreshold", expected: { kind: "value", value: 500_000 }, desired: 1_000_000 } })
@@ -229,48 +195,48 @@ describe("useSettingsModal controls", () => {
       expect(settings.values.proactiveCompactionThreshold).toBe(1_000_000)
       expect(modal.settingsView().kind).toBe("list")
       expect(valueOf(modal, "proactive-compaction-threshold")).toBe("1M")
+
+      activate(modal, "proactive-compaction-threshold")
+      modals.paste("0")
+      modals.input({ name: "return" })
+
+      expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", setting: { id: "proactiveCompactionThreshold", expected: { kind: "value", value: 1_000_000 }, desired: 0 } })
+      expect(settings.values.proactiveCompactionThreshold).toBe(0)
+      expect(valueOf(modal, "proactive-compaction-threshold")).toBe("None")
       dispose()
     })
   })
 
-  it("shows and edits a provider module's numeric setting from its declaration", () => {
+  it("reveals the enabled provider cap, edits it, disables it and refuses an out-of-bounds draft", async () => {
     clearMocks()
-    createRoot((dispose) => {
-      const { modal, modals, settings, configDispatch } = createModal()
+    await createRoot(async (dispose) => {
+      const runtime = moduleRuntime({ capabilities: MODULE_IDS.filter((id) => id !== "provider-github-copilot") })
+      const { modal, modals, settings, configDispatch } = createModal({ runtime })
       modal.openSettingsModal()
-
+      expect(() => rowOf(modal, COPILOT_CAP_ROW_ID)).toThrow("Missing settings row")
+      runtime.replace(MODULE_IDS)
       expect(valueOf(modal, COPILOT_CAP_ROW_ID)).toBe("3,900")
       activate(modal, COPILOT_CAP_ROW_ID)
-      for (let index = 0; index < 5; index++) modals.input({ name: "backspace" })
       modals.paste("4100")
       modals.input({ name: "return" })
 
+      await flush()
       expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", target: { kind: "profile", profileId: "default" }, setting: { id: "provider", providerId: "github_copilot", key: "monthly_credit_cap", expected: { kind: "value", value: 3900 }, desired: 4100 } })
       expect(settings.profileProviderSetting("default", COPILOT_CAP)).toBe(4100)
-      dispose()
-    })
-  })
-
-  it("reads the declared off value as None and refuses a value outside the declared bounds", () => {
-    clearMocks()
-    createRoot((dispose) => {
-      const { modal, modals, configDispatch } = createModal({ initialCopilotMonthlyCreditCap: 0 })
-      modal.openSettingsModal()
+      activate(modal, COPILOT_CAP_ROW_ID)
+      modals.paste("0")
+      modals.input({ name: "return" })
+      await flush()
+      expect(configDispatch).toHaveBeenCalledTimes(2)
+      expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", target: { kind: "profile", profileId: "default" }, setting: { id: "provider", providerId: "github_copilot", key: "monthly_credit_cap", expected: { kind: "value", value: 4100 }, desired: 0 } })
+      expect(settings.profileProviderSetting("default", COPILOT_CAP)).toBe(0)
       expect(valueOf(modal, COPILOT_CAP_ROW_ID)).toBe("None")
+
       activate(modal, COPILOT_CAP_ROW_ID)
       modals.paste("2000000")
       modals.input({ name: "return" })
-      expect(configDispatch).not.toHaveBeenCalled()
+      expect(configDispatch).toHaveBeenCalledTimes(2)
       expect(modal.settingsView().kind).toBe("edit")
-      dispose()
-    })
-  })
-
-  it("hides a provider setting while its module is off", () => {
-    createRoot((dispose) => {
-      const { modal } = createModal({ runtime: moduleRuntime({ capabilities: MODULE_IDS.filter((id) => id !== "provider-github-copilot") }) })
-      modal.openSettingsModal()
-      expect(() => rowOf(modal, COPILOT_CAP_ROW_ID)).toThrow("Missing settings row")
       dispose()
     })
   })
@@ -290,24 +256,6 @@ describe("useSettingsModal controls", () => {
       expect(configDispatch).toHaveBeenCalledWith({ type: "config.mutate", target: { kind: "profile", profileId: "default" }, setting: { id: "provider", providerId: "github_copilot", key: "monthly_credit_cap", expected: { kind: "value", value: 12 }, desired: 42 } })
       expect(modal.settingsView().kind).toBe("list")
       expect(valueOf(modal, COPILOT_CAP_ROW_ID)).toBe("88")
-      dispose()
-    })
-  })
-
-  it("groups typed proactive compaction threshold digits while keeping the draft numeric", () => {
-    clearMocks()
-    createRoot((dispose) => {
-      const { modal, modals, settings, configDispatch } = createModal()
-      modal.openSettingsModal()
-
-      activate(modal, "proactive-compaction-threshold")
-      for (const digit of "1000000") modals.input({ name: digit, raw: digit })
-      const draftedEditView = modal.settingsView()
-      if (draftedEditView.kind === "edit") expect(draftedEditView.presentation.value).toBe("1,000,000")
-      modals.input({ name: "return" })
-
-      expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", setting: { id: "proactiveCompactionThreshold", expected: { kind: "value", value: 500_000 }, desired: 1_000_000 } })
-      expect(settings.values.proactiveCompactionThreshold).toBe(1_000_000)
       dispose()
     })
   })
@@ -346,29 +294,14 @@ describe("useSettingsModal controls", () => {
     })
   })
 
-  it("accepts 0 to disable proactive compaction and renders the value as None", () => {
-    clearMocks()
-    createRoot((dispose) => {
-      const { modal, modals, settings, configDispatch } = createModal()
-      modal.openSettingsModal()
-
-      activate(modal, "proactive-compaction-threshold")
-      modals.paste("0")
-      modals.input({ name: "return" })
-
-      expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", setting: { id: "proactiveCompactionThreshold", expected: { kind: "value", value: 500_000 }, desired: 0 } })
-      expect(settings.values.proactiveCompactionThreshold).toBe(0)
-      expect(valueOf(modal, "proactive-compaction-threshold")).toBe("None")
-      dispose()
-    })
-  })
-
   it("keeps settings open under the picker and navigation rows", () => {
     clearMocks()
     createRoot((dispose) => {
       const { modal, modals, openThemeModal, openAuthModal, openModelsModal, openSessionsModal } = createModal()
 
       modal.openSettingsModal()
+      expect(rowOf(modal, "theme").kind).toBe("picker")
+      expect(valueOf(modal, "theme")).toBe("flywheel")
       activate(modal, "theme")
       // Tree children push above the settings entry; the row callback itself
       // leaves this stack untouched.

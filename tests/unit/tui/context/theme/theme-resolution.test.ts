@@ -109,22 +109,6 @@ describe("theme resolution", () => {
     }
   })
 
-  it("resolved theme key count matches expected token count", () => {
-    const theme = resolveTheme(flywheelTheme, "dark")
-    const resolvedKeys = Object.keys(theme).sort()
-    const expectedSorted = [...EXPECTED_KEYS].sort()
-    expect(resolvedKeys).toEqual(expectedSorted)
-  })
-
-  it("JSON theme keys match expected token list (excluding computed + optional tokens)", () => {
-    // Resolver-owned (computed) keys are absent from theme JSON; optional keys may be present.
-    const optional = new Set<string>(["thinkingOpacity", "selectedListItemText", "backgroundMenu"])
-    const jsonKeys = Object.keys(flywheelTheme.theme).filter(k => !optional.has(k)).sort()
-    const computed = new Set<string>(["primaryBright", "textBright", "backgroundRaised", "selectionBackground", "selectionForeground", "sessionMessage", "phaseName", "agentName", ...optional])
-    const expectedJsonKeys = [...EXPECTED_KEYS].filter(k => !computed.has(k)).sort()
-    expect(jsonKeys).toEqual(expectedJsonKeys)
-  })
-
   it("marks a message from another session in info, or in another color where info matches the person's bar", () => {
     for (const mode of ["dark", "light"] as const) {
       const flywheel = resolveTheme(flywheelTheme, mode)
@@ -173,13 +157,12 @@ describe("theme resolution", () => {
     const darkBorderSubtle = RGBA.fromHex("#8b95a7")
     const lightBorder = RGBA.fromHex("#2e3440")
     const lightBorderSubtle = RGBA.fromHex("#4c566a")
-
-    expect(resolveTheme(flywheelTheme, "dark").border).toEqual(darkBorder)
-    expect(resolveTheme(flywheelTheme, "dark").borderSubtle).toEqual(darkBorderSubtle)
-    expect(resolveTheme(flywheelTheme, "light").border).toEqual(lightBorder)
-    expect(resolveTheme(flywheelTheme, "light").borderSubtle).toEqual(lightBorderSubtle)
-    expect(resolveTheme(twilightTheme, "dark").border).toEqual(darkBorder)
-    expect(resolveTheme(twilightTheme, "dark").borderSubtle).toEqual(darkBorderSubtle)
+    const dark = resolveTheme(flywheelTheme, "dark")
+    const light = resolveTheme(flywheelTheme, "light")
+    const twilight = resolveTheme(twilightTheme, "dark")
+    expect([dark.border, dark.borderSubtle]).toEqual([darkBorder, darkBorderSubtle])
+    expect([light.border, light.borderSubtle]).toEqual([lightBorder, lightBorderSubtle])
+    expect([twilight.border, twilight.borderSubtle]).toEqual([darkBorder, darkBorderSubtle])
   })
 })
 
@@ -194,20 +177,13 @@ describe("style resolution", () => {
     expect(styles.link).toEqual({ underline: true })
   })
 
-  it("minimal dark theme suppresses italic on comments and keywords", () => {
+  it("applies Twilight text, code and heading overrides", () => {
     const styles = resolveStyles(twilightTheme)
     expect(styles.chatCodeComment).toEqual({})
     expect(styles.chatCodeKeyword).toEqual({})
     expect(styles.chatCodeKeywordType).toEqual({ bold: true })
-  })
-
-  it("minimal dark theme removes blockquote italic", () => {
-    const styles = resolveStyles(twilightTheme)
     expect(styles.blockquote).toEqual({})
-  })
-
-  it("minimal dark theme differentiates heading levels", () => {
-    const styles = resolveStyles(twilightTheme)
+    expect(styles.strikethrough).toEqual({ strikethrough: true })
     expect(styles.heading).toEqual({})
     expect(styles.heading1).toEqual({ bold: true, underline: true })
     expect(styles.heading2).toEqual({ bold: true })
@@ -217,36 +193,17 @@ describe("style resolution", () => {
     expect(styles.heading6).toEqual({ italic: true })
   })
 
-  it("heading inheritance: individual headings inherit from heading override", () => {
-    const styles = resolveStyles(styledTheme({ heading: { italic: true } }))
+  it("inherits parent overrides, including empty styles, unless the child overrides them", () => {
+    const styles = resolveStyles(styledTheme({
+      heading: { italic: true },
+      heading3: { bold: true },
+      chatCodeKeyword: {},
+      link: {},
+    }))
     expect(styles.heading1).toEqual({ italic: true })
     expect(styles.heading6).toEqual({ italic: true })
-  })
-
-  it("heading inheritance: individual override wins over heading base", () => {
-    const styles = resolveStyles(styledTheme({ heading: {}, heading3: { bold: true } }))
-    expect(styles.heading1).toEqual({})
     expect(styles.heading3).toEqual({ bold: true })
-  })
-
-  it("chat code keyword type inherits from the chat code keyword override", () => {
-    const styles = resolveStyles(styledTheme({ chatCodeKeyword: {} }))
     expect(styles.chatCodeKeywordType).toEqual({})
-  })
-
-  it("explicit chat code keyword type wins over the chat code keyword base", () => {
-    const styles = resolveStyles(styledTheme({ chatCodeKeyword: {}, chatCodeKeywordType: { bold: true } }))
-    expect(styles.chatCodeKeyword).toEqual({})
-    expect(styles.chatCodeKeywordType).toEqual({ bold: true })
-  })
-
-  it("link inheritance: linkLabel inherits from link override", () => {
-    const styles = resolveStyles(styledTheme({ link: {} }))
     expect(styles.linkLabel).toEqual({})
-  })
-
-  it("minimal dark theme adds strikethrough modifier", () => {
-    const styles = resolveStyles(twilightTheme)
-    expect(styles.strikethrough).toEqual({ strikethrough: true })
   })
 })

@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import type { PreparedPackage } from "../../../../../../src/orchestration/agent-runtime/request/module-services/review-types.js";
-import { decodeSkillCorpusCleanupResponse } from "../../../../../../src/orchestration/modules/learning/maintenance/skill-corpus-cleanup-classifier.js";
 import { classifySkillCorpusCleanupWork } from "../../../../../../src/orchestration/modules/learning/maintenance/skill-corpus-cleanup-work.js";
 
 function work(id: string) {
@@ -18,29 +17,25 @@ function work(id: string) {
 }
 
 describe("classifySkillCorpusCleanupWork", () => {
-  test("returns each output in request order", async () => {
-    const result = await classifySkillCorpusCleanupWork([work("a"), work("b"), work("c")], async (request) => request.corePackageId);
-
-    expect(result).toEqual(["core-a", "core-b", "core-c"]);
-  });
-
-  test("limits concurrent child requests", async () => {
-    let active = 0;
-    let maximum = 0;
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => { release = resolve; });
-    const running = classifySkillCorpusCleanupWork([work("a"), work("b"), work("c"), work("d")], async () => {
-      active += 1;
-      maximum = Math.max(maximum, active);
-      await gate;
-      active -= 1;
-      return "done";
+  test("keeps two requests active and returns results in request order despite a slow first child", async () => {
+    const first = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
+    const thirdStarted = Promise.withResolvers<void>();
+    const started: string[] = [];
+    const running = classifySkillCorpusCleanupWork([work("a"), work("b"), work("c")], async (request) => {
+      started.push(request.corePackageId);
+      if (request.corePackageId === "core-a") await first.promise;
+      if (request.corePackageId === "core-b") await second.promise;
+      if (request.corePackageId === "core-c") thirdStarted.resolve();
+      return request.corePackageId;
     });
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(maximum).toBe(2);
-    release();
-    expect(await running).toEqual(["done", "done", "done", "done"]);
+
+    expect(started).toEqual(["core-a", "core-b"]);
+    second.resolve();
+    await thirdStarted.promise;
+    expect(started).toEqual(["core-a", "core-b", "core-c"]);
+    first.resolve();
+    expect(await running).toEqual(["core-a", "core-b", "core-c"]);
   });
 
   test("does not dequeue new work after a sibling rejects and rejects only after active work settles", async () => {
@@ -67,18 +62,6 @@ describe("classifySkillCorpusCleanupWork", () => {
     expect(rejected).toBe(false);
     releaseSibling();
     await expect(observed).rejects.toThrow("rejected");
-    expect(started).toEqual(["core-a", "core-b"]);
-  });
-
-  test.each([undefined, "not-json"])("does not start queued work after strict decoding rejects %p", async (output) => {
-    const started: string[] = [];
-    const running = classifySkillCorpusCleanupWork([work("a"), work("b"), work("c")], async (request) => {
-      started.push(request.corePackageId);
-      if (!decodeSkillCorpusCleanupResponse(request, output)) throw new Error("invalid cleanup output");
-      return output;
-    });
-
-    await expect(running).rejects.toThrow("invalid cleanup output");
     expect(started).toEqual(["core-a", "core-b"]);
   });
 });

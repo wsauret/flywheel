@@ -108,8 +108,9 @@ describe("whether the engine holds a token for a login, found without reading a 
   test("on Linux, and on Windows unless the login enabled Credential Manager, the credentials file is the only store", async () => {
     const { run, asked } = securityRunner(0);
     const probe = (platform: NodeJS.Platform) => ({ platform, account, run, keychainUnlocked: unlocked });
-    expect(await loginToken(loginFolder(), probe("linux"))).toEqual({ kind: "absent" });
-    expect(await loginToken(loginFolder(), probe("win32"))).toEqual({ kind: "absent" });
+    const configDir = loginFolder();
+    expect(await loginToken(configDir, probe("linux"))).toEqual({ kind: "absent" });
+    expect(await loginToken(configDir, probe("win32"))).toEqual({ kind: "absent" });
     expect(await loginToken(loginFolder({ cachedGrowthBookFeatures: { tengu_windows_credman: true } }), probe("win32")))
       .toEqual({ kind: "unchecked", reason: "the engine can keep it in Windows Credential Manager, which Flywheel does not search" });
     expect(asked).toEqual([]);

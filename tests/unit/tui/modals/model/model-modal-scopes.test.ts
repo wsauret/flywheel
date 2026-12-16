@@ -8,11 +8,7 @@ import type { ModelModalState } from "../../../../../src/tui/modals/model/model-
 import { authStatusCursor, type RuntimeAuthStatusScope, type RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import { SUBSCRIPTION_SPEND_DETECTION_FAILURE_MESSAGE } from "../../../../../src/protocol/auth/subscription-spend-consent-protocol-types.js"
 import { useModelModal } from "../../../../../src/tui/hooks/overlays/modals/model/use-model-modal.js"
-import {
-  scopeChromeColor,
-  scopeContextLine,
-  scopeSaveToast,
-} from "../../../../../src/tui/modals/model/model-modal-scope.js"
+import { scopeChromeColor } from "../../../../../src/tui/modals/model/model-modal-scope.js"
 import { fakeRow, theme } from "./_model-modal-fixtures"
 import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 import { runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
@@ -41,7 +37,6 @@ interface ModalOptions {
   workflowAgent?: boolean
   /** The foreground chat's title. */
   title?: string
-  effort?: "high" | null
   failSessionSave?: boolean
   modelCurrent?: boolean
   modelOptions?: readonly ModelOptionRow[]
@@ -49,7 +44,6 @@ interface ModalOptions {
   keepSavedRows?: boolean
   refreshGate?: Promise<void>
   modelOptionsAfterRefresh?: readonly ModelOptionRow[]
-  refreshStillFails?: boolean
 }
 
 async function withModal(foreground: string | undefined, run: (harness: ModalHarness) => Promise<void> | void, opts: ModalOptions = {}): Promise<void> {
@@ -84,13 +78,13 @@ async function withModal(foreground: string | undefined, run: (harness: ModalHar
           if (opts.failedCatalog && !refreshed && !opts.keepSavedRows) throw new Error("No assignable models were returned by provider listing.")
           return rows
         },
-        modelOptions: async () => (refreshed && opts.modelOptionsAfterRefresh) || opts.modelOptions || [{ slot: roleSlot("chat"), model: "gpt-x", label: "gpt-x", selectable: true, current: opts.modelCurrent ?? true, efforts: ["low", "high"], effort: opts.effort ?? "high", providers: [] }],
+        modelOptions: async () => (refreshed && opts.modelOptionsAfterRefresh) || opts.modelOptions || [{ slot: roleSlot("chat"), model: "gpt-x", label: "gpt-x", selectable: true, current: opts.modelCurrent ?? true, efforts: ["low", "high"], effort: "high", providers: [] }],
       })
       const dispatch = runtimeDispatch({
         "auth.catalog.refresh": async (command) => {
           refreshes.push(command.scope.kind)
           if (opts.failedCatalog && opts.refreshGate) void opts.refreshGate.then(() => {
-            refreshed = !opts.refreshStillFails
+            refreshed = true
             for (const scope of scopes) {
               for (const listener of listeners) listener({ type: "patch", patch: { cursor: authStatusCursor(scope), position: 1, prevPosition: 0, payload: { kind: "auth.changed", auth: { ...auth, eligibilityRevision: 2 } } } })
             }
@@ -189,11 +183,11 @@ describe("model modal scopes", () => {
       expect(modelModal.modelModalState().modelOptions[modelModal.modelModalState().cursor]?.model).toBe("gpt-x")
       modals.input({ name: "return" })
       await settle()
-      expect(saves).toHaveLength(1)
+      expect(saves.map((save) => save.model)).toEqual(["gpt-x"])
     }, { failedCatalog: true, keepSavedRows: true, refreshGate: gate.promise, modelOptionsAfterRefresh: after })
   })
 
-  test("a failed account refresh does not block saving another provider's model", async () => {
+  test("saving an available model does not require a catalog publication", async () => {
     await withModal("session-1", async ({ modals, modelModal, saves, refreshes }) => {
       await modelModal.openModelsModal()
       modals.input({ name: "g" })
@@ -205,25 +199,7 @@ describe("model modal scopes", () => {
       await settle()
       expect(refreshes).toEqual(["session", "defaults"])
       expect(saves.map((save) => save.model)).toEqual(["gpt-x"])
-    }, { failedCatalog: true, keepSavedRows: true, refreshStillFails: true })
-  })
-
-  test("opening chooses session scope only when a foreground session exists", async () => {
-    await withModal("session-1", async ({ modelModal }) => {
-      modelModal.openModelsModal()
-      await settle()
-
-      expect(modelModal.modelModalState().scope).toBe("session")
-      expect(modelModal.modelModalState().scopeToggleAvailable).toBe(true)
-    })
-
-    await withModal(undefined, async ({ modelModal }) => {
-      modelModal.openModelsModal()
-      await settle()
-
-      expect(modelModal.modelModalState().scope).toBe("defaults")
-      expect(modelModal.modelModalState().scopeToggleAvailable).toBe(false)
-    })
+    }, { failedCatalog: true, keepSavedRows: true })
   })
 
   test("New chats opens its own available models and omits Both for differing profiles", async () => {
@@ -257,6 +233,7 @@ describe("model modal scopes", () => {
     await withModal("session-1", async ({ modals, loads, modelModal }) => {
       modelModal.openModelsModal()
       await settle()
+      expect(modelModal.modelModalState()).toMatchObject({ scope: "session", scopeToggleAvailable: true })
       modelModal.selectModelItem(1)
 
       modals.input({ name: "g" })
@@ -291,6 +268,7 @@ describe("model modal scopes", () => {
     await withModal(undefined, async ({ modals, loads, modelModal }) => {
       modelModal.openModelsModal()
       await settle()
+      expect(modelModal.modelModalState()).toMatchObject({ scope: "defaults", scopeToggleAvailable: false })
       const loadCount = loads.length
 
       modals.input({ name: "g" })
@@ -333,20 +311,6 @@ describe("model modal scopes", () => {
       await settle()
 
       expect(resets).toEqual([target])
-    })
-  })
-
-  test("session-scope save stays session-only", async () => {
-    await withModal("session-1", async ({ modals, modelModal, saves }) => {
-      modelModal.openModelsModal()
-      await settle()
-      modals.input({ name: "return" })
-      await settle()
-      modals.input({ name: "return" })
-      await settle()
-      await settle()
-
-      expect(saves.map((s) => s.scope)).toEqual([{ kind: "session", sessionId: "session-1" }])
     })
   })
 
@@ -447,14 +411,6 @@ describe("model modal scopes", () => {
     })
   })
 
-  test("Model and effort lands on the model list when no current option exists", async () => {
-    await withModal("session-1", async ({ modelModal }) => {
-      await modelModal.openActiveModelPicker()
-
-      expect(modelModal.modelModalState().view).toEqual({ kind: "models", displayLabel: "Chat", direct: true })
-    }, { modelCurrent: false })
-  })
-
   test("closing the modals mid-flight abandons Model and effort", async () => {
     await withModal("session-1", async ({ modals, modelModal }) => {
       const shortcut = modelModal.openActiveModelPicker()
@@ -466,9 +422,10 @@ describe("model modal scopes", () => {
     })
   })
 
-  test("backing out of Model and effort restores manual save navigation", async () => {
-    await withModal("session-1", async ({ modals, modelModal, saves }) => {
+  test("Model and effort opens without a current option and restores manual save navigation on back", async () => {
+    await withModal("session-1", async ({ modals, modelModal, saves, toasts }) => {
       await modelModal.openActiveModelPicker()
+      expect(modelModal.modelModalState().view).toEqual({ kind: "models", displayLabel: "Chat", direct: true })
 
       modals.input({ name: "backspace" })
       await settle()
@@ -477,10 +434,11 @@ describe("model modal scopes", () => {
       modals.input({ name: "return" })
       await settle()
 
-      expect(saves).toHaveLength(1)
+      expect(saves.map((save) => save.scope)).toEqual([{ kind: "session", sessionId: "session-1" }])
+      expect(toasts.at(-1)).toBe("Updated Chat for this chat")
       expect(modals.stack).toHaveLength(1)
       expect(modelModal.modelModalState().view).toEqual({ kind: "assignments" })
-    })
+    }, { modelCurrent: false })
   })
 
   test.each(["defaults", "defaults-and-session"])("concrete model save uses only the selected %s target", async (target) => {
@@ -522,17 +480,6 @@ describe("model modal scopes", () => {
     }, { failSessionSave: true })
   })
 
-  test("scope helpers produce exact copy and chrome colors", () => {
-    expect(scopeSaveToast("session", "Chat")).toBe("Updated Chat for this chat")
-    expect(scopeSaveToast("defaults", "Chat")).toBe("Updated Chat for new chats")
-    expect(scopeSaveToast("defaults-and-session", "Chat", true)).toBe("Updated Chat for this chat and new chats")
-    expect(scopeContextLine("session")).toBe("This chat only.")
-    expect(scopeContextLine("defaults")).toBe("New chats only.")
-    expect(scopeContextLine("defaults-and-session")).toBe("This chat and new chats.")
-    expect(scopeChromeColor("session", theme)).toBe(theme.primary)
-    expect(scopeChromeColor("defaults", theme)).toBe(theme.warning)
-  })
-
   test("modal chrome derives titles, context, and help from scope", () => {
     const sessionModelState = state({
       view: { kind: "models", displayLabel: "Chat" },
@@ -546,9 +493,11 @@ describe("model modal scopes", () => {
 
     expect(modalTitle(sessionModelState)).toBe("Models › This chat › Chat › Model")
     expect(modalTitle(defaultsModelState)).toBe("Models › New chats › Chat › Model")
-    expect(contextLine(state({ scope: "session" }))).toBe("This chat only.")
-    expect(contextLine(state({ scope: "defaults" }))).toBe("New chats only.")
+    expect(contextLine(state())).toBe("This chat only.")
     expect(contextLine(state({ scope: "defaults", scopeToggleAvailable: false }))).toBe("New chats only.")
+    expect(contextLine(state({ scope: "defaults-and-session" }))).toBe("This chat and new chats.")
+    expect(scopeChromeColor("session", theme)).toBe(theme.primary)
+    expect(scopeChromeColor("defaults", theme)).toBe(theme.warning)
     expect(modalHelpRows(state(), 66).join(" ")).toContain("g scope")
     expect(modalHelpRows(state({ scopeToggleAvailable: false }), 66).join(" ")).not.toContain("g scope")
     const collapsedReviewer = state({

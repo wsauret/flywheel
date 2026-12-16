@@ -3,7 +3,6 @@ import { POSIX_FILE_MODES } from "../../../helpers/posix-modes.js";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { versionsDir } from "../../../../src/infra/platform/files/paths.js";
 import {
   BUILD_METADATA_FILE,
   assertInstallLocation,
@@ -86,19 +85,10 @@ describe("build metadata", () => {
 });
 
 describe("immutable install target", () => {
-  test("the physical target is derived from the account root, version, and build", () => {
-    const identity = decodeBuildMetadata(metadata());
-    expect(buildInstallDir("/account/.flywheel", identity)).toBe(path.join("/account/.flywheel", "versions", "1.2.3", BUILD_ID));
-  });
-
-  test("one account-global link names the build the next launch runs", () => {
-    expect(buildInstallDir("/account/.flywheel", decodeBuildMetadata(metadata())).startsWith(`${versionsDir("/account/.flywheel")}${path.sep}`)).toBe(true);
-  });
-
-  test("a build directory whose metadata names another version or build is refused", () => {
+  test("an install target includes the account, version and build, and must match its metadata", () => {
     const identity = decodeBuildMetadata(metadata());
     const target = buildInstallDir("/account/.flywheel", identity);
-
+    expect(target).toBe(path.join("/account/.flywheel", "versions", "1.2.3", BUILD_ID));
     expect(() => assertInstallLocation(identity, target)).not.toThrow();
     expect(() => assertInstallLocation(identity, path.join("/account/.flywheel", "versions", "1.2.4", BUILD_ID))).toThrow(UNUSABLE_METADATA);
     expect(() => assertInstallLocation(identity, path.join("/account/.flywheel", "versions", "1.2.3", "b".repeat(64)))).toThrow(UNUSABLE_METADATA);
@@ -106,27 +96,21 @@ describe("immutable install target", () => {
 });
 
 describe("the version an executable reports", () => {
-  test("an installed build names the build its metadata states", () => {
-    const root = tree({ "flywheel-bin": "binary bytes", [BUILD_METADATA_FILE]: metadata() });
+  test("reports a build only when usable metadata is present beside the executable", () => {
+    const root = tree({ "flywheel-bin": "binary bytes" });
+    const executable = path.join(root, "flywheel-bin");
+    const file = path.join(root, BUILD_METADATA_FILE);
 
-    expect(versionLine("1.2.3", buildIdentityBeside(path.join(root, "flywheel-bin"))?.buildId)).toBe(`flywheel 1.2.3 (build ${BUILD_ID})`);
-  });
-
-  test("an executable with no usable metadata beside it names only its version", () => {
-    const bare = tree({ "flywheel-bin": "binary bytes" });
-    const unusable = tree({ "flywheel-bin": "binary bytes", [BUILD_METADATA_FILE]: metadata({ buildId: "../not a directory" }) });
-
-    expect(versionLine("1.2.3", buildIdentityBeside(path.join(bare, "flywheel-bin"))?.buildId)).toBe("flywheel 1.2.3");
-    expect(buildIdentityBeside(path.join(unusable, "flywheel-bin"))).toBeUndefined();
+    expect(versionLine("1.2.3", buildIdentityBeside(executable)?.buildId)).toBe("flywheel 1.2.3");
+    fs.writeFileSync(file, metadata({ buildId: "../not a directory" }));
+    expect(buildIdentityBeside(executable)).toBeUndefined();
+    fs.writeFileSync(file, metadata());
+    expect(versionLine("1.2.3", buildIdentityBeside(executable)?.buildId)).toBe(`flywheel 1.2.3 (build ${BUILD_ID})`);
   });
 });
 
 describe("build identity digest", () => {
-  test("two byte-identical trees produce one build identity", () => {
-    expect(computeBuildId(tree(PAYLOAD), process.platform)).toBe(computeBuildId(tree(PAYLOAD), process.platform));
-  });
-
-  test("the recorded metadata file is not part of the identity it names", () => {
+  test("identical payloads in different trees have the same identity regardless of recorded metadata", () => {
     const plain = computeBuildId(tree(PAYLOAD), process.platform);
     const described = computeBuildId(tree({ ...PAYLOAD, [BUILD_METADATA_FILE]: metadata() }), process.platform);
     expect(described).toBe(plain);

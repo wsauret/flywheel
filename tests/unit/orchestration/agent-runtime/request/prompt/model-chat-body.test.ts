@@ -1,3 +1,4 @@
+import { detectModelFamily } from "../../../../../../src/infra/providers/llm/models/model-family.js";
 import { afterAll, describe, expect, it } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -34,7 +35,7 @@ const engineeringDoctrine = loadEngineeringDoctrine(promptRealm);
 const buildSystemPrompt = (options: BuildSystemPromptOptions): string => renderSystemPrompt(buildSystemPromptTiers(options));
 /** The guidance of `model` as the request planner resolves it, served by its own vendor. */
 const guidanceOf = (model: string): Pick<BuildSystemPromptOptions, "modelGuidance"> => {
-  const modelGuidance = resolveModelInteractionProfile(model, model.startsWith("gpt-") ? "openai" : "anthropic").modelGuidance;
+  const modelGuidance = resolveModelInteractionProfile(model, detectModelFamily(model)!).modelGuidance;
   return modelGuidance ? { modelGuidance } : {};
 };
 /** The interactive chat prompt of `model`, with its guidance as the request planner resolves it. */
@@ -316,7 +317,7 @@ const runtimeConfig = captureRuntimeConfigRequest({ revision: 0, config: loadedC
 async function assembledRequest(model: string, purpose: AgentPurpose): Promise<string> {
   const assembly: PromptAssembly = {
     projectRoot: promptRealmRoot, userDataRoot: promptRealmRoot, accountHome: promptRealmRoot, scratchDir: join(promptRealmRoot, "scratch"), definitions, runtimeConfig,
-    capture: modules, live: modules, workflowsMode: "on", servingModel: { model, modelFamily: model.startsWith("gpt-") ? "openai" : "anthropic" }, hosts: false,
+    capture: modules, live: modules, workflowsMode: "on", servingModel: { model, modelFamily: detectModelFamily(model)! }, hosts: false,
   };
   const chat = purpose.kind === "interactive-chat";
   const planned = await planPromptRequest(assembly, { personas: definitions.personas, purpose, askUser: chat, ...(chat ? {} : { handoffSchema: { schema: SUBAGENT_HANDOFF_SCHEMA } }) });
@@ -335,23 +336,25 @@ function blocksOf(body: string): string[] {
 
 /** The chat body is the base of every chat on every model; a model entry adds guidance blocks to it. */
 describe("chat body", () => {
-  it("renders the same chat body in place of the core prompt for a model with or without an entry, and keeps every other part", () => {
+  it("keeps the same chat body and commitments across models without extra guidance", () => {
     const tools = [...TOOLS, spec("skill"), spec("ask_user"), spec("subagent"), spec("edit", { action: "file_edit" })];
-    const unlisted = build("claude-sonnet-4", { tools, engineeringDoctrine, agentsMd, skills: ["code-review"] });
-    const listed = build("claude-opus-5.5", { tools, engineeringDoctrine, agentsMd, skills: ["code-review"] });
+    const base = build("claude-sonnet-4", { tools, engineeringDoctrine, agentsMd, skills: ["code-review"] });
+    const other = build("claude-opus-5.5", { tools, engineeringDoctrine, agentsMd, skills: ["code-review"] });
 
-    expect(listed).toBe(unlisted);
-    expect(unlisted).toStartWith("You are Flywheel's chat agent.");
-    for (const rule of [...BASE_MARKERS, ...FOLDED_MARKERS]) expect(occurrences(unlisted, rule)).toBe(1);
-    expect(unlisted.indexOf(KEEP_GOING)).toBeLessThan(unlisted.indexOf(FOLLOW_UP_WORK));
-    for (const kept of DOCTRINE_SECTIONS) expect(unlisted).toContain(kept);
-    for (const gone of [...CORE_SECTIONS, "PROPORTIONALITY:", "CONVERSATION-FIRST DELIVERY:", "CHAT CHANGE REVIEW:", "COMMUNICATION:", "MODEL NOTES:", "Provider Interaction Notes"]) expect(unlisted).not.toContain(gone);
-    for (const commitment of ["**Chat leads a change through delivery.**", "load the `code-review` skill", "when its description says that the change needs review", "**Orchestration pays for itself.**", "**User messages come first.**", "**One coherent change at a time.**", "no change is needed is a successful result", "Understand the code before you change it", "Do only what the request needs, and still finish it", "Never test a copy of production code", "Never recommend that the user accept a narrowed draft", "rests on a spike that tested it", "do not stop at a feasibility verdict, a diagnosis, or design approval", "a request to plan first does not set such a limit", "and what that proof does not cover", "A pull request description gives the same three things", "Do not stop before publication to ask for a shape review", "explaining the code first; a question that needs only an explanation ends there", "A local objection gets a fix, verified and published to the same change, and an objection to the structure starts a reshape", "never send the user to read a file", "Record your own deviations from that intent as you work. After", "**Do what the request asks and do not expand its scope.** Avoid changing public interfaces or contracts without the approval of the user.", "Internal changes that the request needs, such as a new helper or a reworked private function, are not interface changes.", "Spikes and experiments are the exception"]) {
-      expect(unlisted).toContain(commitment);
+    expect(other).toBe(base);
+    expect(base).toStartWith("You are Flywheel's chat agent.");
+    expect(base.indexOf(KEEP_GOING)).toBeLessThan(base.indexOf(FOLLOW_UP_WORK));
+    for (const kept of DOCTRINE_SECTIONS) expect(base).toContain(kept);
+    for (const gone of [...CORE_SECTIONS, "PROPORTIONALITY:", "CONVERSATION-FIRST DELIVERY:", "CHAT CHANGE REVIEW:", "COMMUNICATION:", "MODEL NOTES:", "Provider Interaction Notes"]) expect(base).not.toContain(gone);
+    for (const commitment of ["**Chat leads a change through delivery.**", "load the `code-review` skill", "when its description says that the change needs review", "**Orchestration pays for itself.**", "**User messages come first.**", "**One coherent change at a time.**", "Understand the code before you change it", "Do only what the request needs, and still finish it", "Never test a copy of production code", "Never recommend that the user accept a narrowed draft", "rests on a spike that tested it", "do not stop at a feasibility verdict, a diagnosis, or design approval", "a request to plan first does not set such a limit", "and what that proof does not cover", "A pull request description gives the same three things", "Do not stop before publication to ask for a shape review", "explaining the code first; a question that needs only an explanation ends there", "A local objection gets a fix, verified and published to the same change, and an objection to the structure starts a reshape", "never send the user to read a file", "Record your own deviations from that intent as you work. After", "**Do what the request asks and do not expand its scope.** Avoid changing public interfaces or contracts without the approval of the user.", "Internal changes that the request needs, such as a new helper or a reworked private function, are not interface changes.", "Spikes and experiments are the exception"]) {
+      expect(base).toContain(commitment);
     }
-    expect(unlisted).not.toContain("trivial edits");
-    expect(unlisted).toContain("Guidelines:");
-    expect(unlisted).toContain(`# AGENTS.md Instructions\n\n${agentsMd}`);
+    expect(occurrences(base, "no change is needed is a successful result")).toBe(1);
+    expect(base).not.toContain("do not fabricate edits");
+    expect(base).not.toContain("every change request must produce an implementation");
+    expect(base).not.toContain("trivial edits");
+    expect(base).toContain("Guidelines:");
+    expect(base).toContain(`# AGENTS.md Instructions\n\n${agentsMd}`);
   });
 
   it("states only the commitments that the request surface can honor", () => {
@@ -411,32 +414,28 @@ describe("chat body", () => {
       // A new major version is a new line: it gets the base alone until it has its own entry.
       ["gpt-7-luna", []],
     ];
+    const continues = "When the session already shows that the next step is authorized, take it. Do not end the turn to check.";
+    const solRules = "Broaden or repeat testing only to resolve a concrete remaining risk";
     for (const [model, blocks] of expected) {
       const body = build(model, { tools: withFileTools });
       expectSharedFinishingRule(body);
       expect(body).toStartWith("You are Flywheel's chat agent.");
-      expect(blocksOf(body)).toEqual([...blocks]);
+      expect({ model, blocks: blocksOf(body) }).toEqual({ model, blocks: [...blocks] });
+      if (model.startsWith("gpt-6")) expect(body.includes(continues)).toBe(model !== "gpt-6-luna");
+      if (model === "gpt-6-sol") expect(body).toContain(solRules);
+      if (model === "gpt-6-luna") expect(body).not.toContain(solRules);
       const sections = BASE_SECTIONS.map((section) => body.indexOf(section));
       expect(sections.every((index, at) => index >= 0 && (at === 0 || index > sections[at - 1]!))).toBe(true);
       for (const shared of ["they/them", "Use no name that you made up during the work"]) expect(body).toContain(shared);
-      // Each base rule renders once: an add-in block keeps only the conditions that it adds to the base.
-      for (const rule of [...BASE_MARKERS, ...FOLDED_MARKERS, ...BASE_SECTIONS, "closing offers", "one idea per sentence", "Consecutive tool calls stay in one group", "A long session is", "If one part is truly blocked"]) expect(occurrences(body, rule)).toBe(1);
+      for (const rule of ["closing offers", "one idea per sentence", "Consecutive tool calls stay in one group", "A long session is", "If one part is truly blocked"]) expect(occurrences(body, rule), `${model}: ${rule}`).toBe(1);
       for (const obsolete of ["Name the step that you take", "before your first tool call", "what is still uncertain", "roughly every 60 seconds", "what the next step will resolve"]) expect(body).not.toContain(obsolete);
       expect(body).not.toContain("\u2014");
     }
-    // Every GPT entry but luna's takes an authorized next step without ending the turn.
-    const continues = "When the session already shows that the next step is authorized, take it. Do not end the turn to check.";
-    for (const model of ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-astra"]) expect(build(model)).toContain(continues);
-    expect(build("gpt-6-luna")).not.toContain(continues);
-    // The GPT-6 Sol set adds the rules on tests and corrections that the Luna set leaves out.
-    const solRules = "Broaden or repeat testing only to resolve a concrete remaining risk";
-    expect(build("gpt-6-sol")).toContain(solRules);
-    expect(build("gpt-6-luna")).not.toContain(solRules);
     expect(build("claude-opus-5.5", { tools: [...TOOLS, spec("recall")] })).toContain("session notes and the recorded history");
   });
 
   it("states each consolidated rule once in every assembled request, tool descriptions included", async () => {
-    const consolidated = [...BASE_MARKERS, ...FOLDED_MARKERS, ...BASE_SECTIONS, "An assumption is the last resort", "This call blocks: your turn stops until the user answers", "in one area"];
+    const consolidated = ["is not a lookup: it needs an experiment against the real thing, which a read-only agent cannot run", ...BASE_MARKERS, ...FOLDED_MARKERS, ...BASE_SECTIONS, "An assumption is the last resort", "This call blocks: your turn stops until the user answers", "in one area"];
     // Every table model, a model of a tuned family with no entry, and a model of a line that no entry covers.
     const chatModels = [...MODEL_GUIDANCE.map(([model]) => model), "claude-opus-5.5", "claude-sonnet-4", "gpt-7-luna"];
     for (const model of chatModels) {

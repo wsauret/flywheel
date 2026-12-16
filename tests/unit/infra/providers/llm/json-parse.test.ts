@@ -2,10 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { parseToolArguments } from "../../../../../src/infra/providers/llm/json-parse.js";
 
 describe("parseToolArguments", () => {
-  test("parses bare valid JSON", () => {
-    expect(parseToolArguments('{"a": 1, "b": "x"}')).toEqual({ input: { a: 1, b: "x" } });
-  });
-
   test("returns empty input without parseError for empty input", () => {
     expect(parseToolArguments("")).toEqual({ input: {} });
     expect(parseToolArguments(undefined)).toEqual({ input: {} });
@@ -19,19 +15,13 @@ describe("parseToolArguments", () => {
     // A buffer that is a prefix of a valid document is what an output-length
     // cut or a dropped stream leaves behind. Completing it would execute the
     // tool with a silently shortened value, so it is refused, not salvaged.
-    test("refuses a truncated object instead of completing it", () => {
-      const result = parseToolArguments('{"a": 1, "b": "incomplete');
-      expect(result.input).toEqual({});
-      expect(result.parseError).toContain("incomplete JSON");
-      expect(result.parseError).toContain("cut off");
-      expect(result.parseError).toContain('{"a": 1, "b": "incomplete');
-    });
-
     test("refuses a write whose content string was cut mid-value", () => {
       const cut = '{"path": "a.ts", "content": "export const a = 1;\nexport const b = ';
       const result = parseToolArguments(cut);
       expect(result.input).toEqual({});
       expect(result.parseError).toContain("incomplete JSON");
+      expect(result.parseError).toContain("cut off");
+      expect(result.parseError).toContain(cut);
     });
 
     test("refuses an object cut between members", () => {
@@ -100,19 +90,9 @@ describe("parseToolArguments", () => {
       expect(parseToolArguments(fenced)).toEqual({ input: { a: 1, b: "x" } });
     });
 
-    test("strips a bare markdown code fence", () => {
-      const fenced = '```\n{"a": 1}\n```';
-      expect(parseToolArguments(fenced)).toEqual({ input: { a: 1 } });
-    });
-
-    test("strips trailing prose after a complete object", () => {
-      const trailing = '{"a": 1}\n\nNote: I have completed the task.';
-      expect(parseToolArguments(trailing)).toEqual({ input: { a: 1 } });
-    });
-
-    test("strips leading prose before a complete object", () => {
-      const leading = 'Here is the result:\n{"a": 1}';
-      expect(parseToolArguments(leading)).toEqual({ input: { a: 1 } });
+    test("strips prose on both sides of a complete object", () => {
+      const wrapped = 'Here is the result:\n{"a": 1}\n\nNote: I have completed the task.';
+      expect(parseToolArguments(wrapped)).toEqual({ input: { a: 1 } });
     });
 
     test("does not reshape bare JSON whose string values contain brackets", () => {
@@ -121,33 +101,20 @@ describe("parseToolArguments", () => {
   });
 
   describe("parse failure feedback", () => {
-    test("flags text that is not JSON and echoes the raw text", () => {
-      const result = parseToolArguments("not json at all");
+    test("marks the first invalid character and bounds the context in long non-JSON text", () => {
+      const raw = `not json at all ${"x".repeat(2000)}`;
+      const result = parseToolArguments(raw);
       expect(result.input).toEqual({});
-      expect(result.parseError).toContain("not valid JSON at character 1 of 15");
+      expect(result.parseError).toContain(`not valid JSON at character 1 of ${raw.length}`);
       expect(result.parseError).toContain("<<HERE>>not json at all");
+      expect((result.parseError ?? "").length).toBeLessThan(400);
     });
 
     test("flags a non-object payload", () => {
-      const result = parseToolArguments('```json\n[{"a": 1}]\n```');
+      const result = parseToolArguments('```\n[{"a": 1}]\n```');
       expect(result.input).toEqual({});
       expect(result.parseError).toContain("a JSON array");
     });
 
-    test("bounds the raw snippet for huge argument text", () => {
-      const result = parseToolArguments(`garbage ${"x".repeat(2000)}`);
-      expect(result.parseError).toContain("of 2008");
-      expect((result.parseError ?? "").length).toBeLessThan(400);
-    });
-
-    test("an unsalvageable provider string yields a typed parseError, never a raw SyntaxError", () => {
-      // Fails strict parse and repair alike: the helper must surface the
-      // module's typed parseError rather than letting JSON.parse's
-      // SyntaxError escape the pure parser.
-      expect(() => parseToolArguments("}{")).not.toThrow();
-      const result = parseToolArguments("}{");
-      expect(result.input).toEqual({});
-      expect(result.parseError).toContain("not valid JSON at character 1 of 2");
-    });
   });
 });

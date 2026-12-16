@@ -91,14 +91,24 @@ it("retains invalid device text until leaving and writes nothing for an unchange
   } finally { h.dispose() }
 })
 
-it.each([{}, { ctrl: true }, { shift: true }])("keeps left and right as device rename editing keys: %j", (modifier) => {
-  const h = harness({ ...view, devices: [{ id: "phone", label: "Phone", pairedAt: 0, notifies: false, attached: false }] })
+it("moves by character and word and adjusts selection without leaving the device rename", () => {
+  const h = harness({ ...view, devices: [{ id: "phone", label: "My Phone", pairedAt: 0, notifies: false, attached: false }] })
   try {
     h.hook.openRemoteModal()
     h.modal.input({ name: "r" })
-    h.modal.input({ name: "left", ...modifier })
-    h.modal.input({ name: "right", ...modifier })
-    expect(h.hook.rename()).toBeDefined()
+    const field = () => h.hook.rename()?.presentation
+    h.modal.input({ name: "left" })
+    expect(field()?.cursor).toBe(7)
+    h.modal.input({ name: "right" })
+    expect(field()?.cursor).toBe(8)
+    h.modal.input({ name: "left", ctrl: true })
+    expect(field()?.cursor).toBe(3)
+    h.modal.input({ name: "right", ctrl: true })
+    expect(field()?.cursor).toBe(8)
+    h.modal.input({ name: "left", shift: true })
+    expect(field()?.selection).toEqual({ start: 7, end: 8 })
+    h.modal.input({ name: "right", shift: true })
+    expect(field()?.selection).toBeNull()
     expect(h.commands).toEqual([])
   } finally { h.dispose() }
 })

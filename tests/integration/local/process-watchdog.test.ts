@@ -15,29 +15,7 @@ afterAll(() => {
 })
 
 describe("process watchdog", () => {
-  test("SIGKILLs the process when the application event loop is permanently wedged", async () => {
-    const source = [
-      `import { createProcessWatchdog } from ${JSON.stringify(moduleUrl)}`,
-      "const watchdog = createProcessWatchdog({ hardExitMs: 50 })",
-      "watchdog.arm()",
-      "while (true) {}",
-    ].join(";")
-    const child = Bun.spawn([process.execPath, "-e", source], {
-      stdout: "ignore",
-      stderr: "pipe",
-      windowsHide: true,
-    })
-    const exitCode = await Promise.race([
-      child.exited,
-      Bun.sleep(2_000).then(() => null),
-    ])
-    if (exitCode === null) child.kill(9)
-
-    expect(exitCode).not.toBeNull()
-    expect(exitCode).not.toBe(0)
-  }, 3_000)
-
-  test("records its termination decision for the container's owner before the hard-exit kill", async () => {
+  test("records the shutdown decision and kills a process with a wedged event loop", async () => {
     // The child names this process as the leader of its container, as a
     // project executor names its command supervisor.
     const source = [
@@ -83,25 +61,10 @@ describe("process watchdog", () => {
     expect(fs.readFileSync(sentinel, "utf8")).toBe("alive")
   }, 3_000)
 
-  test("disposing an unarmed watchdog joins its idle hard-exit clock", async () => {
-    const sentinel = path.join(TMP, "unarmed-dispose")
-    const source = [
-      `import { createProcessWatchdog } from ${JSON.stringify(moduleUrl)}`,
-      `import { writeFileSync } from "node:fs"`,
-      "const watchdog = createProcessWatchdog({ hardExitMs: 200 })",
-      "await watchdog.dispose()",
-      `writeFileSync(${JSON.stringify(sentinel)}, "disposed")`,
-    ].join(";")
-    const child = Bun.spawn([process.execPath, "-e", source], { stdout: "ignore", stderr: "pipe", windowsHide: true })
-
-    expect(await child.exited).toBe(0)
-    expect(fs.readFileSync(sentinel, "utf8")).toBe("disposed")
-  }, 3_000)
-
   // A project executor and the account service dispose their watchdog last
   // and then end by returning, so a dispose that leaves its 500 ms
   // acknowledgement bound armed makes every stop of either that much longer.
-  test("disposing holds its process open no longer than the dispose", async () => {
+  test("disposing an unarmed watchdog joins its idle clock without delaying process exit", async () => {
     const setup = [
       `import { createProcessWatchdog } from ${JSON.stringify(moduleUrl)}`,
       "const watchdog = createProcessWatchdog({ parentPid: 0, hardExitMs: 30_000 })",

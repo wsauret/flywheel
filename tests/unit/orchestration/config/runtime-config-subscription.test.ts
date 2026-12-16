@@ -106,24 +106,6 @@ describe("Runtime config subscriptions", () => {
     }
   });
 
-  it("linearizes publication before awaiting live subscriber settlement", async () => {
-    const test = fixture();
-    const owner = await createRuntimeConfigOwner({ configPath: test.configPath, watch: false });
-    let release: (() => void) | undefined;
-    const subscribed = Promise.withResolvers<void>();
-    owner.subscribe("showThinking", async () => new Promise<void>((resolve) => { release = resolve; subscribed.resolve(); }));
-    try {
-      const mutation = owner.mutate("showThinking", CONFIG_VALUE_ABSENT, true);
-      await subscribed.promise;
-      expect(owner.snapshot().config.show_thinking).toBe(true);
-      expect(release).toBeDefined();
-      release?.();
-      expect((await mutation).ok).toBe(true);
-    } finally {
-      await owner.dispose();
-    }
-  });
-
   it("admits unrelated source operations while one subscriber settles and preserves subscriber order", async () => {
     const test = fixture();
     const owner = await createRuntimeConfigOwner({ configPath: test.configPath, watch: false });
@@ -137,18 +119,23 @@ describe("Runtime config subscriptions", () => {
         await release.promise;
       }
     });
-    const one = owner.mutate("showThinking", CONFIG_VALUE_ABSENT, true);
-    await first.promise;
-    const unrelated = owner.mutate("diffColors", CONFIG_VALUE_ABSENT, "standard");
-    expect((await unrelated).ok).toBe(true);
-    const two = owner.mutate("showThinking", true, false);
-    await Promise.resolve();
-    expect(revisions).toEqual([1]);
-    release.resolve();
-    expect((await one).ok).toBe(true);
-    expect((await two).ok).toBe(true);
-    expect(revisions).toEqual([1, 3]);
-    await owner.dispose();
+    try {
+      const one = owner.mutate("showThinking", CONFIG_VALUE_ABSENT, true);
+      await first.promise;
+      expect(owner.snapshot().config.show_thinking).toBe(true);
+      const unrelated = owner.mutate("diffColors", CONFIG_VALUE_ABSENT, "standard");
+      expect((await unrelated).ok).toBe(true);
+      const two = owner.mutate("showThinking", true, false);
+      await waitForRevision(owner, 3);
+      expect(revisions).toEqual([1]);
+      release.resolve();
+      expect((await one).ok).toBe(true);
+      expect((await two).ok).toBe(true);
+      expect(revisions).toEqual([1, 3]);
+    } finally {
+      release.resolve();
+      await owner.dispose();
+    }
   });
 
   it("coalesces 100 MCP revisions to the active and latest replacement", async () => {

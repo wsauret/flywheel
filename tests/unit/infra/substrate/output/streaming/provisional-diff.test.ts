@@ -19,22 +19,14 @@ describe("provisional diff contract", () => {
     });
     expect(proposal.files[2]?.hunks[0]?.oldStart).toBeUndefined();
     expect(proposal.files[2]?.hunks[0]?.newStart).toBeUndefined();
-    expect(JSON.stringify(proposal)).not.toContain("Begin Patch");
     expect(() => Schema.decodeUnknownSync(MutationDiffSchema, { onExcessProperty: "error" })(proposal)).toThrow();
     expect(() => decode({ files: [], rawInput: "{}" })).toThrow();
-    expect(() => decode({ files: [{ id: "f", action: "add", hunks: [{ id: "h", lines: [{ id: "l", kind: "wrong", text: "x", partial: false }], omittedBefore: -1, omittedAfter: 0 }] }] })).toThrow();
+    expect(() => decode({ files: [{ id: "f", action: "add", hunks: [{ id: "h", lines: [], omittedBefore: -1, omittedAfter: 0 }] }] })).toThrow();
+    expect(() => decode({ files: [{ id: "f", action: "add", hunks: [{ id: "h", lines: [{ id: "l", kind: "wrong", text: "x", partial: false }], omittedBefore: 0, omittedAfter: 0 }] }] })).toThrow();
   });
 });
 
 describe("provisional create and replace normalization", () => {
-  it("reuses sealed rows across character snapshots", () => {
-    const input = createProvisionalDiffInput("create");
-    input.append({ content: "sealed\np" }, []);
-    const first = input.snapshot().files[0]!.hunks[0]!.lines[0];
-    input.append({ content: "artial" }, []);
-    expect(input.snapshot().files[0]!.hunks[0]!.lines[0]).toBe(first);
-  });
-
   it("shares the retained row budget across separated replacement hunks", () => {
     const old = Array.from({ length: 2200 }, (_, i) => `line ${i}`);
     const changed = old.map((line, i) => i % 10 === 0 ? `changed ${i}` : line);
@@ -67,12 +59,16 @@ describe("provisional create and replace normalization", () => {
 
     const input = createProvisionalDiffInput("create");
     input.append({ path: "new.txt" }, ["path"]);
-    for (const [index, char] of [..."one\ntwo"].entries()) {
+    for (const [index, char] of [..."one"].entries()) {
       input.append({ content: char }, []);
-      if (index < 3) expect(input.snapshot().files[0]?.hunks[0]?.lines[0]).toMatchObject({
+      expect(input.snapshot().files[0]?.hunks[0]?.lines[0]).toMatchObject({
         text: "one".slice(0, index + 1), partial: true,
       });
     }
+    input.append({ content: "\nt" }, []);
+    const sealed = input.snapshot().files[0]?.hunks[0]?.lines[0];
+    input.append({ content: "wo" }, []);
+    expect(input.snapshot().files[0]?.hunks[0]?.lines[0]).toBe(sealed);
     const file = input.snapshot().files[0];
     expect(file?.hunks[0]?.lines.map((line) => [line.kind, line.text, line.partial])).toEqual([
       ["add", "one", false],

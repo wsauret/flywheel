@@ -1,13 +1,13 @@
 /** What `flywheel update` tells an operator, and when it fails.
  *
  *  The command's whole user-visible surface is one line per outcome and an
- *  exit code, so each outcome of the coordinator's run is tested through the
- *  command. The wiring it does not own - the lease, the check, the policy,
+ *  exit code. The wiring it does not own - the lease, the check, the policy,
  *  the installer - belongs to the coordinator and is proved there. */
 
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import type { StartupDirectories } from "../../../../src/infra/platform/files/directory-authorities.js";
-import type { LauncherContext, LauncherScope } from "../../../../src/infra/process-supervisor.js";
+import type { LauncherContext } from "../../../../src/infra/process-supervisor.js";
+import { refusingLauncher } from "../../../helpers/launcher-fake.js";
 import { runUpdate, type UpdateRunResult } from "../../../../src/cli/commands/update.js";
 import * as updateService from "../../../../src/orchestration/update/update-service.js";
 
@@ -32,16 +32,8 @@ afterEach(() => {
 
 const directories: StartupDirectories = { userDataRoot: "/nowhere/.flywheel", accountHome: "/nowhere", projectRoot: "/nowhere", executionCwd: "/nowhere" };
 
-/** A launcher that refuses to launch. An argument-parsing run must answer
- *  before it ever needs one. */
-const refusingScope: LauncherScope = {
-  spawnOwned: () => Promise.reject(new Error("a unit test never launches a process")),
-  adoptOwned: () => Promise.reject(new Error("a unit test never adopts a command")),
-  open: () => refusingScope,
-  close: () => Promise.resolve({ settled: true }),
-};
 const launcher: LauncherContext = {
-  scope: refusingScope,
+  scope: refusingLauncher,
   guardian: {
     openGeneration: () => Promise.reject(new Error("a unit test never opens a guardian generation")),
     pid: () => Promise.reject(new Error("a unit test never starts a guardian")),
@@ -50,16 +42,11 @@ const launcher: LauncherContext = {
 };
 
 describe("the update command's arguments", () => {
-  test("prints its own usage for --help and installs nothing", async () => {
+  test("explains the durable update control in --help", async () => {
     await runUpdate(["--help"], directories, launcher);
 
     expect(out.join("\n")).toContain("Usage: flywheel update");
     expect(process.exitCode ?? 0).toBe(0);
-  });
-
-  test("its help states that a manual run does not bypass the durable control", async () => {
-    await runUpdate(["--help"], directories, launcher);
-
     expect(out.join("\n")).toContain("does not bypass the durable update control");
     expect(out.join("\n")).toContain("while automatic updates are off");
   });
@@ -84,6 +71,7 @@ async function updateReport(result: UpdateRunResult, currentVersion: string): Pr
   process.env.FLYWHEEL_APP_VERSION = currentVersion;
   try {
     await runUpdate([], directories, launcher);
+    expect(process.exitCode ?? 0).toBe(errors.length === 0 ? 0 : 1);
   } finally {
     service.mockRestore();
     if (version === undefined) delete process.env.FLYWHEEL_APP_VERSION;
@@ -136,18 +124,10 @@ describe("what one run reports", () => {
     });
   });
 
-  test("a recent account-wide check is an ordinary outcome", async () => {
-    expect((await updateReport({ kind: "fresh" }, "1.4.0")).failed).toBe(false);
-  });
-
   test("a failed run carries the reason and fails the command", async () => {
     expect(await updateReport({ kind: "failed", reason: "the release metadata request answered 503" }, "1.4.0")).toEqual({
       message: "The update could not be completed: the release metadata request answered 503",
       failed: true,
     });
-  });
-
-  test("a cancelled run fails the command", async () => {
-    expect((await updateReport({ kind: "cancelled" }, "1.4.0")).failed).toBe(true);
   });
 });

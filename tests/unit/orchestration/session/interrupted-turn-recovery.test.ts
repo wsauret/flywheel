@@ -111,24 +111,35 @@ describe("a turn a dead process left unfinished", () => {
     return resumed;
   }
 
-  it("is recorded in the conversation, naming what it ran and changed", async () => {
+  it("records changed paths and distinguishes finished calls from missing results across resumes", async () => {
     const writer = createConversationTreeWriter({ tree });
     await writer.commitUserTurn(userMessage("fix the parser"));
     writer.beginTurn();
     // The actions commit as they happen. The reply never reaches its save point.
     recordToolCall("edit_file", "t1");
     recordFileChange("src/parser.ts", "t1");
+    recordToolResult("t1");
+    recordToolCall("bash", "t2");
     writer.enqueueMessage(assistantMessage("I have started on"));
 
     const resumed = await resume("carry on");
 
     const record = (await resumed.getBranch()).at(-2);
     const text = record?.kind === "message" && record.message.kind === "user" ? String(record.message.content) : "";
-    expect(text).toContain("edit_file");
+    expect(text).toContain("Tools that finished: edit_file");
+    expect(text).toContain("may not have run: bash");
+    expect(text).toContain("do not repeat work that finished");
+    expect(text).not.toContain("Your process");
+    expect(text).not.toContain("continue where you left off");
     expect(text).toContain("src/parser.ts");
     expect(text).toContain("exited before the turn finished");
     // Marked system-produced, so the transcript does not show it as the user's.
     expect(record?.kind === "message" && record.message.kind === "user" && record.message.origin).toBe("system");
+
+    const next = await resume("still there?");
+    const records = (await next.getBranch()).filter((entry) => entry.kind === "message"
+      && entry.message.kind === "user" && String(entry.message.content).includes("exited before"));
+    expect(records).toHaveLength(1);
   });
 
   it("is recorded ahead of held work an idle writer commits, as it is ahead of a message, so Resume still finds it", async () => {
@@ -196,39 +207,6 @@ describe("a turn a dead process left unfinished", () => {
     const resumed = await resume("carry on");
 
     expect(JSON.stringify(await resumed.getBranch())).not.toContain("exited before the turn finished");
-  });
-
-  it("is recorded once however many processes recover it, and once per interruption", async () => {
-    const writer = createConversationTreeWriter({ tree });
-    await writer.commitUserTurn(userMessage("fix the parser"));
-    writer.beginTurn();
-    recordToolCall("edit_file", "t1");
-
-    // Two processes race the same recovery, then a third turn follows.
-    await resume("carry on");
-    await resume("still there?");
-    const resumed = await resume("hello?");
-
-    const records = (await resumed.getBranch())
-      .filter((entry) => entry.kind === "message" && entry.message.kind === "user" && String(entry.message.content).includes("exited before"));
-    expect(records).toHaveLength(1);
-  });
-
-  it("separates tools that finished from calls whose results were lost", async () => {
-    const writer = createConversationTreeWriter({ tree });
-    await writer.commitUserTurn(userMessage("fix the parser"));
-    writer.beginTurn();
-    recordToolCall("read_file", "t1");
-    recordToolResult("t1");
-    // The crash lands between the input completing and the tool executing.
-    recordToolCall("bash", "t2");
-
-    const resumed = await resume("carry on");
-
-    const record = (await resumed.getBranch()).at(-2);
-    const text = record?.kind === "message" && record.message.kind === "user" ? String(record.message.content) : "";
-    expect(text).toContain("Tools that finished: read_file");
-    expect(text).toContain("may not have run: bash");
   });
 
   it("keeps each nested call across the assistant save without claiming another request's work", async () => {
@@ -541,11 +519,12 @@ describe("a user message queued mid-turn", () => {
     });
   }
 
-  it("is restored on resume when the owning process died before its flush", async () => {
+  it("restores only this conversation's queued words when the owning process died before its flush", async () => {
     const writer = createConversationTreeWriter({ tree });
     await writer.commitUserTurn(userMessage("fix the parser"));
     writer.beginTurn();
     recordToolCall("edit_file", "t1");
+    holdQueuedCell("q3", "belongs elsewhere", "some-other-conversation");
     holdQueuedCell("q1", "also update the docs please");
 
     const resumed = await attachingProcess(ctx);
@@ -556,8 +535,8 @@ describe("a user message queued mid-turn", () => {
     expect(texts).toContain("also update the docs please");
     // The recovered words precede the resuming message, in dispatch order.
     expect(texts.indexOf("also update the docs please")).toBeLessThan(texts.indexOf("carry on"));
-    // The restoring commit retired the cell, so a second resume restores nothing.
-    expect(ctx.store.readInFlight(ctx.sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND)).toHaveLength(0);
+    expect(JSON.stringify(branch)).not.toContain("belongs elsewhere");
+    expect(ctx.store.readInFlight(ctx.sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND).map(cell => cell.key)).toEqual(["q3"]);
   });
 
   it("retires its cell in the same commit that makes the message durable", async () => {
@@ -576,18 +555,6 @@ describe("a user message queued mid-turn", () => {
     await createConversationTreeWriter({ tree: resumed }).commitUserTurn(userMessage("next"));
     const texts = (await resumed.getBranch()).map((entry) => (entry.kind === "message" && entry.message.kind === "user" ? String(entry.message.content) : ""));
     expect(texts.filter((text) => text === "queued words")).toHaveLength(1);
-  });
-
-  it("never restores another conversation's queued words", async () => {
-    const writer = createConversationTreeWriter({ tree });
-    await writer.commitUserTurn(userMessage("step 1"));
-    holdQueuedCell("q3", "belongs elsewhere", "some-other-conversation");
-
-    const resumed = await attachingProcess(ctx);
-    await createConversationTreeWriter({ tree: resumed }).commitUserTurn(userMessage("carry on"));
-
-    expect(JSON.stringify(await resumed.getBranch())).not.toContain("belongs elsewhere");
-    expect(ctx.store.readInFlight(ctx.sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND)).toHaveLength(1);
   });
 });
 

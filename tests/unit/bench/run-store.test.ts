@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdir, mkdtemp, readdir, rm, symlink } from "node:fs/promises";
+import { mkdtemp, readdir, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -118,8 +118,9 @@ describe("persona benchmark run store", () => {
     const resumed = await createPersonaStore(location, { ...CONFIG, identity: { ...CONFIG.identity, profileId: "second", authorityIncarnation: "second-incarnation" } }, [RUN.task]);
     await resumed.appendRoles({ ...role, directory: "cell-b", profileId: "second", roles: { advisor: { model: "model-b", effort: "high" } } });
     expect(await resumed.loadRuns()).toEqual([RUN]);
-    expect(await resumed.roleReport()).toContain("normal advisor: model-a / medium");
-    expect(await resumed.roleReport()).toContain("model-b / high");
+    const report = await resumed.roleReport();
+    expect(report).toContain("normal advisor: model-a / medium");
+    expect(report).toContain("model-b / high");
     const files = await readdir(location.directory);
     expect(files.sort()).toEqual(["campaign.json", "events.jsonl"]);
     const bytes = await Bun.file(join(location.directory, "events.jsonl")).text();
@@ -132,6 +133,9 @@ describe("persona benchmark run store", () => {
     const location = await storeLocation();
     await writeSplitLedger(location.directory, CONFIG);
     const path = join(location.directory, "run-config.json");
+    const evidence = await openReadOnlyRunEvidence(location);
+    expect(await evidence.loadAttempts()).toEqual([]);
+    expect(await evidence.loadJudgeAttempts()).toEqual([]);
     const bytes = await Bun.file(path).text();
     await expect(createPersonaStore(location)).rejects.toThrow("Historical persona results are read-only");
     expect(await Bun.file(path).text()).toBe(bytes);
@@ -146,7 +150,7 @@ describe("persona benchmark run store", () => {
 });
 
 describe("read-only persona benchmark evidence", () => {
-  it("reads the config, runs, and scores of a historical campaign", async () => {
+  it("reads a historical timeout alongside the completed pair, judge attempts and verdict", async () => {
     const location = await storeLocation();
     const score = {
       kind: "pair-score",
@@ -155,11 +159,15 @@ describe("read-only persona benchmark evidence", () => {
       error: null,
       verdict: { task: RUN.task, repeat: 0, slotA: "a", slotB: "b", winner: "a", rationale: "better" },
     } as const;
-    await writeSplitLedger(location.directory, PAIR_CONFIG, { runs: PAIR_RUNS, scores: [score] });
+    const cancelled = { ...JUDGE_ATTEMPT, attemptId: "b", terminal: "cancelled", accounting: { ...JUDGE_ATTEMPT.accounting, estimatedUsd: { kind: "unavailable", reason: "the judge call reported no provider usage" } } } as const;
+    const timeout = { ...ATTEMPT, variant: "a", model: "model-a" };
+    await writeSplitLedger(location.directory, PAIR_CONFIG, { runs: PAIR_RUNS, attempts: [timeout], scores: [score], judgeAttempts: [JUDGE_ATTEMPT, cancelled] });
     const evidence = await openReadOnlyRunEvidence(location);
     expect(await evidence.loadConfig()).toEqual(PAIR_CONFIG);
+    expect(await evidence.loadAttempts()).toEqual([timeout]);
     expect(await evidence.loadRuns()).toEqual([...PAIR_RUNS]);
     expect(await evidence.loadScores()).toEqual([score]);
+    expect(await evidence.loadJudgeAttempts()).toEqual([JUDGE_ATTEMPT, cancelled]);
   });
 
   it("reads old implementation rows and preserves original native grading through reload and raw reporting", async () => {
@@ -208,37 +216,11 @@ describe("read-only persona benchmark evidence", () => {
     await expect((await openReadOnlyRunEvidence(location)).loadScores()).rejects.toThrow(/error/);
   });
 
-  it("reports no attempts and no judge attempts for a campaign that never wrote those logs", async () => {
-    const location = await storeLocation();
-    await writeSplitLedger(location.directory, CONFIG);
-    const evidence = await openReadOnlyRunEvidence(location);
-    expect(await evidence.loadAttempts()).toEqual([]);
-    expect(await evidence.loadJudgeAttempts()).toEqual([]);
-  });
-
-  it("reads unsuccessful attempts alongside the completed runs", async () => {
-    const location = await storeLocation();
-    await writeSplitLedger(location.directory, CONFIG, { runs: [RUN], attempts: [ATTEMPT] });
-    const evidence = await openReadOnlyRunEvidence(location);
-    expect(await evidence.loadAttempts()).toEqual([ATTEMPT]);
-    expect(await evidence.loadRuns()).toEqual([RUN]);
-  });
-
   it("fails on a malformed attempts log rather than under-counting it", async () => {
     const location = await storeLocation();
     await writeSplitLedger(location.directory, CONFIG);
     await Bun.write(join(location.directory, "attempts.jsonl"), `${JSON.stringify(ATTEMPT)}\n{"kind":"agent-run-attempt"`);
     await expect((await openReadOnlyRunEvidence(location)).loadAttempts()).rejects.toThrow(/attempts.jsonl:2 is not valid JSON/);
-  });
-
-  it("reads the judge attempt ledger", async () => {
-    const location = await storeLocation();
-    const cancelled = { ...JUDGE_ATTEMPT, attemptId: "b", terminal: "cancelled", accounting: { ...JUDGE_ATTEMPT.accounting, estimatedUsd: { kind: "unavailable", reason: "the judge call reported no provider usage" } } } as const;
-    await writeSplitLedger(location.directory, PAIR_CONFIG, { runs: PAIR_RUNS, judgeAttempts: [JUDGE_ATTEMPT, cancelled] });
-    const attempts = await (await openReadOnlyRunEvidence(location)).loadJudgeAttempts();
-    expect(attempts).toHaveLength(2);
-    expect(attempts[0]).toEqual(JUDGE_ATTEMPT);
-    expect(attempts[1]?.terminal).toBe("cancelled");
   });
 
   it("rejects an attempt whose cost is a bare number rather than an observation", async () => {
@@ -320,7 +302,7 @@ describe("read-only persona benchmark evidence", () => {
 });
 
 describe("persona benchmark results directory creation", () => {
-  it("opens an existing directory without a config, and creates none when it is absent", async () => {
+  it("refuses a missing results directory without creating it", async () => {
     const location = await storeLocation();
 
     await expect(openReadOnlyRunEvidence(location)).rejects.toThrow(/is missing/);
@@ -330,27 +312,15 @@ describe("persona benchmark results directory creation", () => {
 });
 
 describe("persona benchmark results containment", () => {
-  it("refuses to read a results directory that is a symlink out of the results root", async () => {
+  it("refuses to create or read results through a symlink outside the results root", async () => {
     const location = await storeLocation();
     const outside = await mkdtemp(join(tmpdir(), "ab-persona-outside-"));
-    await mkdir(location.resultsRoot, { recursive: true });
-    await Bun.write(join(outside, "run-config.json"), `${JSON.stringify(CONFIG)}\n`);
-    await symlink(outside, location.directory);
     try {
-      await expect(openReadOnlyRunEvidence(location)).rejects.toThrow(/resolves through the symlink/);
-    } finally {
-      await rm(outside, { recursive: true, force: true });
-    }
-  });
-
-  it("refuses a new run whose results directory path already holds a symlink", async () => {
-    const location = await storeLocation();
-    const outside = await mkdtemp(join(tmpdir(), "ab-persona-outside-"));
-    await mkdir(location.resultsRoot, { recursive: true });
-    await symlink(outside, location.directory);
-    try {
+      await symlink(outside, location.directory);
       await expect(createPersonaStore(location, CONFIG, [RUN.task])).rejects.toThrow(/resolves through the symlink/);
       expect(await Bun.file(join(outside, "campaign.json")).exists()).toBe(false);
+      await Bun.write(join(outside, "run-config.json"), `${JSON.stringify(CONFIG)}\n`);
+      await expect(openReadOnlyRunEvidence(location)).rejects.toThrow(/resolves through the symlink/);
     } finally {
       await rm(outside, { recursive: true, force: true });
     }

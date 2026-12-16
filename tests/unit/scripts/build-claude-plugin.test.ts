@@ -33,8 +33,9 @@ const pluginNames = [...plugin.files.keys()].flatMap((path) => /^(?:skills\/([^/
 
 describe("Claude plugin export", () => {
   test("the manifest carries the release version and tells the person how to make Flywheel's chat agent the main agent", () => {
-    expect(JSON.parse(plugin.files.get(".claude-plugin/plugin.json") ?? "")).toMatchObject({ name: "flywheel", version: "9.8.7", author: { name: "Plugin Author" } });
-    expect(JSON.parse(plugin.files.get(".claude-plugin/plugin.json") ?? "").description).toContain("`claude --agent flywheel:flywheel`");
+    const manifest = JSON.parse(plugin.files.get(".claude-plugin/plugin.json") ?? "");
+    expect(manifest).toMatchObject({ name: "flywheel", version: "9.8.7", author: { name: "Plugin Author" } });
+    expect(manifest.description).toContain("`claude --agent flywheel:flywheel`");
     // The host deprecates a plugin's own `agent` setting and warns on every session that the plugin sets.
     expect(plugin.files.has("settings.json")).toBe(false);
   });
@@ -49,6 +50,7 @@ describe("Claude plugin export", () => {
     expect(body).toContain("load the `flywheel:design` skill");
     expect(body).toContain("load the `flywheel:code-review` skill");
     expect(body).toContain("ELEGANCE:");
+    expect(body).not.toMatch(/workflow/i);
     for (const flywheelOnly of ["AGENTS.md", "memory", "session notes", "system turns", "# Working in Flywheel"]) expect(body).not.toContain(flywheelOnly);
   });
 
@@ -56,12 +58,9 @@ describe("Claude plugin export", () => {
     expect(document("agents/advisor.md").frontmatter).toMatchObject({ tools: "Bash, Read", model: "claude-fable-5-2" });
     expect(document("agents/explorer.md").frontmatter).toMatchObject({ tools: "Bash, Read, WebSearch, WebFetch, Skill", model: "haiku" });
     expect(document("agents/reviewer-plan-design.md").frontmatter).toMatchObject({ model: "claude-fable-5-2", skills: ["plan-review", "interface-design"] });
-    expect(document("agents/implementer.md").body).toContain("Follow established local patterns");
-    expect(document("agents/implementer.md").body).not.toMatch(/message_session|handoff/);
-  });
-
-  test("the main agent names no workflow, because the host runs none", () => {
-    expect(document("agents/flywheel.md").body).not.toMatch(/workflow/i);
+    const implementer = document("agents/implementer.md").body;
+    expect(implementer).toContain("Follow established local patterns");
+    expect(implementer).not.toMatch(/message_session|handoff/);
   });
 
   test("a skill carries its composed skills and shared references, and names the plugin agents it dispatches", () => {
@@ -93,21 +92,14 @@ describe("Claude plugin export", () => {
     expect(design).not.toMatch(/workflow file/);
   });
 
-  test("exported text names each plugin skill and agent by its plugin name, and no unit that is left out", () => {
-    const leftOut = plugin.exclusions.map(({ id }) => id);
+  test("exported text uses host names, not bare plugin names or unavailable Flywheel tools", () => {
+    const tools = [...createToolRegistry(SHIPPED_MODULES).values()].map(({ tool }) => tool);
+    const bare = new Set([...pluginNames, ...plugin.exclusions.map(({ id }) => id), ...NATIVE_TOOLS.keys(), ...tools]);
+    const unsupported = new Set(tools.filter((name) => name.includes("_") && !NATIVE_TOOLS.has(name)));
     for (const [path, text] of plugin.files) {
-      for (const name of [...pluginNames, ...leftOut]) expect({ path, bare: text.includes(`\`${name}\``) }).toEqual({ path, bare: false });
-    }
-  });
-
-  test("no exported text names a Flywheel tool that the host does not offer under that name", () => {
-    const flywheelOnly = [...createToolRegistry(SHIPPED_MODULES).values()].map(({ tool }) => tool).filter((name) => !NATIVE_TOOLS.has(name));
-    for (const [path, text] of plugin.files) {
-      for (const name of NATIVE_TOOLS.keys()) expect({ path, name, named: text.includes(`\`${name}\``) }).toEqual({ path, name, named: false });
-      for (const name of flywheelOnly) {
-        const named = text.includes(`\`${name}\``) || (name.includes("_") && new RegExp(`\\b${name}\\b`).test(text));
-        expect({ path, name, named }).toEqual({ path, name, named: false });
-      }
+      const quoted = Array.from(text.matchAll(/(?<=`)[^`\n]+(?=`)/g), ([name]) => name).filter((name) => bare.has(name));
+      const unquoted = (text.match(/\b\w+\b/g) ?? []).filter((name) => unsupported.has(name));
+      expect({ path, quoted, unquoted }).toEqual({ path, quoted: [], unquoted: [] });
     }
   });
 
@@ -121,7 +113,7 @@ describe("Claude plugin export", () => {
   });
 
   test("the zip is the same bytes on every build", () => {
-    const digest = (): string => createHash("sha256").update(zipArchive(buildClaudePlugin("9.8.7", "Plugin Author").files)).digest("hex");
-    expect(digest()).toBe(digest());
+    const digest = (build: typeof plugin): string => createHash("sha256").update(zipArchive(build.files)).digest("hex");
+    expect(digest(buildClaudePlugin("9.8.7", "Plugin Author"))).toBe(digest(plugin));
   });
 });

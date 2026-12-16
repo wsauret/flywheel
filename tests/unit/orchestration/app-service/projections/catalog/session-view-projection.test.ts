@@ -91,42 +91,22 @@ describe("session view projection engine", () => {
     }
   })
 
-  test("seed baselines existing sessions without publishing", async () => {
-    const s = store({ "chat-1": entry({ tokens: 5 }) })
+  test("seeds silently and coalesces a burst per session, omitting the session that reverts", async () => {
+    const s = store({ "chat-1": entry({ tokens: 5 }), "chat-2": entry({ tokens: 7 }) })
     const out = sink()
     const projection = tokenProjection(s, out)
-    await flush()
-
+    await projection.settled()
     expect(out.patches).toHaveLength(0)
     expect(await projection.snapshot("chat-1")).toEqual(view(5))
-    projection.dispose()
-  })
-
-  test("a burst of changes publishes one coalesced patch per session", async () => {
-    const s = store({ "chat-1": entry() })
-    const out = sink()
-    const projection = tokenProjection(s, out)
 
     s.set("chat-1", entry({ tokens: 1 }))
+    s.set("chat-2", entry({ tokens: 9 }))
     s.set("chat-1", entry({ tokens: 2 }))
-    await flush()
-
+    s.set("chat-2", entry({ tokens: 7 }))
+    await projection.settled()
     expect(out.patches).toHaveLength(1)
+    expect(out.patches[0]!.cursor).toEqual({ scope: "session", domain: "budget", sessionId: "chat-1" })
     expect(out.patches[0]!.payload).toEqual({ kind: "budget.updated", budget: view(2) })
-    projection.dispose()
-  })
-
-  test("a change that reverts within the batch window publishes nothing", async () => {
-    const s = store({ "chat-1": entry({ tokens: 7 }) })
-    const out = sink()
-    const projection = tokenProjection(s, out)
-
-    s.set("chat-1", entry({ tokens: 9 }))
-    s.set("chat-1", entry({ tokens: 7 }))
-    await flush()
-
-    expect(out.patches).toHaveLength(0)
-    projection.dispose()
   })
 
   test("a departed session publishes the removed payload and stops tracking", async () => {
@@ -208,11 +188,12 @@ describe("session view projection engine", () => {
 })
 
 describe("session view publisher", () => {
-  test("prime records delivery so an equal set publishes nothing and a later removal publishes", async () => {
+  test("a change reverted before flush keeps the snapshot baseline for a later removal", async () => {
     const out = sink()
     const publisher = createSessionViewPublisher<BudgetView>(publisherConfig(out))
 
     publisher.prime("chat-1", view(5))
+    publisher.set("chat-1", view(8))
     publisher.set("chat-1", view(5))
     await flush()
     expect(out.patches).toHaveLength(0)

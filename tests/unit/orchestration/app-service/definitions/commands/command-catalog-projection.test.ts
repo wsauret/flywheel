@@ -28,7 +28,7 @@ describe("built-in command availability", () => {
     expect(commands.filter(({ opens, target }) => opens === undefined && target?.kind === "transcript-in-view").map(({ id }) => id)).toEqual(["persistent"])
   })
 
-  test("publishes each client command and alias once, even without optional modules", async () => {
+  test("client commands, aliases, the model catalog and fork remain unique with or without optional modules", async () => {
     for (const modules of [composeRealmModuleSnapshot({ moduleIds: [] }), composeModules(repoModules, { disabledModuleIds: [] })]) {
       const commands = await publishedBuiltIns(modules)
       for (const [surface, ...tokens] of [
@@ -40,22 +40,11 @@ describe("built-in command availability", () => {
           expect(matches.map(command => command.opens), token).toEqual([surface])
         }
       }
-    }
-  })
-
-  test("Available models opens the account catalog exactly once without a bare menu position", async () => {
-    for (const modules of [composeRealmModuleSnapshot({ moduleIds: [] }), composeModules(repoModules, { disabledModuleIds: [] })]) {
-      const commands = await publishedBuiltIns(modules)
       const available = commands.filter((command) => command.opens === "provider-models")
       expect(available).toHaveLength(1)
       expect(available[0]).toMatchObject({ id: "available", title: "Available models" })
       expect(available[0]?.menu).toBeUndefined()
-    }
-  })
-
-  test("publishes exactly one always-available fork command independent of optional modules", async () => {
-    for (const moduleIds of [[], ["skills", "learning"]] satisfies readonly ModuleId[][]) {
-      const forks = (await publishedBuiltIns(composeRealmModuleSnapshot({ moduleIds }))).filter((command) => command.id === "fork")
+      const forks = commands.filter((command) => command.id === "fork")
       expect(forks).toEqual([{
         id: "fork",
         title: "Fork conversation",
@@ -65,13 +54,15 @@ describe("built-in command availability", () => {
     }
   })
 
-  const backgroundManagement = async (capabilities: readonly ModuleId[]) =>
-    (await publishedBuiltIns(composeRealmModuleSnapshot({ moduleIds: capabilities }))).some((command) => command.id === "bg")
+  test("background management is available exactly when a producer is enabled", async () => {
+    const backgroundManagement = async (moduleIds: readonly ModuleId[]) =>
+      (await publishedBuiltIns(composeRealmModuleSnapshot({ moduleIds }))).some((command) => command.id === "bg")
 
-  test("background management survives while any producer of background work is enabled", async () => {
     expect(await backgroundManagement(["workflows", "skills"])).toBe(true)
     expect(await backgroundManagement(["subagents"])).toBe(true)
     expect(await backgroundManagement(["background-commands"])).toBe(true)
+    expect(await backgroundManagement(["skills", "learning"])).toBe(false)
+    expect(await backgroundManagement([])).toBe(false)
   })
 
   test("the experiment command is published only while the experiments module is enabled", async () => {
@@ -91,10 +82,5 @@ describe("built-in command availability", () => {
   test("a source run publishes /bug-report-triage as the development module's built-in", async () => {
     const builtIns = await publishedBuiltIns(composeModules(repoModules, { disabledModuleIds: [] }))
     expect(builtIns.map((command) => command.id)).toContain("bug-report-triage")
-  })
-
-  test("background management is unavailable when no producer is enabled", async () => {
-    expect(await backgroundManagement(["skills", "learning"])).toBe(false)
-    expect(await backgroundManagement([])).toBe(false)
   })
 })

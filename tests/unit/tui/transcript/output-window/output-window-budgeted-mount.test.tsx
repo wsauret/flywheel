@@ -271,30 +271,7 @@ describe("OutputWindow budgeted mounting", () => {
     }
   })
 
-  it("completes the eager measure pass through budgeted growth, then virtualizes down", async () => {
-    // Wide blocks measure 2 rows against 1-row estimates: the final extent
-    // (~480 rows) is provably measured, not estimated - an early latch that
-    // virtualized before full coverage would leave the extent near 240.
-    const blocks = Array.from({ length: 240 }, (_value, offset) => wideBlock(offset))
-    const snap = snapshotOf(blocks, { startBlockIndex: 0, endBlockIndex: 239, hasBefore: false, hasAfter: false, estimatedRows: 240, contentBytes: 0 }, 240)
-    const { scrollbox, result } = await renderWindow(viewOf(snap))
-    try {
-      const tick = frameTicker(scrollbox, result)
-      // 240 blocks / 12 per frame = 20 growth frames; allow slack for the
-      // shrink after the fullyMeasured latch flips.
-      for (let i = 0; i < 40; i += 1) await tick()
-      // Latched and virtualized: children track the viewport neighborhood.
-      expect(scrollbox.getChildren().length).toBeLessThan(180)
-      // The extent reflects MEASURED two-row blocks across the whole
-      // transcript, proving the latch waited for full coverage.
-      expect(scrollbox.scrollHeight).toBeGreaterThanOrEqual(400)
-      expect(result.captureCharFrame()).toContain("row 239")
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
-  it("keeps eager completion and geometry in the caller-owned slot across hidden tail growth", async () => {
+  it("measures the full transcript before virtualizing and retains its geometry across hidden tail growth", async () => {
     const layoutSlot: TranscriptLayoutSlot = {}
     const initialBlocks = Array.from({ length: 240 }, (_value, offset) => wideBlock(offset))
     const initial = snapshotOf(initialBlocks, { startBlockIndex: 0, endBlockIndex: 239, hasBefore: false, hasAfter: false, estimatedRows: 240, contentBytes: 0 }, 240)
@@ -306,6 +283,9 @@ describe("OutputWindow budgeted mounting", () => {
       const tick = frameTicker(first.scrollbox, first.result)
       for (let i = 0; i < 40; i += 1) await tick()
       expect(layoutSlot.heightIndex?.eagerCompleted).toBe(true)
+      // Two-row blocks start with one-row estimates. Early virtualization leaves the extent near 240.
+      expect(first.scrollbox.scrollHeight).toBeGreaterThanOrEqual(400)
+      expect(first.result.captureCharFrame()).toContain("row 239")
       index = layoutSlot.heightIndex!.index
       if (!layoutSlot.scroll) throw new Error("scroll state was not initialized")
       scroll = layoutSlot.scroll

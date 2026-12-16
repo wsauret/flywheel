@@ -163,8 +163,9 @@ describe("transcript auxiliary cursor readers", () => {
     expect(first.position).toBe(position)
     expect(empty.position).toBe(0)
     expect(position).toBeGreaterThan(0)
-    expect((await cursor.replay()).sources.get("ignored")?.position).toBe(position)
-    expect(await (await cursor.replay()).readMeta((await cursor.replay()).sources.get("ignored"))).toBeUndefined()
+    const unchanged = await cursor.replay()
+    expect(unchanged.sources.get("ignored")?.position).toBe(position)
+    expect(await unchanged.readMeta(unchanged.sources.get("ignored"))).toBeUndefined()
 
     appendSessionFact(sessionId, {
       type: "tool.result.recorded",
@@ -185,10 +186,12 @@ describe("transcript auxiliary cursor readers", () => {
     expect(toolPosition).toBeGreaterThan(position)
     expect(caughtUp.position).toBe(toolPosition)
     expect(first.position).toBe(position)
-    expect((await cursor.replay()).position).toBe(caughtUp.position)
-    expect(await caughtUp.readMeta(caughtUp.sources.get("tool-1"))).toMatchObject({ diff: "-a\n+b", filetype: "text", resultAction: "updated", executionOutput: "output" })
-    expect(await caughtUp.readMeta(caughtUp.sources.get("tool-1"))).toEqual((await readToolResultDisplayMeta(asAsyncEventReadSurface(store), sessionId)).get("tool-1"))
-    expect((await cursor.replay()).sources.get("tool-1")?.position).toBe(caughtUp.sources.get("tool-1")?.position)
+    const meta = await caughtUp.readMeta(caughtUp.sources.get("tool-1"))
+    expect(meta).toMatchObject({ diff: "-a\n+b", filetype: "text", resultAction: "updated", executionOutput: "output" })
+    expect(meta).toEqual((await readToolResultDisplayMeta(asAsyncEventReadSurface(store), sessionId)).get("tool-1"))
+    const reread = await cursor.replay()
+    expect(reread.position).toBe(toolPosition)
+    expect(reread.sources.get("tool-1")?.position).toBe(toolPosition)
   })
 
   it("ignores retired Code result details while preserving ordinary execution output", async () => {
@@ -293,7 +296,7 @@ describe("transcript auxiliary cursor readers", () => {
     await expect(readToolResultDisplayMeta(reader, sessionId)).rejects.toThrow("Mutation evidence is unavailable")
   })
 
-  it("keeps a durable fact that publishes no artifact, and every legacy omission variant", async () => {
+  it("keeps a legacy private-reach omission distinct from a result without an artifact", async () => {
     const sessionId = "legacy-tool-meta-session"
     appendSessionFact(sessionId, {
       type: "tool.result.recorded",
@@ -312,6 +315,7 @@ describe("transcript auxiliary cursor readers", () => {
     const reader = recoveredReader()
     const meta = await readToolResultDisplayMeta(reader, sessionId)
 
+    expect(meta.get("no-artifact")).toMatchObject({ diff: "-a\n+b", filetype: "text" })
     expect(meta.get("no-artifact")?.mutationEvidence).toBeUndefined()
     const evidence = meta.get("legacy-omission")?.mutationEvidence
     if (!evidence) throw new Error("Missing omission evidence")
@@ -372,7 +376,7 @@ describe("transcript auxiliary cursor readers", () => {
     const context = { executionCwd: baseDir, idSuffix: "", presentation: "container" as const }
     const children = (await createToolResultDisplayMetaCursorReader(reader, sessionId).replay()).children("parent", context)
 
-    expect(Promise.resolve(children.readBlock(0))).rejects.toThrow("state read refused")
+    await expect(Promise.resolve(children.readBlock(0))).rejects.toThrow("state read refused")
     expect(await children.readBlock(0)).toEqual(await (await createToolResultDisplayMetaCursorReader(surface, sessionId).replay()).children("parent", context).readBlock(0))
   })
 })

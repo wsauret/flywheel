@@ -72,7 +72,7 @@ function editEntry(): ToolEntryType {
     status: "completed",
     diff: editDiff(),
     filetype: "typescript",
-    timestamp: Date.now(),
+    timestamp: 1,
   }
 }
 
@@ -92,7 +92,7 @@ function memoryEntry(): ToolEntryType {
     name: "memory",
     presentation: resolveToolRowPresentation("memory", { action: "add", title: "Use Bun for project scripts" }, CWD).presentation,
     status: "completed",
-    timestamp: Date.now(),
+    timestamp: 1,
   }
 }
 
@@ -230,10 +230,11 @@ describe("tool entry mutation rendering", () => {
     try {
       await first.renderOnce()
       expect(fixture.calls).toHaveLength(0)
-      expect(first.captureCharFrame()).not.toContain("const first = 1")
+      expect(first.captureCharFrame().trim()).toMatch(/^[^\n]+▸$/)
       await first.mockMouse.click(4, 0)
-      for (let frame = 0; frame < 4; frame++) { await first.renderOnce(); await fixture.settle() }
-      expect(first.captureCharFrame()).toContain("const filler22")
+      const expanded = await settledFrameLines(first, fixture)
+      expect(expanded.join("\n")).toContain("USER.md")
+      expect(expanded).toContain("     32  const filler22 = 22")
     } finally { first.renderer.destroy() }
     const calls = fixture.calls.length
     const bytes = fixture.reader.heldBytes
@@ -284,7 +285,7 @@ describe("tool entry mutation rendering", () => {
       for (let frame = 0; frame < 3; frame++) { await result.renderOnce(); await fixture.settle() }
       const collapsed = await restingFrameLines(result)
       expect(collapsed).toContain("     20 const line20 = 20")
-      expect(collapsed).not.toContain("const line21 = 21")
+      expect(collapsed.join("\n")).not.toContain("const line21 = 21")
       expect(collapsed).not.toContain("      example.ts")
       expect(collapsed.some(line => line.includes("+2 lines (click to expand)"))).toBe(true)
 
@@ -341,7 +342,7 @@ describe("tool entry mutation rendering", () => {
     }
   })
 
-  it("renders Markdown writes as syntax-highlighted source", async () => {
+  it("shows Markdown writes as source instead of formatting the markup", async () => {
     const result = await renderToolEntry(writeEntry("# Heading\n\n**bold source**", {
       path: "README.md",
       filetype: "markdown",
@@ -357,7 +358,7 @@ describe("tool entry mutation rendering", () => {
     }
   })
 
-  it("opens an edit to the first 20 hunk lines and the omitted-line affordance", async () => {
+  it("opens a 20-line edit preview and expands it to all hunk lines", async () => {
     const result = await renderToolEntry(editEntry(), { height: 64 })
     try {
       expect(await restingFrameLines(result)).toEqual(["• Edit sanitized-example.ts ▸"])
@@ -371,16 +372,6 @@ describe("tool entry mutation rendering", () => {
         ...fillerRows(17),
         "      ... +6 lines (click to expand)",
       ])
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
-  it("captures the expanded edit frame: every hunk line and the collapse affordance", async () => {
-    const result = await renderToolEntry(editEntry(), { height: 64 })
-    try {
-      await openFileRow(result)
-      await result.renderOnce()
       await result.mockMouse.click(8, 2)
 
       expect(await restingFrameLines(result)).toEqual([
@@ -526,9 +517,7 @@ describe("tool entry mutation rendering", () => {
   })
 
   it.each([
-    ["note creation", { ...memoryEntry(), id: "note-create", name: "note_write", presentation: resolveToolRowPresentation("note_write", { path: "checkpoint.md" }, CWD).presentation, mutation: { version: 1 as const, files: [{ path: "checkpoint.md", change: "added" as const, unifiedDiff: editDiff() }], omissions: [] } }, "checkpoint.md"],
     ["note append", { ...memoryEntry(), id: "note-append", name: "note_append", presentation: resolveToolRowPresentation("note_append", { path: "checkpoint.md" }, CWD).presentation, mutation: { version: 1 as const, files: [{ path: "checkpoint.md", change: "modified" as const, unifiedDiff: editDiff() }], omissions: [] } }, "checkpoint.md"],
-    ["global memory", { ...memoryEntry(), id: "global-memory", mutation: { version: 1 as const, files: [{ path: "USER.md", change: "modified" as const, unifiedDiff: editDiff() }], omissions: [] } }, "USER.md"],
     ["global skill", { ...memoryEntry(), id: "global-skill", name: "skill_manage", presentation: resolveToolRowPresentation("skill_manage", { action: "save", name: "global-notes" }, CWD).presentation, resultAction: "created" as const, mutation: { version: 1 as const, files: [{ path: "global-notes/SKILL.md", change: "added" as const, unifiedDiff: editDiff() }], omissions: [] } }, "global-notes/SKILL.md"],
     ["legacy memory", { ...memoryEntry(), id: "legacy-memory", mutation: undefined, diff: editDiff() }, "const filler22 = 22"],
     ["legacy skill", { ...memoryEntry(), id: "legacy-skill", name: "skill_manage", presentation: resolveToolRowPresentation("skill_manage", { action: "save", name: "global-notes" }, CWD).presentation, mutation: undefined, diff: editDiff() }, "const filler22 = 22"],

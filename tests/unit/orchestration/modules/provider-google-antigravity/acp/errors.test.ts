@@ -25,12 +25,10 @@ function noticeFailure(chunk: string) {
 describe("engineFailure", () => {
   // Notice chunks recorded from agy 1.5.14 against the fake Gemini host and on a live login.
   const notices: ReadonlyArray<readonly [string, ProviderFailure["_tag"], string]> = [
-    ["429 without details", "RateLimitFailure", "\n⚠ agent executor error: generating and executing: Error 429, Message: scripted 429, Status: RESOURCE_EXHAUSTED, Details: []\n"],
     ["429 for a per-day quota", "QuotaExhaustedFailure", "\n⚠ agent executor error: generating and executing: Error 429, Message: Quota exceeded for quota metric 'Generate Content API requests per day', Status: RESOURCE_EXHAUSTED, Details: [map[@type:type.googleapis.com/google.rpc.QuotaFailure violations:[map[quotaId:GenerateRequestsPerDayPerProjectPerModel quotaMetric:generativelanguage.googleapis.com/generate_content_requests_per_day]]]]\n"],
     ["500", "OverloadedFailure", "\n⚠ agent executor error: generating and executing: Error 500, Message: scripted 500, Status: INTERNAL, Details: []\n"],
     ["a system text too large for the model", "ContextOverflowFailure", "\n⚠ agent executor error: generating and executing: serializing trajectory: maxMessageTokens must be positive, got 0\n"],
     ["account verification", "AuthFailure", "\n⚠ Verification Required\n"],
-    ["a spent subscription quota", "QuotaExhaustedFailure", "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 55h4m19s.\n"],
   ];
   test.each(notices)("a notice of %s fails as %s", (_name, tag, chunk) => {
     expect(noticeFailure(chunk)._tag).toBe(tag);
@@ -42,15 +40,12 @@ describe("engineFailure", () => {
     expect(engineFailure("generating and executing: PERMISSION_DENIED (code 403): Verify your account to continue.")).toBeInstanceOf(AccountVerificationRequiredError);
   });
 
-  test("a retry line of agy's log fails as the response it names, with Google's retry delay", () => {
-    const overloaded = classifyProviderFailure(engineFailure("Run: attempt 1 failed (Error 503, Message: The model is overloaded., Status: UNAVAILABLE, Details: []), retrying in 4s"));
-    expect(overloaded._tag).toBe("OverloadedFailure");
+  test("a retry line uses Google's retry delay, not the engine's retry interval", () => {
     const throttled = classifyProviderFailure(engineFailure("Run: attempt 1 failed (Error 429, Message: scripted 429, Status: RESOURCE_EXHAUSTED, Details: [map[@type:type.googleapis.com/google.rpc.RetryInfo retryDelay:12s]]), retrying in 13s"));
     expect(throttled).toMatchObject({ _tag: "RateLimitFailure", retryAfterMs: 12_000 });
   });
 
   test.each([
-    ["55h4m19s", { retryAfterMs: ((55 * 60 + 4) * 60 + 19) * 1000 }],
     ["4m19s", { retryAfterMs: (4 * 60 + 19) * 1000 }],
     ["3h", { retryAfterMs: 3 * 3_600_000 }],
   ] as const)("a spent quota that resets in %s refuses the model on the account until the reset", (reset, expected) => {

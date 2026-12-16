@@ -1,15 +1,12 @@
-import { beforeAll, describe, expect, it } from "bun:test";
+import { afterEach, beforeAll, describe, expect, it } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import * as os from "node:os";
 
 import { createSubagentDispatch } from "../../../../../src/orchestration/modules/subagents/execution/tool.js";
 import { createProjectDefinitionRegistry, type ProjectDefinitionRegistry } from "../../../../../src/workflows/definitions/definition-registry.js";
-import { renderSkillClosure } from "../../../../../src/workflows/skills/skill-render.js";
-import type { SkillRegistryRevision } from "../../../../../src/workflows/skills/skill-schema.js";
 import type { AgentDefinition } from "../../../../../src/infra/definitions/agent-definition.js";
 import { capabilityAccessFor } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
-import { buildRegistry, grantOf, makeContext, makeDeps, makeMockRunnerFactory, TEST_RATIONALE, childTask } from "./_fixtures.js";
+import { buildRegistry, grantOf, makeContext, makeDeps, settleDispatchedWork, makeMockRunnerFactory, TEST_RATIONALE, childTask } from "./_fixtures.js";
 import { fileTemporaryDirectory, testDirectories } from "../../../../helpers/directories.js";
 import { fixedAvailability } from "../../../../helpers/project-definitions.js";
 
@@ -27,6 +24,8 @@ function owner(): ProjectDefinitionRegistry {
   });
   return definitions;
 }
+
+afterEach(settleDispatchedWork);
 
 beforeAll(() => {
   rmSync(ROOT, { recursive: true, force: true });
@@ -49,41 +48,17 @@ async function dispatchExplorer(
   skills = owner().skills(),
 ): Promise<string> {
   const { factory, calls } = makeMockRunnerFactory({ finalText: "done" });
-  const sessionDir = join(os.tmpdir(), `subagent-skill-${Date.now()}`);
-  const tool = createSubagentDispatch(makeDeps({ agentRegistry: registry, sessionDir, createRunner: factory, skills }));
+  const tool = createSubagentDispatch(makeDeps({ agentRegistry: registry, createRunner: factory, skills }));
 
   await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "look" }, makeContext());
 
-  rmSync(sessionDir, { recursive: true, force: true });
   const options = calls[0]?.options;
   if (options === undefined) throw new Error("runner was not constructed");
   return childTask(options);
 }
 
-/** The section that a persona composing the fixture skill reads for it. */
-function composedAuditing(revision: SkillRegistryRevision): string {
-  const section = renderSkillClosure(["auditing"], revision, "the explorer", () => true)[1];
-  if (section === undefined) throw new Error("fixture skill not composed");
-  return section;
-}
-
 describe("subagent tool - persona skill composition", () => {
-  it("composes a persona's required skills ahead of its role instructions", async () => {
-    const instructions = await dispatchExplorer(registryWith(["auditing"]));
-
-    expect(instructions).toContain(composedAuditing(owner().skills()));
-    expect(instructions.indexOf("Audit procedure."))
-      .toBeLessThan(instructions.indexOf("You are a focused codebase investigator."));
-  });
-
-  it("leaves a persona that declares no skills body-free", async () => {
-    const instructions = await dispatchExplorer(buildRegistry());
-
-    expect(instructions).not.toContain("Audit procedure.");
-    expect(instructions).toContain("You are a focused codebase investigator.");
-  });
-
-  it("composes the revision pinned for the dispatch, not one published after it", async () => {
+  it("places the pinned skill before the persona instructions even after a reload", async () => {
     const pinned = owner().skills();
 
     writeFileSync(join(ROOT, "auditing", "SKILL.md"), "---\ndescription: Use when auditing.\n---\nAudit procedure, revised.");
@@ -91,7 +66,9 @@ describe("subagent tool - persona skill composition", () => {
 
     const instructions = await dispatchExplorer(registryWith(["auditing"]), pinned);
 
-    expect(instructions).toContain(composedAuditing(pinned));
+    expect(instructions).toContain("# Skill: auditing");
+    expect(instructions).toContain("Audit procedure.");
+    expect(instructions.indexOf("Audit procedure.")).toBeLessThan(instructions.indexOf("You are a focused codebase investigator."));
     expect(instructions).not.toContain("Audit procedure, revised.");
   });
 
@@ -126,6 +103,8 @@ describe("subagent tool - agent types turned off", () => {
 
     expect(refused).toMatchObject({ outcome: "error", content: "Subagent 'explorer' cannot run: agent type explorer is turned off. Remove it from subagents.disabled_types in flywheel.toml to turn it on. Dispatch another agent type or do the work directly." });
     expect(calls).toEqual([]);
-    expect(await dispatchExplorer(registry)).toContain("You are a focused codebase investigator.");
+    const instructions = await dispatchExplorer(registry);
+    expect(instructions).toContain("You are a focused codebase investigator.");
+    expect(instructions).not.toContain("# Skill: auditing");
   });
 });

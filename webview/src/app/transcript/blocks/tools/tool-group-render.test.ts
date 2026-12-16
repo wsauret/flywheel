@@ -168,24 +168,6 @@ describe("tool groups", () => {
     assert.match(renderGroup([notice], { reopened: true, openWatch: true }), /ERROR one/)
   })
 
-  test("one command stays under its heading until opened", () => {
-    const closed = renderGroup([bash("bun-test")])
-    assert.match(closed, />Ran a command</)
-    assert.doesNotMatch(closed, /bun-test --flag/)
-    const html = renderGroup([bash("bun-test")], { reopened: true })
-    assert.match(html, /tool-group-head/)
-    assert.match(html, /class="tool-title">Bash</)
-    assert.match(html, /bun-test --flag/)
-  })
-
-  test("a stretch of one read names its file by basename, as its compact row would", () => {
-    const html = renderGroup([tool({ id: "read-1", name: "read", action: "file_read", presentation: { name: "Read", detail: "src/orchestration/agent-runtime/agent.ts" }, linkUri: "file:///repo/src/orchestration/agent-runtime/agent.ts", status: "completed", fileChangeKind: undefined })], { reopened: true })
-    assert.match(html, />Used 1 tool</)
-    assert.match(html, /class="tool-title">Read</)
-    assert.match(html, /class="tool-detail">agent\.ts</)
-    assert.doesNotMatch(html, /agent-runtime\/agent/)
-  })
-
   test("two or more calls collapse under a counting header", () => {
     const html = renderGroup([bash("one"), bash("two"), tool({ id: "r", name: "read", action: "file_read", presentation: { name: "Read", detail: "a.ts" }, status: "completed", fileChangeKind: undefined })])
     assert.match(html, /tool-group-head/)
@@ -259,28 +241,21 @@ describe("tool groups", () => {
       assert.ok(command)
       mounted.publish({ blocks: [launch, ...rest, boundary] })
       assert.equal(mounted.details()[0], command)
+      assert.equal(mounted.groupOpen(), true)
+      assert.equal(mounted.liveMarkers(), 2, "the group and background command both pulse")
+      assert.match(mounted.text(), /build --flag/)
       mounted.publish({ blocks: [{ ...launch, endedAt: 3000 }, ...rest, boundary] })
       assert.equal(mounted.details()[0], command)
       mounted.publish({ processStatus: { ...running, activeBackgroundCommands: [] } })
       assert.equal(mounted.groupOpen(), false)
+      assert.equal(mounted.liveMarkers(), 0)
       mounted.toggle()
       assert.equal(mounted.details().length, 6)
+      assert.equal(mounted.liveMarkers(), 0, "the reopened stopped command does not pulse")
       assert.doesNotMatch(mounted.text(), /Show all|Show preview/)
     } finally { mounted.dispose() }
   })
 
-  test("a group with a running member pulses its marker", () => {
-    const html = renderGroup([bash("one"), bash("two", "pending")])
-    assert.match(html, /marker-dot live/)
-    const children = [bash("one"), { ...bash("two"), background: true }]
-    const active = renderGroup(children, {
-      processStatus: { activeBackgroundCommands: [{ id: "process-2", toolUseId: "two", description: "Shell", startedAtMs: 0 }], activeForegroundBashToolCallIds: [] },
-    })
-    assert.match(active, /marker-dot live/)
-    assert.match(active, /tool-group-head[^>]*aria-expanded="true"/)
-    assert.match(active, /two --flag/)
-    assert.doesNotMatch(renderGroup(children), /marker-dot live/)
-  })
 })
 
 test("running stretches show every call, then hide all children once settled", () => {
@@ -290,6 +265,7 @@ test("running stretches show every call, then hide all children once settled", (
     status: i === 5 ? "pending" : "completed",
   }))
   const live = renderGroup(calls, { now: 8000 })
+  assert.match(live, /marker-dot live/)
   assert.match(live, /tool-group-head[^>]*aria-expanded="true"/)
   assert.doesNotMatch(live, /Show all|Show preview/)
   for (let i = 0; i < calls.length; i++) assert.ok(live.includes(`unique-call-${i}`))

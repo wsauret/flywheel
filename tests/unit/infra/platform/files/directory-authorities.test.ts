@@ -1,32 +1,15 @@
-import { afterEach, describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { describe, expect, test } from "bun:test"
+import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { accountProjectDirectories, selectInteractiveStartupDirectories, selectStartupDirectories } from "../../../../../src/infra/platform/files/directory-authorities.js"
 import { errorMessage } from "../../../../../src/infra/diagnostics/error-message.js"
+import { temporaryDirectories } from "../../../../helpers/directories.js"
 
-const roots: string[] = []
-afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
-
-function temporaryRoot(): string {
-  const root = mkdtempSync(join(tmpdir(), "flywheel-directory-authorities-"))
-  roots.push(root)
-  return root
-}
+const temporary = temporaryDirectories()
+const temporaryRoot = () => temporary("flywheel-directory-authorities-")
 
 describe("canonical repository identity", () => {
-  test("derives the repository root once from a nested execution directory", () => {
-    const root = temporaryRoot()
-    mkdirSync(join(root, ".git"))
-    const nested = join(root, "packages", "app")
-    mkdirSync(nested, { recursive: true })
-
-    const selected = selectStartupDirectories({ cwd: nested, home: root, env: {} })
-
-    expect(selected.canonicalRepositoryRoot).toBe(realpathSync(root))
-  })
-
   test("accepts a .git file used by linked worktrees and submodules", () => {
     const root = temporaryRoot()
     writeFileSync(join(root, ".git"), "gitdir: ../common/worktrees/example\n")
@@ -34,11 +17,6 @@ describe("canonical repository identity", () => {
     mkdirSync(nested)
 
     expect(selectStartupDirectories({ cwd: nested, home: root, env: {} }).canonicalRepositoryRoot).toBe(realpathSync(root))
-  })
-
-  test("publishes no repository identity outside Git", () => {
-    const root = temporaryRoot()
-    expect(selectStartupDirectories({ cwd: root, home: root, env: {} }).canonicalRepositoryRoot).toBeUndefined()
   })
 
   test("canonicalizes a symlinked repository before publication", () => {
@@ -53,21 +31,18 @@ describe("canonical repository identity", () => {
 })
 
 describe("an account service project open", () => {
-  test("gives a project inside a repository that repository's identity", () => {
+  test("discovers a new repository when reopening a project that had no Git identity", () => {
     const root = temporaryRoot()
-    mkdirSync(join(root, ".git"))
     const project = join(root, "packages", "app")
     mkdirSync(project, { recursive: true })
+    const selected = selectStartupDirectories({ cwd: project, home: root, env: {}, opensProject: true })
+    expect(selected.canonicalRepositoryRoot).toBeUndefined()
+    expect(accountProjectDirectories(selected, selected.projectRoot).canonicalRepositoryRoot).toBeUndefined()
 
-    const opened = accountProjectDirectories({ userDataRoot: join(root, "home", ".flywheel"), accountHome: join(root, "home") }, project)
-
+    mkdirSync(join(root, ".git"))
+    const opened = accountProjectDirectories(selected, project)
     expect(opened.executionCwd).toBe(project)
     expect(opened.canonicalRepositoryRoot).toBe(realpathSync(root))
-  })
-
-  test("gives a project outside Git no repository identity", () => {
-    const root = temporaryRoot()
-    expect(accountProjectDirectories({ userDataRoot: join(root, ".flywheel"), accountHome: root }, root).canonicalRepositoryRoot).toBeUndefined()
   })
 })
 
@@ -102,7 +77,9 @@ describe("the account home is never an implicit project", () => {
   test("a launch under a home that is a repository selects the starting directory, without a choice", async () => {
     const home = accountHome()
     const cwd = join(home, "notes")
-    expect(selectStartupDirectories({ cwd, home, env: {}, opensProject: true }).projectRoot).toBe(cwd)
+    const startup = selectStartupDirectories({ cwd, home, env: {}, opensProject: true })
+    expect(startup.canonicalRepositoryRoot).toBe(home)
+    expect(startup.projectRoot).toBe(cwd)
     const selected = await selectInteractiveStartupDirectories({ cwd, home, env: {}, opensProject: true }, () => { throw new Error("no choice is asked") })
     expect(selected.projectRoot).toBe(cwd)
   })

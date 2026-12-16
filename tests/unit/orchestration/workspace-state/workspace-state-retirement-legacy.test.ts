@@ -31,16 +31,6 @@ afterEach(() => {
 })
 
 describe("a quarantine an older release completed", () => {
-  it("is deleted when it holds nothing but a database of a retired epoch", () => {
-    const directories = makeWorkspace()
-    const target = stageCompletedQuarantine(directories.projectRoot, { epoch: 1 })
-
-    prepareAndRelease(directories)
-
-    expect(fs.existsSync(target)).toBe(false)
-    expect(stateEntries(directories.projectRoot)).toEqual(["flywheel.sqlite"])
-  })
-
   it("is deleted whole when its manifest accounts for its sidecars and its session tree", () => {
     const directories = makeWorkspace()
     const target = stageCompletedQuarantine(directories.projectRoot, {
@@ -54,11 +44,17 @@ describe("a quarantine an older release completed", () => {
     expect(stateEntries(directories.projectRoot)).toEqual(["flywheel.sqlite"])
   })
 
-  it("is adopted into an operation manifest before the first of its entries is unlinked", () => {
+  it("is adopted before deletion and takes probe-recovered sidecars with it", () => {
     const directories = makeWorkspace()
     const seen: RetirementCheckpoint[] = []
-    stageCompletedQuarantine(directories.projectRoot, { epoch: 1 })
-    observeRetirementCheckpoints((checkpoint) => seen.push(checkpoint))
+    const target = stageCompletedQuarantine(directories.projectRoot, { epoch: 1 })
+    // The epoch probe can recreate these files after the target was proven clean.
+    observeRetirementCheckpoints((checkpoint) => {
+      seen.push(checkpoint)
+      if (checkpoint !== "legacy-adopted") return
+      fs.writeFileSync(path.join(target, "flywheel.sqlite-wal"), "")
+      fs.writeFileSync(path.join(target, "flywheel.sqlite-shm"), "recovered shm bytes")
+    })
 
     prepareAndRelease(directories)
 
@@ -68,6 +64,8 @@ describe("a quarantine an older release completed", () => {
       "member-discarded:quarantine.json",
       "phase-recorded:discarded",
     ])
+    expect(fs.existsSync(target)).toBe(false)
+    expect(stateEntries(directories.projectRoot)).toEqual(["flywheel.sqlite"])
   })
 
   it("is finished from its operation manifest when a start died inside the deletion", () => {
@@ -93,24 +91,6 @@ describe("a quarantine an older release completed", () => {
     expect(fs.existsSync(target)).toBe(false)
     expect(fs.existsSync(path.join(flywheelDir(baseDir), "retiring", "retirement.json"))).toBe(false)
     expect(fs.existsSync(path.join(flywheelDir(baseDir), "flywheel.sqlite"))).toBe(true)
-  })
-
-  it("discards the sidecars the epoch probe recovered beside the database it licensed", () => {
-    const directories = makeWorkspace()
-    const target = stageCompletedQuarantine(directories.projectRoot, { epoch: 1 })
-    // A write-capable epoch probe of a database missing its sidecars makes
-    // SQLite recreate them (see readUserVersion). The probe runs at adoption,
-    // so the residue appears after the target was proven to hold nothing else.
-    observeRetirementCheckpoints((checkpoint) => {
-      if (checkpoint !== "legacy-adopted") return
-      fs.writeFileSync(path.join(target, "flywheel.sqlite-wal"), "")
-      fs.writeFileSync(path.join(target, "flywheel.sqlite-shm"), "recovered shm bytes")
-    })
-
-    prepareAndRelease(directories)
-
-    expect(fs.existsSync(target)).toBe(false)
-    expect(stateEntries(directories.projectRoot)).toEqual(["flywheel.sqlite"])
   })
 
   it("is finished from a published manifest when a start died on probe-recovered sidecars", () => {

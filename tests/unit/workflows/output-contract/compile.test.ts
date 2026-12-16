@@ -5,8 +5,8 @@ import { decodeInputObject, type OutputObject } from "../../../../src/workflows/
 
 const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1();
 
-function decodeIssues<Payload>(compiled: CompiledOutput<Payload>, payload: unknown): string[] {
-  const result = Schema.decodeUnknownResult(compiled.schema, { errors: "all" })(payload);
+function decodeIssues<Payload>(output: CompiledOutput<Payload>, payload: unknown): string[] {
+  const result = Schema.decodeUnknownResult(output.schema, { errors: "all" })(payload);
   if (Result.isSuccess(result)) return [];
   return formatIssues(result.failure.issue).issues.map((entry) => {
     const path = (entry.path ?? []).map((segment) => String(typeof segment === "object" ? segment.key : segment)).join(".");
@@ -47,21 +47,18 @@ const valid = {
   contract_result: { directives: [{ status: "satisfied", id: "d1", evidence: "a test" }] },
 };
 
-describe("compileOutput strict schema", () => {
-  const compiled = compileOutput(contract);
+const compiled = compileOutput(contract);
 
+describe("compileOutput strict schema", () => {
   test("accepts a payload with the declared keys, nullable null, and optional keys absent", () => {
     expect(decodeIssues(compiled, valid)).toEqual([]);
     expect(decodeIssues(compiled, { ...valid, notes: ["a"], files_modified: ["src/a.ts"] })).toEqual([]);
   });
 
   test("rejects unknown top-level keys with the summary remedy, in the same report as other issues", () => {
-    expect(decodeIssues(compiled, { ...valid, warnings: [], extra: 1 })).toEqual([
-      "(root): unknown top-level fields: warnings, extra. Put this content in summary.",
-    ]);
-    expect(decodeIssues(compiled, { ...valid, hypothesis: 3, warnings: [] })).toEqual([
+    expect(decodeIssues(compiled, { ...valid, hypothesis: 3, warnings: [], extra: 1 })).toEqual([
       "hypothesis: Expected string | null",
-      "(root): unknown top-level fields: warnings. Put this content in summary.",
+      "(root): unknown top-level fields: warnings, extra. Put this content in summary.",
     ]);
   });
 
@@ -109,41 +106,16 @@ describe("compileOutput strict schema", () => {
   test("requires commands_run when the contract sets commands.min, and checks the record keys", () => {
     const cited = compileOutput({ commands: { min: 1 } });
     expect(decodeIssues(cited, { summary: "Done." })).toEqual(["commands_run: Missing key"]);
-    expect(decodeIssues(cited, { summary: "Done.", commands_run: [{ toolUseId: "t1", exitCode: 0, observation: "ok", command: "bun test" }] })).toEqual([]);
     expect(decodeIssues(cited, { summary: "Done.", commands_run: [{ toolUseId: "t1", exitCode: 0, observation: "ok", command: "bun test", cmd: "x" }] }))
       .toEqual(["commands_run.0.cmd: is not declared by the output contract"]);
-    expect(decodeIssues(compileOutput({}), { summary: "Done." })).toEqual([]);
   });
 
-  test("a file submission carries only summary and the declared fields", () => {
-    const file = compileOutput({ submit: "file", summary: "The plan.", fields: { phases: { type: "list", of: { type: "string" }, description: "Phases." } } });
-    expect(file.mode).toBe("file");
-    expect(decodeIssues(file, { summary: "Plan.", phases: ["one"] })).toEqual([]);
-    expect(decodeIssues(file, { summary: "Plan.", phases: ["one"], commands_run: [] })).toEqual([
-      "(root): unknown top-level fields: commands_run. Put this content in summary.",
-    ]);
-  });
 });
 
 describe("compileOutput toolInput", () => {
-  const forms = {
-    absent: {},
-    commands: { commands: { min: 2 } },
-    declared: contract,
-    file: { submit: "file", summary: "The plan.", fields: { phases: { type: "list", of: { type: "string" }, description: "Phases." } } },
-    variant: { fields: { choice: directives.of.cases.satisfied.id, rows: directives } },
-  } as const satisfies { readonly [name: string]: OutputObject };
-
-  for (const [name, output] of Object.entries(forms)) {
-    test(`the ${name} form has one type: object root`, () => {
-      const { toolInput } = compileOutput(output);
-      expect(toolInput.type).toBe("object");
-      expect(toolInput.additionalProperties).toBe(false);
-    });
-  }
-
   test("a variant preserves each case's tag, fields, descriptions, and required keys", () => {
     const { toolInput } = compileOutput({ fields: { rows: directives } });
+    expect(toolInput).toMatchObject({ type: "object", additionalProperties: false });
     const rows: unknown = toolInput.properties && typeof toolInput.properties === "object" ? Object.entries(toolInput.properties).find(([key]) => key === "rows")?.[1] : undefined;
     expect(rows).toMatchObject({
       type: "array",
@@ -177,22 +149,17 @@ describe("compileOutput toolInput", () => {
     });
   });
 
-  test("inline tool input requires summary, asks for citations without the keys the runtime records, and file mode asks for a path", () => {
-    const inline = compileOutput({ commands: { min: 1 } }).toolInput;
-    expect(inline.type).toBe("object");
-    expect(inline.required).toEqual(["summary", "commands_run"]);
-    expect(inline).toMatchObject({ properties: { commands_run: { type: "array", items: { type: "object", required: ["toolUseId", "observation"], additionalProperties: false } } } });
+  test("requires citations at commands.min but leaves runtime evidence and count validation to the host", () => {
+    const commandOutput = compileOutput({ commands: { min: 3 } });
+    const inline = commandOutput.toolInput;
+    expect(inline).toMatchObject({
+      type: "object", additionalProperties: false, required: ["summary", "commands_run"],
+      properties: { commands_run: { type: "array", minItems: 3, items: { type: "object", required: ["toolUseId", "observation"], additionalProperties: false } } },
+    });
     expect(inline).toHaveProperty(["properties", "commands_run", "items", "properties"], { toolUseId: expect.any(Object), observation: expect.any(Object) });
-    expect(compileOutput({}).toolInput.required).toEqual(["summary"]);
-    expect(compileOutput({ submit: "file" }).toolInput).toMatchObject({ required: ["path"], properties: { path: { type: "string" } } });
-  });
-
-  test("commands.min reaches the model as minItems and as an at-least qualifier", () => {
-    const compiled = compileOutput({ commands: { min: 3 } });
-    expect(compiled.toolInput).toMatchObject({ properties: { commands_run: { type: "array", minItems: 3 } } });
-    expect(compiled.instructions(true)).toContain("- **commands_run** (REQUIRED, list of object, at least 3):");
+    expect(commandOutput.instructions(true)).toContain("- **commands_run** (REQUIRED, list of object, at least 3):");
     // The citation check states the count with the calls the worker can cite, so the strict schema does not repeat it.
-    expect(decodeIssues(compiled, { summary: "Done.", commands_run: [{ toolUseId: "t1", exitCode: 0, observation: "ok", command: "bun test" }] })).toEqual([]);
+    expect(decodeIssues(commandOutput, { summary: "Done.", commands_run: [{ toolUseId: "t1", exitCode: 0, observation: "ok", command: "bun test" }] })).toEqual([]);
   });
 
   test("each variant case keeps its own nullability and optional keys", () => {
@@ -211,7 +178,7 @@ describe("compileOutput toolInput", () => {
   });
 
   test("a nullable field admits null in the tool schema", () => {
-    expect(compileOutput(contract).toolInput).toMatchObject({ properties: { hypothesis: { type: ["string", "null"] } } });
+    expect(compiled.toolInput).toMatchObject({ type: "object", additionalProperties: false, properties: { hypothesis: { type: ["string", "null"] } } });
     const nullableVariant = compileOutput({ fields: { choice: { ...directives.of, nullable: true } } });
     expect(nullableVariant.toolInput).toMatchObject({ properties: { choice: { anyOf: [
       { oneOf: [{ properties: { status: { const: "satisfied" } } }, { properties: { status: { const: "deviated" } } }] },
@@ -221,22 +188,17 @@ describe("compileOutput toolInput", () => {
 });
 
 describe("compileOutput identity and control fields", () => {
-  test("schemaSha256 ignores descriptions and examples, and sha256 does not", () => {
-    const base = compileOutput(contract);
+  test("pins schema identity to field types and command limits, not descriptions or examples", () => {
     const reworded = compileOutput({
       ...contract,
       summary: "Another summary text.",
       fields: { ...contract.fields, report: { type: "path", description: "Where the report lives.", example: "other.md" } },
     });
-    expect(reworded.schemaSha256).toBe(base.schemaSha256);
-    expect(reworded.sha256).not.toBe(base.sha256);
-  });
-
-  test("schemaSha256 changes when a type changes", () => {
-    const base = compileOutput(contract);
+    expect(reworded.schemaSha256).toBe(compiled.schemaSha256);
+    expect(reworded.sha256).not.toBe(compiled.sha256);
     const retyped = compileOutput({ ...contract, fields: { ...contract.fields, report: { type: "string", description: "The report file." } } });
-    expect(retyped.schemaSha256).not.toBe(base.schemaSha256);
-    expect(compileOutput({ ...contract, commands: { min: 1 } }).schemaSha256).not.toBe(base.schemaSha256);
+    expect(retyped.schemaSha256).not.toBe(compiled.schemaSha256);
+    expect(compileOutput({ ...contract, commands: { min: 1 } }).schemaSha256).not.toBe(compiled.schemaSha256);
   });
 
   test("fields lists the declared top-level fields for control validation", () => {
@@ -251,12 +213,13 @@ describe("compileOutput instructions", () => {
   test("renders the postamble for a representative contract", () => {
     const instructions = compileOutput({ ...contract, commands: { min: 1 } }).instructions(true);
     expect(instructions).toMatchSnapshot();
-    expect(instructions).not.toContain("exitCode");
     // A contract without declared fields shows its required fields, and the
     // optional citation list too, because the example is the only place that
     // shows the shape of a citation.
-    for (const simple of [compileOutput({}), compileOutput({ commands: { min: 1 } })]) {
-      const json = /```json\n([\s\S]*?)\n```/u.exec(simple.instructions(true))?.[1];
+    const simple = compileOutput({});
+    expect(simple.toolInput).toMatchObject({ type: "object", additionalProperties: false, required: ["summary"] });
+    for (const output of [simple, compileOutput({ commands: { min: 1 } })]) {
+      const json = /```json\n([\s\S]*?)\n```/u.exec(output.instructions(true))?.[1];
       if (!json) throw new Error("Missing handoff example");
       const example = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(JSON.parse(json));
       expect(Object.keys(example)).toEqual(["summary", "commands_run"]);
@@ -276,15 +239,22 @@ describe("compileOutput instructions", () => {
   });
 
   test("lets the key of a field without a description state its meaning in the postamble and the tool schema", () => {
-    const compiled = compileOutput({ fields: { root_cause: { type: "string" }, choice: { type: "variant", tag: "kind", cases: { a: { note: { type: "string" } } } } } });
-    expect(compiled.instructions(true)).toContain("- **root_cause** (REQUIRED, string)\n");
-    expect(compiled.instructions(true)).toContain("  - **note** (REQUIRED, string)\n");
-    expect(compiled.toolInput).toHaveProperty(["properties", "root_cause"], { type: "string" });
-    expect(compiled.toolInput).toHaveProperty(["properties", "choice", "oneOf", 0, "properties", "note"], { type: "string" });
+    const fieldOutput = compileOutput({ fields: { root_cause: { type: "string" }, choice: { type: "variant", tag: "kind", cases: { a: { note: { type: "string" } } } } } });
+    expect(fieldOutput.instructions(true)).toContain("- **root_cause** (REQUIRED, string)\n");
+    expect(fieldOutput.instructions(true)).toContain("  - **note** (REQUIRED, string)\n");
+    expect(fieldOutput.toolInput).toHaveProperty(["properties", "root_cause"], { type: "string" });
+    expect(fieldOutput.toolInput).toHaveProperty(["properties", "choice", "oneOf", 0, "properties", "note"], { type: "string" });
   });
 
-  test("renders the file procedure and no command rule for a file submission", () => {
-    const instructions = compileOutput({ submit: "file", summary: "The plan.", fields: { phases: { type: "list", of: { type: "string" }, description: "Phases." } } }).instructions(true);
+  test("requests a file path and admits only summary and declared fields in that file", () => {
+    const file = compileOutput({ submit: "file", summary: "The plan.", fields: { phases: { type: "list", of: { type: "string" }, description: "Phases." } } });
+    expect(file.mode).toBe("file");
+    expect(decodeIssues(file, { summary: "Plan.", phases: ["one"] })).toEqual([]);
+    expect(decodeIssues(file, { summary: "Plan.", phases: ["one"], commands_run: [] })).toEqual([
+      "(root): unknown top-level fields: commands_run. Put this content in summary.",
+    ]);
+    expect(file.toolInput).toMatchObject({ type: "object", additionalProperties: false, required: ["path"], properties: { path: { type: "string" } } });
+    const instructions = file.instructions(true);
     expect(instructions).toContain('call `handoff` with only `{"path": "<absolute path of that file>"}`');
     // The file goes where the handoff accepts it: the agent's own scratchpad.
     expect(instructions).toContain("named `output.json` directly inside your scratchpad directory");
@@ -295,7 +265,6 @@ describe("compileOutput instructions", () => {
 
 describe("compileOutput instructions without a shell", () => {
   test("leave out commands_run, its example, and the citation rule, and keep the schema", () => {
-    const compiled = compileOutput(contract);
     const withShell = compiled.instructions(true);
     expect(withShell).toContain("- **commands_run** (optional, list of object): The Bash calls whose results prove");
     expect(withShell).toContain('"toolUseId": "toolu_abc123"');

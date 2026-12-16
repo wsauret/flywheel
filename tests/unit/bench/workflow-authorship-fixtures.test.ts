@@ -23,7 +23,7 @@ const patchedWorkflowTools = new Map<string, string>()
 Bun.plugin({
   name: "patched-workflow-tool",
   setup(build) {
-    build.onLoad({ filter: /tools\/workflow\.ts\?bench-arm=/ }, ({ path }) => {
+    build.onLoad({ filter: /workflow\.ts\?bench-arm=/ }, ({ path }) => {
       const contents = patchedWorkflowTools.get(path.slice(path.indexOf("?bench-arm=") + "?bench-arm=".length))
       if (contents === undefined) throw new Error(`No patched workflow tool for ${path}`)
       return { contents, loader: "ts" }
@@ -34,10 +34,7 @@ Bun.plugin({
 type Replacement = { from: string; to: string }
 type BriefEntry = { workflow: string; phase: string; source: string; replacements: Replacement[]; appendSources: string[] }
 type Ledger = { briefs: BriefEntry[]; entries: { original: string; replacement: string; reason: string }[] }
-const ledger = (): Ledger => {
-  const parsed: Ledger = JSON.parse(read(resolve(fixtures, "ledger.json")))
-  return parsed
-}
+const ledger: Ledger = JSON.parse(read(resolve(fixtures, "ledger.json")))
 const RetainedCatalog = Schema.Struct({ name: Schema.String, description: Schema.String, use_when: Schema.String })
 
 function body(path: string): string {
@@ -47,52 +44,55 @@ function body(path: string): string {
   return text.slice(end + 5)
 }
 
-function load(id: string) {
-  const file = resolve(fixtures, "handcrafted", `${id}.workflow.yaml`)
-  const loaded = loadWorkflowFile({
-    file,
-    content: read(file),
-    location: { root: { kind: "directory", dir: dirname(file) }, path: basename(file) },
-    provenance: { layer: "session", filePath: file },
-    skills: repoDefinitions().captureRevision().skills,
-  })
-  if (!loaded.ok) throw new Error(JSON.stringify(loaded.diagnostics))
-  return loaded.workflow
-}
+const catalog = ["implement", "qa", "debug"].map(id => ({
+  id,
+  original: Schema.decodeUnknownSync(RetainedCatalog)(yaml.load(read(resolve(retained, "workflows", `${id}.yaml`)))),
+}))
 
 describe("frozen workflow authorship benchmark arms", () => {
-  for (const id of ["implement", "qa", "debug"]) {
-    it(`loads and verifies the self-contained ${id} workflow`, () => {
-      const workflow = load(id)
+  for (const { id, original } of catalog) {
+    it(`verifies the self-contained ${id} workflow and its retained brief bytes`, () => {
+      const file = resolve(fixtures, "handcrafted", `${id}.workflow.yaml`)
+      const text = read(file)
+      const { skills } = repoDefinitions().captureRevision()
+      const loaded = loadWorkflowFile({
+        file,
+        content: text,
+        location: { root: { kind: "directory", dir: dirname(file) }, path: basename(file) },
+        provenance: { layer: "session", filePath: file },
+        skills,
+      })
+      if (!loaded.ok) throw new Error(JSON.stringify(loaded.diagnostics))
+      const { workflow } = loaded
+      expect(workflow.name).toBe(original.name)
+      expect(workflow.description).toBe(original.description)
+      const useWhen = text.split("\n").filter((line) => line.startsWith("# ")).map((line) => line.slice(2)).join("\n")
+      expect(useWhen).toBe(original.use_when.trimEnd())
       expect(workflow.retiredStepGrammar).toBeUndefined()
-      const report = verifyAuthoredWorkflow(workflow, resolveWorkflowAgents(workflow), { skills: repoDefinitions().captureRevision().skills })
+      const report = verifyAuthoredWorkflow(workflow, resolveWorkflowAgents(workflow), { skills })
       expect(report.result).not.toBe("invalid")
       expect(report.findings).toContainEqual(expect.objectContaining({ name: "terminal_reachable", target: "completed" }))
+
+      const phases = allPhases(workflow)
+      const briefs = ledger.briefs.filter(entry => entry.workflow === id)
+      expect(briefs.map(entry => entry.phase).sort()).toEqual(phases.filter(({ phase }) => phase.brief !== undefined).map(({ phase }) => phase.phase).sort())
+      for (const entry of briefs) {
+        let expected = body(resolve(retained, entry.source))
+        for (const replacement of entry.replacements) {
+          expect(expected.split(replacement.from).length, `${entry.source}: replacement must be unique`).toBe(2)
+          expected = expected.replace(replacement.from, replacement.to)
+        }
+        for (const source of entry.appendSources) expected += `\n${body(resolve(retained, source))}`
+        const phase = phases.find(({ phase: candidate }) => candidate.phase === entry.phase)?.phase
+        expect(phase?.brief, `${id}.${entry.phase}`).toBe(expected)
+      }
     })
   }
 
-  it("keeps retained brief bytes except the ledger replacements", () => {
-    const workflows = new Map(["implement", "qa", "debug"].map((id) => [id, load(id)]))
-    for (const entry of ledger().briefs) {
-      let expected = body(resolve(retained, entry.source))
-      for (const replacement of entry.replacements) {
-        expect(expected.split(replacement.from).length, `${entry.source}: replacement must be unique`).toBe(2)
-        expected = expected.replace(replacement.from, replacement.to)
-      }
-      for (const source of entry.appendSources) expected += `\n${body(resolve(retained, source))}`
-      const workflow = workflows.get(entry.workflow)
-      if (!workflow) throw new Error(`Unknown workflow ${entry.workflow}`)
-      const phase = allPhases(workflow).find(({ phase: candidate }) => candidate.phase === entry.phase)?.phase
-      expect(phase?.brief, `${entry.workflow}.${entry.phase}`).toBe(expected)
-    }
-    for (const [id, workflow] of workflows) {
-      const mapped = ledger().briefs.filter((entry) => entry.workflow === id).map((entry) => entry.phase).sort()
-      expect(mapped).toEqual(allPhases(workflow).filter(({ phase }) => phase.brief !== undefined).map(({ phase }) => phase.phase).sort())
-    }
-  })
-
-  it("renders the human replacement ledger from the machine-readable entries", () => {
-    const entries = ledger().entries.map((entry, index) => `## ${index + 1}\n\nOriginal: ${entry.original}\n\nReplacement: ${entry.replacement}\n\nReason: ${entry.reason}\n`).join("\n")
+  it("maps the replacement ledger to known workflows and renders its entries", () => {
+    const ids = catalog.map(({ id }) => id)
+    for (const id of new Set(ledger.briefs.map(entry => entry.workflow))) expect(ids).toContain(id)
+    const entries = ledger.entries.map((entry, index) => `## ${index + 1}\n\nOriginal: ${entry.original}\n\nReplacement: ${entry.replacement}\n\nReason: ${entry.reason}\n`).join("\n")
     expect(read(resolve(fixtures, "LEDGER.md"))).toBe(`# Frozen workflow replacement ledger\n\nThe machine-readable ledger.json owns these replacements. The fixture drift test checks this rendering and every inline brief.\n\n${entries}`)
   })
 
@@ -116,7 +116,6 @@ describe("frozen workflow authorship benchmark arms", () => {
           expect(source.split("\n").slice(hunk.oldStart - 1, hunk.oldStart - 1 + hunk.oldLines)).toEqual(expected)
         }
         const patched = applyPatch(source, file)
-        expect(patched).not.toBe(false)
         if (typeof patched !== "string") throw new Error(`Cannot apply ${name} to ${sourcePath}`)
         if (sourcePath === WORKFLOW_TOOL) {
           patchedWorkflowTools.set(name, patched)
@@ -126,9 +125,17 @@ describe("frozen workflow authorship benchmark arms", () => {
             startWorkflow: unused, resolveLaunchTarget: unused, onRenderEvent: () => {}, mode: "on", askUserAvailable: true,
             authority: { toolActions: new Set(), personas: new Set(), unavailable: new Map() }, sessionDir: "/session", executionCwd: "/project", capabilities: () => true,
           }
-          expect(createWorkflowTool(deps).description).toContain("Before you write a workflow file, load the `workflow-authoring` skill.")
+          const { description } = createWorkflowTool(deps)
+          expect(description).toContain("Choose a predefined workflow")
+          expect(description).toContain("Before you write a workflow file, load the `workflow-authoring` skill.")
         }
         if (sourcePath === "src/orchestration/modules/workflows/orchestration.ts") {
+          if (name.startsWith("handcrafted")) {
+            for (const { original } of catalog) {
+              expect(patched).toContain(original.description)
+              expect(patched).toContain(original.use_when.trimEnd())
+            }
+          }
           // Both forced arms add one identical forcing sentence to the On reminder; otherwise every arm keeps HEAD's reminders.
           const reminders = "export const ORCHESTRATION_REMINDER"
           const forcing = name.endsWith("-forced") ? " You must launch a workflow for the task, even when the task looks small." : ""
@@ -138,43 +145,4 @@ describe("frozen workflow authorship benchmark arms", () => {
       }
     })
   }
-
-  for (const arm of ["handcrafted-forced", "authored-forced"]) {
-    it(`applies the shared root restriction with ${arm} in either order`, () => {
-      const restriction = parsePatch(read(resolve(fixtures, "patches/root-workflow-only.patch")))
-      const forcing = parsePatch(read(resolve(fixtures, "patches", `${arm}.patch`)))
-      const apply = (patches: ReturnType<typeof parsePatch>[]) => {
-        const sources = new Map<string, string>()
-        for (const patch of patches.flat()) {
-          const path = patch.oldFileName!.slice(2)
-          const source = sources.get(path) ?? read(resolve(root, path))
-          const result = applyPatch(source, patch)
-          if (result === false) throw new Error(`Cannot apply ${arm} with root restriction to ${path}`)
-          sources.set(path, result)
-        }
-        return [...sources].sort(([left], [right]) => left.localeCompare(right))
-      }
-      expect(apply([restriction, forcing])).toEqual(apply([forcing, restriction]))
-    })
-  }
-
-  it("copies the retained catalog wording into the frozen definitions and arm A patches", () => {
-    for (const id of ["implement", "qa", "debug"]) {
-      const original = Schema.decodeUnknownSync(RetainedCatalog)(yaml.load(read(resolve(retained, "workflows", `${id}.yaml`))))
-      const workflow = load(id)
-      expect(workflow.name).toBe(original.name)
-      expect(workflow.description).toBe(original.description)
-      const text = read(resolve(fixtures, "handcrafted", `${id}.workflow.yaml`))
-      const useWhen = text.split("\n").filter((line) => line.startsWith("# ")).map((line) => line.slice(2)).join("\n")
-      expect(useWhen).toBe(original.use_when.trimEnd())
-      for (const name of ["handcrafted", "handcrafted-forced"]) {
-        const patch = parsePatch(read(resolve(fixtures, "patches", `${name}.patch`))).find((file) => file.oldFileName === "a/src/orchestration/modules/workflows/orchestration.ts")
-        if (!patch) throw new Error(`Missing orchestration patch in ${name}`)
-        const patched = applyPatch(read(resolve(root, "src/orchestration/modules/workflows/orchestration.ts")), patch)
-        expect(patched).not.toBe(false)
-        expect(patched).toContain(original.description)
-        expect(patched).toContain(original.use_when.trimEnd())
-      }
-    }
-  })
 })

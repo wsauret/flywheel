@@ -7,7 +7,6 @@ import { Log } from "../../../../src/infra/diagnostics/log";
 import { loadConfig } from "../../../../src/orchestration/config/loader";
 import { temporaryDirectories } from "../../../helpers/directories.js";
 
-const FIXTURES_DIR = path.join(import.meta.dir, "../../../fixtures");
 const temporaryDirectory = temporaryDirectories();
 
 interface ConfigLoadErrorLike extends Error {
@@ -18,31 +17,10 @@ function isConfigLoadError(err: unknown): err is ConfigLoadErrorLike {
   return err instanceof Error && err.name === "ConfigLoadError" && "code" in err;
 }
 
-// ---------------------------------------------------------------------------
-// Malformed TOML handling
-// ---------------------------------------------------------------------------
-
-describe("loadConfig: malformed TOML", () => {
-  it("throws ConfigLoadError with PARSE_ERROR code for malformed TOML", () => {
-    try {
-      loadConfig(path.join(FIXTURES_DIR, "malformed.toml"), {});
-      // Should not reach here
-      expect(true).toBe(false);
-    } catch (err) {
-      expect(isConfigLoadError(err)).toBe(true);
-      if (!isConfigLoadError(err)) throw err;
-      expect(err.code).toBe("PARSE_ERROR");
-      expect(err.message).toContain("malformed.toml");
-      expect(err.message).toContain("line 1");
-    }
-  });
-
-});
-
 describe("loadConfig: parse diagnostics", () => {
   it("reports the proven TOML line without including source text", () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-parse-line-"));
-    const tmpFile = path.join(tmpDir, "flywheel.toml");
+    const tmpDir = temporaryDirectory("flywheel-parse-line-");
+    const tmpFile = path.join(tmpDir, "malformed.toml");
     const sentinel = "PARSE_SOURCE_SENTINEL";
     fs.writeFileSync(tmpFile, `show_thinking = true\n${sentinel}\n`);
     try {
@@ -52,11 +30,9 @@ describe("loadConfig: parse diagnostics", () => {
       expect(isConfigLoadError(err)).toBe(true);
       if (!isConfigLoadError(err)) throw err;
       expect(err.code).toBe("PARSE_ERROR");
-      expect(err.message).toContain("line 2");
+      expect(err.message).toContain("malformed.toml at line 2");
       expect(err.message).not.toContain(sentinel);
       expect(err.message.trimEnd().endsWith(`Configuration reference: ${path.join(tmpDir, "configuration.md")}`)).toBe(true);
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });
@@ -68,8 +44,8 @@ describe("loadConfig: parse diagnostics", () => {
 describe("loadConfig: file read errors", () => {
   it("throws ConfigLoadError with FILE_NOT_FOUND code for missing file", () => {
     try {
-      loadConfig("/nonexistent/flywheel.toml", {});
-      expect(true).toBe(false);
+      loadConfig(path.join(temporaryDirectory("missing-config-"), "flywheel.toml"), {});
+      expect.unreachable();
     } catch (err) {
       expect(isConfigLoadError(err)).toBe(true);
       if (!isConfigLoadError(err)) throw err;
@@ -103,16 +79,16 @@ describe("loadConfig: file read errors", () => {
 // Validation errors use ConfigLoadError
 // ---------------------------------------------------------------------------
 
-describe("loadConfig: validation errors use ConfigLoadError", () => {
-  it("throws ConfigLoadError with VALIDATION code for invalid values", () => {
+describe("loadConfig: environment validation", () => {
+  it("names the invalid variable in a typed validation error", () => {
     try {
-      loadConfig(undefined, { FLYWHEEL_QUEUE_MAX_STEPS: "many" });
-      expect(true).toBe(false);
+      loadConfig(undefined, { FLYWHEEL_QUEUE_MAX_STEPS: "12.5" });
+      expect.unreachable();
     } catch (err) {
       expect(isConfigLoadError(err)).toBe(true);
       if (!isConfigLoadError(err)) throw err;
       expect(err.code).toBe("VALIDATION");
-      expect(err.message).toContain("Invalid environment overrides");
+      expect(err.message).toContain("Invalid environment overrides: FLYWHEEL_QUEUE_MAX_STEPS must be an integer");
     }
   });
 });
@@ -154,8 +130,6 @@ describe("loadConfig: strict diagnostics", () => {
       expect(err.message).toContain('diff_colors: found "invalid"');
       expect(err.message).toContain('foreground_bash_hold_seconds: found 0');
       expect(err.message).toContain('show_thinking: found "yes"');
-      expect(err.message).toContain('foreground_bash_hold_seconds');
-      expect(err.message).toContain('show_thinking');
       expect(err.message).not.toContain('unknown_root');
       expect(err.message).toContain('mcp.servers.bad');
       expect(err.message.indexOf("diff_colors")).toBeLessThan(err.message.indexOf("foreground_bash_hold_seconds"));
@@ -220,14 +194,15 @@ describe("loadConfig: warnings reach the global log", () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-test-"));
     const tmpFile = path.join(tmpDir, "flywheel.toml");
     const sentinel = "zz-warning-probe-secret";
-    fs.writeFileSync(tmpFile, [
+    const invalid = [
       `[profiles.personal.roles.${sentinel}]`,
       'model = "gpt-5.4"',
       "",
       `[profiles.personal.roles."step.${sentinel}"]`,
       'model = "gpt-5.4"',
       'provider = "anthropic_api"',
-    ].join("\n"));
+    ].join("\n");
+    fs.writeFileSync(tmpFile, invalid);
     const warn = spyOn(Log.create({ service: "config" }), "warn");
     try {
       const { warnings } = loadConfig(tmpFile, {});
@@ -245,14 +220,7 @@ describe("loadConfig: warnings reach the global log", () => {
 
       fs.writeFileSync(tmpFile, "show_thinking = true\n");
       loadConfig(tmpFile, {});
-      fs.writeFileSync(tmpFile, [
-        `[profiles.personal.roles.${sentinel}]`,
-        'model = "gpt-5.4"',
-        "",
-        `[profiles.personal.roles."step.${sentinel}"]`,
-        'model = "gpt-5.4"',
-        'provider = "anthropic_api"',
-      ].join("\n"));
+      fs.writeFileSync(tmpFile, invalid);
       loadConfig(tmpFile, {});
       expect(warn).toHaveBeenCalledTimes(1);
     } finally {

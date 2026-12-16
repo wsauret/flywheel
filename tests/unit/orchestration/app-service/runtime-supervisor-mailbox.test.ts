@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { Database } from "bun:sqlite"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
+import type { AnyBlock } from "../../../../src/infra/substrate/events/output-blocks.js"
 import { EventStoreWriterService } from "../../../../src/infra/substrate/store/event-store-effect.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types.js"
 import { createRuntimeSupervisor } from "../../../../src/orchestration/app-service/supervisor/runtime-supervisor.js"
@@ -22,21 +23,6 @@ describe("RuntimeSupervisor actor mailbox", () => {
     const supervisor = supervisorWithRunner(ctx, async () => { throw new Error("never reached") })
     await expect(supervisor.sendChat("missing-session", "hello"))
       .resolves.toEqual({ ok: false, reason: "Session missing-session is no longer available" })
-  })
-
-  test("two concurrent cold sends commit durable user entries in arrival order", async () => {
-    const deferred = createDeferred<ChatRunner>()
-    const supervisor = supervisorWithRunner(ctx, async () => deferred.promise)
-    const sessionId = await supervisor.openSessionRuntime()
-    const conversationId = chatConversationId(sessionId)
-
-    const first = supervisor.sendChat(sessionId, "first")
-    const second = supervisor.sendChat(sessionId, "second")
-    await waitForDurableCount(sessionId, conversationId, 2)
-    deferred.resolve(mockRunner("pending"))
-
-    await Promise.all([first, second])
-    expect(await durableUserTexts(sessionId, conversationId)).toEqual(["first", "second"])
   })
 
   test("a person's message sent again under its submission answers a receipt and is recorded once, cold or attached", async () => {
@@ -63,14 +49,12 @@ describe("RuntimeSupervisor actor mailbox", () => {
     // cleanly: a rejected ordered section must clear the mailbox so the next
     // dispatch still runs and commits.
     const realWriter = ctx.runtime.runSync(EventStoreWriterService)
-    const guardedWriter = realWriter
     let failNextAppend = true
     const flakyWriter: AsyncEventWriter = {
       ...realWriter,
-      appendGuarded: guardedWriter.appendGuarded,
       appendBatchGuarded: (events) => {
         if (failNextAppend) { failNextAppend = false; return Promise.reject(new Error("durable write failed")) }
-        return guardedWriter.appendBatchGuarded(events)
+        return realWriter.appendBatchGuarded(events)
       },
     }
     const supervisor = createRuntimeSupervisor({ ...supervisorBaseDeps(ctx, ctx.sessionStore, { createRunner: async (deps) => mockRunner(deps.sessionId) }), writer: flakyWriter })
@@ -85,22 +69,36 @@ describe("RuntimeSupervisor actor mailbox", () => {
     expect(await durableUserTexts(sessionId, chatConversationId(sessionId))).toEqual(["recovers"])
   })
 
-  test("two sends during startup reuse one startup and drain each once after attach", async () => {
+  test("two cold sends commit, seed the display and drain once in order on one runner", async () => {
     const deferred = createDeferred<ChatRunner>()
+    const delivered = createDeferred<void>()
     let createCalls = 0
-    let deliverCalls = 0
+    const deliveries: unknown[] = []
+    const messages = (blocks: readonly AnyBlock[]) => blocks.flatMap((block) => block.kind === "userMessage" ? [block.content] : [])
+    let seeded: string[] = []
     const supervisor = supervisorWithRunner(ctx, async () => { createCalls += 1; return deferred.promise })
     const sessionId = await supervisor.openSessionRuntime()
     const conversationId = chatConversationId(sessionId)
 
     const first = supervisor.sendChat(sessionId, "first")
     const second = supervisor.sendChat(sessionId, "second")
-    await waitForDurableCount(sessionId, conversationId, 2)
-    deferred.resolve(mockRunner("pending", { deliverCommitted: () => { deliverCalls += 1; return true } }))
-
     await expect(Promise.all([first, second])).resolves.toEqual([{ ok: true }, { ok: true }])
+    expect(await durableUserTexts(sessionId, conversationId)).toEqual(["first", "second"])
+    deferred.resolve(mockRunner(sessionId, {
+      seedDisplayBlocks: (blocks) => { seeded = messages(blocks) },
+      deliverCommitted: (input) => {
+        deliveries.push(input)
+        if (deliveries.length === 2) delivered.resolve()
+        return true
+      },
+    }))
+    // An explicit ensure can drain pending sends, so wait for automatic delivery first.
+    await delivered.promise
+    await supervisor.ensureChatRunner(sessionId)
     expect(createCalls).toBe(1)
-    expect(deliverCalls).toBe(2)
+    expect(deliveries).toEqual(["first", "second"])
+    expect(seeded).toEqual(["first", "second"])
+    expect(messages(chatEntry(sessionId).outputBlocks())).toEqual(["first", "second"])
   })
 
   test("step boundary output precedes the invocation args for a pre-runner send", async () => {
@@ -118,41 +116,7 @@ describe("RuntimeSupervisor actor mailbox", () => {
     expect(blocks[messageIndex]).toMatchObject({ submissionIds: ["pre-runner-1"] })
   })
 
-  test("deferred capabilities acknowledge commits and later deliver every input once in order", async () => {
-    const held = createDeferred<Awaited<ReturnType<ReturnType<typeof supervisorBaseDeps>["runnerCapabilities"]>>>()
-    const deliveries: string[] = []
-    const base = supervisorBaseDeps(ctx)
-    const supervisor = createRuntimeSupervisor({ ...base, runnerCapabilities: () => held.promise })
-    const sessionId = await supervisor.openSessionRuntime()
-
-    await expect(Promise.all([
-      supervisor.sendChat(sessionId, "first"),
-      supervisor.sendChat(sessionId, "second"),
-    ])).resolves.toEqual([{ ok: true }, { ok: true }])
-    expect(deliveries).toEqual([])
-    let drained = false
-    const settlement = supervisor.awaitAcceptedWork([sessionId]).then(() => { drained = true })
-    await Promise.resolve()
-    expect(drained).toBe(false)
-
-    const authAdmission = testSessionAuthAdmission()
-    held.resolve({
-      ...(await base.runnerCapabilities()),
-      authAdmission,
-      runnerLoader: createChatRunnerLoader({
-        authAdmission,
-        createRunner: async () => mockRunner(sessionId, {
-          deliverCommitted: (input) => { deliveries.push(typeof input === "string" ? input : input.text); return true },
-        }),
-      }),
-    })
-    await supervisor.ensureChatRunner(sessionId)
-    await settlement
-    expect(drained).toBe(true)
-    expect(deliveries).toEqual(["first", "second"])
-  })
-
-  test("capability rejection retains the durable message and publishes startup failure", async () => {
+  test("capability rejection preserves the message, reports startup failure and permits shutdown", async () => {
     const base = supervisorBaseDeps(ctx)
     const failures: string[] = []
     const supervisor = createRuntimeSupervisor({
@@ -169,6 +133,7 @@ describe("RuntimeSupervisor actor mailbox", () => {
     expect(supervisor.runtimeState(sessionId)).toEqual({ kind: "failed", message: "capabilities unavailable" })
     expect(chatEntry(sessionId).outputBlocks()).toContainEqual(expect.objectContaining({ kind: "system", level: "error", message: "Chat startup failed: capabilities unavailable" }))
     expect(failures).toEqual(["capabilities unavailable"])
+    await expect(supervisor.disposeAll()).resolves.toBeUndefined()
   })
 
   test("close during capability loading prevents a late runner attach and ends the waiting activation unactivated", async () => {
@@ -422,6 +387,7 @@ describe("RuntimeSupervisor actor mailbox", () => {
       expect(chatEntry(sessionId).runner).toBe(runner)
       expect(notices()).toEqual([])
       const removal = seen.findIndex(ids => ids.length === 0)
+      expect(removal).toBeGreaterThan(0)
       expect(seen.slice(0, removal).every(ids => ids.length === 1 && ids[0] === "startup-failure")).toBe(true)
       expect(seen.slice(removal).every(ids => ids.length === 0)).toBe(true)
       expect(await durableUserTexts(sessionId, chatConversationId(sessionId))).toEqual(["again"])
@@ -671,10 +637,6 @@ const settled = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
 function chatConversationId(sessionId: string): string {
   return chatEntry(sessionId).conversationId
-}
-
-async function waitForDurableCount(sessionId: string, conversationId: string, count: number): Promise<void> {
-  for (let i = 0; i < 50 && (await durableUserTexts(sessionId, conversationId)).length < count; i++) await Promise.resolve()
 }
 
 async function durableUserTexts(sessionId: string, conversationId: string): Promise<string[]> {

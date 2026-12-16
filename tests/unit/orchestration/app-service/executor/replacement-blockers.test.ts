@@ -105,28 +105,20 @@ async function blockersOf(held: Executor = {}) {
 }
 
 describe("executor replacement blockers", () => {
-  test("a child blocks only while an owner in this process holds its run; an open record with no owner does not", async () => {
-    const blockers = await blockersOf({
-      // "child-orphan" stands for a run a process that is gone left open: it
-      // is in the catalog but no owner here holds it.
-      // "child-settling" is running, but its row no longer states it active,
-      // so its label is read by id.
-      runningChildren: () => [{ sessionId: "child-live" }, { sessionId: "child-settling" }],
-      ...catalog(durable("child-live", "subagent", "Inspect the runtime"), durable("child-orphan", "subagent", "Left open"), durable("child-settling", "subagent", "Settle the run", "inactive")),
-    })
-    expect(blockers).toEqual([
-      { ...PROJECT, sessionId: "child-live", sessionTitle: "Inspect the runtime", reason: "subagent" },
-      { ...PROJECT, sessionId: "child-settling", sessionTitle: "Settle the run", reason: "subagent" },
-    ])
-  })
-
-  test("reads the active rows once, and by id only the resident chats and running children they do not name", async () => {
+  test("ignores orphan children and looks up only resident chats and running children missing from the active rows", async () => {
     let activeReads = 0
     const idReads: (readonly string[])[] = []
-    const rows = catalog(durable("child", "subagent", "Inspect"), durable("chat-turn", "chat", "Streaming"), durable("chat-attached", "chat", "Attached", "inactive"), durable("chat-cold", "chat", "Cold", "inactive"))
+    const rows = catalog(
+      durable("child", "subagent", "Inspect"),
+      durable("child-orphan", "subagent", "Left open"),
+      durable("child-settling", "subagent", "Settle the run", "inactive"),
+      durable("chat-turn", "chat", "Streaming"),
+      durable("chat-attached", "chat", "Attached", "inactive"),
+      durable("chat-cold", "chat", "Cold", "inactive"),
+    )
     const generating = { activity: "generating" } as const
     const blockers = await blockersOf({
-      runningChildren: () => [{ sessionId: "child" }],
+      runningChildren: () => [{ sessionId: "child" }, { sessionId: "child-settling" }],
       // A runner can be attached and start a turn with no lifecycle write.
       residents: { "chat-turn": "generating", "chat-attached": "generating" },
       listActive: async () => { activeReads += 1; return rows.listActive() },
@@ -135,11 +127,12 @@ describe("executor replacement blockers", () => {
     })
     expect(blockers).toEqual([
       { ...PROJECT, sessionId: "child", sessionTitle: "Inspect", reason: "subagent" },
+      { ...PROJECT, sessionId: "child-settling", sessionTitle: "Settle the run", reason: "subagent" },
       { ...PROJECT, sessionId: "chat-turn", sessionTitle: "Streaming", reason: "turn" },
       { ...PROJECT, sessionId: "chat-attached", sessionTitle: "Attached", reason: "turn" },
     ])
     expect(activeReads).toBe(1)
-    expect(idReads).toEqual([["chat-attached"]])
+    expect(idReads).toEqual([["chat-attached", "child-settling"]])
   })
 
   // The idle reaper asks every 30 seconds while a project shows nothing, and

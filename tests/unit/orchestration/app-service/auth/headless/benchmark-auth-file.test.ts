@@ -17,37 +17,30 @@ import { chain, fakeClient, served, subscriptionCandidate, textStream, throwingS
 
 import { apiKey } from "../../../../../../src/infra/providers/auth/auth-context.js"
 import { resolveHeadlessAuth } from "../../../../../../src/orchestration/app-service/auth/headless/headless-profile-runtime.js"
-import { fixture, PROVIDERS, privateStage } from "./_auth-snapshot-fixtures.js"
+import { fixture, PROVIDERS } from "./_auth-snapshot-fixtures.js"
 import { resolveSessionAuthProfile } from "../../../../../../src/orchestration/auth/session-auth-profile.js"
 
 const VERTEX_LINEAGE = crypto.randomUUID()
 
 describe("headless auth snapshot", () => {
-  test("consumes one private selected-profile snapshot", () => {
+  test("consumes a mixed snapshot once and serves its subscription as access-only", async () => {
+    const candidate = { id: "account-a", identity: "alice@example.com", label: "Personal", lineageId: crypto.randomUUID(), credential: { type: "oauth" as const, access: "oauth-a", refresh: "refresh-a", expires: 123 } }
     const bundle: HeadlessAuthSnapshot = {
       profile: "Work",
       credentials: {
         openai_api: { type: "api_key", key: "openai-key", lineageId: crypto.randomUUID() },
         chatgpt: [{ id: "chatgpt-primary", identity: "chatgpt@example.com", lineageId: crypto.randomUUID(), credential: { type: "oauth", access: "chatgpt-token", expires: 456 } }],
-        github_copilot: [{ id: "copilot-primary", identity: "copilot@example.com", lineageId: crypto.randomUUID(), credential: { type: "oauth", access: "copilot-token", refresh: "github-token", expires: 123 } }],
+        github_copilot: [candidate],
       },
     }
     const { directory, path } = fixture(JSON.stringify(bundle))
     try {
-      expect(consumeHeadlessAuthSnapshot(path, PROVIDERS)).toEqual(bundle)
-      expect(existsSync(path)).toBe(false)
-    } finally {
-      rmSync(directory, { recursive: true, force: true })
-    }
-  })
-
-  test("round-trips a subscription account into an access-only connection", async () => {
-    const candidate = { id: "account-a", identity: "alice@example.com", label: "Personal", lineageId: crypto.randomUUID(), credential: { type: "oauth" as const, access: "oauth-a", refresh: "refresh-a", expires: 123 } }
-    const { directory, path } = fixture(JSON.stringify({ profile: "Work", credentials: { github_copilot: [candidate] } }))
-    try {
-      const snapshot = await captureHeadlessSnapshotConnection(consumeHeadlessAuthSnapshot(path, PROVIDERS), directory, PROVIDERS)
-      expect(snapshot?.connection.oauthPersistence).toBe("access-only")
-      const credentials = snapshot?.connection.subscriptionCredentials.get("github_copilot")
+      const consumed = consumeHeadlessAuthSnapshot(path, PROVIDERS)
+      expect(consumed).toEqual(bundle)
+      expect(() => consumeHeadlessAuthSnapshot(path, PROVIDERS)).toThrow("A snapshot works for one run only")
+      const snapshot = await captureHeadlessSnapshotConnection(consumed, directory, PROVIDERS)
+      expect(snapshot.connection.oauthPersistence).toBe("access-only")
+      const credentials = snapshot.connection.subscriptionCredentials.get("github_copilot")
       expect(credentials?.map(({ instanceId, identity, label, lineageId, credential }) => ({ instanceId, identity, label, lineageId, type: credential.type, expires: credential.type === "oauth" ? credential.expires : undefined }))).toEqual([
         { instanceId: "account-a", identity: "alice@example.com", label: "Personal", lineageId: candidate.lineageId, type: "oauth", expires: 123 },
       ])
@@ -137,41 +130,33 @@ describe("headless auth snapshot", () => {
     }
   })
 
-  test("says that a missing snapshot was consumed by an earlier run", () => {
-    const directory = privateStage(tmpdir())
-    try {
-      expect(() => consumeHeadlessAuthSnapshot(join(directory, "auth.json"), PROVIDERS)).toThrow("A snapshot works for one run only")
-    } finally {
-      rmSync(directory, { recursive: true, force: true })
-    }
-  })
-
+  const invalidSize = "Headless auth snapshot size is invalid"
+  const invalidContent = "Headless auth snapshot content is invalid"
   test.each([
-    ["empty", ""],
-    ["malformed JSON", "{"],
-    ["excess field", JSON.stringify({ profile: "Work", credentials: { github_copilot: { type: "oauth", access: "a", refresh: "r", expires: 1 } }, EXTRA: "no" })],
-    ["oversized", "x".repeat(64 * 1024 + 1)],
-    ["unknown provider", JSON.stringify({ profile: "Work", credentials: { unknown_provider: { type: "api_key", key: "secret", lineageId: crypto.randomUUID() } } })],
-    ["credential command", JSON.stringify({ profile: "Work", credentials: { openai_api: { type: "api_key", key: "!echo not-allowed", lineageId: crypto.randomUUID() } } })],
-    ["stale provider membership", JSON.stringify({ profile: "Work", credentials: {}, providerCatalogs: { chatgpt: ["gpt-test"] } })],
-    ["unknown access outcome", JSON.stringify({ profile: "Work", credentials: { google_vertex: { type: "api_key", key: "AQ.test", lineageId: VERTEX_LINEAGE } }, modelAccess: [{ account: { kind: "singleton", providerId: "google_vertex" }, lineage: VERTEX_LINEAGE, outcomes: { model: "unknown" } }] })],
-    ["access result for another singleton credential generation", JSON.stringify({ profile: "Work", credentials: { google_vertex: { type: "api_key", key: "AQ.test", lineageId: VERTEX_LINEAGE } }, modelAccess: [{ account: { kind: "singleton", providerId: "google_vertex" }, lineage: crypto.randomUUID(), outcomes: { model: "completed" } }] })],
-    ["access account without its credential", JSON.stringify({ profile: "Work", credentials: {}, modelAccess: [{ account: { kind: "singleton", providerId: "google_vertex" }, lineage: crypto.randomUUID(), outcomes: { model: "completed" } }] })],
-    ["access result for another credential generation", JSON.stringify({ profile: "Work", credentials: { supergrok: [{ id: "one", identity: "person", lineageId: crypto.randomUUID(), credential: { type: "oauth", access: "a", expires: 123 } }] }, modelAccess: [{ account: { kind: "subscription", providerId: "supergrok", instanceId: "one" }, lineage: crypto.randomUUID(), outcomes: { model: "completed" } }] })],
+    ["empty", "", invalidSize],
+    ["oversized", "x".repeat(64 * 1024 + 1), invalidSize],
+    ["malformed JSON", "{", invalidContent],
+    ["unknown provider", JSON.stringify({ profile: "Work", credentials: { unknown_provider: { type: "api_key", key: "secret", lineageId: crypto.randomUUID() } } }), invalidContent],
+    ["credential command", JSON.stringify({ profile: "Work", credentials: { openai_api: { type: "api_key", key: "!echo not-allowed", lineageId: crypto.randomUUID() } } }), invalidContent],
+    ["unexpected providerCatalogs field", JSON.stringify({ profile: "Work", credentials: {}, providerCatalogs: { chatgpt: ["gpt-test"] } }), invalidContent],
+    ["unknown access outcome", JSON.stringify({ profile: "Work", credentials: { google_vertex: { type: "api_key", key: "AQ.test", lineageId: VERTEX_LINEAGE } }, modelAccess: [{ account: { kind: "singleton", providerId: "google_vertex" }, lineage: VERTEX_LINEAGE, outcomes: { model: "unknown" } }] }), invalidContent],
+    ["access result for another singleton credential generation", JSON.stringify({ profile: "Work", credentials: { google_vertex: { type: "api_key", key: "AQ.test", lineageId: VERTEX_LINEAGE } }, modelAccess: [{ account: { kind: "singleton", providerId: "google_vertex" }, lineage: crypto.randomUUID(), outcomes: { model: "completed" } }] }), invalidContent],
+    ["access account without its credential", JSON.stringify({ profile: "Work", credentials: {}, modelAccess: [{ account: { kind: "singleton", providerId: "google_vertex" }, lineage: crypto.randomUUID(), outcomes: { model: "completed" } }] }), invalidContent],
+    ["access result for another credential generation", JSON.stringify({ profile: "Work", credentials: { supergrok: [{ id: "one", identity: "person", lineageId: crypto.randomUUID(), credential: { type: "oauth", access: "a", expires: 123 } }] }, modelAccess: [{ account: { kind: "subscription", providerId: "supergrok", instanceId: "one" }, lineage: crypto.randomUUID(), outcomes: { model: "completed" } }] }), invalidContent],
     // An access-only run never rotates, so a snapshot (also one an older binary wrote) carries no rotating refresh token.
-    ["ChatGPT refresh token", JSON.stringify({ profile: "Work", credentials: { chatgpt: [{ id: "one", identity: "person", lineageId: crypto.randomUUID(), credential: { type: "oauth", access: "a", refresh: "r", expires: 123 } }] } })],
-    ["SuperGrok refresh token", JSON.stringify({ profile: "Work", credentials: { supergrok: [{ id: "one", identity: "person", lineageId: crypto.randomUUID(), credential: { type: "oauth", access: "a", refresh: "r", expires: 123 } }] } })],
-    ["token login of a provider that takes none", JSON.stringify({ profile: "Work", credentials: {}, externalLogins: { chatgpt: [{ access: "token" }] } })],
-    ["token login of an uninstalled provider", JSON.stringify({ profile: "Work", credentials: {}, externalLogins: { no_such_provider: [{ access: "token" }] } })],
-    ["empty token login", JSON.stringify({ profile: "Work", credentials: {}, externalLogins: { claude_agent_sdk: [{ access: "" }] } })],
-    ["token login without a token", JSON.stringify({ profile: "Work", credentials: {}, externalLogins: { claude_agent_sdk: [] } })],
+    ["ChatGPT refresh token", JSON.stringify({ profile: "Work", credentials: { chatgpt: [{ id: "one", identity: "person", lineageId: crypto.randomUUID(), credential: { type: "oauth", access: "a", refresh: "r", expires: 123 } }] } }), invalidContent],
+    ["SuperGrok refresh token", JSON.stringify({ profile: "Work", credentials: { supergrok: [{ id: "one", identity: "person", lineageId: crypto.randomUUID(), credential: { type: "oauth", access: "a", refresh: "r", expires: 123 } }] } }), invalidContent],
+    ["token login of a provider that takes none", JSON.stringify({ profile: "Work", credentials: {}, externalLogins: { chatgpt: [{ access: "token" }] } }), invalidContent],
+    ["token login of an uninstalled provider", JSON.stringify({ profile: "Work", credentials: {}, externalLogins: { no_such_provider: [{ access: "token" }] } }), invalidContent],
+    ["empty token login", JSON.stringify({ profile: "Work", credentials: {}, externalLogins: { claude_agent_sdk: [{ access: "" }] } }), invalidContent],
+    ["token login without a token", JSON.stringify({ profile: "Work", credentials: {}, externalLogins: { claude_agent_sdk: [] } }), invalidContent],
     // A snapshot that an older binary wrote holds one token login object. It is a one-use transient file, so the
     // reader refuses it with no conversion, and the remedy is a new export.
-    ["token login of one object", JSON.stringify({ profile: "Work", credentials: {}, externalLogins: { claude_agent_sdk: { access: "token" } } })],
-  ])("rejects and consumes %s content", (_name, content) => {
+    ["token login of one object", JSON.stringify({ profile: "Work", credentials: {}, externalLogins: { claude_agent_sdk: { access: "token" } } }), invalidContent],
+  ])("rejects and consumes %s content", (_name, content, error) => {
     const { directory, path } = fixture(content)
     try {
-      expect(() => consumeHeadlessAuthSnapshot(path, PROVIDERS)).toThrow()
+      expect(() => consumeHeadlessAuthSnapshot(path, PROVIDERS)).toThrow(error)
       expect(existsSync(path)).toBe(false)
     } finally {
       rmSync(directory, { recursive: true, force: true })
@@ -186,7 +171,7 @@ describe("headless auth snapshot", () => {
   ])("rejects and consumes a subscription instance with %s", (_name, instance) => {
     const { directory, path } = fixture(JSON.stringify({ profile: "Work", credentials: { github_copilot: [instance] } }))
     try {
-      expect(() => consumeHeadlessAuthSnapshot(path, PROVIDERS)).toThrow()
+      expect(() => consumeHeadlessAuthSnapshot(path, PROVIDERS)).toThrow("Headless auth snapshot content is invalid")
       expect(existsSync(path)).toBe(false)
     } finally {
       rmSync(directory, { recursive: true, force: true })
@@ -220,7 +205,7 @@ describe("headless auth snapshot", () => {
   ])("rejects and consumes a collection with %s", (_name, instances) => {
     const { directory, path } = fixture(JSON.stringify({ profile: "Work", credentials: { github_copilot: instances } }))
     try {
-      expect(() => consumeHeadlessAuthSnapshot(path, PROVIDERS)).toThrow()
+      expect(() => consumeHeadlessAuthSnapshot(path, PROVIDERS)).toThrow("Headless auth snapshot content is invalid")
       expect(existsSync(path)).toBe(false)
     } finally {
       rmSync(directory, { recursive: true, force: true })

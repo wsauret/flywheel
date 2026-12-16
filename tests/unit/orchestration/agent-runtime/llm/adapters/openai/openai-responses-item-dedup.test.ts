@@ -11,8 +11,7 @@
 import { describe, it, expect, beforeEach } from "bun:test";
 import { Redacted } from "effect";
 import type { OpenAIAuth } from "../../../../../../../src/infra/providers/auth/openai/openai-auth-types.js";
-import type { LLMClient, StreamEvent } from "../../../../../../../src/orchestration/agent-runtime/llm/types.js";
-import { installChatGptAdapterModuleMocks, state, REASONING_INFO } from "./_openai-chatgpt-adapter-fixtures.js";
+import { collectStreamEvents, installChatGptAdapterModuleMocks, state, REASONING_INFO } from "./_openai-chatgpt-adapter-fixtures.js";
 
 installChatGptAdapterModuleMocks();
 
@@ -42,18 +41,6 @@ const MESSAGE_ITEM = {
   content: [{ type: "output_text", text: "hello", annotations: [] }],
 };
 
-async function collect(client: LLMClient): Promise<StreamEvent[]> {
-  const events: StreamEvent[] = [];
-  for await (const event of client.streamWithTools({
-    messages: [{ kind: "user", content: "hi" }],
-    tools: [],
-    systemPrompt: stableSystemPrompt(""),
-  })) {
-    events.push(event);
-  }
-  return events;
-}
-
 describe("OpenAI Responses terminal item dedup", () => {
   let createOpenAIAdapter: typeof import("../../../../../../../src/orchestration/agent-runtime/llm/adapters/openai/openai.js").createOpenAIAdapter;
 
@@ -67,29 +54,35 @@ describe("OpenAI Responses terminal item dedup", () => {
     createOpenAIAdapter = mod.createOpenAIAdapter;
   });
 
-  it("yields one tool_use when the completed refold's array position differs from the streamed output_index", async () => {
+  it("deduplicates reordered items without dropping a distinct terminal-only call", async () => {
+    const second = { ...FUNCTION_CALL, id: "fc_2", call_id: "call_2" };
+    const noId = { ...FUNCTION_CALL, id: undefined, call_id: "call_no_id" };
     state.streamEvents = [
       { type: "response.created", response: { id: "resp_1" } },
       { type: "response.output_item.added", item: MESSAGE_ITEM, output_index: 0 },
       { type: "response.output_text.delta", delta: "hello", output_index: 0 },
+      { type: "response.output_item.done", item: MESSAGE_ITEM, output_index: 0 },
       { type: "response.output_item.added", item: { ...FUNCTION_CALL, arguments: "" }, output_index: 1 },
       { type: "response.output_item.done", item: FUNCTION_CALL, output_index: 1 },
-      // The proxy's completed frame lists the function_call at array
-      // position 0, not the streamed output_index 1.
+      { type: "response.output_item.done", item: noId, output_index: 2 },
+      // Both calls move on refold. Only the call id can identify the one without an item id.
       {
         type: "response.completed",
-        response: { id: "resp_1", status: "completed", usage: USAGE, output: [FUNCTION_CALL, MESSAGE_ITEM] },
+        response: { id: "resp_1", status: "completed", usage: USAGE, output: [FUNCTION_CALL, noId, MESSAGE_ITEM, second] },
       },
     ];
     const client = await createOpenAIAdapter(API_KEY_AUTH, "gpt-5.4", REASONING_INFO);
 
-    const events = await collect(client);
+    const events = await collectStreamEvents(client);
 
-    const toolUses = events.filter((event) => event.kind === "tool_use");
-    expect(toolUses).toHaveLength(1);
-    expect(toolUses[0]).toMatchObject({ toolCall: { id: "call_1", name: "echo" } });
-    // The message item folds exactly once too, under its own id.
-    expect(events.filter((event) => event.kind === "text_terminal")).toHaveLength(1);
+    expect(events.filter((event) => event.kind === "tool_use").map((event) => event.toolCall)).toEqual([
+      expect.objectContaining({ id: "call_1", name: "echo" }),
+      expect.objectContaining({ id: "call_no_id", name: "echo" }),
+      expect.objectContaining({ id: "call_2", name: "echo" }),
+    ]);
+    const textDelta = events.find((event) => event.kind === "text_delta");
+    if (!textDelta) throw new Error("missing streamed message delta");
+    expect(events.filter((event) => event.kind === "text_terminal").map((event) => event.blockKey)).toEqual([textDelta.blockKey]);
   });
 
   it("preserves interleaved deltas and reconciles text, refusals, and arguments from terminal items", async () => {
@@ -115,7 +108,7 @@ describe("OpenAI Responses terminal item dedup", () => {
     ];
     const client = await createOpenAIAdapter(API_KEY_AUTH, "gpt-5.4", REASONING_INFO);
 
-    const events = await collect(client);
+    const events = await collectStreamEvents(client);
 
     expect(events.filter((event) => event.kind === "text_delta" || event.kind === "tool_input_start" || event.kind === "tool_input_delta")).toEqual([
       { kind: "tool_input_start", toolUseId: "call_1", name: "echo" },
@@ -135,48 +128,4 @@ describe("OpenAI Responses terminal item dedup", () => {
     ]);
   });
 
-  it("keeps distinct item ids distinct on the completed refold", async () => {
-    const second = { ...FUNCTION_CALL, id: "fc_2", call_id: "call_2" };
-    state.streamEvents = [
-      { type: "response.created", response: { id: "resp_2" } },
-      { type: "response.output_item.done", item: FUNCTION_CALL, output_index: 0 },
-      {
-        type: "response.completed",
-        response: { id: "resp_2", status: "completed", usage: USAGE, output: [FUNCTION_CALL, second] },
-      },
-    ];
-    const client = await createOpenAIAdapter(API_KEY_AUTH, "gpt-5.4", REASONING_INFO);
-
-    const events = await collect(client);
-
-    const ids = events.filter((event) => event.kind === "tool_use").map((event) => event.toolCall.id);
-    expect(ids).toEqual(["call_1", "call_2"]);
-  });
-
-  it("deduplicates a function_call that has no wire id and moves index on the refold", async () => {
-    // The case both prior guards miss. A provider that omits the item id AND
-    // reports a different array position on the completed frame defeats the id
-    // key (absent) and the index key (changed), so the same call yielded twice
-    // and the session tree refused the turn with "assistant message 1 contains
-    // duplicate tool_use ids". Observed live on the Responses transport.
-    const noId = { ...FUNCTION_CALL, id: undefined };
-    state.streamEvents = [
-      { type: "response.created", response: { id: "resp_4" } },
-      { type: "response.output_item.added", item: MESSAGE_ITEM, output_index: 0 },
-      { type: "response.output_item.done", item: MESSAGE_ITEM, output_index: 0 },
-      { type: "response.output_item.done", item: noId, output_index: 1 },
-      // Completed lists the function_call first, so its array position is 0.
-      {
-        type: "response.completed",
-        response: { id: "resp_4", status: "completed", usage: USAGE, output: [noId, MESSAGE_ITEM] },
-      },
-    ];
-    const client = await createOpenAIAdapter(API_KEY_AUTH, "gpt-5.4", REASONING_INFO);
-
-    const events = await collect(client);
-
-    expect(events.filter((event) => event.kind === "tool_use")).toHaveLength(1);
-  });
-
 });
-import { stableSystemPrompt } from "../../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";

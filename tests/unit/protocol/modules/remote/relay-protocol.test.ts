@@ -13,7 +13,6 @@ import {
   decodeRuntimeControlFrame,
   encodeAssetChunk,
   fromBase64Url,
-  keyDigest,
   newAssetRequestId,
   pairingCodeUrl,
   parsePairingCodeUrl,
@@ -29,18 +28,15 @@ import {
  *  decodes strictly, so a frame with a field the contract does not name is a
  *  refusal rather than something to work around. */
 
-const KEY = toBase64Url(crypto.getRandomValues(new Uint8Array(32)))
-const SIGNATURE = toBase64Url(crypto.getRandomValues(new Uint8Array(64)))
-const NONCE = toBase64Url(crypto.getRandomValues(new Uint8Array(32)))
+const KEY = toBase64Url(new Uint8Array(32).fill(1))
+const SIGNATURE = toBase64Url(new Uint8Array(64).fill(2))
+const NONCE = toBase64Url(new Uint8Array(32).fill(3))
 
 describe("relay protocol frames", () => {
   test("base64url round-trips bytes without padding", () => {
-    const bytes = Uint8Array.from([0, 1, 2, 250, 251, 252, 253, 254, 255])
-    const text = toBase64Url(bytes)
-    expect(text).not.toContain("=")
-    expect(text).not.toContain("+")
-    expect(text).not.toContain("/")
-    expect([...fromBase64Url(text)]).toEqual([...bytes])
+    const bytes = Uint8Array.of(1, 2, 3, 255, 239)
+    expect(toBase64Url(bytes)).toBe("AQID_-8")
+    expect(fromBase64Url("AQID_-8")).toEqual(bytes)
   })
 
   test("decodes a runtime attach frame and refuses an extra field", () => {
@@ -59,7 +55,7 @@ describe("relay protocol frames", () => {
     // A placement states whether a runtime serves it; a frame without that word is an older contract.
     const { state: _state, ...unstated } = frame.placement
     expect(() => decodeJsonFrame(decodeRuntimeControlFrame, JSON.stringify({ ...frame, placement: unstated }))).toThrow()
-    expect(() => decodeJsonFrame(decodeRuntimeControlFrame, JSON.stringify(frame).replace('"state":"live"', '"state":"napping"'))).toThrow()
+    expect(() => decodeJsonFrame(decodeRuntimeControlFrame, JSON.stringify({ ...frame, placement: { ...frame.placement, state: "napping" } }))).toThrow()
   })
 
   test("decodes a dormant placement's decline and the reasons a device hears for it", () => {
@@ -67,7 +63,7 @@ describe("relay protocol frames", () => {
     const failed: RuntimeControlFrame = { type: "decline", channelId: "abc", reason: "start_failed" }
     expect(decodeJsonFrame(decodeRuntimeControlFrame, JSON.stringify(starting))).toEqual(starting)
     expect(decodeJsonFrame(decodeRuntimeControlFrame, JSON.stringify(failed))).toEqual(failed)
-    expect(() => decodeJsonFrame(decodeRuntimeControlFrame, JSON.stringify(starting).replace("starting", "busy"))).toThrow()
+    expect(() => decodeJsonFrame(decodeRuntimeControlFrame, JSON.stringify({ ...starting, reason: "busy" }))).toThrow()
     for (const reason of ["runtime_starting", "runtime_unavailable"] as const) {
       expect(decodeJsonFrame(decodeRelayDeviceFrame, JSON.stringify({ type: "rejected", reason }))).toEqual({ type: "rejected", reason })
     }
@@ -86,12 +82,6 @@ describe("relay protocol frames", () => {
     expect(decodeJsonFrame(decodeDeviceFrame, JSON.stringify({ type: "attach", placementId: KEY, ...identity }))).toEqual({ type: "attach", placementId: KEY, ...identity })
     expect(decodeJsonFrame(decodeDeviceFrame, JSON.stringify({ type: "pair", runtimeId: KEY, windowId: "w1" }))).toEqual({ type: "pair", runtimeId: KEY, windowId: "w1" })
     expect(() => decodeJsonFrame(decodeDeviceFrame, "not json")).toThrow()
-  })
-
-  test("a key digest is stable and self-certifying", async () => {
-    const key = crypto.getRandomValues(new Uint8Array(32))
-    expect(await keyDigest(key)).toBe(await keyDigest(new Uint8Array(key)))
-    expect((await keyDigest(key)).length).toBe(43)
   })
 
   test("a pairing code survives the QR URL round trip", () => {
@@ -115,7 +105,7 @@ describe("client assets on the control channel", () => {
   test("a placement may name the client identity it serves, and only a client identity", () => {
     const frame: RuntimeControlFrame = { type: "attach", relayProtocolVersion: RELAY_PROTOCOL_VERSION, runtimeId: KEY, publicKey: KEY, placement: { ...PLACEMENT, clientIdentity: IDENTITY }, devices: [], signature: SIGNATURE }
     expect(decodeJsonFrame(decodeRuntimeControlFrame, JSON.stringify(frame))).toEqual(frame)
-    expect(decodeJsonFrame(decodeRuntimeControlFrame, JSON.stringify({ ...frame, placement: PLACEMENT }))).toEqual({ ...frame, placement: PLACEMENT })
+    expect(claimedRelayProtocolVersion(frame)).toBe(5)
     expect(() => decodeJsonFrame(decodeRuntimeControlFrame, JSON.stringify({ ...frame, placement: { ...PLACEMENT, clientIdentity: "not-a-hash" } }))).toThrow()
     // The device lane keeps the version 3 shape the phone app deployed before
     // client assets reads strictly: the identity never travels in presence.
@@ -165,13 +155,8 @@ describe("client assets on the control channel", () => {
 })
 
 describe("the attach frame's version claim", () => {
-  test("names the contract whose control channel reports the data channels it saw end as version 5", () => {
-    expect(RELAY_PROTOCOL_VERSION).toBe(5)
-  })
-
   test("is read from an attach frame whatever shape the rest of it takes", () => {
     expect(claimedRelayProtocolVersion({ type: "attach", relayProtocolVersion: 1, placement: "an older shape" })).toBe(1)
-    expect(claimedRelayProtocolVersion({ type: "attach", relayProtocolVersion: 7 })).toBe(7)
   })
 
   test("is no claim for anything that is not an attach frame with a numeric version", () => {

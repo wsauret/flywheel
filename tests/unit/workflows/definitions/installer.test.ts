@@ -28,11 +28,14 @@ async function tempUserDataRoot(): Promise<string> {
 }
 
 describe("bundled defaults installer", () => {
-  test("publishes clean catalog bytes and skips a current tree", async () => {
+  test("publishes clean catalog bytes and skips an unchanged tree across binary versions", async () => {
     const userDataRoot = await tempUserDataRoot()
+    const write = spyOn(Bun, "write")
     try {
       const first = await installBundledDefaults({ userDataRoot, binaryVersion: "1.2.3", catalog })
-      const second = await installBundledDefaults({ userDataRoot, binaryVersion: "1.2.3", catalog })
+      write.mockClear()
+      const second = await installBundledDefaults({ userDataRoot, binaryVersion: "2", catalog })
+      expect(write).not.toHaveBeenCalled()
       const defaults = join(userDataRoot, "defaults")
       const manifest = JSON.parse(await readFile(join(defaults, ".manifest.json"), "utf8"))
 
@@ -47,19 +50,6 @@ describe("bundled defaults installer", () => {
       expect(await readFile(join(defaults, "agents/nested/example.md"), "utf8")).toBe("---\nname: example\n---\nBody\n")
       expect(await readFile(join(defaults, "skills/example/SKILL.md"), "utf8")).toBe("---\ndescription: Example\n---\nBody\n")
       expect(await readFile(join(defaults, "skills/example/references/raw.txt"), "utf8")).toBe("resource\n")
-    } finally {
-      await rm(userDataRoot, { recursive: true, force: true })
-    }
-  })
-
-  test("skips publication when only the binary version changes", async () => {
-    const userDataRoot = await tempUserDataRoot()
-    const write = spyOn(Bun, "write")
-    try {
-      await installBundledDefaults({ userDataRoot, binaryVersion: "1", catalog })
-      write.mockClear()
-      expect(await installBundledDefaults({ userDataRoot, binaryVersion: "2", catalog })).toEqual({ installed: 0, errors: [] })
-      expect(write).not.toHaveBeenCalled()
     } finally {
       write.mockRestore()
       await rm(userDataRoot, { recursive: true, force: true })
@@ -91,8 +81,8 @@ describe("bundled defaults installer", () => {
       await writeFile(join(liveStage, "owner"), "live")
       expect(await installBundledDefaults({ userDataRoot, binaryVersion: "1", catalog })).toEqual({ installed: 5, errors: [] })
       expect(await readFile(join(liveStage, "owner"), "utf8")).toBe("live")
-      expect(await Bun.file(deadStage).exists()).toBe(false)
-      expect(await Bun.file(deadAside).exists()).toBe(false)
+      expect(existsSync(deadStage)).toBe(false)
+      expect(existsSync(deadAside)).toBe(false)
     } finally {
       await rm(userDataRoot, { recursive: true, force: true })
     }
@@ -134,11 +124,17 @@ describe("bundled defaults installer", () => {
     }
   })
 
-  test("publishes user guides at the root, machine-owned", async () => {
+  test("publishes root guides, repairs edited bytes and leaves current guides in place", async () => {
     const userDataRoot = await tempUserDataRoot()
     const guideSource = (name: string): string => join(import.meta.dir, "../../../../src/workflows/docs", name)
+    const bundled = "# Bundled configuration reference\n"
+    workflowAssets["docs/configuration.md"] = bundled
     try {
+      const configuration = configurationReferenceFile(userDataRoot)
+      await writeFile(configuration, new Uint8Array([0xff, 0xfe, 0xfd]))
       await installBundledDefaults({ userDataRoot, binaryVersion: "1", catalog })
+      expect(await readFile(configuration)).toEqual(Buffer.from(bundled))
+      const published = await stat(configuration)
       for (const reference of ["cli.md", "commands.md", "keys.md"]) {
         expect(await readFile(join(userDataRoot, reference), "utf8")).toBe(await readFile(guideSource(reference), "utf8"))
       }
@@ -148,23 +144,7 @@ describe("bundled defaults installer", () => {
       await writeFile(target, "edited\n")
       await installBundledDefaults({ userDataRoot, binaryVersion: "1", catalog })
       expect(await readFile(target, "utf8")).toBe(expected)
-    } finally {
-      await rm(userDataRoot, { recursive: true, force: true })
-    }
-  })
-
-  test("publishes the bundled configuration reference through its canonical path", async () => {
-    const userDataRoot = await tempUserDataRoot()
-    const bundled = "# Bundled configuration reference\n"
-    workflowAssets["docs/configuration.md"] = bundled
-    try {
-      const target = configurationReferenceFile(userDataRoot)
-      await writeFile(target, new Uint8Array([0xff, 0xfe, 0xfd]))
-      await installBundledDefaults({ userDataRoot, binaryVersion: "1", catalog })
-      expect(await readFile(target)).toEqual(Buffer.from(bundled))
-      const published = await stat(target)
-      await installBundledDefaults({ userDataRoot, binaryVersion: "1", catalog })
-      expect((await stat(target)).ino).toBe(published.ino)
+      expect((await stat(configuration)).ino).toBe(published.ino)
     } finally {
       delete workflowAssets["docs/configuration.md"]
       await rm(userDataRoot, { recursive: true, force: true })

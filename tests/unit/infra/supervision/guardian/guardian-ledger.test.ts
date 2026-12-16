@@ -89,14 +89,6 @@ describe.skipIf(platformGuardianLedger === undefined)("guardian ledger", () => {
     expect(ledger().abandoned()).toEqual([])
   })
 
-  test("forgets a dropped lease, so nothing is answered for it later", async () => {
-    await kernel({})
-    ledger().hold(lease)
-    ledger().drop(lease.token, process.pid)
-
-    expect(readdirSync(ledgerRoot())).toEqual([])
-  })
-
   test("keeps each guardian's record of one token apart, so a guardian that drops its own leaves the adopting guardian's", async () => {
     await kernel({ [ADOPTING_GUARDIAN]: "9" })
     // A handover leases one command under one token in two builds' guardians

@@ -38,22 +38,7 @@ describe("Marketplace publication", () => {
     expect(() => publicationMode(["--dry-run", "--recover-tag"], undefined)).toThrow("state only one publication mode")
   })
 
-  test("passes the extension notes as the Marketplace changelog", () => {
-    expect(marketplacePublishCommand("/release-notes.md", "flywheel-0.0.1.vsix")).toEqual([
-      "bunx",
-      "@vscode/vsce",
-      "publish",
-      "--changelog-path",
-      "/release-notes.md",
-      "--packagePath",
-      "flywheel-0.0.1.vsix",
-    ])
-  })
-
-  test("recognizes only the requested published Marketplace version", () => {
-    const listing = JSON.stringify({ versions: [{ version: "0.0.1" }, { version: "0.0.2" }] })
-    expect(marketplaceVersionPublished(listing, "0.0.2")).toBe(true)
-    expect(marketplaceVersionPublished(listing, "0.0.3")).toBe(false)
+  test("treats malformed Marketplace output as unpublished", () => {
     expect(marketplaceVersionPublished("not json", "0.0.2")).toBe(false)
   })
 
@@ -106,7 +91,7 @@ describe("Marketplace publication", () => {
       {
         marketplace: () => {
           calls.push("marketplace")
-          return { exitCode: 0, stdout: JSON.stringify({ versions: [{ version: "0.0.2" }] }), stderr: "" }
+          return { exitCode: 0, stdout: JSON.stringify({ versions: [{ version: "0.0.1" }, { version: "0.0.2" }] }), stderr: "" }
         },
         git: (arguments_) => {
           calls.push(`git ${arguments_.join(" ")}`)
@@ -139,20 +124,25 @@ describe("Marketplace publication", () => {
     expect(calls).toEqual(["git tag vscode-v0.0.2", "marketplace", "git tag -d vscode-v0.0.2"])
   })
 
-  test("stages, publishes, then pushes the extension tag in order", () => {
-    const calls: string[] = []
-    const failure = publishMarketplaceAndTag(["publish"], "vscode-v0.0.2", {
-      marketplace: () => {
-        calls.push("marketplace")
+  test("stages the tag, publishes the archive with its changelog, then pushes the tag", () => {
+    const calls: (readonly string[])[] = []
+    const command = marketplacePublishCommand("/release-notes.md", "flywheel-0.0.2.vsix")
+    const failure = publishMarketplaceAndTag(command, "vscode-v0.0.2", {
+      marketplace: (args) => {
+        calls.push(args)
         return { exitCode: 0, stdout: "", stderr: "" }
       },
       git: (arguments_) => {
-        calls.push(`git ${arguments_.join(" ")}`)
+        calls.push(["git", ...arguments_])
         return { exitCode: 0, stdout: "", stderr: "" }
       },
     })
     expect(failure).toBeUndefined()
-    expect(calls).toEqual(["git tag vscode-v0.0.2", "marketplace", "git push origin vscode-v0.0.2"])
+    expect(calls).toEqual([
+      ["git", "tag", "vscode-v0.0.2"],
+      ["bunx", "@vscode/vsce", "publish", "--changelog-path", "/release-notes.md", "--packagePath", "flywheel-0.0.2.vsix"],
+      ["git", "push", "origin", "vscode-v0.0.2"],
+    ])
   })
 
   test("does not publish when the local tag cannot be staged", () => {

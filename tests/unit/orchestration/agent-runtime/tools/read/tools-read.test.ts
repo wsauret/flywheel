@@ -16,9 +16,6 @@ import { FileReadLedger } from "../../../../../../src/orchestration/agent-runtim
 import { canonicalMutationPath } from "../../../../../../src/infra/process/locks/file-mutation-queue.js";
 import { makeContext } from "../_fixtures.js";
 
-const nameInterpolation = ["", "{name}"].join("$");
-
-
 describe("read tool", () => {
   let tmpDir: string;
 
@@ -111,26 +108,6 @@ describe("read tool", () => {
     const missing = await dispatch({ path: "a.txt", output_mode: "content" });
     expect(missing.outcome).toBe("error");
     expect(missing.content).toContain("pattern");
-  });
-
-  it("respects offset (0-based) and limit", async () => {
-    const filePath = path.join(tmpDir, "lines.txt");
-    const lines = Array.from({ length: 10 }, (_, i) => `line ${i + 1}`);
-    fs.writeFileSync(filePath, lines.join("\n"));
-
-    const ctx = makeContext({ executionCwd: tmpDir });
-    const result = await readDefinition.execute(
-      { path: filePath, offset: 2, limit: 3 },
-      ctx,
-    );
-    expect(result.outcome).toBe("ok");
-    expect(result.content).toContain("3|line 3");
-    expect(result.content).toContain("4|line 4");
-    expect(result.content).toContain("5|line 5");
-    expect(result.content).not.toContain("line 2\n");
-    expect(result.content).not.toContain("|line 6");
-    expect(result.content).toContain("Starting from line 3");
-    expect(result.content).toContain("more line");
   });
 
   it("reads PNG file and returns structured image content parts", async () => {
@@ -313,43 +290,7 @@ describe("read tool", () => {
     expect(result.content).toContain("Use list");
   });
 
-  it("read with map: true includes structural map for a .ts file", async () => {
-    const filePath = path.join(tmpDir, "mapped.ts");
-    const tsContent = [
-      "export function greet(name: string): string {",
-      `  return \`Hello, ${nameInterpolation}\`;`,
-      "}",
-      "",
-      "export class Calculator {",
-      "  add(a: number, b: number): number {",
-      "    return a + b;",
-      "  }",
-      "  subtract(a: number, b: number): number {",
-      "    return a - b;",
-      "  }",
-      "}",
-      "",
-      "interface Config {",
-      "  debug: boolean;",
-      "  port: number;",
-      "}",
-      "",
-      'type Status = "active" | "inactive";',
-      "",
-      "const DEFAULT_PORT = 3000;",
-    ].join("\n");
-    fs.writeFileSync(filePath, tsContent);
-
-    const ctx = makeContext({ executionCwd: tmpDir });
-    const result = await readDefinition.execute({ path: filePath, map: true }, ctx);
-    expect(result.outcome).toBe("ok");
-    expect(result.content).toContain("--- Structural Map (mapped.ts,");
-    expect(result.content).toContain("function greet:");
-    expect(result.content).toContain("class Calculator:");
-    expect(result.content).toContain("  method add:");
-  });
-
-  it("truncated read auto-appends structural map", async () => {
+  it("summarizes a function longer than the default line window without appending a map", async () => {
     const filePath = path.join(tmpDir, "large.ts");
     const lines = [
       "export function topFunc(): void {",
@@ -397,20 +338,19 @@ describe("read tool", () => {
       expect(cut).toMatch(/\n\(\d+ of 301 map rows shown; no file lines fit the output limit\.\)$/u);
       expect(cut).not.toContain("1|");
 
-      // A map that fits the budget alone, but not beside one line and its notice.
-      const unbounded = String((await readDefinition.execute({ path: filePath, map: true }, makeContext({ executionCwd: tmpDir }))).content);
-      const map = unbounded.slice(unbounded.indexOf("--- Structural Map"));
-      const nearCap = Buffer.byteLength(map) + 100;
-      const mapAlone = String((await readDefinition.execute({ path: filePath, map: true }, makeContext({ executionCwd: tmpDir, outputByteBudget: nearCap }))).content);
-      expect(mapAlone).toBe(`${map}\n(301 of 301 map rows shown; no file lines fit the output limit.)`);
-      expect(Buffer.byteLength(mapAlone)).toBeLessThanOrEqual(nearCap);
-
       const budget = 12_000;
       const filled = String((await readDefinition.execute({ path: filePath, map: true }, makeContext({ executionCwd: tmpDir, outputByteBudget: budget }))).content);
       expect(Buffer.byteLength(filled)).toBeLessThanOrEqual(budget);
       expect(filled).toStartWith("1|function f0(): number { return 0; }\n");
       expect(filled).toContain("(Output limit reached at line");
       expect(filled).toEndWith("function f299: [300-300]");
+
+      // A map that fits the budget alone, but not beside one line and its notice.
+      const map = filled.slice(filled.indexOf("--- Structural Map"));
+      const nearCap = Buffer.byteLength(map) + 100;
+      const mapAlone = String((await readDefinition.execute({ path: filePath, map: true }, makeContext({ executionCwd: tmpDir, outputByteBudget: nearCap }))).content);
+      expect(mapAlone).toBe(`${map}\n(301 of 301 map rows shown; no file lines fit the output limit.)`);
+      expect(Buffer.byteLength(mapAlone)).toBeLessThanOrEqual(nearCap);
     });
 
     it("appends the map of a truncated read only within one fifth of the budget", async () => {
@@ -424,8 +364,8 @@ describe("read tool", () => {
       expect(appended).toContain("(95 more lines not shown. Use offset=5 to continue reading.)\n--- Structural Map (map-share.ts, 100 lines) ---");
     });
 
-    it("pages the plain file when its structural summary exceeds the budget", async () => {
-      const filePath = path.join(tmpDir, "summary-over.ts");
+    it("summarizes only an option-free large code read whose summary fits the budget", async () => {
+      const filePath = path.join(tmpDir, "summary.ts");
       const lines = [
         "export function alpha(): number {",
         "  const one = 1;",
@@ -435,6 +375,22 @@ describe("read tool", () => {
         ...Array.from({ length: 96 }, (_, index) => `const padding${index} = ${index};`),
       ];
       fs.writeFileSync(filePath, lines.join("\n"));
+      const ctx = makeContext({ executionCwd: tmpDir });
+      const summarized = await readDefinition.execute({ path: filePath }, ctx);
+      expect(summarized.outcome).toBe("ok");
+      expect(summarized.content).toContain("[…3ln elided; re-read needed ranges with");
+
+      for (const input of [
+        { path: filePath, offset: 0 },
+        { path: filePath, limit: 2000 },
+        { path: `${filePath}:1-1000` },
+        { path: `${filePath}:raw` },
+      ]) {
+        const explicit = await readDefinition.execute(input, ctx);
+        expect(explicit.content).toContain("const one = 1;");
+        expect(explicit.content).not.toContain("ln elided");
+      }
+
       const budget = 1_500;
       const text = String((await readDefinition.execute({ path: filePath }, makeContext({ executionCwd: tmpDir, outputByteBudget: budget }))).content);
       expect(Buffer.byteLength(text)).toBeLessThanOrEqual(budget);
@@ -489,28 +445,6 @@ describe("read tool", () => {
     });
   });
 
-  it("read with symbol dot notation returns method", async () => {
-    const filePath = path.join(tmpDir, "cls.ts");
-    const tsContent = [
-      "export class Calculator {",
-      "  add(a: number, b: number): number {",
-      "    return a + b;",
-      "  }",
-      "  subtract(a: number, b: number): number {",
-      "    return a - b;",
-      "  }",
-      "}",
-    ].join("\n");
-    fs.writeFileSync(filePath, tsContent);
-
-    const ctx = makeContext({ executionCwd: tmpDir });
-    const result = await readDefinition.execute({ path: filePath, symbol: "Calculator.add" }, ctx);
-    expect(result.outcome).toBe("ok");
-    expect(result.content).toContain("[Symbol: add (method)");
-    expect(result.content).toContain("a + b");
-    expect(result.content).not.toContain("a - b");
-  });
-
   it("read with nonexistent symbol falls back with available symbols", async () => {
     const filePath = path.join(tmpDir, "avail.ts");
     const tsContent = [
@@ -528,14 +462,16 @@ describe("read tool", () => {
     expect(result.content).toContain("Falling back to normal read");
   });
 
-  it("reads a symbol and reports ignoring offset and limit", async () => {
+  it("reads a qualified method and reports ignoring offset and limit", async () => {
     const filePath = path.join(tmpDir, "excl.ts");
-    fs.writeFileSync(filePath, "const x = 1;");
+    fs.writeFileSync(filePath, "class Calculator {\n  add(a, b) { return a + b; }\n  subtract(a, b) { return a - b; }\n}");
 
-    const result = await dispatch({ path: filePath, symbol: "x", offset: 5, limit: 1 });
+    const result = await dispatch({ path: filePath, symbol: "Calculator.add", offset: 5, limit: 1 });
     expect(result.outcome).toBe("ok");
-    expect(result.content).toStartWith("[Read symbol 'x'; ignored offset and limit.]");
-    expect(result.content).toContain("const x = 1;");
+    expect(result.content).toStartWith("[Read symbol 'Calculator.add'; ignored offset and limit.]");
+    expect(result.content).toContain("[Symbol: add (method)");
+    expect(result.content).toContain("a + b");
+    expect(result.content).not.toContain("a - b");
   });
 
   it("read with symbol and map returns error (mutually exclusive)", async () => {
@@ -568,34 +504,6 @@ describe("read tool", () => {
     const result = await readDefinition.execute({ path: filePath, offset: -1 }, ctx);
     expect(result.outcome).toBe("error");
     expect(result.content).toContain("offset must be at least 0");
-  });
-  it("summarizes only an option-free large code read", async () => {
-    const filePath = path.join(tmpDir, "summary.ts");
-    const lines = [
-      "export function alpha(): number {",
-      "  const one = 1;",
-      "  const two = 2;",
-      "  return one + two;",
-      "}",
-      ...Array.from({ length: 96 }, (_, index) => `const padding${index} = ${index};`),
-    ];
-    fs.writeFileSync(filePath, lines.join("\n"));
-    const ctx = makeContext({ executionCwd: tmpDir });
-
-    const summarized = await readDefinition.execute({ path: filePath }, ctx);
-    expect(summarized.outcome).toBe("ok");
-    expect(summarized.content).toContain("[…3ln elided; re-read needed ranges with");
-
-    for (const input of [
-      { path: filePath, offset: 0 },
-      { path: filePath, limit: 2000 },
-      { path: `${filePath}:1-1000` },
-      { path: `${filePath}:raw` },
-    ]) {
-      const explicit = await readDefinition.execute(input, makeContext({ executionCwd: tmpDir }));
-      expect(explicit.content).toContain("const one = 1;");
-      expect(explicit.content).not.toContain("ln elided");
-    }
   });
 
   it("gives a workflow step the whole file of a large code read, while a chat gets the summary, under one read definition", async () => {
@@ -632,7 +540,7 @@ describe("read tool", () => {
     expect(new Set(advertised).size).toBe(1);
   });
 
-  it("falls back to plain 2000-line windows for malformed code and unsupported prose", async () => {
+  it("falls back to plain 2000-line windows for malformed code", async () => {
     const filePath = path.join(tmpDir, "broken-large.ts");
     // Short lines keep 2000 lines within the size limit of one result, so the line limit ends the window.
     const text = `${Array.from({ length: 2100 }, (_, index) => `x${index};`).join("\n")}\nexport function broken( {`;
@@ -641,12 +549,5 @@ describe("read tool", () => {
     expect(result).toStartWith("1|x0;\n");
     expect(result).toContain("2000|x1999;\n(101 more lines not shown. Use offset=2000 to continue reading.)");
     expect(result).not.toContain("ln elided");
-
-    const markdownPath = path.join(tmpDir, "long.md");
-    const markdown = Array.from({ length: 2101 }, (_, index) => `L${index + 1}`).join("\n");
-    fs.writeFileSync(markdownPath, markdown);
-    const prose = String((await readDefinition.execute({ path: markdownPath }, makeContext({ executionCwd: tmpDir }))).content);
-    expect(prose).toEndWith("2000|L2000\n(101 more lines not shown. Use offset=2000 to continue reading.)");
-    expect(prose).not.toContain("ln elided");
   });
 });

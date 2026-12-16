@@ -58,7 +58,6 @@ describe("a resident account service that a newer build retires", () => {
 })
 
 describe("why a web client's restart would bring no successor", () => {
-  const launches = (): string | undefined => undefined
   test.each([
     ["a service its manager started on macOS", { resident: true, startedByManager: true }, "darwin", undefined],
     ["a service its manager started on Linux", { resident: true, startedByManager: true }, "linux", undefined],
@@ -66,13 +65,14 @@ describe("why a web client's restart would bring no successor", () => {
     ["a resident service no manager started, which starts its own", { resident: true, startedByManager: false }, "win32", undefined],
     ["a service a client started, which nothing restarts", { resident: false, startedByManager: false }, "darwin", RESTART_NO_STARTER_REASON],
   ] as const)("%s", (_name, service, platform, expected) => {
-    expect(restartRefusal(service, platform, launches)).toBe(expected)
+    expect(restartRefusal(service, platform, () => {
+      if (service.startedByManager) throw new Error("the manager starts the successor, not the service")
+      return undefined
+    })).toBe(expected)
   })
 
   test("a resident service that starts its own successor refuses while the program it would run is missing", () => {
     const missing = restartLaunchMissingReason("/scratch/flywheel")
     expect(restartRefusal({ resident: true, startedByManager: false }, "darwin", () => missing)).toBe(missing)
-    // A manager-started service never runs the check: its manager starts the successor.
-    expect(restartRefusal({ resident: true, startedByManager: true }, "darwin", () => missing)).toBeUndefined()
   })
 })

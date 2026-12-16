@@ -29,7 +29,7 @@ function fakeClient(
 }
 
 describe("streamAssistantTurn request identity forwarding", () => {
-  test("appends ordinary provider messages and counts them before ephemeral audit and dispatch", async () => {
+  test("counts provider additions before audit and forwards the prepared request and cache identity once", async () => {
     const captured: StreamOptions[] = []
     const reminder = { kind: "user", content: "required reminder", origin: "system" } as const
     const messages: import("../../../../../../src/infra/providers/llm/conversation/conversation-message.js").ConversationMessage[] = [{ kind: "user", content: "hello" }]
@@ -46,11 +46,12 @@ describe("streamAssistantTurn request identity forwarding", () => {
       },
     })
     let audit: Parameters<ProviderRequestAuditWriter["recordRequest"]>[0] | undefined
+    const providerOptions: StreamOptions["providerOptions"] = { openai: { service_tier: "priority" } }
     await streamAssistantTurn({
       client, executionCwd: "/scratch/child", interactionProfile: DEFAULT_MODEL_INTERACTION_PROFILE,
-      messages, tools: [], systemPrompt: stableSystemPrompt("system"),
-      reasoningEffort: undefined, signal: undefined, cacheRetention: undefined,
-      providerSessionKey: undefined, promptCacheKey: undefined, providerOptions: undefined,
+      messages, tools: [{ name: "noop", description: "noop", input_schema: {} }], systemPrompt: stableSystemPrompt("system"),
+      reasoningEffort: "high", signal: undefined, cacheRetention: "1h",
+      providerSessionKey: "conv-123", promptCacheKey: "tree-root", providerOptions,
       requestAudit: {
         recordRequest(input) { audit = input; return { requestId: input.requestId, turn: input.turn } },
         recordResponse() {}, recordUsage() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
@@ -63,58 +64,14 @@ describe("streamAssistantTurn request identity forwarding", () => {
     expect(audit?.messages).toBe(captured[0]?.messages)
     expect(audit?.messageCount).toBe(2)
     expect(audit?.estimatedContextTokens).toBe(47)
-  })
-
-  test("forwards messages, tools, systemPrompt, reasoningEffort, providerOptions, cacheRetention, providerSessionKey, and promptCacheKey exactly once", async () => {
-    const captured: StreamOptions[] = []
-    const client = asModelClient({
-      ...fakeAttempt("anthropic_api", "test-model"),
-      async *streamWithTools(opts) {
-        captured.push(opts)
-        yield { kind: "done", stopReason: "end_turn" } as const
-      },
-    })
-    let auditPrompt: string | undefined
-    const requestAudit: ProviderRequestAuditWriter = {
-      recordRequest(input) {
-        auditPrompt = input.systemPrompt
-        return { requestId: "request-1", turn: input.turn }
-      },
-      recordResponse() {}, recordUsage() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
-    }
-    const providerOptions: StreamOptions["providerOptions"] = { openai: { service_tier: "priority" } }
-
-    await streamAssistantTurn({
-      client,
-      executionCwd: "/scratch",
-      interactionProfile: DEFAULT_MODEL_INTERACTION_PROFILE,
-      messages: [{ kind: "user", content: "hello" }],
-      tools: [{ name: "noop", description: "noop", input_schema: {} }],
-      systemPrompt: stableSystemPrompt("system"),
-      reasoningEffort: "high",
-      signal: undefined,
-      cacheRetention: "1h",
-      providerSessionKey: "conv-123", promptCacheKey: "tree-root",
-      providerOptions,
-      requestAudit,
-      staleMasking: undefined,
-      turn: 1,
-      messageCount: 1,
-      estimatedContextTokens: 42,
-      onEvent: () => {},
-    })
-
+    expect(audit?.systemPrompt).toBe("system")
     expect(captured).toHaveLength(1)
-    const options = captured[0]!
-    expect(options.messages).toEqual([{ kind: "user", content: "hello" }])
-    expect(options.tools).toEqual([{ name: "noop", description: "noop", input_schema: {} }])
-    expect(options.systemPrompt).toEqual(stableSystemPrompt("system"))
-    expect(auditPrompt).toBe("system")
-    expect(options.reasoningEffort).toBe("high")
-    expect(options.cacheRetention).toBe("1h")
-    expect(options.providerSessionKey).toBe("conv-123")
-    expect(options.promptCacheKey).toBe("tree-root")
-    expect(options.providerOptions).toBe(providerOptions)
+    expect(captured[0]).toMatchObject({
+      systemPrompt: stableSystemPrompt("system"), reasoningEffort: "high", cacheRetention: "1h",
+      providerSessionKey: "conv-123", promptCacheKey: "tree-root",
+    })
+    expect(captured[0]?.tools).toEqual([{ name: "noop", description: "noop", input_schema: {} }])
+    expect(captured[0]?.providerOptions).toBe(providerOptions)
   })
 
   test("resolves the candidate output allowance from the anchored context estimate", async () => {

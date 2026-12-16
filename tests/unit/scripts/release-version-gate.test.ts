@@ -19,29 +19,19 @@ describe("the release version gate", () => {
   });
 
   test("refuses a tag that does not state the package version", () => {
-    expect(() => validate("v1.5.0", "1.4.3", "v1.4.2")).toThrow(/v1.5.0 is not v1.4.3/);
+    expect(() => validate("v1.5.0", "1.4.3", "v1.4.2")).toThrow("v1.5.0 is not v1.4.3");
   });
 
   test("refuses a package version that names no strict release", () => {
     expect(() => validate("v1.5.0-rc.1", "1.5.0-rc.1", "v1.4.2")).toThrow(/not a strict major\.minor\.patch release/);
   });
 
-  test("refuses a candidate older than the release now served as latest", () => {
-    expect(() => validate("v1.4.0", "1.4.0", "v1.4.2")).toThrow(/v1\.4\.0 is not newer than v1\.4\.2/);
+  test("refuses an older candidate by numeric version, not lexical tag order", () => {
+    expect(() => validate("v2.9.9", "2.9.9", "v10.0.0")).toThrow("v2.9.9 is not newer than v10.0.0");
   });
 
-  test("compares by version order, not by tag order", () => {
-    expect(() => validate("v1.9.9", "1.9.9", "v10.0.0")).toThrow(/not newer than v10\.0\.0/);
-  });
-
-  // A tag is not a release. `v2.0.0` can sit in the repository as a tag whose
-  // publish never finished, and the gate never sees it: it takes one latest
-  // release tag, so that unpublished tag stops no publish of `v1.4.3`.
-  // An operator who serves an older release as latest, to stop a bad one, has
-  // moved the line the next publish must clear. That choice is the authority.
-  test("takes an operator-selected older latest as the line to clear", () => {
-    expect(validate("v1.3.0", "1.3.0", "v1.2.0")).toBe("1.3.0");
-    expect(() => validate("v1.2.0", "1.2.0", "v1.2.0")).toThrow(/not newer than v1\.2\.0/);
+  test("refuses to republish the current latest release", () => {
+    expect(() => validate("v1.2.0", "1.2.0", "v1.2.0")).toThrow("v1.2.0 is not newer than v1.2.0");
   });
 
   test("refuses a latest release that states no strict release, because nothing orders against it", () => {

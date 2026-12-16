@@ -44,52 +44,31 @@ interface SeededRow {
 }
 
 describe("migrateLoopBodyRows", () => {
-  it("records every while body as one ordered list and advances each family to its current version", () => {
+  it("keeps an unreadable loop intact and upgrades later bodies to ordered lists in each family", () => {
+    const refused = { queue: { steps: [{ ...STEP, loop: { ...LOOP, body: "review" } }], cursor: 0, status: "paused", mutationLog: [] } }
     const dbFile = seed([
+      { type: "queue.created", version: 8, payload: refused },
       { type: "queue.created", version: 8, payload: { queue: { steps: [RECORDED_PAIR, PLAIN_STEP], cursor: 1, status: "paused", mutationLog: [] } } },
       { type: "queue.mutated", version: 8, payload: { mutation: MUTATION, insertedSteps: [RECORDED_SINGLE], insertIndex: 1 } },
       { type: "queue.mutated", version: 8, payload: { mutation: { ...MUTATION, action: "status-change" } } },
-      { type: "workflow.compiled", version: 7, payload: compiledPayload([RECORDED_PAIR, PLAIN_STEP]) },
+      { type: "workflow.compiled", version: 7, payload: compiledPayload([RECORDED_PAIR, RECORDED_SINGLE, PLAIN_STEP]) },
     ])
 
     expect(migrateLoopBodyRows(dbFile)).toEqual({ repaired: 4 })
 
     const rows = readRows(dbFile)
     expect(rows.map(({ type, version }) => `${type}@${version}`)).toEqual([
-      "queue.created@9", "queue.mutated@9", "queue.mutated@9", "workflow.compiled@8",
+      "queue.created@8", "queue.created@9", "queue.mutated@9", "queue.mutated@9", "workflow.compiled@8",
     ])
-    const [created, inserted, statusChange, compiled] = rows
+    const [kept, created, inserted, statusChange, compiled] = rows
+    expect(JSON.parse(kept?.payload ?? "null")).toEqual(refused)
     expect(parseWorkflowQueueFact(fact(created)).payload).toEqual({ queue: { steps: [CURRENT_PAIR, PLAIN_STEP], cursor: 1, status: "paused", mutationLog: [] } })
     expect(parseWorkflowQueueFact(fact(inserted)).payload).toEqual({ mutation: MUTATION, insertedSteps: [CURRENT_SINGLE], insertIndex: 1 })
     expect(JSON.parse(statusChange?.payload ?? "null")).toEqual({ mutation: { ...MUTATION, action: "status-change" } })
-    expect(parseDefinitionProvenanceFact(fact(compiled)).payload).toEqual(compiledPayload([CURRENT_PAIR, PLAIN_STEP]))
-  })
-
-  it("leaves a row it cannot convert unchanged and still converts the rest", () => {
-    const refused = { queue: { steps: [{ ...STEP, loop: { ...LOOP, body: "review" } }], cursor: 0, status: "paused", mutationLog: [] } }
-    const dbFile = seed([
-      { type: "queue.created", version: 8, payload: refused },
-      { type: "queue.created", version: 8, payload: { queue: { steps: [RECORDED_PAIR], cursor: 0, status: "paused", mutationLog: [] } } },
-    ])
-
-    expect(migrateLoopBodyRows(dbFile)).toEqual({ repaired: 1 })
-
-    const [kept, converted] = readRows(dbFile)
-    expect(kept?.version).toBe(8)
-    expect(JSON.parse(kept?.payload ?? "null")).toEqual(refused)
-    expect(converted?.version).toBe(9)
-  })
-
-  it("is a no-op on a second run", () => {
-    const dbFile = seed([
-      { type: "queue.created", version: 8, payload: { queue: { steps: [RECORDED_PAIR], cursor: 0, status: "paused", mutationLog: [] } } },
-      { type: "workflow.compiled", version: 7, payload: compiledPayload([RECORDED_SINGLE]) },
-    ])
-    migrateLoopBodyRows(dbFile)
-    const migrated = readRows(dbFile)
+    expect(parseDefinitionProvenanceFact(fact(compiled)).payload).toEqual(compiledPayload([CURRENT_PAIR, CURRENT_SINGLE, PLAIN_STEP]))
 
     expect(migrateLoopBodyRows(dbFile)).toEqual({ repaired: 0 })
-    expect(readRows(dbFile)).toEqual(migrated)
+    expect(readRows(dbFile)).toEqual(rows)
   })
 })
 

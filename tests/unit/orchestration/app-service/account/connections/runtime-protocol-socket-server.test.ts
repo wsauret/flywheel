@@ -156,32 +156,7 @@ function framesRequest(id: string, count: number): RpcMessage.FromClientEncoded 
 }
 
 describe("runtime protocol socket server", () => {
-  test("sends further chunks before the first acknowledgement returns", async () => {
-    const lane = await serve()
-    try {
-      await lane.send(framesRequest("1", 20))
-      await settle()
-      expect(lane.chunks("1").length).toBeGreaterThan(1)
-    } finally {
-      await lane.dispose()
-    }
-  })
-
-  test("holds once a window of bytes is unacknowledged and sends one more chunk for each acknowledgement", async () => {
-    const lane = await serve()
-    try {
-      await lane.send(framesRequest("1", 20))
-      await settle()
-      expect(lane.chunks("1").length).toBe(CHUNKS_PER_WINDOW)
-      await lane.send({ _tag: "Ack", requestId: "1" })
-      await settle()
-      expect(lane.chunks("1").length).toBe(CHUNKS_PER_WINDOW + 1)
-    } finally {
-      await lane.dispose()
-    }
-  })
-
-  test("a query reply goes out while a stream holds at the window", async () => {
+  test("a full window lets queries through, releases one chunk per acknowledgement and ends the stream on disconnect", async () => {
     const lane = await serve()
     try {
       await lane.send(framesRequest("1", 20))
@@ -191,17 +166,11 @@ describe("runtime protocol socket server", () => {
       await settle()
       expect(lane.exit("2")).toMatchObject({ exit: { _tag: "Success", value: "echo:tap" } })
       expect(lane.chunks("1").length).toBe(CHUNKS_PER_WINDOW)
-    } finally {
-      await lane.dispose()
-    }
-  })
-
-  test("a client that goes away while the window is full ends the stream", async () => {
-    const lane = await serve()
-    try {
-      await lane.send(framesRequest("1", 20))
+      await lane.send({ _tag: "Ack", requestId: "1" })
       await settle()
-      expect(lane.chunks("1").length).toBe(CHUNKS_PER_WINDOW)
+      expect(lane.chunks("1").length).toBe(CHUNKS_PER_WINDOW + 1)
+
+      expect(lane.finalized.count).toBe(0)
       lane.hangUp()
       await settle()
       expect(lane.finalized.count).toBe(1)

@@ -194,14 +194,18 @@ describe("the Agent SDK provider's profile conversions", () => {
       }
     });
 
-    test("deletes the stored Claude tokens, moves each account's choices to its account id, and tells the person once to log in for Flywheel, though the person's own `claude` is logged in", async () => {
+    test("headless conversion leaves the tokens until Flywheel can move account choices, delete the tokens and give one login notice", async () => {
+      const profile = await nativeProfile([
+        { id: "native-person", identity: "person@example.com", accountId: "uuid-person" },
+        { id: "native-other", identity: "other@example.com", accountId: "uuid-other" },
+      ]);
+      const before = readFileSync(join(profile.directory, "auth.json"), "utf8");
+      expect(await normalize(profile)).toBe("read-only");
+      expect(readFileSync(join(profile.directory, "auth.json"), "utf8")).toBe(before);
+
       const warn = spyOn(Log.create({ service: "provider-claude-agent-sdk" }), "warn");
       const info = spyOn(Log.create({ service: "provider-claude-agent-sdk" }), "info");
       try {
-        const profile = await nativeProfile([
-          { id: "native-person", identity: "person@example.com", accountId: "uuid-person" },
-          { id: "native-other", identity: "other@example.com", accountId: "uuid-other" },
-        ]);
         const notices: NotificationOccurrence[] = [];
 
         expect(await normalize(profile, (occurrence) => { notices.push(occurrence); })).toBe("normalized");
@@ -240,22 +244,6 @@ describe("the Agent SDK provider's profile conversions", () => {
         warn.mockRestore();
         info.mockRestore();
       }
-    });
-
-    test("a run that cannot tell the person, such as a headless run, leaves an account without a login for a run that can, so the notice is never lost", async () => {
-      const profile = await nativeProfile([
-        { id: "native-person", identity: "person@example.com", accountId: "uuid-person" },
-        { id: "native-other", identity: "other@example.com", accountId: "uuid-other" },
-      ]);
-      const before = readFileSync(join(profile.directory, "auth.json"), "utf8");
-
-      // That run reads the profile's credentials and changes none, because the store does not know the retired entry.
-      expect(await normalize(profile)).toBe("read-only");
-      expect(readFileSync(join(profile.directory, "auth.json"), "utf8")).toBe(before);
-      const notices: NotificationOccurrence[] = [];
-      expect(await normalize(profile, (occurrence) => { notices.push(occurrence); })).toBe("normalized");
-      expect(Object.keys(JSON.parse(readFileSync(join(profile.directory, "auth.json"), "utf8")))).toEqual(["openai_api"]);
-      expect(notices.map(({ title }) => title)).toEqual(["Claude accounts need a login"]);
     });
 
     test("a paid-use decision that the person declined for a native account keeps paid use off for the account's Flywheel login, and the question does not return", async () => {

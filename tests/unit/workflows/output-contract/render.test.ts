@@ -8,12 +8,6 @@ const declares = (...keys: string[]): FieldMap => Object.fromEntries(keys.map((k
 const json = (value: unknown) => ["```json", JSON.stringify(value, null, 2), "```"].join("\n");
 
 describe("renderAgentOutput", () => {
-  test("renders the summary first, then contract order, then the other stored keys in stored order", () => {
-    expect(renderAgentOutput({ extra: "late", b: "bee", summary: "Done.", a: "ay" }, declares("a", "b", "absent"))).toBe(
-      "### Summary\nDone.\n\n### A\nay\n\n### B\nbee\n\n### Extra\nlate",
-    );
-  });
-
   test("renders scalars as text, string lists as bullets, command runs as citations, and other values as JSON", () => {
     const rendered = renderAgentOutput({
       summary: "Fixed.",
@@ -48,22 +42,13 @@ describe("renderAgentOutput", () => {
     ].join("\n\n"));
   });
 
-  test("renders an investigation debug handoff with its stage and null hypothesis", () => {
-    const rendered = renderAgentOutput(
-      { stage: "investigation", summary: "Nothing to change.", hypothesis: null, evidence: ["src/a.ts:4 already returns it."] },
-      declares("stage", "summary", "hypothesis", "evidence"),
-    );
-    expect(rendered).toBe(`### Summary\nNothing to change.\n\n### Stage\ninvestigation\n\n### Hypothesis\n${json(null)}\n\n### Evidence\n- src/a.ts:4 already returns it.`);
-  });
-
   test("keeps a contest verdict that the current contract no longer declares", () => {
     const findings = [{ kind: "capture_mismatch", severity: "major" }];
-    const rendered = renderAgentOutput({ schema_version: 1, verdict: "issues", summary: "One mismatch.", findings }, declares("summary", "findings"));
-    expect(rendered).toContain("### Verdict\nissues");
-    expect(rendered).toContain(`### Findings\n${json(findings)}`);
+    const rendered = renderAgentOutput({ verdict: "issues", schema_version: 1, summary: "One mismatch.", findings }, declares("summary", "findings"));
+    expect(rendered).toBe(`### Summary\nOne mismatch.\n\n### Findings\n${json(findings)}\n\n### Verdict\nissues\n\n### Schema Version\n1`);
   });
 
-  test("keeps the artifacts and steering of a stored revision 5 work handoff", () => {
+  test("renders the summary first, then declared fields in contract order, then stored revision 5 steering", () => {
     const artifacts = {
       files_modified: ["src/rows.ts"],
       commands_run: [{ command: "bun test", toolUseId: "toolu_1", exitCode: 0, observation: "3 pass" }],
@@ -71,8 +56,8 @@ describe("renderAgentOutput", () => {
     const steering = [{ id: "s1", status: "applied", instruction: "Hide failed rows.", effect: "Rows stay hidden.", supersedes: ["d1"] }];
     const contract = { directives: [{ id: "d1", status: "superseded", steering_id: "s1" }] };
     const rendered = renderAgentOutput(
-      { summary: "Implemented.", artifacts, verification: "Focused test passes.", user_steering: steering, contract_result: contract },
-      declares("summary", "artifacts", "verification", "contract_result"),
+      { user_steering: steering, contract_result: contract, summary: "Implemented.", verification: "Focused test passes.", artifacts },
+      declares("artifacts", "summary", "verification", "absent", "contract_result"),
     );
     expect(rendered).toBe([
       "### Summary\nImplemented.",

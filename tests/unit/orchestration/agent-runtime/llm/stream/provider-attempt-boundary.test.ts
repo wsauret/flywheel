@@ -5,77 +5,34 @@ import {
 } from "../../../../../../src/orchestration/agent-runtime/llm/stream/provider-attempt-boundary.js";
 import { isProviderAttributedFailure, ProviderAttemptFailure } from "../../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
 
-const failures: readonly [Error, ProviderAttemptFailure["failure"]["_tag"]][] = [
-  [new Error("socket hang up"), "TransientNetworkFailure"],
-  [new Error("SDK operation failed", { cause: Object.assign(new Error("Payment required"), { status: 402 }) }), "QuotaExhaustedFailure"],
-  [new Error("SDK operation failed", { cause: Object.assign(new Error("You exceeded your current quota. Add credits."), { status: 429, code: "insufficient_quota" }) }), "QuotaExhaustedFailure"],
-  [Object.assign(new Error("You exceeded your current quota. Add credits."), { code: "insufficient_quota" }), "QuotaExhaustedFailure"],
-];
-
-const normalizedFailures: readonly [Error, ProviderAttemptFailure["failure"]["_tag"]][] = [
-  [Object.assign(new TypeError("The socket connection was closed unexpectedly."), { code: "ECONNRESET" }), "TransientNetworkFailure"],
-  [Object.assign(new Error("Rate limit exceeded. Too many requests."), { code: "rate_limit_exceeded" }), "RateLimitFailure"],
-  [Object.assign(new Error("Overloaded"), { type: "overloaded_error" }), "OverloadedFailure"],
-];
-for (const [error, tag] of normalizedFailures) {
-  for (const wrapped of [false, true]) {
-    const cause: Error = wrapped ? new Error("SDK operation failed", { cause: error }) : error;
-    for (const boundary of ["call", "stream"] as const) {
-      test(`preserves ${tag} and attribution through ${boundary}: ${cause.message}`, async () => {
-        const failure = await (boundary === "call"
-          ? invokeProviderAttempt(async () => { throw cause; })
-          : normalizeProviderAttemptIterator({ async *[Symbol.asyncIterator]() { throw cause; } }).next()
-        ).catch((received: unknown) => received);
-        expect(failure).toBeInstanceOf(ProviderAttemptFailure);
-        if (!(failure instanceof ProviderAttemptFailure)) throw new Error("Missing provider outcome");
-        expect(failure.failure._tag).toBe(tag);
-        expect(failure.cause).toBe(cause);
-        expect(failure.failure.cause).toBe(error);
-        expect(isProviderAttributedFailure(failure.failure)).toBe(tag !== "TransientNetworkFailure");
-      });
-    }
-  }
-}
-
-describe("invokeProviderAttempt", () => {
-  test.each(failures)("normalizes a rejected SDK invocation (%s, %s)", async (cause, tag) => {
-    const failure = await invokeProviderAttempt(async () => { throw cause; }).catch((error: unknown) => error);
-    expect(failure).toBeInstanceOf(ProviderAttemptFailure);
-    if (!(failure instanceof ProviderAttemptFailure)) throw new Error("Missing provider outcome");
-    expect(failure.failure._tag).toBe(tag);
-    expect(failure.cause).toBe(cause);
-  });
+test("a rejected SDK call retains the wrapper and attributes the nested rate limit", async () => {
+  const limit = Object.assign(new Error("Too many requests"), { code: "rate_limit_exceeded" });
+  const cause = new Error("SDK operation failed", { cause: limit });
+  const failure = await invokeProviderAttempt(async () => { throw cause; }).catch((error: unknown) => error);
+  if (!(failure instanceof ProviderAttemptFailure)) throw new Error("Missing provider outcome");
+  expect(failure.cause).toBe(cause);
+  expect(failure.failure.cause).toBe(limit);
+  expect(failure.failure._tag).toBe("RateLimitFailure");
+  expect(isProviderAttributedFailure(failure.failure)).toBe(true);
 });
 
 describe("normalizeProviderAttemptIterator", () => {
-  test.each(failures)("normalizes iterator.next failures (%s, %s)", async (cause, tag) => {
-    const iterator = normalizeProviderAttemptIterator({
-      [Symbol.asyncIterator]() {
-        return {
-          next: () => Promise.reject(cause),
-        };
-      },
-    });
-
-    const failure = await iterator.next().catch((error: unknown) => error);
-    expect(failure).toBeInstanceOf(ProviderAttemptFailure);
-    if (!(failure instanceof ProviderAttemptFailure)) throw new Error("Missing provider outcome");
-    expect(failure.failure._tag).toBe(tag);
-    expect(failure.cause).toBe(cause);
-  });
-
-  test("does not catch caller event conversion", async () => {
-    const conversionFailure = new Error("invalid provider event");
+  test("passes through events and normalizes a socket reset without attributing it to the provider", async () => {
+    const cause = Object.assign(new TypeError("The socket connection was closed unexpectedly."), { code: "ECONNRESET" });
     const iterator = normalizeProviderAttemptIterator({
       async *[Symbol.asyncIterator]() {
-        yield { type: "event" };
+        yield "event";
+        throw cause;
       },
     });
 
-    const event = (await iterator.next()).value;
-    expect(() => {
-      if (event) throw conversionFailure;
-    }).toThrow(conversionFailure);
+    expect(await iterator.next()).toEqual({ value: "event", done: false });
+    const failure = await iterator.next().catch((error: unknown) => error);
+    if (!(failure instanceof ProviderAttemptFailure)) throw new Error("Missing provider outcome");
+    expect(failure.cause).toBe(cause);
+    expect(failure.failure.cause).toBe(cause);
+    expect(failure.failure._tag).toBe("TransientNetworkFailure");
+    expect(isProviderAttributedFailure(failure.failure)).toBe(false);
   });
 
   test("forwards return for cleanup and throw for cancellation without normalization", async () => {

@@ -407,11 +407,19 @@ describe("SessionManager.forkChat", () => {
     expect(refusal).toHaveProperty("message", "Only chat sessions can be forked")
   })
 
-  it("preserves an absent role snapshot for first-use materialization", async () => {
+  it("publishes nothing until the first exchange commits, then forks without inventing a role snapshot", async () => {
     const baseDir = makeTmpDir()
     const { deps, store } = makeDepsWithStore(baseDir)
     const manager = createSessionManager(deps)
     const sourceSessionId = await manager.createChat({ name: "Source without roles", initialState: "inactive" })
+    const notices: unknown[] = []
+    manager.subscribe((change) => notices.push(change))
+    notices.length = 0
+    await expect(manager.forkChat(sourceSessionId)).rejects.toThrow("There is no committed conversation to fork")
+    expect(store.read({ types: ["session.forked"] })).toEqual([])
+    expect((await manager.listMetadata()).sessions).toHaveLength(1)
+    expect(notices).toEqual([])
+
     const source = await manager.read(sourceSessionId)
     if (source?.kind !== "chat") throw new Error("expected source chat")
     const sourceTree = await ConversationTreeStorage.open({
@@ -420,30 +428,20 @@ describe("SessionManager.forkChat", () => {
       store: asAsyncEventReadSurface(store),
       writer: asAsyncEventWriter(store),
     })
-    await sourceTree.appendEntries([
-      message("root", null, "user", "question"),
-      message("answer", "root", "assistant", "answer"),
-    ])
-    sourceTree.dispose()
+    try {
+      await sourceTree.appendEntries([
+        message("root", null, "user", "question"),
+        message("answer", "root", "assistant", "answer"),
+      ])
+    } finally {
+      sourceTree.dispose()
+    }
 
     const targetSessionId = await manager.forkChat(sourceSessionId)
 
-    expect((await manager.read(targetSessionId))?.roleAssignments).toBeUndefined()
-  })
-
-  it("does not publish metadata or notify when copying the tree fails", async () => {
-    const baseDir = makeTmpDir()
-    const { deps, store } = makeDepsWithStore(baseDir)
-    const manager = createSessionManager(deps)
-    const sourceSessionId = await manager.createChat({ name: "Empty", initialState: "inactive" })
-    const notices: unknown[] = []
-    manager.subscribe((change) => notices.push(change))
-    notices.length = 0
-
-    await expect(manager.forkChat(sourceSessionId)).rejects.toThrow("There is no committed conversation to fork")
-    expect(store.read({ types: ["session.forked"] })).toEqual([])
-    expect((await manager.listMetadata()).sessions).toHaveLength(1)
-    expect(notices).toEqual([])
+    const target = await manager.read(targetSessionId)
+    expect(target?.kind).toBe("chat")
+    expect(target?.roleAssignments).toBeUndefined()
   })
 
   it("retries source conflicts with stable destination facts and notifies only after success", async () => {

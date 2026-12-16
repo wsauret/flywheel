@@ -14,8 +14,10 @@ function packageIdentity(files: readonly (readonly [string, string])[]): string 
 }
 
 describe("bundled default catalog", () => {
+  const catalog = loadBundledDefaultCatalog(shippedDefinitionBundles())
+
   test("lists Flywheel's own definitions and the shipped module bundles, never the development bundle", () => {
-    const paths = Object.keys(loadBundledDefaultCatalog(shippedDefinitionBundles()).files)
+    const paths = Object.keys(catalog.files)
 
     // The development module's definitions ship only where the module does
     // and are never reference defaults, so no build publishes them.
@@ -34,7 +36,6 @@ describe("bundled default catalog", () => {
   })
 
   test("publishes clean bytes with deterministic shipped identities", () => {
-    const catalog = loadBundledDefaultCatalog(shippedDefinitionBundles())
     const skillFiles = Object.entries(catalog.files)
       .filter(([path]) => path.startsWith("skills/design/"))
       .map(([path, file]) => [path.slice("skills/design/".length), file.content] as const)
@@ -47,7 +48,7 @@ describe("bundled default catalog", () => {
   })
 
   test("ships conditional Advisor review in the design approval contract", () => {
-    const skill = loadBundledDefaultCatalog(shippedDefinitionBundles()).files["skills/design/SKILL.md"]?.content
+    const skill = catalog.files["skills/design/SKILL.md"]?.content
 
     expect(skill).toContain("Advisor review first")
     expect(skill).toContain("conditionally approves the unchanged design")

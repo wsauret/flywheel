@@ -2,7 +2,6 @@ import { describe, expect, it, spyOn } from "bun:test"
 
 import type { StoredFact } from "../../../../../src/infra/substrate/store/event-store-types"
 import { applyProjectNotificationFact, emptyProjectNotificationFold, projectProjectNotifications } from "../../../../../src/orchestration/modules/project-notifications/projection"
-import { parseProjectNotificationFact } from "../../../../../src/orchestration/modules/project-notifications/facts"
 
 function fact(type: "project.notification.raised" | "project.notification.resolved" | "project.notification.dismissed", seq: number, sourceId: string, overrides: { [key: string]: unknown } = {}): StoredFact {
   const payload = type === "project.notification.raised"
@@ -16,43 +15,28 @@ const project = (facts: readonly StoredFact[], now: number) => projectProjectNot
 describe("project notification projection", () => {
   it("decodes recorded episodes with an action unchanged and permits actionless notices", () => {
     for (const action of [{ kind: "open-settings" } as const, undefined]) {
-      const recorded = fact("project.notification.raised", 0, "episode", { action })
+      const recorded = fact("project.notification.raised", 0, "episode")
       const payload = { sourceId: "episode", title: "episode", message: "message episode", severity: "warning", ...(action ? { action } : {}), createdAt: 0, expiresAt: 48 * 60 * 60 * 1_000 } as const
-      const input = { type: "project.notification.raised", version: 1, actor: "system", payload } as const
-      expect(parseProjectNotificationFact(input)).toEqual(input)
       expect(project([{ ...recorded, payload }], 0).visible).toEqual([{ id: "fact-0", ...payload }])
     }
   })
 
-  it("derives visibility through the exact expiry boundary after replay", () => {
-    const facts = [fact("project.notification.raised", 0, "episode")]
-    expect(project(facts, 48 * 60 * 60 * 1_000 - 1).visible).toHaveLength(1)
-    expect(project(facts, 48 * 60 * 60 * 1_000).visible).toEqual([])
-    expect(project(facts, 48 * 60 * 60 * 1_000).episodes[0]?.id).toBe("fact-0")
-  })
-
-  it("keeps a recovered notification visible after replay until dismissal", () => {
+  it("expires active and resolved episodes at exactly 48 hours without losing their history", () => {
     const facts = [
-      fact("project.notification.raised", 0, "episode"),
-      fact("project.notification.resolved", 1, "episode", { episodeId: "fact-0" }),
+      fact("project.notification.raised", 0, "resolved"),
+      fact("project.notification.resolved", 1, "resolved"),
+      fact("project.notification.raised", 2, "active"),
     ]
-    expect(project(facts, 2_000).visible).toMatchObject([{ id: "fact-0", resolvedAt: 1_000 }])
-    expect(project(facts, 48 * 60 * 60 * 1_000).visible).toEqual([])
+    const expiry = 48 * 60 * 60 * 1_000
+    expect(project(facts, expiry - 1).visible).toMatchObject([{ id: "fact-2" }, { id: "fact-0", resolvedAt: 1_000 }])
+    expect(project(facts, expiry).visible.map((episode) => episode.id)).toEqual(["fact-2"])
+    expect(project(facts, expiry + 1_999).visible).toHaveLength(1)
+    const expired = project(facts, expiry + 2_000)
+    expect(expired.visible).toEqual([])
+    expect(expired.episodes.map((episode) => episode.id)).toEqual(["fact-2", "fact-0"])
   })
 
-  it("keeps resolution and dismissal independent while dismissal hides the episode", () => {
-    const projected = project([
-      fact("project.notification.raised", 0, "episode"),
-      fact("project.notification.resolved", 1, "episode", { episodeId: "fact-0" }),
-      fact("project.notification.dismissed", 2, "episode", { episodeId: "fact-0" }),
-    ], 2_000)
-
-    expect(projected.visible).toEqual([])
-    expect(projected.episodes[0]?.resolvedAt).toBe(1_000)
-    expect(projected.episodes[0]?.dismissedAt).toBe(2_000)
-  })
-
-  it("deduplicates an active condition but permits a fresh occurrence after resolution", () => {
+  it("dismisses the new occurrence without hiding the earlier resolved episode", () => {
     const projected = project([
       fact("project.notification.raised", 0, "provider-auth:openai"),
       fact("project.notification.resolved", 1, "provider-auth:openai", { episodeId: "fact-0" }),

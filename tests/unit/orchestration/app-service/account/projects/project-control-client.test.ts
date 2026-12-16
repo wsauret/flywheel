@@ -281,26 +281,17 @@ describe("account project control client", () => {
     await client.close()
   })
 
-  test("profile selection is captured before durable creation waits", async () => {
+  test("a pending chat keeps its environment profile when the next open has no available profile", async () => {
     const f = fixture()
+    f.profile({ id: "second", persistedId: "missing", source: "environment" })
     const barrier = Promise.withResolvers<void>()
     f.blockCreate(barrier.promise)
     const client = createProjectControlClient(f.options)
     const opening = client.dispatch({ type: "chat.open" })
-    f.profile({ id: "second", persistedId: "second" })
+    f.profile({ id: "missing" })
     barrier.resolve()
     await opening
-    expect(f.creates[0]?.authProfileId).toBe("first")
-    await client.close()
-  })
-
-  test("a new chat records the environment-selected profile that serves it, and an unavailable profile refuses the open", async () => {
-    const f = fixture()
-    f.profile({ id: "second", persistedId: "missing", source: "environment" })
-    const client = createProjectControlClient(f.options)
-    await client.dispatch({ type: "chat.open" })
     expect(f.creates[0]?.authProfileId).toBe("second")
-    f.profile({ id: "missing" })
     await expect(client.dispatch({ type: "chat.open" })).rejects.toThrow("auth profile does not exist: missing")
     expect(f.creates.length).toBe(1)
     await client.close()

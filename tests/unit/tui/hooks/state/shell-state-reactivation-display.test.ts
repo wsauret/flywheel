@@ -20,14 +20,12 @@ import { runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispa
  *  cache -- no welcome notice, no truncation -- so the live-first visibleRange is
  *  the single read path. */
 describe("re-activated chat renders its seeded prior history", () => {
-  const contents = (signals: ReturnType<typeof buildShellState>["signals"]) =>
-    signals.outputTranscript().visibleRange()?.blocks.map((block) => block.kind === "text" ? block.content : undefined)
-
   it("shows seeded prior blocks from openSessionRuntime as a complete live transcript", async () => {
     const sessionId = "reactivate-display"
+    const answer = Array.from({ length: 40 }, (_, i) => String(i + 1)).join("\n")
     const prior: AnyBlock[] = [
       { kind: "userMessage", id: "um-1", content: "Output the numbers 1 to 40", timestamp: 1, pending: false, injected: false },
-      { kind: "text", id: "answer", content: Array.from({ length: 40 }, (_, i) => String(i + 1)).join("\n"), timestamp: 2 },
+      { kind: "text", id: "answer", content: answer, timestamp: 2 },
     ]
 
     const sessionStore = createSessionStore(runtime, runtime.runSync(EventReaderService))
@@ -46,8 +44,9 @@ describe("re-activated chat renders its seeded prior history", () => {
 
         await waitForAssertion(() => {
           const snap = signals.outputTranscript().visibleRange()
-          expect(snap?.blocks.length).toBe(2)
-          expect(contents(signals)?.[1]?.startsWith("1\n2\n3")).toBe(true)
+          expect(snap?.blocks).toHaveLength(2)
+          expect(snap?.blocks[0]).toMatchObject({ kind: "userMessage", content: "Output the numbers 1 to 40" })
+          expect(snap?.blocks[1]).toMatchObject({ kind: "text", content: answer })
           // Whole conversation resident: complete window, no notice (hasContent true).
           expect(snap?.window.hasBefore).toBe(false)
           expect(snap?.window.hasAfter).toBe(false)
@@ -60,7 +59,7 @@ describe("re-activated chat renders its seeded prior history", () => {
 })
 
 describe("foreground durable chat activation", () => {
-  it("replaces a stale durable foreground view with live output when the catalog row turns active", async () => {
+  it("hydrates an inactive chat on selection and replaces its history with live output on activation", async () => {
     const client = createDurableThenActiveClient()
 
     await createRoot(async (dispose) => {
@@ -78,11 +77,15 @@ describe("foreground durable chat activation", () => {
           expect(signals.sessionCatalogRows()[0]?.lifecycleState).toBe("inactive")
         })
 
+        expect(client.questionSnapshotCalls()).toBe(0)
         signals.setForegroundId(client.sessionId)
 
         await waitForAssertion(() => {
+          expect(signals.pendingQuestion()?.toolUseId).toBe("global-skill-approval")
+          expect(signals.budgetView(client.sessionId)).toEqual(client.budget)
           expect(signals.outputTranscript().visibleRange()?.blocks[0]).toMatchObject({ content: "derived history output" })
         })
+        expect(client.questionSnapshotCalls()).toBe(1)
         expect(signals.sessionState()).toBe("inactive")
         expect(client.outputWindowCalls()).toBe(1)
         const openedWindowCalls = client.outputWindowCalls()
@@ -90,43 +93,11 @@ describe("foreground durable chat activation", () => {
         client.activate()
 
         await waitForAssertion(() => {
+          expect(signals.sessionState()).toBe("active")
           expect(client.outputWindowCalls()).toBeGreaterThan(openedWindowCalls)
           const block = signals.outputTranscript().visibleRange()?.blocks[0]
           expect(block?.kind === "text" ? block.content : undefined).toBe("live after activation")
         })
-      } finally {
-        dispose()
-      }
-    })
-  })
-})
-
-describe("inactive foreground question hydration", () => {
-  it("loads a durable pending question when an inactive session is selected", async () => {
-    const client = createDurableThenActiveClient()
-
-    await createRoot(async (dispose) => {
-      try {
-        const { signals } = createShellState({
-          appService: client.appService,
-          runtimeConfig: { view: () => undefined, settlePublication: async () => false },
-          now: () => 1000,
-          projectRoot: "/scratch/flywheel-test",
-          setTerminalTitle: () => {},
-          showToast: () => {},
-        })
-
-        await waitForAssertion(() => {
-          expect(signals.sessionCatalogRows()[0]?.lifecycleState).toBe("inactive")
-        })
-        expect(client.questionSnapshotCalls()).toBe(0)
-
-        signals.setForegroundId(client.sessionId)
-
-        await waitForAssertion(() => {
-          expect(signals.pendingQuestion()?.toolUseId).toBe("global-skill-approval")
-        })
-        expect(client.questionSnapshotCalls()).toBe(1)
       } finally {
         dispose()
       }
@@ -188,6 +159,7 @@ function createDurableThenActiveClient() {
   let currentRow = testSessionRow(sessionId, "inactive")
   let outputWindowCallCount = 0
   let questionSnapshotCallCount = 0
+  const budget = { totalsLoading: false as const, tokens: 250, cost: 12, billedCost: 5, priceUnavailable: false, contextPercent: 40, contextPromptTokens: 2_000 }
 
   const requestQuery = runtimeQuery({
     snapshot: async () => snapshotResult([currentRow], sequencer.snapshotPosition({ kind: "workspace", domains: ["session"] })),
@@ -205,7 +177,7 @@ function createDurableThenActiveClient() {
     outputRange: async (query) => ({ kind: "ok", consistencyToken: "test:v1", anchor: query.request.anchor, window: emptyOutputWindow(), blocks: [], streamingToolText: {}, streamingOutputChars: 0 }),
     outputGroupChildren: async (query) => ({ groups: query.request.groupBlockIds.map((groupBlockId) => ({ groupBlockId, totalChildren: 0, contentBytes: 0, children: [] })), contentBytes: 0 }),
     statusSnapshot: async (query) => ({ views: query.sessionIds.map((id) => ({ sessionId: id, view: null })), snapshotPosition: sequencer.snapshotPosition({ kind: "workspace", domains: ["status"] }) }),
-    budgetSnapshot: async (query) => ({ views: query.sessionIds.map((id) => ({ sessionId: id, view: null })), snapshotPosition: sequencer.snapshotPosition({ kind: "workspace", domains: ["budget"] }) }),
+    budgetSnapshot: async (query) => ({ views: query.sessionIds.map((id) => ({ sessionId: id, view: budget })), snapshotPosition: sequencer.snapshotPosition({ kind: "workspace", domains: ["budget"] }) }),
     workflowViewSnapshot: async () => ({ view: null, snapshotPosition: 0 }),
     questionSnapshot: async (query) => {
       questionSnapshotCallCount += 1
@@ -231,6 +203,7 @@ function createDurableThenActiveClient() {
   return {
     sessionId,
     appService,
+    budget,
     activate() {
       currentRow = testSessionRow(sessionId, "active")
       const patch = sequencer.publish({ cursor: sessionCursor(sessionId), payload: { kind: "session.updated", row: currentRow } })

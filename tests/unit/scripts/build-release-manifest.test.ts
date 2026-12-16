@@ -20,19 +20,6 @@ interface Archive {
   readonly name: string;
   readonly bytes: string;
 }
-interface ReleaseAsset {
-  readonly name: string;
-  readonly url: string;
-  readonly size: number;
-  readonly sha256: string;
-}
-
-interface ReleaseManifest {
-  readonly assets: ReleaseAsset[];
-  readonly version: string;
-  readonly tag: string;
-}
-
 function archives(): readonly Archive[] {
   return RELEASE_TARGETS.map((target) => ({ name: `flywheel-${target}.tar.gz`, bytes: `payload of ${target}` }));
 }
@@ -48,8 +35,9 @@ function digest(bytes: string): string {
 async function withDist(run: (distDir: string) => Promise<void>, options: { readonly built?: readonly Archive[]; readonly checksums?: readonly Archive[] } = {}): Promise<void> {
   const distDir = mkdtempSync(join(tmpdir(), "flywheel-release-"));
   try {
-    for (const archive of options.built ?? checksummed()) writeFileSync(join(distDir, archive.name), archive.bytes);
-    const lines = (options.checksums ?? options.built ?? checksummed()).map((archive) => `${digest(archive.bytes)}  ${archive.name}`);
+    const built = options.built ?? checksummed();
+    for (const archive of built) writeFileSync(join(distDir, archive.name), archive.bytes);
+    const lines = (options.checksums ?? built).map((archive) => `${digest(archive.bytes)}  ${archive.name}`);
     writeFileSync(join(distDir, "SHASUMS256.txt"), `${lines.join("\n")}\n`);
     await run(distDir);
   } finally {
@@ -62,19 +50,25 @@ function compose(distDir: string): Promise<string> {
 }
 
 describe("the release manifest", () => {
-  test("states every published archive with its immutable URL, size, and digest, and no other asset", async () => {
+  test("publishes exactly the archives that clients can select, with their immutable URLs, sizes and digests", async () => {
     await withDist(async (distDir) => {
-      const manifest: ReleaseManifest = JSON.parse(await compose(distDir));
-      expect(manifest).toMatchObject({ version: VERSION, tag: `v${VERSION}` });
+      const manifest = await compose(distDir);
+      const assets = archives().map(({ name, bytes }) => ({
+        name,
+        url: `https://github.com/${REPOSITORY}/releases/download/v${VERSION}/${name}`,
+        size: Buffer.byteLength(bytes),
+        sha256: digest(bytes),
+      }));
+      expect(JSON.parse(manifest)).toMatchObject({ version: VERSION, tag: `v${VERSION}`, assets });
 
-      const assets = manifest.assets;
-      expect(assets.map((asset) => asset.name)).toEqual(archives().map((archive) => archive.name));
-      for (const [index, asset] of assets.entries()) {
-        const archive = archives()[index];
-        expect(asset.url).toBe(`https://github.com/${REPOSITORY}/releases/download/v${VERSION}/${asset.name}`);
-        expect(asset.size).toBe(Buffer.byteLength(archive?.bytes ?? ""));
-        expect(asset.sha256).toBe(digest(archive?.bytes ?? ""));
+      for (const [index, target] of RELEASE_TARGETS.entries()) {
+        const assetName = platformAssetName(target);
+        expect(assetName).toBe(`flywheel-${target}.tar.gz`);
+        const selected = selectReleaseAsset(manifest, { assetName });
+        expect(selected.version.canonical).toBe(VERSION);
+        expect(selected.asset).toMatchObject({ name: assetName, url: assets[index]?.url, sizeBytes: assets[index]?.size, sha256: assets[index]?.sha256 });
       }
+      expect(() => selectReleaseAsset(manifest, { assetName: platformAssetName("freebsd-x64") })).toThrow("publishes no flywheel-freebsd-x64.tar.gz");
     });
   });
 
@@ -111,42 +105,5 @@ describe("the release manifest", () => {
       async (distDir) => { await expect(compose(distDir)).rejects.toThrow(/digest/); },
       { built: checksummed(), checksums: checksummed().map((archive, index) => (index === 0 ? { ...archive, bytes: "other" } : archive)) },
     );
-  });
-});
-
-/** The one seam neither side can test alone.
- *
- *  The publisher composes `release.json` and every installed client parses it.
- *  Each half has its own tests above and in `release-manifest.test.ts`, but a
- *  field renamed, a URL shape changed, or a strictness added on either side
- *  would pass both of those and still leave every installed Flywheel unable to
- *  find an update - the one failure no later release can repair, because the
- *  clients that cannot read the manifest are the clients that cannot update.
- *  So the generator's real output is handed to the real client selector. */
-describe("what the publisher writes and every client reads", () => {
-  test("the composed manifest is the one an installed client selects its own asset from", async () => {
-    await withDist(async (distDir) => {
-      const manifest = await compose(distDir);
-      for (const target of RELEASE_TARGETS) {
-        const assetName = platformAssetName(target);
-        expect(assetName).toBe(`flywheel-${target}.tar.gz`);
-
-        const selected = selectReleaseAsset(manifest, { assetName });
-
-        expect(selected.version.canonical).toBe(VERSION);
-        expect(selected.asset.name).toBe(assetName);
-        expect(selected.asset.url).toBe(`https://github.com/${REPOSITORY}/releases/download/v${VERSION}/${assetName}`);
-        expect(selected.asset.sizeBytes).toBe(`payload of ${target}`.length);
-        expect(selected.asset.sha256).toBe(digest(`payload of ${target}`));
-      }
-    });
-  });
-
-  test("a client asking for a platform this release does not publish is refused, not guessed at", async () => {
-    await withDist(async (distDir) => {
-      const manifest = await compose(distDir);
-
-      expect(() => selectReleaseAsset(manifest, { assetName: platformAssetName("freebsd-x64") })).toThrow("publishes no flywheel-freebsd-x64.tar.gz");
-    });
   });
 });

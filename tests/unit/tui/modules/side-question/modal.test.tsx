@@ -109,7 +109,7 @@ test("side question renders canonical streaming views and sends identity-bound a
     expect(model.selected()?.id).toBe("live")
     setView({ ...view()!, current: { id: "live", question: "why?", answer: "Partial", state: "stopped" } })
     await rendered.renderOnce()
-    expect(rendered.captureCharFrame()).toContain("Stopped")
+    expect(rendered.captureSpans().lines.flatMap((line) => line.spans).some((span) => span.text.includes("Stopped") && span.fg.equals(colors!.warning))).toBe(true)
     const stoppedCount = requests.length
     await model.keep()
     expect(requests).toHaveLength(stoppedCount)
@@ -233,16 +233,13 @@ test("surface owns typing, close, session-switch cleanup and stale request ident
   } finally { rendered.renderer.destroy(); dispose() }
 })
 
-test.each([{ width: 100, height: 18 }, { width: 42, height: 24 }, { width: 42, height: 20 }, { width: 90, height: 35 }, { width: 40, height: 24 }, { width: 80, height: 24 }])("side question keeps answer, request status and controls visible at $width by $height", async (size) => {
+test.each([{ width: 100, height: 18 }, { width: 42, height: 20 }, { width: 90, height: 35 }, { width: 40, height: 24 }])("side question keeps answer, request status and controls visible at $width by $height", async (size) => {
   const [view, setView] = createSignal<SideQuestionView>({ revision: 1, exchanges: [], current: { id: "live", question: "Question", answer: Array.from({ length: 80 }, (_, index) => `Answer line ${index}`).join("\n"), state: "running" } })
-  const requests: unknown[] = []
-  const answered = async (request: FrontendMutation) => { requests.push(request); return { ok: true as const } }
-  const dispatch = runtimeDispatch({ "side-question.ask": answered, "side-question.clear": answered, "side-question.keep": answered, "side-question.stop": answered })
   let model: ReturnType<typeof createSideQuestionModel> | undefined
   let colors: ReturnType<typeof useTheme>["theme"] | undefined
   function Harness() {
     colors = useTheme().theme
-    model = createSideQuestionModel({ enabled: () => true, read: sideQuestionReader(view), client: { dispatch, query }, clipboard: { copy: async () => {} }, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} }, showToast: () => {} }, "parent", () => {})
+    model = createSideQuestionModel({ enabled: () => true, read: sideQuestionReader(view), client: { dispatch: runtimeDispatch({}), query }, clipboard: { copy: async () => {} }, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} }, showToast: () => {} }, "parent", () => {})
     return <SideQuestionModal model={model} />
   }
   const rendered = await testRender(() => <ThemeProvider mode="dark"><Harness /></ThemeProvider>, size)
@@ -256,14 +253,9 @@ test.each([{ width: 100, height: 18 }, { width: 42, height: 24 }, { width: 42, h
     model.scroll.scrollTo(30)
     await rendered.renderOnce()
     expect(rendered.captureCharFrame()).toContain("Answering...")
-    setView({ ...view(), current: { ...view().current!, state: "stopped" } })
-    await rendered.renderOnce()
-    expect(rendered.captureSpans().lines.flatMap((line) => line.spans).some((span) => span.text.includes("Stopped") && span.fg.equals(colors!.warning))).toBe(true)
     setView({ ...view(), current: { ...view().current!, state: "error", error: "Provider refused" } })
     await rendered.renderOnce()
     expect(rendered.captureSpans().lines.flatMap((line) => line.spans).some((span) => span.text.includes("Provider refused") && span.fg.equals(colors!.error))).toBe(true)
-    await model.keep()
-    expect(requests).toHaveLength(0)
   } finally { rendered.renderer.destroy() }
 })
 

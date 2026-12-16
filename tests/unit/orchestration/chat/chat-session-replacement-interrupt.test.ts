@@ -135,15 +135,6 @@ describe("a chat turn parked on a question", () => {
     session = null
   })
 
-  it("is not running work for a planned replacement's cut: the cut leaves it, and nothing is withdrawn or recorded", async () => {
-    const log: string[] = []
-    session = await askingChat(log)
-    expect(session.holdsRunningTurn()).toBe(false)
-    expect(await session.interruptForReplacement()).toBe(false)
-    expect(log.some((entry) => entry.startsWith("withdrawn:"))).toBe(false)
-    expect(log.filter((entry) => entry.startsWith("turn-end:"))).toEqual([])
-  })
-
   it("that a person already interrupted is left parked for the person: the replacement neither waits on it nor records over it", async () => {
     const log: string[] = []
     session = await askingChat(log)
@@ -157,6 +148,10 @@ describe("a chat turn parked on a question", () => {
     const log: string[] = []
     const blocks = captureBlocks()
     session = await askingChat(log, blocks.updateEntry)
+    if (by === "replacement") {
+      expect(session.holdsRunningTurn()).toBe(false)
+      expect(await session.interruptForReplacement()).toBe(false)
+    }
     session.prepareForShutdown(by)
     await session.dispose()
     session = null

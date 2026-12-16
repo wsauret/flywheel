@@ -7,6 +7,7 @@ import { createTranscriptStore, type TranscriptChange } from "../../../../../../
 import { RuntimeLaneLost } from "../../../../../../src/protocol/client/runtime/connection-failures.js"
 import { blockIdentity } from "../../../../../../src/protocol/transcript/block-identity.js"
 import type { FrontendOutputBlock } from "../../../../../../src/protocol/runtime/app-service-types.js"
+import { LANE_BREAK } from "../../../../../helpers/fake-lanes.js"
 import { SESSION, textBlock, toolBlock, fakeConnection, deltaPatch, settle, type WindowSpec } from "./_transcript-store-fixtures.js"
 
 // The reader's identities survive recovery; only following or explicit
@@ -25,13 +26,16 @@ describe("transcript store rejoin", () => {
     try {
       await settle()
       following = false
+      const reasons: string[] = []
+      store.onChange((change) => { if (change.kind === "window") reasons.push(change.reason) })
       fake.emit({ type: "patch", patch: { cursor: outputCursor(SESSION), position: 101, prevPosition: 100, payload: revision === "rebase"
         ? { kind: "runtime.invalidate", reason: "rebase" }
         : { kind: "output.delta", delta: { visibleMessageCount: 4, truncateTo: 0, blocks: [] } } } })
       assert.deepEqual(store.view.blocks, original, "a coordinate revision does not clear the held presentation")
       await settle()
       assert.deepEqual(store.view.blocks, rebased)
-      assert.equal(store.view.blocks.length, 5)
+      assert.equal(store.view.startBlockIndex, 2)
+      assert.deepEqual(reasons, ["merge"])
       assert.equal(store.windowCurrent, true)
     } finally { store.dispose() }
   })
@@ -211,18 +215,6 @@ describe("transcript store rejoin", () => {
     } finally { store.dispose() }
   })
 
-  test("a store made before a lane opens reads nothing until the lane opens, and then reads once", async () => {
-    const fake = fakeConnection({ laneOpen: false, windows: [{ blocks: [textBlock("a")], startBlockIndex: 0, totalBlocks: 1 }] })
-    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION })
-    await settle()
-    assert.equal(fake.windowCalls, 0)
-    fake.lanes.open()
-    await settle()
-    assert.equal(fake.windowCalls, 1)
-    assert.deepEqual(store.view.blocks, [textBlock("a")])
-    store.dispose()
-  })
-
   test("a tail read lost with its lane shows no failure and reads again when the next lane opens", async () => {
     const diagnostics: string[] = []
     const fake = fakeConnection({
@@ -342,7 +334,7 @@ describe("transcript store rejoin", () => {
     const fake = fakeConnection({
       windows: [
         { blocks: [textBlock("tail")], startBlockIndex: 40, totalBlocks: 41, hasBefore: true },
-        { blocks: [textBlock("tail"), textBlock("newer")], startBlockIndex: 40, totalBlocks: 42, hasBefore: true, snapshotPosition: 200 },
+        { blocks: [textBlock("tail"), textBlock("live"), textBlock("newer")], startBlockIndex: 40, totalBlocks: 43, hasBefore: true, snapshotPosition: 200 },
       ],
       ranges: [{ blocks: [...older, textBlock("tail")], startBlockIndex: 0, hasBefore: false }],
     })
@@ -361,7 +353,34 @@ describe("transcript store rejoin", () => {
     }
     assert.equal(store.view.atTail, false)
     assert.equal(store.windowGeneration, installed, "an older page keeps the window")
+    assert.equal(store.view.blocks.length, 10, "the window stays bounded")
+    // Trimming the head would discard the page just fetched, which is what made
+    // paging a no-op the moment the window filled.
+    const first = store.view.blocks[0]
+    assert.equal(first && "id" in first ? first.id : "", "o0", "the fetched page is what is resident")
+    assert.equal(store.view.atTail, false, "the window no longer reaches the live end")
+    assert.equal(store.view.appliedOutputPosition, null, "a detached window does not claim live output coverage")
+    assert.equal(store.view.hasNewer, true, "the trimmed live end is newer output the reader can page to")
+
     const resident = store.view.blocks
+    const residentBodies = store.view.bodies
+    const residentGroups = store.view.groups
+    const changes: string[] = []
+    store.onChange((change) => changes.push(change.kind))
+
+    fake.emit({ type: "patch", patch: deltaPatch(101, 100, 41, textBlock("live")) })
+    fake.emit({ type: "patch", patch: {
+      cursor: outputCursor(SESSION), position: 102, prevPosition: 101,
+      payload: { kind: "output.delta", delta: { visibleMessageCount: 43, blocks: [], streamingOutputChars: 12 } },
+    } })
+
+    assert.equal(store.view.blocks, resident, "the present is not spliced into the past")
+    assert.equal(store.view.bodies, residentBodies)
+    assert.equal(store.view.groups, residentGroups)
+    assert.equal(store.view.hasNewer, true, "but the reader is told there is more")
+    assert.equal(store.view.visibleMessageCount, 43)
+    assert.equal(store.view.streamingOutputChars, 12, "the live count moves while the reader reads history")
+    assert.deepEqual(changes, ["status", "status"], "each changed authoritative count notifies while detached")
 
     fake.reconnect()
     await settle()
@@ -403,79 +422,39 @@ describe("transcript store rejoin", () => {
     })
   }
 
-  test("a rebase resolves the protected row in current coordinates, not the tail", async () => {
-    const fake = fakeConnection({
-      windows: [
-        { blocks: [textBlock("a"), textBlock("b")], startBlockIndex: 0, totalBlocks: 2 },
-        { blocks: [textBlock("a"), textBlock("b")], startBlockIndex: 7, totalBlocks: 30, hasAfter: true, snapshotPosition: 200,
-          membership: [{ blockId: "text:a", index: 7 }, { blockId: "text:b", index: 8 }] },
-      ],
-    })
-    let following = true
-    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION, reader: () => ({ following, blockIds: ["text:a", "text:b"] }) })
-    await settle()
-    following = false
-    const changes: Parameters<Parameters<typeof store.onChange>[0]>[0][] = []
-    store.onChange((change) => { changes.push(change) })
-
-    fake.emit({ type: "patch", patch: { cursor: outputCursor(SESSION), position: 150, prevPosition: 0, payload: { kind: "runtime.invalidate", reason: "rebase" } } })
-    await settle()
-
-    const windows = changes.filter((change) => change.kind === "window")
-    assert.deepEqual(windows.map((change) => change.kind === "window" ? change.reason : ""), ["merge"])
-    assert.deepEqual(store.view.blocks.map((b) => ("id" in b ? b.id : "")), ["a", "b"])
-    assert.equal(store.view.startBlockIndex, 7)
-    assert.equal(store.windowCurrent, true)
-    store.dispose()
-  })
-
-  test("does not read while the runtime is unreachable after an invalidation", async () => {
-    const fake = fakeConnection({ windows: [{ blocks: [textBlock("a")], startBlockIndex: 0, totalBlocks: 1 }] })
-    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION })
-    await settle()
-    assert.equal(fake.windowCalls, 1)
-    assert.notEqual(store.view.appliedOutputPosition, null)
-
-    fake.emit({ type: "patch", patch: { cursor: { scope: "workspace", domain: "runtime" }, position: 0, prevPosition: 0, payload: { kind: "runtime.invalidate", reason: "reconnect_required" } } })
-    await settle()
-
-    assert.equal(fake.windowCalls, 1, "the read waits for the next attach")
-    assert.equal(store.status, "ready", "what is resident stays readable meanwhile")
-    assert.equal(store.view.blocks.length, 1)
-    assert.equal(store.view.appliedOutputPosition, null, "a broken lane voids the live coverage the window proved")
-    store.dispose()
-  })
-
-  test("watches its session before each lane's seed read, and lets the watch go when disposed", async () => {
-    for (const knownEmpty of [false, true]) {
-      const fake = fakeConnection({ windows: [{ blocks: [textBlock("a")], startBlockIndex: 0, totalBlocks: 1 }] })
-      const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION, knownEmpty })
-      await settle()
-      fake.reconnect()
-      await settle()
-      assert.deepEqual(fake.calls.filter((call) => call !== "release s1").slice(0, 4), ["watch s1", "read outputWindow", "watch s1", "read outputWindow"], `knownEmpty ${knownEmpty}`)
-      assert.equal(fake.lanes.watching(SESSION), true)
-      store.dispose()
-      assert.equal(fake.lanes.watching(SESSION), false)
-    }
-  })
-
-  test("follows live output across lanes when the runtime sends deltas only for watched sessions", async () => {
-    const fake = fakeConnection({ windows: [
-      { blocks: [textBlock("a")], startBlockIndex: 0, totalBlocks: 1, snapshotPosition: 100 },
+  test("watches before seeding each lane, pauses across a break and releases on disposal", async () => {
+    const fake = fakeConnection({ laneOpen: false, windows: [
+      { blocks: [textBlock("a")], startBlockIndex: 0, totalBlocks: 1 },
       { blocks: [textBlock("a"), textBlock("b")], startBlockIndex: 0, totalBlocks: 2, snapshotPosition: 101 },
     ] })
     const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION })
     try {
       await settle()
+      assert.equal(fake.windowCalls, 0)
+      fake.lanes.open()
+      await settle()
+      assert.deepEqual(fake.calls, ["watch s1", "read outputWindow"])
+      assert.deepEqual(store.view.blocks, [textBlock("a")])
       fake.publish({ type: "patch", patch: deltaPatch(101, 100, 1, textBlock("b")) })
       assert.deepEqual(store.view.blocks.map(blockIdentity), ["text:a", "text:b"])
-      fake.reconnect()
+      assert.equal(store.view.appliedOutputPosition, 101)
+
+      fake.lanes.end()
+      fake.emit(LANE_BREAK)
       await settle()
+      assert.equal(fake.windowCalls, 1, "the read waits for the next attach")
+      assert.equal(store.status, "ready")
+      assert.deepEqual(store.view.blocks.map(blockIdentity), ["text:a", "text:b"])
+      assert.equal(store.view.appliedOutputPosition, null)
+
+      fake.lanes.open()
+      await settle()
+      assert.deepEqual(fake.calls.slice(-2), ["watch s1", "read outputWindow"])
       fake.publish({ type: "patch", patch: deltaPatch(102, 101, 2, textBlock("c")) })
       assert.deepEqual(store.view.blocks.map(blockIdentity), ["text:a", "text:b", "text:c"])
       assert.equal(store.windowCurrent, true)
     } finally { store.dispose() }
+    assert.equal(fake.lanes.watching(SESSION), false)
   })
 
   test("holds the streamed character count that the read served, each delta states, and a repave serves again", async () => {

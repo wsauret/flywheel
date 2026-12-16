@@ -194,10 +194,11 @@ describe("branch context scope", () => {
       scope: { ...scope(ordinal, key), sharedEntryIds: ["plan-1"] },
     });
     const addenda = (ordinal: number, key: string, stage?: number) => lane(ordinal, key, stage).request?.addenda.map(({ key: addendumKey }) => addendumKey);
-    for (const [ordinal, key] of [[1, "a"], [2, "b"], [3, "c"], [4, "d"]] as const) expect(addenda(ordinal, key)).toEqual(["msg:parent:call-1"]);
+    expect(addenda(2, "b")).toEqual(["msg:parent:call-1"]);
     expect(addenda(1, "a", 2)).toEqual(["msg:parent:call-1"]);
-    expect(lane(3, "c").exclusions).toEqual([]);
-    expect(renderWorkflowRequestSection(lane(3, "c").request!, INLINE_SECTIONS)).toContain('1. From the parent "parent", addressed to the workflow:\nUse the new API.');
+    const sibling = lane(3, "c");
+    expect(sibling.exclusions).toEqual([]);
+    expect(renderWorkflowRequestSection(sibling.request!, INLINE_SECTIONS)).toContain('1. From the parent "parent", addressed to the workflow:\nUse the new API.');
     accumulator.accumulate(joinEntry(["a", "b", "c", "d"]));
     expect(accumulator.getContext().request?.addenda.map(({ key }) => key)).toEqual(["msg:parent:call-1"]);
     expect(accumulator.getContext().exclusions.filter(({ kind }) => kind === "addendum")).toEqual([]);
@@ -244,6 +245,7 @@ describe("branch context scope", () => {
     const reverse = settled(["b", "a"]);
     expect(JSON.stringify(reverse.getContext())).toBe(JSON.stringify(forward.getContext()));
     expect(forward.getContext().request?.addenda.map(({ key }) => key)).toEqual(["reply-a", "reply-b"]);
+    expect(forward.getContext().request).not.toHaveProperty("input");
     const recipient = { attemptId: "next", scope: { _tag: "workflow" } } as const;
     expect(JSON.stringify(reverse.getContext(recipient))).toBe(JSON.stringify(forward.getContext(recipient)));
   });
@@ -279,8 +281,6 @@ describe("branch context scope", () => {
     expect(accumulator.getContext().request).toEqual({ original: "Do it.", input, addenda: [] });
     const branch = accumulator.getContext({ attemptId: `${group}:branch:2:stage:1:attempt:1`, scope: { ...scope(2, "b"), sharedEntryIds: [] } });
     expect(branch.request).toEqual({ original: "Do it.", input, addenda: [] });
-    // A launch with the text request only has no input key.
-    expect(settled(["a"]).getContext().request).not.toHaveProperty("input");
   });
 
   test("gives a first stage no prior handoff and a later stage only its own predecessor, never a sibling objective", () => {

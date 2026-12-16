@@ -100,33 +100,29 @@ describe("internal roles", () => {
 })
 
 describe("the CLI launcher context", () => {
-  test("opening the context leaves guardian startup to the first owned spawn", async () => {
+  test("the guardian stays idle until explicitly started before the first spawn", async () => {
     const { supervisor, disposed, started } = fakeSupervisor()
 
     const launcher = await createCliLauncher(supervisor)
     expect(started()).toBe(0)
+    await launcher.startGuardian()
+    expect(started()).toBe(1)
     await launcher.dispose()
 
     expect(disposed()).toBe(1)
   })
 
-  test("the context starts the guardian ahead of the first spawn only when asked", async () => {
-    const { supervisor, started } = fakeSupervisor()
-
-    const launcher = await createCliLauncher(supervisor)
-    await launcher.startGuardian()
-
-    expect(started()).toBe(1)
-    await launcher.dispose()
-  })
-
-  test("closing the context terminates what every nested scope still holds", async () => {
+  test("closing the context terminates only containers still held in the root and nested scopes", async () => {
     const { supervisor, ended } = fakeSupervisor()
     const launcher = await createCliLauncher(supervisor)
     const generation = launcher.scope.open()
 
     const direct = await launcher.scope.spawnOwned(["sleep", "60"])
     const nested = await generation.spawnOwned(["sleep", "60"])
+    const finished = await launcher.scope.spawnOwned(["true"])
+    await finished.terminate()
+    expect(ended).toEqual([`terminate:${finished.pid}`])
+    ended.length = 0
     await launcher.dispose()
 
     expect(ended.toSorted()).toEqual([`terminate:${direct.pid}`, `terminate:${nested.pid}`].toSorted())
@@ -158,17 +154,5 @@ describe("the CLI launcher context", () => {
     await closed
     expect(ended).toEqual(["terminate:100"])
     await launcher.dispose()
-  })
-
-  test("a container that exits on its own is not terminated at close", async () => {
-    const { supervisor, ended } = fakeSupervisor()
-    const launcher = await createCliLauncher(supervisor)
-
-    const owned = await launcher.scope.spawnOwned(["true"])
-    await owned.terminate()
-    ended.length = 0
-    await launcher.dispose()
-
-    expect(ended).toEqual([])
   })
 })

@@ -97,17 +97,22 @@ describe("auth modal provider model read and mutation ordering", () => {
     })
   })
 
-  it("refreshes stale model inputs without moving the focused row", async () => {
+  it("wraps to the last model and keeps it focused across a toggle and stale refresh", async () => {
     await createRoot(async (dispose) => {
-      const { modal, modals, query, failNextProviderModelMutation, setProviderModelQueryRevision, setProviderModelQueryRows } = createModal()
+      const { modal, modals, dispatch, query, failNextProviderModelMutation, setProviderModelQueryRevision, setProviderModelQueryRows } = createModal()
       modal.openAuthModal()
       modals.input({ name: "down" })
       modals.input({ name: "return" })
       modals.input({ name: "return" })
       await settle()
       modals.input({ name: "up" })
+      expect(modal.authView()).toMatchObject({ kind: "provider-models", cursor: 1 })
       modals.input({ name: "space" })
       await settle()
+      expect(dispatch).toHaveBeenCalledWith({ type: "provider_model.set", queriedProfileId: "default", queriedEligibilityRevision: 7, target: { kind: "singleton", providerId: "anthropic_api" }, modelId: "claude-sonnet-4", checked: false })
+      const view = modal.authView()
+      expect(view).toMatchObject({ kind: "provider-models", eligibilityRevision: 8 })
+      expect(view.kind === "provider-models" ? view.rows.map((row) => row.checked) : []).toEqual([false, false])
       failNextProviderModelMutation("auth profile inputs changed during provider-model preference mutation")
       setProviderModelQueryRevision(9)
       setProviderModelQueryRows([providerModelView.rows[1], providerModelView.rows[0]])

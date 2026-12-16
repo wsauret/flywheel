@@ -125,13 +125,18 @@ function renderModal(options: { autoOpen?: boolean; navigate?: (uri: string) => 
 describe("ModalProvider", () => {
   beforeEach(() => copy.mockClear())
 
-  it("keeps a covered viewer mounted and restores the same body after pop", async () => {
+  it("clears the dialog on viewer open and keeps the viewer mounted through a dialog push and pop", async () => {
     mountedBodies = 0
     disposedBodies = 0
-    const result = await renderModal({ autoOpen: false })
+    const result = await renderModal()
     try {
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("Modal body")
       openHarnessViewer()
       await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("Viewer body")
+      expect(result.captureCharFrame()).not.toContain("Modal body")
+      expect(modalSize()).toBe(0)
       pushHarnessModal()
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("Model picker")
@@ -166,7 +171,7 @@ describe("ModalProvider", () => {
     } finally { result.renderer.destroy() }
   })
 
-  it("A pushed overlay whose builder reads a signal stays the same mounted node after the signal changes three times, and its local selection state survives", async () => {
+  it("updates the viewer label without rebuilding the body or losing selection", async () => {
     reactiveMounts = 0
     reactiveDisposals = 0
     const [source, setSource] = createSignal("a")
@@ -179,23 +184,9 @@ describe("ModalProvider", () => {
         setSource(next)
         await result.renderOnce()
       }
-      expect(result.captureCharFrame()).toContain("built:a selected:2")
+      expect(result.captureCharFrame()).toContain("built:a selected:2 label:d")
       expect(reactiveMounts).toBe(1)
       expect(reactiveDisposals).toBe(0)
-    } finally { result.renderer.destroy() }
-  })
-
-  it("An overlay whose prop accessor changes shows the new value in place", async () => {
-    reactiveMounts = 0
-    const [source, setSource] = createSignal("a")
-    const result = await renderModal({ autoOpen: false })
-    try {
-      openReactiveViewer(source)
-      await result.renderOnce()
-      setSource("b")
-      await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("label:b")
-      expect(reactiveMounts).toBe(1)
     } finally { result.renderer.destroy() }
   })
 
@@ -251,35 +242,6 @@ describe("ModalProvider", () => {
     } finally { result.renderer.destroy() }
   })
 
-  it("opening a viewer clears an existing dialog", async () => {
-    const result = await renderModal()
-    try {
-      await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("Modal body")
-
-      openHarnessViewer()
-      await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("Viewer body")
-      expect(result.captureCharFrame()).not.toContain("Modal body")
-      expect(modalSize()).toBe(0)
-    } finally { result.renderer.destroy() }
-  })
-
-  it("keeps the underlying frame visible behind the scrim while a modal is open", async () => {
-    const result = await renderModal()
-
-    try {
-      await result.renderOnce()
-      const frame = result.captureCharFrame()
-      expect(frame).toContain("Modal body")
-      // The backdrop paints nothing: the frame behind the modal stays exactly
-      // as rendered, never dimmed or blanked.
-      expect(frame).toContain("UNDERLYING_MARKER")
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
   it("copies and clears text selected inside a modal", async () => {
     const result = await renderModal()
 
@@ -310,22 +272,7 @@ describe("ModalProvider", () => {
     }
   })
 
-  it("cannot start a highlight on background text while a modal is open", async () => {
-    const result = await renderModal()
-
-    try {
-      await result.renderOnce()
-      // UNDERLYING_MARKER renders at the top-left, behind the scrim.
-      await result.mockMouse.drag(1, 0, 15, 0)
-      await Promise.resolve()
-      expect(result.renderer.getSelection()?.getSelectedText() ?? "").toBe("")
-      expect(copy).not.toHaveBeenCalled()
-    } finally {
-      result.renderer.destroy()
-    }
-  })
-
-  it("drops a background highlight made before the modal opened", async () => {
+  it("clears prior background selection and blocks new selection over still-visible background text", async () => {
     const result = await renderModal({ autoOpen: false })
 
     try {
@@ -336,8 +283,13 @@ describe("ModalProvider", () => {
 
       openHarnessModal()
       await result.renderOnce()
-      // Everything under the modal is background; nothing outside it stays lit.
       expect(result.renderer.getSelection()?.getSelectedText() ?? "").toBe("")
+      expect(result.captureCharFrame()).toContain("Modal body")
+      expect(result.captureCharFrame()).toContain("UNDERLYING_MARKER")
+      await result.mockMouse.drag(1, 0, 15, 0)
+      await Promise.resolve()
+      expect(result.renderer.getSelection()?.getSelectedText() ?? "").toBe("")
+      expect(copy).not.toHaveBeenCalled()
     } finally {
       result.renderer.destroy()
     }

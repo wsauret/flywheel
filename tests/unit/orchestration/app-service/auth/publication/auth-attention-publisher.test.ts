@@ -27,31 +27,7 @@ const flush = () => new Promise<void>((resolve) => { setImmediate(resolve) })
 const wait = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms) })
 
 describe("auth attention publisher", () => {
-  test("states a profile's attention once, and again only when it changes", async () => {
-    const delivered: NotificationEpisodeInput[] = []
-    const publisher = createAuthAttentionPublisher({ eligibilityKnown: () => true, deliver: async (episode) => { delivered.push(episode) } })
-
-    for (let offer = 0; offer < 5; offer += 1) publisher.state(malformed)
-    await flush()
-    expect(delivered).toEqual(statementOf([fileEpisode]))
-
-    publisher.state(clear)
-    publisher.state(clear)
-    await flush()
-    expect(delivered).toEqual([...statementOf([fileEpisode]), ...statementOf([])])
-
-    // A removed profile's retirement follows the statement still in flight for it.
-    publisher.state(malformed)
-    publisher.retire("default")
-    await publisher.dispose()
-    expect(delivered.slice(4)).toEqual([...statementOf([fileEpisode]), ...statementOf([])])
-  })
-
-  // An executor start publishes the auth view before the profile's first
-  // eligibility result, and only that result shows a provider turned off.
-  // Stating the earlier view would resolve the attention at every start and
-  // raise a new episode, which no earlier dismissal covers, moments later.
-  test("states nothing for a view read before the profile's first eligibility result", async () => {
+  test("publishes attention only after eligibility, then only on change, reconciliation or retirement", async () => {
     const delivered: NotificationEpisodeInput[] = []
     let eligibilityKnown = false
     const publisher = createAuthAttentionPublisher({ eligibilityKnown: () => eligibilityKnown, deliver: async (episode) => { delivered.push(episode) } })
@@ -62,8 +38,27 @@ describe("auth attention publisher", () => {
 
     eligibilityKnown = true
     publisher.state(malformed)
-    await publisher.dispose()
+    publisher.state(malformed)
+    await flush()
     expect(delivered).toEqual(statementOf([fileEpisode]))
+
+    publisher.reconcile()
+    await flush()
+    publisher.state(malformed)
+    await flush()
+    const replayed = [...statementOf([fileEpisode]), ...statementOf([fileEpisode])]
+    expect(delivered).toEqual(replayed)
+
+    publisher.state(clear)
+    publisher.state(clear)
+    await flush()
+    expect(delivered).toEqual([...replayed, ...statementOf([])])
+
+    // A removed profile's retirement follows the statement still in flight for it.
+    publisher.state(malformed)
+    publisher.retire("default")
+    await publisher.dispose()
+    expect(delivered).toEqual([...replayed, ...statementOf([]), ...statementOf([fileEpisode]), ...statementOf([])])
   })
 
   test("offers made while a delivery is unanswered coalesce into one follow-up with the latest attention", async () => {
@@ -167,19 +162,5 @@ describe("auth attention publisher", () => {
     expect(heldAttempts).toBe(1)
     expect(disposed).toBe(true)
     await disposal
-  })
-
-  test("a notification consumer turned on hears the unchanged attention again", async () => {
-    const delivered: NotificationEpisodeInput[] = []
-    const publisher = createAuthAttentionPublisher({ eligibilityKnown: () => true, deliver: async (episode) => { delivered.push(episode) } })
-
-    publisher.state(malformed)
-    await flush()
-    publisher.reconcile()
-    await flush()
-    publisher.state(malformed)
-    await flush()
-    expect(delivered).toEqual([...statementOf([fileEpisode]), ...statementOf([fileEpisode])])
-    await publisher.dispose()
   })
 })

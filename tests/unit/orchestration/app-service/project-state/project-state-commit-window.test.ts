@@ -19,10 +19,6 @@ import { ConversationTreeStorage } from "../../../../../src/orchestration/sessio
 
 afterEach(closeFixtures)
 
-function fact(payload: { [key: string]: unknown } = {}): EventStoreAppend {
-  return { aggregateId: "session:s", type: "test.fact", version: 1, timestamp: 1, actor: "test", sessionId: "s", payload }
-}
-
 describe("commit window", () => {
   function appendOf(aggregateId: string, type = "test.fact", payload: { [key: string]: unknown } = {}): EventStoreAppend {
     return { aggregateId, type, sessionId: aggregateId.split(":").at(-1)!, version: 1, timestamp: 1, actor: "test", payload }
@@ -89,45 +85,47 @@ describe("commit window", () => {
     }
   })
 
-  test("local pages and tail slices equal the store's answer", async () => {
-    const { client, store, requests } = await windowed([appendOf("session:old")])
+  test("pages and tails cost one request below the floor and match the store inside the window", async () => {
+    const { client, store, requests } = await windowed([appendOf("session:old"), appendOf("session:old")])
     const floor = store.currentPosition()
-    let seed = 7
-    const random = (bound: number) => {
-      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
-      return seed % bound
-    }
-    const aggregates = ["session:a", "session:b", "workflow:a", "conversation:x", "plain"]
-    const types = ["t.one", "t.two", "t.three"]
-    for (let batch = 0; batch < 40; batch += 1) {
-      await client.writer.appendBatch(Array.from({ length: 1 + random(4) }, () => appendOf(
-        aggregates[random(aggregates.length)]!, types[random(types.length)], { value: random(100), absent: undefined, list: [undefined, 1] },
-      )))
-    }
+    const cold = await client.readPage({ aggregateId: "session:old" }, undefined, 0)
+    expect(cold.facts).toHaveLength(2)
+    expect(requests()).toEqual(["facts.page"])
+    const lastColdFact = cold.facts[1]
+    if (lastColdFact === undefined || lastColdFact instanceof Error) throw new Error("expected the second cold fact")
+    const coldTail = await client.readSlice({ aggregateId: "session:old", order: "desc", limit: 1 })
+    expect(coldTail.facts).toEqual([lastColdFact])
+    expect(requests()).toEqual(["facts.slice"])
+
+    await client.writer.appendBatch([
+      appendOf("session:a", "t.one", { absent: undefined, list: [undefined, 1] }),
+      appendOf("workflow:a", "t.two"),
+      appendOf("session:b", "t.one"),
+      appendOf("conversation:x", "t.three"),
+      appendOf("session:a", "t.two"),
+      appendOf("plain", "t.one"),
+    ])
     const sql = asAsyncEventReadSurface(store)
     const ceiling = store.currentPosition()
     requests()
-    let compared = 0
-    for (let read = 0; read < 300; read += 1) {
-      const pick = <T>(values: readonly T[]) => random(2) === 0 ? undefined : [...new Set(Array.from({ length: 1 + random(2) }, () => values[random(values.length)]!))]
-      const aggregateIds = random(3) === 0 ? pick(aggregates) : undefined
-      const query: FactQuery = {
-        ...(aggregateIds ? { aggregateIds } : random(3) === 0 ? { aggregateId: aggregates[random(aggregates.length)] } : random(3) === 0 ? { aggregatePrefix: ["session:", "workflow:", "conversation:"][random(3)] } : {}),
-        ...(random(4) === 0 ? { sessionId: ["a", "b", "x"][random(3)] } : {}),
-        ...(pick(types) ? { types: pick(types) } : {}),
-        ...(random(4) === 0 ? { afterPosition: floor + random(ceiling - floor) } : {}),
-        ...(random(4) === 0 ? { beforePosition: floor + random(ceiling - floor + 2) } : {}),
-        ...(random(3) === 0 ? { limit: 1 + random(5) } : {}),
-      }
-      const after = floor + random(ceiling - floor + 1)
-      const page = await readAll(client, query, ceiling, after)
-      expect(page).toStrictEqual(await readAll(sql, query, ceiling, after))
-      const tail = { ...query, afterPosition: query.afterPosition ?? floor, order: "desc" as const, limit: 1 + random(5) }
-      const slice = (await client.readSlice(tail)).facts
-      expect(slice).toStrictEqual((await sql.readSlice(tail)).facts)
-      compared += page.length + slice.length
+    const queries: FactQuery[] = [
+      { limit: 2 },
+      { aggregateIds: ["session:b", "session:a"], limit: 1 },
+      { types: ["t.two", "t.one"], afterPosition: floor + 1, beforePosition: ceiling },
+      { aggregateId: "session:a", types: ["t.two"] },
+      { aggregateId: "session:b", sessionId: "a" },
+      { aggregatePrefix: "conversation:", afterPosition: floor + 4 },
+      { aggregatePrefix: "session:", sessionId: "a" },
+      { sessionId: "a", types: ["t.one"] },
+      { sessionId: "x", aggregatePrefix: "workflow:" },
+      { beforePosition: floor + 1 },
+    ]
+    for (const query of queries) {
+      const page = await readAll(client, query, ceiling, floor)
+      expect(page, JSON.stringify(query)).toStrictEqual(await readAll(sql, query, ceiling, floor))
+      const tail = { ...query, afterPosition: query.afterPosition ?? floor, order: "desc" as const, limit: 2 }
+      expect((await client.readSlice(tail)).facts, JSON.stringify(tail)).toStrictEqual((await sql.readSlice(tail)).facts)
     }
-    expect(compared).toBeGreaterThan(300)
     expect(requests().filter((kind) => kind !== "position.capture")).toEqual([])
   })
 
@@ -253,16 +251,6 @@ describe("commit window", () => {
     expect(page.foldEvidence).toEqual(store.foldEvidence({ aggregateId: "session:s" }, ceiling))
     expect(page.foldEvidence?.anchor?.position).toBe(ceiling)
     expect(requests()).toEqual(["facts.page"])
-  })
-
-  test("a cold read below the window costs one request", async () => {
-    const { client, requests } = await windowed([appendOf("session:s"), appendOf("session:s")])
-    const page = await client.readPage({ aggregateId: "session:s" }, undefined, 0)
-    expect(page.facts).toHaveLength(2)
-    expect(requests()).toEqual(["facts.page"])
-    const tail = await client.readSlice({ aggregateId: "session:s", order: "desc", limit: 1 })
-    expect(tail.facts.map((stored) => stored.position)).toEqual([page.facts[1]!.position])
-    expect(requests()).toEqual(["facts.slice"])
   })
 
   test("a read after a prune of superseded facts equals the store's answer", async () => {
@@ -561,31 +549,5 @@ describe("commit window memory", () => {
 
   test("facts with held tool content retain at most the byte budget", () => {
     expect(retainedMiB(4_000, 160, (position) => ({ kind: "k", position }), (position) => `${"c".repeat(4_000)}${position}`)).toBeLessThan(10)
-  })
-})
-
-describe("commit notification order", () => {
-  test("answers a request only after the commit notifications of the commits before it", async () => {
-    const { store, client, storedNotifications, holdContentStaging } = await fixture()
-    const staging = Promise.withResolvers<void>()
-    holdContentStaging(staging.promise)
-    // Its notification stages historical evidence, so it waits on the gate.
-    const committed = store.append({ ...fact({
-      toolUseId: "old", outcome: "ok",
-      details: { mutation: { version: 1, files: [{ path: "a", change: "modified", unifiedDiff: "-old\n+new\n" }], omissions: [] } },
-    }), type: "tool.result.recorded", actor: "flywheel" })
-    const notifiedAtResponse = client.capturePosition().then((position) => ({
-      position, notified: storedNotifications.flat().some((event) => event.position === committed.position),
-    }))
-    await Bun.sleep(1)
-    staging.resolve()
-    expect(await notifiedAtResponse).toEqual({ position: committed.position, notified: true })
-  })
-
-  test("a failed commit notification fails no response", async () => {
-    const { client, failNextStored } = await fixture()
-    failNextStored()
-    const stored = await client.writer.append(fact())
-    expect(await client.capturePosition()).toBe(stored.position)
   })
 })

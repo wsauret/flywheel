@@ -208,7 +208,7 @@ describe("eligibility preparation", () => {
     await service.dispose()
   })
 
-  test("reuses eligibility only while profile inputs are unchanged", async () => {
+  test("refreshes on auth changes and reuses the published snapshot after a preference change", async () => {
     const service = createProviderModelPreferenceService({ ...unusedProviderModelWrites(), displayName: (id) => id, allowTrainingRoutes: () => false, persist: async () => "preference-revision-next", persistAllDeselected: async () => "preference-revision-next" })
     let inputRevision = { auth: "auth-v1", preferences: "preferences-v1" }
     let replaceAuthDuringCapture = false
@@ -242,30 +242,12 @@ describe("eligibility preparation", () => {
     const captured = await prepare.capture(PROFILE, (state) => state)
     expect(captured.inputRevision.auth).toBe("auth-v3")
     expect(captured.inputRevision).toEqual(service.state("work")!.inputRevision)
-    await prepare.dispose()
-    await service.dispose()
-  })
 
-  test("reuses a canonically published snapshot after its preference revision changes", async () => {
-    const service = createProviderModelPreferenceService({ ...unusedProviderModelWrites(), displayName: (id) => id, allowTrainingRoutes: () => false, persist: async () => "preferences-v2", persistAllDeselected: async () => "preferences-v2" })
-    let inputRevision = { auth: "auth-v1", preferences: "preferences-v1" }
-    const prepare = createEligibilityPreparation({
-      allowTrainingRoutes: () => false,
-      userDataRoot: DIRECTORIES.userDataRoot,
-      resolveKey: async () => undefined,
-      moduleSelection: () => composeFirstPartyModules([]), observeAuth: diskAuthObservation(() => composeFirstPartyModules([])),
-      prepare: service.prepare,
-      publish: service.publish,
-      current: service.state,
-      inputRevision: () => inputRevision,
-    })
-
-    const first = await prepare(PROFILE)
-    inputRevision = { auth: "auth-v1", preferences: "preferences-v2" }
-    const canonical = service.prepare({ ...first, inputRevision })
+    inputRevision = { ...inputRevision, preferences: "preferences-v2" }
+    const canonical = service.prepare({ ...captured, inputRevision })
     service.publish(canonical)
-
     expect(await prepare(PROFILE)).toBe(canonical)
+    await prepare.dispose()
     await service.dispose()
   })
 
@@ -545,15 +527,18 @@ describe("eligibility preparation", () => {
       dataUse: "standard",
       transport: "openai-responses",
     }]
-    const availableModels = new Map([
+    const availableModels = new Map<string, readonly CatalogModelOffering[]>([
+      ["aaa-undated", [{ wireModelId: "aaa-undated", metadata: null, dataUse: "standard", transport: "openai-responses" }]],
       ["older", datedOffering("older", "2025-01-01")],
-      ["newer", datedOffering("newer", "2026-01-01")],
+      ["newer-b", datedOffering("newer-b", "2026-01-01")],
+      ["newer-a", datedOffering("newer-a", "2026-01-01")],
     ])
+    const catalog = new Set(availableModels.keys())
     const resolvedModels = (effective: ReadonlySet<string>): ResolvedProviderModels => ({
-      catalog: new Set(["older", "newer"]),
-      curatedDefault: new Set(["older", "newer"]),
+      catalog,
+      curatedDefault: catalog,
       enabled: new Set(),
-      disabled: effective.size === 0 ? new Set(["older", "newer"]) : new Set(),
+      disabled: effective.size === 0 ? catalog : new Set(),
       effective,
     })
     const service = createProviderModelPreferenceService({ ...unusedProviderModelWrites(),
@@ -566,7 +551,7 @@ describe("eligibility preparation", () => {
       },
     })
     const resolveCatalog = async (): Promise<ResolvedProviderModelCatalogs> => {
-      const models = resolvedModels(preferenceRevision === "preferences-1" ? new Set(["older", "newer"]) : new Set())
+      const models = resolvedModels(preferenceRevision === "preferences-1" ? catalog : new Set())
       return {
         providers: new Map([["openai_api", models]]),
         accounts: new Map([[accountKey, models]]),
@@ -602,7 +587,8 @@ describe("eligibility preparation", () => {
     await prepare(PROFILE, { force: true })
 
     expect((await service.query(PROFILE.id, { kind: "singleton", providerId: "openai_api" })).rows.map(({ modelId }) => modelId))
-      .toEqual(["newer", "older"])
+      .toEqual(["newer-a", "newer-b", "older", "aaa-undated"])
+    await prepare.dispose()
     await service.dispose()
   })
 })

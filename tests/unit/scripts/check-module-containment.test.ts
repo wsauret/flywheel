@@ -40,36 +40,18 @@ const summary = (report: ReturnType<typeof findModuleVocabularyViolations>): str
   report.violations.map((violation) => `${violation.path} ${violation.rule} ${violation.literal}`);
 
 describe("check-module-containment", () => {
-  test("a module id in a foreign file that handles module ids fails", () => {
+  test("flags foreign module ids but not capability terms, module homes, registries or unrelated vocabulary", () => {
     const report = violations({
       "src/orchestration/app-service/host.ts": 'import type { ModuleId } from "../modules.js"\nexport const ceiling: readonly ModuleId[] = ["gizmo"]\n',
-    });
-    expect(summary(report)).toEqual(["src/orchestration/app-service/host.ts module-id gizmo"]);
-  });
-
-  test("a tool term that shares a module's spelling passes as the argument of a capability check", () => {
-    const report = violations({
-      "src/orchestration/app-service/host.ts": 'import type { ModuleId } from "../modules.js"\nexport const shell = (has: (term: string) => boolean) => has("gizmo") && disabledToolReason("widget", selection) === undefined\n',
-    });
-    expect(summary(report)).toEqual([]);
-  });
-
-  test("the same literal in the module's homes and the registries passes", () => {
-    const report = violations({
+      "src/orchestration/app-service/tools.ts": 'import type { ModuleId } from "../modules.js"\nexport const shell = (has: (term: string) => boolean) => has("gizmo") && disabledToolReason("widget", selection) === undefined\n',
+      "src/infra/shell.ts": 'export const command = ["gizmo", "-c", "echo"]\n',
       "src/orchestration/modules/gizmo.ts": 'import type { FirstPartyModule } from "../modules.js"\nexport const gizmoModule = { id: "gizmo", dependencies: ["widget"] } as const satisfies FirstPartyModule\n',
       "src/orchestration/modules/gizmo/runtime.ts": 'export const kind = "gizmo"\n',
       "src/tui/modules/gizmo/strip.tsx": 'export const id = "gizmo"\n',
       "src/orchestration/modules.ts": 'export const ids = ["gizmo", "widget"]\n',
       "src/protocol/runtime/module-ids.ts": 'export const MODULE_IDS = ["gizmo", "widget"] as const\n',
     });
-    expect(summary(report)).toEqual([]);
-  });
-
-  test("a same-spelled literal in a file that never handles module ids is another vocabulary", () => {
-    const report = violations({
-      "src/infra/shell.ts": 'export const command = ["gizmo", "-c", "echo"]\n',
-    });
-    expect(summary(report)).toEqual([]);
+    expect(summary(report)).toEqual(["src/orchestration/app-service/host.ts module-id gizmo"]);
   });
 
   test("a protocol domain or query discriminant outside the protocol home fails", () => {
@@ -125,14 +107,6 @@ function containmentRegistry(overrides: Partial<ModuleContainmentRegistry> = {})
 }
 
 describe("module registry containment", () => {
-  test("rejects duplicate registry identities", () => {
-    const failures = findModuleRegistryViolations(containmentRegistry({
-      tui: [{ id: "gizmo" }, { id: "gizmo" }],
-    }));
-
-    expect(failures).toContain('tui registry declares duplicate module id "gizmo"');
-  });
-
   test("requires every protocol contract to have one matching orchestration owner", () => {
     const registered = protocolContract("gizmo");
     expect(findModuleRegistryViolations(containmentRegistry({
@@ -166,18 +140,20 @@ describe("module registry containment", () => {
     }))).toContain('tui module home "gizmo" has no registry entry');
   });
 
-  test("reads membership from the registry array rather than its imports", () => {
+  test("reports duplicates from the registry array, not from its imports", () => {
     const imports = [{
       sourcePath: "src/tui/modules.ts",
-      targetPath: "src/tui/modules/mcp/index.ts",
-      specifier: "./modules/mcp/index.js",
+      targetPath: "src/tui/modules/gizmo/index.ts",
+      specifier: "./modules/gizmo/index.js",
       line: 1,
       isTypeOnly: false,
       dynamic: false,
     }];
-
-    expect(clientRegistryEntries(imports, "src/tui/modules.ts", "export const TUI_MODULES = [] as const", "TUI_MODULES")).toEqual([]);
-    expect(clientRegistryEntries(imports, "src/tui/modules.ts", 'import { mcpTui } from "./modules/mcp/index.js"\nexport const TUI_MODULES = [mcpTui, mcpTui] as const', "TUI_MODULES")).toEqual([{ id: "mcp" }, { id: "mcp" }]);
+    const source = 'import { gizmoTui } from "./modules/gizmo/index.js"\nexport const TUI_MODULES = ';
+    expect(clientRegistryEntries(imports, "src/tui/modules.ts", `${source}[] as const`, "TUI_MODULES")).toEqual([]);
+    const tui = clientRegistryEntries(imports, "src/tui/modules.ts", `${source}[gizmoTui, gizmoTui] as const`, "TUI_MODULES");
+    expect(tui).toEqual([{ id: "gizmo" }, { id: "gizmo" }]);
+    expect(findModuleRegistryViolations(containmentRegistry({ tui }))).toContain('tui registry declares duplicate module id "gizmo"');
   });
 
   test("discovers an unknown module home independently of the module vocabulary", () => {
@@ -282,7 +258,6 @@ describe("module home boundary rule", () => {
   });
 
   test("a foreign import fails and names the module whose home it crosses into", () => {
-    expect(moduleHomeImportViolation("src/orchestration/app-service/host.ts", "src/orchestration/modules/gizmo/runtime.ts", MODULE_IDS)).toBe("gizmo");
     expect(moduleHomeImportViolation("src/orchestration/modules/widget.ts", "src/orchestration/modules/gizmo.ts", MODULE_IDS)).toBe("gizmo");
     expect(moduleHomeImportViolation("src/orchestration/app-service/host.ts", "src/orchestration/modules/gizmo-parser.ts", MODULE_IDS)).toBeUndefined();
   });

@@ -135,6 +135,7 @@ describe("the shared agent host", () => {
     const failure = await host.requestFailure(agentId);
     expect(failure).toBeInstanceOf(ProviderRequestValidationError);
     expect(failure.message).toContain("The Claude engine 2.1.999");
+    expect(payloads("provider.claude_sdk.host.step_unsent")).toEqual([{ sessionId: host.sessionId, agentId, reason: "unknown", cliVersion: "2.1.999", versionSilent: true }]);
     expect(payloads("provider.claude_sdk.debug_output.silent")).toEqual([{ sessionId: host.sessionId, cliVersion: "2.1.999", rule: "agent-header-missing" }]);
     // A chat bridge on the same version refuses to serve too.
     expect(versions.check({ sessionId: "chat", cliVersion: "2.1.999", admitted: 0, requestLines: [] })).toBe("2.1.999");
@@ -394,21 +395,15 @@ describe("the shared agent host's usage guard", () => {
     await Bun.sleep(1);
   }
 
-  test("with paid use off, a dispatcher response that still streams owes no report: an agent step admitted meanwhile waits for nothing and stops nothing", async () => {
+  test("with paid use off, agents pass while the dispatcher streams, then share its next settlement and stop the account once on extra usage", async () => {
     const engine = fakeEngineHost({ extraUsage: "refuse" });
     engine.emit(cliInit({ session_id: engine.host.sessionId, ...PLUGIN }));
     await streamingDispatcher(engine);
 
-    const admitted = engine.host.admit("a0000000000000001", {}, { item: () => {}, done: () => {}, unsent: () => {} }).then(() => "admitted");
+    const admitted = engine.host.admit("a0000000000000003", {}, { item: () => {}, done: () => {}, unsent: () => {} }).then(() => "admitted");
     expect(await Promise.race([admitted, Bun.sleep(25).then(() => "held")])).toBe("admitted");
     expect(engine.usageStops).toEqual([]);
-    await engine.host.close("lifetime-end");
-  });
 
-  test("with paid use off, the dispatcher's next step after a complete response and every agent admission that waits with it share one settlement: a report of extra usage that arrives meanwhile refuses them all and stops the account once", async () => {
-    const engine = fakeEngineHost({ extraUsage: "refuse" });
-    engine.emit(cliInit({ session_id: engine.host.sessionId, ...PLUGIN }));
-    await streamingDispatcher(engine);
     // The dispatcher asks for its next step only after its response ended, so the response's report is owed.
     const next = engine.ask("/step", { turnId: "frame", index: 1, messageCount: 3, agentId: null });
     await Bun.sleep(5);

@@ -282,6 +282,14 @@ describe("system prompt of an unattended chat", () => {
     for (const id of [...attended, "ship"]) expect(unattendedSkills).not.toContain(id);
     expect(chatSkills.filter((id) => !unattendedSkills.includes(id))).toEqual(attended);
     expect(chatSkills).not.toContain("ship");
+    expect(plannedCapabilities(chat.planned)("skill:design")).toBe(true);
+    const has = plannedCapabilities(unattended.planned);
+    expect(has("skill:design")).toBe(false);
+    expect(has("skill:worktree-lifecycle")).toBe(true);
+
+    const revision = revisionWith({ ...installedSkill("worktree-lifecycle"), attended: true });
+    const changed = await request(UNATTENDED, { revision });
+    expect(plannedCapabilities(changed.planned)("skill:worktree-lifecycle")).toBe(false);
   });
 
   // Loading a skill renders every skill that it composes, so a skill that composes an attended method is as attended
@@ -311,20 +319,5 @@ describe("system prompt of an unattended chat", () => {
     };
     expect(await under(INTERACTIVE)).toEqual({ listed: true, tree: true, agent: true });
     expect(await under(UNATTENDED)).toEqual({ listed: false, tree: false, agent: false });
-  });
-
-  // A skill that an unattended chat leaves out of its catalog is no capability there, so every `skill:` term agrees
-  // with the catalog.
-  test("reports a left-out skill as unavailable", async () => {
-    const agentCheck = async (purpose: AgentPurpose, revision = definitions) => plannedCapabilities((await request(purpose, { revision })).planned);
-
-    const chat = await agentCheck(INTERACTIVE);
-    const unattended = await agentCheck(UNATTENDED);
-    expect(chat("skill:design")).toBe(true);
-    expect(unattended("skill:design")).toBe(false);
-    expect(unattended("skill:worktree-lifecycle")).toBe(true);
-
-    const withoutWorktreeMethod = await agentCheck(UNATTENDED, revisionWith({ ...installedSkill("worktree-lifecycle"), attended: true }));
-    expect(withoutWorktreeMethod("skill:worktree-lifecycle")).toBe(false);
   });
 });

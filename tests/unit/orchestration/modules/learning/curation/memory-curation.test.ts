@@ -48,9 +48,11 @@ function prepare(options: { skills?: boolean; extraEntry?: string } = {}): Memor
 
 const answer = (operations: readonly object[]) => JSON.stringify({ operations })
 
+const decoderInput = prepare()
+
 describe("memory curation decoder", () => {
   it("resolves every operation to the exact entry text it touches", () => {
-    const decoded = decodeMemoryCuration(prepare(), answer([
+    const decoded = decodeMemoryCuration(decoderInput, answer([
       { op: "merge", entries: ["p1", "p3"], content: "Run unit tests with bun test.", reason: "Same fact twice." },
       { op: "flag", entry: "p2", reason: "Looks stale." },
       { op: "move", entry: "g1", destination: { kind: "skill", id: "own-skill" }, reason: "Belongs with the skill." },
@@ -72,18 +74,16 @@ describe("memory curation decoder", () => {
     ["an unloaded instruction file", [{ op: "move", entry: "p1", destination: { kind: "instructions", file: "OTHER.md" }, reason: "r" }], "instruction file that is not loaded"],
     ["an unknown entry", [{ op: "delete", entry: "p9", reason: "r" }], "entry that the stores do not hold"],
     ["an entry named twice", [{ op: "delete", entry: "p1", reason: "r" }, { op: "rewrite", entry: "p1", content: "x", reason: "r" }], "already names"],
-    ["an op outside the set", [{ op: "archive", entry: "p1", reason: "r" }], "not rewrite, merge, move, delete, or flag"],
-    ["a claim quoting no authority line", [{ op: "delete", entry: "p1", reason: "r", claim: "duplicate", quote: "Never run tests." }], "not one complete line"],
     ["a claim quoting only part of a line", [{ op: "delete", entry: "p1", reason: "r", claim: "duplicate", quote: "bun run test" }], "not one complete line"],
     ["a duplicate claim without a quote", [{ op: "delete", entry: "p1", reason: "r", claim: "duplicate" }], "without a quote"],
   ])("refuses %s", (_name, operations, reason) => {
-    const decoded = decodeMemoryCuration(prepare(), answer(operations))
+    const decoded = decodeMemoryCuration(decoderInput, answer(operations))
     expect(decoded.kind).toBe("refused")
     expect(decoded.kind === "refused" && decoded.reason).toContain(reason)
   })
 
   it("admits a claim that quotes one complete loaded instruction line", () => {
-    expect(decodeMemoryCuration(prepare(), answer([{ op: "delete", entry: "p1", reason: "Stated already.", claim: "duplicate", quote: "Run bun run test before committing." }]))).toEqual({
+    expect(decodeMemoryCuration(decoderInput, answer([{ op: "delete", entry: "p1", reason: "Stated already.", claim: "duplicate", quote: "Run bun run test before committing." }]))).toEqual({
       kind: "proposed",
       operations: [{ kind: "delete", target: "project", reason: "Stated already.", entry: entry("Run bun test for unit tests."), claim: { kind: "duplicate", quote: "Run bun run test before committing." } }],
     })
@@ -101,21 +101,20 @@ describe("memory curation decoder", () => {
     const input = prepare({ extraEntry: `Token is ${SECRET}` })
     expect(input.instruction).not.toContain(SECRET)
     const decoded = decodeMemoryCuration(input, answer([{ op: `delete ${SECRET}`, entry: "p1", reason: "r" }]))
-    expect(decoded.kind === "refused" && decoded.reason).not.toContain(SECRET)
+    expect(decoded).toEqual({ kind: "refused", reason: "Operation 1 is not rewrite, merge, move, delete, or flag." })
   })
 
   it("refuses an answer that is not one operations object", () => {
-    expect(decodeMemoryCuration(prepare(), "Sure! Here are my thoughts.")).toEqual({ kind: "refused", reason: "The curation answer was not JSON." })
-    expect(decodeMemoryCuration(prepare(), JSON.stringify({ operations: [], note: "x" })).kind).toBe("refused")
+    expect(decodeMemoryCuration(decoderInput, "Sure! Here are my thoughts.")).toEqual({ kind: "refused", reason: "The curation answer was not JSON." })
+    expect(decodeMemoryCuration(decoderInput, JSON.stringify({ operations: [], note: "x" })).kind).toBe("refused")
   })
 })
 
 describe("curateMemory", () => {
   it("records one proposal bound to the input identities, and offers a choice per changing operation", async () => {
-    const input = prepare()
     const recorded: MemoryCurationProposedFact[] = []
     const outcome = await curateMemory({
-      input,
+      input: decoderInput,
       request: async (systemPrompt, instruction) => {
         expect(systemPrompt).toContain("Return exactly one JSON object")
         expect(JSON.parse(instruction).stores[0].entries[1]).toEqual({ id: "p2", protected: true, content: "Never push on Fridays." })
@@ -127,37 +126,38 @@ describe("curateMemory", () => {
     })
 
     expect(recorded).toHaveLength(1)
-    expect(recorded[0]?.payload.inputs).toEqual(input.identities)
-    expect(input.identities.project).toMatch(/^[0-9a-f]{64}$/)
-    expect(outcome.kind === "recorded" && memoryCurationChoices(outcome.proposal)).toEqual([
+    expect(recorded[0]?.payload.inputs).toEqual(decoderInput.identities)
+    expect(decoderInput.identities.project).toMatch(/^[0-9a-f]{64}$/)
+    if (outcome.kind !== "recorded") throw new Error("expected a proposal")
+    expect(memoryCurationChoices(outcome.proposal)).toEqual([
       { label: "1. Delete project entry", description: "Delete a project memory entry: Duplicate." },
     ])
+    expect(memoryCurationApplyInstructions(outcome.proposal, { ask: false, skills: true })).toContain("Apply none of it")
+    const asking = memoryCurationApplyInstructions(outcome.proposal, { ask: true, skills: false })
+    expect(asking).toContain(`proposal_id "${outcome.proposal.proposalId}"`)
+    expect(asking.match(/"apply_curation"/g)).toHaveLength(1)
+    expect(asking).not.toContain("skill_manage")
   })
 
   it("records nothing when the model gives no answer", async () => {
     const recorded: unknown[] = []
-    const outcome = await curateMemory({ input: prepare(), request: async () => undefined, record: async (fact) => { recorded.push(fact) }, sessionId: null, trigger: { kind: "requested" } })
+    const outcome = await curateMemory({ input: decoderInput, request: async () => undefined, record: async (fact) => { recorded.push(fact) }, sessionId: null, trigger: { kind: "requested" } })
     expect(outcome.kind).toBe("unavailable")
     expect(recorded).toEqual([])
   })
 })
 
 describe("memory curation apply instructions", () => {
-  it("only reports a proposal that has nothing to choose or no question to ask it with", async () => {
-    const recordProposal = async (operations: readonly object[]) => {
-      const outcome = await curateMemory({ input: prepare(), request: async () => ({ output: answer(operations), model: "m" }), record: async () => {}, sessionId: null, trigger: { kind: "requested" } })
-      if (outcome.kind !== "recorded") throw new Error("expected a proposal")
-      return outcome.proposal
-    }
-    const flagOnly = await recordProposal([{ op: "flag", entry: "p2", reason: "Stale?" }])
-    const deleting = await recordProposal([{ op: "delete", entry: "p1", reason: "Duplicate." }])
-
-    expect(memoryCurationApplyInstructions(flagOnly, { ask: true, skills: true })).toContain("Apply none of it")
-    expect(memoryCurationApplyInstructions(deleting, { ask: false, skills: true })).toContain("Apply none of it")
-    const asking = memoryCurationApplyInstructions(deleting, { ask: true, skills: false })
-    expect(asking).toContain(`proposal_id "${deleting.proposalId}"`)
-    expect(asking.match(/"apply_curation"/g)).toHaveLength(1)
-    expect(asking).not.toContain("skill_manage")
+  it("only reports a flag-only proposal even when the chat can ask", async () => {
+    const outcome = await curateMemory({
+      input: decoderInput,
+      request: async () => ({ output: answer([{ op: "flag", entry: "p2", reason: "Stale?" }]), model: "m" }),
+      record: async () => {},
+      sessionId: null,
+      trigger: { kind: "requested" },
+    })
+    if (outcome.kind !== "recorded") throw new Error("expected a proposal")
+    expect(memoryCurationApplyInstructions(outcome.proposal, { ask: true, skills: true })).toContain("Apply none of it")
   })
 })
 

@@ -161,54 +161,10 @@ describe("request tool surface", () => {
     expect(prepared.attemptStaticTokens).toBe(1);
   });
 
-  test("reuses static token counts across request surfaces and invalidates every cache key input", async () => {
-    // A run's prompt build returns its held tiers while the prompt's inputs are equal, and a plan keeps each tool's
-    // schema object, so equal bytes arrive as the same objects.
+  test("plans every hop, reuses equal projections and recounts only on tool, prompt or tokenizer changes", async () => {
     let countCalls = 0;
     const tokenizerSpy = spyOn(localTokenizer, "localTokenizerForModel").mockImplementation((model) => ({
       identity: model.startsWith("claude") ? "ClaudeV3" : "O200kBase",
-      count(text) {
-        countCalls += 1;
-        return text.length;
-      },
-    }));
-    let prompt = stableSystemPrompt("stable prompt");
-    const tools = [fakeTool("read"), fakeTool("write")];
-    const owner = await createRequestToolSurface(
-      () => plan(tools.map((tool) => ({ ...tool }))),
-      fullModules,
-      testRuntimeConfigCapture,
-    );
-    const prepare = async (model = "gpt-5.4") => {
-      const surface = await owner.resolve();
-      await surface.prepareStablePrompt(() => prompt, DEFAULT_MODEL_INTERACTION_PROFILE);
-      return surface.prepareAttempt({
-        model,
-        modelFamily: model.startsWith("claude") ? "anthropic" : "openai",
-        toolPresentation: FUNCTION_TOOL_PRESENTATION,
-      });
-    };
-
-    try {
-      await prepare();
-      expect(countCalls).toBe(2);
-      await prepare();
-      expect(countCalls).toBe(2);
-
-      prompt = stableSystemPrompt("changed prompt");
-      await prepare();
-      expect(countCalls).toBe(4);
-      await prepare("claude-sonnet-4.5");
-      expect(countCalls).toBe(6);
-    } finally {
-      tokenizerSpy.mockRestore();
-    }
-  });
-
-  test("plans every hop and holds what equal plans derive: one schema materialization, one projection, one count", async () => {
-    let countCalls = 0;
-    const tokenizerSpy = spyOn(localTokenizer, "localTokenizerForModel").mockImplementation(() => ({
-      identity: "O200kBase",
       count(text) {
         countCalls += 1;
         return text.length;
@@ -220,20 +176,22 @@ describe("request tool surface", () => {
     read.inputSchema = { get type() { schemaReads += 1; return "object"; }, ...schema };
     let tools = [read, fakeTool("write")];
     let plans = 0;
-    const prompt = stableSystemPrompt("held prompt");
+    let prompt = stableSystemPrompt("held prompt");
     const owner = await createRequestToolSurface(() => {
       plans += 1;
       // A plan creates its tools again; a registration keeps each tool's schema object.
       return plan(tools.map((tool) => ({ ...tool })));
     }, fullModules, testRuntimeConfigCapture);
-    const hop = async () => {
+    const hop = async (model = "gpt-5.4") => {
       const surface = await owner.resolve();
       await surface.prepareStablePrompt(() => prompt, DEFAULT_MODEL_INTERACTION_PROFILE);
-      return surface.prepareAttempt({ model: "gpt-5.4", modelFamily: "openai", toolPresentation: FUNCTION_TOOL_PRESENTATION });
+      return surface.prepareAttempt({ model, modelFamily: model.startsWith("claude") ? "anthropic" : "openai", toolPresentation: FUNCTION_TOOL_PRESENTATION });
     };
 
     try {
-      const hops = [await hop(), await hop(), await hop()];
+      const first = await hop();
+      expect(countCalls).toBe(2);
+      const hops = [first, await hop(), await hop()];
       expect(plans).toBe(3);
       expect(schemaReads).toBe(1);
       expect(countCalls).toBe(2);
@@ -248,19 +206,15 @@ describe("request tool surface", () => {
       expect(changed.auditTools.map((tool) => tool.description)).toEqual(["read description", "write, changed"]);
       expect(schemaReads).toBe(1);
       expect(countCalls).toBe(4);
+
+      prompt = stableSystemPrompt("changed prompt");
+      await hop();
+      expect(countCalls).toBe(6);
+      await hop("claude-sonnet-4.5");
+      expect(countCalls).toBe(8);
     } finally {
       tokenizerSpy.mockRestore();
     }
-  });
-
-  test("derives provider tool definitions from a fixed tool map", async () => {
-    const owner = await fixedRequestToolSurface(new Map([["read", fakeTool("read")]]));
-    const surface = await owner.resolve();
-    await surface.prepareStablePrompt(() => stableSystemPrompt("prompt"), DEFAULT_MODEL_INTERACTION_PROFILE);
-    expect(surface.prepareAttempt({ model: "model", toolPresentation: FUNCTION_TOOL_PRESENTATION }).tools).toEqual([
-      { name: "read", description: "read description", input_schema: { type: "object", properties: {} } },
-    ]);
-    expect(surface.prepareAttempt({ model: "model", toolPresentation: FUNCTION_TOOL_PRESENTATION }).omittedTools).toEqual([]);
   });
 
   test("keeps logical edit authority behind the physical provider adapter", async () => {
@@ -326,19 +280,6 @@ describe("request tool surface", () => {
     ]);
   });
 
-  test("requires an explicit request capture before exposing a current surface", async () => {
-    let calls = 0;
-    const owner = await createRequestToolSurface(() => {
-      calls += 1;
-      return plan([fakeTool("read")]);
-    }, fullModules, testRuntimeConfigCapture);
-    expect(() => owner.current()).toThrow("Resolve the request capability composition")
-    await owner.resolve()
-    expect(owner.current().tools.has("read")).toBe(true);
-    expect(owner.current().tools.has("read")).toBe(true);
-    expect(calls).toBe(1);
-  });
-
   test("re-plans on the next request so a parked runner sees the new schema", async () => {
     let confirmationRequired = false;
     const owner = await createRequestToolSurface(() => plan([
@@ -356,15 +297,20 @@ describe("request tool surface", () => {
     expect(next.prepareAttempt({ model: "model", toolPresentation: FUNCTION_TOOL_PRESENTATION }).tools[0]?.input_schema).toEqual(next.tools.get("workflow")?.inputSchema);
   });
 
-  test("pins runtime config through attempts and refreshes it only on the next admitted request", async () => {
+  test("requires capture before reading the current surface and pins its config through retries", async () => {
     let revision = 1;
+    let plans = 0;
     const owner = await createRequestToolSurface(
-      () => plan([fakeTool("read")]),
+      () => { plans += 1; return plan([fakeTool("read")]); },
       fullModules,
       () => ({ ...testRuntimeConfigCapture(), revision }),
     );
 
+    expect(() => owner.current()).toThrow("Resolve the request capability composition");
     const admitted = await owner.resolve();
+    expect(owner.current()).toBe(admitted);
+    expect(owner.current().tools.has("read")).toBe(true);
+    expect(plans).toBe(1);
     await admitted.prepareStablePrompt(() => stableSystemPrompt("prompt"), DEFAULT_MODEL_INTERACTION_PROFILE);
     revision = 2;
 
@@ -375,21 +321,30 @@ describe("request tool surface", () => {
     expect((await owner.resolve()).runtimeConfig.revision).toBe(2);
   });
 
-  test("settles an advertised tool under its pinned composition after a live disable", async () => {
+  test("executes under the pinned module and provider selection until the next request reports the disable", async () => {
     let learning = true;
     let executions = 0;
     const memory = { ...fakeTool("memory"), execute: async () => {
       executions += 1;
       return { content: "executed", outcome: "ok" as const };
     } };
+    const modules = () => composeRealmModuleSnapshot({ moduleIds: learning ? SHIPPED_MODULES.map((module) => module.id) : [] });
     const owner = await createRequestToolSurface(
-      ({ moduleSnapshot: snapshot }) => plan(snapshot.enabledModuleIds.includes("learning") ? [memory] : []),
-      () => composeRealmModuleSnapshot({ moduleIds: learning ? ["learning"] : [] }),
+      ({ moduleSnapshot: snapshot }) => plan(snapshot.enabledModuleIds.includes("learning") ? [memory] : [], snapshot.enabledModuleIds.includes("learning") ? [] : [{ name: "memory", reason: "Learning is disabled" }]),
+      modules,
       testRuntimeConfigCapture,
     );
 
     const admitted = await owner.resolve();
     learning = false;
+    expect(admitted.moduleSnapshot.enabledModuleIds).toContain("learning");
+    expect(admitted.tools.has("memory")).toBe(true);
+    await admitted.prepareStablePrompt(() => stableSystemPrompt("prompt"), DEFAULT_MODEL_INTERACTION_PROFILE);
+    expect(admitted.prepareAttempt({ model: "model", toolPresentation: FUNCTION_TOOL_PRESENTATION }).omittedTools).toEqual([]);
+    expect(admitted.providerRegistry.selection.definitions.map((definition) => definition.id)).toEqual(
+      admitted.moduleSnapshot.contributions.filter((contribution) => contribution.domain === "providers").map((contribution) => contribution.value.definition.id),
+    );
+
     const prepared = prepareToolCall(
       { id: "memory-call", name: "memory", input: {} },
       admitted.tools,
@@ -406,38 +361,13 @@ describe("request tool surface", () => {
 
     expect(result).toEqual({ content: "executed", outcome: "ok" });
     expect(executions).toBe(1);
-    const next = await owner.resolve();
-    expect(next.tools.has("memory")).toBe(false);
-    await next.prepareStablePrompt(() => stableSystemPrompt("prompt"), DEFAULT_MODEL_INTERACTION_PROFILE);
-    expect(next.prepareAttempt({ model: "model", toolPresentation: FUNCTION_TOOL_PRESENTATION }).tools.some((tool) => tool.name === "memory")).toBe(false);
-    expect(next.moduleSnapshot.enabledModuleIds).not.toContain("learning");
-  });
-
-  test("pins module, skill, and omission state through failover, then refreshes the next request", async () => {
-    let learning = true;
-    const modules = () => composeRealmModuleSnapshot({ moduleIds: learning ? SHIPPED_MODULES.map((module) => module.id) : [] });
-    const owner = await createRequestToolSurface(
-      ({ moduleSnapshot: snapshot }) => plan(snapshot.enabledModuleIds.includes("learning") ? [fakeTool("memory")] : [], snapshot.enabledModuleIds.includes("learning") ? [] : [{ name: "memory", reason: "Learning is disabled" }]),
-      modules,
-      testRuntimeConfigCapture,
-    );
-
-    const admitted = await owner.resolve();
-    learning = false;
-    expect(admitted.moduleSnapshot.enabledModuleIds).toContain("learning");
-    expect(admitted.tools.has("memory")).toBe(true);
-    await admitted.prepareStablePrompt(() => stableSystemPrompt("prompt"), DEFAULT_MODEL_INTERACTION_PROFILE);
-    expect(admitted.prepareAttempt({ model: "model", toolPresentation: FUNCTION_TOOL_PRESENTATION }).omittedTools).toEqual([]);
-    expect(admitted.providerRegistry).toBe(admitted.providerRegistry);
-    expect(admitted.providerRegistry.selection.definitions.map((definition) => definition.id)).toEqual(
-      admitted.moduleSnapshot.contributions.filter((contribution) => contribution.domain === "providers").map((contribution) => contribution.value.definition.id),
-    );
-
     const disabled = await owner.resolve();
     expect(disabled.moduleSnapshot.enabledModuleIds).not.toContain("learning");
     expect(disabled.tools.has("memory")).toBe(false);
     await disabled.prepareStablePrompt(() => stableSystemPrompt("prompt"), DEFAULT_MODEL_INTERACTION_PROFILE);
-    expect(disabled.prepareAttempt({ model: "model", toolPresentation: FUNCTION_TOOL_PRESENTATION }).omittedTools).toEqual([{ name: "memory", reason: "Learning is disabled" }]);
+    const attempt = disabled.prepareAttempt({ model: "model", toolPresentation: FUNCTION_TOOL_PRESENTATION });
+    expect(attempt.tools.some((tool) => tool.name === "memory")).toBe(false);
+    expect(attempt.omittedTools).toEqual([{ name: "memory", reason: "Learning is disabled" }]);
   });
 
   test("caches each presentation's definitions and keeps the plan's omission evidence", async () => {
@@ -470,15 +400,17 @@ describe("request tool surface", () => {
     persistenceEnabled = true;
     expect(JSON.stringify(disabled.tools.get("bash")?.inputSchema)).not.toContain("persist_after_exit");
     await disabled.prepareStablePrompt(() => stableSystemPrompt("prompt"), DEFAULT_MODEL_INTERACTION_PROFILE);
-    expect(JSON.stringify(disabled.prepareAttempt({ model: "model", toolPresentation: FUNCTION_TOOL_PRESENTATION }).tools)).not.toContain("persist_after_exit");
-    expect(disabled.prepareAttempt({ model: "model", toolPresentation: FUNCTION_TOOL_PRESENTATION }).omittedTools).toContainEqual({ name: "bash.persist_after_exit", reason: "persistent processes are disabled" });
+    const disabledAttempt = disabled.prepareAttempt({ model: "model", toolPresentation: FUNCTION_TOOL_PRESENTATION });
+    expect(JSON.stringify(disabledAttempt.tools)).not.toContain("persist_after_exit");
+    expect(disabledAttempt.omittedTools).toContainEqual({ name: "bash.persist_after_exit", reason: "persistent processes are disabled" });
     expect(owner.current()).toBe(disabled);
 
     const enabled = await owner.resolve();
     await enabled.prepareStablePrompt(() => stableSystemPrompt("prompt"), DEFAULT_MODEL_INTERACTION_PROFILE);
     expect(JSON.stringify(enabled.tools.get("bash")?.inputSchema)).toContain("persist_after_exit");
-    expect(JSON.stringify(enabled.prepareAttempt({ model: "model", toolPresentation: FUNCTION_TOOL_PRESENTATION }).tools)).toContain("persist_after_exit");
-    expect(enabled.prepareAttempt({ model: "model", toolPresentation: FUNCTION_TOOL_PRESENTATION }).omittedTools).toEqual([]);
+    const enabledAttempt = enabled.prepareAttempt({ model: "model", toolPresentation: FUNCTION_TOOL_PRESENTATION });
+    expect(JSON.stringify(enabledAttempt.tools)).toContain("persist_after_exit");
+    expect(enabledAttempt.omittedTools).toEqual([]);
   });
 
   test("pins one transformed stable prompt and projects each serving attempt from admitted tools", async () => {
@@ -501,7 +433,10 @@ describe("request tool surface", () => {
     const prepared = first.prepareAttempt({ model: "model-a", toolPresentation: FUNCTION_TOOL_PRESENTATION });
     expect(schemaSerializations).toBe(1);
     expect(renderSystemPrompt(prepared.systemPrompt)).toContain("system prompt");
-    expect(prepared.tools[0]?.name).toBe("read");
+    expect(prepared.tools).toEqual([
+      { name: "read", description: "read description", input_schema: { type: "object", properties: { path: { type: "string" } } } },
+    ]);
+    expect(prepared.omittedTools).toEqual([]);
     expect(prepared.attemptStaticTokens).toBe(Math.ceil((renderSystemPrompt(prepared.systemPrompt).length + JSON.stringify(prepared.tools).length) / 4));
     expect((await (await owner.resolve()).prepareStablePrompt(() => stableSystemPrompt("next"), DEFAULT_MODEL_INTERACTION_PROFILE)).systemPrompt).toEqual(stableSystemPrompt("next"));
     expect(builds).toBe(1);
@@ -546,7 +481,6 @@ describe("request tool surface", () => {
         },
       },
     });
-    expect(() => structuredClone({ nestedSchema })).toThrow();
   });
 
   test("orders the schema root as an MCP tool schema, so a route that serves the tools over MCP sends the same bytes", async () => {

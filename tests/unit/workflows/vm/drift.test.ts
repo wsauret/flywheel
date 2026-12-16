@@ -36,6 +36,7 @@ async function expectDrift(
   } catch (error) {
     expect(error).toBeInstanceOf(WorkflowDefinitionDriftError)
     if (!(error instanceof WorkflowDefinitionDriftError)) throw error
+    expect(error._tag).toBe("WorkflowDefinitionDriftError")
     expect(error.workflowId).toBe("sqlite-acceptance")
     expect(error.latestSeq).toBe(vm.committed.aggregateSeq)
     expect(error.changes.length).toBeGreaterThan(0)
@@ -79,12 +80,13 @@ describe("SQLite workflow VM definition drift", () => {
     if (evidenceDir) expect(vm.root).toBe(evidenceDir)
   })
 
-  it("a drift rejection stays current until control commits past it", async () => {
+  it("an agent policy drift rejection stays current until control commits past it", async () => {
     const vm = driver()
     await vm.initialize()
     expect(currentDefinitionDriftRejection(vm.events())).toBeUndefined()
 
-    await expectDrift(vm, { identityVersionOverride: "3" }, "version")
+    const error = await expectDrift(vm, { workflow: revisedWork((work) => ({ ...work, writes: [] })) }, "agent")
+    expect(error.changes).toEqual([expect.objectContaining({ component: "agent", definitionId: "work", aspect: "policy" })])
     expect(currentDefinitionDriftRejection(vm.events())).toEqual((await vm.lineage()).driftRejections.at(-1))
 
     await vm.commitCompeting({ type: "START" })
@@ -114,15 +116,5 @@ describe("SQLite workflow VM definition drift", () => {
       workflow: revisedWork((work) => ({ ...work, output: { summary: "Acceptance result.", fields: { verdict: { type: "string", description: "The verdict." } } } })),
     }, "agent")
     expect(error.changes.map((change) => change.component === "agent" ? change.aspect : change.component)).toEqual(["content", "output"])
-  })
-
-  it("a changed policy rejects as agent policy drift", async () => {
-    const vm = driver()
-    await vm.initialize()
-
-    const error = await expectDrift(vm, {
-      workflow: revisedWork((work) => ({ ...work, writes: [] })),
-    }, "agent")
-    expect(error.changes).toEqual([expect.objectContaining({ component: "agent", definitionId: "work", aspect: "policy" })])
   })
 })

@@ -35,30 +35,8 @@ describe("executor generations", () => {
     }
     expect(waits).toEqual([1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000])
     expect(f.executors).toHaveLength(8)
-  })
-
-  test("each restart records once, when it is decided, with the backoff it waits", async () => {
-    const f = fixture()
-    for (let death = 0; death < 3; death++) {
-      f.latest().die("stopped by signal SIGKILL")
-      await settle()
-      await servedAfter(f)
-    }
-    expect(f.records.filter(([, message]) => message.startsWith("executor restart"))).toEqual([1_000, 2_000, 4_000].map((delayMs, index) =>
+    expect(f.records.filter(([, message]) => message.startsWith("executor restart"))).toEqual(waits.map((delayMs, index) =>
       ["info", "executor restarting", { after: index + 1, cause: "stopped by signal SIGKILL", earlyDeaths: index + 1, delayMs }]))
-  })
-
-  test("a generation reads as ending from the moment it begins to end, before its closure settles", async () => {
-    const f = fixture()
-    await settle()
-    const first = f.latest()
-    first.beginEnding("stopped by signal SIGKILL")
-    // Paused at once: nothing serves through a generation that is ending.
-    expect(f.generations.current.recovery).toBeDefined()
-    expect(f.writes).toEqual([])
-    first.close({ settled: true, cause: "stopped by signal SIGKILL" })
-    await settle()
-    expect(f.writes).toEqual(["generation.close:1", "generation.recover:1"])
   })
 
   test("the notice shows only while a restart is scheduled, until its generation reports ready, and a stable generation ends the count", async () => {
@@ -252,9 +230,12 @@ describe("executor generations", () => {
     await settle()
     expect(f.generations.replacementHold()).toBe("live")
     f.latest().beginEnding("stopped by signal SIGKILL")
+    expect(f.generations.current.recovery).toBeDefined()
+    expect(f.writes).toEqual([])
     expect(f.generations.replacementHold()).toBe("recovery")
     f.latest().close({ settled: true, cause: "stopped by signal SIGKILL" })
     await settle()
+    expect(f.writes).toEqual(["generation.close:1", "generation.recover:1"])
     // Recovered and paused, with no input waiting: nothing is held.
     expect(f.generations.replacementHold()).toBeUndefined()
     const first = f.generations.serving("person")
@@ -517,11 +498,15 @@ describe("executor generations", () => {
     expect(f.errors).toEqual([`executor stop did not settle; recovery repaired its generation ${JSON.stringify({ generation: 1, reason: "Executor did not flush gracefully: deadline exceeded" })}`])
   })
 
-  test("a wedge proof that comes while the close waits for its stop ends nothing", async () => {
+  test("a wedge proof during close does not interrupt the stop or lose its successor counts", async () => {
     // The executor beats until its stop closes its channels, so a stop that
     // stalls is counted, and a replacement waits on this generation.
     const answered = Promise.withResolvers<void>()
-    const f = fixture({ stopAnswer: answered.promise, replacementRequested: () => true })
+    const f = fixture({
+      stopAnswer: answered.promise,
+      stopResult: { settled: true, successorRows: { continuations: 1, handovers: 1 } },
+      replacementRequested: () => true,
+    })
     await settle()
     const closed = f.generations.close()
     await settle()
@@ -529,30 +514,22 @@ describe("executor generations", () => {
     await settle()
     expect(f.latest().ends()).toEqual([])
     answered.resolve()
-    await closed
+    expect(await closed).toEqual({ continuations: 1, handovers: 1 })
     expect(f.latest().stops()).toBe(1)
     expect(f.latest().ends()).toEqual([])
   })
 
-  test("a close answers the successor rows its generation's stop counted, and nothing for a generation that had already ended", async () => {
-    const f = fixture({ stopResult: { settled: true, successorRows: { continuations: 1, handovers: 1 } } })
-    await settle()
-    expect(await f.generations.close()).toEqual({ continuations: 1, handovers: 1 })
-
-    const crashed = fixture()
-    crashed.latest().die("stopped by signal SIGKILL")
-    await settle()
-    expect(await crashed.generations.close()).toBeUndefined()
-  })
-
   test("only a settled close whose recorded handoff keeps the project leaves recovery to its successor, behind the write fence", async () => {
-    for (const retained of [true, false]) for (const exclusive of [true, false]) {
+    for (const [retained, exclusive] of [[true, true], [true, false], [false, false]] as const) {
       const rows = { continuations: 1, handovers: 0 }
       const seen: unknown[] = []
       const f = fixture({
         stopResult: { settled: true, successorRows: rows },
         handoffRecovery: async (value) => { seen.push(value); return retained },
-        releaseForHandoff: async () => exclusive,
+        releaseForHandoff: async () => {
+          expect(retained).toBe(true)
+          return exclusive
+        },
       })
       await settle()
       await f.generations.close()
@@ -668,13 +645,13 @@ describe("executor generations", () => {
     }
   })
 
-  test("a close releases input waiting out the backoff, and that input is refused as closing", async () => {
+  test("closing after a crash returns no successor counts and refuses input waiting out the backoff", async () => {
     const f = fixture()
     f.latest().die("stopped by signal SIGKILL")
     await settle()
     const waiting = f.generations.serving("person")
     await settle()
-    await f.generations.close()
+    expect(await f.generations.close()).toBeUndefined()
     await expect(waiting).rejects.toThrow("This project is closing.")
     expect(f.executors).toHaveLength(1)
   })

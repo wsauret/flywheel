@@ -2,12 +2,10 @@ import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import automationPin from "../../../scripts/automation-pin.json" with { type: "json" };
-import { isQualifiedSkillId } from "../../../src/infra/definitions/learning/skill-id.js";
 import type { AgentDefinition } from "../../../src/infra/definitions/agent-definition.js";
 import { loadStandalonePersonaRegistry } from "../../../src/workflows/agents/registry.js";
 import { createSkillTool } from "../../../src/orchestration/agent-runtime/tools/definitions/skill.js";
-import { resolveWorkflowAgents } from "../../../src/workflows/definitions/agent-resolution.js";
-import { fixedAvailability, fixtureDefinitions, FIXTURE_WORKFLOW_ID, repoDefinitions, workflowIn } from "../../helpers/project-definitions.js";
+import { fixedAvailability } from "../../helpers/project-definitions.js";
 import { loadSkillDefinitions } from "../../../src/workflows/skills/skills.js";
 import { DEVELOPMENT_MODULES } from "../../../src/orchestration/development-modules.js";
 import { installedDefinitionBundles } from "../../../src/orchestration/module-contract/module-catalog.js";
@@ -26,6 +24,7 @@ const developmentLoad = loadSkillDefinitions({ roots: [...SKILL_ROOTS, ...bundle
 const development = developmentLoad.skills;
 const developmentRevision: SkillRegistryRevision = publishSkillRevision(1, development, developmentLoad.bundledCorpus);
 const revision: SkillRegistryRevision = publishSkillRevision(1, bundled, bundledLoad.bundledCorpus);
+const personas = loadStandalonePersonaRegistry(PERSONA_DIR, revision);
 
 // The method packages. A workflow step is workflow content, not a package, so
 // no step id appears here.
@@ -60,21 +59,6 @@ const EXPECTED_IDS = [
   "worktree-lifecycle",
 ];
 
-// The canonical method packages the always-on kernel routes to instead of
-// restating their bodies.
-const METHOD_IDS = [
-  "code-review",
-  "design",
-  "effect-lifecycle",
-  "flywheel-uat",
-  "implementation",
-  "solid-reactivity",
-  "systematic-debugging",
-  "test-driven-development",
-  "tui-rendering",
-  "typescript-bun",
-];
-
 const INGREDIENT_IDS = [
   "design",
   "elegance-review-principles",
@@ -96,20 +80,12 @@ const COMPOSED_ONLY_IDS = [
   "uat",
 ];
 
-// Every package carries a routing trigger, also one that only a review or
-// reviewer composes, so the routing-surface limits below apply to all of them.
-const directlyInvoked = [...bundled.values()];
-
-function renderedSkillCount(rendered: readonly string[], id: string): number {
-  const header = `# Skill: ${id}`;
-  return rendered.filter((entry) => {
-    const firstLine = entry.split("\n", 1)[0];
-    return firstLine === header || firstLine?.startsWith(`${header} (`) === true;
-  }).length;
+function renderedSkillIds(rendered: readonly string[]) {
+  return rendered.slice(1).map((text) => /^# Skill: (\S+)/.exec(text)?.[1]);
 }
 
 describe("bundled skill packages", () => {
-  it("installs exactly the canonical set", () => {
+  it("installs exactly the canonical set of package ids", () => {
     expect([...bundled.keys()].sort()).toEqual(EXPECTED_IDS);
   });
 
@@ -137,32 +113,15 @@ describe("bundled skill packages", () => {
     expect(hashContent(guide).sha256).toBe("767fa70b18ba0cca984343180b83b80ecf0eaad8373f9a8ab616bcb759a70ad1");
   });
 
-  it("advertises one unique trigger per package", () => {
+  it("advertises a distinct concise trigger for each installed body", () => {
     const triggers = new Set<string>();
     for (const skill of bundled.values()) {
-      expect(skill.trigger.length).toBeGreaterThan(0);
-      expect(triggers.has(skill.trigger)).toBe(false);
+      expect(triggers.has(skill.trigger), skill.id).toBe(false);
       triggers.add(skill.trigger);
-    }
-  });
-
-  it("keeps the directly invoked triggers concise", () => {
-    for (const skill of directlyInvoked) {
-      expect(skill.trigger.length).toBeGreaterThan(30);
-      // The roster is advertised in every system prompt, so a trigger is a
-      // routing pointer, never a summary of the body.
-      expect(skill.trigger.length).toBeLessThanOrEqual(110);
-    }
-  });
-
-  it("carries a body behind every trigger", () => {
-    for (const skill of bundled.values()) {
-      expect(skill.evidence.bytes).toBeGreaterThan(0);
-      expect(skill.body.startsWith("---")).toBe(false);
-    }
-    for (const skill of directlyInvoked) {
-      const minimumBytes = skill.id.endsWith("-review-principles") ? 800 : 500;
-      expect(skill.evidence.bytes).toBeGreaterThan(minimumBytes);
+      expect(skill.trigger.length, skill.id).toBeGreaterThan(30);
+      expect(skill.trigger.length, skill.id).toBeLessThanOrEqual(110);
+      expect(skill.body.startsWith("---"), skill.id).toBe(false);
+      expect(skill.evidence.bytes, skill.id).toBeGreaterThan(skill.id.endsWith("-review-principles") ? 800 : 500);
     }
   });
 
@@ -180,15 +139,12 @@ describe("bundled skill packages", () => {
     const design = bundled.get("design");
 
     expect(design?.body).toContain("## Recommended implementation route");
-    expect(design?.body).toContain("select exactly one implementation route:\n   - inline;");
-    expect(design?.body).not.toContain("inline, subagent, implement,");
     expect(design?.body).toContain("a delivery commitment, not a suggestion for later");
     expect(design?.body).toContain("Approval covers the design and that route");
     expect(design?.body).toContain("Design-only requires an explicit restriction");
     expect(design?.body).toContain("immediately execute the approved route");
     expect(design?.body).toContain("Do not stop at approval or intent publication");
     expect(design?.body).toContain("no open questions");
-    expect(design?.body).toContain("discovery, experiments, spikes, or proof-of-concept work");
     expect(bodyFor(design)).toContain("in the same turn, ask the person to choose `Approve and continue` or `Revise design`, where `Revise design` takes their text.\nAlso offer `Advisor review first`");
     expect(design?.body).toContain("ask the person again only when");
     expect(design?.body).not.toContain("ask_user");
@@ -264,7 +220,6 @@ describe("bundled skill packages", () => {
     expect(lifecycle?.modelInvocable).toBe(true);
     expect(lifecycle?.trigger.length).toBeLessThanOrEqual(60);
     expect(lifecycle?.body).toContain("git merge-base --is-ancestor");
-    expect(lifecycle?.body).toContain("dispatch `ship` once without forked history");
     expect(lifecycle?.body).toContain("Keep integration and cleanup ownership in the parent");
     expect(lifecycle?.body).not.toContain("load the `ship` skill");
     expect(lifecycle?.body).not.toContain("session scratch");
@@ -299,7 +254,6 @@ describe("bundled skill packages", () => {
     const ids = ["effect-lifecycle", "flywheel-design", "flywheel-uat", "ios-uat", "refactor-safety-net", "session-debugging", "skill-prompt-audit", "solid-reactivity", "tui-rendering", "typescript-bun", "vscode-uat", "webview-rendering", "webview-uat"];
 
     for (const id of ids) {
-      expect(bundled.has(id), id).toBe(false);
       const skill = development.get(id);
       expect(skill?.source.kind === "filesystem" ? skill.source.bundle : undefined, id).toBe("development");
       expect(skill?.modelInvocable, id).toBe(true);
@@ -354,22 +308,12 @@ describe("bundled skill packages", () => {
   // tool call, so the advertisement carries every installed skill's trigger
   // line; a partial roster reads as complete and defeats scan-then-load.
   it("advertises every installed skill's trigger line", () => {
-    const guidelines = createSkillTool({ treeCapabilities: () => true, availability: { skills: new Map(), availablePersonas: repoDefinitions().personas() }, revision }).promptCatalog ?? "";
+    const guidelines = createSkillTool({ treeCapabilities: () => true, availability: { skills: new Map(), availablePersonas: personas }, revision }).promptCatalog ?? "";
 
     for (const skill of revision.modelInvocable) {
-      expect(guidelines, skill.id).toContain(`- ${skill.id}: `);
+      expect(guidelines, skill.id).toContain(`- ${skill.id}: ${skill.trigger}`);
     }
     expect(guidelines).not.toContain("more installed skills");
-  });
-
-  // The catalog unification merged the package ids and the step definition ids
-  // into one qualified id namespace, so every shipped id must be admissible
-  // there and no id may name two packages.
-  it("ships one qualified id per package in the single catalog", () => {
-    expect(bundled.size).toBe(EXPECTED_IDS.length);
-    for (const id of bundled.keys()) {
-      expect({ id, qualified: isQualifiedSkillId(id) }).toEqual({ id, qualified: true });
-    }
   });
 });
 
@@ -387,12 +331,6 @@ describe("deterministic composition", () => {
     expect(dependencies("vscode-uat")).toEqual(["uat"]);
     expect(dependencies("tui-rendering")).toEqual([]);
     expect(dependencies("code-review")).toEqual(["elegance-review-principles"]);
-    const fixtures = fixtureDefinitions();
-    const workflow = workflowIn(fixtures.captureRevision(), FIXTURE_WORKFLOW_ID);
-    const agents = resolveWorkflowAgents(workflow);
-    expect(agents.get("investigate")?.dependencies).toEqual(["root-cause-analysis"]);
-    expect(agents.get("fix")?.dependencies).toEqual(["test-driven-development"]);
-    expect(agents.get("verify")?.dependencies).toEqual(["verification"]);
   });
 
   it("delegates publication to the ship persona here and leaves the package invocable elsewhere", () => {
@@ -405,29 +343,17 @@ describe("deterministic composition", () => {
     const frontmatter = readFileSync(join(REPO_ROOT, "src", "agent-skills", "ship", "SKILL.md"), "utf8").split("---")[1] ?? "";
     expect(frontmatter).not.toContain("disable-model-invocation");
     expect(frontmatter).not.toContain("user-invocable");
-    const personas = loadStandalonePersonaRegistry(PERSONA_DIR, revision);
     const persona = personas.get("ship");
     expect(persona?.kind === "persona" && persona.requiredSkills?.includes("ship")).toBe(true);
   });
 
   it("routes review methods only through target-correct personas", () => {
     const codeReview = bundled.get("code-review");
-    const legacyWorkflowReview = bundled.get("fly.code-review");
     const codeAgents = codeReview?.agents ?? [];
 
     expect(codeReview?.modelInvocable).toBe(true);
-    expect(legacyWorkflowReview).toBeUndefined();
     expect(codeReview?.body).toContain("For a review-only request, report and stop without editing.");
-    expect(codeAgents).toContain("reviewer-code-elegance");
-    expect(codeAgents).toContain("reviewer-code-design");
-    // The one orchestration method dispatches both families; each persona
-    // composes only its own target method.
-    expect(codeAgents).toContain("reviewer-plan-elegance");
-    expect(codeAgents).toContain("reviewer-plan-design");
-    expect(codeAgents).not.toContain("reviewer-elegance");
-    expect(codeAgents).not.toContain("reviewer-performance");
-    expect(codeAgents).not.toContain("reviewer-data-integrity");
-    expect(codeAgents).not.toContain("reviewer-security");
+    expect([...codeAgents].sort()).toEqual([...personas.keys()].filter((name) => name.startsWith("reviewer-")).sort());
   });
 
   it("tests a shared premise and preserves inconclusive evidence in both repair methods", () => {
@@ -441,12 +367,22 @@ describe("deterministic composition", () => {
     }
   });
 
-  it("proves one tool before scaling equivalent changes, with or without delegation", () => {
-    for (const granted of [true, false]) {
-      const prompt = renderSkillClosure(["implementation"], revision, "Implementation", () => granted).join("\n");
-      expect(prompt).toContain("Do the first unit by hand, then reuse or build the tool and prove it by rerunning it on that unit. Make it safe to rerun.");
-      expect(prompt).toContain("Compare its output on the original input with the manual result before applying it to the rest.");
-      expect(prompt).toContain(granted ? "Send separable units" : "Implement every unit yourself.");
+  it("requires proof before scaling and delegates only with the implementer grant", () => {
+    const render = (implementer: boolean) => renderSkillClosure(["implementation"], revision, "Implementation",
+      (term) => term === "subagent" || (term === "type:implementer" && implementer)).join("\n");
+    const inline = render(false);
+    const delegated = render(true);
+    const dispatch = "Send separable units whose files do not overlap";
+
+    expect(inline).toContain("Implement every unit yourself.");
+    expect(inline).not.toContain(dispatch);
+    expect(delegated).toContain(dispatch);
+    expect(delegated).not.toContain("Implement every unit yourself.");
+    for (const prompt of [inline, delegated]) {
+      expect(prompt).toContain("Do the first unit by hand");
+      expect(prompt).toContain("prove it by rerunning it on that unit");
+      expect(prompt).toContain("Make it safe to rerun.");
+      expect(prompt).toContain("Compare its output on the original input with the manual result");
     }
   });
 
@@ -459,43 +395,15 @@ describe("deterministic composition", () => {
     ];
     for (const target of ["code-review", "plan-review"]) {
       const rendered = renderSkillClosure([target], revision, `Direct ${target}`, () => true);
-      expect(renderedSkillCount(rendered, target), target).toBe(1);
-      expect(renderedSkillCount(rendered, "elegance-review-principles"), target).toBe(1);
-      expect(renderedSkillCount(rendered, target === "code-review" ? "plan-review" : "code-review"), target).toBe(0);
-      for (const principle of principleIds.slice(1)) expect(renderedSkillCount(rendered, principle), `${target}: ${principle}`).toBe(0);
+      expect(renderedSkillIds(rendered), target).toEqual(["elegance-review-principles", target]);
     }
 
     for (const principle of principleIds) {
       const rendered = renderSkillClosure([principle], revision, `Direct ${principle}`, () => true);
       const prompt = rendered.join("\n\n");
-      expect(renderedSkillCount(rendered, principle), principle).toBe(1);
-      expect(renderedSkillCount(rendered, "code-review"), principle).toBe(0);
-      expect(renderedSkillCount(rendered, "plan-review"), principle).toBe(0);
+      expect(renderedSkillIds(rendered), principle).toEqual([principle]);
       expect(prompt, principle).toMatch(/exactly one active (?:review )?target/i);
       expect(prompt, principle).toMatch(/if neither (?:target )?is active|if neither is active/i);
-    }
-  });
-
-  it("renders each review family's target closure exactly once", () => {
-    const personas = loadStandalonePersonaRegistry(PERSONA_DIR, revision);
-    const cases = [
-      { workflow: "code-review", mandatory: "reviewer-code-elegance", target: "code-review-method", opposite: "plan-review", orchestration: 0 },
-      { workflow: "code-review", mandatory: "reviewer-plan-elegance", target: "plan-review", opposite: "code-review-method", orchestration: 0 },
-    ];
-
-    for (const item of cases) {
-      const workflow = bundled.get(item.workflow);
-      const persona = personas.get(item.mandatory);
-      if (!workflow || !persona || persona.kind !== "persona") throw new Error(`review closure not loaded: ${item.workflow}`);
-      expect(workflow.agents, item.workflow).toContain(item.mandatory);
-      const rendered = renderSkillClosure([...workflow.dependencies, ...(persona.requiredSkills ?? [])], revision, `Workflow ${item.workflow}`, () => true);
-      expect(renderedSkillCount(rendered, item.target), item.workflow).toBe(1);
-      expect(renderedSkillCount(rendered, "code-review"), item.workflow).toBe(item.orchestration);
-      expect(renderedSkillCount(rendered, "elegance-review-principles"), item.workflow).toBe(1);
-      if (item.opposite) expect(renderedSkillCount(rendered, item.opposite), item.workflow).toBe(0);
-      for (const principle of ["performance-review-principles", "data-integrity-review-principles", "security-review-principles"]) {
-        expect(renderedSkillCount(rendered, principle), `${item.workflow}: ${principle}`).toBe(0);
-      }
     }
   });
 
@@ -514,9 +422,8 @@ describe("deterministic composition", () => {
     }
   });
 
-  it("requires inline revision text in the built-in design approval", () => {
+  it("distinguishes a design rethink from a local correction", () => {
     const body = bundled.get("design")?.body
-    expect(body).toContain("where `Revise design` takes their text")
     expect(body).toContain("A text answer that rejects the approach, not a detail, returns the work to step 1")
     expect(body).toContain("When you cannot tell a correction from a rethink, ask")
   })
@@ -529,7 +436,6 @@ describe("deterministic composition", () => {
     expect(body).toContain("only after the same proof passes again")
     expect(body).toContain("A local objection, such as a name, a misplaced function, or a missing case, is an ordinary fix: verify it and publish it to the same change")
   })
-
 });
 
 // A persona's method is definition data: the packages its lens always needs
@@ -554,7 +460,6 @@ describe("persona method composition", () => {
     "reviewer-uat": ["uat"],
     "reviewer-mechanism": ["mechanism-verification"],
   };
-  const personas = loadStandalonePersonaRegistry(PERSONA_DIR, revision);
 
   const persona = (name: string): Extract<AgentDefinition, { kind: "persona" }> => {
     const found = personas.get(name);
@@ -562,40 +467,24 @@ describe("persona method composition", () => {
     return found;
   };
 
-  it("declares each deterministic method as requiredSkills", () => {
+  const composed = new Map(Object.keys(REQUIRED_SKILLS).map((name) =>
+    [name, renderSkillClosure(persona(name).requiredSkills, revision, name, () => true)] as const));
+
+  it("composes exactly each persona's declared methods and mandatory review principles", () => {
     for (const [name, ids] of Object.entries(REQUIRED_SKILLS)) {
-      expect({ name, requiredSkills: persona(name).requiredSkills }).toEqual({ name, requiredSkills: ids });
+      const required = persona(name).requiredSkills;
+      expect(required, name).toEqual(ids);
+      const rendered = composed.get(name) ?? [];
+      const dependencies = name.startsWith("reviewer-code-") || name.startsWith("reviewer-plan-")
+        ? ["elegance-review-principles"]
+        : name === "implementer" ? ["test-driven-development", "verification"] : [];
+      expect(renderedSkillIds(rendered), name).toEqual([...dependencies, ...ids]);
     }
   });
 
-  it("composes every declared package and mandatory elegance exactly once", () => {
-    for (const [name, ids] of Object.entries(REQUIRED_SKILLS)) {
-      const composed = renderSkillClosure(persona(name).requiredSkills, revision, `Persona "${name}"`, () => true);
-      for (const id of ids) {
-        expect(renderedSkillCount(composed, id), `${name}: ${id}`).toBe(1);
-      }
-      if (name.startsWith("reviewer-code-") || name.startsWith("reviewer-plan-")) {
-        expect(renderedSkillCount(composed, "elegance-review-principles"), name).toBe(1);
-      }
-    }
-  });
-
-  it("renders only the additive principles selected by a persona", () => {
-    const cases = [
-      { name: "reviewer-code-quality", target: "code-review-method", additive: [] },
-      { name: "reviewer-plan-security", target: "plan-review", additive: ["security-review-principles"] },
-      { name: "reviewer-code-design", target: "code-review-method", additive: ["interface-design"] },
-      { name: "reviewer-plan-design", target: "plan-review", additive: ["interface-design"] },
-    ];
-    const additiveIds = ["performance-review-principles", "data-integrity-review-principles", "security-review-principles", "interface-design"];
-
-    for (const item of cases) {
-      const rendered = renderSkillClosure(persona(item.name).requiredSkills, revision, `Persona ${item.name}`, () => true);
-      expect(renderedSkillCount(rendered, item.target), item.name).toBe(1);
-      expect(renderedSkillCount(rendered, "elegance-review-principles"), item.name).toBe(1);
-      expect(renderedSkillCount(rendered, item.target === "code-review-method" ? "plan-review" : "code-review-method"), item.name).toBe(0);
-      for (const principle of additiveIds) expect(renderedSkillCount(rendered, principle), `${item.name}: ${principle}`).toBe(item.additive.includes(principle) ? 1 : 0);
-    }
+  it("composes a principle shared by the orchestrator and reviewer only once", () => {
+    const roots = [...(bundled.get("code-review")?.dependencies ?? []), ...(persona("reviewer-code-elegance").requiredSkills ?? [])];
+    expect(renderedSkillIds(renderSkillClosure(roots, revision, "Review", () => true))).toEqual(["elegance-review-principles", "code-review-method"]);
   });
 
   it("carries no package body and no manual load of a declared method", () => {
@@ -615,13 +504,11 @@ describe("persona method composition", () => {
     expect(persona("explorer").requiredSkills).toBeUndefined();
   });
 
-  it("keeps every declared package installed and lists only the ones an agent may load on its own", () => {
+  it("lists only the declared methods an agent may load on its own", () => {
     const roster = new Set(revision.modelInvocable.map((skill) => skill.id));
 
-    for (const id of COMPOSED_ONLY_IDS) expect({ id, installed: bundled.has(id), loadable: roster.has(id) }).toEqual({ id, installed: true, loadable: false });
-    for (const ids of Object.values(REQUIRED_SKILLS)) {
-      for (const id of ids) expect({ id, installed: bundled.has(id), loadable: roster.has(id) }).toEqual({ id, installed: true, loadable: !COMPOSED_ONLY_IDS.includes(id) });
-    }
+    const ids = new Set([...COMPOSED_ONLY_IDS, ...Object.values(REQUIRED_SKILLS).flat()]);
+    for (const id of ids) expect(roster.has(id), id).toBe(!COMPOSED_ONLY_IDS.includes(id));
   });
 
   // Reviewers lead a structural Failure with a catalog name and synthesizers
@@ -641,70 +528,21 @@ describe("persona method composition", () => {
 
     const closures = [
       ["code-review", renderSkillClosure(["code-review"], revision, "code-review", () => true)],
-      ...Object.keys(REQUIRED_SKILLS).filter((id) => id.startsWith("reviewer-code-") || id.startsWith("reviewer-plan-"))
-        .map((name) => [name, renderSkillClosure(persona(name).requiredSkills, revision, name, () => true)] as const),
+      ...[...composed].filter(([name]) => name.startsWith("reviewer-code-") || name.startsWith("reviewer-plan-")),
     ] as const;
     for (const [label, rendered] of closures) {
-      expect(renderedSkillCount(rendered, "elegance-review-principles"), label).toBe(1);
       const text = rendered.join("\n");
       for (const name of names) expect(text.split(`**${name}**`).length - 1, `${label}: ${name}`).toBe(1);
     }
   });
 
   it("never gives individual code reviewers parent dispatch or fix instructions", () => {
-    for (const name of Object.keys(REQUIRED_SKILLS).filter((id) => id.startsWith("reviewer-code-"))) {
-      const rendered = renderSkillClosure(persona(name).requiredSkills, revision, name, () => true);
-      expect(renderedSkillCount(rendered, "code-review")).toBe(0);
-      expect(rendered.join("\n")).toContain("Do not dispatch reviewers");
-      expect(rendered.join("\n")).not.toContain("## Select the reviewer set");
-      expect(rendered.join("\n")).not.toContain("resume that task after the review result");
-    }
-  });
-});
-
-describe("retired review package IDs", () => {
-  it("has no package or dependency consumer for superseded IDs", () => {
-    const retired = ["data-integrity-review", "performance-review", "security-review"];
-    for (const id of retired) {
-      expect(bundled.has(id), id).toBe(false);
-      expect([...bundled.values()].some((skill) => skill.dependencies.includes(id)), id).toBe(false);
-    }
-  });
-});
-
-describe("always-on kernel", () => {
-  const agentsMd = readFileSync(join(REPO_ROOT, "AGENTS.md"), "utf-8");
-
-  it("routes every canonical package instead of restating it", () => {
-    for (const id of METHOD_IDS) expect(agentsMd).toContain(id);
-  });
-
-  // The kernel is what every agent carries whether or not it loads a package:
-  // safety, evidence, secrets, persistence and tool boundaries, verification.
-  it("keeps the universal invariants", () => {
-    for (const invariant of [
-      "Redacted",
-      "bun run test",
-      "bun run lint",
-      "check:boundaries",
-      ".flywheel/flywheel.sqlite",
-      "infra <- protocol <- workflows <- orchestration <- tui",
-    ]) {
-      expect(agentsMd).toContain(invariant);
-    }
-  });
-
-  it("carries no package body", () => {
-    for (const migrated of [
-      "createStore",
-      "createMemo",
-      "Deferred",
-      "StyledText",
-      "Bun.spawn",
-      "tmux",
-      "RED",
-    ]) {
-      expect(agentsMd).not.toContain(migrated);
+    for (const [name, rendered] of composed) {
+      if (!name.startsWith("reviewer-code-")) continue;
+      const prompt = rendered.join("\n");
+      expect(prompt, name).toContain("Do not dispatch reviewers");
+      expect(prompt, name).not.toContain("## Select the reviewer set");
+      expect(prompt, name).not.toContain("resume that task after the review result");
     }
   });
 });

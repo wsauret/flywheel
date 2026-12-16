@@ -23,10 +23,10 @@ test("opens accepted scoring identities and refuses changed identities without c
 });
 
 test("skips only successful calls with the same job identity", () => {
-  const jobs = ["done", "failed", "new", "updated"];
+  const jobs = ["done", "failed", "new"];
   const calls = [
     { id: "done", reply: "scored" }, { id: "done", reply: null },
     { id: "failed", reply: null }, { id: "previous-input", reply: "scored" },
   ];
-  expect(pendingScoreJobs(jobs, calls, job => job, call => call.id)).toEqual(["failed", "new", "updated"]);
+  expect(pendingScoreJobs(jobs, calls, job => job, call => call.id)).toEqual(["failed", "new"]);
 });

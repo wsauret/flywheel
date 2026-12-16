@@ -48,18 +48,6 @@ function memoryStore(initial: ReturnType<CapacityWakeStore["capacityWakes"]> = [
 }
 
 describe("the account's capacity wakes", () => {
-  test("wake a project an earlier service left at once when it is due, and the others at their time", async () => {
-    const clock = manualClock()
-    const woken: string[] = []
-    const wakes = createCapacityWakes({ lane: "installed", store: memoryStore([{ projectRoot: "/overdue", at: NOW - 1 }, { projectRoot: "/later", at: NOW + 60_000 }]), wake: async (root) => { woken.push(root); return DONE }, clock })
-    wakes.start()
-    await clock.advance(0)
-    expect(woken).toEqual(["/overdue"])
-    await clock.advance(60_000)
-    expect(woken).toEqual(["/overdue", "/later"])
-    wakes.dispose()
-  })
-
   test("hold each reported time in the store before the report resolves, refuse a time the store refused, retire a project that reports none, and wake again at once after the executor that held the waits ended", async () => {
     const clock = manualClock()
     const store = memoryStore()
@@ -81,25 +69,27 @@ describe("the account's capacity wakes", () => {
     refusing.dispose()
   })
 
-  test("wake the project again at the time of a wait the last wake left for later, and keep the earliest owed time in the store", async () => {
+  test("restore overdue and future wakes, then wake again for a remaining wait without replacing the earliest stored time", async () => {
     const clock = manualClock()
-    const store = memoryStore([{ projectRoot: "/project", at: NOW }])
-    const woken: number[] = []
+    const store = memoryStore([{ projectRoot: "/overdue", at: NOW - 1 }, { projectRoot: "/later", at: NOW + 60_000 }])
+    const woken: string[] = []
     const wakes = createCapacityWakes({
       lane: "installed", store, clock,
-      wake: async () => {
-        woken.push(clock.now())
-        return { owed: false, next: woken.length === 1 ? NOW + 60_000 : null }
+      wake: async (root) => {
+        woken.push(root)
+        return root === "/later" && woken.length === 2 ? { owed: false, next: NOW + 120_000 } : DONE
       },
     })
     wakes.start()
     await clock.advance(0)
-    expect(woken).toEqual([NOW])
+    expect(woken).toEqual(["/overdue"])
+    await clock.advance(60_000)
+    expect(woken).toEqual(["/overdue", "/later"])
     await clock.advance(59_999)
-    expect(woken).toEqual([NOW])
+    expect(woken).toEqual(["/overdue", "/later"])
     await clock.advance(1)
-    expect(woken).toEqual([NOW, NOW + 60_000])
-    expect([...store.rows]).toEqual([["/project", NOW]])
+    expect(woken).toEqual(["/overdue", "/later", "/later"])
+    expect([...store.rows]).toEqual([["/overdue", NOW - 1], ["/later", NOW + 60_000]])
     wakes.dispose()
   })
 

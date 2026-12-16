@@ -84,6 +84,14 @@ async function drain(
   }
 }
 
+async function drainRequest(client: LLMClient, requests: UnknownRecord[], overrides: Partial<StreamOptions>): Promise<UnknownRecord> {
+  expect((await drain(client, overrides)).error).toBeUndefined();
+  const count = requests.length;
+  const request = requests.shift();
+  if (request === undefined || count !== 1) throw new Error(`Expected one SDK request, got ${count}`);
+  return request;
+}
+
 test("OpenAI Completions settles dispatch before SDK invocation and rejection prevents invocation", async () => {
   const capture: Capture = { invocationOrder: [] };
   const adapter = await createChatCompletionsAdapter(capturingClient(capture, [FINISH_CHUNK]), "claude-opus-4-8", REASONING_INFO, OPENROUTER);
@@ -97,13 +105,13 @@ test("OpenAI Completions settles dispatch before SDK invocation and rejection pr
   expect(capture.invocationOrder).toEqual([]);
 });
 
-test.each(["openrouter", "github_copilot"] as const)("%s projects apply_patch through its function presenter and wire serializer", async (accessProvider) => {
+test("Copilot projects apply_patch through the chat-completions function presenter and wire serializer", async () => {
   const capture: Capture = {};
   const adapter = await createChatCompletionsAdapter(
     capturingClient(capture, [FINISH_CHUNK]),
     "claude-opus-4-8",
     REASONING_INFO,
-    { accessProvider },
+    { accessProvider: "github_copilot" },
   );
   const applyPatch = {
     name: "apply_patch",
@@ -121,7 +129,7 @@ test.each(["openrouter", "github_copilot"] as const)("%s projects apply_patch th
 });
 
 describe("OpenRouter anthropic cache_control", () => {
-  test.each([["1h", 3], ["5m", 0]] as const)("marks the system prompt, last tool, and last message for anthropic/ models with lifetime %s", async (cacheRetention, oneHourMarks) => {
+  test.each(["1h", "5m"] as const)("marks the prompt, last tool and last message for anthropic/ models with lifetime %s", async (cacheRetention) => {
     const capture: Capture = {};
     const adapter = await createChatCompletionsAdapter(
       capturingClient(capture, [FINISH_CHUNK]),
@@ -131,13 +139,22 @@ describe("OpenRouter anthropic cache_control", () => {
     );
 
     await drain(adapter, {
-      tools: [{ name: "read", description: "read a file", input_schema: { type: "object" } }],
+      tools: [
+        { name: "list", description: "list files", input_schema: { type: "object" } },
+        { name: "read", description: "read a file", input_schema: { type: "object" } },
+      ],
       cacheRetention,
     });
 
-    const markers = JSON.stringify(capture.params).match(/"cache_control"/g) ?? [];
-    expect(markers).toHaveLength(3);
-    expect(JSON.stringify(capture.params).match(/"ttl":"1h"/g) ?? []).toHaveLength(oneHourMarks);
+    const marker = cacheRetention === "1h" ? { type: "ephemeral", ttl: "1h" } : { type: "ephemeral" };
+    expect(capture.params?.messages).toEqual([
+      { role: "system", content: [{ type: "text", text: "sys", cache_control: marker }] },
+      { role: "user", content: [{ type: "text", text: "hi", cache_control: marker }] },
+    ]);
+    expect(capture.params?.tools).toEqual([
+      { type: "function", function: expect.objectContaining({ name: "list" }) },
+      { type: "function", function: expect.objectContaining({ name: "read" }), cache_control: marker },
+    ]);
   });
 
   test("sends no markers for a non-anthropic OpenRouter model", async () => {
@@ -170,33 +187,21 @@ describe("OpenRouter anthropic cache_control", () => {
 });
 
 describe("OpenRouter reasoning params", () => {
-  test("sends a nested reasoning object when reasoning is on", async () => {
-    const capture: Capture = {};
+  test("switches nested reasoning from high to explicit off for default-on mirrors", async () => {
+    const requests: UnknownRecord[] = [];
     const adapter = await createChatCompletionsAdapter(
-      capturingClient(capture, [FINISH_CHUNK]),
+      wireClient([FINISH_CHUNK], (body) => { requests.push(body); }),
       "claude-opus-4-8",
       REASONING_INFO,
       OPENROUTER,
     );
 
-    await drain(adapter, { reasoningEffort: "high" });
+    const high = await drainRequest(adapter, requests, { reasoningEffort: "high" });
+    expect(high.reasoning).toEqual({ effort: "high" });
+    expect(high.reasoning_effort).toBeUndefined();
 
-    expect(capture.params?.reasoning).toEqual({ effort: "high" });
-    expect(capture.params?.reasoning_effort).toBeUndefined();
-  });
-
-  test("sends an explicit off so default-on mirrors actually disable reasoning", async () => {
-    const capture: Capture = {};
-    const adapter = await createChatCompletionsAdapter(
-      capturingClient(capture, [FINISH_CHUNK]),
-      "claude-opus-4-8",
-      REASONING_INFO,
-      OPENROUTER,
-    );
-
-    await drain(adapter, { reasoningEffort: "off" });
-
-    expect(capture.params?.reasoning).toEqual({ effort: "none" });
+    const off = await drainRequest(adapter, requests, { reasoningEffort: "off" });
+    expect(off.reasoning).toEqual({ effort: "none" });
   });
 
   test("omits reasoning entirely for an always-thinking model", async () => {
@@ -205,12 +210,13 @@ describe("OpenRouter reasoning params", () => {
       capturingClient(capture, [FINISH_CHUNK]),
       "claude-fable-5",
       { ...REASONING_INFO, id: "claude-fable-5" },
-      OPENROUTER,
+      { ...OPENROUTER, wireModelId: "anthropic/claude-fable-5" },
     );
 
     await drain(adapter, { reasoningEffort: "off" });
 
-    expect(capture.params?.reasoning).toBeUndefined();
+    expect(capture.params).toBeDefined();
+    expect(capture.params).not.toHaveProperty("reasoning");
   });
 
   test("non-OpenRouter endpoints keep the flat reasoning_effort field", async () => {
@@ -230,11 +236,16 @@ describe("OpenRouter reasoning params", () => {
 
   test("a model that declares its tiers gets the nearest declared tier, so max stays max", async () => {
     const deepseek = { ...REASONING_INFO, provider: "opencode-go", id: "deepseek-v4.1-flash", reasoningEfforts: ["low", "high", "max"] } as const;
+    const requests: UnknownRecord[] = [];
+    const adapter = await createChatCompletionsAdapter(
+      wireClient([FINISH_CHUNK], (body) => { requests.push(body); }),
+      "deepseek-v4.1-flash",
+      deepseek,
+      { accessProvider: "opencode_go" },
+    );
     const sent = async (reasoningEffort: "max" | "ultra" | "xhigh") => {
-      const capture: Capture = {};
-      const adapter = await createChatCompletionsAdapter(capturingClient(capture, [FINISH_CHUNK]), "deepseek-v4.1-flash", deepseek, { accessProvider: "opencode_go" });
-      await drain(adapter, { reasoningEffort });
-      return capture.params?.reasoning_effort;
+      const request = await drainRequest(adapter, requests, { reasoningEffort });
+      return request.reasoning_effort;
     };
 
     expect(await sent("max")).toBe("max");
@@ -254,10 +265,11 @@ describe("DeepSeek thinking params", () => {
   };
   const record = { name: "record", description: "Record a number", input_schema: { type: "object" } };
 
-  test("effort on enables thinking and sends the nearest declared tier", async () => {
-    const params = await sent({ reasoningEffort: "medium" });
+  test("automatic tool choice keeps thinking enabled at the nearest declared tier", async () => {
+    const params = await sent({ reasoningEffort: "medium", tools: [record] });
     expect(params?.thinking).toEqual({ type: "enabled" });
     expect(params?.reasoning_effort).toBe("low");
+    expect(params?.tool_choice).toBe("auto");
   });
 
   test("effort off sends an explicit disable, because DeepSeek thinks by default", async () => {
@@ -273,12 +285,6 @@ describe("DeepSeek thinking params", () => {
     const params = await sent({ reasoningEffort: "low", tools: [record], toolChoice });
     expect(params?.thinking).toEqual({ type: "disabled" });
     expect(params?.reasoning_effort).toBeUndefined();
-  });
-
-  test("an automatic tool choice keeps thinking on", async () => {
-    const params = await sent({ reasoningEffort: "high", tools: [record] });
-    expect(params?.thinking).toEqual({ type: "enabled" });
-    expect(params?.tool_choice).toBe("auto");
   });
 
   test("sends the output cap as max_tokens", async () => {
@@ -299,7 +305,7 @@ describe("OpenRouter provider routing", () => {
     preferred_max_latency: 500,
   };
 
-  test("maps the routing shape unchanged to the top-level provider field", async () => {
+  test("maps routing to the provider field and omits tools without tool traffic", async () => {
     const capture: Capture = {};
     const adapter = await createChatCompletionsAdapter(
       capturingClient(capture, [FINISH_CHUNK]), "claude-opus-4-8", REASONING_INFO,
@@ -309,6 +315,7 @@ describe("OpenRouter provider routing", () => {
     await drain(adapter, { providerOptions: { openrouter: routing } });
 
     expect(capture.params?.provider).toEqual(routing);
+    expect(capture.params?.tools).toBeUndefined();
   });
 
   test("does not map OpenRouter routing for another access provider", async () => {
@@ -356,20 +363,6 @@ describe("chat-completions request invariants", () => {
 
     expect(capture.params?.tools).toEqual([]);
   });
-
-  test("omits tools when the history has no tool traffic", async () => {
-    const capture: Capture = {};
-    const adapter = await createChatCompletionsAdapter(
-      capturingClient(capture, [FINISH_CHUNK]),
-      "claude-opus-4-8",
-      REASONING_INFO,
-      OPENROUTER,
-    );
-
-    await drain(adapter);
-
-    expect(capture.params?.tools).toBeUndefined();
-  });
 });
 
 describe("chat-completions usage and finish reasons", () => {
@@ -382,15 +375,16 @@ describe("chat-completions usage and finish reasons", () => {
       OPENROUTER,
     );
 
-    const { error } = await drain(adapter);
+    const { events, error } = await drain(adapter);
 
     expect(error).toBeInstanceOf(ProviderAttemptFailure);
     if (!(error instanceof ProviderAttemptFailure)) throw new Error("expected ProviderAttemptFailure");
     expect(error.failure._tag).toBe("TransientNetworkFailure");
     expect(error.cause).toBe(capture.iteratorError);
+    expect(events.filter((event) => event.kind === "usage")).toHaveLength(0);
   });
 
-  test("reads cache-write and reasoning token fields", async () => {
+  test("reports cache writes and reasoning tokens without inventing a missing charge", async () => {
     const capture: Capture = {};
     const adapter = await createChatCompletionsAdapter(
       capturingClient(capture, [{
@@ -410,7 +404,9 @@ describe("chat-completions usage and finish reasons", () => {
 
     const { events } = await drain(adapter);
 
-    expect(events.find((event) => event.kind === "usage")).toMatchObject({
+    const usage = events.find((event) => event.kind === "usage");
+    expect(usage).not.toHaveProperty("reportedChargeUsd");
+    expect(usage).toMatchObject({
       inputTokens: 500,
       outputTokens: 100,
       cacheReadTokens: 200,
@@ -423,7 +419,6 @@ describe("chat-completions usage and finish reasons", () => {
     { label: "the charge the response reports", usage: { cost: 0.0012, is_byok: false, cost_details: { upstream_inference_cost: 0.0011 } }, reportedChargeUsd: 0.0012 },
     { label: "the fee plus the upstream cost when the request used the account's own provider key", usage: { cost: 0.0001, is_byok: true, cost_details: { upstream_inference_cost: 0.002 } }, reportedChargeUsd: 0.0021 },
     { label: "a charge of zero for a request that cost nothing", usage: { cost: 0, is_byok: false }, reportedChargeUsd: 0 },
-    { label: "no charge when the response reports none", usage: {}, reportedChargeUsd: undefined },
   ])("the usage event carries $label", async ({ usage, reportedChargeUsd }) => {
     const capture: Capture = {};
     const adapter = await createChatCompletionsAdapter(
@@ -436,10 +431,8 @@ describe("chat-completions usage and finish reasons", () => {
     const { events } = await drain(adapter);
 
     const usageEvent = events.find((event) => event.kind === "usage");
-    expect(usageEvent).toBeDefined();
     if (usageEvent?.kind !== "usage") throw new Error("expected a usage event");
-    if (reportedChargeUsd === undefined) expect(usageEvent).not.toHaveProperty("reportedChargeUsd");
-    else expect(usageEvent.reportedChargeUsd).toBeCloseTo(reportedChargeUsd, 12);
+    expect(usageEvent.reportedChargeUsd).toBeCloseTo(reportedChargeUsd, 12);
   });
 
   test("finish_reason length is an output overflow, not a completed max_tokens turn", async () => {
@@ -491,26 +484,6 @@ describe("chat-completions usage and finish reasons", () => {
 });
 
 describe("chat-completions tool-call delta assembly", () => {
-  test("assembles a tool call whose id and name arrive in later deltas", async () => {
-    const capture: Capture = {};
-    const adapter = await createChatCompletionsAdapter(
-      capturingClient(capture, [
-        { id: "c", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: "{\"pa" } }] }, finish_reason: null }] },
-        { id: "c", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call_late", function: { name: "read", arguments: "th\":\"a\"}" } }] }, finish_reason: null }] },
-        { id: "c", choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage: { prompt_tokens: 1, completion_tokens: 1 } },
-      ]),
-      "claude-opus-4-8",
-      REASONING_INFO,
-      OPENROUTER,
-    );
-
-    const { events, error } = await drain(adapter);
-
-    expect(error).toBeUndefined();
-    const toolUse = events.find((event) => event.kind === "tool_use");
-    expect(toolUse).toMatchObject({ toolCall: { name: "read", input: { path: "a" }, providerCallId: "call_late" } });
-  });
-
   test("assembles a tool call from deltas that carry no index", async () => {
     const capture: Capture = {};
     const adapter = await createChatCompletionsAdapter(

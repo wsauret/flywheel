@@ -459,13 +459,14 @@ describe("flywheel serve", () => {
   test.each([
     ["hands its stale registration to launchd parks", "park", SERVE_EXIT.parked],
     ["cannot learn whether a registration reload is in flight exits to be restarted", "ask-again", SERVE_EXIT.restart],
-  ] as const)("a start that %s before it takes the start lock or listens", async (_name, decision, expected) => {
+  ] as const)("a start that %s without listening or counting a failed start", async (_name, decision, expected) => {
     // This start never binds a socket, so the platform's temporary directory
     // serves regardless of its length.
     temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), "fw-serve-stale-"))
     const accountHome = path.join(temporaryRoot, "home")
     const userDataRoot = path.join(accountHome, ".flywheel")
     fs.mkdirSync(userDataRoot, { recursive: true })
+    await countStart(userDataRoot)
     const output: string[] = []
     const write = spyOn(process.stdout, "write").mockImplementation((chunk) => { output.push(String(chunk)); return true })
     const launcher = parkedLauncher()
@@ -482,26 +483,7 @@ describe("flywheel serve", () => {
     expect(output.join("")).not.toContain("serve.listening")
     expect(fs.existsSync(accountServeStartLockPath(userDataRoot, lane))).toBe(false)
     expect(fs.existsSync(accountServeRecordPath(userDataRoot, lane))).toBe(false)
-  })
-
-  test("a start that a registration handoff parks takes its count back", async () => {
-    temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), "fw-serve-handoff-"))
-    const accountHome = path.join(temporaryRoot, "home")
-    const userDataRoot = path.join(accountHome, ".flywheel")
-    fs.mkdirSync(userDataRoot, { recursive: true })
-    for (const decision of ["park", "ask-again"] as const) {
-      await countStart(userDataRoot)
-      const exitCode = await runServe([], { executionCwd: temporaryRoot, projectRoot: temporaryRoot, accountHome, userDataRoot }, unusedLauncher(), createPersistentProcessManager(), false, {
-        registrationRefresh: () => ({
-          atStart: async () => decision,
-          afterListening: async () => {},
-          atBuildTick: async () => false,
-          startedByManager: () => true,
-        }),
-      })
-      expect(exitCode).toBe(decision === "park" ? SERVE_EXIT.parked : SERVE_EXIT.restart)
-      expect(JSON.parse(startRecordText(userDataRoot))).toEqual({ version: 2 })
-    }
+    expect(JSON.parse(startRecordText(userDataRoot))).toEqual({ version: 2 })
   })
 
   test("a start that another process's port keeps from listening names the port and takes its count back; any other failure stays counted", async () => {

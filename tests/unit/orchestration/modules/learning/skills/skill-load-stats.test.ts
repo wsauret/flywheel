@@ -65,24 +65,19 @@ afterEach(() => {
 });
 
 describe("collectSkillLoadStats", () => {
-  it("counts loads per skill and keeps the newest timestamp", async () => {
+  it("counts only valid skill loads and keeps the newest timestamp across sessions", async () => {
     const stats = await collectSkillLoadStats(reader([
-      toolInput({ action: "load", skill_id: "tui-scroll-regressions" }, { timestamp: 100 }),
       toolInput({ action: "load", skill_id: "tui-scroll-regressions" }, { timestamp: 300, sessionId: "s-2" }),
+      toolInput({ action: "load", skill_id: "tui-scroll-regressions" }, { timestamp: 100 }),
       toolInput({ action: "load", skill_id: "planning" }, { timestamp: 200 }),
-    ]));
-    expect(stats.get("tui-scroll-regressions")).toEqual({ loads: 2, lastLoadedAt: 300 });
-    expect(stats.get("planning")).toEqual({ loads: 1, lastLoadedAt: 200 });
-  });
-
-  it("ignores non-load actions, other tools, and malformed inputs", async () => {
-    const stats = await collectSkillLoadStats(reader([
       toolInput({ action: "list" }),
       toolInput({ action: "resource", skill_id: "planning", path: "references/x.md" }),
       toolInput({ action: "load" }),
       stored("tool.input.completed", { toolUseId: "u", toolName: "bash", input: { action: "load", skill_id: "planning" } }),
     ]));
-    expect(stats.size).toBe(0);
+    expect(stats.size).toBe(2);
+    expect(stats.get("tui-scroll-regressions")).toEqual({ loads: 2, lastLoadedAt: 300 });
+    expect(stats.get("planning")).toEqual({ loads: 1, lastLoadedAt: 200 });
   });
 });
 
@@ -178,39 +173,7 @@ describe("incremental skill load stats", () => {
     await expect(collectSkillLoadStats(store)).rejects.toThrow("duplicate skill ids");
   });
 
-  it("writes one replaceable snapshot and later refreshes fold only the tail", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "flywheel-skill-load-snapshot-"));
-    tempDirs.push(dir);
-    const store = createSqliteEventStore(join(dir, "events.sqlite"));
-    const events = asAsyncEventWriter(store);
-    const writer = createSessionFactWriter({ sessionId: "skill-pruner", writer: events });
-    const appendLoad = (skillId: string, timestamp: number): void => {
-      store.append({
-        aggregateId: "session:s-1",
-        type: "tool.input.completed",
-        version: 1,
-        timestamp,
-        actor: "agent",
-        sessionId: "s-1",
-        payload: { toolUseId: `use-${timestamp}`, toolName: "skill", input: { action: "load", skill_id: skillId } },
-      });
-    };
-
-    try {
-      appendLoad("planning", 100);
-      appendLoad("planning", 200);
-      expect((await refreshSkillLoadStatsSnapshot(asAsyncEventReadSurface(store), writer, events)).get("planning")?.loads).toBe(2);
-
-      appendLoad("planning", 300);
-      expect((await refreshSkillLoadStatsSnapshot(asAsyncEventReadSurface(store), writer, events)).get("planning")?.loads).toBe(3);
-      expect(store.read({ aggregateId: "session:skill-pruner", types: ["skill.loads.snapshotted"] })).toHaveLength(1);
-    } finally {
-      writer.dispose();
-      store.close();
-    }
-  });
-
-  it("counts 20,000 loads exactly, folds a 2,000-load tail, and reads the latest snapshot cold after a reopen", async () => {
+  it("reopens a 20,000-load snapshot, folds a 2,000-load tail and replaces the snapshot", async () => {
     const dir = mkdtempSync(join(tmpdir(), "flywheel-skill-load-volume-"));
     tempDirs.push(dir);
     const file = join(dir, "events.sqlite");
@@ -221,7 +184,7 @@ describe("incremental skill load stats", () => {
       appendLoads(store, 0, 20_000);
       const surface = asAsyncEventReadSurface(store);
       expect((await collectSkillLoadStats(surface)).get("planning")).toEqual({ loads: 20_000, lastLoadedAt: 20_000 });
-      await refreshSkillLoadStatsSnapshot(surface, writer, events);
+      expect((await refreshSkillLoadStatsSnapshot(surface, writer, events)).get("planning")?.loads).toBe(20_000);
       appendLoads(store, 20_000, 2_000);
       expect((await collectSkillLoadStats(surface)).get("planning")).toEqual({ loads: 22_000, lastLoadedAt: 22_000 });
     } finally {
@@ -231,6 +194,8 @@ describe("incremental skill load stats", () => {
 
     // A reopened store has a new read surface, so no in-process projection survives.
     const reopened = createSqliteEventStore(file);
+    const reopenedEvents = asAsyncEventWriter(reopened);
+    const reopenedWriter = createSessionFactWriter({ sessionId: "skill-pruner", writer: reopenedEvents });
     try {
       const surface = asAsyncEventReadSurface(reopened);
       const readAfter: number[] = [];
@@ -243,7 +208,10 @@ describe("incremental skill load stats", () => {
       };
       expect((await collectSkillLoadStats(cold)).get("planning")).toEqual({ loads: 22_000, lastLoadedAt: 22_000 });
       expect(readAfter[0]).toBeGreaterThanOrEqual(20_000);
+      expect((await refreshSkillLoadStatsSnapshot(surface, reopenedWriter, reopenedEvents)).get("planning")?.loads).toBe(22_000);
+      expect(reopened.read({ aggregateId: "session:skill-pruner", types: ["skill.loads.snapshotted"] })).toHaveLength(1);
     } finally {
+      reopenedWriter.dispose();
       reopened.close();
     }
   });

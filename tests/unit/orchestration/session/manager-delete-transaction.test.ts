@@ -78,22 +78,7 @@ describe("SessionManager deletion finalization atomicity", () => {
     expect((await mgr.listMetadata()).sessions.find((session) => session.id === id)).toBeUndefined()
   })
 
-  it("leaves no workflow aggregate when deleting a chat session", async () => {
-    const baseDir = makeTmpDir()
-    const mgr = createSessionManager(makeDeps(baseDir))
-    const id = await mgr.createChat({ name: "Chat" })
-
-    await finalizeTestSessionDeletion(mgr, id)
-
-    const verify = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
-    try {
-      expect(verify.read({ aggregateId: `workflow:${id}` })).toEqual([])
-    } finally {
-      verify.close()
-    }
-  })
-
-  it("listMetadata never lists a deleted session, even when a later metadata fact lands before the next list", async () => {
+  it("deleting a chat leaves no workflow aggregate or stale catalog row after a later metadata update", async () => {
     const baseDir = makeTmpDir()
     const mgr = createSessionManager(makeDeps(baseDir))
     const doomed = await mgr.createChat({ name: "Doomed" })
@@ -102,6 +87,12 @@ describe("SessionManager deletion finalization atomicity", () => {
     await mgr.listMetadata()
 
     await finalizeTestSessionDeletion(mgr, doomed)
+    const verify = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    try {
+      expect(verify.read({ aggregateId: `workflow:${doomed}` })).toEqual([])
+    } finally {
+      verify.close()
+    }
     // A sibling metadata fact whose apply() advances the projection past the
     // tombstone's position. If the delete bypassed the store's projection, the
     // tombstone would be skipped forever and the ghost row would persist.

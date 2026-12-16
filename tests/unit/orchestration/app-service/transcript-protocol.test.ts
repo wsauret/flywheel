@@ -24,7 +24,7 @@ async function openExistingTree(options: Parameters<typeof tryOpenConversationTr
 }
 import { hydrateDerivedOutputRange, hydrateDerivedOutputBlockBody } from "../../../../src/orchestration/app-service/projections/output/transcript-queries.js"
 import { indexOutputBlocks } from "../../../../src/orchestration/session/conversation/transcript/branch-history-builder.js"
-import type { HydratedOutputGroupChildren, HydratedOutputGroupChildrenBatch } from "../../../../src/protocol/transcript/transcript-protocol-types.js"
+import type { HydratedOutputGroupChildrenBatch } from "../../../../src/protocol/transcript/transcript-protocol-types.js"
 import { workflowControlInitializedEvent } from "../../workflows/vm/_workflow-control-fixtures.js"
 import { historicalSessionCreatedFacts } from "../../../fixtures/tolerant-reprojection-fixtures.js"
 import { testSessionDetailProjection } from "../../../helpers/session-detail-projection.js"
@@ -61,15 +61,18 @@ function chatEntry(overrides: Partial<ChatSessionEntry> = {}): ChatSessionEntry 
 }
 
 describe("bounded output history protocol", () => {
-  it("serves ordered user images only through lazy body reads, not range codecs", async () => {
+  it("rejects legacy range fields and serves ordered images only through lazy body reads", async () => {
     const images = [{ mediaType: "image/png", data: "aGk=" }, { mediaType: "image/jpeg", data: "Ynll" }]
     const block = { kind: "userMessage" as const, id: "u1", content: "[Image #1] [Image #2]", timestamp: 1, pending: false, injected: false, images }
     const history = { ...indexOutputBlocks([block]), consistencyToken: "sequence:v1" }
     const range = await hydrateDerivedOutputRange(history, { anchor: { kind: "tail" }, maxBlocks: 1, maxBytes: 1024 })
     if (range.kind !== "ok") throw new Error("expected image range")
     expect(range.blocks).toEqual([{ kind: "userMessage", id: "u1", content: block.content, timestamp: 1, pending: false, injected: false, imageCount: 2 }])
-    expect(Schema.decodeUnknownSync(HydratedOutputRangeSchema)(range, { onExcessProperty: "error" })).toEqual(range)
-    expect(() => Schema.decodeUnknownSync(HydratedOutputRangeSchema)({ ...range, blocks: [block] }, { onExcessProperty: "error" })).toThrow()
+    const decodeRange = Schema.decodeUnknownSync(HydratedOutputRangeSchema, { onExcessProperty: "error" })
+    expect(decodeRange(range)).toEqual(range)
+    expect(() => decodeRange({ ...range, blocks: [block] })).toThrow()
+    expect(() => decodeRange({ ...range, generation: null })).toThrow()
+    expect(() => decodeRange({ ...range, heightEstimates: [] })).toThrow()
     const body = await hydrateDerivedOutputBlockBody(history, { blockId: "userMessage:u1" })
     expect(body).toEqual({ blockId: "userMessage:u1", images })
     expect(Schema.decodeUnknownSync(HydratedOutputBlockBodySchema)(body, { onExcessProperty: "error" })).toEqual(body)
@@ -77,6 +80,7 @@ describe("bounded output history protocol", () => {
     expect(missing).toEqual({ blockId: "userMessage:retired", missing: true })
     expect(Schema.decodeUnknownSync(HydratedOutputBlockBodySchema)(missing, { onExcessProperty: "error" })).toEqual(missing)
   })
+
   it("session_metadata unknown-older-version output-history reports session.created@1 and @2 unavailable", async () => {
     const { store, dir } = temporaryStore("flywheel-historical-output-")
     store.appendBatch(historicalSessionCreatedFacts("legacy-output"))
@@ -88,101 +92,41 @@ describe("bounded output history protocol", () => {
     await projection.dispose()
   })
 
-  it("rejects step anchors at the protocol schema boundary", () => {
-    expect(() => Schema.decodeUnknownSync(OutputRangeRequestSchema)({
-      anchor: { kind: "step", stepId: "step-1" },
-      maxBlocks: 1,
-      maxRows: 1,
-      maxBytes: 1,
-    }, { onExcessProperty: "error" })).toThrow()
+  it("rejects obsolete step and ambiguous block anchors on otherwise valid range requests", () => {
+    const decode = Schema.decodeUnknownSync(OutputRangeRequestSchema, { onExcessProperty: "error" })
+    const request = { maxBlocks: 1, maxBytes: 1 }
+    expect(decode({ ...request, anchor: { kind: "tail" } }).anchor).toEqual({ kind: "tail" })
+    expect(() => decode({ ...request, anchor: { kind: "step", stepId: "step-1" } })).toThrow()
+    expect(() => decode({ ...request, anchor: { kind: "block", blockId: "text:text-1" } })).toThrow()
   })
 
-  it("rejects ambiguous block range anchors at the protocol schema boundary", () => {
-    expect(() => Schema.decodeUnknownSync(OutputRangeRequestSchema)({
-      anchor: { kind: "block", blockId: "text:text-1" },
-      maxBlocks: 1,
-      maxRows: 1,
-      maxBytes: 1,
-    }, { onExcessProperty: "error" })).toThrow()
-  })
-
-  it("preserves semantic result actions on hydrated group children", () => {
-    const payload: HydratedOutputGroupChildrenBatch = {
-      groups: [{
-        groupBlockId: "agentGroup:a1",
-        totalChildren: 1,
-        contentBytes: 1,
-        children: [{
-          kind: "tool",
-          id: "skill-1",
-          name: "skill_manage",
-          presentation: { name: "Save Skill", detail: "example" },
-          status: "completed",
-          resultAction: "created",
-          timestamp: 1,
-        }],
-      }],
-      contentBytes: 1,
-    }
-
-    expect(Schema.decodeUnknownSync(HydratedOutputGroupChildrenBatchSchema)(payload)).toEqual(payload)
-  })
-
-  it("preserves mutation artifacts on hydrated group children", async () => {
+  it("preserves result actions, mutation evidence and continuation across a batch of group children", async () => {
     const { buildMutationDiffEvidence } = await import("../../../../src/infra/substrate/file-mutations/mutation-diff-evidence.js")
     const mutationEvidence = await buildMutationDiffEvidence({
       version: 1, files: [{ path: ".flywheel/memory/project.md", change: "modified", unifiedDiff: "--- a\n+++ b\n@@ -1 +1 @@\n-old\n+new" }], omissions: [],
     }, "memory-1", async () => {})
-    const payload: HydratedOutputGroupChildren = {
-      groupBlockId: "agentGroup:a1",
-      totalChildren: 1,
-      contentBytes: 1,
-      children: [{
-        kind: "tool",
-        id: "memory-1",
-        name: "memory",
-        presentation: { name: "Add Memory", detail: "Prefers tabs" },
-        status: "completed",
-        mutationEvidence,
-        timestamp: 1,
-      }],
+    const batch: HydratedOutputGroupChildrenBatch = {
+      groups: [
+        { groupBlockId: "agentGroup:a1", totalChildren: 3, contentBytes: 2, children: [
+          { kind: "tool", id: "skill-1", name: "skill_manage", presentation: { name: "Save Skill", detail: "example" }, status: "completed", resultAction: "created", timestamp: 1 },
+          { kind: "tool", id: "memory-1", name: "memory", presentation: { name: "Add Memory", detail: "Prefers tabs" }, status: "completed", mutationEvidence, timestamp: 2 },
+        ] },
+        { groupBlockId: "agentGroup:code-1", totalChildren: 0, contentBytes: 0, children: [] },
+      ],
+      contentBytes: 2,
+      nextCursor: { groupBlockId: "agentGroup:a1", childIndex: 2 },
     }
-
-    const batch = { groups: [payload], contentBytes: payload.contentBytes }
-    expect(Schema.decodeUnknownSync(HydratedOutputGroupChildrenBatchSchema)(batch)).toEqual(batch)
+    const wire = Schema.encodeUnknownSync(HydratedOutputGroupChildrenBatchSchema)(batch)
+    expect(Schema.decodeUnknownSync(HydratedOutputGroupChildrenBatchSchema)(wire)).toEqual(batch)
   })
 
-  it("round-trips batched mixed-container children and bounds visible parent ids", () => {
-    const child = { kind: "tool" as const, id: "read-1", name: "read", presentation: { name: "Read", detail: "a.ts" }, status: "completed" as const, timestamp: 1 }
-    const payload = { groups: [
-      { groupBlockId: "agentGroup:subagent-1", totalChildren: 1, contentBytes: 1, children: [child] },
-      { groupBlockId: "agentGroup:code-1", totalChildren: 0, contentBytes: 0, children: [] },
-    ], contentBytes: 1, nextCursor: { groupBlockId: "agentGroup:subagent-1", childIndex: 1 } }
-    expect(Schema.decodeUnknownSync(HydratedOutputGroupChildrenBatchSchema)(payload)).toEqual(payload)
-    expect(() => Schema.decodeUnknownSync(OutputGroupChildrenRequestSchema)({ groupBlockIds: [], maxBytes: 1 })).toThrow()
-    expect(() => Schema.decodeUnknownSync(OutputGroupChildrenRequestSchema)({ groupBlockIds: Array.from({ length: 101 }, (_, i) => `agentGroup:${i}`), maxBytes: 1 })).toThrow()
-  })
-
-  it("rejects removed generation and server-provided height estimates at the protocol schema boundary", () => {
-    const window = { startBlockIndex: null, endBlockIndex: null, hasBefore: false, hasAfter: false, contentBytes: 0 }
-    expect(() => Schema.decodeUnknownSync(HydratedOutputRangeSchema)({
-      kind: "ok",
-      consistencyToken: null,
-      anchor: { kind: "tail" },
-      window,
-      heightEstimates: [],
-      blocks: [],
-      streamingToolText: {},
-    }, { onExcessProperty: "error" })).toThrow()
-    expect(() => Schema.decodeUnknownSync(HydratedOutputRangeSchema)({
-      kind: "ok",
-      consistencyToken: null,
-      generation: null,
-      anchor: { kind: "tail" },
-      window,
-      blocks: [],
-      streamingToolText: {},
-    }, { onExcessProperty: "error" })).toThrow()
+  it("accepts one to 100 visible parents per group request", () => {
+    const decode = Schema.decodeUnknownSync(OutputGroupChildrenRequestSchema)
+    const groupBlockIds = Array.from({ length: 100 }, (_, i) => `agentGroup:${i}`)
+    expect(() => decode({ groupBlockIds: [], maxBytes: 1 })).toThrow()
+    expect(decode({ groupBlockIds: ["agentGroup:0"], maxBytes: 1 }).groupBlockIds).toEqual(["agentGroup:0"])
+    expect(decode({ groupBlockIds, maxBytes: 1 }).groupBlockIds).toEqual(groupBlockIds)
+    expect(() => decode({ groupBlockIds: [...groupBlockIds, "agentGroup:100"], maxBytes: 1 })).toThrow()
   })
 
   it("omits disclosed source with byte metadata but keeps inline source on the row", async () => {
@@ -316,10 +260,8 @@ describe("bounded output history protocol", () => {
     expect(history.totalBlocks).toBe(2)
     expect(history.visibleMessageCount).toBe(2)
     expect(history.range.consistencyToken).toMatch(/^chat-tree:v2:[a-f0-9]{24}$/)
-    expect(history.range.consistencyToken).not.toContain("output-history")
 
     const range = await projection.outputRange("durable-chat", { anchor: { kind: "tail" }, maxBlocks: 10, maxBytes: 1024 * 1024 })
-    expect(range.kind).toBe("ok")
     if (range.kind !== "ok") throw new Error("expected derived chat range")
     if (history.range.kind !== "ok") throw new Error("expected derived chat window")
     expect(range.consistencyToken).toBe(history.range.consistencyToken)
@@ -337,8 +279,7 @@ describe("bounded output history protocol", () => {
     const refreshed = await projection.outputRange("durable-chat", { anchor: { kind: "tail" }, maxBlocks: 10, maxBytes: 1024 * 1024 })
     if (refreshed.kind !== "ok") throw new Error("expected refreshed chat range")
     expect(refreshed.consistencyToken).not.toBe(range.consistencyToken)
-    expect(refreshed.blocks.at(-1)).toMatchObject({ kind: "userMessage", id: refreshedTip })
-    expect(refreshed.blocks.at(-1)).toMatchObject({ kind: "userMessage", content: "new durable fact" })
+    expect(refreshed.blocks.at(-1)).toMatchObject({ kind: "userMessage", id: refreshedTip, content: "new durable fact" })
     expect(conversationReads).toBe(2)
     await projection.dispose()
   })
@@ -404,23 +345,39 @@ describe("bounded output history protocol", () => {
     expect(await projection.outputRange("durable-workflow", request)).toMatchObject({ kind: "unavailable", unavailable: { title: "A workflow has no transcript" } })
   })
 
-  it("active outputRange reads the live in-memory tail", async () => {
-    const projection = detailProjection({
-      sessionStore: { get: () => chatEntry({ outputBlocks: () => [textBlock(0), textBlock(1), textBlock(2, "live-tail")], visibleMessageCountSuffix: 3 }) },
-    })
+  it("serves an empty uncatalogued chat, then its live tail and cursor window even over budget", async () => {
+    const blocks: AnyBlock[] = []
+    const entry = chatEntry({ outputBlocks: () => blocks })
+    const projection = detailProjection({ sessionStore: { get: () => entry } })
+    const tail = { anchor: { kind: "tail" }, maxBlocks: 2, maxBytes: 1024 * 1024 } as const
+    try {
+      const empty = await projection.outputWindow("live-chat", tail)
+      expect(empty.range.kind).toBe("ok")
+      expect(empty.totalBlocks).toBe(0)
+      const emptyRange = await projection.outputRange("live-chat", tail)
+      if (emptyRange.kind !== "ok") throw new Error("expected empty live range")
+      expect(emptyRange.blocks).toEqual([])
 
-    const history = await projection.outputWindow("live-chat", { anchor: { kind: "tail" }, maxBlocks: 2, maxBytes: 1024 * 1024 })
-    expect(history.range.consistencyToken).toBe("output-empty:v1:runtime:0")
-    expect(history.totalBlocks).toBe(3)
-    expect(history.visibleMessageCount).toBe(3)
-    expect(history.range.window.startBlockIndex).toBe(1)
-    expect(history.range.window.endBlockIndex).toBe(2)
+      blocks.push(textBlock(0), textBlock(1), textBlock(2, "live-tail"))
+      entry.visibleMessageCountSuffix = blocks.length
+      const anchored = await projection.outputRange("live-chat", { anchor: { kind: "beforeBlock", blockId: "text:text-2" }, maxBlocks: 3, maxBytes: 1 })
+      if (anchored.kind !== "ok") throw new Error("expected cursor-inclusive live range")
+      expect(anchored.consistencyToken).toBe("output-empty:v1:runtime:0")
+      expect(anchored.blocks.map((block) => block.kind === "text" ? block.id : "")).toEqual(["text-1", "text-2"])
 
-    const range = await projection.outputRange("live-chat", { anchor: { kind: "tail" }, maxBlocks: 2, maxBytes: 1024 * 1024 })
-    expect(range.kind).toBe("ok")
-    if (range.kind !== "ok") throw new Error("expected live range")
-    expect(range.consistencyToken).toBe("output-empty:v1:runtime:0")
-    expect(range.blocks.map((block) => block.kind === "text" ? block.content : "")).toEqual(["content-1", "live-tail"])
+      const history = await projection.outputWindow("live-chat", tail)
+      expect(history.range.consistencyToken).toBe("output-empty:v1:runtime:0")
+      expect(history.totalBlocks).toBe(3)
+      expect(history.visibleMessageCount).toBe(3)
+      expect(history.range.window.startBlockIndex).toBe(1)
+      expect(history.range.window.endBlockIndex).toBe(2)
+
+      const range = await projection.outputRange("live-chat", tail)
+      if (range.kind !== "ok") throw new Error("expected live range")
+      expect(range.consistencyToken).toBe("output-empty:v1:runtime:0")
+      expect(range.blocks.map((block) => block.kind === "text" ? block.content : "")).toEqual(["content-1", "live-tail"])
+
+    } finally { await projection.dispose() }
   })
 
   it("joins a durable prefix to an unflushed runtime tail and resolves its identity anchor", async () => {
@@ -502,19 +459,6 @@ describe("bounded output history protocol", () => {
     await projection.dispose()
   })
 
-  it("a freshly created session (live entry, no catalog metadata) serves an empty view, not unavailable", async () => {
-    const projection = detailProjection({ sessionStore: { get: () => chatEntry({ outputBlocks: () => [] }) } })
-
-    const history = await projection.outputWindow("fresh-chat", { anchor: { kind: "tail" }, maxBlocks: 10, maxBytes: 1024 * 1024 })
-    expect(history.range.kind).toBe("ok")
-    expect(history.totalBlocks).toBe(0)
-
-    const range = await projection.outputRange("fresh-chat", { anchor: { kind: "tail" }, maxBlocks: 10, maxBytes: 1024 * 1024 })
-    expect(range.kind).toBe("ok")
-    if (range.kind !== "ok") throw new Error("expected empty live range")
-    expect(range.blocks).toEqual([])
-  })
-
   it("a session with neither a live entry nor catalog metadata is unavailable", async () => {
     const projection = detailProjection()
 
@@ -524,25 +468,6 @@ describe("bounded output history protocol", () => {
     const range = await projection.outputRange("gone-chat", { anchor: { kind: "tail" }, maxBlocks: 10, maxBytes: 1024 * 1024 })
     expect(range.kind).toBe("unavailable")
   })
-
-  it("active cursor-inclusive outputRange preserves the two-block anchor window even when it exceeds the byte budget", async () => {
-    const projection = detailProjection({ sessionStore: { get: () => chatEntry({ outputBlocks: () => [textBlock(0), textBlock(1, "large"), textBlock(2)] }) } })
-
-    const range = await projection.outputRange("live-chat", { anchor: { kind: "beforeBlock", blockId: "text:text-2" }, maxBlocks: 3, maxBytes: 1 })
-    expect(range.kind).toBe("ok")
-    if (range.kind !== "ok") throw new Error("expected live range")
-    expect(range.consistencyToken).toBe("output-empty:v1:runtime:0")
-    expect(range.blocks.map((block) => block.kind === "text" ? block.id : "")).toEqual(["text-1", "text-2"])
-  })
-
-  it("visible message count is unchanged when content is appended to an existing message", () => {
-    const initial = indexOutputBlocks([textBlock(1, "part")])
-    const appended = indexOutputBlocks([textBlock(1, "part two")])
-
-    expect(initial.visibleMessageCount).toBe(1)
-    expect(appended.visibleMessageCount).toBe(initial.visibleMessageCount)
-  })
-
 })
 
 const openStores: { readonly store: LocalSqliteEventStore; readonly dir: string }[] = []

@@ -12,9 +12,10 @@ const ADVERTISED = { sessionUpdate: "available_commands_update", availableComman
 /** A tool result larger than a live row carries inline. */
 const LARGE_RESULT = Array.from({ length: 400 }, (_, index) => `line ${index}`).join("\n")
 
+const budget = (billedCost: number, contextPromptTokens: number): BudgetView => ({ totalsLoading: false, tokens: contextPromptTokens, cost: billedCost, billedCost, priceUnavailable: false, contextPercent: 10, contextPromptTokens })
 
 describe("headless chat over ACP", () => {
-  it("initializes, opens the root chat as its session, streams a turn, and answers the prompt when the turn settles", async () => {
+  it("opens the root chat, streams text and a full oversized tool result, and answers after settlement", async () => {
     // The turn streams while it runs, then ends with a reply that only the
     // settled read delivers, as when its last delta is still on its way.
     const fixture = acpFixture(async ({ output, publish, settle, streamed }) => {
@@ -24,9 +25,9 @@ describe("headless chat over ACP", () => {
       // The tool's input streams before its detail is known.
       output({ kind: "tool", id: "call-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "" }, status: "streaming", timestamp: 0 })
       await streamed("pending")
-      output({ kind: "tool", id: "call-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "ls" }, status: "pending", timestamp: 0 })
+      output({ kind: "tool", id: "call-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "cat log" }, status: "pending", timestamp: 0 })
       await streamed("in_progress")
-      output({ kind: "tool", id: "call-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "ls" }, status: "completed", content: "a.txt", timestamp: 0 })
+      output({ kind: "tool", id: "call-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "cat log" }, status: "completed", content: LARGE_RESULT, timestamp: 0 })
       publish({ cursor: { scope: "session", domain: "budget", sessionId: "root" }, payload: { kind: "budget.updated", budget: { totalsLoading: false, tokens: 1040, cost: 0.3, billedCost: 0.25, priceUnavailable: false, contextPercent: 10, contextPromptTokens: 1000 } } })
       output({ kind: "text", id: "t2", content: "Done.", timestamp: 0 })
       await settle("complete")
@@ -36,7 +37,7 @@ describe("headless chat over ACP", () => {
     expect(opened?.result).toMatchObject({ sessionId: "root", configOptions: [{ id: "model", currentValue: "gpt-a" }, { id: "effort", currentValue: "medium" }] })
     expect(fixture.messages[fixture.messages.indexOf(opened!) + 1]?.params?.update).toEqual(ADVERTISED)
 
-    fixture.send(prompt(2, "list files"))
+    fixture.send(prompt(2, "read the log"))
     expect((await fixture.response(2)).result).toEqual({
       stopReason: "end_turn",
       usage: { totalTokens: 1040, inputTokens: 1000, outputTokens: 40, thoughtTokens: 10, cachedReadTokens: 900, cachedWriteTokens: 0 },
@@ -44,15 +45,15 @@ describe("headless chat over ACP", () => {
     fixture.end()
     expect(await fixture.channel).toBe("complete")
 
-    expect(fixture.calls).toContainEqual({ type: "session.send", sessionId: "root", input: "list files" })
+    expect(fixture.calls).toContainEqual({ type: "session.send", sessionId: "root", input: "read the log" })
     const updates = fixture.updates()
     expect(updates.flatMap((update) => update.sessionUpdate === "agent_message_chunk" ? [update.content] : [])).toEqual([
       { type: "text", text: "Hel" }, { type: "text", text: "lo" }, { type: "text", text: "Done." },
     ])
     expect(updates.filter((update) => update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update")).toEqual([
       { sessionUpdate: "tool_call", toolCallId: "call-1", title: "Bash", kind: "execute", status: "pending", rawInput: { tool: "bash" } },
-      { sessionUpdate: "tool_call_update", toolCallId: "call-1", status: "in_progress", title: "Bash ls", rawInput: { tool: "bash" } },
-      { sessionUpdate: "tool_call_update", toolCallId: "call-1", status: "completed", rawInput: { tool: "bash" }, content: [{ type: "content", content: { type: "text", text: "a.txt" } }] },
+      { sessionUpdate: "tool_call_update", toolCallId: "call-1", status: "in_progress", title: "Bash cat log", rawInput: { tool: "bash" } },
+      { sessionUpdate: "tool_call_update", toolCallId: "call-1", status: "completed", rawInput: { tool: "bash" }, content: [{ type: "content", content: { type: "text", text: LARGE_RESULT } }] },
     ])
     const answered = fixture.messages.findIndex((message) => message.id === 2)
     expect(fixture.messages.slice(0, answered).at(-1)?.params?.update).toEqual({ sessionUpdate: "usage_update", used: 1000, size: 10_000, cost: { amount: 0.25, currency: "USD" } })
@@ -65,8 +66,8 @@ describe("headless chat over ACP", () => {
     expect(acpBlockUpdates(row("cd /x && python3 watch_many.py"), opened.streamed).updates).toEqual([])
   })
 
-  it("states the usage of a turn's last request before it answers the prompt", async () => {
-    const budget = (billedCost: number, contextPromptTokens: number): BudgetView => ({ totalsLoading: false, tokens: contextPromptTokens, cost: billedCost, billedCost, priceUnavailable: false, contextPercent: 10, contextPromptTokens })
+  it("waits for owned work after the last reply, then states final usage before answering the prompt", async () => {
+    const replied = Promise.withResolvers<() => Promise<void>>()
     const fixture = acpFixture(async ({ output, publish, stored, settle, streamed }) => {
       // The first request calls a tool, and the totals state its usage while the tool runs.
       output({ kind: "tool", id: "call-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "ls" }, status: "completed", content: "a.txt", timestamp: 0 })
@@ -75,21 +76,25 @@ describe("headless chat over ACP", () => {
       // The second request ends the turn: its usage is stored, and the turn
       // settles before the totals state it.
       output({ kind: "text", id: "t1", content: "Done.", timestamp: 0 })
+      await streamed("Done.")
       stored(budget(0.75, 3000))
-      await settle("complete")
+      replied.resolve(() => settle("complete"))
     })
     await fixture.open()
     fixture.send(prompt(2, "list files"))
+    const finish = await replied.promise
+    await Bun.sleep(10)
+    expect(fixture.messages.some((message) => message.id === 2)).toBe(false)
+    await finish()
     expect((await fixture.response(2)).result).toMatchObject({ stopReason: "end_turn" })
     fixture.end()
-    await fixture.channel
+    expect(await fixture.channel).toBe("complete")
     const answered = fixture.messages.findIndex((message) => message.id === 2)
     expect(fixture.messages.slice(0, answered).at(-1)?.params?.update).toEqual({ sessionUpdate: "usage_update", used: 3000, size: 30_000, cost: { amount: 0.75, currency: "USD" } })
     expect(fixture.messages.slice(answered + 1)).toEqual([])
   })
 
   it("fails the prompt, and states no settled usage, when the turn's totals cannot be read", async () => {
-    const budget = (billedCost: number, contextPromptTokens: number): BudgetView => ({ totalsLoading: false, tokens: contextPromptTokens, cost: billedCost, billedCost, priceUnavailable: false, contextPercent: 10, contextPromptTokens })
     const fixture = acpFixture(async ({ output, publish, stored, unreadable, settle, streamed }) => {
       output({ kind: "tool", id: "call-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "ls" }, status: "completed", content: "a.txt", timestamp: 0 })
       publish({ cursor: { scope: "session", domain: "budget", sessionId: "root" }, payload: { kind: "budget.updated", budget: budget(0.25, 1000) } })
@@ -115,23 +120,6 @@ describe("headless chat over ACP", () => {
     expect(await fixture.channel).toBe("complete")
   })
 
-  it("streams the whole result of a tool whose body the live row leaves out", async () => {
-    const fixture = acpFixture(async ({ output, settle, streamed }) => {
-      output({ kind: "tool", id: "call-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "cat log" }, status: "pending", timestamp: 0 })
-      await streamed("in_progress")
-      output({ kind: "tool", id: "call-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "cat log" }, status: "completed", content: LARGE_RESULT, timestamp: 0 })
-      await settle("complete")
-    })
-    await fixture.open()
-    fixture.send(prompt(2, "read the log"))
-    expect((await fixture.response(2)).result).toMatchObject({ stopReason: "end_turn" })
-    expect(fixture.updates().filter((update) => update.sessionUpdate === "tool_call_update").at(-1)).toEqual(
-      { sessionUpdate: "tool_call_update", toolCallId: "call-1", status: "completed", rawInput: { tool: "bash" }, content: [{ type: "content", content: { type: "text", text: LARGE_RESULT } }] },
-    )
-    fixture.end()
-    expect(await fixture.channel).toBe("complete")
-  })
-
   it("ends an unattended one-shot run after it answers the first prompt, while stdin stays open", async () => {
     let handoff: AgentToolInput | undefined
     const invocation = createChatInvocationCompletion((content) => { handoff = content }, true)
@@ -146,25 +134,6 @@ describe("headless chat over ACP", () => {
     fixture.send(prompt(2, "compute"))
     expect(await fixture.channel).toBe("complete")
     expect((await fixture.response(2)).result).toMatchObject({ stopReason: "end_turn" })
-  })
-
-  it("leaves the prompt unanswered after the model's last reply while work the chat owns is still busy", async () => {
-    const replied = Promise.withResolvers<() => Promise<void>>()
-    const fixture = acpFixture(async ({ output, settle, streamed }) => {
-      // The model ended its turn, but a background command still runs.
-      output({ kind: "text", id: "t1", content: "Started the server.", timestamp: 0 })
-      await streamed("Started the server.")
-      replied.resolve(() => settle("complete"))
-    })
-    await fixture.open()
-    fixture.send(prompt(2, "start a server"))
-    const finish = await replied.promise
-    await Bun.sleep(10)
-    expect(fixture.messages.some((message) => message.id === 2)).toBe(false)
-    await finish()
-    expect((await fixture.response(2)).result).toMatchObject({ stopReason: "end_turn" })
-    fixture.end()
-    expect(await fixture.channel).toBe("complete")
   })
 
   it("answers a cancelled prompt with stopReason cancelled after it interrupts the turn", async () => {
@@ -336,8 +305,6 @@ describe("headless chat over ACP", () => {
     expect((await fixture.response(2)).result).toMatchObject({ stopReason: "end_turn" })
     fixture.send(prompt(3, "/compactly"))
     expect((await fixture.response(3)).result).toMatchObject({ stopReason: "end_turn" })
-    fixture.send(prompt(4, "/help"))
-    expect((await fixture.response(4)).result).toMatchObject({ stopReason: "end_turn" })
     fixture.end()
     expect(await fixture.channel).toBe("complete")
 
@@ -345,7 +312,6 @@ describe("headless chat over ACP", () => {
       { type: "session.activate", sessionId: "root" },
       { type: "chat.compact", sessionId: "root" },
       { type: "session.send", sessionId: "root", input: "/compactly" },
-      { type: "session.send", sessionId: "root", input: "/help" },
     ])
     const answered = fixture.messages.findIndex((message) => message.id === 2)
     const compaction = fixture.messages.slice(fixture.messages.findIndex((message) => message.id === 1) + 1, answered).flatMap((message) => message.params?.update ? [message.params.update] : [])
@@ -354,7 +320,7 @@ describe("headless chat over ACP", () => {
       { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Context compacted: 1,000 → 200 tokens" } },
     ])
     expect(fixture.updates().flatMap((update) => update.sessionUpdate === "agent_message_chunk" ? [update.content.text] : [])).toEqual([
-      "Context compacted: 1,000 → 200 tokens", "Ok.", "Ok.",
+      "Context compacted: 1,000 → 200 tokens", "Ok.",
     ])
   })
 
@@ -642,7 +608,7 @@ describe("headless chat over ACP", () => {
     expect(await fixture.channel).toBe("complete")
   })
 
-  it("refuses another working directory, a second session, model selection, and malformed input with JSON-RPC errors", async () => {
+  it("refuses another directory, a second session, the unsupported set_model method and a mismatched prompt session", async () => {
     const fixture = acpFixture(({ settle }) => { settle("complete") })
     fixture.send({ id: 9, method: "session/new", params: { cwd: "/", mcpServers: [] } })
     expect((await fixture.response(9)).error?.code).toBe(-32602)

@@ -196,7 +196,8 @@ describe("release scroll diagnostics", () => {
     const missing = "scroll.growing: no application text receipt during the continuous burst"
     expect(observe().failures).toContain(missing)
     expect(observe(3001).failures).toContain(missing)
-    expect(observe(2200).failures).toEqual([])
-    expect(observe(2200).metrics["scroll.growing.receivedTextSamples"]).toBe(1)
+    const received = observe(2200)
+    expect(received.failures).toEqual([])
+    expect(received.metrics["scroll.growing.receivedTextSamples"]).toBe(1)
   })
 })

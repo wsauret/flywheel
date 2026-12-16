@@ -1,20 +1,19 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 
 import type { GrepMatch, GrepResult } from "../../../../../../src/orchestration/agent-runtime/tools/files/ripgrep.js";
 import { formatContentOutput, searchDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/search/search.js";
 import type { RankOptions } from "../../../../../../src/orchestration/agent-runtime/tools/search/search-ranking.js";
-import type { RuntimeToolInput } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
+import { temporaryDirectories } from "../../../../../helpers/directories.js";
 import { makeContext } from "../_fixtures.js";
 
-function asString(content: string | unknown): string {
+function asString(content: unknown): string {
   if (typeof content !== "string") throw new Error("expected string content");
   return content;
 }
 
-function grepResult(matches: GrepMatch[], over?: Partial<GrepResult>): GrepResult {
+function grepResult(matches: GrepMatch[]): GrepResult {
   const files = new Set(matches.map((m) => m.path)).size;
   return {
     matches,
@@ -23,7 +22,6 @@ function grepResult(matches: GrepMatch[], over?: Partial<GrepResult>): GrepResul
     filesSearched: files,
     filesSkipped: 0,
     traversalIssues: 0,
-    ...over,
   };
 }
 
@@ -31,149 +29,61 @@ const RANK_ON: RankOptions = { rankingEnabled: true, preferTests: false };
 const RANK_OFF: RankOptions = { rankingEnabled: false, preferTests: false };
 
 describe("search ranking", () => {
-  let tmpDir: string;
+  const tempDir = temporaryDirectories();
 
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-tools-search-ranking-"));
-  });
-
-  afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
-  /** Writes each file under the search root with its content. */
-  function write(files: { readonly [file: string]: string }): void {
-    for (const [file, content] of Object.entries(files)) {
-      fs.mkdirSync(path.dirname(path.join(tmpDir, file)), { recursive: true });
-      fs.writeFileSync(path.join(tmpDir, file), content);
-    }
-  }
-
-  async function matchingFiles(input: RuntimeToolInput): Promise<string> {
-    return asString((await searchDefinition.execute({ pattern: "target", ...input }, makeContext({ executionCwd: tmpDir }))).content);
-  }
-
-  // Ranking is ON by default (benchmark gate passed). Content cases drive the
-  // content formatter the executor composes with rankingEnabled: true; the
-  // matching_files cases search real files, which always rank.
   describe("ranking-on content output", () => {
-    it("orders the definition before the usage in content mode", () => {
+    it("puts source before equal-tier test definitions without suppressing a demoted import", () => {
       const matches: GrepMatch[] = [
-        { path: "src/b.ts", lineNumber: 4, line: "target()" },
-        { path: "src/a.ts", lineNumber: 1, line: "export function target() {}" },
-      ];
-      const out = formatContentOutput(matches, grepResult(matches), makeContext({ executionCwd: tmpDir }), 200, 0, RANK_ON);
-      const content = asString(out.content);
-      const defIdx = content.indexOf("export function target");
-      const useIdx = content.indexOf("target()");
-      expect(defIdx).toBeGreaterThan(-1);
-      expect(defIdx).toBeLessThan(useIdx);
-      expect(content).toContain("*1|export function target");
-    });
-
-    it("keeps a demoted import line visible (not suppressed)", () => {
-      const matches: GrepMatch[] = [
+        { path: "tests/x.test.ts", lineNumber: 1, line: "export function target() {}" },
         { path: "src/a.ts", lineNumber: 2, line: "import { target } from \"./x\"" },
         { path: "src/a.ts", lineNumber: 5, line: "export function target() {}" },
       ];
-      const out = formatContentOutput(matches, grepResult(matches), makeContext({ executionCwd: tmpDir }), 200, 0, RANK_ON);
+      const out = formatContentOutput(matches, grepResult(matches), makeContext(), 200, 0, RANK_ON);
       const content = asString(out.content);
-      expect(content).toContain("import { target }");
-      expect(content).toContain("export function target");
-      // Same-file matches merge into one block in ascending line order, so the
-      // import (line 2) renders before the definition (line 5); ranking still
-      // decides which matches survive selection and which file leads.
-      expect(content.indexOf("import { target")).toBeLessThan(content.indexOf("export function target"));
-      expect(content.split("# src/a.ts").length - 1).toBe(1);
-    });
-
-    it("soft-weights source above test in content and matching_files modes", async () => {
-      const matches: GrepMatch[] = [
-        { path: "tests/x.test.ts", lineNumber: 1, line: "target()" },
-        { path: "src/x.ts", lineNumber: 1, line: "target()" },
-      ];
-      const content = asString(
-        formatContentOutput(matches, grepResult(matches), makeContext({ executionCwd: tmpDir }), 200, 0, RANK_ON).content,
-      );
-      expect(content.indexOf("src/x.ts")).toBeLessThan(content.indexOf("tests/x.test.ts"));
-
-      // matching_files comparator is keyed on the comparator, not the rank stage.
-      write({ "tests/x.test.ts": "target()\n", "src/x.ts": "target()\n" });
-      const files = await matchingFiles({});
-      const srcAt = files.indexOf("src/x.ts");
-      const testAt = files.indexOf("tests/x.test.ts");
-      expect(srcAt).toBeGreaterThan(-1);
-      expect(testAt).toBeGreaterThan(-1);
-      expect(srcAt).toBeLessThan(testAt);
-    });
-
-    it("carries a best-target [def] summary clause in matching_files mode", async () => {
-      write({ "src/y.ts": "target()\n", "src/x.ts": "export function target() {}\n" });
-      const content = await matchingFiles({});
-      const summaryLine = content.split("\n")[0] ?? "";
-      expect(summaryLine).toContain("; best: src/x.ts [def]");
-      // The [def] token never appears inside a content line.
-      const bodyLines = content.split("\n").slice(2);
-      for (const line of bodyLines) expect(line).not.toContain("[def]");
+      expect(content).toBe('3 match(es) in 2 file(s)\n\n# src/a.ts\n*2|import { target } from "./x"\n*5|export function target() {}\n\n# tests/x.test.ts\n*1|export function target() {}');
     });
 
     it("trims content to the char budget and keeps trimmed matches in fullContent", () => {
       const matches: GrepMatch[] = [];
       const big = "z".repeat(400);
-      for (let i = 0; i < 30; i++) matches.push({ path: `src/f${i}.ts`, lineNumber: 1, line: `${big}-${i}` });
-      const out = formatContentOutput(matches, grepResult(matches), makeContext({ executionCwd: tmpDir }), 200, 0, RANK_ON);
+      for (let i = 0; i < 9; i++) matches.push({ path: `src/f${i}.ts`, lineNumber: 1, line: `${big}-${i}` });
+      const out = formatContentOutput(matches, grepResult(matches), makeContext(), 200, 0, RANK_ON);
       const content = asString(out.content);
-      // Visible content bounded near the smallest budget (2500) plus framing; not the full dump.
-      expect(content.length).toBeLessThan(6000);
-      expect(content).toContain("; showing");
-      // A match trimmed from the visible window is still recoverable in fullContent.
-      expect(typeof out.fullContent).toBe("string");
-      const trimmedTail = `${big}-29`;
-      expect(content).not.toContain(trimmedTail);
-      expect(out.fullContent).toContain(trimmedTail);
-    });
-
-    it("renders the same numbered line before and after ranking", () => {
-      const matches: GrepMatch[] = [{ path: "src/a.ts", lineNumber: 7, line: "export function target() {}" }];
-      const ranked = asString(
-        formatContentOutput(matches, grepResult(matches), makeContext({ executionCwd: tmpDir }), 200, 0, RANK_ON).content,
-      );
-      const unranked = asString(
-        formatContentOutput(matches, grepResult(matches), makeContext({ executionCwd: tmpDir }), 200, 0, {
-          rankingEnabled: false,
-          preferTests: false,
-        }).content,
-      );
-      const numberedLine = (output: string): string => output.split("\n").find((line) => line.startsWith("*7")) ?? "";
-      expect(numberedLine(ranked)).toBe(numberedLine(unranked));
-      expect(numberedLine(ranked)).toBe("*7|export function target() {}");
+      expect(content).toContain("9 match(es) in 9 file(s); showing 6.");
+      expect(content).toEndWith(`*1|${big}-5`);
+      expect(content).not.toContain(`${big}-6`);
+      expect(out.fullContent).toContain(`*1|${big}-8`);
     });
 
     it("ranks files before windowing so late source definitions reach page one", () => {
       const matches: GrepMatch[] = [];
       for (let i = 0; i < 20; i++) {
-        matches.push({ path: `tests/f${i}.test.ts`, lineNumber: 1, line: "target()" });
+        matches.push({ path: `src/f${i}.ts`, lineNumber: 1, line: "target()" });
       }
       matches.push({ path: "src/target.ts", lineNumber: 1, line: "export function target() {}" });
 
       const ranked = asString(
-        formatContentOutput(matches, grepResult(matches), makeContext({ executionCwd: tmpDir }), 200, 0, RANK_ON).content,
+        formatContentOutput(matches, grepResult(matches), makeContext(), 200, 0, RANK_ON).content,
       );
       const unranked = asString(
-        formatContentOutput(matches, grepResult(matches), makeContext({ executionCwd: tmpDir }), 200, 0, RANK_OFF).content,
+        formatContentOutput(matches, grepResult(matches), makeContext(), 200, 0, RANK_OFF).content,
       );
 
-      expect(ranked).toContain("# src/target.ts");
-      expect(ranked).toContain("export function target");
+      expect(ranked.split("\n\n")[1]).toBe("# src/target.ts\n*1|export function target() {}");
       expect(unranked).not.toContain("# src/target.ts");
     });
 
     it("ranks tests first only when prefer_tests is set", async () => {
-      write({ "tests/x.test.ts": "target()\n", "src/x.ts": "target()\n" });
-      const listed = (content: string) => content.split("\n\n")[1]?.split("\n");
-
-      expect(listed(await matchingFiles({}))).toEqual(["src/x.ts", "tests/x.test.ts"]);
-      expect(listed(await matchingFiles({ prefer_tests: true }))).toEqual(["tests/x.test.ts", "src/x.ts"]);
+      const executionCwd = tempDir("agent-tools-search-ranking-");
+      for (const file of ["tests/x.test.ts", "src/x.ts"]) {
+        fs.mkdirSync(path.join(executionCwd, path.dirname(file)));
+        fs.writeFileSync(path.join(executionCwd, file), "target()\n");
+      }
+      const context = makeContext({ executionCwd });
+      const normal = await searchDefinition.execute({ pattern: "target" }, context);
+      const preferred = await searchDefinition.execute({ pattern: "target", prefer_tests: true }, context);
+      expect(asString(normal.content)).toEndWith("\n\nsrc/x.ts\ntests/x.test.ts");
+      expect(asString(preferred.content)).toEndWith("\n\ntests/x.test.ts\nsrc/x.ts");
     });
   });
 
@@ -184,24 +94,25 @@ describe("search ranking", () => {
     it("does not char-cap content (no budget trim when ranking is off)", () => {
       // One file so the whole set sits inside a single file-window group; with
       // ranking on this would trim near the 5000-char single-file budget, but
-      // the default path must emit every selected match uncapped.
+      // the unranked path must emit every selected match uncapped.
       const matches: GrepMatch[] = [];
       const big = "z".repeat(400);
       for (let i = 0; i < 30; i++) matches.push({ path: "src/f.ts", lineNumber: i + 1, line: `${big}-${i}` });
 
       const off = asString(
-        formatContentOutput(matches, grepResult(matches), makeContext({ executionCwd: tmpDir }), 200, 0, RANK_OFF).content,
+        formatContentOutput(matches, grepResult(matches), makeContext(), 200, 0, RANK_OFF).content,
       );
       const on = asString(
-        formatContentOutput(matches, grepResult(matches), makeContext({ executionCwd: tmpDir }), 200, 0, RANK_ON).content,
+        formatContentOutput(matches, grepResult(matches), makeContext(), 200, 0, RANK_ON).content,
       );
 
       // The off path is bounded only by limit/round-robin (~30 * 400 chars),
       // far past any char budget; the on path is capped near the budget.
       expect(off.length).toBeGreaterThan(10000);
       expect(on.length).toBeLessThan(6000);
-      // Every match survives the default path, including the tail the budget drops.
-      expect(off).toContain(`${big}-0`);
+      // Every match survives the unranked path, including the tail the budget drops.
+      expect(off).toContain(`*1|${big}-0`);
+      expect(on).toContain(`*1|${big}-0`);
       expect(off).toContain(`${big}-29`);
       expect(on).not.toContain(`${big}-29`);
       // No budget drop occurred, so no "; showing" truncation note.

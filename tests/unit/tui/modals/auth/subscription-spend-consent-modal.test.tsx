@@ -1,16 +1,10 @@
 import { describe, expect, it } from "bun:test"
 import { paidUseQuestionFooterRows, paidUseQuestionLines, subscriptionSpendFooterRows } from "../../../../../src/tui/modals/auth/subscription-spend-consent-modal.js"
-import { paidUseEvidence } from "../../../../../src/protocol/client/auth/provider-account-copy.js"
 
 describe("subscription spend consent presentation", () => {
-  it("presents provider evidence and inactive account controls", () => {
-    expect(paidUseEvidence({ kind: "automatic-billing", enablement: "enabled" }).status).toBe("Provider billing: on")
-    expect(paidUseEvidence({ kind: "prepaid", availability: "empty" }).status).toBe("Balance: empty")
+  it("adds toggle hints on checkbox focus and billing hints only with a destination", () => {
     expect(subscriptionSpendFooterRows(undefined, true)).toEqual(["b billing · r reconnect · d disconnect · ← back"])
     expect(subscriptionSpendFooterRows(undefined, false)).toEqual(["r reconnect · d disconnect · ← back"])
-  })
-
-  it("uses billing controls only while a consent checkbox is focused", () => {
     expect(subscriptionSpendFooterRows({ cursor: 0 }, true)).toEqual([
       "↑↓ choose · space/enter toggle · b billing",
       "r reconnect · d disconnect · ← back",

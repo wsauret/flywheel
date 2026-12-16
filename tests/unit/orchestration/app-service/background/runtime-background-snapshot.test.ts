@@ -118,34 +118,7 @@ describe("createRuntimeBackgroundSnapshotProjector", () => {
     }
   })
 
-  test("publishes exact zero totals for a ready session with no usage", async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "runtime-background-snapshot-zero-"))
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
-    const index = acquireSessionSummaryIndex(resolveSessionSummaryDbFile(tmpDir), asAsyncEventReadSurface(store), { shared: false })
-    try {
-      const manager = createSessionManager({ projectRoot: tmpDir, executionCwd: tmpDir, store })
-      const sessionId = await manager.createChat({ name: "No usage", initialState: "inactive" })
-      const snapshot = await createRuntimeBackgroundSnapshotProjector(asAsyncEventReadSurface(store), index, tmpDir).waitForTotals()
-
-      expect(snapshot.rows[0]).toMatchObject({
-        id: sessionId,
-        totalCost: 0,
-        totalBilledCost: 0,
-        priceUnavailable: false,
-        totalTokens: 0,
-        contextPercent: 0,
-        contextPromptTokens: 0,
-        durationMs: 0,
-      })
-      expect(snapshot.errors).toEqual([])
-    } finally {
-      await index.dispose()
-      store.close()
-      fs.rmSync(tmpDir, { recursive: true, force: true })
-    }
-  })
-
-  test("catches up incrementally: rows reflect facts appended after the first snapshot", async () => {
+  test("reports exact zero totals before the first use and catches up with appended usage", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "runtime-background-snapshot-incremental-"))
     const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
     const index = acquireSessionSummaryIndex(resolveSessionSummaryDbFile(tmpDir), asAsyncEventReadSurface(store), { shared: false })
@@ -156,7 +129,18 @@ describe("createRuntimeBackgroundSnapshotProjector", () => {
 
       const first = await projector.waitForTotals()
       expect(first.rows.map((row) => row.id)).toEqual([sessionId])
-      expect(first.rows[0]?.totalCost).toBe(0)
+      expect(first.rows[0]).toMatchObject({
+        id: sessionId,
+        totalsLoading: false,
+        totalCost: 0,
+        totalBilledCost: 0,
+        priceUnavailable: false,
+        totalTokens: 0,
+        contextPercent: 0,
+        contextPromptTokens: 0,
+        durationMs: 0,
+      })
+      expect(first.errors).toEqual([])
 
       const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(store) })
       await recordRuntimeEvent(writer.record, {

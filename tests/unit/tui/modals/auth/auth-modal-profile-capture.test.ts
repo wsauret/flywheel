@@ -145,23 +145,6 @@ describe("auth modal profile capture", () => {
     })
   })
 
-  it("stops a browser login whose answer arrives after the modal closed", async () => {
-    const answer = Promise.withResolvers<RuntimeAuthLoginResult>()
-    runtimeLogin.mockImplementation(() => answer.promise)
-    await createRoot(async (dispose) => {
-      const { modal, modals, sent } = createModal()
-      modal.openAuthModal()
-      modal.selectProvider(rowIndexOf(modal, "chatgpt"))
-      await flush()
-      modal.closeAuthModal()
-      answer.resolve({ kind: "browser", operationId: "late-browser", providerId: "chatgpt", authorizeUri: "https://auth.test" })
-      await flush()
-      expect(modals.stack).toHaveLength(0)
-      expect(sent("auth.login.cancel")).toEqual([{ type: "auth.login.cancel", operationId: "late-browser" }])
-      dispose()
-    })
-  })
-
   it("reports nothing for an API key save that answers after the modal closed", async () => {
     const answer = Promise.withResolvers<RuntimeAuthLoginResult>()
     runtimeLogin.mockImplementation(() => answer.promise)

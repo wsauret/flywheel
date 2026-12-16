@@ -35,16 +35,7 @@ function excludeText(gitDir: string): string {
 }
 
 describe("excludeStateFromGit", () => {
-  it("writes the rule once, however many starts prepare the workspace", () => {
-    const root = makeRepository()
-    excludeStateFromGit(root)
-    excludeStateFromGit(root)
-    excludeStateFromGit(root)
-    const rules = excludeText(path.join(root, ".git")).split("\n").filter((line) => line.trim() === "/.flywheel/")
-    expect(rules).toHaveLength(1)
-  })
-
-  it("keeps the rules a checkout already had, and does not run them together", () => {
+  it("adds one rule after an unterminated line and reuses it for projects inside state", () => {
     const root = makeRepository()
     fs.mkdirSync(path.join(root, ".git", "info"), { recursive: true })
     // No trailing newline: the case where appending blindly would produce
@@ -52,10 +43,17 @@ describe("excludeStateFromGit", () => {
     fs.writeFileSync(path.join(root, ".git", "info", "exclude"), "scratch/")
 
     excludeStateFromGit(root)
+    excludeStateFromGit(root)
 
-    const lines = excludeText(path.join(root, ".git")).split("\n")
+    const before = excludeText(path.join(root, ".git"))
+    const lines = before.split("\n")
     expect(lines).toContain("scratch/")
-    expect(lines).toContain("/.flywheel/")
+    expect(lines.filter((line) => line === "/.flywheel/")).toHaveLength(1)
+
+    const scratchProject = path.join(root, ".flywheel", "sessions", "abc", "scratch", "p")
+    fs.mkdirSync(scratchProject, { recursive: true })
+    excludeStateFromGit(scratchProject)
+    expect(excludeText(path.join(root, ".git"))).toBe(before)
   })
 
   it("names the project's own path when it is a subdirectory of the checkout", () => {
@@ -84,29 +82,12 @@ describe("excludeStateFromGit", () => {
     expect(excludeText(worktreeGitDir)).toBe("")
   })
 
-  it("adds nothing when a rule the checkout already has ignores the state directory", () => {
+  it("respects an existing .gitignore rule even with an unrelated negation", () => {
     const root = makeRepository()
-    excludeStateFromGit(root)
-    // A project opened inside a session's scratch directory, under the root
-    // state directory that `/.flywheel/` already hides.
-    const scratchProject = path.join(root, ".flywheel", "sessions", "abc", "scratch", "p")
-    fs.mkdirSync(scratchProject, { recursive: true })
-    const before = excludeText(path.join(root, ".git"))
-
-    excludeStateFromGit(scratchProject)
-
-    expect(excludeText(path.join(root, ".git"))).toBe(before)
-  })
-
-  it("adds nothing when the checkout's own .gitignore already ignores the state directory", () => {
-    const root = makeRepository()
-    fs.writeFileSync(path.join(root, ".gitignore"), "node_modules/\n.flywheel/\ntests/e2e/results/\n")
-    const results = path.join(root, "tests", "e2e", "results", "run-1")
-    fs.mkdirSync(results, { recursive: true })
+    fs.writeFileSync(path.join(root, ".gitignore"), "Cargo.lock\n!crates/tokenizer/Cargo.lock\n.flywheel/\n")
 
     excludeStateFromGit(root)
     excludeStateFromGit(path.join(root, "services", "api"))
-    excludeStateFromGit(results)
 
     expect(excludeText(path.join(root, ".git"))).toBe("")
   })
@@ -122,15 +103,6 @@ describe("excludeStateFromGit", () => {
 
     expect(excludeText(path.join(root, ".git")).split("\n")).toContain("/.flywheel/")
     expect(excludeText(path.join(wildcard, ".git")).split("\n")).toContain("/.flywheel/")
-  })
-
-  it("ignores a negation that names neither the state directory nor an ancestor", () => {
-    const root = makeRepository()
-    fs.writeFileSync(path.join(root, ".gitignore"), "Cargo.lock\n!crates/tokenizer/Cargo.lock\n.flywheel/\n")
-
-    excludeStateFromGit(root)
-
-    expect(excludeText(path.join(root, ".git"))).toBe("")
   })
 
   it("removes only its own earlier rules that another rule now covers", () => {
@@ -168,7 +140,7 @@ describe("excludeStateFromGit", () => {
     expect(fs.readdirSync(plain)).toEqual([])
   })
 
-  it("reports rather than throws when the checkout will not take the rule", () => {
+  it("does not throw when the checkout will not take the rule", () => {
     const root = makeRepository()
     // A regular file where `info/` has to be: the write cannot succeed, and a
     // workspace is not worth failing to prepare over an ignore rule.

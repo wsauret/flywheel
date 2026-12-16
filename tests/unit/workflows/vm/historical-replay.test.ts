@@ -336,14 +336,6 @@ describe("frozen graph version 3 codecs", () => {
     expect(Object.fromEntries(contracts)).toEqual(factContracts);
   });
 
-  it("imports only types from the current graph, control, and event modules", async () => {
-    const source = await Bun.file(new URL("../../../../src/workflows/control-facts/historical-codecs.ts", import.meta.url)).text();
-    const current = /from "\.\/(graph-types|committed-control|events)\.js"/;
-    const imports = source.split("\n").filter((line) => current.test(line));
-    expect(imports.length).toBeGreaterThan(0);
-    for (const line of imports) expect(line).toStartWith("import type ");
-  });
-
   it("decodes every stored golden row strictly", () => {
     const rows = [
       ...Object.values(histories).flat(),

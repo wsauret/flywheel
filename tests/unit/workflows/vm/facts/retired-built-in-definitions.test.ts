@@ -5,9 +5,9 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { parseWorkflowYaml } from "../../../../../src/infra/parsing/yaml/workflow-yaml.js"
 import { loadWorkflowFiles } from "../../../../helpers/workflow-files.js"
-import { loopBody, mapStages, StepGrammarWorkflowSchema, walkFlow, whileMap } from "../../../../../src/workflows/schema/retired-step-grammar/schema.js"
+import { loopBody, mapStages, StepGrammarWorkflowSchema, type StepGrammarWorkflow, walkFlow, whileMap } from "../../../../../src/workflows/schema/retired-step-grammar/schema.js"
 import { retiredBuiltInDefinition } from "../../../../../src/workflows/control-facts/retired-step-grammar/retired-built-in-definitions.js"
-import { agentRecords, WorkflowDefinitionSchema, type AuthoredWorkflow } from "../../../../../src/workflows/schema/workflow-schema.js"
+import { agentRecords, WorkflowDefinitionSchema } from "../../../../../src/workflows/schema/workflow-schema.js"
 import { repoDefinitions } from "../../../../helpers/project-definitions.js"
 import { convertStepGrammar } from "../../../../../src/workflows/schema/retired-step-grammar/convert.js"
 
@@ -35,17 +35,9 @@ function baseText(id: string): string {
   return readFileSync(join(import.meta.dir, "..", "..", "..", "..", "fixtures", "retired-workflows", "built-in", `${id}.yaml`), "utf8")
 }
 
-function installedOrConverted(id: string): AuthoredWorkflow {
-  const base = retiredBuiltInDefinition(id)
-  if (!base) throw new Error(`no base text for ${id}`)
-  return Schema.decodeUnknownSync(WorkflowDefinitionSchema)(convertStepGrammar(base).document)
-}
-
 /** The step record key of each flow entry of the base text, which a stored
  *  node or attempt of a paused run names as its `definitionId`. */
-function baseRecordKeys(id: string): readonly string[] {
-  const workflow = retiredBuiltInDefinition(id)
-  if (!workflow) throw new Error(`no base text for ${id}`)
+function baseRecordKeys(workflow: StepGrammarWorkflow): readonly string[] {
   const keys = new Set<string>()
   walkFlow(workflow.flow, (entry) => {
     if ("phase" in entry) return
@@ -62,16 +54,18 @@ function baseRecordKeys(id: string): readonly string[] {
 }
 
 describe("the built-in workflows of the last build before phases", () => {
-  it.each([...BASE_SHA256])("keeps the base bytes of %s, which its retired definition holds", (id, sha256) => {
+  it.each([...BASE_SHA256])("preserves the recorded step keys of %s when converting its frozen definition", (id, sha256) => {
     const text = baseText(id)
     expect(createHash("sha256").update(text).digest("hex")).toBe(sha256)
-    expect(retiredBuiltInDefinition(id)).toEqual(Schema.decodeUnknownSync(StepGrammarWorkflowSchema, { onExcessProperty: "error" })(parseWorkflowYaml(text).document))
-  })
+    const base = retiredBuiltInDefinition(id)
+    if (!base) throw new Error(`no base text for ${id}`)
+    expect(base).toEqual(Schema.decodeUnknownSync(StepGrammarWorkflowSchema, { onExcessProperty: "error" })(parseWorkflowYaml(text).document))
 
-  it.each(IDS)("preserves in %s an agent record for each step record key of its base text", (id) => {
-    const keys = baseRecordKeys(id)
+    const keys = baseRecordKeys(base)
+    const converted = Schema.decodeUnknownSync(WorkflowDefinitionSchema)(convertStepGrammar(base).document)
+    const records = agentRecords(converted)
     expect(keys.length).toBeGreaterThan(0)
-    expect(keys.filter((key) => !agentRecords(installedOrConverted(id)).has(key))).toEqual([])
+    expect(keys.filter((key) => !records.has(key))).toEqual([])
   })
 
   // The base text names its step files by a path in the folder they had,

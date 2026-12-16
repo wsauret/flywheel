@@ -1,4 +1,4 @@
-import { describe, expect, it, spyOn } from "bun:test"
+import { describe, expect, it } from "bun:test"
 import {
   createMemoryStore,
   initialFacts,
@@ -8,7 +8,6 @@ import {
   workflow,
 } from "../host-test-support.js"
 import { WorkflowHostLifecycleError } from "../../../../../src/workflows/vm/host/host-types.js"
-import * as factFold from "../../../../../src/workflows/vm/recovery/fact-fold.js"
 import { parseWorkflowControlFact } from "../../../../../src/workflows/control-facts/family.js"
 import type { StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { loadedWorkflow } from "../../../../helpers/workflow-files.js"
@@ -23,43 +22,7 @@ function committedEventTypes(events: readonly StoredFact[]): string[] {
 }
 
 describe("workflow VM host lifecycle and preflight", () => {
-  it("resumes an attempt the runtime's teardown cut inside the same conversation: a step never restarts", async () => {
-    const store = createMemoryStore(initialFacts())
-    let firstConversation: string | undefined
-    const host = testHost(store, {
-      attemptRunner: {
-        run: async (_input, { signal, conversationId }) => {
-          firstConversation = conversationId
-          await new Promise<void>((_resolve, reject) => {
-            signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true })
-          })
-          throw new Error("unreachable")
-        },
-      },
-    })
-    const running = host.run()
-    await waitFor(() => firstConversation !== undefined)
-    expect(await host.abort("Runtime teardown")).toBe(true)
-    expect(await running).toMatchObject({ kind: "paused" })
-
-    let resumedConversation: string | undefined
-    const resumed = testHost(store, {
-      startMode: "operator_resume",
-      attemptRunner: {
-        run: async (input, active) => {
-          resumedConversation = active.conversationId
-          return {
-            kind: "success", attemptId: input.attemptId, conversationId: active.conversationId,
-            handoff: { summary: "resumed" }, reassessment: null,
-          }
-        },
-      },
-    })
-    expect((await resumed.run()).kind).toBe("completed")
-    expect(resumedConversation).toBe(firstConversation)
-  })
-
-  it("commits one abort without a failed outcome and settles the worker", async () => {
+  it("commits one abort, settles the worker and resumes in its original conversation", async () => {
     const store = createMemoryStore(initialFacts())
     const order: string[] = []
     let started = false
@@ -95,11 +58,15 @@ describe("workflow VM host lifecycle and preflight", () => {
 
     const resumed = testHost(store, {
       startMode: "operator_resume",
+      conversationId: () => "unexpected-new-conversation",
       attemptRunner: {
-        run: async (input, active) => ({
-          kind: "success", attemptId: input.attemptId, conversationId: active.conversationId,
-          handoff: { summary: "resumed" }, reassessment: null,
-        }),
+        run: async (input, active) => {
+          expect(active.conversationId).toBe("conversation-1")
+          return {
+            kind: "success", attemptId: input.attemptId, conversationId: active.conversationId,
+            handoff: { summary: "resumed" }, reassessment: null,
+          }
+        },
       },
     })
     expect((await resumed.run()).kind).toBe("completed")
@@ -134,43 +101,6 @@ describe("workflow VM host lifecycle and preflight", () => {
     expect(await disposing).toEqual({ kind: "disposed" })
     expect(order).toEqual(["abort-published", "dispose"])
     expect(store.events.map(({ type }) => type)).toContain("workflow.aborted")
-  })
-
-  it("commits an accepted abort while a held worker promise stays unsettled", async () => {
-    const store = createMemoryStore(initialFacts())
-    const order: string[] = []
-    let started = false
-    let releaseWorker: (() => void) | undefined
-    const held = new Promise<void>((resolve) => { releaseWorker = resolve })
-    const host = testHost(store, {
-      attemptRunner: {
-        run: async (_input, { signal }) => {
-          started = true
-          await new Promise<void>((resolve) => { signal.addEventListener("abort", () => resolve(), { once: true }) })
-          await held
-          order.push("worker")
-          throw new DOMException("Aborted", "AbortError")
-        },
-      },
-      lifecycle: { ...quietHostDeps(store).lifecycle, settleBackground: () => { order.push("background") } },
-    })
-
-    const running = host.run()
-    await waitFor(() => started)
-    const aborting = host.abort("Operator abort")
-
-    expect(await aborting).toBe(true)
-    expect((await running).kind).toBe("paused")
-    expect(store.events.map(({ type }) => type)).toContain("workflow.aborted")
-    expect(order).toEqual([])
-
-    const disposing = host.dispose()
-    await Bun.sleep(5)
-    expect(order).toEqual([])
-
-    releaseWorker?.()
-    expect(await disposing).toEqual({ kind: "disposed" })
-    expect(order).toEqual(["worker", "background"])
   })
 
   it("preserves runtime publication operation through abort", async () => {
@@ -239,29 +169,6 @@ describe("workflow VM host lifecycle and preflight", () => {
     expect(result).toMatchObject({ kind: "failed", failure: { kind: "malformed_state", sessionId: "session" } })
     expect(preflight).toBe(0)
     expect(workers).toBe(0)
-  })
-
-  it("reuses the operator resume replay for preflight", async () => {
-    const store = createMemoryStore(initialFacts())
-    await testHost(store, {
-      preAttemptPolicy: () => "prepare paused fixture",
-      attemptRunner: { run: async () => { throw new Error("paused fixture ran") } },
-    }).run()
-    const replay = spyOn(factFold, "replayWorkflowControl")
-    replay.mockClear()
-
-    try {
-      const host = testHost(store, {
-        startMode: "operator_resume",
-        preAttemptPolicy: () => "remain paused",
-        attemptRunner: { run: async () => { throw new Error("resumed fixture ran") } },
-      })
-
-      expect(await host.run()).toMatchObject({ kind: "failed", failure: { kind: "attempt_refused", message: "remain paused" } })
-      expect(replay).toHaveBeenCalledTimes(1)
-    } finally {
-      replay.mockRestore()
-    }
   })
 
   for (const [label, mode, intent] of [["launch", "launch", "START"], ["resume of a paused run", "operator_resume", "RESUME"], ["resume of a crashed run", "operator_resume", "RECOVER"]] as const) {

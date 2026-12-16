@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { createRoot } from "solid-js"
 import { createOutputTranscriptCache } from "../../../../src/tui/transcript/transcript-store/create-output-transcript-cache.js"
-import { fakeRuntimeClient, flushRecovery, liveView, textBlock } from "./_output-transcript-cache-fixtures.js"
+import { fakeRuntimeClient, flushRecovery, liveView, rangeOk, textBlock } from "./_output-transcript-cache-fixtures.js"
 import { asScrollBox, fakeScrollBox, mountController } from "../../../fixtures/output-scroll-harness.js"
 import type { TranscriptLayoutSlot } from "../../../../src/tui/transcript/output-window/output-window-scroll.js"
 
@@ -110,7 +110,7 @@ describe("incremental window recompute (live delta path)", () => {
       cache.bindSession(() => "s1").evictBefore(6)
       const after = cache.visibleRange("s1")
       if (!after) throw new Error("expected the evicted snapshot")
-      expect(after.window.startBlockIndex).toBe(6)
+      expect(after.window).toMatchObject({ startBlockIndex: 6, endBlockIndex: 9 })
       expect(after.window.hasBefore).toBe(true)
       expect(after.blocks.map((b) => ("id" in b ? b.id : undefined))).toEqual(["b6", "b7", "b8", "b9"])
       expect(after.totalBlocks).toBe(10)
@@ -130,7 +130,11 @@ describe("incremental window recompute (live delta path)", () => {
       // The cut can never consume the whole window.
       cache.bindSession(() => "s1").evictBefore(99)
       expect(cache.visibleRange("s1")?.blocks.length).toBe(4)
-
+      const paging = cache.loadPage("s1", "older")
+      expect(fake.rangeCalls().at(-1)!.request.anchor).toEqual({ kind: "beforeBlock", blockId: "text:b6" })
+      fake.settleRange(fake.rangeCalls().length - 1, rangeOk([textBlock("b5", "line 5")], { startBlockIndex: 5, endBlockIndex: 5, hasBefore: true, hasAfter: true }))
+      await expect(paging).resolves.toBe("loaded")
+      expect(cache.visibleRange("s1")?.window).toMatchObject({ startBlockIndex: 5, endBlockIndex: 9 })
       dispose()
     })
   })

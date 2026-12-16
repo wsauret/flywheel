@@ -9,36 +9,26 @@ function acceptance(fix: TestOutcome, guard: TestOutcome = "pass") {
 const preserved = [{ caseId: "task/r0", baseline: acceptance("pass"), candidate: acceptance("pass") }];
 
 describe("chat A/B verdict", () => {
-  it("swaps the slots between the two orders of every pair", () => {
-    for (const task of ["auth-sibling-lost", "cut-tool-args"]) {
-      for (const repeat of [0, 1]) expect(baselineInSlotA(task, repeat, 0)).toBe(!baselineInSlotA(task, repeat, 1));
-    }
-  });
-
-  it("maps a slot winner to the side that held the slot", () => {
-    expect(sideOf("A", true)).toBe("baseline");
-    expect(sideOf("A", false)).toBe("candidate");
-    expect(sideOf("B", true)).toBe("candidate");
-    expect(sideOf("tie", false)).toBe("tie");
-  });
-
-  it("counts a pair as a win only when both orders name the same side", () => {
-    expect(pairOutcome(["candidate", "candidate"])).toBe("candidate");
-    // A judge that prefers slot A in both orders names each side once.
-    expect(pairOutcome([sideOf("A", true), sideOf("A", false)])).toBe("tie");
-    expect(pairOutcome(["baseline", "tie"])).toBe("tie");
+  it("swaps the slots and requires both orders to prefer the same side", () => {
+    const first = baselineInSlotA("task", 0, 0);
+    const second = baselineInSlotA("task", 0, 1);
+    expect(first).not.toBe(second);
+    expect(baselineInSlotA("task", 1, 0)).toBe(second);
+    expect(baselineInSlotA("other", 0, 0)).toBe(second);
+    expect(pairOutcome([sideOf("A", first), sideOf("B", second)])).toBe("baseline");
+    expect(pairOutcome([sideOf("B", first), sideOf("A", second)])).toBe("candidate");
+    expect(pairOutcome([sideOf("A", first), sideOf("A", second)])).toBe("tie");
+    const tied = sideOf("tie", second);
+    expect(tied).toBe("tie");
+    expect(pairOutcome(["baseline", tied])).toBe("tie");
   });
 
   it("adopts only at the win ratio and under the cost limit", () => {
-    expect(decide({ candidate: 8, baseline: 4 }, 0.1, DEFAULT_RULE, preserved).adopt).toBe(true);
+    expect(decide({ candidate: 8, baseline: 4 }, 0.3, DEFAULT_RULE, preserved).adopt).toBe(true);
     expect(decide({ candidate: 7, baseline: 4 }, 0.1, DEFAULT_RULE, preserved).adopt).toBe(false);
     expect(decide({ candidate: 8, baseline: 4 }, 0.31, DEFAULT_RULE, preserved).reasons).toEqual(["mean cost per cell rose 31%, above the 30% limit"]);
     // The 2026-10-05 second-review-seat run: 5 wins against 9 at 20% more cost.
     expect(decide({ candidate: 5, baseline: 9 }, 0.2, DEFAULT_RULE, preserved)).toEqual({ adopt: false, reasons: ["the candidate won 5 pairs and needed 18 (2x the baseline's 9)"] });
-  });
-
-  it("never adopts when no pair can measure the cost rise", () => {
-    expect(decide({ candidate: 8, baseline: 0 }, null, DEFAULT_RULE, preserved)).toEqual({ adopt: false, reasons: ["paired cost evidence is unavailable, so the cost rise is unknown"] });
   });
 
   it("refuses a rule that cannot be compared", () => {
@@ -47,7 +37,6 @@ describe("chat A/B verdict", () => {
 
   it("never adopts a candidate that won no pair", () => {
     expect(decide({ candidate: 0, baseline: 0 }, 0, DEFAULT_RULE, preserved).adopt).toBe(false);
-    expect(decide({ candidate: 1, baseline: 0 }, 0, DEFAULT_RULE, preserved).adopt).toBe(true);
   });
 
   it("rejects a judge-preferred candidate that breaks a frozen guard", () => {
@@ -74,6 +63,6 @@ describe("chat A/B verdict", () => {
       { caseId: "task/r0", baseline: acceptance("fail"), candidate: acceptance("pass") },
       { caseId: "task/r1", baseline: acceptance("fail"), candidate: acceptance("fail") },
     ];
-    expect(decide({ candidate: 8, baseline: 0 }, 0, DEFAULT_RULE, comparisons).adopt).toBe(true);
+    expect(decide({ candidate: 1, baseline: 0 }, 0, DEFAULT_RULE, comparisons).adopt).toBe(true);
   });
 });

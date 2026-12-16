@@ -159,23 +159,13 @@ describe("MarkdownBody copied text", () => {
     } finally { result.renderer.destroy() }
   }
 
-  it.each([
-    ["a blank line between paragraphs", "kilo\n\nline 0201", ["kilo", "", "line 0201"], "kilo\n\nline 0201"],
-    ["a blank line between code blocks", "```\na\n```\n\n```\nb\n```", ["a", "", "b"], "a\n\nb"],
-  ])("copies %s as an empty line", async (_name, source, rows, copied) => {
-    expect(await dragCopy(source)).toEqual({ rows, copied })
+  it("copies a blank line between code blocks as an empty line", async () => {
+    expect(await dragCopy("```\na\n```\n\n```\nb\n```")).toEqual({ rows: ["a", "", "b"], copied: "a\n\nb" })
   })
 
   // Decoration is not text: the blockquote bar, table borders, and table rule
   // rows do not copy. Cells that share a row keep their screen gap as spaces.
   const REPLY = "intro\n\n> q1\n> q2\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n- one\n  - nested\n- two\n\n  ```js\n  const x = 1\n  ```\n- three\n\nz"
-
-  it("copies every row of a reply with a blockquote, a table, a nested list, and code inside a list", async () => {
-    expect(await dragCopy(REPLY)).toEqual({
-      rows: ["intro", "", "┃ q1", "┃ q2", "", "┌───┬───┐", "│ a │ b │", "├───┼───┤", "│1  │2  │", "└───┴───┘", "- one", "  - nested", "- two", "", "const x = 1", "- three", "", "z"],
-      copied: "intro\n\nq1\nq2\n\na   b\n1   2\n- one\n  - nested\n- two\n\nconst x = 1\n- three\n\nz",
-    })
-  })
 
   it("highlights the quote and every table cell that a full drag copies, and restores the screen after the copy", async () => {
     const result = await testRender(() => <ThemeProvider mode="dark"><MarkdownBody>{REPLY}</MarkdownBody></ThemeProvider>, { width: 60, height: 30 })
@@ -185,10 +175,12 @@ describe("MarkdownBody copied text", () => {
       await result.renderOnce()
       await result.renderOnce()
       const before = spans()
-      await result.mockMouse.drag(0, 0, 1, 17)
+      const rows = result.captureCharFrame().trimEnd().split("\n").map((row) => row.trimEnd())
+      expect(rows).toEqual(["intro", "", "┃ q1", "┃ q2", "", "┌───┬───┐", "│ a │ b │", "├───┼───┤", "│1  │2  │", "└───┴───┘", "- one", "  - nested", "- two", "", "const x = 1", "- three", "", "z"])
+      await result.mockMouse.drag(0, 0, 1, rows.length - 1)
       await result.renderOnce()
       expect(["q1", "q2", "a", "b", "1", "2"].filter((text) => !highlighted(text))).toEqual([])
-      consumeSelectedText(result.renderer)
+      expect(consumeSelectedText(result.renderer)).toBe("intro\n\nq1\nq2\n\na   b\n1   2\n- one\n  - nested\n- two\n\nconst x = 1\n- three\n\nz")
       await result.renderOnce()
       expect(spans()).toEqual(before)
     } finally { result.renderer.destroy() }
@@ -218,8 +210,6 @@ describe("MarkdownBody copied text", () => {
     // A drag cannot start on a table border, so the backward drag starts on the last letter.
     ["backward", (rows) => { const [px, py] = at(rows, "pha"); const [tx, ty] = at(rows, "two"); return [tx + 2, ty, px, py] }],
   ])("copies a %s drag from inside a table cell as the matching part of the whole rows", async (_name, drag) => {
-    const whole = (await dragCopy(TABLE)).copied ?? ""
-    expect(whole).toBe("x\n\nalpha beta\none   two\nz")
     expect((await dragCopy(TABLE, drag)).copied).toBe("pha beta\none   two")
   })
 
@@ -240,9 +230,15 @@ describe("MarkdownBody copied text", () => {
     } finally { result.renderer.destroy() }
   })
 
-  it("counts a drag over only a blank row as a selection, so it never acts as a click", async () => {
+  it("copies the blank row between paragraphs but selects it without copying text when dragged alone", async () => {
     const result = await testRender(() => <ThemeProvider mode="dark"><MarkdownBody>{"kilo\n\nline 0201"}</MarkdownBody></ThemeProvider>, { width: 60, height: 10 })
     try {
+      await result.renderOnce()
+      const rows = result.captureCharFrame().trimEnd().split("\n").map(row => row.trimEnd())
+      expect(rows).toEqual(["kilo", "", "line 0201"])
+      await result.mockMouse.drag(0, 0, "line 0201".length, 2)
+      await result.renderOnce()
+      expect(consumeSelectedText(result.renderer)).toBe("kilo\n\nline 0201")
       await result.renderOnce()
       await result.mockMouse.drag(0, 1, 3, 1)
       await result.renderOnce()

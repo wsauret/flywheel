@@ -156,46 +156,6 @@ it("keeps an unlinked inline subagent stoppable through its parent tool", async 
   }
 })
 
-it("labels a subagent a person canceled Canceled, and one the agent canceled Canceled by the parent", async () => {
-  const [{ testRender }, { createComponent }, { BlockRenderer }, { ThemeProvider }, { TickPoolProvider }, { RowWidthProvider }] = await Promise.all([
-    import("@opentui/solid"),
-    import("solid-js/web"),
-    import("../../../../../../src/tui/transcript/output-blocks/block-renderer.js"),
-    import("../../../../../../src/tui/context/theme.js"),
-    import("../../../../../../src/tui/context/tick-pool-context.js"),
-    import("../../../../../../src/tui/context/transcript/row-width.js"),
-  ])
-  for (const [status, label] of [["stopped", "Canceled"], ["cancelled", "Canceled by the parent"]] as const) {
-    const block: AgentGroupBlockType = {
-      kind: "agentGroup", containerKind: "subagent", id: `card-${status}`, toolUseId: `call-${status}`,
-      totalToolCount: 0, label: "Explorer", description: "Trace", status, children: [], timestamp: Date.now(),
-    }
-    const result = await testRender(
-      () =>
-        createComponent(TickPoolProvider, {
-          get children() {
-            return createComponent(ThemeProvider, {
-              mode: "dark",
-              get children() {
-                return createComponent(RowWidthProvider, {
-                  value: { width: () => 48, report: () => {} },
-                  get children() { return createComponent(BlockRenderer, { block: terminalTranscript([block], false).timelineBlocks[0]! }) },
-                })
-              },
-            })
-          },
-        }),
-      { width: 48, height: 4 },
-    )
-    try {
-      await result.renderOnce()
-      expect(result.captureCharFrame()).toContain(label)
-    } finally {
-      result.renderer.destroy()
-    }
-  }
-})
-
 // A workflow outlives the turn that launched it, so a chat opened again reads
 // its card from settled history while the run can still be canceled. The held
 // row, not the transcript's history, decides its Cancel.

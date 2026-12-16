@@ -71,14 +71,15 @@ describe("the serving build", () => {
   })
 
   test("is nothing to follow when the service names this terminal's own build or no build", () => {
-    expect(typeof servingBuild(input({ ownBuild: BUILD }))).toBe("string")
-    expect(typeof servingBuild(input({ identity: { pid: 7, holder: { kind: "without-identity", pid: 7 }, version: "1.2.3", protocolVersion: 99 } }))).toBe("string")
+    const given = input({ ownBuild: BUILD })
+    expect(servingBuild(given)).toEqual(expect.stringContaining("this terminal's own build"))
+    expect(servingBuild({ ...given, identity: { pid: 7, holder: { kind: "without-identity", pid: 7 }, version: "1.2.3", protocolVersion: 99 } })).toEqual(expect.stringContaining("does not name its build"))
   })
 
   test("is refused when the named build is not installed or names a path outside the versions home", () => {
-    expect(servingBuild(input())).toEqual(expect.stringContaining("is not installed"))
-    expect(servingBuild(input({ identity: { pid: 7, holder: { kind: "without-identity", pid: 7 }, version: "..", protocolVersion: 99, buildId: BUILD } }))).toEqual(expect.stringContaining("outside the versions home"))
     const given = input()
+    expect(servingBuild(given)).toEqual(expect.stringContaining("is not installed"))
+    expect(servingBuild({ ...given, identity: { ...given.identity, version: ".." } })).toEqual(expect.stringContaining("outside the versions home"))
     installBuild(given.userDataRoot, "1.2.3", BUILD)
     expect(servingBuild({ ...given, identity: { ...given.identity, buildId: `../1.2.3/${BUILD}` } })).toEqual(expect.stringContaining("outside the versions home"))
   })

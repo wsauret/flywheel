@@ -15,28 +15,10 @@ function streamOptions(overrides: Partial<StreamOptions>): StreamOptions {
 }
 
 describe("openAISessionAffinityHeaders", () => {
-  it("sends session_id (underscore) for the plain OpenAI API", () => {
-    const headers = openAISessionAffinityHeaders(streamOptions({ providerSessionKey: "conversation-1" }), false);
-    expect(headers).toEqual({ session_id: "conversation-1", "x-client-request-id": "conversation-1" });
-  });
-
-  it("sends all ChatGPT affinity header spellings from one value", () => {
-    const headers = openAISessionAffinityHeaders(streamOptions({ providerSessionKey: "conversation-1" }), true);
-    expect(headers).toEqual({ "session-id": "conversation-1", session_id: "conversation-1", "x-client-request-id": "conversation-1" });
-  });
-
-  it("preserves the existing 64-code-point session identity normalization", () => {
-    const longKey = "k".repeat(80);
-    const headers = openAISessionAffinityHeaders(streamOptions({ providerSessionKey: longKey }), true);
-    expect(headers?.["session-id"]).toBe("k".repeat(64));
-    expect(headers?.["x-client-request-id"]).toBe("k".repeat(64));
-  });
-
-  it("preserves session identity when compaction disables caching", () => {
-    for (const isChatGPT of [false, true]) {
-      expect(openAISessionAffinityHeaders(streamOptions({ providerSessionKey: "conversation-1", cacheRetention: "none" }), isChatGPT))
-        .toEqual(openAISessionAffinityHeaders(streamOptions({ providerSessionKey: "conversation-1" }), isChatGPT));
-    }
+  it("uses the first 64 code points of the identity for every ChatGPT header without a cache group", () => {
+    const identity = "k".repeat(63) + "\u{10400}";
+    const headers = openAISessionAffinityHeaders(streamOptions({ providerSessionKey: identity + "tail" }), true);
+    expect(headers).toEqual({ "session-id": identity, session_id: identity, "x-client-request-id": identity });
   });
 
   it("omits sessionless headers", () => {
@@ -55,24 +37,27 @@ describe("prompt-cache key and session identity", () => {
 
   // ChatGPT groups its prompt cache by the session header and ignores the body key, so the
   // header carries the tree's cache group; the request id keeps the conversation identity.
-  it("sends the cache group in the ChatGPT session headers and the identity as the request id", () => {
+  it("sends the cache group and request identity through the ChatGPT WebSocket handshake", async () => {
     const options = streamOptions({ providerSessionKey: "subagent-conversation", promptCacheKey: "tree-root", cacheRetention: "1h" });
     const params = buildOpenAIParams("gpt-5.4", [], [], true, "medium", { ...REASONING_INFO, reasoning: false }, options, "chatgpt");
     expect(params.prompt_cache_key).toBe("tree-root");
-    expect(openAISessionAffinityHeaders(options, true)).toEqual({ "session-id": "tree-root", session_id: "tree-root", "x-client-request-id": "subagent-conversation" });
+    const affinity = openAISessionAffinityHeaders(options, true);
+    expect(affinity).toEqual({ "session-id": "tree-root", session_id: "tree-root", "x-client-request-id": "subagent-conversation" });
+    const headers = await buildWebSocketHeaders("acct-123", Redacted.make("token"), affinity);
+    expect(headers.get("session-id")).toBe("tree-root");
+    expect(headers.get("session_id")).toBe("tree-root");
+    expect(headers.get("x-client-request-id")).toBe("subagent-conversation");
   });
 });
 
 describe("cache-disabled session-backed requests", () => {
-  it("omits prompt-cache keys and retention without dropping identity", () => {
-    for (const isChatGPT of [false, true]) {
-      const options = streamOptions({ providerSessionKey: "compaction-session", promptCacheKey: "tree-root", cacheRetention: "none", reasoningEffort: "max" });
-      const params = buildOpenAIParams("gpt-5.4", [], [], isChatGPT, "max", { ...REASONING_INFO, reasoning: false }, options, isChatGPT ? "chatgpt" : "openai_api");
-      expect(params).not.toHaveProperty("prompt_cache_key");
-      expect(params).not.toHaveProperty("prompt_cache_retention");
-      expect(params).not.toHaveProperty("previous_response_id");
-      expect(openAISessionAffinityHeaders(options, isChatGPT)).toMatchObject({ session_id: "compaction-session", "x-client-request-id": "compaction-session" });
-    }
+  it("omits prompt-cache keys and retention without dropping OpenAI API identity", () => {
+    const options = streamOptions({ providerSessionKey: "compaction-session", promptCacheKey: "tree-root", cacheRetention: "none", reasoningEffort: "max" });
+    const params = buildOpenAIParams("gpt-5.4", [], [], false, "max", { ...REASONING_INFO, reasoning: false }, options, "openai_api");
+    expect(params).not.toHaveProperty("prompt_cache_key");
+    expect(params).not.toHaveProperty("prompt_cache_retention");
+    expect(params).not.toHaveProperty("previous_response_id");
+    expect(openAISessionAffinityHeaders(options, false)).toMatchObject({ session_id: "compaction-session", "x-client-request-id": "compaction-session" });
   });
 
   it("passes compaction identity to WebSocket selection and SSE fallback", async () => {
@@ -96,6 +81,7 @@ describe("cache-disabled session-backed requests", () => {
       const body = await requests[0]?.json();
       expect(body).not.toHaveProperty("prompt_cache_key");
       expect(body).not.toHaveProperty("prompt_cache_retention");
+      expect(body).not.toHaveProperty("previous_response_id");
     } finally {
       selectTransport.mockRestore();
       fetch.mockRestore();
@@ -103,13 +89,4 @@ describe("cache-disabled session-backed requests", () => {
   });
 });
 
-describe("buildWebSocketHeaders", () => {
-  it("sends the session affinity headers on the handshake", async () => {
-    const affinity = { "session-id": "tree-root", session_id: "tree-root", "x-client-request-id": "conversation-1" };
-    const headers = await buildWebSocketHeaders("acct-123", Redacted.make("token"), affinity);
-    expect(headers.get("session-id")).toBe("tree-root");
-    expect(headers.get("session_id")).toBe("tree-root");
-    expect(headers.get("x-client-request-id")).toBe("conversation-1");
-  });
-});
 import { stableSystemPrompt } from "../../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";

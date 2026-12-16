@@ -42,12 +42,13 @@ describe("authored workflow verification", () => {
     // Without a declaration, load and verify both judge against the ceiling,
     // so neither refuses a workflow that some launch setting can admit.
     const flow = workflow(["s0", "s1", "s2", "s3"].map((id) => phase(id)));
+    const agents = resolved(flow);
     expect(authoredGuardrailLimits(flow).maxAttempts).toBe(MAX_ATTEMPTS_CEILING);
-    expect(authoredStructureFindings(flow, resolved(flow))).toEqual([]);
+    expect(authoredStructureFindings(flow, agents)).toEqual([]);
 
     const declared = { ...flow, guardrails: { max_attempts: 3 } };
-    expect(authoredStructureFindings(declared, resolved(declared)).map(({ name }) => name)).toEqual(["attempt_limit_overrun"]);
-    const report = verifyAuthoredWorkflow(declared, resolved(declared), { skills });
+    expect(authoredStructureFindings(declared, agents).map(({ name }) => name)).toEqual(["attempt_limit_overrun"]);
+    const report = verifyAuthoredWorkflow(declared, agents, { skills });
     expect(report.result).toBe("invalid");
     expect(report.findings.map(({ name }) => name)).toEqual(["attempt_limit_overrun"]);
   });
@@ -56,24 +57,18 @@ describe("authored workflow verification", () => {
     // A load has no launch, so the declared width of 40 is not the count:
     // each launch admits its exact items. Load and verify both judge one
     // sampled launch of two items: 2 x 2 phases and the tail queue 5.
-    const inputWorkflow = (guardrails: { readonly max_attempts: number }) => workflow([
+    const definition = workflow([
       phase("implement", { over: "input.items", retry: { max: 2, stuck: true } }),
       phase("review", { over: "implement", join: { reducer: "collect" } }),
       phase("tail"),
     ], {
-      guardrails,
+      guardrails: { max_attempts: 20 },
       input: { fields: { items: { type: "list", description: "The items.", max: 40, unique: "id", of: { type: "object", fields: { id: { type: "string", description: "The id." } } } } } },
     });
-    const verdicts = (definition: WorkflowDefinition) => {
-      const report = verifyAuthoredWorkflow(definition, resolved(definition), { skills });
-      return {
-        load: authoredStructureFindings(definition, resolved(definition)).map(({ name }) => name),
-        verify: report.result === "invalid" ? report.findings.map(({ name }) => name) : [],
-      };
-    };
-    expect(verdicts(inputWorkflow({ max_attempts: 20 }))).toEqual({ load: [], verify: [] });
-    const definition = inputWorkflow({ max_attempts: 20 });
-    const report = verifyAuthoredWorkflow(definition, resolved(definition), { skills });
+    const agents = resolved(definition);
+    expect(authoredStructureFindings(definition, agents)).toEqual([]);
+    const report = verifyAuthoredWorkflow(definition, agents, { skills });
+    expect(report.result).toBe("partially_proved");
     expect(report.findings).toEqual(expect.arrayContaining([
       expect.objectContaining({ name: "terminal_reachable", target: "completed" }),
       expect.objectContaining({ name: "terminal_reachable", target: "failed" }),
@@ -84,14 +79,18 @@ describe("authored workflow verification", () => {
       target: "verified:node:1",
       detail: "The verifier explores every outcome of the last unfinished item of this list, success or failure of the item before it, and only success for the other items; every item runs the same phases.",
     });
-    expect(verdicts(inputWorkflow({ max_attempts: 5 }))).toEqual({ load: [], verify: [] });
-    expect(verdicts(inputWorkflow({ max_attempts: 4 }))).toEqual({ load: ["attempt_limit_overrun"], verify: ["attempt_limit_overrun"] });
+    const exact = { ...definition, guardrails: { max_attempts: 5 } };
+    expect(authoredStructureFindings(exact, agents)).toEqual([]);
+    expect(verifyAuthoredWorkflow(exact, agents, { skills }).result).toBe("partially_proved");
     // The count is the sample's, so the finding says so: an author who
     // declares it would see a full launch refused.
-    const short = inputWorkflow({ max_attempts: 4 });
+    const short = { ...definition, guardrails: { max_attempts: 4 } };
     const sampleNote = "This count gives each list of the launch input 2 sample items; a launch counts its real items, up to the max of each list.";
-    expect(authoredStructureFindings(short, resolved(short)).map(({ message }) => message)).toEqual([`The workflow queues 5 attempts, more than its attempt limit of 4. ${sampleNote}`]);
-    expect(verifyAuthoredWorkflow(short, resolved(short), { skills }).findings.map(({ message }) => message)).toEqual([`The workflow queues 5 attempts, more than its attempt limit of 4. ${sampleNote}`]);
+    const overrun = expect.objectContaining({ name: "attempt_limit_overrun", message: `The workflow queues 5 attempts, more than its attempt limit of 4. ${sampleNote}` });
+    expect(authoredStructureFindings(short, agents)).toEqual([overrun]);
+    const rejected = verifyAuthoredWorkflow(short, agents, { skills });
+    expect(rejected.result).toBe("invalid");
+    expect(rejected.findings).toEqual([overrun]);
   });
 
   it("explores a quorum join that groups its sampled items by an item field", () => {
@@ -106,7 +105,8 @@ describe("authored workflow verification", () => {
     ], source === "input" ? { input: { fields: { ballots } } } : {});
 
     for (const source of ["input", "phase"] as const) {
-      const report = verifyAuthoredWorkflow(definition(source), resolved(definition(source)), { skills });
+      const flow = definition(source);
+      const report = verifyAuthoredWorkflow(flow, resolved(flow), { skills });
       const errors = report.findings.filter(({ witness }) => witness === null).map(({ name, message }) => `${name}: ${message}`);
       expect({ source, result: report.result, errors }).toEqual({ source, result: "partially_proved", errors: [] });
     }
@@ -186,23 +186,6 @@ describe("authored workflow verification", () => {
     ]));
   });
 
-  it("proves a reachable terminal and the authored while bound with event witnesses", () => {
-    const definition = workflow([{
-      repeat: { while: "review.findings", max: 3, stuck: true },
-      phases: [phase("review", listOutput("findings")), phase("fix")],
-    }]);
-    const report = verifyAuthoredWorkflow(definition, resolved(definition), { skills });
-
-    expect(report.result).toBe("partially_proved");
-    expect(report.findings).toEqual(expect.arrayContaining([
-      expect.objectContaining({ name: "terminal_reachable", target: "completed" }),
-      expect.objectContaining({ name: "while_bound", target: "verified:node:1" }),
-    ]));
-    const terminal = report.findings.find(({ name, target }) => name === "terminal_reachable" && target === "completed");
-    expect(terminal?.witness).toEqual(expect.arrayContaining(["INITIALIZE", "START", "ATTEMPT_STARTED"]));
-    expect(report.uncertainties.every(({ name }) => name.length > 0)).toBe(true);
-  });
-
   it("explores a repeat of a list to a dry round, and to its bound when the bound comes first", () => {
     // One item per round keeps the explored outcomes small: the round rules
     // under test do not depend on the item count.
@@ -228,7 +211,7 @@ describe("authored workflow verification", () => {
   it("explores repeats while a field holds items and over each item through the production machine", () => {
     const definition = workflow([
       phase("source", listOutput("items")),
-      { repeat: { while: "review.findings", max: 2 }, phases: [phase("plan"), phase("review", listOutput("findings")), phase("fix")] },
+      { repeat: { while: "review.findings", max: 2, stuck: true }, phases: [phase("plan"), phase("review", listOutput("findings")), phase("fix")] },
       { repeat: { each: "source.items" }, phases: [phase("plan-each", { runs: "plan" }), phase("review-each", { runs: "review" }), phase("fix-each", { runs: "fix" })] },
     ]);
     const report = verifyAuthoredWorkflow(definition, resolved(definition), { skills });
@@ -239,7 +222,9 @@ describe("authored workflow verification", () => {
       expect.objectContaining({ name: "while_bound", target: "verified:node:2" }),
       expect.objectContaining({ name: "array_bounded_for", target: "verified:node:3" }),
     ]));
-    expect(report.findings.some(({ name }) => name === "unreachable_work" || name === "machine_oracle_error")).toBe(false);
+    const terminal = report.findings.find(({ name, target }) => name === "terminal_reachable" && target === "completed");
+    expect(terminal?.witness).toEqual(expect.arrayContaining(["INITIALIZE", "START", "ATTEMPT_STARTED"]));
+    expect(report.uncertainties).toContainEqual(expect.objectContaining({ name: "runtime_for_array_size", target: "verified:node:3" }));
 
     // A repeat without reassess takes no reassess slot, so the compiled control alone states
     // the same uncertainties as the authored workflow.
@@ -260,23 +245,10 @@ describe("authored workflow verification", () => {
   });
 
   it("verifies the fixture file with named dynamic uncertainty", () => {
-    const definitions = fixtureDefinitions();
-    const installed = definitions.skills();
-    for (const definition of [workflowIn(definitions.captureRevision(), FIXTURE_WORKFLOW_ID)]) {
-      const report = verifyAuthoredWorkflow(definition, resolveWorkflowAgents(definition), { skills: installed });
-      expect(["proved", "partially_proved"]).toContain(report.result);
-      if (report.result === "partially_proved") {
-        expect(report.uncertainties.length).toBeGreaterThan(0);
-        expect(report.uncertainties.every(({ name }) => name.length > 0)).toBe(true);
-      }
-      if (definition.phases.some((entry) => "repeat" in entry && "each" in entry.repeat)) {
-        expect(report.findings).toEqual(expect.arrayContaining([
-          expect.objectContaining({ name: "array_bounded_for" }),
-        ]));
-        expect(report.uncertainties).toEqual(expect.arrayContaining([
-          expect.objectContaining({ name: "runtime_for_array_size" }),
-        ]));
-      }
-    }
+    const revision = fixtureDefinitions().captureRevision();
+    const definition = workflowIn(revision, FIXTURE_WORKFLOW_ID);
+    const report = verifyAuthoredWorkflow(definition, resolved(definition), { skills: revision.skills });
+    expect(report.result).toBe("partially_proved");
+    expect(report.uncertainties).toContainEqual(expect.objectContaining({ name: "runtime_round_count" }));
   }, 10_000);
 });

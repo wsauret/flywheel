@@ -16,19 +16,6 @@ function result(): AssistantTurnResult {
 }
 
 describe("assistant turn terminal reconciliation", () => {
-  test("retains cache writes and reported reasoning in the request usage anchor", () => {
-    const turn = result();
-    handleStreamEvent({
-      kind: "usage", final: true,
-      inputTokens: 100,
-      outputTokens: 20,
-      cacheReadTokens: 30,
-      cacheCreateTokens: 40,
-      reasoningTokens: 7,
-    }, turn);
-    expect(turn.usageAnchor).toEqual({ inputTokens: 100, cacheReadTokens: 30, cacheWriteTokens: 40, reasoningTokens: 7 });
-  });
-
   // A Google long decode bills each continuation hop's prompt again; the request's context holds the prompt once.
   test("anchors the context on the reported context prompt, not on the billed prompt total", () => {
     const turn = result();

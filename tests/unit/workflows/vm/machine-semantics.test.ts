@@ -64,7 +64,7 @@ function blockedThenReassessing(): CommittedWorkflowControl {
   };
 }
 
-describe("workflow machine fake semantics", () => {
+describe("workflow machine transitions", () => {
   it.each([
     ["queue", { maxAttempts: 1 }, "max queue length (1)"],
     ["session", { maxInserts: 0 }, "max session inserts (0)"],
@@ -162,15 +162,6 @@ describe("workflow machine fake semantics", () => {
   });
 
   it("distinguishes authored handoff retry, ordinary failure, and context overflow", () => {
-    const retryState = replayDecodedWorkflow(runningControl({ retry: { max: 2, stuck: true } }));
-    const retried = startPreparedAttempt(acknowledge(transitionDecodedWorkflow(retryState, {
-      type: "ATTEMPT_FAILED",
-      failure: { attemptId: "attempt", kind: "handoff", reason: "missing evidence", conversationId: "conversation" },
-    })));
-    expect(retried.command).toMatchObject({
-      kind: "run_attempts",
-      attempts: [{ iteration: 2, priorRetryFeedback: "missing evidence", provenance: { _tag: "retry" } }],
-    });
     const retryBase = runningControl({ retry: { max: 2, stuck: true } });
     const uncharged = transitionDecodedWorkflow(replayDecodedWorkflow({
       ...retryBase,
@@ -181,6 +172,11 @@ describe("workflow machine fake semantics", () => {
     });
     expect(uncharged.state.context.pending?.proposedCommitted.attempts).toHaveLength(2);
     expect(uncharged.state.context.pending?.proposedCommitted.guardrails.insertsUsed).toBe(0);
+    const retried = startPreparedAttempt(acknowledge(uncharged));
+    expect(retried.command).toMatchObject({
+      kind: "run_attempts",
+      attempts: [{ iteration: 2, priorRetryFeedback: "missing evidence", provenance: { _tag: "retry" } }],
+    });
 
     for (const kind of ["fatal", "transient", "context_overflow", "missing_handoff"] as const) {
       const proposed = transitionDecodedWorkflow(replayDecodedWorkflow(runningControl()), {
@@ -277,9 +273,10 @@ describe("workflow machine fake semantics", () => {
   });
 
   it("drops an ineligible reassessment target before charging its budget", () => {
+    const base = runningControl();
     const state = replayDecodedWorkflow({
-      ...runningControl(),
-      guardrails: { ...runningControl().guardrails, maxMutationsPerAttempt: 1 },
+      ...base,
+      guardrails: { ...base.guardrails, maxMutationsPerAttempt: 1 },
     });
     const proposed = transitionDecodedWorkflow(state, {
       type: "REASSESSMENT_PROPOSED",
@@ -326,7 +323,7 @@ describe("workflow machine fake semantics", () => {
     expect(JSON.stringify(state)).toBe(before);
   });
 
-  it("creates reassessment attempts without artifact-selection state", () => {
+  it("marks the attempt of an added node as reassessment work", () => {
     const base = runningControl();
     const proposed = transitionDecodedWorkflow(replayDecodedWorkflow(base), {
       type: "REASSESSMENT_PROPOSED",
@@ -486,7 +483,7 @@ describe("workflow machine fake semantics", () => {
     expect(authoredRun.command).toMatchObject({ kind: "run_attempts", attempts: [{ attemptId: authoredThen.id }] });
   });
 
-  it("records the blocked source durably and runs only the eligible reassessment", () => {
+  it("runs only the eligible reassessment and fails if it confirms the blocked source", () => {
     const then = { step: "follow", when: null, then: null } as const;
     const proposed = block(replayDecodedWorkflow(runningControl({ then })), "attempt", "follow");
     const pending = proposed.state.context.pending;
@@ -500,6 +497,12 @@ describe("workflow machine fake semantics", () => {
 
     const reassessRun = startPreparedAttempt(acknowledge(proposed));
     expect(reassessRun.command).toMatchObject({ kind: "run_attempts", attempts: [{ definitionId: "follow" }] });
+    const confirmed = success(reassessRun.state, { verdict: "confirmed" }, pending.proposedCommitted.attempts[1]!.id);
+    const failed = confirmed.state.context.pending;
+    if (!failed) throw new Error("confirming completion must propose a commit");
+    expect(failed.proposedCommitted.attempts[0]?.state).toMatchObject({ _tag: "blocked" });
+    expect(failed.facts.map(({ type }) => type)).toContain("workflow.failed");
+    expect(failed.nextLifecycle).toBe("failed");
   });
 
   it("fails instead of routing a block to a follow-up that cannot correct it", () => {
@@ -514,27 +517,6 @@ describe("workflow machine fake semantics", () => {
       "workflow.control.committed",
     ]);
     expect(pending.proposedCommitted.attempts.map(({ state }) => state._tag)).toEqual(["blocked"]);
-    expect(acknowledge(proposed).state.lifecycle).toBe("failed");
-  });
-
-  it("rejects a corrective continuation the authored graph does not name", () => {
-    const then = { step: "follow", when: null, then: null } as const;
-    expect(() => block(replayDecodedWorkflow(runningControl({ then })), "attempt", "unrelated"))
-      .toThrow(/corrective continuation "unrelated"/);
-    expect(() => block(replayDecodedWorkflow(runningControl()), "attempt", "follow"))
-      .toThrow(/the authored continuation is absent/);
-  });
-
-  it("fails with typed blocker evidence when the blocked node has no next step", () => {
-    const proposed = block(replayDecodedWorkflow(runningControl()));
-    const pending = proposed.state.context.pending;
-    if (!pending) throw new Error("blocked event must propose a commit");
-
-    expect(pending.facts.map(({ type }) => type)).toEqual([
-      "attempt.blocked",
-      "workflow.failed",
-      "workflow.control.committed",
-    ]);
     expect(pending.facts[0]).toMatchObject({
       type: "attempt.blocked",
       payload: { attemptId: "attempt", reason: blocker.reason, evidence: blocker.evidence },
@@ -545,7 +527,15 @@ describe("workflow machine fake semantics", () => {
     expect(failed.state.context.committed.graph.nodes[0]?.state).toMatchObject({ _tag: "blocked" });
   });
 
-  it("keeps the blocked source immutable and lineage-links its corrective replacement", () => {
+  it("rejects a corrective continuation the authored graph does not name", () => {
+    const then = { step: "follow", when: null, then: null } as const;
+    expect(() => block(replayDecodedWorkflow(runningControl({ then })), "attempt", "unrelated"))
+      .toThrow(/corrective continuation "unrelated"/);
+    expect(() => block(replayDecodedWorkflow(runningControl()), "attempt", "follow"))
+      .toThrow(/the authored continuation is absent/);
+  });
+
+  it("keeps the blocked source immutable and settles its node when the linked correction completes", () => {
     const proposal = transitionDecodedWorkflow(replayDecodedWorkflow(blockedThenReassessing()), {
       type: "ATTEMPT_SUCCEEDED",
       outcome: {
@@ -573,45 +563,11 @@ describe("workflow machine fake semantics", () => {
       { id: "attempt:reassess", state: { _tag: "completed" } },
     ]);
     expect(pending.nextLifecycle).toBe("ready");
-  });
 
-  it("never settles a blocked source through a confirming reassessment", () => {
-    const proposal = transitionDecodedWorkflow(replayDecodedWorkflow(blockedThenReassessing()), {
-      type: "ATTEMPT_SUCCEEDED",
-      outcome: {
-        attemptId: "attempt:reassess",
-        conversationId: "conversation",
-        handoff: { verdict: "confirmed" },
-        reassessment: null,
-      },
-    });
-    const pending = proposal.state.context.pending;
-    if (!pending) throw new Error("confirming completion must propose a commit");
-
-    expect(pending.proposedCommitted.attempts[0]?.state).toMatchObject({ _tag: "blocked" });
-    expect(pending.facts.map(({ type }) => type)).toContain("workflow.failed");
-    expect(pending.nextLifecycle).toBe("failed");
-  });
-
-  it("settles the blocked node once its lineage-linked correction completes", () => {
-    const base = runningControl();
-    const corrected = {
-      ...workOf(base).attempt, id: "attempt:corrected", sequence: 2, provenance: { _tag: "reassessment" },
-      parentAttemptId: "attempt", state: { _tag: "running" },
-    } as const;
-    const control: CommittedWorkflowControl = {
-      ...base,
-      attempts: [blockedAttempt(base), corrected],
-      guardrails: {
-        ...base.guardrails,
-        attemptMutationsUsed: [{ attemptId: "attempt", used: 0 }, { attemptId: corrected.id, used: 0 }],
-      },
-    };
-    const proposal = success(replayDecodedWorkflow(control), { summary: "corrected" }, corrected.id);
-    const pending = proposal.state.context.pending;
-    if (!pending) throw new Error("corrected completion must propose a commit");
-
-    expect(pending.proposedCommitted.graph.nodes[0]?.state).toMatchObject({ _tag: "completed" });
-    expect(pending.nextLifecycle).toBe("completed");
+    const correction = startPreparedAttempt(acknowledge(proposal));
+    const completed = success(correction.state, { summary: "corrected" }, "attempt:corrected").state.context.pending;
+    if (!completed) throw new Error("corrected completion must propose a commit");
+    expect(completed.proposedCommitted.graph.nodes[0]?.state).toMatchObject({ _tag: "completed" });
+    expect(completed.nextLifecycle).toBe("completed");
   });
 });

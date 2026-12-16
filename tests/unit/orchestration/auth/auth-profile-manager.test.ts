@@ -26,15 +26,6 @@ describe("AuthProfileManager", () => {
     expect(JSON.parse(readFileSync(join(authDir(root, "work-account"), "profile.json"), "utf8"))).toEqual({ displayName: "Personal Work" });
   });
 
-  test("hides synthetic Default when a stored non-default profile is effective", async () => {
-    const root = temporaryDirectory("auth-profile-manager-default-hidden-");
-    const manager = new AuthProfileManager({ userDataRoot: root, projectRoot: join(root, "project"), env: {} });
-    await manager.create("Work");
-    await manager.select("work");
-
-    expect(await manager.resolve()).toMatchObject({ id: "work", availableProfiles: [{ id: "work", displayName: "Work" }] });
-  });
-
   test("slugifies new ids and appends a suffix for empty or colliding slugs", async () => {
     const root = temporaryDirectory("auth-profile-manager-create-");
     const manager = new AuthProfileManager({ userDataRoot: root, projectRoot: join(root, "project"), env: {} });
@@ -61,28 +52,22 @@ describe("AuthProfileManager", () => {
     await expect(manager.rename("personal", "wOrK")).rejects.toThrow('auth profile display name already exists: wOrK');
   });
 
-  test("resolves environment selectors by exact id before display name", async () => {
+  test("locks environment selection by exact id before display name without changing the sticky profile", async () => {
     const root = temporaryDirectory("auth-profile-manager-env-");
     const setup = new AuthProfileManager({ userDataRoot: root, projectRoot: join(root, "project"), env: {} });
     await setup.create("Work Account");
     await setup.create("work-account");
 
-    const byId = new AuthProfileManager({ userDataRoot: root, projectRoot: join(root, "project"), env: { FLYWHEEL_AUTH_PROFILE: "work-account" } });
-    expect(await byId.resolve()).toMatchObject({ id: "work-account", displayName: "Work Account", source: "environment" });
-
     const byDisplayName = new AuthProfileManager({ userDataRoot: root, projectRoot: join(root, "project"), env: { FLYWHEEL_AUTH_PROFILE: "WORK-ACCOUNT" } });
     expect(await byDisplayName.resolve()).toMatchObject({ id: "work-account-2", displayName: "work-account", source: "environment" });
-  });
+    await expect(byDisplayName.delete("work-account-2", undefined, "work-account")).rejects.toThrow("cannot delete the environment-selected auth profile");
 
-  test("keeps persisted selection separate from an environment-locked effective profile", async () => {
-    const root = temporaryDirectory("auth-profile-manager-env-lock-");
-    const setup = new AuthProfileManager({ userDataRoot: root, projectRoot: join(root, "project"), env: {} });
-    await setup.create("Work");
-    await setup.create("External");
-    await setup.select("work");
+    await setup.select("work-account-2");
+    const byId = new AuthProfileManager({ userDataRoot: root, projectRoot: join(root, "project"), env: { FLYWHEEL_AUTH_PROFILE: "work-account" } });
+    await expect(byId.select("work-account-2")).rejects.toThrow("environment-selected");
+    await expect(byId.delete("work-account", undefined, "work-account-2")).rejects.toThrow("cannot delete the environment-selected auth profile");
+    expect(await byId.resolve()).toMatchObject({ id: "work-account", displayName: "Work Account", persistedId: "work-account-2", source: "environment" });
 
-    const locked = new AuthProfileManager({ userDataRoot: root, projectRoot: join(root, "project"), env: { FLYWHEEL_AUTH_PROFILE: "external" } });
-    expect(await locked.resolve()).toMatchObject({ id: "external", persistedId: "work", source: "environment" });
   });
 
   test("keeps invalid environment selectors on the existing missing-profile error path", async () => {
@@ -138,18 +123,7 @@ describe("AuthProfileManager", () => {
     expect(readFileSync(configPath, "utf8")).toBe(first);
   });
 
-  test("selection rewrites an existing project binding with the selected id", async () => {
-    const root = temporaryDirectory("auth-profile-manager-select-");
-    const manager = new AuthProfileManager({ userDataRoot: root, projectRoot: join(root, "project"), env: {} });
-    await manager.create("Work");
-    expect((await manager.bind("work")).ok).toBe(true);
-    await manager.create("Personal");
-
-    await manager.select("work");
-    expect(await manager.resolve()).toMatchObject({ id: "work", source: "project", projectBinding: "work" });
-  });
-
-    interface ProjectProfiles { readonly [projectRoot: string]: string }
+  interface ProjectProfiles { readonly [projectRoot: string]: string }
   test("resolves project bindings from the injected runtime config snapshot", async () => {
     const root = temporaryDirectory("auth-profile-manager-runtime-config-");
     const projectRoot = join(root, "project");
@@ -168,24 +142,21 @@ describe("AuthProfileManager", () => {
     expect(await manager.resolve()).toMatchObject({ id: "personal", source: "project" });
   });
 
-  test("selection refuses to persist behind an environment override", async () => {
-    const root = temporaryDirectory("auth-profile-manager-env-select-");
-    const manager = new AuthProfileManager({ userDataRoot: root, projectRoot: join(root, "project"), env: { FLYWHEEL_AUTH_PROFILE: "external" } });
-    await new AuthProfileManager({ userDataRoot: root, projectRoot: join(root, "project"), env: {} }).create("Work");
-
-    await expect(manager.select("work")).rejects.toThrow("environment-selected");
-  });
-
-  test("returns a stable id without changing the persisted selection", async () => {
+  test("creating a profile preserves sticky selection, but binding its id overrides subsequent selections", async () => {
     const root = temporaryDirectory("auth-profile-manager-create-selection-");
     const projectRoot = join(root, "project");
     const manager = new AuthProfileManager({ userDataRoot: root, projectRoot, env: {} });
 
     await manager.create("Existing");
-    expect(await manager.select("existing")).toBeUndefined();
+    await manager.select("existing");
+    expect((await manager.resolve()).availableProfiles).toEqual([{ id: "existing", displayName: "Existing" }]);
     expect(await manager.create("New Profile")).toBe("new-profile");
 
     expect(await manager.resolve()).toMatchObject({ id: "existing", source: "sticky" });
+    expect((await manager.bind("new-profile")).ok).toBe(true);
+    await manager.create("Personal");
+    await manager.select("personal");
+    expect(await manager.resolve()).toMatchObject({ id: "new-profile", source: "project", projectBinding: "new-profile" });
   });
 
   test("cleans bindings and moves sticky selection before deleting a profile", async () => {
@@ -202,7 +173,8 @@ describe("AuthProfileManager", () => {
     expect((await manager.delete("work", undefined, "personal")).ok).toBe(true);
     expect(await manager.resolve()).toMatchObject({ id: "personal", source: "project", projectBinding: "personal" });
     expect((await new AuthProfileManager({ userDataRoot: root, projectRoot: join(root, "other-project"), env: {} }).resolve()).projectBinding).toBe("personal");
-    await expect(manager.acquireAccess()).resolves.toBeDefined();
+    const access = await manager.acquireAccess();
+    access.close();
   });
 
   test("runs pre-remove only after durable binding repair and before directory removal", async () => {
@@ -444,17 +416,5 @@ describe("AuthProfileManager", () => {
     expect(await manager.delete("default", undefined, "default-2")).toMatchObject({ successorId: "successor", createdDefault: false });
     expect(manager.inspect().retirements).toEqual({ default: "successor", "default-2": "successor" });
     expect(existsSync(authDir(root, "default"))).toBe(false);
-  });
-
-  test("refuses deleting the environment-selected profile", async () => {
-    const root = temporaryDirectory("auth-profile-manager-delete-guards-");
-    const projectRoot = join(root, "project");
-    const setup = new AuthProfileManager({ userDataRoot: root, projectRoot, env: {} });
-    await setup.create("Work");
-
-    const locked = new AuthProfileManager({ userDataRoot: root, projectRoot, env: { FLYWHEEL_AUTH_PROFILE: "work" } });
-    await expect(locked.delete("work", undefined, null)).rejects.toThrow("cannot delete the environment-selected auth profile");
-    const byName = new AuthProfileManager({ userDataRoot: root, projectRoot, env: { FLYWHEEL_AUTH_PROFILE: "Work" } });
-    await expect(byName.delete("work", undefined, null)).rejects.toThrow("cannot delete the environment-selected auth profile");
   });
 });

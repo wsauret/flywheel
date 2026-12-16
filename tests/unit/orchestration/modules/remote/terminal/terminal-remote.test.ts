@@ -6,7 +6,7 @@ import { createAccountProjectRegistry } from "../../../../../../src/orchestratio
 import { runMachines } from "../../../../../../src/orchestration/modules/remote/cli/machines.js"
 import { createRemoteAccess, type RemoteAccess } from "../../../../../../src/orchestration/modules/remote/remote-access.js"
 import { openTerminalDeviceStore } from "../../../../../../src/orchestration/modules/remote/terminal/terminal-device-store.js"
-import { pickerView, terminalRemote } from "../../../../../../src/orchestration/modules/remote/terminal/terminal-remote.js"
+import { terminalRemote } from "../../../../../../src/orchestration/modules/remote/terminal/terminal-remote.js"
 import type { ReleaseSide, TerminalRemoteChoice } from "../../../../../../src/orchestration/module-contract/terminal-remote.js"
 import * as channel from "../../../../../../src/protocol/modules/remote/relay-channel.js"
 import * as creating from "../../../../../../src/protocol/modules/remote/project-creation.js"
@@ -28,7 +28,7 @@ const terminalRelease = { version: "test", protocolVersion: RUNTIME_PROTOCOL_VER
 
 describe("a terminal paired with a remote machine", () => {
   let stub: RelayStub
-  let machine: RemoteAccess
+  let machine: RemoteAccess | undefined
   let registry: ReturnType<typeof createAccountProjectRegistry>
   let laptop: string
   let projectRoot: string
@@ -52,17 +52,18 @@ describe("a terminal paired with a remote machine", () => {
     projectRoot = temporary("fw-project-")
     laptop = join(temporary("fw-laptop-"), ".flywheel")
     registry = createAccountProjectRegistry({ userDataRoot: machineData })
-    machine = startMachine()
   })
 
   afterEach(async () => {
-    await machine.dispose()
+    await machine?.dispose()
+    machine = undefined
     await registry.dispose()
     stub.stop()
   })
 
-  /** Opens a pairing window and waits until the relay holds it. */
-  async function machineCode(): Promise<string> {
+  /** Starts the requested release and waits for the relay to hold its pairing window. */
+  async function machineCode(version?: string): Promise<string> {
+    machine = startMachine(version)
     const window = await machine.openPairing()
     await connected(machine)
     return window.code
@@ -86,11 +87,13 @@ describe("a terminal paired with a remote machine", () => {
       expect(printed[0]).toStartWith("This terminal is not paired with a machine.")
       expect(printed).toContain(`Paired with ${choice.attach.machine}.`)
       expect(printed).toContain(`    1. ${choice.attach.project} (open)`)
+      expect(printed).not.toContain("    2. New project from repository")
+      expect(printed.at(-1)).toStartWith("Choose a project [1-1]")
       expect(choice.attach.release).toEqual({ version: "test", protocolVersion: RUNTIME_PROTOCOL_VERSION })
       // The machine records this terminal under its host name, and the
       // terminal remembers the project it opened.
       const store = await openTerminalDeviceStore(laptop)
-      expect(machine.view().devices.map((device) => device.label)).toEqual([store.label()])
+      expect(machine!.view().devices.map((device) => device.label)).toEqual([store.label()])
       expect(await store.selection()).toEqual({ runtimeId: choice.attach.runtimeId, placementId: choice.attach.placementId })
     } finally {
       choice.attach.close()
@@ -123,7 +126,7 @@ describe("a terminal paired with a remote machine", () => {
     const fragment = (await machineCode()).split("#")[1] ?? ""
     const directories = { userDataRoot: laptop, accountHome: join(laptop, ".."), projectRoot: laptop, executionCwd: laptop }
     await runMachines(["add", fragment], directories, { log: () => {}, error: () => {} })
-    await machine.dispose()
+    await machine!.dispose()
     const questions: string[] = []
     const choice = await terminalRemote.choose({
       userDataRoot: laptop,
@@ -147,9 +150,7 @@ describe("a terminal paired with a remote machine", () => {
   })
 
   test("a machine on a later release has the terminal install that release, handing the project to the build it becomes", async () => {
-    await machine.dispose()
-    machine = startMachine("0.3.0")
-    const link = await machineCode()
+    const link = await machineCode("0.3.0")
     const choice = await choose([link, "1"], [], { version: "0.2.0", protocolVersion: RUNTIME_PROTOCOL_VERSION })
     if (choice.kind !== "install") throw new Error(`expected an install, got ${choice.kind}`)
     const store = await openTerminalDeviceStore(laptop)
@@ -158,9 +159,7 @@ describe("a terminal paired with a remote machine", () => {
   })
 
   test("a machine on an earlier release keeps the terminal waiting until the machine runs the terminal's release, then opens the project", async () => {
-    await machine.dispose()
-    machine = startMachine("0.1.0")
-    const link = await machineCode()
+    const link = await machineCode("0.1.0")
     const printed: string[] = []
     const waiting = Promise.withResolvers<void>()
     const choice = terminalRemote.choose({
@@ -174,7 +173,7 @@ describe("a terminal paired with a remote machine", () => {
     })
     await waiting.promise
     // The machine updates while the terminal waits.
-    await machine.dispose()
+    await machine!.dispose()
     machine = startMachine("0.2.0")
     await connected(machine)
     const opened = await choice
@@ -185,9 +184,7 @@ describe("a terminal paired with a remote machine", () => {
   })
 
   test("a machine on the terminal's own release with an earlier protocol names both protocols while the terminal waits", async () => {
-    await machine.dispose()
-    machine = startMachine("0.1.5")
-    const link = await machineCode()
+    const link = await machineCode("0.1.5")
     const printed: string[] = []
     const waiting = Promise.withResolvers<void>()
     const choice = terminalRemote.choose({
@@ -201,7 +198,7 @@ describe("a terminal paired with a remote machine", () => {
     })
     await waiting.promise
     // The machine moves to the next release, which ends the wait.
-    await machine.dispose()
+    await machine!.dispose()
     machine = startMachine("0.1.6")
     await connected(machine)
     expect((await choice).kind).toBe("install")
@@ -215,8 +212,7 @@ describe("a terminal paired with a remote machine", () => {
     expect(String(await choose([link, "1"], [], { version: undefined, protocolVersion: RUNTIME_PROTOCOL_VERSION - 1 }).catch((error: unknown) => error))).toContain("this terminal runs Flywheel from source")
   })
 
-  test("an empty answer with no project opened before ends the prompt without a choice", async () => {
-    await machineCode()
+  test("an empty answer with no machine paired ends the prompt without a choice", async () => {
     expect(await choose([""])).toEqual({ kind: "cancelled" })
   })
 })
@@ -354,25 +350,5 @@ describe("creating a project on a paired machine from the terminal", () => {
     choice.attach.close()
     expect(choice.attach.placementId).toBe(project.id)
     expect(readFileSync(join(remoteProjectStateRoot(laptop, runtimeId, project.id), "history"), "utf8")).toBe("kept")
-  })
-})
-
-describe("the terminal picker", () => {
-  test("lists a machine's projects but never its machine placement, which it offers as a new project from a repository", () => {
-    const runtimeId = "machine-1"
-    const project = { id: "placement-1", projectLabel: "flywheel", version: "test", protocolVersion: RUNTIME_PROTOCOL_VERSION, state: "live" as const }
-    const machinePlacement = { id: machinePlacementId(runtimeId), projectLabel: "box", version: "test", protocolVersion: RUNTIME_PROTOCOL_VERSION, state: "live" as const }
-    const view = pickerView({ deviceLabel: "laptop", runtimes: [{ runtimeId, label: "box", relay: "https://relay.example.test", placements: [machinePlacement, project], presence: "online" }], selected: undefined, pairing: { status: "idle" } })
-    expect(view.lines).toEqual(["  box:", "    1. flywheel (open)", "    2. New project from repository"])
-    expect(view.choices).toEqual([
-      { kind: "project", selection: { runtimeId, placementId: "placement-1" }, name: "flywheel on box" },
-      { kind: "create", runtimeId, machine: "box" },
-    ])
-  })
-
-  test("a machine that does not offer creation lists no new project", () => {
-    const project = { id: "placement-1", projectLabel: "flywheel", version: "test", protocolVersion: RUNTIME_PROTOCOL_VERSION, state: "live" as const }
-    const view = pickerView({ deviceLabel: "laptop", runtimes: [{ runtimeId: "machine-1", label: "box", relay: "https://relay.example.test", placements: [project], presence: "online" }], selected: undefined, pairing: { status: "idle" } })
-    expect(view.lines).toEqual(["  box:", "    1. flywheel (open)"])
   })
 })

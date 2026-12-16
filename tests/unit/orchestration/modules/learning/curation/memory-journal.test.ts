@@ -49,26 +49,19 @@ async function propose(inputs: MemoryCurationState["identities"], operations: Pa
 }
 
 describe("memory history", () => {
-  it("lists writes and proposals newest first, with a gap where a store changed between recorded writes", async () => {
+  it("lists writes and proposals newest first, marking unrecorded changes before and between writes", async () => {
+    await write("global", 4, 5, ["Prefers tabs."])
     await write("project", null, 1, ["Use bun."])
     await propose(input(1).identities)
     await write("project", 7, 2, ["Prefers tabs."], ["Use bun."])
 
     const rows = memoryHistoryRows(await memoryJournal(asAsyncEventReadSurface(store)).replay())
 
-    expect(rows.map((row) => row.kind)).toEqual(["write", "gap", "proposal", "write"])
+    expect(rows.map((row) => row.kind)).toEqual(["write", "gap", "proposal", "write", "write", "gap"])
     const text = renderMemoryHistory(rows)
     expect(text).toContain("+ Prefers tabs.")
     expect(text).toContain("- Use bun.")
     expect(text).toContain("changed without a recorded write")
-  })
-
-  it("starts a gap when the first recorded write of a store found content no write recorded", async () => {
-    await write("global", 4, 5, ["Prefers tabs."])
-
-    const rows = memoryHistoryRows(await memoryJournal(asAsyncEventReadSurface(store)).replay())
-
-    expect(rows.map((row) => row.kind)).toEqual(["write", "gap"])
   })
 
   it("skips a fact it cannot read and keeps folding the facts after it", async () => {
@@ -101,15 +94,26 @@ describe("memory history", () => {
 })
 
 describe("memory curation triggers", () => {
-  it("is due after five writes, and not again for the same inputs once proposed", async () => {
+  it("curates a nonempty store once across two chats after five writes, then waits for changed inputs", async () => {
     for (let n = 1; n <= 5; n++) await write("project", n - 1, n)
     const reader = asAsyncEventReadSurface(store)
-    expect(memoryCurationReasons(await memoryJournal(reader).replay(), input(5))).toEqual([{ target: "project", reason: "writes" }])
+    const journal = await memoryJournal(reader).replay()
+    expect(memoryCurationReasons(journal, input(5, 0, "i", 0))).toEqual([])
+    expect(memoryCurationReasons(journal, input(5))).toEqual([{ target: "project", reason: "writes" }])
 
-    await propose(input(5).identities)
-    expect(memoryCurationReasons(await memoryJournal(reader).replay(), input(5, 0.95))).toEqual([])
-    expect(memoryCurationReasons(await memoryJournal(reader).replay(), input(6, 0.95))).toEqual([{ target: "project", reason: "fill" }])
-    expect(memoryCurationReasons(await memoryJournal(reader).replay(), input(5, 0.1, "changed"))).toEqual([{ target: "project", reason: "instructions" }])
+    let runs = 0
+    const check = () => evaluateMemoryCurationTriggers({
+      reader,
+      read: () => ({ kind: "ready", state: input(5) }),
+      run: async (state) => { runs++; await propose(state.identities) },
+    })
+    await Promise.all([check(), check()])
+    expect(runs).toBe(1)
+
+    const reviewed = await memoryJournal(reader).replay()
+    expect(memoryCurationReasons(reviewed, input(5, 0.95))).toEqual([])
+    expect(memoryCurationReasons(reviewed, input(6, 0.95))).toEqual([{ target: "project", reason: "fill" }])
+    expect(memoryCurationReasons(reviewed, input(5, 0.1, "changed"))).toEqual([{ target: "project", reason: "instructions" }])
   })
 
   it("does not make a store due again through the maintenance writes of its own proposal", async () => {
@@ -126,26 +130,6 @@ describe("memory curation triggers", () => {
 
     await write("project", 10, 11)
     expect(memoryCurationReasons(await memoryJournal(reader).replay(), input(11, 0.95))).toEqual([{ target: "project", reason: "fill" }])
-  })
-
-  it("never curates a store without entries", async () => {
-    for (let n = 1; n <= 5; n++) await write("project", n - 1, n)
-    expect(memoryCurationReasons(await memoryJournal(asAsyncEventReadSurface(store)).replay(), input(5, 0, "i", 0))).toEqual([])
-  })
-
-  it("runs one curation when two chats settle together", async () => {
-    for (let n = 1; n <= 5; n++) await write("project", n - 1, n)
-    const reader = asAsyncEventReadSurface(store)
-    let runs = 0
-    const check = () => evaluateMemoryCurationTriggers({
-      reader,
-      read: () => ({ kind: "ready", state: input(5) }),
-      run: async (state) => { runs++; await propose(state.identities) },
-    })
-
-    await Promise.all([check(), check()])
-
-    expect(runs).toBe(1)
   })
 
   it("costs the same reads per settled review whatever the history length", async () => {

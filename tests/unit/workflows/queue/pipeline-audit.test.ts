@@ -1,7 +1,4 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { Schema } from "effect";
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types.js";
 import type { AccumulatedContext } from "../../../../src/workflows/context-bundle/context.js";
@@ -23,7 +20,6 @@ interface ExpectedAttempts {
   [workflowId: string]: readonly ExpectedAttempt[];
 }
 const REQUEST = "SQLite VM acceptance";
-const WORKFLOW_SCRATCH = join(tmpdir(), "flywheel-pipeline-audit", "scratch");
 const COMMAND_RUN = { toolUseId: "tool-1", command: "bun run test", exitCode: 0, observation: "check passed" };
 const EVIDENCE = ["The traced boundary lacks the value."];
 
@@ -54,26 +50,15 @@ function output(workflowId: string, agent: ResolvedAgent, invocation: number): H
 interface ExpectedAttempt {
   bindingId: string;
   artifacts: readonly string[];
-  prior: string | null;
-  rationale: string;
-  forItem?: string;
 }
-
-const E = (
-  bindingId: string,
-  artifacts: readonly string[],
-  prior: string | null,
-  rationale: string,
-  forItem?: string,
-): ExpectedAttempt => ({ bindingId, artifacts, prior, rationale, ...(forItem === undefined ? {} : { forItem }) });
 
 const EXPECTED: ExpectedAttempts = {
   [FIXTURE_WORKFLOW_ID]: [
-    E("investigate", [], null, "investigate the user report"),
-    E("fix", ["repair-investigation"], null, "fix the confirmed investigation"),
-    E("verify", ["repair-investigation", "repair-fix"], null, "verify the claimed fix"),
-    E("refix", ["repair-investigation", "repair-fix", "repair-verification"], null, "repair the listed verification defects"),
-    E("verify", ["repair-investigation", "repair-fix", "repair-verification"], null, "verify the repair and recheck prior defects"),
+    { bindingId: "investigate", artifacts: [] },
+    { bindingId: "fix", artifacts: ["repair-investigation"] },
+    { bindingId: "verify", artifacts: ["repair-investigation", "repair-fix"] },
+    { bindingId: "refix", artifacts: ["repair-investigation", "repair-fix", "repair-verification"] },
+    { bindingId: "verify", artifacts: ["repair-investigation", "repair-fix", "repair-verification"] },
   ],
 };
 
@@ -81,15 +66,10 @@ const drivers: SqliteVmDriver[] = [];
 
 afterEach(() => {
   for (const driver of drivers.splice(0)) driver.close();
-  rmSync(WORKFLOW_SCRATCH, { recursive: true, force: true });
 });
 
 function count(text: string, needle: string): number {
   return text.split(needle).length - 1;
-}
-
-function itemId(value: unknown): string | undefined {
-  return typeof value === "object" && value !== null && "id" in value && typeof value.id === "string" ? value.id : undefined;
 }
 
 function assertAttempt(
@@ -101,11 +81,10 @@ function assertAttempt(
   userPrompt: string,
   task: string,
 ): void {
-  expect(expected.rationale.length, `missing rationale for ${workflowId}:${step.definitionId}`).toBeGreaterThan(0);
   expect(step.definitionId).toBe(expected.bindingId);
   expect(context.request?.original).toBe(REQUEST);
   expect(context.artifacts.map(({ id }) => id)).toEqual([...expected.artifacts]);
-  expect(context.priorHandoff?.definitionId ?? null).toBe(expected.prior);
+  expect(context.priorHandoff).toBeNull();
 
   expect(step.workflowDefinitionId).toBe(workflowId);
   expect(step.briefId).toBe(binding.briefId);
@@ -116,11 +95,7 @@ function assertAttempt(
   expect(step.status).toBe("running");
   expect(step.resumeRevertCount).toBe(0);
   expect(step.lastConversationId).toStartWith("conversation-");
-  if (expected.forItem === undefined) {
-    expect(step.item).toBeUndefined();
-  } else {
-    expect(itemId(step.item)).toBe(expected.forItem);
-  }
+  expect(step.item).toBeUndefined();
 
   const bodyLines = binding.body.split("\n");
   const bodyHeading = bodyLines.find((line) => line.trim().length > 0);
@@ -129,22 +104,17 @@ function assertAttempt(
   expect(task).toContain(bodyHeading);
   expect(task).toContain(bundledPromptContent);
   expect(userPrompt).not.toContain("## Brief");
-  if (expected.forItem) {
-    expect(userPrompt).toContain("## For Item Context");
-    expect(userPrompt).toContain(`"id": "${expected.forItem}"`);
-  }
   expect(count(userPrompt, "## User Request")).toBe(1);
-  expect(count(userPrompt, "## Output of the Phase Before")).toBe(expected.prior === null ? 0 : 1);
+  expect(userPrompt).not.toContain("## Output of the Phase Before");
   expect(count(userPrompt, "## Inherited Artifacts")).toBe(expected.artifacts.length === 0 ? 0 : 1);
 }
 
 describe("named workflow context bundles", () => {
   for (const [workflowId, expected] of Object.entries(EXPECTED)) {
     it(`${workflowId} executes every defined position with the exact live bundle`, async () => {
-      for (const position of expected) expect(position.rationale.length).toBeGreaterThan(0);
-      const workflow = workflowIn(fixtureDefinitions().captureRevision(), workflowId);
-      const repoSkills = fixtureDefinitions().skills();
-      const skills = repoSkills;
+      const definitions = fixtureDefinitions();
+      const workflow = workflowIn(definitions.captureRevision(), workflowId);
+      const skills = definitions.skills();
       const resolved = resolveWorkflowAgents(workflow);
       const bindings = new Map([...agentRecords(workflow).keys()].map((bindingId) => {
         const binding = resolved.get(bindingId);

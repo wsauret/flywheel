@@ -20,7 +20,8 @@ describe("release performance scenario sets", () => {
   })
 
   test("the release set starts with the startup scenarios and adds every ceiling-bound scenario", () => {
-    expect(scenarioRows("release").map((row) => row.name)).toEqual([
+    const rows = scenarioRows("release")
+    expect(rows.map((row) => row.name)).toEqual([
       "startup-empty",
       "startup-large",
       "remote-attach",
@@ -34,17 +35,19 @@ describe("release performance scenario sets", () => {
       "parallel-workflow-agents",
       "executor-responsiveness",
     ])
-    expect(scenarioRows("release").find((row) => row.name === "scroll")?.reps).toBe(1)
-    expect(scenarioRows("release").find((row) => row.name === "parallel-workflow-agents")?.reps).toBe(3)
-    expect(scenarioRows("release", "baseline").map((row) => row.name)).not.toContain("parallel-sessions")
-    expect(scenarioRows("release", "baseline").map((row) => row.name)).toContain("parallel-children")
-    expect(scenarioRows("release", "baseline").map((row) => row.name)).toContain("parallel-workflow-agents")
-    expect(scenarioRows("release", "baseline").map((row) => row.name)).not.toContain("executor-responsiveness")
+    expect(rows.find((row) => row.name === "scroll")?.reps).toBe(1)
+    expect(rows.find((row) => row.name === "parallel-workflow-agents")?.reps).toBe(3)
+    const baseline = scenarioRows("release", "baseline").map((row) => row.name)
+    expect(baseline).not.toContain("parallel-sessions")
+    expect(baseline).toContain("parallel-children")
+    expect(baseline).toContain("parallel-workflow-agents")
+    expect(baseline).not.toContain("executor-responsiveness")
   })
 
   test("both binaries take turns in each rep, and the order flips every rep", () => {
-    const [startupEmpty] = scenarioRows("startup")
-    const summary = scenarioRows("startup").find((row) => row.name === "session-summary")
+    const rows = scenarioRows("startup")
+    const [startupEmpty] = rows
+    const summary = rows.find((row) => row.name === "session-summary")
     if (startupEmpty === undefined || summary === undefined) throw new Error("the startup set lost a row")
     expect([1, 2, 3].map((rep) => repRoles(startupEmpty, rep, true))).toEqual([["candidate", "baseline"], ["baseline", "candidate"], ["candidate", "baseline"]])
     expect(repRoles(startupEmpty, 2, false)).toEqual(["candidate"])
@@ -90,8 +93,9 @@ describe("release performance scenario sets", () => {
 
   test("does not apply the active workload's three-pair contract to one-rep children", () => {
     const budgets = parseBudgets(releaseBudgets)
-    const children = scenarioRows("release").find(row => row.name === "parallel-children")!
-    const active = scenarioRows("release").find(row => row.name === "parallel-workflow-agents")!
+    const rows = scenarioRows("release")
+    const children = rows.find(row => row.name === "parallel-children")!
+    const active = rows.find(row => row.name === "parallel-workflow-agents")!
     const onePair = [{ candidate: {}, baseline: {} }]
     expect(assertPairedBudgets(onePair, scenarioPairedBudgets(children, budgets))).toEqual([])
     expect(() => assertPairedBudgets(onePair, scenarioPairedBudgets(active, budgets))).toThrow("three pairs")

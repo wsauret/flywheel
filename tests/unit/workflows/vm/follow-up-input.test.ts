@@ -29,25 +29,22 @@ function requested() {
 }
 
 describe("durable workflow follow-up input", () => {
-  it("retains image-only input, invocation, origin and identity of a recorded request through facts and current recovery roots, and runs nothing", () => {
-    const { root, result, facts, control } = requested();
+  it("replays an image-only follow-up through recovery, failure and settlement without starting work", () => {
+    const { root, result: proposal, facts, control } = requested();
     expect(root.version).toBe(14);
     expect(facts.slice(1).map(({ type, version }) => [type, version])).toEqual([["follow_up.requested", 2], ["workflow.control.committed", 13]]);
     expect(control.followUp).toEqual({ conversationId: "follow-up", requestSequence: 1, identity, pendingInput: richInput });
     expect(replayWorkflowControl(facts)).toEqual(control);
     // The pending input belongs to the parent chat: the host refuses it at
     // preflight, so the machine starts nothing for it.
-    expect(acknowledge(result).command).toEqual({ kind: "none" });
+    expect(acknowledge(proposal).command).toEqual({ kind: "none" });
     const template = recoveredWorkflowRoot(control, control.aggregateSeq + 1);
     const recovered = buildWorkflowControlRecoveredFact({ ...template.payload, control: { ...control, aggregateSeq: control.aggregateSeq + 1 } });
     expect(recovered.version).toBe(14);
     expect(replayWorkflowControl([{ ...recovered, seq: control.aggregateSeq }]).followUp).toEqual(control.followUp);
     expect(JSON.stringify(facts)).not.toContain("proposalEncoding");
     expect(JSON.stringify(control)).not.toContain("proposalEncoding");
-  });
 
-  it("replays a recorded run with FOLLOW_UP_REQUESTED and FOLLOW_UP_SUCCEEDED to the same status and positions", () => {
-    const { facts, control } = requested();
     let state = replayDecodedWorkflow(control);
     for (const event of [
       { type: "FOLLOW_UP_FAILED", reason: "provider stopped", conversationId: "follow-up", requestSequence: 1 },
@@ -65,17 +62,17 @@ describe("durable workflow follow-up input", () => {
       expect(replayWorkflowControl(facts)).toEqual(state.context.committed);
     }
     expect(state.context.committed.status).toBe("completed");
-    expect(state.context.committed.aggregateSeq).toBe(replayWorkflowControl(facts).aggregateSeq);
     const second = recorded(state, { ...request, input: { text: "next" }, identity: { kind: "identified", inputID: "next-input" }, requestSequence: 2 });
     expect(second.state.context.pending?.proposedCommitted.followUp?.identity).toEqual({ kind: "identified", inputID: "next-input" });
   });
 
   it("refuses a follow-up request from a current writer, at the type and at the runtime boundary", () => {
+    const { root, facts } = requested();
     // @ts-expect-error A current writer proposes no follow-up run.
     const proposed: WorkflowEvent = request;
-    expect(() => transitionDecodedWorkflow(replayDecodedWorkflow(requested().root.payload.control), proposed)).toThrow();
+    expect(() => transitionDecodedWorkflow(replayDecodedWorkflow(root.payload.control), proposed)).toThrow();
     // A current terminal fact cannot hold one either.
-    const committed = requested().facts.at(-1)!;
+    const committed = facts.at(-1)!;
     expect(() => parseWorkflowSessionFact({ ...committed, version: 15 })).toThrow();
   });
 

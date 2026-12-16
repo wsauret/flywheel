@@ -6,7 +6,7 @@ import * as path from "node:path"
 import { contentEvidence } from "../../../src/infra/substrate/runtime-facts/content-evidence"
 import { searchConversationRecall } from "../../../src/infra/substrate/store/conversation-recall-search"
 import { asAsyncEventReadSurface, type LocalSqliteEventStore } from "../../../src/infra/substrate/store/event-store-types"
-import { acquireConversationSearchIndex, type ConversationSearchIndex } from "../../../src/infra/substrate/store/conversation-fts"
+import { acquireConversationSearchIndex } from "../../../src/infra/substrate/store/conversation-fts"
 import { createSqliteEventStore } from "../../../src/infra/substrate/store/sqlite-event-store"
 import { TOOL_CONTENT_INLINE_MAX_BYTES, type ToolContentRow } from "../../../src/infra/substrate/runtime-facts/tool-content"
 
@@ -20,19 +20,14 @@ const HIDDEN_TOKEN = "zanzibar"
 const LARGE_TEXT = `${"padding line before the interesting part\n".repeat(120)}the treasure is in ${HIDDEN_TOKEN} tonight`
 
 let tmpDir: string
-let dbPath: string
 let store: LocalSqliteEventStore
-let index: ConversationSearchIndex
 
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-recall-content-"))
-  dbPath = path.join(tmpDir, "flywheel.sqlite")
-  store = createSqliteEventStore(dbPath)
-  index = acquireConversationSearchIndex(path.join(tmpDir, "search.sqlite"), asAsyncEventReadSurface(store), [])
+  store = createSqliteEventStore(path.join(tmpDir, "flywheel.sqlite"))
 })
 
-afterEach(async () => {
-  await index.dispose()
+afterEach(() => {
   store.close()
   fs.rmSync(tmpDir, { recursive: true, force: true })
 })
@@ -48,9 +43,28 @@ function referencePart(text: string) {
 }
 
 describe("conversation recall over referenced tool content", () => {
-  test("a recall query matches text that exists only as a content row", async () => {
+  test("recall finds referenced text even when another session was deleted before indexing", async () => {
     expect(contentEvidence(LARGE_TEXT).preview.includes(HIDDEN_TOKEN)).toBe(false)
     const timestamp = new Date().toISOString()
+    const deletedText = LARGE_TEXT.replace(HIDDEN_TOKEN, "deleted")
+    const row = contentRow(deletedText)
+    expect(row.bytes).toBeGreaterThan(TOOL_CONTENT_INLINE_MAX_BYTES)
+    store.append({
+      aggregateId: "conversation:deleted",
+      type: "chat.entries.appended",
+      version: 2,
+      timestamp: Date.now(),
+      actor: "flywheel",
+      sessionId: "deleted",
+      payload: {
+        conversationId: "deleted",
+        entries: [{
+          kind: "message", id: "deleted-result", parentId: null, timestamp,
+          message: { kind: "toolResult", toolUseId: "t1", content: [referencePart(deletedText)] },
+        }],
+      },
+      contentRows: [row],
+    })
     store.append({
       aggregateId: AGGREGATE,
       type: "chat.entries.appended",
@@ -61,81 +75,39 @@ describe("conversation recall over referenced tool content", () => {
       payload: {
         conversationId: CONVERSATION_ID,
         entries: [
-          { kind: "message", id: "a", parentId: null, timestamp, message: { kind: "user", content: "run it" } },
-          {
-            kind: "message",
-            id: "b",
-            parentId: "a",
-            timestamp,
-            message: { kind: "toolResult", toolUseId: "t1", content: [referencePart(LARGE_TEXT)] },
-          },
+          { kind: "message", id: "a", parentId: null, timestamp, message: { kind: "user", content: "searchable survivor" } },
+          { kind: "message", id: "b", parentId: "a", timestamp, message: { kind: "toolResult", toolUseId: "t1", content: [referencePart(LARGE_TEXT)] } },
         ],
       },
       contentRows: [contentRow(LARGE_TEXT)],
     })
-
-    const db = await index.through(store.currentPosition())
-    const hits = searchConversationRecall(db, { upperPosition: store.currentPosition(), conversationId: CONVERSATION_ID, match: HIDDEN_TOKEN, limit: 5 })
-    expect(hits.map((hit) => hit.entryId)).toEqual(["b"])
-    expect(hits[0]?.snippet).toContain(`[${HIDDEN_TOKEN}]`)
-    expect(hits[0]?.snippet).toStartWith("...")
-  })
-
-  test("a deleted session's unindexed tool content does not block another conversation's recall", async () => {
-    const timestamp = new Date().toISOString()
-    const row = contentRow(LARGE_TEXT)
-    expect(row.bytes).toBeGreaterThan(TOOL_CONTENT_INLINE_MAX_BYTES)
+    expect(store.toolContent.resolve("deleted", row.sha256)).toBe(deletedText)
     store.append({
-      aggregateId: AGGREGATE,
-      type: "chat.entries.appended",
-      version: 2,
-      timestamp: Date.now(),
-      actor: "flywheel",
-      sessionId: SESSION_ID,
-      payload: {
-        conversationId: CONVERSATION_ID,
-        entries: [{
-          kind: "message", id: "deleted-result", parentId: null, timestamp,
-          message: { kind: "toolResult", toolUseId: "t1", content: [referencePart(LARGE_TEXT)] },
-        }],
-      },
-      contentRows: [row],
-    })
-    store.append({
-      aggregateId: "conversation:survivor",
-      type: "chat.entries.appended",
-      version: 2,
-      timestamp: Date.now(),
-      actor: "flywheel",
-      sessionId: "survivor",
-      payload: {
-        conversationId: "survivor",
-        entries: [{
-          kind: "message", id: "surviving-entry", parentId: null, timestamp,
-          message: { kind: "user", content: "searchable survivor" },
-        }],
-      },
-    })
-    expect(store.toolContent.resolve(SESSION_ID, row.sha256)).toBe(LARGE_TEXT)
-    store.append({
-      aggregateId: `session:${SESSION_ID}`,
+      aggregateId: "session:deleted",
       type: "session.deleted",
       version: 1,
       timestamp: Date.now(),
       actor: "flywheel",
-      sessionId: SESSION_ID,
+      sessionId: "deleted",
       payload: { lastUpdated: timestamp },
       inFlight: [{ op: "clear_session" }],
     })
-    expect(store.toolContent.resolve(SESSION_ID, row.sha256)).toBeNull()
+    expect(store.toolContent.resolve("deleted", row.sha256)).toBeNull()
 
     const upper = store.currentPosition()
-    const db = await index.through(upper)
-    const hits = searchConversationRecall(db, {
-      upperPosition: upper, conversationId: "survivor", match: "searchable", limit: 5,
-    })
-    expect(hits.map((hit) => hit.entryId)).toEqual(["surviving-entry"])
-    expect(db.query<{ position: number }, []>("select position from conversation_index_position").get()?.position).toBe(upper)
+    const index = acquireConversationSearchIndex(path.join(tmpDir, "search.sqlite"), asAsyncEventReadSurface(store), [])
+    try {
+      const db = await index.through(upper)
+      const query = { upperPosition: upper, conversationId: CONVERSATION_ID, limit: 5 }
+      expect(searchConversationRecall(db, { ...query, match: "searchable" }).map((hit) => hit.entryId)).toEqual(["a"])
+      const hits = searchConversationRecall(db, { ...query, match: HIDDEN_TOKEN })
+      expect(hits.map((hit) => hit.entryId)).toEqual(["b"])
+      expect(hits[0]?.snippet).toContain(`[${HIDDEN_TOKEN}]`)
+      expect(hits[0]?.snippet).toStartWith("...")
+      expect(db.query<{ position: number }, []>("select position from conversation_index_position").get()?.position).toBe(upper)
+    } finally {
+      await index.dispose()
+    }
   })
 
   test("a reference without its content row rejects the primary append atomically", () => {
@@ -181,7 +153,7 @@ describe("conversation recall over referenced tool content", () => {
   })
 
   test.each([
-    ["hash", { ...contentRow(LARGE_TEXT), content: `${LARGE_TEXT} altered` }, referencePart(LARGE_TEXT)],
+    ["hash", { ...contentRow(LARGE_TEXT), content: LARGE_TEXT.replace("treasure", "treasurE") }, referencePart(LARGE_TEXT)],
     ["byte count", contentRow(LARGE_TEXT), { ...referencePart(LARGE_TEXT), bytes: contentEvidence(LARGE_TEXT).bytes + 1 }],
   ])("a reference with the wrong %s rejects the primary append", (_case, row, reference) => {
     const timestamp = new Date().toISOString()

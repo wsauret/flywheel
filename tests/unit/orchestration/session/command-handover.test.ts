@@ -55,16 +55,6 @@ async function capturedWarnings<T>(read: () => T | Promise<T>): Promise<{ readon
 }
 
 describe("command handover row", () => {
-  test("a version 1 row decodes to the typed row its host reads, and only that conversation's host reads it", async () => {
-    const { store } = openStore()
-    const reader = asAsyncEventReadSurface(store)
-    store.putInFlight("chat", COMMAND_HANDOVER_IN_FLIGHT_KIND, ROW_V1.processId, ROW_V1)
-
-    expect((await commandHandoversOfAsync(reader, "chat", "chat-conversation")).map((stored) => stored.row)).toEqual([ROW_V1])
-    expect(await commandHandoversOfAsync(reader, "chat", "another-conversation")).toEqual([])
-    store.close()
-  })
-
   test("a version 1 row that names the home of the private copy its command runs in decodes with it, and one whose copy home is empty is unreadable", async () => {
     const { store } = openStore()
     const edits = { ...ROW_V1, processId: "bash-bg-5e6f7a8b", privateCopyHome: "/p/.flywheel/sessions/chat/scratch/edits/1" }
@@ -99,20 +89,14 @@ describe("command handover row", () => {
     store.close()
   })
 
-  test("a row is written under its process id and answered as stored", async () => {
+  test("a row written under its process id is recovered by an async-only reader only for its conversation", async () => {
     const { store, writer } = openStore()
-    const { version: _version, ...row } = ROW_V1
+    const { version: _version, ...input } = ROW_V1
 
-    const stored = await writeCommandHandover({ reader: asAsyncEventReadSurface(store), writer, row })
+    const stored = await writeCommandHandover({ reader: asAsyncEventReadSurface(store), writer, row: input })
 
     expect(stored.row).toEqual(ROW_V1)
     expect(store.readInFlight("chat", COMMAND_HANDOVER_IN_FLIGHT_KIND).map((record) => ({ key: record.key, raw: record.raw }))).toEqual([{ key: ROW_V1.processId, raw: stored.raw }])
-    store.close()
-  })
-
-  test("handover recovery awaits an asynchronous-only state reader", async () => {
-    const { store } = openStore()
-    store.putInFlight("chat", COMMAND_HANDOVER_IN_FLIGHT_KIND, ROW_V1.processId, ROW_V1)
     const direct = asAsyncEventReadSurface(store)
     let reads = 0
     const reader = {
@@ -126,6 +110,7 @@ describe("command handover row", () => {
 
     expect((await commandHandoversOfAsync(reader, "chat", "chat-conversation")).map(({ row }) => row)).toEqual([ROW_V1])
     expect(reads).toBe(1)
+    expect(await commandHandoversOfAsync(reader, "chat", "another-conversation")).toEqual([])
     store.close()
   })
 
@@ -171,9 +156,10 @@ describe("command handover row", () => {
 
     const marked = await markCommandKept(reader, writer, stored)
 
-    expect(marked?.row).toEqual({ ...ROW_V1, kept: true })
+    if (!marked) throw new Error("the row was not marked")
+    expect(marked.row).toEqual({ ...ROW_V1, kept: true })
     const { value, warnings } = await capturedWarnings(() => commandHandoversOfAsync(reader, "chat", "chat-conversation"))
-    expect(value).toEqual(marked === undefined ? [] : [marked])
+    expect(value).toEqual([marked])
     expect(warnings).toHaveLength(1)
     expect(await keptCommandsOf(reader, "chat")).toEqual([{ id: ROW_V1.processId, description: ROW_V1.description, toolUseId: "toolu_1", startedAtMs: ROW_V1.startedAtMs }])
     // The mark compares against the row as read, so a stale read marks nothing.

@@ -123,8 +123,22 @@ describe("a restored background wait", () => {
     }
   })
 
-  it.each([interruptedTurnEnd("replacement"), { reason: "crash" } as const].flatMap((end) =>
-    (["process", "reply", "held_peer", "nudged", "compacted", "woken", "compact_parked"] as const).map((kind) => ({ end, kind }))))("parks a $kind wait after $end.reason without a request, then completion wakes it without Resume", async ({ end, kind }) => {
+  // Exercise both deadline policies for explicit and default waits. The
+  // intervening history changes which wait survived, not the cut's authority.
+  const replacement = interruptedTurnEnd("replacement")
+  const crash = { reason: "crash" } as const
+  it.each([
+    { kind: "process", end: replacement },
+    { kind: "process", end: crash },
+    { kind: "reply", end: replacement },
+    { kind: "reply", end: crash },
+    { kind: "held_peer", end: crash },
+    { kind: "nudged", end: replacement },
+    { kind: "compacted", end: crash },
+    { kind: "compact_parked", end: crash },
+    { kind: "woken", end: replacement },
+    { kind: "woken", end: crash },
+  ] as const)("parks a $kind wait after $end.reason without a request, then completion wakes it without Resume", async ({ end, kind }) => {
     const projectRoot = temporary("chat-restored-wait-")
     const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
     let finishedAt = 0

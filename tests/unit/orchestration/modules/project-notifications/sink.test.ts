@@ -7,36 +7,17 @@ const occurrence = (sourceId: string) => ({ sourceId, title: sourceId, message: 
 const refuseProfile = (): never => { throw new Error("this input names no profile") }
 
 describe("project notification sink", () => {
-  test("treats resolution without an active notification as a no-op", async () => {
-    const resolved: string[] = []
-    const sink = createProjectNotificationSink({
-      profileJournal: refuseProfile,
-      retireProjectCopies: async () => {},
-      journal: {
-        raise: async (input) => ({ id: "raised", ...input, createdAt: 1, expiresAt: 2 }),
-        resolve: async (sourceId) => { resolved.push(sourceId) },
-        activeSourceIds: async () => new Set<string>(),
-      },
-    })
-
-    await sink.apply({ type: "resolve", sourceId: "healthy-source" })
-    await sink.settled()
-
-    expect(resolved).toEqual([])
-  })
-
-  test("applies inputs in admission order and contains one failed raise", async () => {
+  test("drains admitted inputs in order after a failed raise and rejects later inputs", async () => {
     const operations: string[] = []
     const activeSources = new Set(["profile-source", "later"])
-    let releaseRaise = (): void => {}
-    const raiseBlocked = new Promise<void>((resolve) => { releaseRaise = resolve })
+    const raiseBlocked = Promise.withResolvers<void>()
     const sink = createProjectNotificationSink({
       profileJournal: refuseProfile,
       retireProjectCopies: async () => {},
       journal: {
         raise: async (input) => {
           operations.push(`raise:${input.sourceId}`)
-          await raiseBlocked
+          await raiseBlocked.promise
           throw new Error("contained raise failure")
         },
         resolve: async (sourceId) => { operations.push(`resolve:${sourceId}`) },
@@ -44,23 +25,20 @@ describe("project notification sink", () => {
       },
     })
 
-    const first = sink.apply({ type: "raise", occurrence: occurrence("first") }).catch(() => "contained")
+    const first = sink.apply({ type: "raise", occurrence: occurrence("first") })
     const resolved = sink.apply({ type: "resolve", sourceId: "profile-source" })
     const later = sink.apply({ type: "resolve", sourceId: "later" })
     await Promise.resolve()
     expect(operations).toEqual(["raise:first"])
 
-    releaseRaise()
-    expect(await first).toBe("contained")
-    await resolved
-    expect(operations).toEqual(["raise:first", "resolve:profile-source"])
-
     sink.closeAdmission()
-    await Promise.all([later, sink.settled()])
+    await expect(sink.apply({ type: "resolve", sourceId: "late" })).rejects.toThrow("notification admission is closed")
+    raiseBlocked.resolve()
+    await Promise.all([expect(first).rejects.toThrow("contained raise failure"), resolved, later, sink.settled()])
     expect(operations).toEqual(["raise:first", "resolve:profile-source", "resolve:later"])
   })
 
-  test("a reconcile resolves the other active sources under its prefix, keeps the kept prefixes, and raises the desired ones", async () => {
+  test("reconciliation preserves excluded sources, raises desired ones and makes repeat resolution a no-op", async () => {
     const operations: string[] = []
     const activeSources = new Set([
       "runtime:auth-attention:profile-b:provider",
@@ -91,20 +69,8 @@ describe("project notification sink", () => {
     operations.length = 0
     await sink.apply({ type: "reconcile", prefix: "runtime:auth-attention:", desired: [], keep: ["runtime:auth-attention:profile-b-extra:"] })
     expect(operations).toEqual(["resolve:runtime:auth-attention:profile-b:provider", "resolve:runtime:auth-attention:profile-b:new"])
+    await sink.apply({ type: "resolve", sourceId: "runtime:auth-attention:profile-b:new" })
+    expect(operations).toHaveLength(2)
     expect(activeSources).toEqual(new Set(["runtime:auth-attention:profile-b-extra:provider", "runtime:auth-status-warning:profile-b"]))
-  })
-
-  test("rejects inputs after admission closes", async () => {
-    const sink = createProjectNotificationSink({
-      profileJournal: refuseProfile,
-      retireProjectCopies: async () => {},
-      journal: {
-        raise: async () => { throw new Error("raise is not used") },
-        resolve: async () => {},
-        activeSourceIds: async () => new Set<string>(),
-      },
-    })
-    sink.closeAdmission()
-    await expect(sink.apply({ type: "resolve", sourceId: "late" })).rejects.toThrow("notification admission is closed")
   })
 })

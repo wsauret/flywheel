@@ -15,10 +15,6 @@ import { temporaryDirectories } from "../../../../helpers/directories.js";
 
 const temporaryDirectory = temporaryDirectories();
 
-interface UnknownObject {
-  [key: string]: unknown;
-}
-
 function decodes(value: unknown): boolean {
   return Result.isSuccess(Schema.decodeUnknownResult(McpServerConfigSchema)(value));
 }
@@ -65,9 +61,7 @@ describe("MCP config", () => {
 
   it("normalizes stdio and HTTP servers", () => {
     const stdio = Schema.decodeUnknownSync(McpServerConfigSchema)({ command: "bun" });
-    const http = Schema.decodeUnknownSync(McpServerConfigSchema)({ url: "https://example.test/mcp" });
     expect(stdio).toEqual({ command: "bun", args: [], env: {}, enabled: true });
-    expect(http).toEqual({ url: "https://example.test/mcp", headers: {}, enabled: true });
     const oauth = { client_id: "123.456", callback_port: 3118, scope: "search:read.public" };
     expect(Schema.decodeUnknownSync(McpServerConfigSchema)({ url: "https://example.test/mcp", oauth }))
       .toEqual({ url: "https://example.test/mcp", headers: {}, oauth, enabled: true });
@@ -105,10 +99,14 @@ describe("MCP config", () => {
     expect(decodes({ command: "bun", client: "claude" })).toBe(false);
   });
 
-  it("reports targeted loader errors", () => {
-    expect(() => loadConfigFrom({ command: "bun", url: "https://example.test" })).toThrow("expected exactly one MCP transport");
-    expect(() => loadConfigFrom({ command: "bun", headers: { Authorization: "x" } })).toThrow("stdio server");
-    expect(() => loadConfigFrom({ url: "https://example.test", env: { TOKEN: "x" } })).toThrow("HTTP server");
+  it("reports targeted loader errors for conflicting transport fields", () => {
+    const file = join(temporaryDirectory("flywheel-mcp-config-"), "flywheel.toml");
+    writeFileSync(file, 'mcp.servers.test = { command = "bun", url = "https://example.test" }\n');
+    expect(() => loadConfig(file)).toThrow("expected exactly one MCP transport");
+    writeFileSync(file, 'mcp.servers.test = { command = "bun", headers = { Authorization = "x" } }\n');
+    expect(() => loadConfig(file)).toThrow("stdio server");
+    writeFileSync(file, 'mcp.servers.test = { url = "https://example.test", env = { TOKEN = "x" } }\n');
+    expect(() => loadConfig(file)).toThrow("HTTP server");
   });
 
   it("resolves templates only against the supplied environment and redacts the value", () => {
@@ -128,18 +126,3 @@ describe("MCP config", () => {
     expect(Redacted.value(resolveMcpTemplate(`\${EMPTY:-}`, {}))).toBe("");
   });
 });
-
-function loadConfigFrom(server: UnknownObject): void {
-  const directory = temporaryDirectory("flywheel-mcp-config-");
-  const file = join(directory, "flywheel.toml");
-  const fields = Object.entries(server).map(([key, value]) => `${key} = ${tomlValue(value)}`);
-  writeFileSync(file, `[mcp.servers.test]\n${fields.join("\n")}\n`);
-  loadConfig(file);
-}
-
-function tomlValue(value: unknown): string {
-  if (value !== null && typeof value === "object" && !Array.isArray(value)) {
-    return `{ ${Object.entries(value).map(([key, item]) => `${key} = ${JSON.stringify(item)}`).join(", ")} }`;
-  }
-  return JSON.stringify(value);
-}

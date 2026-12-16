@@ -100,7 +100,7 @@ function recordingQuery(): RecordingQuery {
 }
 
 describe("the bridge query launcher", () => {
-  test("starts a fresh query on the engine that ships with Flywheel through the owned spawn seam with the fixed options, and reads the project's `claude` settings from the login's directory, never from the project", () => {
+  test("starts a fresh query on the bundled engine with the owned spawn seam, fixed options and isolated login environment", () => {
     const recorded = recordingQuery();
     const launch = launchInput();
     trackedLauncher(launcherConfig(), recorded.sdkQuery)(launch);
@@ -127,6 +127,26 @@ describe("the bridge query launcher", () => {
     });
     expect(options?.resume).toBeUndefined();
     expect(options?.sessionStore).toBeUndefined();
+    expect(options?.env).toEqual({
+      ...SEPARATED,
+      CLAUDE_CODE_DISABLE_ATTACHMENTS: "1",
+      CLAUDE_CODE_MAX_RETRIES: "0", DISABLE_AUTO_COMPACT: "1", DISABLE_COMPACT: "1", CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK: "1",
+      CLAUDE_CODE_DISABLE_REFUSAL_RETRY: "1", CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK: "1", CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS: "1800000", MCP_TOOL_TIMEOUT: "2147483647",
+      // The engine's event-idle timer at its maximum, so a response with bytes and no event waits for Flywheel's own deadline.
+      CLAUDE_STREAM_IDLE_TIMEOUT_MS: "1800000",
+      // The CLI sends every request, so an overflow arrives as the provider's prompt-too-long 400, as on native.
+      CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE: "100000000",
+      ENABLE_CLAUDEAI_MCP_SERVERS: "0",
+      // The engine's Anthropic client logs each response's status and headers, never the authorization (not verbose).
+      ANTHROPIC_LOG: "debug",
+      CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH: "3001",
+      CLAUDE_CODE_EXTRA_BODY: JSON.stringify({ tool_choice: { type: "auto" }, max_tokens: 32_000, thinking: { type: "adaptive" } }),
+      // The query's own model, so an in-place prompt change sends no model check to the service.
+      ANTHROPIC_CUSTOM_MODEL_OPTION: "claude-sonnet-5-5[1m]",
+      STEP_GATE_SOCKET: expect.any(String),
+      // The query's tools stream their input as the model writes it, as the native request asks.
+      CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING: "1",
+    });
   });
 
   test("loads its own copy of the step gate plugin through the documented plugins option, and the hook reaches the query's gate on a private socket until the query closes", async () => {
@@ -179,13 +199,11 @@ describe("the bridge query launcher", () => {
     const launch = trackedLauncher(launcherConfig(), recorded.sdkQuery);
     launch(launchInput({ systemPrompt: ["Stable tier.", "Session tier."] }));
     launch(launchInput({ systemPrompt: ["Stable tier.", "Session tier.", "Conversation tier."] }));
-    launch(launchInput({ systemPrompt: ["Stable tier only."] }));
     launch(launchInput({ systemPrompt: [] }));
 
     expect(recorded.options.map(({ systemPrompt }) => systemPrompt)).toEqual([
       { type: "custom", prompt: ["Stable tier.", SYSTEM_PROMPT_DYNAMIC_BOUNDARY, "Session tier."], snapshot: false },
       { type: "custom", prompt: ["Stable tier.", SYSTEM_PROMPT_DYNAMIC_BOUNDARY, `Session tier.${SYSTEM_PROMPT_SEPARATOR}Conversation tier.`], snapshot: false },
-      { type: "custom", prompt: "Stable tier only.", snapshot: false },
       { type: "custom", prompt: "", snapshot: false },
     ]);
   });
@@ -199,35 +217,17 @@ describe("the bridge query launcher", () => {
     expect(recorded.options[0]?.sessionId).toBeUndefined();
   });
 
-  test("the engine environment is the login's own home, the OS account's USER, the allowlist, Flywheel's own directories, the separation and query toggles, the query's model option, and the per-query values, never a host credential, locale, `claude` setting, or `claude` folder", () => {
+  test("omits the streaming switch when disabled and the time zone when the host gives none", () => {
     const recorded = recordingQuery();
-    trackedLauncher(launcherConfig(), recorded.sdkQuery)(launchInput());
-
-    expect(recorded.options[0]?.env).toEqual({
-      ...SEPARATED,
-      CLAUDE_CODE_DISABLE_ATTACHMENTS: "1",
-      CLAUDE_CODE_MAX_RETRIES: "0", DISABLE_AUTO_COMPACT: "1", DISABLE_COMPACT: "1", CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK: "1",
-      CLAUDE_CODE_DISABLE_REFUSAL_RETRY: "1", CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK: "1", CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS: "1800000", MCP_TOOL_TIMEOUT: "2147483647",
-      // The engine's event-idle timer at its maximum, so a response with bytes and no event waits for Flywheel's own deadline.
-      CLAUDE_STREAM_IDLE_TIMEOUT_MS: "1800000",
-      // The CLI sends every request, so an overflow arrives as the provider's prompt-too-long 400, as on native.
-      CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE: "100000000",
-      ENABLE_CLAUDEAI_MCP_SERVERS: "0",
-      // The engine's Anthropic client logs each response's status and headers, never the authorization (not verbose).
-      ANTHROPIC_LOG: "debug",
-      CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH: "3001",
-      CLAUDE_CODE_EXTRA_BODY: JSON.stringify({ tool_choice: { type: "auto" }, max_tokens: 32_000, thinking: { type: "adaptive" } }),
-      // The query's own model, so an in-place prompt change sends no model check to the service.
-      ANTHROPIC_CUSTOM_MODEL_OPTION: "claude-sonnet-5-5[1m]",
-      STEP_GATE_SOCKET: expect.any(String),
-      // The query's tools stream their input as the model writes it, as the native request asks.
-      CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING: "1",
-    });
     trackedLauncher(launcherConfig(), recorded.sdkQuery)(launchInput({ eagerInputStreaming: false }));
-    expect(recorded.options[1]?.env).not.toHaveProperty("CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING");
+    const streamingDisabledEnv = recorded.options[0]?.env;
+    expect(streamingDisabledEnv?.HOME).toBe(SEPARATED.HOME);
+    expect(streamingDisabledEnv).not.toHaveProperty("CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING");
     // On Windows Flywheel's dates have no zone to give: they follow the system zone, as the engine's own do.
     trackedLauncher({ ...launcherConfig(), timeZone: undefined }, recorded.sdkQuery)(launchInput());
-    expect(recorded.options[2]?.env).not.toHaveProperty("TZ");
+    const noTimeZoneEnv = recorded.options[1]?.env;
+    expect(noTimeZoneEnv?.HOME).toBe(SEPARATED.HOME);
+    expect(noTimeZoneEnv).not.toHaveProperty("TZ");
   });
 
   test("a model that the bundled engine does not know gets the per-turn capabilities that it inherits from an earlier version of its family, and an exactly known model gets none", () => {
@@ -271,22 +271,12 @@ describe("the bridge query launcher", () => {
     expect(recorded.options[1]?.env?.HOME).toBe(join(profileLogin, "home"));
   });
 
-  test("a query whose request carries no cache mark, no effort, or no thinking starts with the engine's switch for each, so the engine adds none of them", () => {
+  test("switches off default caching and effort independently when the request omits them", () => {
     const recorded = recordingQuery();
     const launch = trackedLauncher(launcherConfig(), recorded.sdkQuery);
     launch(launchInput({ promptCaching: false }));
     launch(launchInput({ effort: undefined }));
-    launch(launchInput({ wireModelId: "claude-haiku-5-5", contextLimit: 200_000, effort: undefined, thinking: { type: "disabled" } }));
-    launch(launchInput({ wireModelId: "claude-fable-5-1", effort: undefined, thinking: undefined }));
-    launch(launchInput({ thinking: { type: "enabled", budget_tokens: 8_000 } }));
-
-    const [uncached, unset, disabled, omitted, enabled] = recorded.options;
-    // Effort off disables thinking (Haiku 5.5) or omits it (Fable 5.1). Without the switch the engine still adds its
-    // thinking context edit, which the service refuses beside disabled thinking.
-    expect(disabled?.env).toMatchObject({ CLAUDE_CODE_DISABLE_THINKING: "1" });
-    expect(omitted?.env).toMatchObject({ CLAUDE_CODE_DISABLE_THINKING: "1" });
-    expect(uncached?.env).not.toHaveProperty("CLAUDE_CODE_DISABLE_THINKING");
-    expect(enabled?.env).not.toHaveProperty("CLAUDE_CODE_DISABLE_THINKING");
+    const [uncached, unset] = recorded.options;
     // The 5-minute lifetime keeps the one-hour cache beta, which a login adds, off an uncached request.
     expect(uncached?.env).toMatchObject({ DISABLE_PROMPT_CACHING: "1", FORCE_PROMPT_CACHING_5M: "1" });
     expect(uncached?.env).not.toHaveProperty("CLAUDE_CODE_EFFORT_LEVEL");
@@ -339,12 +329,14 @@ describe("the bridge query launcher", () => {
   test("the CLI sends the native request's thinking field in its body, and the SDK option states the same setting", () => {
     const recorded = recordingQuery();
     const launch = trackedLauncher(launcherConfig(), recorded.sdkQuery);
-    const thinkings: QueryLaunch["thinking"][] = [
-      { type: "adaptive", display: "omitted" }, { type: "enabled", budget_tokens: 8_000, display: "summarized" }, { type: "disabled" }, undefined,
-      { type: "adaptive", display: "updates" },
-    ];
-    for (const thinking of thinkings) launch(launchInput({ thinking }));
+    launch(launchInput({ thinking: { type: "adaptive", display: "omitted" } }));
+    launch(launchInput({ thinking: { type: "enabled", budget_tokens: 8_000, display: "summarized" } }));
+    launch(launchInput({ wireModelId: "claude-haiku-5-5", contextLimit: 200_000, effort: undefined, thinking: { type: "disabled" } }));
+    launch(launchInput({ wireModelId: "claude-fable-5-1", effort: undefined, thinking: undefined }));
+    launch(launchInput({ thinking: { type: "adaptive", display: "updates" } }));
 
+    // Without this switch the engine adds a thinking context edit even when thinking is off.
+    expect(recorded.options.map(({ env }) => env?.CLAUDE_CODE_DISABLE_THINKING)).toEqual([undefined, undefined, "1", "1", undefined]);
     expect(recorded.options.map(({ thinking }) => thinking)).toEqual([
       { type: "adaptive", display: "omitted" }, { type: "enabled", budgetTokens: 8_000, display: "summarized" }, { type: "disabled" }, { type: "disabled" },
       { type: "adaptive" },
@@ -512,12 +504,6 @@ describe("describing the CLI login for the model listing", () => {
   });
 });
 
-/** What a usage engine found at its start: its settings directory and the settings there. */
-interface EngineStart {
-  readonly settingsDir: string;
-  readonly settings: string;
-}
-
 describe("reading the account's usage from the CLI", () => {
   const REPLY = usageReply({ subscription_type: "max", rate_limits_available: true, rate_limits: { five_hour: { utilization: 42, resets_at: null } } });
   const LOGIN_SETTINGS = JSON.stringify({ userID: "user-1", oauthAccount: { accountUuid: "uuid-person", organizationUuid: "uuid-org" } });
@@ -533,11 +519,20 @@ describe("reading the account's usage from the CLI", () => {
     return { ...launcherConfig(), configDir, temporaryDirectory: engineTemporary };
   }
 
-  test("asks the CLI that holds the login for its plan windows without the transcript scan, then closes it without an interrupt", async () => {
+  test("reads plan windows without scanning transcripts and discards the engine's private settings copy on close", async () => {
     const query = describingQuery(Promise.resolve(initReply([OPUS_ROW], { tokenSource: "claude.ai" })), Promise.resolve(REPLY));
     const config = usageConfig();
 
-    expect(await readCliUsage(config, new AbortController().signal, query.sdkQuery, noLock)).toEqual({ loggedIn: true, reply: REPLY });
+    // The engine caches bootstrap data in its settings file before answering the usage request.
+    const fetchingEngine: QueryFunction = (params) => {
+      const dir = params.options?.env?.CLAUDE_CONFIG_DIR ?? "";
+      expect(dirname(dir)).toBe(config.temporaryDirectory);
+      const file = join(dir, ".claude.json");
+      expect(readFileSync(file, "utf8")).toBe(LOGIN_SETTINGS);
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(LOGIN_SETTINGS), additionalModelOptionsCache: [] }));
+      return query.sdkQuery(params);
+    };
+    expect(await readCliUsage(config, new AbortController().signal, fetchingEngine, noLock)).toEqual({ loggedIn: true, reply: REPLY });
     const [stopped] = await stopRecords(1);
     expect(query.events).toEqual(['usage:{"skipBehaviors":true}', "close"]);
     expect(query.options[0]).toMatchObject({ tools: [], settingSources: [], persistSession: false });
@@ -546,7 +541,9 @@ describe("reading the account's usage from the CLI", () => {
     // the login's credentials in the login's own directory. Every other separation switch stays on.
     const env = query.options[0]?.env ?? {};
     const settingsDir = env["CLAUDE_CONFIG_DIR"] ?? "";
-    expect(dirname(settingsDir)).toBe(config.temporaryDirectory);
+    expect(query.options).toHaveLength(1);
+    expect(existsSync(settingsDir)).toBe(false);
+    expect(readFileSync(join(config.configDir, ".claude.json"), "utf8")).toBe(LOGIN_SETTINGS);
     const { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: _switch, ...otherSwitches } = SEPARATED;
     const home = join(settingsDir, "home");
     expect(env).toMatchObject({
@@ -579,28 +576,6 @@ describe("reading the account's usage from the CLI", () => {
       expect(JSON.stringify(records)).not.toContain("private-reply");
       expect(JSON.stringify(records)).not.toContain("private-error");
     }
-  });
-
-  test("the account data that the usage engine fetches at its start lands in its private copy of the login's settings, so the login's own settings stay as they were and the copy is gone once the engine stopped", async () => {
-    const config = usageConfig();
-    const starts: EngineStart[] = [];
-    const query = describingQuery(Promise.resolve(initReply([], { tokenSource: "claude.ai" })), Promise.resolve(REPLY));
-    // As engine 2.1.296 does without the switch: it caches the bootstrap's client data and model options in the
-    // .claude.json of its CLAUDE_CONFIG_DIR, where every later engine on that directory reads them.
-    const fetchingEngine: QueryFunction = (params) => {
-      const settingsDir = params.options?.env?.["CLAUDE_CONFIG_DIR"] ?? "";
-      const file = join(settingsDir, ".claude.json");
-      const settings = readFileSync(file, "utf8");
-      starts.push({ settingsDir, settings });
-      writeFileSync(file, JSON.stringify({ ...JSON.parse(settings), clientDataCacheSlots: { "bi1-0": { data: { atis: "x" }, at: 1 } }, additionalModelOptionsCache: [] }));
-      return query.sdkQuery(params);
-    };
-
-    expect(await readCliUsage(config, new AbortController().signal, fetchingEngine, noLock)).toEqual({ loggedIn: true, reply: REPLY });
-    await stopRecords(1);
-    expect(starts.map(({ settings }) => settings)).toEqual([LOGIN_SETTINGS]);
-    expect(readFileSync(join(config.configDir, ".claude.json"), "utf8")).toBe(LOGIN_SETTINGS);
-    expect(starts.map(({ settingsDir }) => existsSync(settingsDir))).toEqual([false]);
   });
 
   test("a CLI that names no token source is not asked, because it holds no login", async () => {

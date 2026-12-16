@@ -76,18 +76,23 @@ describe("Usage monitoring lifecycle", () => {
     expect(scope.subscribers.size).toBe(0)
   })
 
-  test("follows the validated selection after a delayed root config subscriber", async () => {
+  test("recovers from a failed publication through delayed disable and enable, but never restarts after shutdown", async () => {
     const scope = fixture()
     let nextEnabled = false
     let adoption = Promise.withResolvers<void>()
     const stopRoot = scope.owner.subscribe("moduleSelection", async () => {
       await adoption.promise
       scope.enable(nextEnabled)
-      await scope.selectionChanged()
+      const change = scope.selectionChanged()
+      if (!nextEnabled) expect(scope.pauses).toBe(1)
+      await change
     })
     scope.service.start?.()
     await scope.publish()
     const priorStarts = scope.starts
+    scope.fail()
+    await expect(scope.publish()).rejects.toThrow("observations unavailable")
+    expect(scope.starts).toBe(priorStarts)
 
     const disabling = scope.publish("moduleSelection")
     await Promise.resolve()
@@ -109,34 +114,14 @@ describe("Usage monitoring lifecycle", () => {
     expect(scope.received.at(-1)).toEqual([80, 95])
     expect(scope.other.at(-1)).toEqual([])
     await stopRoot()
+    scope.service.closeAdmission?.()
+    await scope.selectionChanged()
+    expect(scope.starts).toBe(priorStarts + 1)
     await scope.service.dispose()
   })
 
   test("disposing a service that never started touches no profile accounting", async () => {
     const scope = fixture({ accountingUnavailable: true })
-    await scope.service.dispose()
-  })
-
-  test("a failed transition does not block off and on, and shutdown prevents restart", async () => {
-    const scope = fixture()
-    scope.service.start?.()
-    await scope.publish()
-    const priorStarts = scope.starts
-    scope.fail()
-    await expect(scope.publish()).rejects.toThrow("observations unavailable")
-    expect(scope.starts).toBe(priorStarts)
-    scope.enable(false)
-    const disabled = scope.selectionChanged()
-    expect(scope.pauses).toBe(1)
-    await disabled
-    expect(scope.received.at(-1)).toEqual([])
-    scope.enable(true)
-    await scope.selectionChanged()
-    expect(scope.starts).toBe(priorStarts + 1)
-    expect(scope.received.at(-1)).toEqual([80, 95])
-    scope.service.closeAdmission?.()
-    await scope.selectionChanged()
-    expect(scope.starts).toBe(priorStarts + 1)
     await scope.service.dispose()
   })
 })

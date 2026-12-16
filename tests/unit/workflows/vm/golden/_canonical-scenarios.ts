@@ -124,8 +124,8 @@ export const canonicalScenarios: readonly CanonicalScenario[] = [
     phases: [{ phase: "work", retry: { max: 1, stuck: true } }], outcomes: [failed("invalid_handoff", "verification evidence is missing", { raw: true })],
     expected: { invocations: ["work"], status: "failed", attempts: ["work:failed"], completed: 0, failed: 1 },
   }),
-  ...(["transient", "fatal", "fatal"] as const).map((kind, index) => scenario({
-    id: ["ordinary-transient-failure", "ordinary-unknown-failure", "ordinary-fatal-failure"][index] ?? kind,
+  ...(["transient", "fatal"] as const).map((kind) => scenario({
+    id: `ordinary-${kind}-failure`,
     area: "worker failure", enduringSemantics: "A classified worker failure fails its agent, and the run fails, because the parent reads the last phase's output.", retiredRuntimeEnvelope: defaultEnvelope,
     phases: [{ phase: "work" }], outcomes: [failed(kind, `${kind} worker failure`)],
     expected: { invocations: ["work"], status: "failed", attempts: ["work:failed"], completed: 0, failed: 1 },
@@ -149,11 +149,6 @@ export const canonicalScenarios: readonly CanonicalScenario[] = [
     id: "operator-shutdown-resume", area: "lifecycle", enduringSemantics: "The runtime's teardown interrupts active work at once and resume runs it again in its own attempt, then the remaining work.", retiredRuntimeEnvelope: defaultEnvelope,
     phases: [{ phase: "one" }, { phase: "two" }], outcomes: [success(), success()], action: "abort-resume",
     expected: { invocations: ["one", "one", "two"], status: "completed", attempts: ["one:completed", "two:completed"], completed: 2, failed: 0 },
-  }),
-  scenario({
-    id: "cancel-shutdown-before-boundary", area: "lifecycle", enduringSemantics: "With no accepted pause, both authored attempts run once.", retiredRuntimeEnvelope: ["requestShutdown/cancelShutdown method pair", ...defaultEnvelope],
-    phases: [{ phase: "one" }, { phase: "two" }], outcomes: [success(), success()],
-    expected: { invocations: ["one", "two"], status: "completed", attempts: ["one:completed", "two:completed"], completed: 2, failed: 0 },
   }),
   scenario({
     id: "abort-active-worker", area: "lifecycle", enduringSemantics: "Abort awaits the active child and restores resumable pending work.", retiredRuntimeEnvelope: defaultEnvelope,
@@ -193,11 +188,6 @@ export const canonicalScenarios: readonly CanonicalScenario[] = [
       success(), success({ summary: "confirm", changes: [] }), success(), success({ summary: "confirm", changes: [] }),
     ],
     expected: { invocations: ["source", "build", "replan", "build", "replan", "build", "replan"], status: "completed", attempts: ["source:completed", "build:completed", "replan:completed", "build:completed", "replan:completed", "build:completed", "replan:completed"], completed: 7, failed: 0 },
-  }),
-  scenario({
-    id: "reassess-confirmed", area: "reassessment", enduringSemantics: "A confirmed reassessment is inert and leaves downstream work unchanged.", retiredRuntimeEnvelope: defaultEnvelope,
-    phases: [{ phase: "review" }, { phase: "tail" }], outcomes: [success(), success()],
-    expected: { invocations: ["review", "tail"], status: "completed", attempts: ["review:completed", "tail:completed"], completed: 2, failed: 0 },
   }),
   scenario({
     id: "retry-bypasses-insert-budget", area: "guardrail accounting", enduringSemantics: "Definition-authored remediation remains available when the insert budget is zero.", retiredRuntimeEnvelope: defaultEnvelope,

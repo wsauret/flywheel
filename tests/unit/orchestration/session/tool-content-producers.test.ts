@@ -167,95 +167,6 @@ function chatToolResultParts(fact: RawFact): ReadonlyArray<StoredToolResultPart>
   throw new Error(`fact ${fact.type} holds no toolResult entry`)
 }
 
-describe("producers emit tool-content references", () => {
-  test("one large output lands as one content row with references in all four fact sites", async () => {
-    await emitToolTurn(LARGE_TEXT)
-    await writeChatTurn(LARGE_TEXT)
-
-    const expected = reference(LARGE_TEXT)
-    const db = new Database(dbFile, { readonly: true })
-    try {
-      const rows = db.query<{ sha256: string; content: string }, []>("select sha256, content from tool_content").all()
-      expect(rows).toEqual([{ sha256: expected.sha256, content: LARGE_TEXT }])
-
-      const [output] = rawFacts(db, "tool.execution_output.recorded")
-      expect(output?.version).toBe(4)
-      expect(output?.payload).toMatchObject({ output: expected })
-
-      const [topLevel, nested] = rawFacts(db, "tool.result.recorded")
-      expect(topLevel?.version).toBe(4)
-      expect(topLevel?.payload).toMatchObject({ details: { exitCode: 0, displayContent: expected } })
-      expect(nested?.version).toBe(4)
-      expect(nested?.payload).toMatchObject({ content: expected })
-
-      // The turn's committed batch follows the precursor batch.
-      const committed = rawFacts(db, "chat.entries.appended").at(-1)
-      expect(committed?.version).toBe(3)
-      expect(chatToolResultParts(committed!)).toEqual([{ type: "text_reference", ...expected }])
-
-      // R1: no durable payload inlines the text anywhere in the event table.
-      const inlineCopies = db.query<{ n: number }, []>(`select count(*) as n from event where payload like '%${MARKER}%'`).get()
-      expect(inlineCopies?.n).toBe(0)
-    } finally {
-      db.close()
-    }
-  })
-
-  test("a small output stays inline at current per-family versions and writes no content row", async () => {
-    await emitToolTurn(SMALL_TEXT)
-    await writeChatTurn(SMALL_TEXT)
-
-    const db = new Database(dbFile, { readonly: true })
-    try {
-      expect(db.query<{ n: number }, []>("select count(*) as n from tool_content").get()?.n).toBe(0)
-
-      const [output] = rawFacts(db, "tool.execution_output.recorded")
-      expect(output?.version).toBe(3)
-      expect(output?.payload).toMatchObject({ output: SMALL_TEXT })
-
-      const [topLevel, nested] = rawFacts(db, "tool.result.recorded")
-      expect(topLevel?.version).toBe(3)
-      expect(topLevel?.payload).toMatchObject({ details: { displayContent: SMALL_TEXT } })
-      expect(nested?.version).toBe(3)
-      expect(nested?.payload).toMatchObject({ content: SMALL_TEXT })
-
-      const committed = rawFacts(db, "chat.entries.appended").at(-1)
-      expect(committed?.version).toBe(3)
-      expect(chatToolResultParts(committed!)).toEqual([{ type: "text", text: SMALL_TEXT }])
-    } finally {
-      db.close()
-    }
-  })
-
-  test("the tool facts and the chat entry of one turn share exactly one content row", async () => {
-    await emitToolTurn(LARGE_TEXT)
-    await writeChatTurn(LARGE_TEXT)
-
-    const expected = reference(LARGE_TEXT)
-    const db = new Database(dbFile, { readonly: true })
-    try {
-      const rows = db.query<{ session_id: string; sha256: string }, []>("select session_id, sha256 from tool_content").all()
-      expect(rows).toEqual([{ session_id: SESSION_ID, sha256: expected.sha256 }])
-      // Execution output, top-level result, nested result, and the committed
-      // chat entry: four facts, one row.
-      const referencing = db.query<{ n: number }, []>(
-        `select count(*) as n
-         from event
-         where (
-           (type = 'tool.execution_output.recorded' and version = 4)
-           or (type = 'tool.result.recorded' and version = 4)
-           or (type = 'chat.entries.appended' and version = 3)
-         )
-         and payload like '%${expected.sha256}%'`,
-      ).get()
-      expect(referencing?.n).toBe(4)
-    } finally {
-      db.close()
-    }
-  })
-
-})
-
 // R4 evidence, measured by this test with the 24,019-byte scripted output
 // above. Inline shape: 100,941 durable payload bytes for the turn, four inline
 // copies of the output - execution output, displayContent, nested content,
@@ -264,13 +175,19 @@ describe("producers emit tool-content references", () => {
 const MEASURED_INLINE_TURN_BYTES = 100_941
 const MEASURED_REFERENCE_TURN_BYTES = 27_978
 
-describe("R4: durable write bandwidth", () => {
-  test("the reference shape writes a small fraction of the inline shape's bytes", async () => {
+function durableBytes(db: Database) {
+  const payload = db.query<{ n: number | null }, []>("select sum(length(payload)) as n from event").get()?.n ?? 0
+    const content = db.query<{ n: number | null }, []>("select sum(length(content)) as n from tool_content").get()?.n ?? 0
+    return { payload, content }
+}
+
+function measureInlineTurn() {
+  const beforeDbFile = path.join(tmpDir, "before.sqlite")
+  const beforeStore = createSqliteEventStore(beforeDbFile)
+  try {
     // Inline (before) shape: the exact facts the producers emitted before
     // extraction existed. The mapper still returns them, so the before store
     // appends the pure mapper output and the version-1 chat facts directly.
-    const beforeDbFile = path.join(tmpDir, "before.sqlite")
-    const beforeStore = createSqliteEventStore(beforeDbFile)
     const events = [
       createRuntimeEvent("tool.execution_output.recorded", { tool_use_id: "tool-1", output: LARGE_TEXT }),
       createRuntimeEvent("tool.result.recorded", {
@@ -323,34 +240,94 @@ describe("R4: durable write bandwidth", () => {
         payload,
       })
     }
+  } finally {
     beforeStore.close()
+  }
+  const db = new Database(beforeDbFile, { readonly: true })
+  try {
+    return durableBytes(db)
+  } finally {
+    db.close()
+  }
+}
 
-    // Reference (after) shape: the same turn through the live producers.
+describe("producers emit tool-content references", () => {
+  test("one large output has four references to one content row and uses less than half the inline bytes", async () => {
     await emitToolTurn(LARGE_TEXT)
     await writeChatTurn(LARGE_TEXT)
 
-    const durableBytes = (file: string) => {
-      const db = new Database(file, { readonly: true })
-      try {
-        const payload = db.query<{ n: number | null }, []>("select sum(length(payload)) as n from event").get()?.n ?? 0
-        const content = db.query<{ n: number | null }, []>("select sum(length(content)) as n from tool_content").get()?.n ?? 0
-        return { payload, content }
-      } finally {
-        db.close()
-      }
-    }
-    const before = durableBytes(beforeDbFile)
-    const after = durableBytes(dbFile)
-    expect(before.content).toBe(0)
+    const expected = reference(LARGE_TEXT)
+    const db = new Database(dbFile, { readonly: true })
+    try {
+      const rows = db.query<{ session_id: string; sha256: string; content: string }, []>("select session_id, sha256, content from tool_content").all()
+      expect(rows).toEqual([{ session_id: SESSION_ID, sha256: expected.sha256, content: LARGE_TEXT }])
 
-    const beforeTotal = before.payload
-    const afterTotal = after.payload + after.content
-    // One retained copy of the ~24KB output (as the content row) against four
-    // inline copies: the reference shape must land well under half of the
-    // inline shape's durable bytes. The equality checks pin the measured
-    // totals so a byte regression in either direction is visible.
-    expect(beforeTotal).toBe(MEASURED_INLINE_TURN_BYTES)
-    expect(afterTotal).toBe(MEASURED_REFERENCE_TURN_BYTES)
-    expect(afterTotal).toBeLessThan(beforeTotal * 0.5)
+      const outputs = rawFacts(db, "tool.execution_output.recorded")
+      expect(outputs).toHaveLength(1)
+      const [output] = outputs
+      expect(output?.version).toBe(4)
+      expect(output?.payload).toMatchObject({ output: expected })
+
+      const results = rawFacts(db, "tool.result.recorded")
+      expect(results).toHaveLength(2)
+      const [topLevel, nested] = results
+      expect(topLevel?.version).toBe(4)
+      expect(topLevel?.payload).toMatchObject({ details: { exitCode: 0, displayContent: expected } })
+      expect(nested?.version).toBe(4)
+      expect(nested?.payload).toMatchObject({ content: expected })
+
+      // The turn's committed batch follows the precursor batch.
+      const batches = rawFacts(db, "chat.entries.appended")
+      expect(batches).toHaveLength(2)
+      const committed = batches.at(-1)
+      expect(committed?.version).toBe(3)
+      expect(chatToolResultParts(committed!)).toEqual([{ type: "text_reference", ...expected }])
+
+      // R1: no durable payload inlines the text anywhere in the event table.
+      const inlineCopies = db.query<{ n: number }, []>(`select count(*) as n from event where payload like '%${MARKER}%'`).get()
+      expect(inlineCopies?.n).toBe(0)
+
+      const before = measureInlineTurn()
+      const after = durableBytes(db)
+      expect(before.content).toBe(0)
+
+      const beforeTotal = before.payload
+      const afterTotal = after.payload + after.content
+      // One retained copy of the ~24KB output (as the content row) against four
+      // inline copies: the reference shape must land well under half of the
+      // inline shape's durable bytes. The equality checks pin the measured
+      // totals so a byte regression in either direction is visible.
+      expect(beforeTotal).toBe(MEASURED_INLINE_TURN_BYTES)
+      expect(afterTotal).toBe(MEASURED_REFERENCE_TURN_BYTES)
+      expect(afterTotal).toBeLessThan(beforeTotal * 0.5)
+    } finally {
+      db.close()
+    }
+  })
+
+  test("a small output stays inline at current per-family versions and writes no content row", async () => {
+    await emitToolTurn(SMALL_TEXT)
+    await writeChatTurn(SMALL_TEXT)
+
+    const db = new Database(dbFile, { readonly: true })
+    try {
+      expect(db.query<{ n: number }, []>("select count(*) as n from tool_content").get()?.n).toBe(0)
+
+      const [output] = rawFacts(db, "tool.execution_output.recorded")
+      expect(output?.version).toBe(3)
+      expect(output?.payload).toMatchObject({ output: SMALL_TEXT })
+
+      const [topLevel, nested] = rawFacts(db, "tool.result.recorded")
+      expect(topLevel?.version).toBe(3)
+      expect(topLevel?.payload).toMatchObject({ details: { displayContent: SMALL_TEXT } })
+      expect(nested?.version).toBe(3)
+      expect(nested?.payload).toMatchObject({ content: SMALL_TEXT })
+
+      const committed = rawFacts(db, "chat.entries.appended").at(-1)
+      expect(committed?.version).toBe(3)
+      expect(chatToolResultParts(committed!)).toEqual([{ type: "text", text: SMALL_TEXT }])
+    } finally {
+      db.close()
+    }
   })
 })

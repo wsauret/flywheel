@@ -84,10 +84,10 @@ describe("handover argv", () => {
 })
 
 describe("a supervisor handed over by its launcher", () => {
-  test("stops watching its guardian and acknowledges only once it holds the command alone", async () => {
+  test("releases the launcher after acknowledgement and records the payload's eventual exit", async () => {
     const probe = platformProbe()
 
-    const { recordPath } = await handedOver(probe)
+    const { run, recordPath } = await handedOver(probe)
 
     // The record names the supervisor's container, so a later owner tells
     // this supervisor apart from a process that takes its pid.
@@ -100,29 +100,14 @@ describe("a supervisor handed over by its launcher", () => {
       `register ${USER_DATA_ROOT}`,
       "suppress",
     ])
-  })
-
-  test("reads the end of the launcher's channel as a release: the payload runs on and nothing escalates", async () => {
-    const probe = platformProbe()
-    const { run } = await handedOver(probe)
-
     probe.endLauncher()
     // The launcher's guardian is gone too, and its watch no longer counts.
     probe.loseGuardian(LAUNCHER_GUARDIAN.pid)
 
     expect(await settle(run)).toBe("running")
     expect(probe.signals).toEqual([])
-    probe.exitTarget(0, null)
-    expect(await run).toEqual({ code: 0, signal: null })
-  })
-
-  test("records the payload's outcome before it reports the status", async () => {
-    const probe = platformProbe()
-    const { run, recordPath } = await handedOver(probe)
-    probe.endLauncher()
-
     probe.exitTarget(3, null)
-    await run
+    expect(await run).toEqual({ code: 3, signal: null })
 
     expect(readOutcomeRecord(recordPath)).toMatchObject({ kind: "record", record: { supervisorIdentity: SUPERVISOR_IDENTITY, outcome: { code: 3, signal: null, deadlineExpired: false } } })
     // The registration is held for the supervisor's whole life, and ends with it.
@@ -239,7 +224,7 @@ describe("a handed-over supervisor adopted by a later owner", () => {
     probe.endLauncher()
     const peer = probe.connect()
 
-    peer.send(`adopt {"v":2,"guardianPid":5151,"guardianIdentity":"x","lease":"y"}`)
+    peer.send(`adopt {"v":2,"guardianPid":5151,"guardianIdentity":"5151 5151 1758800100.000001"}`)
     await until(() => peer.answers.length > 0)
 
     expect(peer.answers).toEqual([`refused {"versions":[1]}`])

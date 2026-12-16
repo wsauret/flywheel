@@ -236,9 +236,10 @@ describe("recovery finishes the operation a crash interrupted", () => {
     expect(harness.manifest(manifest.operationId).state).toBe("completed");
   });
 
-  it("restores the hidden package when the staged copy is gone", async () => {
+  it("restores the hidden package when staging is lost and audits only the refusal", async () => {
     const manifest = await interrupted(MUTATION, "hidden");
     hideLivePackage(manifest.operationId);
+    journalTransition(manifest, "completed", manifest.transition + 5);
 
     reconcileGlobalSkillOperations(globalRoot(), await harness.claims());
 
@@ -247,6 +248,11 @@ describe("recovery finishes the operation a crash interrupted", () => {
     const terminal = harness.manifest(manifest.operationId);
     expect(terminal.state).toBe("refused");
     expect(terminal.outcomeDetail).toContain("staged copy");
+
+    // The refusal proves the pending completion can never commit.
+    expect(await flushAuditOutbox()).toBe(1);
+    expect(auditOutbox()).toEqual([]);
+    expect(harness.auditedTransitions()).toEqual(["refused"]);
   });
 });
 
@@ -355,22 +361,6 @@ describe("audit evidence of a transition settles against the operation", () => {
     // The operation committed the transition, so the entry is recorded once: the
     // operation's own entry for the same state carries the same identity.
     expect(harness.auditedTransitions()).toEqual(["staged", "hidden", "published", "completed"]);
-  });
-
-  // Only a terminal operation proves a transition will never commit. Progress is
-  // one total order, so a refusal does not pretend the states it never reached
-  // were reached.
-  it("drops an entry the operation ended without committing", async () => {
-    const manifest = await interrupted(MUTATION, "hidden");
-    hideLivePackage(manifest.operationId);
-    journalTransition(manifest, "completed", manifest.transition + 5);
-
-    reconcileGlobalSkillOperations(globalRoot(), await harness.claims());
-
-    expect(harness.manifest(manifest.operationId).state).toBe("refused");
-    expect(await flushAuditOutbox()).toBe(1);
-    expect(auditOutbox()).toEqual([]);
-    expect(harness.auditedTransitions()).toEqual(["refused"]);
   });
 });
 

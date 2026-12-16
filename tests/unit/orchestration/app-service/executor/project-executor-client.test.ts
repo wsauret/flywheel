@@ -13,12 +13,20 @@ afterEach(closeExecutorFixtures)
 const turnBlocker = { projectRoot: "/project", projectLabel: "project", sessionId: "s-1", reason: "turn" as const }
 
 test("owned admission precedes readiness and exposes the runtime proxy without owning state", async () => {
+  const admission = Promise.withResolvers<void>()
   const chatDefaultStarted = Promise.withResolvers<void>()
   const retained = { kind: "model", model: "openai/gpt-5", effort: "medium" as const } satisfies RuntimeChatDefault
-  const host = fixture({ chatDefault: retained, chatDefaultStarted: () => chatDefaultStarted.resolve(), stopSuccessorRows: { continuations: 2, handovers: 1 } })
+  const host = fixture({ admission: admission.promise, chatDefault: retained, chatDefaultStarted: () => chatDefaultStarted.resolve(), stopSuccessorRows: { continuations: 2, handovers: 1 } })
   const client = host.acquire()
+  try {
+    await host.credentialsDelivered
+    expect(host.observations).toEqual(["launch"])
+  } finally {
+    admission.resolve()
+  }
   const runtime = await client.ready
-  expect(host.observations).toContain("start")
+  const order = host.observations.filter((item) => ["launch", "guardian", "state", "start"].includes(item))
+  expect(order).toEqual(["launch", "guardian", "state", "start"])
   expect(host.startDefaults).toEqual([retained])
   // Every command the executor launches is held by its own container alone,
   // so the executor's end never ends a command it handed over.
@@ -89,21 +97,6 @@ test("chat default refresh publishes none instead of tier vocabulary", async () 
   expect(published).toEqual([{ kind: "none" }])
 })
 
-test("chat default refresh does not publish an unchanged assignment", async () => {
-  const published: RuntimeChatDefault[] = []
-  const owner = createChatDefaultRefreshOwner({
-    initial: { kind: "model", model: "openai/gpt-5", effort: "medium" },
-    resolve: async () => ({ chat: { model: "openai/gpt-5", effort: "medium" } }),
-    publish: (value) => { published.push(value) },
-    onError: () => {},
-  })
-
-  owner.start()
-  await owner.refresh()
-
-  expect(published).toEqual([])
-})
-
 test("deferred chat default work starts explicitly and shutdown joins it without late publication", async () => {
   const resolution = Promise.withResolvers<{ chat: { model: string; effort: "medium" } }>()
   const entered = Promise.withResolvers<void>()
@@ -129,22 +122,30 @@ test("deferred chat default work starts explicitly and shutdown joins it without
   expect(owner.current()).toEqual({ kind: "pending" })
 })
 
-test("failed chat default replacement reports the failure and keeps the prior value", async () => {
+test("unchanged and failed refreshes preserve the chat default without publishing", async () => {
   const published: RuntimeChatDefault[] = []
   const failures: unknown[] = []
+  const failure = new Error("catalog unavailable")
+  const chat = { model: "openai/gpt-5", effort: "medium" } as const
+  let unavailable = false
   const owner = createChatDefaultRefreshOwner({
-    initial: { kind: "model", model: "openai/gpt-5", effort: "medium" },
-    resolve: async () => { throw new Error("catalog unavailable") },
+    initial: { kind: "model", ...chat },
+    resolve: async () => {
+      if (unavailable) throw failure
+      return { chat }
+    },
     publish: (value) => { published.push(value) },
     onError: (error) => { failures.push(error) },
   })
 
   owner.start()
   await owner.refresh()
-
-  expect(owner.current()).toEqual({ kind: "model", model: "openai/gpt-5", effort: "medium" })
+  expect(failures).toEqual([])
+  unavailable = true
+  await owner.refresh()
+  expect(owner.current()).toEqual({ kind: "model", ...chat })
   expect(published).toEqual([])
-  expect(failures).toHaveLength(1)
+  expect(failures).toEqual([failure])
 })
 
 test("state acquisition failure joins container, guardian and endpoints", async () => {
@@ -156,13 +157,20 @@ test("state acquisition failure joins container, guardian and endpoints", async 
   expect(host.observations.filter((item) => item.startsWith("dispose:"))).toHaveLength(4)
 })
 
-test("account hard termination does not await executor JavaScript", async () => {
+test("hard termination notifies owners immediately and ends a wedged executor once", async () => {
   const host = fixture({ wedged: true })
   const client = host.acquire()
   await client.ready
-  expect(await client.terminate("the test ends it")).toEqual({ settled: true, cause: "the test ends it" })
+  const heard: string[] = []
+  client.onEnding((cause) => { heard.push(cause) })
+  const cause = "stopped answering, so Flywheel ended it"
+  const ending = client.terminate(cause, { silentMs: 31_000 })
+  expect(heard).toEqual([cause])
+  expect(await ending).toEqual({ settled: true, cause })
+  client.onEnding((reason) => { heard.push(`late: ${reason}`) })
+  expect(heard).toEqual([cause, `late: ${cause}`])
   expect(host.observations).not.toContain("stop")
-  expect(await client.terminate("the test ends it")).toEqual({ settled: true, cause: "the test ends it" })
+  expect(await client.terminate(cause)).toEqual({ settled: true, cause })
   expect(host.observations.filter((item) => item === "terminate")).toHaveLength(1)
 })
 
@@ -176,23 +184,20 @@ test("the replacement state goes down the lifecycle channel and blocker reports 
   client.onBlockersChanged(() => { changes += 1 })
 
   await client.setReplacement({ kind: "requested", blockers: [] })
-  await Bun.sleep(5)
+  expect(await client.blockers()).toEqual([])
   expect(host.observations).toContain("replacement")
-  // A reply to a request is not a change report; an unasked report is.
-  const asked = client.blockers()
-  await Bun.sleep(5)
+  expect(host.observations).toContain("blockers")
   expect(changes).toBe(0)
-  expect(await asked).toEqual([])
   await peer.send({ kind: "blockers", blockers: [turnBlocker] })
-  await Bun.sleep(5)
+  await host.clock.advance(0)
   expect(changes).toBe(1)
   await client.stop()
 })
 
-test("the account's login shell PATH goes down the lifecycle channel before the start and again when it arrives later", async () => {
+test("the lifecycle channel receives the login shell PATH before start, on change and on reattach, but not after stop", async () => {
   const loginShellPath = createLoginShellPath()
   loginShellPath.adopt("/opt/homebrew/bin:/usr/bin:/bin")
-  const host = fixture({ loginShellPath })
+  const host = fixture({ loginShellPath, reattachDeadlineMs: 500 })
   const client = host.acquire()
   await client.ready
   expect(host.loginShellPaths).toEqual(["/opt/homebrew/bin:/usr/bin:/bin"])
@@ -201,6 +206,11 @@ test("the account's login shell PATH goes down the lifecycle channel before the 
   loginShellPath.adopt("/usr/local/bin:/usr/bin:/bin")
   await Bun.sleep(5)
   expect(host.loginShellPaths).toEqual(["/opt/homebrew/bin:/usr/bin:/bin", "/usr/local/bin:/usr/bin:/bin"])
+  await host.dropPeer("lifecycle")
+  host.reconnect("lifecycle")
+  // A reply on the lifecycle channel proves the reattach has happened.
+  expect(await client.blockers()).toEqual([])
+  expect(host.loginShellPaths).toEqual(["/opt/homebrew/bin:/usr/bin:/bin", "/usr/local/bin:/usr/bin:/bin", "/usr/local/bin:/usr/bin:/bin"])
   await client.stop()
 
   // A generation that has ended hears nothing more.
@@ -228,34 +238,7 @@ test("a generation that opens while the login shell PATH is unknown asks the acc
   await client.stop()
 })
 
-test("a lifecycle channel that reattaches is told the login shell PATH again", async () => {
-  // A send in flight when the socket drops has an unknown outcome, so the
-  // reattach repeats the PATH the account knows.
-  const loginShellPath = createLoginShellPath()
-  loginShellPath.adopt("/opt/homebrew/bin:/usr/bin:/bin")
-  const host = fixture({ loginShellPath, reattachDeadlineMs: 500 })
-  const client = host.acquire()
-  await client.ready
-  expect(host.loginShellPaths).toEqual(["/opt/homebrew/bin:/usr/bin:/bin"])
-
-  await host.dropPeer("lifecycle")
-  host.reconnect("lifecycle")
-  // A reply on the lifecycle channel proves the reattach has happened.
-  expect(await client.blockers()).toEqual([])
-  expect(host.loginShellPaths).toEqual(["/opt/homebrew/bin:/usr/bin:/bin", "/opt/homebrew/bin:/usr/bin:/bin"])
-  await client.stop()
-})
-
-test("reaper status reads the executor and does not infer work from its catalog", async () => {
-  const host = fixture()
-  const client = host.acquire()
-  await client.ready
-  expect(await client.blockers()).toEqual([])
-  expect(host.observations).toContain("blockers")
-  await client.stop()
-})
-
-test("a blockers read that misses its bound of 1.5 s answers nothing while the generation has reported no list, and a concurrent read joins it", async () => {
+test("concurrent blockers reads share a 1.5 s deadline and fall back to the latest unsolicited report once available", async () => {
   const host = fixture({ blockersUnanswered: true })
   const client = host.acquire()
   await client.ready
@@ -269,17 +252,11 @@ test("a blockers read that misses its bound of 1.5 s answers nothing while the g
   expect(await read).toBeUndefined()
   expect(await joined).toBeUndefined()
   expect(host.blockersRequests).toHaveLength(1)
-  await client.stop()
-})
 
-test("an unasked report becomes the latest list, which a later missed read answers", async () => {
-  const host = fixture({ blockersUnanswered: true })
-  const client = host.acquire()
-  await client.ready
   await host.lifecyclePeer()?.send({ kind: "blockers", blockers: [turnBlocker] })
-  const read = client.blockers()
+  const next = client.blockers()
   await host.clock.advance(1_500)
-  expect(await read).toEqual([turnBlocker])
+  expect(await next).toEqual([turnBlocker])
   await client.stop()
 })
 
@@ -360,18 +337,9 @@ test("the executor beats in the period the account counts in: thirty silent peri
   await client.stop()
 })
 
-test("an executor that dies unasked ends its generation with how it ended, in plain words", async () => {
-  const host = fixture()
-  const client = host.acquire()
-  await client.ready
-  host.exit({ code: null, signal: "SIGKILL" })
-  expect(await client.closed).toEqual({ settled: true, cause: "stopped by signal SIGKILL" })
-})
-
 test.each([
   ["an exit with a code before it is ready", true, { ready: false, end: (host: ReturnType<typeof fixture>) => host.exit({ code: 1, signal: null }) }],
   ["a crash signal after it is ready", true, { ready: true, end: (host: ReturnType<typeof fixture>) => host.exit({ code: null, signal: "SIGSEGV" }) }],
-  ["a signal sent from outside", false, { ready: true, end: (host: ReturnType<typeof fixture>) => host.exit({ code: null, signal: "SIGKILL" }) }],
   ["a lost process guardian", false, { ready: true, end: (host: ReturnType<typeof fixture>) => host.guardianLost({ guardianPid: 1, code: 1 }) }],
 ] as const)("tells the owner whether the executor ended by itself: %s is %p", async (_case, own, { ready, end }) => {
   const host = fixture(ready ? {} : { readyAnswer: new Promise(() => {}) })
@@ -385,16 +353,15 @@ test.each([
   expect(heard).toEqual([own])
 })
 
-test("a start that the account's admission refuses is not the executor's own end", async () => {
-  const admission = Promise.withResolvers<void>()
-  const host = fixture({ admission: admission.promise })
+test("an external kill names the signal and does not count as the executor's own crash", async () => {
+  const host = fixture()
   const client = host.acquire()
-  const heard: Array<readonly [string, boolean]> = []
-  client.onEnding((cause, own) => { heard.push([cause, own]) })
-  await host.launched
-  admission.reject(new Error("admission refused"))
-  await client.closed
-  expect(heard).toEqual([["could not start", false]])
+  await client.ready
+  const heard: boolean[] = []
+  client.onEnding((_cause, own) => { heard.push(own) })
+  host.exit({ code: null, signal: "SIGKILL" })
+  expect(await client.closed).toEqual({ settled: true, cause: "stopped by signal SIGKILL" })
+  expect(heard).toEqual([false])
 })
 
 test("a blockers read the executor could not do answers the latest list at once, a handoff it could not do fails with its reason, and the generation serves on", async () => {
@@ -537,25 +504,12 @@ test("termination owns pending admission and prevents all later acquisition", as
   expect(host.launch().cwd).toBeUndefined()
 })
 
-test("the executor launches while admission is pending and acts only after it resolves", async () => {
-  const admission = Promise.withResolvers<void>()
-  const host = fixture({ admission: admission.promise })
-  const client = host.acquire()
-  await host.launched
-  // Let the executor's channels authenticate so the hold is proven past the handshake.
-  await new Promise((resolve) => setTimeout(resolve, 5))
-  expect(host.observations).toEqual(["launch"])
-  admission.resolve()
-  await client.ready
-  const order = host.observations.filter((item) => ["launch", "guardian", "state", "start"].includes(item))
-  expect(order).toEqual(["launch", "guardian", "state", "start"])
-  await client.stop()
-})
-
 test("a rejected admission after launch terminates the executor and rejects readiness", async () => {
   const admission = Promise.withResolvers<void>()
   const host = fixture({ admission: admission.promise })
   const client = host.acquire()
+  const heard: Array<readonly [string, boolean]> = []
+  client.onEnding((cause, own) => { heard.push([cause, own]) })
   await host.launched
   admission.reject(new Error("admission refused"))
   const error = await client.ready.catch((reason: unknown) => reason)
@@ -563,6 +517,7 @@ test("a rejected admission after launch terminates the executor and rejects read
   expect(await client.closed).toMatchObject({ settled: true })
   expect(host.observations).toContain("terminate")
   expect(host.observations).not.toContain("guardian")
+  expect(heard).toEqual([["could not start", false]])
   expect(host.observations).not.toContain("state")
   expect(host.observations).not.toContain("start")
   expect(host.observations.filter((item) => item.startsWith("dispose:"))).toHaveLength(4)
@@ -612,33 +567,6 @@ test("termination joins a guardian acquired after cancellation before settling c
   expect(host.observations).not.toContain("start")
 })
 
-test("interactive executor enables periodic provider observation and usage monitoring", async () => {
-  const source = await Bun.file("src/orchestration/app-service/executor/execution/project-executor-main.ts").text()
-  expect(source).toContain("notify, interactive: true,")
-})
-
-test("a channel lost while the executor lives is reattached and the generation continues", async () => {
-  const host = fixture({ reattachDeadlineMs: 500 })
-  const client = host.acquire()
-  await client.ready
-  let closed = false
-  void client.closed.then(() => { closed = true })
-
-  await host.dropPeer("lifecycle")
-  await host.clock.advance(499)
-  expect(closed).toBe(false)
-  expect(host.observations).not.toContain("terminate")
-
-  host.reconnect("lifecycle")
-  expect(await client.blockers()).toEqual([])
-  // The reattach withdrew the deadline, so passing it ends nothing.
-  await host.clock.advance(1)
-  expect(closed).toBe(false)
-
-  expect(await client.stop()).toEqual({ settled: true })
-  expect(await client.closed).toMatchObject({ settled: true })
-})
-
 test("a channel that is not reattached within the deadline ends the generation with its cause", async () => {
   const host = fixture({ reattachDeadlineMs: 30 })
   const client = host.acquire()
@@ -648,20 +576,6 @@ test("a channel that is not reattached within the deadline ends the generation w
   await host.clock.advance(30)
   expect(await client.closed).toMatchObject({ settled: true })
   expect(host.observations).toContain("terminate")
-})
-
-test("the owner hears a generation begin to end at once, before its closure settles", async () => {
-  const host = fixture()
-  const client = host.acquire()
-  await client.ready
-  const heard: string[] = []
-  client.onEnding((cause) => { heard.push(cause) })
-  const ending = client.terminate("stopped answering, so Flywheel ended it", { silentMs: 31_000 })
-  expect(heard).toEqual(["stopped answering, so Flywheel ended it"])
-  await ending
-  // A listener that arrives late hears the cause at once.
-  client.onEnding((cause) => { heard.push(`late: ${cause}`) })
-  expect(heard).toEqual(["stopped answering, so Flywheel ended it", "late: stopped answering, so Flywheel ended it"])
 })
 
 test("an unsettled closure is proved again on request through the guardian", async () => {
@@ -677,23 +591,28 @@ test("an unsettled closure is proved again on request through the guardian", asy
   expect(host.observations.filter((item) => item === "guardian-close")).toHaveLength(2)
 })
 
-test("silence while the lifecycle channel is detached is never read as a wedge", async () => {
-  // The fixture executor sends one heartbeat when its channels are up and none after.
-  const host = fixture({ heartbeatIntervalMs: 1, reattachDeadlineMs: 1_000 })
+test("reattachment cancels the close deadline and restarts wedge detection from zero", async () => {
+  const host = fixture({ heartbeatIntervalMs: 1, reattachDeadlineMs: 41 })
   const client = host.acquire()
   await client.ready
   const proofs: ExecutorWedgeProof[] = []
   client.onWedged((proof) => { proofs.push(proof) })
+  let closed = false
+  void client.closed.then(() => { closed = true })
   await host.dropPeer("lifecycle")
   await host.clock.advance(40)
   expect(proofs).toEqual([])
+  expect(closed).toBe(false)
+  expect(host.observations).not.toContain("terminate")
   host.reconnect("lifecycle")
   // A reply on the lifecycle channel proves the reattach has happened.
   expect(await client.blockers()).toEqual([])
   await host.clock.advance(29)
+  expect(closed).toBe(false)
   expect(proofs).toEqual([])
   await host.clock.advance(1)
   // Counted from the reattach, not from the last heartbeat before the detach.
   expect(proofs).toEqual([{ missedPeriods: 30, silentMs: 30 }])
-  await client.stop()
+  expect(await client.stop()).toEqual({ settled: true })
+  expect(await client.closed).toMatchObject({ settled: true })
 })

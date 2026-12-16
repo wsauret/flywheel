@@ -1,19 +1,16 @@
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 
 import { messageInput } from "../../../../../src/infra/substrate/events/agent-loop-events.js";
 import { runAgentLoop } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop.js";
 import type { RuntimeTool } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
 import type { StreamEvent } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
-import { temporaryDirectories } from "../../../../helpers/directories.js";
 import { RequestToolMap, testBaseTools } from "../../../../helpers/request-tool-surface.js";
 import { makeCaptureClient, withSessionNotes } from "./_loop-fixtures.js";
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { PromptPrefixHold } from "../../../../../src/orchestration/agent-runtime/loop/turn/prompt-prefix-hold.js";
 import type { StreamingEditValidationService } from "../../../../../src/orchestration/agent-runtime/tools/edit/streaming-edit-validation.js";
 
-describe("implicit todo prompting", () => {
+describe("context usage after proactive compaction", () => {
   /** One compacting run over a large resumed history, then a short answer. */
   async function runCompactingTurn(hidesContextUsage: boolean): Promise<StreamEvent[]> {
     const events: StreamEvent[] = [];
@@ -56,7 +53,7 @@ describe("implicit todo prompting", () => {
     return events;
   }
 
-  test("emits context_update immediately after proactive compaction", async () => {
+  test("reports fresh context usage between the checkpoint save and the resumed answer", async () => {
     const events = await runCompactingTurn(false);
 
     const doneIndex = events.findIndex((event) => event.kind === "compaction_done" && event.success);
@@ -77,7 +74,7 @@ describe("implicit todo prompting", () => {
     expect(update.promptTokens).toBeLessThan(100_000);
   });
 
-  test("a run that hides its context usage publishes no context_update and every other event", async () => {
+  test("hiding usage preserves compaction and answer events without publishing context_update", async () => {
     const events = await runCompactingTurn(true);
 
     expect(events.some((event) => event.kind === "context_update")).toBe(false);
@@ -142,8 +139,6 @@ describe("stream publication", () => {
 });
 
 describe("terminate flag on tool result", () => {
-  const handoffDirectory = temporaryDirectories();
-
   function makeTerminateTool(opts: { name?: string; outcome?: "ok" | "error"; terminate?: boolean } = {}): RuntimeTool {
     const name = opts.name ?? "finisher";
     return {
@@ -159,34 +154,6 @@ describe("terminate flag on tool result", () => {
       }),
     };
   }
-
-  test("exits the loop after a unanimous-terminate batch with no second LLM call", async () => {
-    const { client, capturedMessages } = makeCaptureClient([
-      {
-        events: [
-          { kind: "tool_use", toolCall: { id: "tc_1", name: "finisher", input: {} } },
-          { kind: "done", stopReason: "tool_use" },
-        ],
-      },
-    ]);
-
-    const result = await runAgentLoop({
-      client,
-      systemPrompt: stableSystemPrompt("test"),
-      instruction: "finish up",
-      executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
-      providerSessionKey: "tool-behavior", promptCacheKey: "tool-behavior", artifactScopeId: "tool-behavior", retrievalSessionId: "tool-behavior",
-      persistence: { history: { append: () => {} } },
-      seed: { kind: "fresh" },
-      onEvent: () => {},
-      tools: new RequestToolMap([["finisher", makeTerminateTool()]]),
-    });
-
-    expect(result.kind).toBe("completed");
-    // Only one LLM call — terminate short-circuits the second turn.
-    expect(capturedMessages.length).toBe(1);
-  });
 
   test("errored terminate result does NOT terminate", async () => {
     const { client, capturedMessages } = makeCaptureClient([
@@ -219,13 +186,12 @@ describe("terminate flag on tool result", () => {
     });
 
     expect(result.kind).toBe("completed");
-    // Two calls — errored terminate is not a clean exit.
     expect(capturedMessages.length).toBe(2);
     const toolResult = events.find((event) => event.kind === "tool_result");
     expect(toolResult).toMatchObject({ kind: "tool_result", outcome: "error" });
   });
 
-  test("input enqueued during the tool batch overrides terminate (double-confirm wins)", async () => {
+  test("a terminating tool yields to queued input and exits on confirmation without another request", async () => {
     const { client, capturedMessages } = makeCaptureClient([
       {
         events: [
@@ -235,24 +201,18 @@ describe("terminate flag on tool result", () => {
       },
       {
         events: [
-          { kind: "text_delta", text: "reviewed", blockKey: "text" },
-          { kind: "done", stopReason: "end_turn" },
+          { kind: "tool_use", toolCall: { id: "tc_2", name: "finisher", input: {} } },
+          { kind: "done", stopReason: "tool_use" },
         ],
       },
     ]);
 
-    const pending: string[] = [];
-    // The terminating tool itself enqueues (like a background-work settle
-    // notification landing during the batch): the post-tool drain must win
-    // over the terminate signal.
+    let pending = false;
+    let calls = 0;
     const enqueueingFinisher: RuntimeTool = {
-      name: "finisher",
-      action: "ui_meta",
-      isConcurrencySafe: false,
-      description: "finisher tool",
-      inputSchema: { type: "object", properties: {} },
+      ...makeTerminateTool(),
       execute: async () => {
-        pending.push("please double-check before exiting");
+        if (++calls === 1) pending = true;
         return { content: "done", outcome: "ok", terminate: true };
       },
     };
@@ -269,20 +229,17 @@ describe("terminate flag on tool result", () => {
       tools: new RequestToolMap([["finisher", enqueueingFinisher]]),
       inputSource: {
         drainPending: () => {
-          if (pending.length === 0) return null;
-          return messageInput(pending.splice(0).join("\n\n"));
+          if (!pending) return null;
+          pending = false;
+          return messageInput("please double-check before exiting");
         },
       },
     });
 
     expect(result.kind).toBe("completed");
-    // Two calls — the injection forced one more turn.
-    expect(capturedMessages.length).toBe(2);
-    const secondCall = capturedMessages[1]!;
-    const lastUser = secondCall[secondCall.length - 1]!;
-    expect(lastUser.kind).toBe("user");
-    expect(typeof lastUser.content).toBe("string");
-    expect(lastUser.content).toContain("please double-check");
+    expect(calls).toBe(2);
+    expect(capturedMessages).toHaveLength(2);
+    expect(capturedMessages[1]?.at(-1)).toMatchObject({ kind: "user", content: "please double-check before exiting" });
   });
 
   test("mixed batch (terminate + non-terminate) does NOT terminate", async () => {
@@ -323,7 +280,7 @@ describe("terminate flag on tool result", () => {
   });
 
   test("successful handoff terminates even when batched with non-terminating tools", async () => {
-    const handoffPath = join(handoffDirectory("flywheel-handoff-"), "handoff.json");
+    const handedOff: unknown[] = [];
     const { client, capturedMessages } = makeCaptureClient([
       {
         events: [
@@ -343,7 +300,7 @@ describe("terminate flag on tool result", () => {
       providerSessionKey: "tool-behavior", promptCacheKey: "tool-behavior", artifactScopeId: "tool-behavior", retrievalSessionId: "tool-behavior",
       persistence: { history: { append: () => {} } },
       seed: { kind: "fresh" },
-      handoff: { onContent: (content) => { writeFileSync(handoffPath, JSON.stringify(content, null, 2)); } },
+      handoff: { onContent: (content) => { handedOff.push(content); } },
       onEvent: () => {},
       tools: new RequestToolMap([
         ["handoff", testBaseTools().get("handoff")!],
@@ -352,7 +309,8 @@ describe("terminate flag on tool result", () => {
     });
 
     expect(result.kind).toBe("completed");
-    expect(capturedMessages.length).toBe(1);
+    expect(handedOff).toEqual([{ summary: "done" }]);
+    expect(capturedMessages).toHaveLength(1);
   });
 });
 
@@ -422,9 +380,6 @@ describe("interrupt during tool execution", () => {
       currentTurn.abort(undefined);
     }
 
-    // Without the fix, the loop breaks at line 377 once the tool finishes
-    // (interruptSignal aborted, no prepareWaitForInput call), leaving the queued
-    // message stranded and producing only one LLM call.
     expect(capturedMessages.length).toBe(2);
     const secondCall = capturedMessages[1]!;
     const queuedUser = secondCall.find(

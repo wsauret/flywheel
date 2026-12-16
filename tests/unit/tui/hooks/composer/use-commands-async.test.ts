@@ -8,18 +8,8 @@ interface HarnessOptions {
   readonly pendingForeground?: boolean
 }
 
-interface HarnessState {
-  foregroundId: string | undefined
-  foregroundRevision: number
-  sessionState: "active" | "inactive" | null
-}
-
 function harness(options: HarnessOptions = {}) {
-  const state: HarnessState = {
-    foregroundId: "chat-1",
-    foregroundRevision: 0,
-    sessionState: "active",
-  }
+  const state = { foregroundId: options.pendingForeground ? undefined : "chat-1" }
   const toasts: Array<{ message: string; variant: string }> = []
   const messages: ChatInput[] = []
   const startChat = mock(async (_input?: ChatInputLike) => ({ kind: "foregrounded" as const, sessionId: "created" }))
@@ -29,14 +19,6 @@ function harness(options: HarnessOptions = {}) {
     foregroundTarget: () => options.pendingForeground
       ? { kind: "pending" as const, key: "pending:test" }
       : state.foregroundId === undefined ? undefined : { kind: "session" as const, sessionId: state.foregroundId },
-    foregroundRevision: () => state.foregroundRevision,
-    sessionCatalogRows: () => [],
-    setForegroundId: (id: string | undefined) => {
-      state.foregroundId = id
-      state.foregroundRevision += 1
-    },
-    sessionInputMode: () => (state.foregroundId === undefined ? null : { kind: "chat" as const }),
-    sessionState: () => state.sessionState,
   }
 
   const showToast = (toast: { message: string; variant: string }) => { toasts.push(toast) }
@@ -65,21 +47,21 @@ async function flush(): Promise<void> {
 }
 
 describe("asynchronous command settlement", () => {
-  it.each([undefined, "chat-1"])("a slash command hands its text back when its dispatch settles as refused, foreground %p", async (foregroundId) => {
+  it("returns refused slash input to the prompt instead of starting a chat", async () => {
     const pending = Promise.withResolvers<boolean>()
     const h = harness({ slashHandled: () => pending.promise })
-    h.state.foregroundId = foregroundId
+    h.state.foregroundId = undefined
 
     const submitted = h.commands.handleComposerSubmit("/nope")
     if (typeof submitted === "boolean") throw new Error("Expected a pending settlement")
 
     pending.resolve(false)
     expect(await submitted.accepted).toBe(false)
+    expect(h.startChat).not.toHaveBeenCalled()
   })
 
   it("plain text without a foreground creates a chat instead of becoming a command", async () => {
     const h = harness()
-    h.state.sessionState = null
     h.state.foregroundId = undefined
 
     expect(h.commands.handleComposerSubmit("some text")).toBe(true)
@@ -91,7 +73,7 @@ describe("asynchronous command settlement", () => {
   it.each([
     { text: "send after opening" },
     { text: "/inspect", attachments: [{ marker: "[Image #1]", mediaType: "image/png", data: "aW1n" }] },
-  ] satisfies ChatInput[])("messages submitted while the foreground chat is opening stay in the prompt", (input) => {
+  ] satisfies ChatInput[])("keeps %p in the prompt while the foreground chat opens", (input) => {
     const h = harness({ pendingForeground: true })
 
     expect(h.commands.handleComposerSubmit(input)).toBe(false)

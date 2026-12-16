@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { workflowAgentPlace, workflowOutline, workflowPhaseTitle, type WorkflowOutline } from "../../../../../../src/protocol/client/work/workflow/workflow-outline.js"
+import { workflowSummaryText } from "../../../../../../src/protocol/client/work/workflow/workflow-progress.js"
 import type { LoadedWorkflowView } from "../../../../../../src/protocol/session/workflow-view-protocol-types.js"
 import { FINDINGS_CHECKS, FINDINGS_REVIEWS, INPUT_GROUP, MAP_GROUP, attemptOf, dryRound, inputStage, stage } from "../../../../workflows/vm/_map-fixtures.js"
 import { debugBindings, debugControl, drive, dryBindings, dryControl, failedBranch, findingsBindings, findingsControl, frontendView, interrupt, mapBindings, mapControl, phaseBindings, phaseControl, startNext, wideBindings, wideControl } from "../../../../workflows/vm/_tree-fixtures.js"
@@ -28,74 +29,59 @@ const historyView = {
 const running = () => frontendView(startNext(startNext(wideControl(3))), wideBindings)
 const parked = () => frontendView(interrupt(startNext(wideControl(3))), wideBindings)
 
-const fixtures: readonly (readonly [string, () => LoadedWorkflowView, string | undefined])[] = [
-  ["single phases", () => frontendView(phaseControl(false), phaseBindings(false)), undefined],
-  ["a parallel phase", () => frontendView(phaseControl(true), phaseBindings(true)), undefined],
-  ["a list that has not read its items", () => frontendView(mapControl(), mapBindings), undefined],
-  ["a stream with a failed item", failedBranch, undefined],
-  ["an empty list", () => frontendView(wideControl(0), wideBindings), undefined],
-  ["running agents of a list", running, undefined],
-  ["parked agents of a list", parked, "interrupted"],
-  ["a repeat over a list", () => frontendView(dryControl(), dryBindings), undefined],
-  ["a list and a voting list", () => frontendView(findingsControl(), findingsBindings), undefined],
-  ["phases that run if needed", () => frontendView(debugControl(), debugBindings), undefined],
-  ["settled phases that run if needed", () => frontendView(drive(debugControl(), () => ({ handoff: { summary: "" } })), debugBindings), undefined],
-  ["a parallel phase from before phases", () => historyView, undefined],
-]
+/** Check the same fold that supplies the rows, not a second run of the workflow. */
+function checkedOutline(view: LoadedWorkflowView, cut?: string): WorkflowOutline {
+  const outline = workflowOutline(view, cut)
+  const sum = (field: "done" | "total" | "failed" | "running") => outline.phases.reduce((total, phase) => total + phase[field], 0)
+  expect(outline.progress).toMatchObject({ done: sum("done"), total: sum("total"), failed: sum("failed"), running: sum("running") })
+  return outline
+}
 
 describe("the outline of a workflow", () => {
-  it.each(fixtures)("counts %s in the units of the workflow's progress", (_, view, phase) => {
-    const outline = workflowOutline(view(), phase)
-    const sum = (field: "done" | "total" | "failed" | "running") => outline.phases.reduce((total, each) => total + each[field], 0)
-    expect({ done: sum("done"), total: sum("total"), failed: sum("failed"), running: sum("running") }).toEqual({
-      done: outline.progress.done, total: outline.progress.total, failed: outline.progress.failed, running: outline.progress.running,
-    })
-  })
-
   it("shows each single phase as its own phase, and a parallel phase as one phase that lists its agents", () => {
-    expect(outlineLines(workflowOutline(frontendView(phaseControl(false), phaseBindings(false))))).toEqual([
+    expect(outlineLines(checkedOutline(frontendView(phaseControl(false), phaseBindings(false))))).toEqual([
       { phase: "single implement queued 0/1", agents: ["implement queued: implement"] },
       { phase: "single review queued 0/1", agents: ["review queued: review"] },
       { phase: "single tail queued 0/1", agents: ["tail queued: tail"] },
     ])
-    expect(outlineLines(workflowOutline(frontendView(phaseControl(true), phaseBindings(true))))).toEqual([
+    expect(outlineLines(checkedOutline(frontendView(phaseControl(true), phaseBindings(true))))).toEqual([
       { phase: "parallel build queued 0/2", agents: ["implement queued: implement", "review queued: review"] },
       { phase: "single tail queued 0/1", agents: ["tail queued: tail"] },
     ])
   })
 
   it("folds a stream of two phases over three items into two phases of three agents each, with no agents until the list reads its items", () => {
-    const unexpanded = workflowOutline(frontendView(mapControl(), mapBindings)).phases.slice(1, 3)
+    const unexpanded = checkedOutline(frontendView(mapControl(), mapBindings)).phases.slice(1, 3)
     expect(unexpanded).toMatchObject([
       { key: `${MAP_GROUP}:phase:1`, form: "list", phaseId: "implement", agents: [], expanded: false, state: "queued", done: 0, total: 1 },
       { key: `${MAP_GROUP}:phase:2`, form: "list", phaseId: "review", agents: [], expanded: false, state: "queued", done: 0, total: 1 },
     ])
-    const outline = workflowOutline(failedBranch())
+    const outline = checkedOutline(failedBranch())
     expect(outlineLines(outline).slice(1, 3)).toEqual([
       { phase: "list implement running 2/3 1 failed", agents: ["a done: implement", "b failed: implement", "c queued: implement"] },
       { phase: "list review running 2/3", agents: ["a done: review", "b skipped: review", "c waiting: review"] },
     ])
     expect(outline.phases[1]!.agents[0]).toMatchObject({ agentNodeId: stage(1, 1), detail: "done" })
     expect(outline.phases[2]!.agents.map(({ detail }) => detail)).toEqual(["done", "A required dependency cannot complete", "waiting for its implement"])
-    const empty = workflowOutline(frontendView(wideControl(0), wideBindings))
+    const empty = checkedOutline(frontendView(wideControl(0), wideBindings))
     expect(outlineLines(empty).slice(0, 2)).toEqual([{ phase: "list implement queued 0/0", agents: [] }, { phase: "list review queued 0/0", agents: [] }])
     expect(empty.phases[0]?.expanded).toBe(true)
+    expect(empty.progress).toMatchObject({ done: 0, total: 1 })
+    expect(workflowSummaryText(empty.progress)).toBe("0/1 done · Review: 0 targets, join pending")
   })
 
-  it("reads the agents that run, and parks the agent that an interrupt cut while the rest read as not started", () => {
-    expect(outlineLines(workflowOutline(running())).slice(0, 2)).toEqual([
-      { phase: "list implement running 0/3 2 running", agents: ["t1 running: implement", "t2 running: implement", "t3 queued: implement"] },
-      { phase: "list review queued 0/3", agents: ["t1 waiting: review", "t2 waiting: review", "t3 waiting: review"] },
-    ])
-    expect(outlineLines(workflowOutline(parked(), "interrupted", [{ attemptId: attemptOf(inputStage(1, 1)), sessionId: "member-1", operations: 0, interruptedAt: 1, duration: 0, revision: 0 }]))[0]).toEqual({
+  it("parks the interrupted agent but keeps it current without counting unfinished agents as done", () => {
+    const view = parked()
+    expect(outlineLines(workflowOutline(view, "interrupted", [{ attemptId: attemptOf(inputStage(1, 1)), sessionId: "member-1", operations: 0, interruptedAt: 1, duration: 0, revision: 0 }]))[0]).toEqual({
       phase: "list implement parked 0/3",
       agents: ["t1 parked: implement", "t2 queued: implement", "t3 queued: implement"],
     })
-    expect(workflowOutline(parked(), "interrupted").cut).toBe("interrupted")
+    const interrupted = checkedOutline(view, "interrupted")
+    expect(interrupted.cut).toBe("interrupted")
+    expect(interrupted.progress).toMatchObject({ done: 0, total: 7, failed: 0, current: { id: "input-mapped:node:1:item:1:phase:1:attempt:1" } })
     // The abort returns the started attempt to pending: a cut parks it, and
     // with no cut, as while a planned replacement's successor owes the run,
     // it runs on.
-    const view = parked()
     const returned = { ...view, attempts: view.attempts.map((attempt) => attempt.id === attemptOf(inputStage(1, 1)) ? { ...attempt, startedAt: 1 } : attempt) }
     expect(outlineLines(workflowOutline(returned, "interrupted"))[0]?.agents[0]).toBe("t1 parked: implement")
     expect(outlineLines(workflowOutline(returned))[0]).toEqual({
@@ -126,7 +112,10 @@ describe("the outline of a workflow", () => {
     const outline = workflowOutline(view, undefined, live)
     expect(workflowOutline(view, undefined, live)).toBe(outline)
     expect(outline.phases[0]).toMatchObject({ state: "running", agents: [{ state: "parked", operations: 4 }, { state: "running" }, { state: "queued" }] })
-    expect(workflowOutline(view).phases[0]?.agents[0]?.state).toBe("running")
+    expect(outlineLines(checkedOutline(view)).slice(0, 2)).toEqual([
+      { phase: "list implement running 0/3 2 running", agents: ["t1 running: implement", "t2 running: implement", "t3 queued: implement"] },
+      { phase: "list review queued 0/3", agents: ["t1 waiting: review", "t2 waiting: review", "t3 waiting: review"] },
+    ])
   })
 
   it("reads each agent's live value once per fold, however many agents the run keeps", () => {
@@ -154,7 +143,7 @@ describe("the outline of a workflow", () => {
   })
 
   it("makes each round of a repeat over a list phase its own phase, which carries its round, is named by the repeat, and is closed by its join", () => {
-    const outline = workflowOutline(frontendView(dryControl(), dryBindings))
+    const outline = checkedOutline(frontendView(dryControl(), dryBindings))
     expect(outline.phases.map(({ key, phaseId, round, name, state, join }) => [key, phaseId, round, name, state, join?.text])).toEqual([
       [`${dryRound(1)}:phase:1`, "finds", 1, "Hunt · round 1", "done", "Round 1 · Removed duplicates: kept 2, dropped 1"],
       [`${dryRound(2)}:phase:1`, "finds", 2, "Hunt · round 2", "done", "Round 2 · Removed duplicates: kept 1, dropped 2"],
@@ -162,23 +151,32 @@ describe("the outline of a workflow", () => {
       ["dry:node:2:phase", "report", undefined, "Report", "done", undefined],
     ])
     expect(workflowPhaseTitle(outline.phases[1]!)).toBe("finds · round 2")
+    expect(workflowSummaryText(outline.progress)).toContain("round 3 of at most 3 · dry")
   })
 
   it("gives a voting list one row per vote, and reads a list with a failed item as failed once it settled", () => {
-    const outline = workflowOutline(frontendView(findingsControl(), findingsBindings))
+    const outline = checkedOutline(frontendView(findingsControl(), findingsBindings))
     const phase = (key: string) => outline.phases.find((candidate) => candidate.key === key)
     expect(phase(`${FINDINGS_REVIEWS}:phase:1`)).toMatchObject({ phaseId: "reviews", state: "failed", done: 3, total: 3, failed: 1, join: { text: "Removed duplicates: kept 2, dropped 1, 1 failed", tone: "done" } })
     expect(outlineLines(outline).find(({ phase: line }) => line.startsWith("list checks"))?.agents).toEqual(["F1 done: checks", "F2 done: checks"])
     expect(phase(`${FINDINGS_CHECKS}:phase:1`)?.join?.text).toBe("Voted: passed 1 of 2")
+    expect(workflowSummaryText(outline.progress)).toBe("6/6 done, 1 failed · Review: 3/3 agents, 1 failed, joined, kept 2, dropped 1 · Verify: 2/2 agents, joined, passed 1 of 2")
   })
 
   it("reads a phase that runs only if needed as conditional, and as skipped once the run settled without it", () => {
-    expect(outlineLines(workflowOutline(frontendView(debugControl(), debugBindings))).map(({ phase }) => phase)).toEqual(["single investigate queued 0/1", "single fix conditional 0/1", "single verify conditional 0/1"])
-    expect(outlineLines(workflowOutline(frontendView(drive(debugControl(), () => ({ handoff: { summary: "" } })), debugBindings))).map(({ phase }) => phase)).toEqual(["single investigate done 1/1", "single fix skipped 1/1", "single verify skipped 1/1"])
+    const control = debugControl()
+    const launch = checkedOutline(frontendView(control, debugBindings))
+    expect(outlineLines(launch).map(({ phase }) => phase)).toEqual(["single investigate queued 0/1", "single fix conditional 0/1", "single verify conditional 0/1"])
+    expect(launch.progress.conditional).toBe(2)
+    const settled = checkedOutline(frontendView(drive(control, () => ({ handoff: { summary: "" } })), debugBindings))
+    expect(outlineLines(settled).map(({ phase }) => phase)).toEqual(["single investigate done 1/1", "single fix skipped 1/1", "single verify skipped 1/1"])
+    expect(workflowSummaryText(settled.progress)).toBe("3/3 done")
+    expect(settled.progress.completed.map(({ name }) => name)).toEqual(["Investigate"])
+    expect(settled.progress.current).toBeUndefined()
   })
 
   it("shows each agent of a parallel phase from before phases as its own agent, with its settled work", () => {
-    const outline = workflowOutline(historyView)
+    const outline = checkedOutline(historyView)
     expect(outlineLines(outline)).toEqual([{ phase: "parallel build done 1/2", agents: ["investigate done: investigate", "fix conditional: fix"] }])
     expect(outline.phases[0]?.agents[0]).toEqual({ agentNodeId: "debug:1", label: "investigate", attemptId: "investigate-1", history: [], definitionId: "investigate", state: "done", operations: 4, seat: { briefId: "investigate", definitionId: "investigate" }, startedAt: 10, completedAt: 20, detail: "Found it" })
   })

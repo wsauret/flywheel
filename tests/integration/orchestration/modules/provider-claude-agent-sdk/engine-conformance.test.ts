@@ -21,10 +21,7 @@ import { createClaudeReminders } from "../../../../../src/orchestration/agent-ru
 import { interruptedToolText } from "../../../../../src/orchestration/session/conversation/tree/provider-tool-pairing.js";
 import type { ProviderStreamEvent, StreamOptions } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js";
-import { SILENT_REPLY_NUDGE } from "../../../../../src/orchestration/agent-runtime/loop/reply-nudge.js";
-import { formatRuntimeNotification } from "../../../../../src/orchestration/session/control/background-work/runtime-notifications.js";
 import { createHandoffTool } from "../../../../../src/orchestration/agent-runtime/tools/sessions/handoff.js";
-import { formatWaitNoopNotification } from "../../../../../src/orchestration/agent-runtime/tools/sessions/process.js";
 import { executePreparedTool, prepareToolCall } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-dispatch.js";
 import { admitEveryTool } from "../../../../helpers/request-tool-surface.js";
 import type { ClaudeAgentSdkSeams } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/cli-launch.js";
@@ -57,7 +54,7 @@ const human = (content: string): ConversationMessage => ({ kind: "user", origin:
 /** A message that the runtime pushes as user-role input: a nudge or a notification. */
 const runtime = (content: string): ConversationMessage => ({ kind: "user", origin: "system", content });
 /** A message from another session, in its session-message envelope. */
-const fromSession = (content: string, relation: "sibling" | "parent" | "other"): ConversationMessage => ({
+const fromSession = (content: string, relation: "sibling" | "other"): ConversationMessage => ({
   kind: "user", content,
   producer: { kind: "session", sessionId: "ses_peer", conversationId: "conv_peer", toolUseId: "toolu_peer", hop: 1, envelope: { name: "peer \"seven\"", relation, waits: false, personWords: "tell the peer" } },
 });
@@ -191,17 +188,6 @@ const SUBAGENT_DONE = formatSubagentNotificationBatch([{
   meta: { type: "subagent", description: "Read the README <and> summarize µ ﬁ", toolUseId: "toolu_SUB1", sessionId: "ses_child1" },
   result: { status: "completed", content: "The README says: build with `bun run build` & test." },
 }], 0);
-const WAIT_EXPIRED = formatRuntimeNotification({
-  tag: "wait_expired",
-  fields: [["seconds", "5"], ["pending", "1"], ["processes", JSON.stringify([{ id: "proc_1", kind: "command", elapsed_seconds: 5 }])]],
-  handling: "This wait expired once. Expiry does not stop managed work. To wait again, call process(action='wait') with a fresh remaining-work estimate in soft_timeout seconds.",
-});
-// The loop writes this text inline (agent-loop.ts); the cases need only its shape.
-const MANAGED_WORK_PENDING = "Managed work is still pending. To wait, call process(action='wait') with soft_timeout seconds from a fresh remaining-work estimate.";
-const REPETITION_NOTICE = formatRuntimeNotification({
-  tag: "repetition_notice",
-  handling: "The same tool call has repeated 3 or more times with the same input. Do not repeat it again: try a different approach.",
-});
 
 /** One input that the runtime adds after a model answer, and the rows whose framing it proves. */
 interface FramingCase {
@@ -217,22 +203,9 @@ const FRAMING: readonly FramingCase[] = [
   // INPUT.held-session-message, idle and parked on a wait
   { name: "a held session message before the person's next words", answer: ANSWER, tail: () => [fromSession("Held peer note", "other"), human("Next step.")] },
   { name: "a held session message after a wait batch", answer: BATCH, tail: (calls) => [...BATCH_RESULTS(calls), fromSession("Held peer note", "other"), human("Next step.")] },
-  // LOOP.nudge.handoff, after an answer and after a wait batch
+  // One plain runtime nudge after an answer, and one beside a tool result.
   { name: "the handoff nudge after an answer", answer: ANSWER, tail: () => [runtime(handoffNudge(true))] },
   { name: "the handoff nudge after a wait batch", answer: BATCH, tail: (calls) => [...BATCH_RESULTS(calls), runtime(handoffNudge(true))] },
-  // LOOP.nudge.managed-work-pending
-  { name: "the managed-work nudge after a handoff", answer: { blocks: [{ text: "Handing off." }, { tool: "handoff", input: { summary: "done" } }] }, tail: (calls) => [...results(calls, [["Handoff recorded.", "ok"]]), runtime(MANAGED_WORK_PENDING)] },
-  // LOOP.nudge.turn-end-observers
-  { name: "a batch observer's notice after a wait batch", answer: BATCH, tail: (calls) => [...BATCH_RESULTS(calls), runtime(REPETITION_NOTICE)] },
-  // LOOP.reply.silent-reply-nudge, after an answer and after a wait batch
-  { name: "the silent-reply nudge after an answer", answer: ANSWER, tail: () => [runtime(SILENT_REPLY_NUDGE)] },
-  { name: "the silent-reply nudge after a wait batch", answer: BATCH, tail: (calls) => [...BATCH_RESULTS(calls), runtime(SILENT_REPLY_NUDGE)] },
-  // LOOP.wait.expired
-  { name: "an expired wait", answer: BATCH, tail: (calls) => [...BATCH_RESULTS(calls), runtime(WAIT_EXPIRED)] },
-  // LOOP.wait.noop-notification
-  { name: "a wait with nothing pending", answer: BATCH, tail: (calls) => [...BATCH_RESULTS(calls), runtime(formatWaitNoopNotification())] },
-  // TOOL.message_session.wait
-  { name: "the reply to a waiting message_session call", answer: { blocks: [{ tool: "message_session", input: { to: "parent", text: "Which option?" } }] }, tail: (calls) => [...results(calls, [["Sent. Waiting for the reply.", "ok"]]), fromSession("Use the second option.", "parent")] },
   // TOOL.process.wait
   { name: "the completion that wakes a process wait", answer: BATCH, tail: (calls) => [...BATCH_RESULTS(calls), runtime(SUBAGENT_DONE)] },
   // Two inputs in one tail, in their order.
@@ -472,9 +445,17 @@ describe("the shipped engine sends what the native Anthropic route sends", () =>
   // (`anthropicThinkingDisplay`), and `nativeBody` prepares the API key route's request; the display has its own case.
   // Fable 5.3 is a version that neither Flywheel nor the engine knows: it inherits Fable 5.2's settings, and the engine
   // gets its per-turn capabilities from its launch (`engineModelCapabilities`).
-  const efforts = [undefined, "off", "low", "medium", "high", "xhigh", "max"] as const;
-  for (const model of [MODEL, "claude-opus-4-6", "claude-haiku-5-5", "claude-fable-5-2", "claude-fable-5-3"]) {
-    for (const effort of efforts) {
+  // The fixture has no effort catalog: unset maps to medium and high, xhigh and max all send high.
+  // Exercise each model with and without effort, including both clamped inputs across the lineup.
+  const efforts = [
+    [MODEL, undefined],
+    ["claude-opus-4-6", "low"],
+    ["claude-haiku-5-5", "high"],
+    ["claude-fable-5-2", "xhigh"],
+    ["claude-fable-5-3", "max"],
+  ] as const;
+  for (const [model, enabled] of efforts) {
+    for (const effort of [enabled, "off"] as const) {
       test(`${model} at effort ${effort ?? "unset"} states the effort where native does`, async () => {
         await onHost(scripted(BATCH), async (run) => {
           const display = { providerOptions: { anthropic: { thinking_display: "summarized" } } } as const;

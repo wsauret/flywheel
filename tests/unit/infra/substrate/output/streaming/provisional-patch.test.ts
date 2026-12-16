@@ -49,9 +49,10 @@ describe("incremental provisional patch display", () => {
       ["delete", "c.txt", undefined],
     ]);
     expect(rows(parser)).toEqual([["context", "old"], ["remove", "gone"], ["add", "new"], ["add", "added"]]);
+    expect(parser.snapshot().files[2]?.hunks).toEqual([]);
   });
 
-  it("accepts display grammar variants while strict execution remains strict", () => {
+  it("preserves literal markers inside accepted patch lines", () => {
     const patch = "<<'EOF'\r\n *** Begin Patch \r\n*** Environment ID: env\r\n*** Update File: a.txt\r\n@@\r\n+*** End Patch\r\n+@@ literal\r\n marker *** Delete File: no.txt\r\n*** End of File\r\n *** End Patch \r\nEOF\r\n";
     const parser = new ProvisionalPatchParser();
     parser.append(patch);
@@ -63,16 +64,12 @@ describe("incremental provisional patch display", () => {
     expect(() => preparePatch(patch)).not.toThrow();
   });
 
-  it("shows path-only deletion and move without invented source content", () => {
+  it("shows an unfinished move before the patch is executable", () => {
     const parser = new ProvisionalPatchParser();
     parser.append("*** Begin Patch\n*** Update File: old.txt\n*** Move to: new.txt\n@@\n+new");
     expect(parser.snapshot().files[0]).toMatchObject({ action: "update", path: "old.txt", movePath: "new.txt" });
     expect(parser.snapshot().files[0]?.hunks[0]?.lines[0]).toMatchObject({ kind: "add", text: "new", partial: true });
-    expect(() => preparePatch("*** Begin Patch\n*** Update File: old.txt\n*** Move to: new.txt\n@@\n+new")).toThrow();
-
-    const deletion = new ProvisionalPatchParser();
-    deletion.append("*** Begin Patch\n*** Delete File: gone.txt\n");
-    expect(deletion.snapshot().files[0]).toMatchObject({ action: "delete", path: "gone.txt", hunks: [] });
+    expect(() => preparePatch("*** Begin Patch\n*** Update File: old.txt\n*** Move to: new.txt\n@@\n+new")).toThrow(/last line/);
   });
 
   it("retains honest rows and marks malformed syntax without a raw fallback", () => {

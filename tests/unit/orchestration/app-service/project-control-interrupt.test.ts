@@ -29,24 +29,14 @@ function restartedExecutorDispatch(restarted: Promise<void>, executed: ExecutedT
 }
 
 describe("account project control interrupts", () => {
-  test("an unanswered interrupt stays pending while the executor still answers, and never ends the executor that serves its siblings", async () => {
-    const f = fixture()
-    const client = createProjectControlClient(f.options)
-    let answered = false
-    void client.dispatch({ type: "chat.interrupt", sessionId: "one" }).then(() => { answered = true })
-    await Bun.sleep(20)
-    expect(answered).toBe(false)
-    expect(f.terminated).toEqual([])
-    f.wedged()
-    await Bun.sleep(1)
-    await client.close()
-  })
-
   test("an interrupt ends the executor only once it is proven wedged, and names the session it interrupts", async () => {
     const f = fixture()
     const client = createProjectControlClient(f.options)
-    const interrupted = client.dispatch({ type: "chat.interrupt", sessionId: "one" })
-    await Bun.sleep(1)
+    let answered = false
+    const interrupted = client.dispatch({ type: "chat.interrupt", sessionId: "one" }).then((result) => { answered = true; return result })
+    await Bun.sleep(20)
+    expect(answered).toBe(false)
+    expect(f.terminated).toEqual([])
     f.wedged()
     expect(await interrupted).toEqual({ ok: true, sessionId: "one" })
     expect(f.terminated).toEqual([{ kind: "interrupt", sessionId: "one" }])
@@ -123,18 +113,19 @@ describe("account project control interrupts", () => {
   })
 
   test("an interrupt while a restart is scheduled goes to the generation that restart starts, instead of holding at once", async () => {
-    // The input that scheduled the restart runs on the generation it
-    // starts; the interrupt joins the same restart after it and cuts its turn.
     const executor = privateExecutor()
-    const f = fixture(executor.client)
+    const dispatch = runtimeDispatch({ "chat.interrupt": async (command) => {
+      executor.commands.push(command)
+      return { ok: true, sessionId: command.sessionId }
+    } })
+    const f = fixture({ ...executor.client, dispatch })
     const client = createProjectControlClient({ ...f.options, executionPaused: () => true, restartScheduled: () => true })
     const interrupt = client.dispatch({ type: "chat.interrupt", sessionId: "one" })
-    await Bun.sleep(1)
+    expect(await interrupt).toEqual({ ok: true, sessionId: "one" })
     expect(executor.commands).toEqual([{ type: "chat.interrupt", sessionId: "one" }])
     expect(f.terminated).toEqual([])
     await client.close()
     await executor.bus.clear()
-    void interrupt.catch(() => {})
   })
 
   test("a send waiting on the scheduled restart and then an interrupt of the same session end with that turn interrupted", async () => {

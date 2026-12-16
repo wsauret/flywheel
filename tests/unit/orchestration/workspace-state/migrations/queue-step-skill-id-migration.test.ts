@@ -57,57 +57,32 @@ afterEach(() => {
 })
 
 describe("migrateQueueStepSkillId", () => {
-  it("gives a recorded queue step the skill id its definition id already named", () => {
-    const dbFile = seed([{ type: "queue.created", payload: { queue: LEGACY_QUEUE } }])
-    expect(() => parseFact(readRows(dbFile)[0])).toThrow("unknown fact queue.created@4")
-
-    expect(migrateQueueStepSkillId(dbFile)).toEqual({ repaired: 1 })
-
-    const fact = parseFact(readRows(dbFile)[0])
-    if (fact.type !== "queue.created" || fact.version !== 9) throw new Error("Migrated fact is not a version-9 queue creation")
-    expect(readRows(dbFile)[0]?.version).toBe(9)
-    expect(fact.payload.queue.steps).toEqual([MIGRATED_STEP])
-  })
-
-  it("keeps the recorded skill id of a row written after the member was added", () => {
-    const recorded = { ...LEGACY_STEP, definitionId: "plan-create", skillId: "flywheel.plan-create" }
-    const dbFile = seed([{ type: "queue.created", payload: { queue: { ...LEGACY_QUEUE, steps: [recorded] } } }])
-
-    expect(migrateQueueStepSkillId(dbFile)).toEqual({ repaired: 1 })
-
-    const fact = parseFact(readRows(dbFile)[0])
-    if (fact.type !== "queue.created" || fact.version !== 9) throw new Error("Migrated fact is not a version-9 queue creation")
-    expect(readRows(dbFile)[0]?.version).toBe(9)
-    expect(fact.payload.queue.steps).toEqual([{ ...CURRENT_FIELDS, definitionId: "plan-create", contentId: "flywheel.plan-create" }])
-  })
-
-  it("migrates the steps a mutation inserted", () => {
+  it("keeps recorded skill ids and derives missing ids for initial and inserted queue steps once", () => {
+    const recorded = { ...LEGACY_STEP, id: "flywheel-core:node:2:attempt:1", definitionId: "plan-create", skillId: "flywheel.plan-create" }
     const dbFile = seed([
-      { type: "queue.created", payload: { queue: LEGACY_QUEUE } },
+      { type: "queue.created", payload: { queue: { ...LEGACY_QUEUE, steps: [LEGACY_STEP, recorded] } } },
       { type: "queue.mutated", payload: { mutation: MUTATION, insertedSteps: [LEGACY_STEP], insertIndex: 0 } },
       { type: "queue.mutated", payload: { mutation: { ...MUTATION, action: "status-change" } } },
     ])
 
+    expect(() => parseFact(readRows(dbFile)[0])).toThrow("unknown fact queue.created@4")
     expect(migrateQueueStepSkillId(dbFile)).toEqual({ repaired: 3 })
 
     const rows = readRows(dbFile)
     expect(rows.map(({ version }) => version)).toEqual([9, 9, 9])
+    const created = parseFact(rows[0])
+    if (created.type !== "queue.created" || created.version !== 9) throw new Error("Migrated fact is not a version-9 queue creation")
+    expect(created.payload.queue.steps).toEqual([
+      MIGRATED_STEP,
+      { ...CURRENT_FIELDS, id: recorded.id, definitionId: "plan-create", contentId: "flywheel.plan-create" },
+    ])
     const inserted = parseFact(rows[1])
     if (inserted.type !== "queue.mutated" || inserted.version !== 9) throw new Error("Migrated fact is not a version-9 queue mutation")
     expect(inserted.payload.insertedSteps).toEqual([MIGRATED_STEP])
     expect(JSON.parse(rows[2]?.payload ?? "{}")).toEqual({ mutation: { ...MUTATION, action: "status-change" } })
-  })
-
-  it("is a no-op on a second run", () => {
-    const dbFile = seed([
-      { type: "queue.created", payload: { queue: LEGACY_QUEUE } },
-      { type: "queue.mutated", payload: { mutation: MUTATION, insertedSteps: [LEGACY_STEP], insertIndex: 0 } },
-    ])
-    migrateQueueStepSkillId(dbFile)
-    const migrated = readRows(dbFile)
 
     expect(migrateQueueStepSkillId(dbFile)).toEqual({ repaired: 0 })
-    expect(readRows(dbFile)).toEqual(migrated)
+    expect(readRows(dbFile)).toEqual(rows)
   })
 
   it("rolls back every row when one recorded step names no definition", () => {

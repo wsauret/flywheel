@@ -17,7 +17,7 @@ import { FileReadLedger } from "../../../../../../src/orchestration/agent-runtim
 import { canonicalMutationPath } from "../../../../../../src/infra/process/locks/file-mutation-queue.js";
 import { agentBrowserBinDir } from "../../../../../../src/infra/platform/native-assets.js";
 import * as treeSitter from "../../../../../../src/infra/parsing/tree-sitter-parser.js";
-import { temporaryDirectories } from "../../../../../helpers/directories.js";
+import { fileTemporaryDirectory, temporaryDirectories } from "../../../../../helpers/directories.js";
 import type { RuntimeToolInput } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
 import { bashExecution, commandOutputOps, dispatchTool as dispatch, makeMockOps, makeMockOwnedProcess, ownedSpawnProbe } from "./_bash-fixtures.js";
 import { makeContext } from "../_fixtures.js";
@@ -32,15 +32,19 @@ beforeAll(async () => {
 });
 
 describe("bash tool: file reads count as reads", () => {
-  const directory = temporaryDirectories();
+  const project = path.join(fileTemporaryDirectory("bash-file-reads-"), "project");
   const lines = (count: number) => Array.from({ length: count }, (_, index) => `line ${index + 1}`).join("\n") + "\n";
+
+  // The shell is a probe: only the ledger changes between commands.
+  beforeAll(() => {
+    fs.mkdirSync(path.join(project, "sub"), { recursive: true });
+    for (const [name, count] of [["a.ts", 3], ["b.ts", 5], ["c.ts", 5], ["d.ts", 3], ["big.ts", 4_000], ["sub/e.ts", 4]] as const) fs.writeFileSync(path.join(project, name), lines(count));
+    fs.writeFileSync(path.join(project, "..", "outside.ts"), lines(3));
+  });
 
   /** `output` stands for what the command printed; without it the command prints nothing. */
   async function ledgerAfter(command: string, exitCode = 0, output?: (root: string) => string): Promise<{ root: string; ledger: FileReadLedger }> {
-    const root = path.join(directory("bash-file-reads-"), "project");
-    fs.mkdirSync(path.join(root, "sub"), { recursive: true });
-    for (const [name, count] of [["a.ts", 3], ["b.ts", 5], ["c.ts", 5], ["d.ts", 3], ["big.ts", 4_000], ["sub/e.ts", 4]] as const) fs.writeFileSync(path.join(root, name), lines(count));
-    fs.writeFileSync(path.join(root, "..", "outside.ts"), lines(3));
+    const root = project;
     const ledger = new FileReadLedger();
     const spawn = ownedSpawnProbe(() => makeMockOwnedProcess({ exited: Promise.resolve({ code: exitCode, signal: null, statusOf: "payload" as const, ownership: "surrendered" as const }) }));
     const operations = output ? commandOutputOps(output(root)) : makeMockOps();
@@ -65,11 +69,14 @@ describe("bash tool: file reads count as reads", () => {
     return ledger.staleness(file, fs.readFileSync(file), changed);
   }
 
-  it("records the lines that a successful cat, nl, head, tail, or sed -n printed", async () => {
+  it("records only the lines read by cat, sed, head and tail from one command policy parse", async () => {
+    const parse = spyOn(Parser.prototype, "parse");
     const { root, ledger } = await ledgerAfter("cat -n a.ts && sed -n '2,3p' b.ts; head -n 2 c.ts && tail -1 c.ts && echo done");
+    expect(parse).toHaveBeenCalledTimes(1);
     expect(staleness(root, ledger, "a.ts", { start: 1, end: 3 })).toBeUndefined();
     expect(staleness(root, ledger, "b.ts", { start: 2, end: 3 })).toBeUndefined();
     expect(staleness(root, ledger, "b.ts", { start: 4, end: 4 })).toEqual({ kind: "uncovered", lines: { start: 4, end: 4 } });
+    expect(staleness(root, ledger, "c.ts", { start: 2, end: 2 })).toBeUndefined();
     expect(staleness(root, ledger, "c.ts", { start: 5, end: 5 })).toBeUndefined();
     expect(staleness(root, ledger, "c.ts", { start: 3, end: 3 })).toEqual({ kind: "uncovered", lines: { start: 3, end: 3 } });
     // The read is inferred from command syntax, so it never authorizes a whole-file replacement.
@@ -94,13 +101,6 @@ describe("bash tool: file reads count as reads", () => {
     expect(versionStaleness(unnamed.root, unnamed.ledger, "a.ts")).toBe("unread");
   });
 
-  it("records a read from the command policy's parse, with no second parse", async () => {
-    const parse = spyOn(Parser.prototype, "parse");
-    const { root, ledger } = await ledgerAfter("cat a.ts && echo ok");
-    expect(parse).toHaveBeenCalledTimes(1);
-    expect(staleness(root, ledger, "a.ts", { start: 1, end: 3 })).toBeUndefined();
-  });
-
   it("records nothing for a failed command, shell syntax beyond plain reads, a file outside the project, or output compression would shorten", async () => {
     for (const [command, exitCode] of [
       ["cat a.ts", 1],
@@ -122,7 +122,7 @@ describe("bash tool: file reads count as reads", () => {
 });
 
 describe("bash tool: mock operations (DI surface)", () => {
-  it("returns a foreground command's output and exit code through managed execution, over the injected seams", async () => {
+  it("runs file inspection in the requested directory without a reminder or a second copy of short output", async () => {
     const writeCalls: { path: string; content: string }[] = [];
     const deleteCalls: string[] = [];
     const spawn = ownedSpawnProbe();
@@ -136,19 +136,21 @@ describe("bash tool: mock operations (DI surface)", () => {
         deleteCalls.push(p);
       },
     }) });
-    const ctx = makeContext({ executionCwd: "/mock/cwd", spawnOwned: spawn.spawnOwned });
-    const result = await def.execute({ command: "echo hello" }, ctx);
+    const ctx = makeContext({ executionCwd: "/mock/cwd", spawnOwned: spawn.spawnOwned, availableTools: new Set(["read", "bash"]), handoff: { onContent() {} } });
+    const result = await def.execute({ command: "cat a.txt" }, ctx);
 
     expect(result.outcome).toBe("ok");
     expect(result.content).toContain("mock output");
     expect(result.content).toContain("[exit code: 0]");
+    expect(result.content).not.toContain("Reminder:");
+    expect(result.fullContent).toBeUndefined();
     expect(result.details).toMatchObject({ background: false, exitCode: 0 });
     expect(spawn.launches.length).toBe(1);
     expect(spawn.launches[0]!.cwd).toBe("/mock/cwd");
     expect(spawn.launches[0]!.stdin).toBe("ignore");
     expect(writeCalls.length).toBe(1);
     expect(writeCalls[0]!.path.startsWith(os.tmpdir())).toBe(true);
-    expect(deleteCalls.length).toBe(1);
+    expect(deleteCalls).toEqual([writeCalls[0]!.path]);
     const home = await dispatch(def, { command: "echo hello", cwd: "~" }, ctx);
     expect(home.outcome).toBe("ok");
     expect(String(home.content)).toStartWith("[Path '~' was expanded to '");
@@ -163,18 +165,6 @@ describe("bash tool: mock operations (DI surface)", () => {
 
     expect(result.outcome).toBe("error");
     expect(result.content).toContain("Interactive command detected");
-  });
-
-  it("runs a file inspection command as written and returns only its output", async () => {
-    const def = createBashDefinition({ ...bashExecution(), operations: commandOutputOps("mock output\n") });
-    const spawn = ownedSpawnProbe();
-    const ctx = makeContext({ executionCwd: "/mock", spawnOwned: spawn.spawnOwned, availableTools: new Set(["read", "bash"]), handoff: { onContent() {} } });
-    const result = await def.execute({ command: "cat a.txt" }, ctx);
-
-    expect(result.outcome).toBe("ok");
-    expect(spawn.launches.length).toBe(1);
-    expect(result.content).toContain("mock output");
-    expect(result.content).not.toContain("Reminder:");
   });
 
   it("reports non-zero exit codes from mock subprocess as data, not tool error", async () => {
@@ -335,32 +325,17 @@ describe("bash tool: timeout bounds", () => {
     });
     const ctx = makeContext();
     for (const [requested, seconds, note] of [
-      [5400, 3600, "Note: timeout was capped at 3600 seconds."],
-      [120000, 120, "Note: timeout 120000 was read as milliseconds: 120 seconds."],
-      [100000, 100, "Note: timeout 100000 was read as milliseconds: 100 seconds."],
+      [3600, 3600, ""],
+      [9999, 3600, "Note: timeout was capped at 3600 seconds."],
       [10000, 10, "Note: timeout 10000 was read as milliseconds: 10 seconds."],
       [10001, 10.001, "Note: timeout 10001 was read as milliseconds: 10.001 seconds."],
       [4000000, 3600, "Note: timeout 4000000 was read as milliseconds: 4000 seconds; capped at 3600 seconds."],
     ] as const) {
       const result = await dispatch(def, { command: "echo hi", timeout: requested }, ctx);
       expect(result.outcome).toBe("ok");
-      expect(result.content).toBe(`${note}\ndone`);
+      expect(result.content).toBe(note ? `${note}\ndone` : "done");
       expect(timeout).toBe(seconds);
     }
-  });
-
-  it("allows timeout at or below 3600s", async () => {
-    const def = createBashDefinition({ ...bashExecution(), operations: makeMockOps() });
-    const ctx = mockContext();
-    const result = await def.execute({ command: "echo hi", timeout: 3600 }, ctx);
-    expect(result.outcome).toBe("ok");
-  });
-
-  it("works without explicit timeout", async () => {
-    const def = createBashDefinition({ ...bashExecution(), operations: makeMockOps() });
-    const ctx = mockContext();
-    const result = await def.execute({ command: "echo hi" }, ctx);
-    expect(result.outcome).toBe("ok");
   });
 
   it("rejects a non-positive timeout (would fire the kill timer immediately)", async () => {
@@ -368,33 +343,6 @@ describe("bash tool: timeout bounds", () => {
     const result = await def.execute({ command: "echo hi", timeout: 0 }, mockContext());
     expect(result.outcome).toBe("error");
     expect(result.content).toContain("timeout must be greater than 0");
-  });
-});
-
-describe("bash tool: interactive-command detection false-positives", () => {
-  const runCommand = (command: string) => {
-    const def = createBashDefinition({ ...bashExecution(), operations: makeMockOps() });
-    return dispatch(def, { command }, makeContext({ executionCwd: "/scratch", spawnOwned: ownedSpawnProbe().spawnOwned }));
-  };
-
-  it("does not false-trigger on vi.fn in an inline script", async () => {
-    const result = await runCommand("echo 'const x = vi.fn()'");
-    expect(result.outcome).toBe("ok");
-  });
-
-  it("does not false-trigger on vitest identifier", async () => {
-    const result = await runCommand("echo 'from vitest'");
-    expect(result.outcome).toBe("ok");
-  });
-
-  it("does not false-trigger on words containing ed", async () => {
-    const result = await runCommand("echo edited needed");
-    expect(result.outcome).toBe("ok");
-  });
-
-  it("does not false-trigger on less/more substrings", async () => {
-    const result = await runCommand("echo blessed moremoney");
-    expect(result.outcome).toBe("ok");
   });
 });
 
@@ -494,11 +442,8 @@ describe("bash tool: command policy (via tool)", () => {
     expect((await run(true, { command: edit, mutates: true }, path.join(blocker, "scratch"))).content).toContain("mutation Git wrapper");
   });
 
-  it("does not intercept bun -e without file I/O", async () => {
-    const result = await runCommand(
-      "bun -e 'console.log(1 + 1)'",
-      new Set(["edit", "write"]),
-    );
+  it("does not treat editor or pager substrings in script arguments as interactive commands", async () => {
+    const result = await runCommand("bun -e 'console.log(\"vi.fn() from vitest edited blessed moremoney\")'", new Set(["edit", "write"]));
     expect(result.outcome).toBe("ok");
   });
 
@@ -627,18 +572,6 @@ describe("bash tool: scratchpad and bun shim", () => {
     expect(dirs).toEqual([]);
     expect(shims).toHaveLength(0);
     expect(pathOf(launches[0]!.env!)).toBe(`${loginShellPath}${path.delimiter}${agentBrowserBinDir()}`);
-  });
-});
-
-describe("bash tool: fullContent on compression", () => {
-  it("does not set fullContent when output is short enough to skip compression", async () => {
-    const def = createBashDefinition({ ...bashExecution(), operations: commandOutputOps("hello\nworld\n") });
-    const ctx = makeContext({ executionCwd: "/scratch", spawnOwned: ownedSpawnProbe().spawnOwned });
-
-    const result = await def.execute({ command: "echo hi" }, ctx);
-
-    expect(result.outcome).toBe("ok");
-    expect(result.fullContent).toBeUndefined();
   });
 });
 

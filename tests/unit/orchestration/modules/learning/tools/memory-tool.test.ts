@@ -9,7 +9,6 @@ import { createSessionFactWriter } from "../../../../../../src/orchestration/ses
 import { applyMemoryBatch, createMemoryStoreConfig } from "../../../../../../src/orchestration/modules/learning/memory-store.js";
 import { buildMemoryCurationInput, readMemoryCurationState } from "../../../../../../src/orchestration/modules/learning/curation/memory-curation-contract.js";
 import { curateMemory } from "../../../../../../src/orchestration/modules/learning/curation/memory-curation.js";
-import type { SessionNoticeOperation } from "../../../../../../src/infra/substrate/events/session-notice.js";
 import { readMutationEvidenceFiles } from "../../../../../../src/infra/substrate/file-mutations/mutation-evidence.js";
 import { MutationEvidenceSchema } from "../../../../../../src/infra/substrate/file-mutations/mutation-evidence-schema.js";
 import { readSessionContentRange, type SessionContentNode } from "../../../../../../src/infra/substrate/session-content.js";
@@ -63,7 +62,6 @@ function mutationDetails(value: ReturnType<typeof JSON.parse>) {
 const TMP = fileTemporaryDirectory("flywheel-memory-tool-test-");
 
 let recorded: SessionFact[] = [];
-let notices: SessionNoticeOperation[] = [];
 const contentNodes = new Map<string, SessionContentNode>();
 
 // A writer that resolves null wrote nothing, which the tool treats as a failed
@@ -116,7 +114,6 @@ function makeTool(overrides: { sessionId?: string } = {}, has: CapabilityCheck =
   const deps = {
     accountHome: join(TMP, "home"),
     sessionId: "sess-test",
-    onNotice: (operation: SessionNoticeOperation) => notices.push(operation),
     ...overrides,
   };
   return createMemoryTool(deps, has);
@@ -128,7 +125,6 @@ function replayingTool(): ReturnType<typeof createMemoryTool> {
   const deps = {
     accountHome: join(TMP, "home"),
     sessionId: "sess-test",
-    onNotice: (operation: SessionNoticeOperation) => notices.push(operation),
     store: asAsyncEventReadSurface(inMemoryEventReader([])),
   };
   return createMemoryTool(deps, ALL_CAPABILITIES);
@@ -137,7 +133,7 @@ function replayingTool(): ReturnType<typeof createMemoryTool> {
 async function call(tool: ReturnType<typeof createMemoryTool>, input: UnknownRecord) {
   const result = await tool.execute({ title: "Test memory update", ...input }, makeContext());
   const content = typeof result.content === "string" ? result.content : JSON.stringify(result.content);
-  return { outcome: result.outcome, body: parseRecord(content) };
+  return { outcome: result.outcome, details: result.details, body: parseRecord(content) };
 }
 
 function access(selected: readonly ModuleId[], grant?: CapabilityGrant): CapabilityAccess {
@@ -157,7 +153,6 @@ beforeEach(() => {
   mkdirSync(join(TMP, "project"), { recursive: true });
   mkdirSync(join(TMP, "home"), { recursive: true });
   recorded = [];
-  notices = [];
   contentNodes.clear();
 });
 
@@ -190,13 +185,19 @@ describe("memory tool", () => {
     expect(description).not.toContain("IF FULL:");
   });
 
-  it("requires a generated transcript title", () => {
+  it("requires a transcript title but leaves project or global reach optional", () => {
     const tool = makeTool();
     const schema = asRecord(tool.inputSchema);
     const properties = asRecord(schema.properties);
     const required = Array.isArray(schema.required) ? schema.required : [];
     expect(properties.title).toBeDefined();
     expect(required).toContain("title");
+    const target = asRecord(properties.target);
+    const values = Array.isArray(target.enum) ? target.enum : [];
+    expect(values).toEqual(["project", "global"]);
+    // The tool defaults an omitted target to project reach, so a schema that
+    // demands it would force the model to state a reach it has no opinion on.
+    expect(required).not.toContain("target");
     expect(tool.description).toContain("entries labeled [protected] are user-owned");
     expect(tool.description).toContain("never use any other tool to alter their content");
     expect(tool.description).not.toContain("shell");
@@ -210,18 +211,6 @@ describe("memory tool", () => {
     const withoutSkills = makeTool({}, treeCheck(["skills"])).description;
     expect(withoutSkills).not.toContain("skill");
     expect(withoutSkills).toContain("Maintain that authority rather than duplicating it in memory.\n\nMAKING ROOM");
-  });
-
-  it("offers the project and global reach vocabulary as an optional target", () => {
-    const schema = asRecord(makeTool().inputSchema);
-    const properties = asRecord(schema.properties);
-    const target = asRecord(properties.target);
-    const values = Array.isArray(target.enum) ? target.enum : [];
-    const required = Array.isArray(schema.required) ? schema.required : [];
-    expect(values).toEqual(["project", "global"]);
-    // The tool defaults an omitted target to project reach, so a schema that
-    // demands it would force the model to state a reach it has no opinion on.
-    expect(required).not.toContain("target");
   });
 
   it("advertises and enforces the memory batch operation limit", async () => {
@@ -269,7 +258,7 @@ describe("memory tool", () => {
     expect(recorded).toHaveLength(0);
   });
 
-  it("routes each reach to its store file and emits facts without status notices", async () => {
+  it("routes writes to the selected store and records their origin without echoing entries", async () => {
     const tool = makeTool();
     const global = await call(tool, { action: "add", target: "global", content: "Prefers concise replies." });
     const project = await call(tool, { action: "add", target: "project", content: "Repo uses bun." });
@@ -287,14 +276,25 @@ describe("memory tool", () => {
     // Session causality: the fact names the session this runner serves, not
     // the conversation the tool call arrived on.
     expect(asRecord(fact.payload).origin).toEqual({ kind: "agent", sessionId: "sess-test" });
-    expect(notices).toHaveLength(0);
+    expect(asRecord(asRecord(recorded[1]).payload).target).toBe("project");
+    expect(JSON.stringify(project.body)).not.toContain("Repo uses bun.");
   });
 
-  it("treats an omitted or null target as project reach", async () => {
-    expect((await call(makeTool(), { action: "add", target: null, content: "Defaulted." })).outcome).toBe("ok");
-    expect((await call(makeTool(), { action: "add", content: "Also defaulted." })).outcome).toBe("ok");
-    expect(readFileSync(join(TMP, "project", ".flywheel", "memory", "MEMORY.json"), "utf8")).toContain("Also defaulted.");
+  it("defaults null and omitted targets to project reach and deduplicates an explicit project retry", async () => {
+    const tool = makeTool();
+    expect((await call(tool, { action: "add", target: null, content: "Defaulted." })).outcome).toBe("ok");
+    expect((await call(tool, { action: "add", content: "Also defaulted." })).outcome).toBe("ok");
+    const contents = readFileSync(memoryFile(), "utf8");
+    expect(contents).toContain("Defaulted.");
+    expect(contents).toContain("Also defaulted.");
     expect(existsSync(join(TMP, "home", ".flywheel", "memory", "USER.json"))).toBe(false);
+    expect(recorded).toHaveLength(2);
+
+    const retry = await call(tool, { action: "add", target: "project", content: "Also defaulted." });
+    expect(retry.outcome).toBe("ok");
+    expect(retry.body.message).toContain("already exists");
+    expect(recorded).toHaveLength(2);
+    expect(retry.details).toBeUndefined();
   });
 
   it("refuses a target outside the reach vocabulary", async () => {
@@ -305,23 +305,27 @@ describe("memory tool", () => {
   });
 
   it("reports success only after the memory.written evidence settles", async () => {
-    let releaseRecord: () => void = () => {};
-    const gate = new Promise<void>((resolve) => { releaseRecord = resolve; });
+    const recording = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
     const tool = makeTool();
     let settled = false;
     const pending = tool.execute(
       { title: "Gated write", action: "add", target: "project", content: "Gated entry." },
-      makeContext(() => gate.then(() => storedStub())),
+      makeContext(async () => {
+        recording.resolve();
+        await gate.promise;
+        return storedStub();
+      }),
     ).then((result) => { settled = true; return result; });
 
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    // The bytes are already on disk; the call has not reported success yet.
-    expect(readFileSync(join(TMP, "project", ".flywheel", "memory", "MEMORY.json"), "utf8")).toContain("Gated entry.");
-    expect(settled).toBe(false);
-
-    releaseRecord();
+    try {
+      await Promise.race([recording.promise, pending]);
+      expect(readFileSync(memoryFile(), "utf8")).toContain("Gated entry.");
+      expect(settled).toBe(false);
+    } finally {
+      gate.resolve();
+    }
     const result = await pending;
-    expect(settled).toBe(true);
     expect(result.outcome).toBe("ok");
   });
 
@@ -342,30 +346,19 @@ describe("memory tool", () => {
     expect(auditJournalEntries()).toHaveLength(1);
   });
 
-  it("journals the evidence and reports non-success when the runtime records no facts", async () => {
-    const result = await makeTool().execute(
+  it("journals a writerless mutation and recovers its evidence even after the file changes", async () => {
+    const stranded = await makeTool().execute(
       { title: "Unattributable write", action: "add", target: "project", content: "Journalled entry." },
       makeWriterlessContext(),
     );
-    const body = parseRecord(resultContent(result));
+    const body = parseRecord(resultContent(stranded));
 
-    expect(result.outcome).toBe("error");
+    expect(stranded.outcome).toBe("error");
     expect(body.success).toBe(false);
     expect(String(body.error)).toContain("journalled");
     // The bytes are the artifact and the evidence is recoverable: the next
     // writer of this workspace replays the journalled fact.
     expect(readFileSync(join(TMP, "project", ".flywheel", "memory", "MEMORY.json"), "utf8")).toContain("Journalled entry.");
-    expect(auditJournalEntries()).toHaveLength(1);
-  });
-
-  // The evidence of a stranded write is not erased by the write that follows it.
-  // Only the pre-state it was measured against can prove it never landed, so a
-  // store that holds neither state keeps the earlier evidence.
-  it("records stranded evidence after a later write moved the store past it", async () => {
-    await makeTool().execute(
-      { title: "Stranded write", action: "add", target: "project", content: "Stranded entry." },
-      makeWriterlessContext(),
-    );
     expect(auditJournalEntries()).toHaveLength(1);
     writeFileSync(memoryFile(), JSON.stringify({ version: 1, entries: [{ content: "Something else entirely", protected: false }] }));
 
@@ -374,6 +367,10 @@ describe("memory tool", () => {
     expect(result.outcome).toBe("ok");
     expect(auditJournalEntries()).toHaveLength(0);
     expect(recorded).toHaveLength(2);
+    expect(recorded).toMatchObject([
+      { type: "memory.written", payload: { changes: { added: [{ content: "Journalled entry." }] } } },
+      { type: "memory.written", payload: { changes: { added: [{ content: "Later entry." }] } } },
+    ]);
   });
 
   it("refuses a write no session can be named for", async () => {
@@ -387,19 +384,6 @@ describe("memory tool", () => {
     expect(existsSync(join(TMP, "project", ".flywheel", "memory", "MEMORY.json"))).toBe(false);
     expect(recorded).toHaveLength(0);
     expect(auditJournalEntries()).toHaveLength(0);
-  });
-
-  it("returns the inventory and a retry instruction when replace arrives without old_text", async () => {
-    const tool = makeTool();
-    await call(tool, { action: "add", target: "project", content: "Existing entry." });
-
-    const result = await call(tool, { action: "replace", target: "project", content: "New." });
-
-    expect(result.outcome).toBe("error");
-    expect(result.body.error).toContain("needs old_text");
-    expect(result.body.current_entries).toEqual(["Existing entry."]);
-    // A recovery is not a write: no fact, no notice beyond the add's.
-    expect(recorded).toHaveLength(1);
   });
 
   it("applies a batch atomically and records one batch fact", async () => {
@@ -475,36 +459,21 @@ describe("memory tool", () => {
     expect(afterReset.body.done).toBeUndefined();
   });
 
-  it("returns success without a fact when the entry already exists", async () => {
+  it("returns labeled inventory for missing old_text and refuses edits to protected entries without audit evidence", async () => {
     const tool = makeTool();
-    await call(tool, { action: "add", target: "project", content: "Same." });
-    recorded = [];
-    notices = [];
-
-    const result = await call(tool, { action: "add", target: "project", content: "Same." });
-
-    expect(result.outcome).toBe("ok");
-    expect(result.body.message).toContain("already exists");
-    expect(recorded).toHaveLength(0);
-    expect(notices).toHaveLength(0);
-  });
-
-
-  it("never echoes the entry list on success", async () => {
-    const result = await call(makeTool(), { action: "add", target: "project", content: "Secret-adjacent detail." });
-    expect(JSON.stringify(result.body)).not.toContain("Secret-adjacent detail.");
-  });
-
-  it("labels protected inventory and refuses replace or remove without audit evidence", async () => {
     mkdirSync(join(TMP, "project", ".flywheel", "memory"), { recursive: true });
-    writeFileSync(memoryFile(), JSON.stringify({ version: 1, entries: [{ content: "User-owned entry.", protected: true }] }));
+    writeFileSync(memoryFile(), JSON.stringify({ version: 1, entries: [
+      { content: "Existing entry.", protected: false },
+      { content: "User-owned entry.", protected: true },
+    ] }));
     const before = readFileSync(memoryFile(), "utf8");
-    recorded = [];
 
-    const inventory = await call(makeTool(), { action: "replace", target: "project", content: "Changed." });
-    expect(stringArrayField(inventory.body, "current_entries")).toEqual(["[protected] User-owned entry."]);
+    const inventory = await call(tool, { action: "replace", target: "project", content: "Changed." });
+    expect(inventory.outcome).toBe("error");
+    expect(inventory.body.error).toContain("needs old_text");
+    expect(stringArrayField(inventory.body, "current_entries")).toEqual(["Existing entry.", "[protected] User-owned entry."]);
     for (const action of ["replace", "remove"] as const) {
-      const result = await call(makeTool(), {
+      const result = await call(tool, {
         action,
         target: "project",
         old_text: "User-owned",
@@ -623,17 +592,6 @@ describe("memory tool mutation artifact", () => {
     expect(Object.keys(details)).toEqual(["mutationEvidence"]);
     expect(JSON.stringify(details)).not.toContain("Lives in Lisbon");
     expect(recorded.map(fact => fact.type)).toEqual(["memory.written"]);
-  });
-
-  it("carries no artifact when nothing changed on disk", async () => {
-    const tool = makeTool();
-    const input = { title: "Save a preference", action: "add", target: "project", content: "Same." };
-    await tool.execute({ ...input }, makeContext());
-
-    const again = await tool.execute({ ...input }, makeContext());
-
-    expect(again.outcome).toBe("ok");
-    expect(again.details).toBeUndefined();
   });
 
   it("reports unavailable display storage while preserving the memory write and audit", async () => {

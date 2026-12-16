@@ -1,11 +1,9 @@
-import { describe, it, expect, afterEach, mock, spyOn } from "bun:test"
+import { describe, it, expect, afterEach, spyOn } from "bun:test"
 import { createOutputSession, type OutputSession } from "../../../../src/orchestration/session-store/output-session"
-import type { SessionEntryBasePatch } from "../../../../src/orchestration/session-store/types"
-import { flushMicrotasks, makeAssistantTextEvent, makeAssistantThinkingEvent } from "./_output-session-fixtures"
+import { createMocks, flushMicrotasks, makeAssistantThinkingEvent } from "./_output-session-fixtures"
 
 describe("createOutputSession — model phase + flush", () => {
   let session: OutputSession | null = null
-  const createMocks = () => ({ updateEntry: mock<(patch: SessionEntryBasePatch) => void>() })
   /** The count the store holds: it folds each patch over the entry, so a
    *  patch without the count keeps the last one published. */
   const storedChars = (updateEntry: ReturnType<typeof createMocks>["updateEntry"]): number | undefined =>
@@ -18,64 +16,49 @@ describe("createOutputSession — model phase + flush", () => {
 
   // ── Model phase transitions ──
 
-  it("settled thinking-only block renders without a live phase", () => {
+  it("publishes a standalone settled thought without a live phase", async () => {
     const { updateEntry } = createMocks()
     session = createOutputSession({ updateEntry, executionCwd: "/workspace" })
 
-    // makeAssistantThinkingEvent emits a settled assistant event with a
-    // thinking block. Settlement renders the block but never moves the live
-    // phase, so the phase stays null.
+    await flushMicrotasks()
+    expect(updateEntry).not.toHaveBeenCalled()
     session.dispatchRuntimeEvent(makeAssistantThinkingEvent("pondering"))
-    session.flush()
-
-    const activityCalls = updateEntry.mock.calls.filter(
-      (c) => c[0]?.streamPhase !== undefined,
-    )
-    const activities = activityCalls.map((c) => c[0]?.streamPhase)
-    expect(activities).toContain(null)
-
-    const blockCalls = updateEntry.mock.calls.filter(
-      (c) => c[0]?.outputBlocks !== undefined,
-    )
-    const lastBlocks = blockCalls.at(-1)?.[0]?.outputBlocks ?? []
-    expect(lastBlocks.some((b) => b.kind === "thinking")).toBe(true)
+    await flushMicrotasks()
+    expect(updateEntry.mock.calls.at(-1)?.[0]).toMatchObject({
+      streamPhase: null,
+      outputBlocks: [expect.objectContaining({ kind: "thinking", content: "pondering" })],
+    })
   })
 
-  it("empty thinking_delta (Anthropic content_block_start) still flips phase to 'thinking'", () => {
+  it("enters thinking on an empty delta and counts subsequent whitespace", () => {
     // Regression: Opus extended-reasoning turns emit an empty thinking_delta from
     // content_block_start before streaming any thinking text (sometimes the entire
     // thinking block streams only as signature_delta and no thinking text ever arrives).
     // The phase must still flip to "thinking" the moment that signal arrives, not on
     // the eventual text_delta.
-    const { updateEntry } = createMocks()
-    session = createOutputSession({ updateEntry, executionCwd: "/workspace" })
+    const clock = spyOn(performance, "now").mockReturnValue(1_000)
+    try {
+      const { updateEntry } = createMocks()
+      session = createOutputSession({ updateEntry, executionCwd: "/workspace" })
+      session.dispatchRuntimeEvent({
+        type: "model.content.delta",
+        data: { type: "model.content.delta", delta: { type: "thinking_delta", thinking: "" }, block_key: "thinking" },
+      })
+      session.flush()
+      expect(updateEntry.mock.calls.at(-1)?.[0].streamPhase).toBe("thinking")
 
-    session.dispatchRuntimeEvent({
-      type: "model.content.delta",
-      data: { type: "model.content.delta", delta: { type: "thinking_delta", thinking: "" }, block_key: "thinking" },
-    })
-    session.flush()
-
-    const phases = updateEntry.mock.calls
-      .filter((c) => c[0]?.streamPhase !== undefined)
-      .map((c) => c[0]?.streamPhase)
-    expect(phases).toContain("thinking")
+      clock.mockReturnValue(1_300)
+      session.dispatchRuntimeEvent({
+        type: "model.content.delta",
+        data: { type: "model.content.delta", delta: { type: "thinking_delta", thinking: "\n\n\n\n" }, block_key: "thinking" },
+      })
+      expect(storedChars(updateEntry)).toBe(4)
+    } finally {
+      clock.mockRestore()
+    }
   })
 
-  it("notifies when whitespace-only thinking deltas advance the token estimate", () => {
-    const { updateEntry } = createMocks()
-    session = createOutputSession({ updateEntry, executionCwd: "/workspace" })
-
-    session.dispatchRuntimeEvent({
-      type: "model.content.delta",
-      data: { type: "model.content.delta", delta: { type: "thinking_delta", thinking: "\n\n\n\n" }, block_key: "thinking" },
-    })
-    session.flush()
-
-    expect(storedChars(updateEntry)).toBe(4)
-  })
-
-  it("publishes the streamed character count on a phase change, then at a glance cadence", () => {
+  it("paces character counts between phase changes and resets the phase and count on the next turn", () => {
     // A live stream's deltas arrive more than one 16 ms frame apart, so each
     // one syncs the store as it lands. The case steps a frozen clock one
     // frame before each delta, so neither the frame nor the cadence depends
@@ -110,30 +93,14 @@ describe("createOutputSession — model phase + flush", () => {
       session.flush()
       expect(updateEntry.mock.calls.at(-1)?.[0].streamPhase).toBe("thinking")
       expect(storedChars(updateEntry)).toBe(14)
+
+      session.beginTurn()
+      session.flush()
+      expect(updateEntry.mock.calls.at(-1)?.[0].streamPhase).toBeNull()
+      expect(storedChars(updateEntry)).toBe(0)
     } finally {
       clock.mockRestore()
     }
-  })
-
-  // ── beginTurn resets local turn state ──
-
-  it("beginTurn resets phase and streaming chars without marking provider activity", () => {
-    const { updateEntry } = createMocks()
-    session = createOutputSession({ updateEntry, executionCwd: "/workspace" })
-
-    session.dispatchRuntimeEvent({
-      type: "model.content.delta",
-      data: { type: "model.content.delta", delta: { type: "text_delta", text: "seed text" }, block_key: "answer" },
-    })
-    session.flush()
-    expect(updateEntry.mock.calls.at(-1)?.[0].streamPhase).toBe("generating")
-    expect(storedChars(updateEntry)).toBe(9)
-
-    session.beginTurn()
-    session.flush()
-
-    expect(updateEntry.mock.calls.at(-1)?.[0].streamPhase).toBeNull()
-    expect(storedChars(updateEntry)).toBe(0)
   })
 
   // ── Flush interval ──
@@ -209,26 +176,4 @@ describe("createOutputSession — model phase + flush", () => {
       clock.mockRestore()
     }
   })
-
-  it("onChange -> updateEntry({ outputBlocks }) called only when projected output changes", async () => {
-    const { updateEntry } = createMocks()
-    session = createOutputSession({ updateEntry, executionCwd: "/workspace" })
-
-    // Advance without changes — no outputBlocks update
-    await flushMicrotasks()
-    const blockCallsBefore = updateEntry.mock.calls.filter(
-      (c) => c[0]?.outputBlocks !== undefined,
-    )
-    expect(blockCallsBefore.length).toBe(0)
-
-    // Now write data
-    session.dispatchRuntimeEvent(makeAssistantTextEvent("trigger flush"))
-    await flushMicrotasks()
-
-    const blockCallsAfter = updateEntry.mock.calls.filter(
-      (c) => c[0]?.outputBlocks !== undefined,
-    )
-    expect(blockCallsAfter.length).toBeGreaterThan(0)
-  })
-
 })

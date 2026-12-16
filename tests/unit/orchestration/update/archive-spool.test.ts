@@ -45,17 +45,17 @@ async function extract(entries: readonly TarEntrySpec[]): Promise<string> {
 }
 
 describe("where an archive entry lands", () => {
-  test("a name lands where an extractor puts it, with either separator", async () => {
+  test("normalizes both separators and creates unlisted parent directories", async () => {
     const payload = await extract([
       BUILD,
+      file("root\\build\\fonts\\nested\\a.otf", "font"),
       directory("./root//build/./native/"),
-      file("root\\build\\fonts\\a.otf", "font"),
       file("root/build/../build/a", "a"),
       directory("./"),
     ]);
 
     expect(statSync(join(payload, "root", "build", "native")).isDirectory()).toBe(true);
-    expect(readFileSync(join(payload, "root", "build", "fonts", "a.otf"), "utf8")).toBe("font");
+    expect(readFileSync(join(payload, "root", "build", "fonts", "nested", "a.otf"), "utf8")).toBe("font");
     expect(readFileSync(join(payload, "root", "build", "a"), "utf8")).toBe("a");
   });
 
@@ -80,12 +80,6 @@ describe("the tree an archive lists", () => {
     const payload = await extract([BUILD, directory("root/"), file("root/a", "first"), file("root/a", "second"), directory("root/")]);
 
     expect(readFileSync(join(payload, "root", "a"), "utf8")).toBe("second");
-  });
-
-  test("an entry with no listed parent makes its parents", async () => {
-    const payload = await extract([BUILD, file("root/build/native/linux-x64/lib.so", "lib")]);
-
-    expect(readFileSync(join(payload, "root", "build", "native", "linux-x64", "lib.so"), "utf8")).toBe("lib");
   });
 
   test("tens of thousands of entries are listed, because the count is the release's to choose", async () => {

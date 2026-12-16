@@ -15,11 +15,16 @@ function fakeAppService(initialCount: number) {
   const cursor = workspaceDomainCursor("papercuts")
   let count = initialCount
   let snapshotCalls = 0
+  const experimentReads: string[] = []
   // Every registry domain subscribes on its own, so the fake fans out.
   const listeners = new Set<(event: FrontendEvent) => void>()
   const deliver = (event: FrontendEvent): void => { for (const receive of listeners) { receive(event) } }
   let lastPatch: (FrontendEvent & { type: "patch" }) | null = null
   const query = runtimeQuery({
+    experimentViewSnapshot: ({ sessionId }) => {
+      experimentReads.push(sessionId)
+      return { snapshotPosition: 0, experimentView: null }
+    },
     definitionStalenessSnapshot: async () => ({ snapshotPosition: sequencer.snapshotPosition({ kind: "cursor", cursor: workspaceDomainCursor("definitionStaleness") }), definitionStaleness: { overrides: [], diagnostics: [], reviewCount: 0 } }),
     projectNotificationSnapshot: async () => ({ snapshotPosition: sequencer.snapshotPosition({ kind: "cursor", cursor: workspaceDomainCursor("project_notifications") }), notifications: [] }),
     papercutCountSnapshot: async () => {
@@ -39,6 +44,7 @@ function fakeAppService(initialCount: number) {
   return {
     service,
     snapshotCalls: () => snapshotCalls,
+    experimentReads,
     setCount: (next: number) => { count = next },
     live: (next: number) => {
       lastPatch = { type: "patch", patch: sequencer.publish({ cursor, payload: { kind: "papercuts.changed", papercuts: { undisposedCount: next } } }) }
@@ -82,8 +88,11 @@ describe("module domain intakes", () => {
       const fake = fakeAppService(0)
       const intakes = createModuleDomainIntakes({ appService: fake.service, hydration: fake.service })
       await flush()
-      expect(fake.snapshotCalls()).toBe(1)
       expect(intakes.experiment_view.view("chat-1")).toBeUndefined()
+      expect(fake.experimentReads).toEqual([])
+      intakes.experiment_view.ensure("chat-1")
+      await flush()
+      expect(fake.experimentReads).toEqual(["chat-1"])
       dispose()
     })
   })

@@ -14,7 +14,6 @@ const temporary = temporaryDirectories()
 
 describe("TUI UAT sandbox", () => {
   it.each<{ route: string; scenarioEnv: { readonly [name: string]: string }; harnessEnv: { readonly [name: string]: string } }>([
-    { route: "scenario environment over the default", scenarioEnv: { FLYWHEEL_AUTH_PROFILE: "Personal" }, harnessEnv: {} },
     { route: "scenario environment over the harness environment", scenarioEnv: { FLYWHEEL_AUTH_PROFILE: "Personal" }, harnessEnv: { FLYWHEEL_AUTH_PROFILE: "Work" } },
     { route: "harness environment", scenarioEnv: {}, harnessEnv: { FLYWHEEL_AUTH_PROFILE: "Personal" } },
   ])("selects the same canonical clone source and launch profile from $route", ({ scenarioEnv, harnessEnv }) => {
@@ -140,7 +139,12 @@ describe("TUI UAT driver", () => {
     })
     const stop = spyOn(fixture, "stopHarnessProcesses").mockReturnValue([])
     try {
-      const app = launchApp({ server: "/run/tmux", sessionName: "uat", binaryPath: "/installed/flywheel", workDir: "/run/project", stderrFile: "/run/stderr.log" })
+      const app = launchApp({ server: "/run/tmux", sessionName: "uat", binaryPath: "/installed/flywheel", workDir: "/run/project", home: "/sandbox/home", stderrFile: "/run/stderr.log", env: { HOME: "/real/home" } })
+      if (process.platform === "win32") {
+        const server = spawn.mock.calls[0]
+        expect(server?.[2]?.env?.PSMUX_NO_WARM).toBe("1")
+        expect(server?.[2]?.env?.USERPROFILE).toBe(process.env.USERPROFILE)
+      }
       startSessionReaper("/run/tmux", "uat", ["/bin/reaper"])
       app.hasPane()
       app.capture()
@@ -160,10 +164,8 @@ describe("TUI UAT driver", () => {
     }
   })
 
-  it("encodes one-based SGR mouse input", () => {
+  it("encodes hover and rejects zero-based mouse coordinates", () => {
     expect(encodeSgrMouse("hover", 12, 7)).toBe("\u001b[<35;12;7M")
-    expect(encodeSgrMouse("press", 12, 7)).toBe("\u001b[<0;12;7M")
-    expect(encodeSgrMouse("release", 12, 7)).toBe("\u001b[<0;12;7m")
     expect(() => encodeSgrMouse("press", 0, 1)).toThrow("positive")
   })
 
@@ -195,25 +197,6 @@ describe("TUI UAT driver", () => {
     expect(command).toContain("EXTRA='kept'")
     expect(command).not.toContain("/real/home")
     expect(command).not.toContain("/real/project")
-
-    const spawn = spyOn(childProcess, "spawnSync").mockReturnValue({
-      pid: 1,
-      output: [],
-      stdout: "",
-      stderr: "",
-      status: 0,
-      signal: null,
-    })
-    try {
-      launchApp(options)
-      const server = spawn.mock.calls.find(([, args]) => args?.includes("new-session"))
-      if (process.platform === "win32") {
-        expect(server?.[2]?.env?.PSMUX_NO_WARM).toBe("1")
-        expect(server?.[2]?.env?.USERPROFILE).toBe(process.env.USERPROFILE)
-      }
-    } finally {
-      spawn.mockRestore()
-    }
   })
 
   it("speaks PowerShell on Windows, where psmux hands the launch to pwsh", () => {

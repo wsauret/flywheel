@@ -16,7 +16,6 @@ const CATALOG: ModalSelectOption[] = [
 function withHook(
   initial: string,
   run: (hook: SlashSuggestionsHook, setText: (text: string) => void) => void,
-  frequency: ReadonlyMap<string, number> = new Map(),
   dispatchable: ReadonlySet<string> = new Set(),
 ): void {
   createRoot((dispose) => {
@@ -25,51 +24,42 @@ function withHook(
       textBeforeCursor: text,
       inputText: text,
       catalog: () => CATALOG,
-      frequency: () => frequency,
+      frequency: () => new Map(),
       dispatchableTokens: () => dispatchable,
     })
-    run(hook, setText)
-    dispose()
+    try {
+      run(hook, setText)
+    } finally {
+      dispose()
+    }
   })
 }
 
 describe("createSlashSuggestions trigger", () => {
-  it("is hidden for empty input and plain text", () => {
+  it("only shows suggestions while typing a matching leading token", () => {
     withHook("", (hook, setText) => {
       expect(hook.visible()).toBe(false)
       setText("hello")
       expect(hook.visible()).toBe(false)
-    })
-  })
-
-  it("shows the full catalog for a bare slash", () => {
-    withHook("/", (hook) => {
+      setText("/")
       expect(hook.visible()).toBe(true)
       expect(hook.matches().length).toBe(CATALOG.length)
-    })
-  })
-
-  it("hides once whitespace follows the token (arguments typed)", () => {
-    withHook("/help ", (hook) => {
+      setText("/help ")
       expect(hook.visible()).toBe(false)
-    })
-  })
-
-  it("hides when no catalog entry matches the query", () => {
-    withHook("/zzzzqq", (hook) => {
+      setText("/zzzzqq")
       expect(hook.visible()).toBe(false)
     })
   })
 
   it("hides for an exact dispatchable token the catalog omits (hidden command, alias)", () => {
-    const dispatchable = new Set(["quit", "help", "sessions"])
-    // "quit" is dispatchable but has no catalog entry: enter must submit as typed.
-    withHook("/quit", (hook, setText) => {
+    const dispatchable = new Set(["debug", "sessions"])
+    withHook("/debug", (hook, setText) => {
+      expect(hook.matches()[0]?.id).toBe("debug-log")
       expect(hook.visible()).toBe(false)
       // A catalog-backed exact token keeps the popup (completion dispatches identically).
       setText("/sessions")
       expect(hook.visible()).toBe(true)
-    }, new Map(), dispatchable)
+    }, dispatchable)
   })
 })
 
@@ -100,16 +90,10 @@ describe("createSlashSuggestions ranking", () => {
     })
   })
 
-  it("fuzzy-matches the token over title with token weighted higher", () => {
-    withHook("/debug", (hook) => {
-      expect(hook.matches()[0]?.value).toBe("/debug-log")
-    })
-    // Title-only match still surfaces the entry.
-    withHook("/review", (hook) => {
-      expect(hook.matches().map((m) => m.value)).toContain("/diff")
-    })
-    // A loose abbreviation of the title is a weak match, and still offered.
-    withHook("/rvc", (hook) => {
+  it("completes a partial token and finds a fuzzy title", () => {
+    withHook("/debug", (hook, setText) => {
+      expect(hook.completedText()).toBe("/debug-log ")
+      setText("/rvc")
       expect(hook.matches().map((m) => m.value)).toEqual(["/diff"])
     })
   })
@@ -134,12 +118,6 @@ describe("createSlashSuggestions selection", () => {
 })
 
 describe("createSlashSuggestions completedText", () => {
-  it("completes the selected entry, not the literal token", () => {
-    withHook("/debug", (hook) => {
-      expect(hook.completedText()).toBe("/debug-log ")
-    })
-  })
-
   it("preserves an argument tail after the token", () => {
     createRoot((dispose) => {
       const [text] = createSignal("/help")
@@ -165,13 +143,6 @@ describe("createSlashSuggestions dismiss", () => {
       setText("/hel")
       expect(hook.visible()).toBe(true)
       setText("/help")
-      expect(hook.visible()).toBe(false)
-    })
-  })
-
-  it("clears the dismissal once the input stops being a slash token", () => {
-    withHook("/help", (hook, setText) => {
-      hook.dismiss()
       expect(hook.visible()).toBe(false)
       setText("")
       setText("/help")

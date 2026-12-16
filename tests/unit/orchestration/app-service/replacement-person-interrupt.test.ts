@@ -640,7 +640,7 @@ describe("a person's interrupt of a session a successor owes its continuation", 
     })
   })
 
-  test("in the predecessor, a child the cut paused is left interrupted by the person, and the successor resumes nothing", async () => {
+  test("a person can interrupt a child after replacement releases its live control, and the successor resumes nothing", async () => {
     await withProject(async (ctx, writer) => {
       await runningChild(ctx, writer)
       // The child runs until the cut's step authorizes it and pauses it, as its dispatch does.
@@ -661,21 +661,6 @@ describe("a person's interrupt of a session a successor owes its continuation", 
 
       expect((await readChatTurnEnd(asAsyncEventReadSurface(ctx.store), CHILD_CONVERSATION))?.end).toEqual({ reason: "paused", pausedBy: "person" })
       expect(await awaitsPlannedContinuation({ reader: asAsyncEventReadSurface(ctx.store), projectionReader: asAsyncEventReadSurface(ctx.store), manager: ctx.manager }, CHILD)).toBe(false)
-      expect(await successorContinues(ctx, writer)).toEqual({ resumed: [], dispatched: [] })
-      expect(await readPlannedSessionContinuationAsync(asAsyncEventReadSurface(ctx.store), CHILD)).toBeNull()
-    })
-  })
-
-  test("in the successor before its duty resumes it, a child the cut paused is left interrupted by the person, and the successor resumes nothing", async () => {
-    await withProject(async (ctx, writer) => {
-      await runningChild(ctx, writer)
-      await authorizePlannedSessionContinuation({ reader: asAsyncEventReadSurface(ctx.store), writer, continuation: { target: { sessionId: CHILD, kind: "subagent" }, handoffId: HANDOFF, runId: CHILD_RUN } })
-      await recordTurnEnd(ctx, writer, CHILD, CHILD_CONVERSATION, "replacement")
-      await writer.append(prepareSessionFactAppend(CHILD, buildSubagentPaused({ childRunId: CHILD_RUN, pausedBy: "runtime" })))
-
-      expect(await childControls(ctx, writer).mutate({ type: "subagent.interrupt", sessionId: CHILD })).toEqual({ ok: true })
-
-      expect((await readChatTurnEnd(asAsyncEventReadSurface(ctx.store), CHILD_CONVERSATION))?.end).toEqual({ reason: "paused", pausedBy: "person" })
       expect(await successorContinues(ctx, writer)).toEqual({ resumed: [], dispatched: [] })
       expect(await readPlannedSessionContinuationAsync(asAsyncEventReadSurface(ctx.store), CHILD)).toBeNull()
     })

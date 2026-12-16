@@ -40,42 +40,27 @@ describe("migrateDefinitionLoadedHandoffFilename", () => {
       { kind: "workflow", id: WORKFLOW_RECORD.id, definition: WORKFLOW_RECORD },
     ])
 
+    const before = readRows(dbFile)[0]
+    expect(() => parseDefinitionProvenanceFact({
+      type: "definition.loaded", version: before?.version, actor: "flywheel", payload: JSON.parse(before?.payload ?? "{}"),
+    })).toThrow("unknown fact definition.loaded@2")
+
     expect(migrateDefinitionLoadedHandoffFilename(dbFile)).toEqual({ repaired: 2 })
 
     const rows = readRows(dbFile)
     expect(rows.map(({ version }) => version)).toEqual([3, 3])
     expect(JSON.parse(rows[0]?.payload ?? "{}")).toEqual({ kind: "step", id: STEP_RECORD.id, definition: STEP_RECORD })
     expect(JSON.parse(rows[1]?.payload ?? "{}")).toEqual({ kind: "workflow", id: WORKFLOW_RECORD.id, definition: WORKFLOW_RECORD })
-  })
 
-  it("makes the migrated snapshot readable by the strict provenance parser", () => {
-    const dbFile = seed([
-      { kind: "step", id: STEP_RECORD.id, definition: { ...STEP_RECORD, handoffFilename: "investigation.json" } },
-    ])
-    const before = readRows(dbFile)[0]
-    expect(() => parseDefinitionProvenanceFact({
-      type: "definition.loaded", version: before?.version, actor: "flywheel", payload: JSON.parse(before?.payload ?? "{}"),
-    })).toThrow("unknown fact definition.loaded@2")
-
-    migrateDefinitionLoadedHandoffFilename(dbFile)
-
-    const after = readRows(dbFile)[0]
+    const after = rows[0]
     const fact = parseDefinitionProvenanceFact({
       type: "definition.loaded", version: after?.version, actor: "flywheel", payload: JSON.parse(after?.payload ?? "{}"),
     })
     if (fact.type !== "definition.loaded" || fact.payload.kind !== "step") throw new Error("Migrated fact is not a step snapshot")
     expect(fact.payload.definition).toEqual(STEP_RECORD)
-  })
-
-  it("is idempotent", () => {
-    const dbFile = seed([
-      { kind: "step", id: STEP_RECORD.id, definition: { ...STEP_RECORD, handoffFilename: "investigation.json" } },
-    ])
-    migrateDefinitionLoadedHandoffFilename(dbFile)
-    const migrated = readRows(dbFile)
 
     expect(migrateDefinitionLoadedHandoffFilename(dbFile)).toEqual({ repaired: 0 })
-    expect(readRows(dbFile)).toEqual(migrated)
+    expect(readRows(dbFile)).toEqual(rows)
   })
 
   it("rolls back every row when one legacy payload is malformed", () => {

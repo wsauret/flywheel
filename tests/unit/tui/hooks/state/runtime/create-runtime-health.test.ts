@@ -26,7 +26,7 @@ function fakeAppService() {
 }
 
 describe("createRuntimeHealth", () => {
-  it("starts healthy and stays healthy through a recovery that is under way", () => {
+  it("stays healthy on reconnect, then shows a reported fault until the runtime answers", () => {
     createRoot((dispose) => {
       const fake = fakeAppService()
       const health = createRuntimeHealth({ appService: fake.service })
@@ -34,28 +34,12 @@ describe("createRuntimeHealth", () => {
       // The reconnect loop's invalidation is a reseed instruction, not a status.
       fake.reconnectRequired()
       expect(health()).toEqual({ kind: "healthy" })
-      dispose()
-    })
-  })
-
-  it("carries the fault the connection reports, with its cause, until the runtime answers again", () => {
-    createRoot((dispose) => {
-      const fake = fakeAppService()
-      const health = createRuntimeHealth({ appService: fake.service })
       fake.faulted("Module services failed to settle")
       expect(health()).toEqual({ kind: "faulted", since: 5, cause: "Module services failed to settle" })
       fake.answered()
       expect(health()).toEqual({ kind: "healthy" })
       dispose()
+      expect(fake.isUnsubscribed()).toBe(true)
     })
-  })
-
-  it("unsubscribes on dispose", () => {
-    const fake = fakeAppService()
-    createRoot((dispose) => {
-      createRuntimeHealth({ appService: fake.service })
-      dispose()
-    })
-    expect(fake.isUnsubscribed()).toBe(true)
   })
 })

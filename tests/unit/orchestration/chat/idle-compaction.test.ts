@@ -25,11 +25,12 @@ function fixture() {
   };
 }
 
-test.each([3_600_000, 86_400_000])("large idle context checkpoints once at ninety percent of the observed cache window: %d", (ttlMs) => {
+test("large idle context checkpoints once at ninety percent of a day-long cache window", () => {
+  const ttlMs = 86_400_000;
   const f = fixture();
   f.owner.park({ ...parked, idleCache: { ...parked.idleCache!, ttlMs } });
-  expect(f.pending?.delay).toBe(ttlMs * 0.9);
-  f.advance(ttlMs * 0.9);
+  expect(f.pending?.delay).toBe(77_760_000);
+  f.advance(77_760_000);
   expect(f.calls).toBe(1);
   expect(f.pending).toBeUndefined();
 });
@@ -48,6 +49,7 @@ test("new input and the Settings opt-out cancel a pending idle checkpoint", () =
   const f = fixture();
   const mailbox = new ChatTurnMailbox(f.owner.cancel);
   f.owner.park(parked);
+  expect(f.pending?.delay).toBe(3_240_000);
   mailbox.enqueueNextTurn("new work");
   expect(f.pending).toBeUndefined();
   mailbox.drainPending();

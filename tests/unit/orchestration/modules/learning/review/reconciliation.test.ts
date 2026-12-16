@@ -118,19 +118,7 @@ describe("reconcileLearning capability gate", () => {
     expect(capability.requests).toEqual([{ operation: "learning reconciliation", required: ["learning"] }]);
   });
 
-  it("delivers a recorded recommendation once Learning and Skills admit the settlement", async () => {
-    const appended: string[] = [];
-    const capability = capabilities(granted);
-    const probe = deps(capability, appended);
-
-    const result = await reconcileLearning(probe.input);
-
-    expect(result.delivered).toEqual([REC]);
-    expect(appended).toHaveLength(1);
-    expect(appended[0]).toContain(REC);
-  });
-
-  it("delivers no curation proposal to the chat, automatic or requested, and still delivers the recommendations around it", async () => {
+  it("delivers only the hidden skill recommendation, never automatic or requested curation proposals", async () => {
     const appended: string[] = [];
     const curation = (proposalId: string, trigger: MemoryCurationProposedFact["payload"]["trigger"], position: number): StoredFact => ({
       ...recommendation(REC), position, id: `c-${position}`, seq: position, type: "memory.curation.proposed", version: 1,
@@ -148,6 +136,10 @@ describe("reconcileLearning capability gate", () => {
 
     expect((await reconcileLearning(probe.input)).delivered).toEqual([REC]);
     expect(appended).toHaveLength(1);
+    expect(appended[0]).toContain(REC);
+    expect(appended[0]).toContain("<skill_recommendation>");
+    expect(appended[0]).toContain("<visibility>hidden_from_user</visibility>");
+    expect(appended[0]).toContain("skill_manage");
     expect(appended[0]).not.toContain("<memory_curation>");
     expect((await reconcileLearning(probe.input)).delivered).toEqual([]);
   });
@@ -158,17 +150,6 @@ describe("reconcileLearning capability gate", () => {
 
     expect((await reconcileLearning(probe.input)).delivered).toEqual([]);
     expect(appended).toEqual([]);
-  });
-
-  it("delivers as a silent runtime notification carrying the identity and the decision path", async () => {
-    const appended: string[] = [];
-    const probe = deps(capabilities(granted), appended);
-
-    await reconcileLearning(probe.input);
-
-    expect(appended[0]).toContain("<skill_recommendation>");
-    expect(appended[0]).toContain("<visibility>hidden_from_user</visibility>");
-    expect(appended[0]).toContain("skill_manage");
   });
 
   it("skips a recommendation a pre-channel-change session delivered as a system-kind notice", async () => {
@@ -226,8 +207,8 @@ describe("incremental recommendation delivery", () => {
     expect(factsRead(probe.counter.take())).toBe(0);
   });
 
-  it.each([1, 3])("redelivers %i recommendations in recorded order after compaction removes their notices", async (count) => {
-    const ids = Array.from({ length: count }, (_, index) => (index + 1).toString(16).padStart(64, "0"));
+  it("redelivers recommendations in recorded order after compaction removes their notices", async () => {
+    const ids = Array.from({ length: 3 }, (_, index) => (index + 1).toString(16).padStart(64, "0"));
     const events = ids.map((id, index) => ({ ...recommendation(id), position: index + 1, seq: index + 1 }));
     const appended: string[] = [];
     const probe = deps(capabilities(granted), appended, [], events);
@@ -235,7 +216,7 @@ describe("incremental recommendation delivery", () => {
     expect((await reconcileLearning(probe.input)).delivered).toEqual([]);
     probe.resetContext();
     expect((await reconcileLearning(probe.input)).delivered).toEqual(ids);
-    expect(appended).toHaveLength(count * 2);
+    expect(appended).toHaveLength(ids.length * 2);
   });
 
   it("redelivers a recommendation when a rewind selects a branch before its notice", async () => {

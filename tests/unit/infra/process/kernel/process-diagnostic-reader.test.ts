@@ -2,13 +2,18 @@ import { expect, test } from "bun:test"
 import { createProcessDiagnosticReader, relayProcessDiagnostic } from "../../../../../src/infra/process/kernel/process-diagnostic-reader.js"
 
 test("classifies split service markers independently for each stream", () => {
-  const records: Array<[string, string | undefined]> = []
-  const stdout = createProcessDiagnosticReader((line, record) => records.push([line, record?.payload.service]))
-  const stderr = createProcessDiagnosticReader((line, record) => records.push([line, record?.payload.service]))
-  stdout('{"payload":{"service":"process-')
+  const records: unknown[] = []
+  const stdout = createProcessDiagnosticReader((_line, record) => records.push(record))
+  const stderr = createProcessDiagnosticReader((_line, record) => records.push(record))
+  stdout('{"ts":5,"type":"log.info","payload":{"service":"process-')
   stderr('{"payload":{"service":"process-watchdog"}}\n')
-  stdout('termination"}}\nordinary "service":"process-termination"\n')
-  expect(records.map((record) => record[1])).toEqual(["process-watchdog", "process-termination", undefined])
+  stdout('termination","container":42}}\n{"payload":{"container":42}}\nordinary "service":"process-termination"\n')
+  expect(records).toStrictEqual([
+    { type: undefined, ts: undefined, payload: { service: "process-watchdog" } },
+    { type: "log.info", ts: 5, payload: { service: "process-termination", container: 42 } },
+    undefined,
+    undefined,
+  ])
 })
 
 test("keeps every complete record in a coalesced batch larger than the remainder bound", () => {
@@ -17,16 +22,9 @@ test("keeps every complete record in a coalesced batch larger than the remainder
   const records = ["process-guardian", "process-termination", "command-supervisor", "process-supervisor"]
   read(records.map((service) => JSON.stringify({ payload: { service, message: "x".repeat(2000) } })).join("\n") + "\n")
   expect(services).toEqual(records)
-  read("x".repeat(5000))
+  read('{"payload":{"service":"oversized"}}'.padEnd(5000))
   read('\n{"payload":{"service":"process-guardian"}}\n')
   expect(services.slice(-2)).toEqual([undefined, "process-guardian"])
-})
-
-test("gives each record the record it parsed, so a reader need not parse it again", () => {
-  const records: unknown[] = []
-  const read = createProcessDiagnosticReader((_line, record) => records.push(record))
-  read('{"ts":5,"type":"log.info","payload":{"service":"process-termination","container":42}}\n{"payload":{"container":42}}\nplain\n')
-  expect(records).toEqual([{ type: "log.info", ts: 5, payload: { service: "process-termination", container: 42 } }, undefined, undefined])
 })
 
 test("relays a record at the level its writer gave it, with the time its writer recorded it", () => {

@@ -76,53 +76,23 @@ describe("a key resolver", () => {
     expect(runner.commands).toEqual([]);
   });
 
-  test("runs the command a leading ! names and returns its key", async () => {
-    const runner = recordingRunner(() => Promise.resolve(captured("helper-key")));
+  test("shares one operation per helper across concurrent and later readers", async () => {
+    const pending = Promise.withResolvers<OwnedSecretResult>();
+    const runner = recordingRunner((command) => command === "home-key" ? Promise.resolve(captured("home")) : pending.promise);
     const resolve = createKeyResolver(runner.run);
 
-    const result = await resolve("!print-my-key --scope work");
-
-    expect(result && Redacted.value(result)).toBe("helper-key");
-    expect(runner.commands).toEqual(["print-my-key --scope work"]);
-  });
-
-  test("resolves one credential once, however many readers ask", async () => {
-    const runner = recordingRunner(() => Promise.resolve(captured("helper-key")));
-    const resolve = createKeyResolver(runner.run);
-
-    const first = await resolve("!print-my-key");
-    const second = await resolve("!print-my-key");
-
-    expect(first && Redacted.value(first)).toBe("helper-key");
-    expect(second && Redacted.value(second)).toBe("helper-key");
-    expect(runner.commands).toEqual(["print-my-key"]);
-  });
-
-  test("readers that arrive while the helper is running join one operation", async () => {
-    let release: (result: OwnedSecretResult) => void = () => {};
-    const pending = new Promise<OwnedSecretResult>((settle) => { release = settle; });
-    const runner = recordingRunner(() => pending);
-    const resolve = createKeyResolver(runner.run);
-
-    const both = Promise.all([resolve("!print-my-key"), resolve("!print-my-key")]);
-    release(captured("helper-key"));
+    const key = "!print-my-key --scope work";
+    const both = Promise.all([resolve(key), resolve(key)]);
+    pending.resolve(captured("helper-key"));
     const [first, second] = await both;
 
     expect(first && Redacted.value(first)).toBe("helper-key");
     expect(second && Redacted.value(second)).toBe("helper-key");
-    expect(runner.commands).toEqual(["print-my-key"]);
-  });
-
-  test("keeps each credential's operation to itself", async () => {
-    const runner = recordingRunner((command) => Promise.resolve(captured(`${command}-key`)));
-    const resolve = createKeyResolver(runner.run);
-
-    const first = await resolve("!work-key");
-    const second = await resolve("!home-key");
-
-    expect(first && Redacted.value(first)).toBe("work-key-key");
-    expect(second && Redacted.value(second)).toBe("home-key-key");
-    expect(runner.commands).toEqual(["work-key", "home-key"]);
+    const home = await resolve("!home-key");
+    expect(home && Redacted.value(home)).toBe("home");
+    const cached = await resolve(key);
+    expect(cached && Redacted.value(cached)).toBe("helper-key");
+    expect(runner.commands).toEqual(["print-my-key --scope work", "home-key"]);
   });
 
   test("reports no key when the helper could not be run at all", async () => {

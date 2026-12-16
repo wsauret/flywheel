@@ -5,10 +5,8 @@ import { join } from "node:path";
 import { acceptAgentOutput, type OutputAcceptance, type OutputAcceptContext } from "../../../../src/workflows/output-contract/accept.js";
 import { compileOutput } from "../../../../src/workflows/output-contract/compile.js";
 import {
-  canonicalizeCommandRuns,
   checkCommandCitations,
   describeCommandRunRepair,
-  isRecordedCommandRunPath,
   resolveCommandRuns,
   type CommandEvidence,
 } from "../../../../src/workflows/output-contract/evidence.js";
@@ -76,29 +74,22 @@ describe("check path probes", () => {
 });
 
 describe("one citation path", () => {
-  test("canonicalizes command-run aliases at the top level, and the canonical key wins", () => {
-    expect(canonicalizeCommandRuns({
-      summary: "Done.",
-      commands_run: [{ tool_use_id: "toolu_test", exit_code: 0, note: "ok", cmd: "x" }, { toolUseId: "keep", tool_use_id: "drop" }, "raw"],
-    })).toEqual({
-      summary: "Done.",
-      commands_run: [{ toolUseId: "toolu_test", exitCode: 0, observation: "ok", command: "x" }, { toolUseId: "keep" }, "raw"],
-    });
-  });
-
-  test("records each cited command, directory, exit code, and later file changes from the ledger, ignores the values the model sent, and reads the ledger only when a record cites a call", async () => {
+  test("resolves aliases and canonical keys from one ledger read, ignoring model-supplied execution details", async () => {
     let reads = 0;
     const read = async () => {
       reads += 1;
       return ledger;
     };
-    expect(await resolveCommandRuns({ summary: "Done." }, read)).toEqual({ payload: { summary: "Done." }, repairs: [] });
+    const output = compileOutput({});
+    const ctx = { ...context("/scratch"), readCommandEvidence: read };
+    expect((await acceptAgentOutput(output, { summary: "Done." }, ctx)).ok).toBe(true);
     expect(reads).toBe(0);
-    const resolved = await resolveCommandRuns({ summary: "Done.", commands_run: [
-      { toolUseId: "toolu_lint", exitCode: 0, cwd: "/elsewhere", observation: "2 errors" },
-      { toolUseId: "toolu_test", command: "typed", changedAfter: [], observation: "12 pass" },
-    ] }, read);
+    const resolved = await acceptAgentOutput(output, { summary: "Done.", commands_run: [
+      { tool_use_id: "toolu_lint", exit_code: 0, cwd: "/elsewhere", note: "2 errors" },
+      { toolUseId: "toolu_test", tool_use_id: "drop", cmd: "typed", changedAfter: [], observation: "12 pass" },
+    ] }, ctx);
     expect(resolved).toEqual({
+      ok: true, notes: [],
       payload: { summary: "Done.", commands_run: [
         { toolUseId: "toolu_lint", command: "bun run lint", cwd: "/repo/web", exitCode: 1, changedAfter: [], observation: "2 errors" },
         { toolUseId: "toolu_test", command: "bun test", cwd: "/repo", exitCode: 0, changedAfter: ["src/a.ts"], observation: "12 pass" },
@@ -151,15 +142,7 @@ describe("one citation path", () => {
     expect(decode(current)).toEqual(current);
   });
 
-  test("recognizes the keys that resolution records", () => {
-    expect(isRecordedCommandRunPath(["commands_run", 0, "command"])).toBe(true);
-    expect(isRecordedCommandRunPath(["commands_run", 1, "exitCode"])).toBe(true);
-    expect(isRecordedCommandRunPath(["commands_run", 0, "observation"])).toBe(false);
-    expect(isRecordedCommandRunPath(["artifacts", "commands_run", 0, "command"])).toBe(false);
-  });
-
   test("enforces commands.min with the eligible calls as the hint", async () => {
-    expect(await checkCommandCitations({ commands_run: [{ toolUseId: "toolu_lint", command: "bun run lint", exitCode: 1, observation: "2 errors" }] }, 1, readLedger)).toEqual([]);
     expect(await checkCommandCitations({}, 2, readLedger)).toEqual([
       { path: "commands_run", message: "expected at least 2 cited command runs", hint: "Eligible shell command calls: toolu_test (bun test), toolu_lint (bun run lint)" },
     ]);
@@ -171,16 +154,11 @@ describe("one citation path", () => {
     expect(await checkCommandCitations({}, 1, undefined)).toEqual([{ path: "commands_run", message: "command evidence is unavailable in this validation context" }]);
   });
 
-  test("accepts a wrong exit code, records the real one, and still refuses a list of only unknown citations under commands.min", async () => {
+  test("counts only resolved citations toward commands.min", async () => {
     const cited = compileOutput({ commands: { min: 1 } });
-    const root = temporaryDirectory("output-contract-resolution-");
-    const accepted = await acceptAgentOutput(cited, { summary: "Done.", commands_run: [{ toolUseId: "toolu_lint", exitCode: 0, observation: "2 errors" }] }, context(root));
-    expect(accepted).toEqual({
-      ok: true,
-      payload: { summary: "Done.", commands_run: [{ toolUseId: "toolu_lint", command: "bun run lint", cwd: "/repo/web", exitCode: 1, changedAfter: [], observation: "2 errors" }] },
-      repairs: [{ kind: "ignored_field", index: 0, field: "exitCode" }],
-      notes: [],
-    });
+    const root = "/scratch";
+    const accepted = await acceptAgentOutput(cited, { summary: "Done.", commands_run: [{ toolUseId: "toolu_lint", observation: "2 errors" }] }, context(root));
+    expect(accepted.ok).toBe(true);
     const refused = await acceptAgentOutput(cited, { summary: "Done.", commands_run: [
       { toolUseId: "toolu_none", observation: "ok" },
       { toolUseId: "toolu_other", observation: "ok" },
@@ -194,14 +172,18 @@ describe("one citation path", () => {
     ]);
   });
 
-  test("refuses a malformed record by its own keys and never asks for a key that resolution records", async () => {
-    const root = temporaryDirectory("output-contract-malformed-");
-    const issues = issuesOf(await acceptAgentOutput(compileOutput({}), { summary: "Done.", commands_run: [{ observation: "" }, 3] }, context(root)));
-    expect(issues.map(({ path }) => path)).toEqual(["commands_run.0.toolUseId", "commands_run.0.observation", "commands_run.1"]);
+  test("hides missing runtime keys only on top-level citation records", async () => {
+    const output = compileOutput({ fields: { artifacts: { type: "object", fields: {
+      commands_run: { type: "list", of: { type: "object", fields: { command: { type: "string" } } } },
+    } } } });
+    const issues = issuesOf(await acceptAgentOutput(output, {
+      summary: "Done.", commands_run: [{ observation: "" }, 3], artifacts: { commands_run: [{}] },
+    }, context("/scratch")));
+    expect(issues.map(({ path }) => path)).toEqual(["commands_run.0.toolUseId", "commands_run.0.observation", "commands_run.1", "artifacts.commands_run.0.command"]);
   });
 
   test("a compiled inline contract runs the citation check with its commands.min, and a file contract does not", async () => {
-    const root = temporaryDirectory("output-contract-citations-");
+    const root = "/scratch";
     expect(await compileOutput({ commands: { min: 1 } }).check({ summary: "Done." }, context(root))).toEqual([
       { path: "commands_run", message: "expected at least 1 cited command run", hint: "Eligible shell command calls: toolu_test (bun test), toolu_lint (bun run lint)" },
     ]);
@@ -223,58 +205,51 @@ describe("quote fields", () => {
     { toolUseId: "toolu_search", toolName: "search", text: "relay.ts\n*41|  return 1024 * 1024; // frames above 1 MiB" },
     { toolUseId: "toolu_bash", toolName: "bash", text: "12|status|ok\n13|status|degraded\n[exit code: 0]" },
   ];
-  const quoting = (root: string): OutputAcceptContext => ({ ...context(root), readToolResults: async () => results });
-  const accept = (quotes: readonly unknown[], root: string, ctx = quoting(root)) =>
-    acceptAgentOutput(compiled, { summary: "Done.", evidence: quotes.map((quote) => ({ claim: "A claim.", quote })) }, ctx);
+  const quotesContext = { ...context("/scratch"), readToolResults: async () => results };
+  const accept = (quotes: readonly unknown[]) =>
+    acceptAgentOutput(compiled, { summary: "Done.", evidence: quotes.map((quote) => ({ claim: "A claim.", quote })) }, quotesContext);
 
   test("verifies a quote that occurs in a tool result, across read gutters and whitespace, and names that result", async () => {
-    const root = temporaryDirectory("output-contract-quotes-");
     const accepted = await accept([
       "export function relayLimit() {\n  return 1024 * 1024;",
       "41|  return   1024 * 1024; // frames above 1 MiB close with 1009",
-      "status|degraded",
       // A bash result keeps the digits and pipes that it printed.
       "12|status|ok\n13|status|degraded",
-    ], root);
+    ]);
     expect(accepted.ok).toBe(true);
     expect(accepted.payload?.evidence).toEqual([
       { claim: "A claim.", quote: { quote: "export function relayLimit() {\n  return 1024 * 1024;", verified: true, toolUseId: "toolu_read", toolName: "read" } },
       { claim: "A claim.", quote: { quote: "41|  return   1024 * 1024; // frames above 1 MiB close with 1009", verified: true, toolUseId: "toolu_read", toolName: "read" } },
-      { claim: "A claim.", quote: { quote: "status|degraded", verified: true, toolUseId: "toolu_bash", toolName: "bash" } },
       { claim: "A claim.", quote: { quote: "12|status|ok\n13|status|degraded", verified: true, toolUseId: "toolu_bash", toolName: "bash" } },
     ]);
   });
 
   test("refuses each quote that no tool result holds, a short one, and one that only a stripped gutter of another tool would match, with a located issue", async () => {
-    const root = temporaryDirectory("output-contract-quotes-");
     const refused = await accept([
       "return 2048 * 1024; // frames above 2 MiB",
       "1009",
       "ok\nstatus|degraded",
-      "Relay limit",
       // A gutter that the model added matches no bash result.
       "99|[exit code: 0]",
-    ], root);
+    ]);
     expect(issuesOf(refused).map(({ path, message }) => [path, message])).toEqual([
       ["evidence.0.quote", "quote occurs in no completed tool result of the submitting agent's own conversation"],
       ["evidence.1.quote", "quote holds 4 characters after whitespace is collapsed; quote at least 8"],
       ["evidence.2.quote", "quote occurs in no completed tool result of the submitting agent's own conversation"],
       ["evidence.3.quote", "quote occurs in no completed tool result of the submitting agent's own conversation"],
-      ["evidence.4.quote", "quote occurs in no completed tool result of the submitting agent's own conversation"],
     ]);
     expect(refused.payload?.evidence).toContainEqual({ claim: "A claim.", quote: { quote: "1009", verified: false, reason: "holds 4 characters after whitespace is collapsed; quote at least 8" } });
   });
 
   test("reads an empty optional quote as absent, not as an unverified quote", async () => {
     const optional = compileOutput({ fields: { proof: { type: "quote", optional: true } } });
-    const accepted = await acceptAgentOutput(optional, { summary: "Done.", proof: "  " }, quoting(temporaryDirectory("output-contract-quotes-")));
+    const accepted = await acceptAgentOutput(optional, { summary: "Done.", proof: "  " }, quotesContext);
     expect(accepted.ok).toBe(true);
     expect(accepted.payload).toEqual({ summary: "Done." });
   });
 
   test("ignores a verification that the model sent and checks the text again", async () => {
-    const root = temporaryDirectory("output-contract-quotes-");
-    const refused = await accept([{ quote: "text that no tool printed", verified: true, toolUseId: "toolu_read", toolName: "read" }], root);
+    const refused = await accept([{ quote: "text that no tool printed", verified: true, toolUseId: "toolu_read", toolName: "read" }]);
     expect(issuesOf(refused).map(({ path }) => path)).toEqual(["evidence.0.quote"]);
     expect(refused.payload?.evidence).toEqual([{ claim: "A claim.", quote: { quote: "text that no tool printed", verified: false, reason: "occurs in no completed tool result of the submitting agent's own conversation" } }]);
   });

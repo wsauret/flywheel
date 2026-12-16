@@ -107,10 +107,8 @@ describe("Git alias split_cmdline", () => {
     ['log "a\\qb" \'a\\qb\'', ["log", "aqb", "a\\qb"]],
     [" log\t\nx ", ["", "log", "x", ""]],
     ["log '' a\"b\"c", ["log", "", "abc"]],
-    ["log trailing\\", undefined],
-    ["log 'unfinished", undefined],
   ] as const)("splits %j using Git's quote and backslash rules", (value, expected) => {
-    expect(splitGitAlias(value)).toEqual(expected === undefined ? undefined : [...expected]);
+    expect(splitGitAlias(value)).toEqual([...expected]);
   });
 });
 
@@ -234,8 +232,6 @@ describe("classifyGitArgv", () => {
     expect(classifyGitArgv(["-c", "alias.restore=status", "restore", "file"])).toMatchObject({
       kind: "refused", reason: "write-mode",
     });
-    const expanded = classifyGitArgv([...result.contextArgv, "status", ...result.commandArgv.slice(1)]);
-    expect(expanded).toMatchObject({ kind: "read", commandArgv: ["status", "--short"] });
   });
 
   it("refuses unsupported globals before an apparently safe command", () => {

@@ -5,9 +5,10 @@ import manifest from "../../../vscode/package.json"
 import { publishedCommands } from "../../helpers/command-catalog.js"
 import { HOST_ACTION_NAMES } from "../../../src/protocol/client/host/host-action-names.js"
 
+const titles = new Map(manifest.contributes.commands.map((command) => [command.command, command.title]))
+
 test("each editor palette command that is a catalog command carries the catalog name", () => {
   const catalog = new Map(publishedCommands().map((command) => [command.id, command.title]))
-  const titles = new Map(manifest.contributes.commands.map((command) => [command.command, command.title]))
   for (const [command, id] of Object.entries(CATALOG_PALETTE_COMMANDS)) {
     const name = catalog.get(id)
     expect(name, `${command} runs ${id}, which the catalog does not publish`).toBeDefined()
@@ -16,7 +17,6 @@ test("each editor palette command that is a catalog command carries the catalog 
 })
 
 test("each editor palette command that is also a command menu action carries the menu's name", () => {
-  const titles = new Map(manifest.contributes.commands.map((command) => [command.command, command.title]))
   for (const [command, name] of Object.entries(HOST_ACTION_NAMES)) expect(titles.get(command)).toBe(`Flywheel: ${name}`)
 })
 
