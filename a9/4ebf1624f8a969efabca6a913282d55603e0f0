@@ -1,0 +1,28 @@
+src/orchestration/agent-runtime/llm/image-ids.ts
+  h_4b47e9e4a8b456 63-66,68-71,74,76,78,80-88,95
+src/orchestration/agent-runtime/loop/turn/assistant-turn-attempt.ts
+  h_4b47e9e4a8b456 20,105-108,266
+src/orchestration/agent-runtime/loop/turn/request-preparation.ts
+  h_4b47e9e4a8b456 15-16,72-83,95-96,118,187
+src/orchestration/agent-runtime/tools/read/forwarded-images.ts
+  h_4b47e9e4a8b456 9,36-37,50,57-59
+src/orchestration/agent-runtime/tools/types.ts
+  h_4b47e9e4a8b456 465
+tests/unit/orchestration/agent-runtime/llm/history/image-limit.test.ts
+  h_4b47e9e4a8b456 15,146,156,163,166,169-177
+tests/unit/orchestration/agent-runtime/llm/image-ids.test.ts
+  h_4b47e9e4a8b456 3,6,38,41-45,47-57
+tests/unit/orchestration/agent-runtime/loop/agent-loop-request-surface.test.ts
+  h_4b47e9e4a8b456 7-10,21,303,305-311,319-322,324-329,331-332,336,378-379,408-411
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a94ebf1624f8a969efabca6a913282d55603e0f0",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
