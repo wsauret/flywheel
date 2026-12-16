@@ -1,0 +1,14 @@
+webview/src/styles/base.css
+  h_4b47e9e4a8b456 39-48
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "09be9aef64fbcc5f00793c8722e8fb061985bb55",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
