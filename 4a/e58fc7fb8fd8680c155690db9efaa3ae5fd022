@@ -1,0 +1,18 @@
+scripts/uat/harness.ts
+  h_4b47e9e4a8b456 3,13,53
+tests/integration/scripts/uat/harness.test.ts
+  h_4b47e9e4a8b456 5,37
+tests/unit/scripts/uat/harness.test.ts
+  h_4b47e9e4a8b456 5,51,64
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "4ae58fc7fb8fd8680c155690db9efaa3ae5fd022",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
