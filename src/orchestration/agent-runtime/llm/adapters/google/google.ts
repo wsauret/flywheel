@@ -29,6 +29,7 @@ import { providerRequestHeaders } from "../../../../../infra/providers/llm/provi
 import type { ModelInfo, ReasoningEffort } from "../../../../../infra/providers/llm/models/models.js";
 import { ContentRefusedError, LlmStreamError, OutputLengthExceededError } from "../../errors.js";
 import { classifyGoogleError } from "./google-errors.js";
+import { GoogleFunctionCalls } from "./google-function-calls.js";
 import { GOOGLE_CACHE_RATES } from "../../provider-description.js";
 import { geminiThinkingConfigMode } from "../../../../../infra/providers/llm/models/model-compat.js";
 import { normalizeProviderAttemptFailure } from "../../stream/provider-failure.js";
@@ -74,8 +75,7 @@ async function createGoogleClientOverrides(apiKey: Redacted.Redacted<string>, ve
   };
 }
 
-/** The two access providers this adapter serves; they differ only in the
- *  endpoint the SDK targets and the identity stamped on the stream. */
+/** Only the Vertex SDK accepts streamed function arguments. */
 type GoogleAccessProvider = "google_api" | "google_vertex";
 
 export async function createGoogleAdapter(
@@ -124,7 +124,10 @@ export async function createGoogleAdapter(
         const systemPrompt = renderSystemPrompt(options.systemPrompt);
         // Tool choice is cross-provider via `options.toolChoice`; converted to
         // Google's `toolConfig.functionCallingConfig` shape.
-        const toolChoice = buildGoogleToolConfig(options.toolChoice);
+        const toolConfig = buildGoogleToolConfig(options.toolChoice);
+        const streamArguments = accessProvider === "google_vertex" && options.tools.length > 0 && options.toolChoice !== "none"
+          && Number(/^gemini-(\d+)/i.exec(modelId)?.[1]) >= 3 && !/^gemini-3\.1-flash-lite\b/i.test(modelId)
+          && !options.tools.some((tool) => hasAmbiguousPaths(tool.input_schema));
 
         // `abortSignal` is added inside the attempt so its lifetime is explicit.
         const baseConfig: GenerateContentConfig = {
@@ -132,8 +135,12 @@ export async function createGoogleAdapter(
           ...(systemPrompt ? { systemInstruction: sanitizeSurrogates(systemPrompt) } : {}),
           ...(options.tools.length > 0 ? { tools: convertTools(options.tools, adapter.toolPresentation) } : {}),
           ...(typeof googleOpts?.temperature === "number" ? { temperature: googleOpts.temperature } : {}),
-          ...(toolChoice ? { toolConfig: toolChoice } : {}),
+          ...(toolConfig ? { toolConfig } : {}),
         };
+        if (streamArguments) {
+          baseConfig.automaticFunctionCalling = { disable: true };
+          baseConfig.toolConfig = { functionCallingConfig: { ...toolConfig?.functionCallingConfig, streamFunctionCallArguments: true } };
+        }
         yield* withStreamAttempt<ProviderStreamEvent>(async function* (attempt) {
           const runId = crypto.randomUUID();
           const effort = clampEffort(requestedReasoning, info.reasoningEfforts?.includes("xhigh") === true);
@@ -144,9 +151,7 @@ export async function createGoogleAdapter(
           }
           const request: GenerateContentParameters = { model: modelId, contents, config };
 
-          // Gemini composes a functionCall silently and sends it whole, so a long
-          // silence is the model writing a large call, not a dead connection
-          // (ARCH-PROVIDERS-093).
+          // Gemini can still compose a call silently and send it whole (ARCH-PROVIDERS-093).
           const streamLiveness = attempt.armLiveness({ label: "llm-google", provider: "Google", telemetry: options.telemetry, idleTimeoutMs: STREAM_IDLE_TIMEOUT_PATIENT_MS });
           // `final` marks usage read from the chunk that ended the response; earlier usage is a lower bound.
           let usage: { input: number; output: number; cacheRead: number; reasoning: number; contextInput: number | undefined; final: boolean } | undefined;
@@ -166,13 +171,7 @@ export async function createGoogleAdapter(
             // A blocked prompt returns no candidate, so no finish reason; the
             // block is the provider's statement about the request content.
             let promptBlock: GoogleTerminalState["promptBlock"];
-            let sawToolCall = false;
-            // Gemini occasionally repeats a functionCall id across parallel calls
-            // in one turn; a duplicate would collide the tool results and one
-            // requested operation would silently never dispatch (the loop's
-            // submittedIds guard drops it). Regenerate on collision (pi
-            // `google-generative-ai.ts:185-191`).
-            const seenToolCallIds = new Set<string>();
+            const calls = new GoogleFunctionCalls(options.tools, (name) => `${name}_${Date.now()}_${++toolCallCounter}`);
             let thinkingBuffer = "";
             let thinkingActive = false;
             let textRunOrdinal = 0;
@@ -286,25 +285,7 @@ export async function createGoogleAdapter(
                 if (part.functionCall) {
                   yield* flushThinking();
                   yield* closeTextRun();
-                  sawToolCall = true;
-                  const wireId = part.functionCall.id;
-                  const id = !wireId || seenToolCallIds.has(wireId)
-                    ? `${part.functionCall.name}_${Date.now()}_${++toolCallCounter}`
-                    : wireId;
-                  seenToolCallIds.add(id);
-                  const input = part.functionCall.args ?? {};
-                  yield { kind: "tool_input_start", toolUseId: id, name: part.functionCall.name || "" };
-                  yield { kind: "tool_input_delta", toolUseId: id, partialJson: JSON.stringify(input) };
-                  yield {
-                    kind: "tool_use",
-                    toolCall: {
-                      id,
-                      name: part.functionCall.name || "",
-                      input,
-                      // Gemini 3 thinking-replay: preserve thoughtSignature on functionCall parts.
-                      ...(part.thoughtSignature ? { thoughtSignature: part.thoughtSignature } : {}),
-                    },
-                  };
+                  yield* calls.accept(part.functionCall, part.thoughtSignature);
                   currentTextSignature = undefined;
                 }
               }
@@ -362,7 +343,8 @@ export async function createGoogleAdapter(
             yield* closeTextRun();
             const finalUsage = usageEvent();
             if (finalUsage) yield finalUsage;
-            const stopReason = resolveGoogleStopReason({ finishReason: rawFinishReason, promptBlock, sawToolCall });
+            const stopReason = resolveGoogleStopReason({ finishReason: rawFinishReason, promptBlock, sawToolCall: calls.hasCalls });
+            if (stopReason !== "content_filter") calls.checkComplete();
             yield {
               kind: "done",
               stopReason,
@@ -493,6 +475,14 @@ function buildGoogleToolConfig(
   if (toolChoice === "any") return { functionCallingConfig: { mode: FunctionCallingConfigMode.ANY } };
   if (toolChoice === "none") return { functionCallingConfig: { mode: FunctionCallingConfigMode.NONE } };
   return { functionCallingConfig: { mode: FunctionCallingConfigMode.ANY, allowedFunctionNames: [toolChoice.name] } };
+}
+
+// Vertex spells both a literal "a.b" property and a nested a -> b value as $.a.b.
+function hasAmbiguousPaths(schema: unknown): boolean {
+  if (Array.isArray(schema)) return schema.some(hasAmbiguousPaths);
+  if (!isUnknownFields(schema)) return false;
+  if (isUnknownFields(schema.properties) && Object.keys(schema.properties).some((key) => !key || /[.[\]{}]/.test(key))) return true;
+  return Object.values(schema).some(hasAmbiguousPaths);
 }
 
 function convertTools(tools: StreamOptions["tools"], presentation: ToolPresentation): Tool[] | undefined {

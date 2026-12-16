@@ -1,8 +1,7 @@
 /**
  * Google adapter failure signals and tool-result assembly.
  *
- * No live Google key is available, so every behavior here is proven against
- * synthetic stream fixtures with the pi port source cited per case:
+ * Stream fixtures cover Vertex argument fragments and the original adapter cases:
  * duplicate functionCall id regeneration (`google-generative-ai.ts:185-191`),
  * missing finish reason (`:266-268`), error-class finish reasons (`:269-274`),
  * a prompt block (`promptFeedback.blockReason` with no candidates, per the
@@ -18,7 +17,7 @@ import { GenerateContentResponse } from "@google/genai";
 import type { ModelInfo } from "../../../../../../../src/infra/providers/llm/models/models.js";
 import { toGoogleGenerativeAiRequest } from "../../../../../../../src/orchestration/agent-runtime/llm/conversions/google-generative-ai.js";
 import { createGoogleAdapter } from "../../../../../../../src/orchestration/agent-runtime/llm/adapters/google/google.js";
-import type { LLMClient, ProviderStreamEvent } from "../../../../../../../src/orchestration/agent-runtime/llm/types.js";
+import type { LLMClient, ProviderStreamEvent, StreamOptions } from "../../../../../../../src/orchestration/agent-runtime/llm/types.js";
 import type { ConversationMessage } from "../../../../../../../src/infra/providers/llm/conversation/conversation-message.js";
 import { isFailoverFailure, ProviderAttemptFailure } from "../../../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
 import { ContentRefusedError } from "../../../../../../../src/orchestration/agent-runtime/llm/errors.js";
@@ -77,17 +76,18 @@ class TestApiError extends Error {
   }
 }
 
-function createTestGoogleAdapter(): Promise<LLMClient> {
-  return createGoogleAdapter(Redacted.make("test-key"), "gemini-3-pro", MODEL_INFO, { client: fakeGoogleClient });
+function createTestGoogleAdapter(vertexProject?: string): Promise<LLMClient> {
+  return createGoogleAdapter(Redacted.make("test-key"), "gemini-3-pro", MODEL_INFO, { client: fakeGoogleClient, vertexProject });
 }
 
-async function collectWithError(client: LLMClient): Promise<{ events: ProviderStreamEvent[]; error: Error | undefined }> {
+async function collectWithError(client: LLMClient, options?: Partial<StreamOptions>): Promise<{ events: ProviderStreamEvent[]; error: Error | undefined }> {
   const events: ProviderStreamEvent[] = [];
   try {
     for await (const event of client.streamWithTools({
       messages: [{ kind: "user", content: "hi" }],
       tools: [],
       systemPrompt: stableSystemPrompt("sys"),
+      ...options,
     })) {
       events.push(event);
     }
@@ -99,6 +99,11 @@ async function collectWithError(client: LLMClient): Promise<{ events: ProviderSt
 }
 
 const USAGE = { promptTokenCount: 100, candidatesTokenCount: 10, thoughtsTokenCount: 0 };
+const RECORD = { name: "record", description: "Record data.", input_schema: { type: "object" } };
+
+function callFrame(functionCall: UnknownRecord, thoughtSignature?: string) {
+  return { candidates: [{ content: { parts: [{ functionCall, thoughtSignature }] } }] };
+}
 
 it("Google settles dispatch before SDK invocation and rejection prevents invocation", async () => {
   invocationOrder = [];
@@ -203,8 +208,170 @@ describe("Google failure signals", () => {
     beforeChunk = undefined;
   });
 
-  // Gemini composes a functionCall silently and sends it whole, so a minute of silence before a large call is the
-  // model writing, not a dead connection (ARCH-PROVIDERS-093).
+  it("requests streamed arguments only for compatible Vertex tools on the selected wire model", async () => {
+    streamChunks = [{ candidates: [{ finishReason: "STOP" }] }];
+    const vertex = await createTestGoogleAdapter("123");
+    const api = await createTestGoogleAdapter();
+    const config = async (client: LLMClient, options: Partial<StreamOptions> = {}) => {
+      const { error } = await collectWithError(client, { tools: [RECORD], ...options });
+      expect(error).toBeUndefined();
+      return lastRequest?.config;
+    };
+    expect(await config(vertex)).toMatchObject({
+      automaticFunctionCalling: { disable: true },
+      toolConfig: { functionCallingConfig: { streamFunctionCallArguments: true } },
+    });
+    expect(await config(vertex, { model: "gemini-4-carbon", toolChoice: { type: "tool", name: "record" } })).toMatchObject({
+      toolConfig: { functionCallingConfig: { streamFunctionCallArguments: true, mode: "ANY", allowedFunctionNames: ["record"] } },
+    });
+    expect(await config(api)).not.toHaveProperty("toolConfig");
+    expect(await config(vertex, { tools: [] })).not.toHaveProperty("toolConfig");
+    expect(await config(vertex, { toolChoice: "none" })).toHaveProperty("toolConfig", { functionCallingConfig: { mode: "NONE" } });
+    for (const model of ["gemini-2.5-flash", "gemini-3.1-flash-lite-preview", "gemma-4"]) {
+      expect(await config(vertex, { model })).not.toHaveProperty("toolConfig");
+    }
+    const dotted = { type: "object", properties: { rows: { type: "array", items: { properties: { "a.b": { type: "string" } } } } } };
+    expect(await config(vertex, { tools: [{ ...RECORD, input_schema: dotted }] })).not.toHaveProperty("toolConfig");
+  });
+
+  it("previews each Vertex fragment before the next frame and completes each signed or parallel call only once", async () => {
+    const first = "line\n\"λ\\".repeat(4000);
+    const more = { willContinue: true };
+    streamChunks = [
+      callFrame({ id: "dup", name: "record", ...more }, "sig"),
+      callFrame({ partialArgs: [{ jsonPath: "$.memo", stringValue: first, ...more }], ...more }),
+      callFrame({ partialArgs: [{ jsonPath: "$.memo", stringValue: "end", ...more }], ...more }),
+      callFrame({ partialArgs: [{ jsonPath: "$.memo" }, { jsonPath: "$.rows[0].count", numberValue: 0 }, { jsonPath: "$.rows[0].flag", boolValue: false }], ...more }),
+      callFrame({ partialArgs: [{ jsonPath: "$.rows[0]{}" }, { jsonPath: "$.rows[1]{}" }, { jsonPath: "$.tags[0]", stringValue: "" }], ...more }),
+      callFrame({ partialArgs: [{ jsonPath: "$.tags[]" }, { jsonPath: "$.other", nullValue: null }, { jsonPath: "$.list[]" }] }),
+      callFrame({ id: "dup", name: "record", partialArgs: [{ jsonPath: "$.x-y", stringValue: "b", ...more }], ...more }),
+      callFrame({ partialArgs: [{ jsonPath: "$.x-y", stringValue: "" }], ...more }),
+      callFrame({}),
+      { candidates: [{ finishReason: "STOP" }], usageMetadata: USAGE },
+    ];
+    const client = await createTestGoogleAdapter("123");
+    const starts: string[] = [];
+    const previews = new Map<string, string>();
+    const completed = [];
+    let frame = 0;
+    beforeChunk = (index) => {
+      frame = index;
+      if (index === 1) expect(starts).toEqual(["dup"]);
+      if (index === 2) expect(previews.get("dup")).toContain("line\\n");
+      if (index === 3) expect(previews.get("dup")).toEndWith("end");
+    };
+    for await (const event of client.streamWithTools({ messages: [{ kind: "user", content: "hi" }], tools: [RECORD], systemPrompt: stableSystemPrompt("sys") })) {
+      if (event.kind === "tool_input_start") starts.push(event.toolUseId);
+      if (event.kind === "tool_input_delta") {
+        previews.set(event.toolUseId, (previews.get(event.toolUseId) ?? "") + event.partialJson);
+      }
+      if (event.kind === "tool_use") {
+        completed.push({ frame, ...event.toolCall });
+        expect(JSON.parse(previews.get(event.toolCall.id) ?? "")).toEqual(event.toolCall.input);
+      }
+    }
+    expect(completed).toEqual([
+      { frame: 5, id: "dup", name: "record", thoughtSignature: "sig", input: { memo: `${first}end`, rows: [{ count: 0, flag: false }, {}], tags: [""], other: null, list: [] } },
+      { frame: 8, id: expect.any(String), name: "record", input: { "x-y": "b" } },
+    ]);
+    expect(starts).toEqual(completed.map((call) => call.id));
+    expect(new Set(starts).size).toBe(2);
+  });
+
+  it("keeps punctuation in map keys distinct from paths through nested objects", async () => {
+    const input_schema = { type: "object", properties: {
+      files: { type: "object", additionalProperties: { type: "string" } },
+      rows: { type: "array", items: { type: "object", additionalProperties: { type: "number" } } },
+    } };
+    streamChunks = [
+      callFrame({ name: "record", willContinue: true }),
+      callFrame({ partialArgs: [{ jsonPath: "$.files.src/lib.ts", stringValue: "first\n", willContinue: true }], willContinue: true }),
+      callFrame({ partialArgs: [{ jsonPath: "$.files.src/lib.ts", stringValue: "last" }], willContinue: true }),
+      callFrame({ partialArgs: [{ jsonPath: "$.files{}" }, { jsonPath: "$.rows[0].cache.hits", numberValue: 1 }], willContinue: true }),
+      callFrame({}),
+      { candidates: [{ finishReason: "STOP" }] },
+    ];
+    const { events, error } = await collectWithError(await createTestGoogleAdapter("123"), { tools: [{ ...RECORD, input_schema }] });
+    expect(error).toBeUndefined();
+    expect(events.flatMap((event) => event.kind === "tool_use" ? [event.toolCall.input] : [])).toEqual([
+      { files: { "src/lib.ts": "first\nlast" }, rows: [{ "cache.hits": 1 }] },
+    ]);
+    const deltas = events.filter((event) => event.kind === "tool_input_delta");
+    expect(deltas.map((event) => event.generationText ?? event.partialJson).join("")).toBe("first\nlast1");
+  });
+
+  it("keeps complete and zero-argument calls on Vertex and treats streamed property names as data", async () => {
+    streamChunks = [
+      callFrame({ name: "record", args: { value: true } }),
+      callFrame({ name: "record" }),
+      callFrame({ name: "record", partialArgs: [{ jsonPath: "$.__proto__.value", numberValue: 1 }], willContinue: false }, "sig"),
+      { candidates: [{ finishReason: "STOP" }] },
+    ];
+    const { events, error } = await collectWithError(await createTestGoogleAdapter("123"), { tools: [RECORD] });
+    expect(error).toBeUndefined();
+    const calls = events.flatMap((event) => event.kind === "tool_use" ? [event.toolCall] : []);
+    expect(calls.map((call) => call.input)).toEqual([{ value: true }, {}, { ["__proto__"]: { value: 1 } }]);
+    expect(calls[2]?.thoughtSignature).toBe("sig");
+    expect(events.at(-1)).toMatchObject({ kind: "done", stopReason: "tool_use" });
+  });
+
+  it.each([
+    { name: "output cap", reason: "MAX_TOKENS", tail: [], failure: "OutputOverflowFailure" },
+    { name: "unclosed call", reason: "STOP", tail: [], failure: "TransientNetworkFailure" },
+    { name: "unclosed string", reason: "STOP", tail: [callFrame({})], failure: "TransientNetworkFailure" },
+    { name: "changed path", reason: "STOP", tail: [callFrame({ partialArgs: [{ jsonPath: "$.other", numberValue: 1 }] })], failure: "TransientNetworkFailure" },
+  ])("never dispatches an unfinished string: $name", async ({ reason, tail, failure }) => {
+    streamChunks = [
+      callFrame({ name: "record", partialArgs: [{ jsonPath: "$.memo", stringValue: "partial", willContinue: true }], willContinue: true }),
+      ...tail,
+      { candidates: [{ finishReason: reason }], usageMetadata: USAGE },
+    ];
+    const { events, error } = await collectWithError(await createTestGoogleAdapter("123"), { tools: [RECORD] });
+    expect(events.some((event) => event.kind === "tool_use" || event.kind === "done")).toBe(false);
+    expect(events.filter((event) => event.kind === "usage")).toEqual([expect.objectContaining({ final: true })]);
+    expect(error).toMatchObject({ failure: { _tag: failure } });
+  });
+
+  it("keeps lower-bound usage but never dispatches a call interrupted between fields", async () => {
+    streamChunks = [{ ...callFrame({ name: "record", partialArgs: [{ jsonPath: "$.memo", stringValue: "complete" }], willContinue: true }), usageMetadata: USAGE }];
+    streamError = new Error("socket hang up");
+    const { events, error } = await collectWithError(await createTestGoogleAdapter("123"), { tools: [RECORD] });
+    expect(events.some((event) => event.kind === "tool_use" || event.kind === "done")).toBe(false);
+    expect(events.filter((event) => event.kind === "usage")).toEqual([expect.objectContaining({ final: false })]);
+    expect(error).toMatchObject({ failure: { _tag: "TransientNetworkFailure" } });
+  });
+
+  it.each([
+    { name: "skipped array index", partialArgs: [{ jsonPath: "$.items[1]", boolValue: true }] },
+    { name: "duplicate key", partialArgs: [{ jsonPath: "$.memo", boolValue: true }, { jsonPath: "$.memo", boolValue: false }] },
+    { name: "mismatched marker", partialArgs: [{ jsonPath: "$.items[0]", numberValue: 2 }, { jsonPath: "$.items{}" }] },
+  ])("rejects malformed paths instead of inventing or replacing values: $name", async ({ partialArgs }) => {
+    streamChunks = [callFrame({ name: "record", partialArgs }), { candidates: [{ finishReason: "STOP" }] }];
+    const { events, error } = await collectWithError(await createTestGoogleAdapter("123"), { tools: [RECORD] });
+    expect(events.some((event) => event.kind === "tool_use" || event.kind === "done")).toBe(false);
+    expect(error).toMatchObject({ failure: { _tag: "TransientNetworkFailure" } });
+  });
+
+  it("counts Vertex argument frames as progress when composition exceeds the idle deadline", async () => {
+    streamChunks = [
+      callFrame({ name: "record", willContinue: true }),
+      callFrame({ partialArgs: [{ jsonPath: "$.memo", stringValue: "a", willContinue: true }], willContinue: true }),
+      callFrame({ partialArgs: [{ jsonPath: "$.memo", stringValue: "b", willContinue: true }], willContinue: true }),
+      callFrame({ partialArgs: [{ jsonPath: "$.memo", stringValue: "c" }] }),
+      { candidates: [{ finishReason: "STOP" }] },
+    ];
+    beforeChunk = (index) => { if (index > 0) jest.advanceTimersByTime(120_000); };
+    jest.useFakeTimers();
+    try {
+      const { events, error } = await collectWithError(await createTestGoogleAdapter("123"), { tools: [RECORD] });
+      expect(error).toBeUndefined();
+      expect(events.flatMap((event) => event.kind === "tool_use" ? [event.toolCall.input] : [])).toEqual([{ memo: "abc" }]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  // A route without streamed arguments still gets the patient deadline (ARCH-PROVIDERS-093).
   it("waits through a long silence while Gemini composes a large functionCall", async () => {
     streamChunks = [
       { candidates: [{ content: { parts: [{ text: "Writing the handoff." }] } }] },
