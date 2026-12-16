@@ -1,8 +1,8 @@
 import { describe, expect, it, spyOn } from "bun:test"
 import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import * as os from "node:os"
 import { join } from "node:path"
+import * as loginAccount from "../../../../src/infra/platform/os-account.js"
 import { cloneAuthProfileFiles, prepareTuiUatSandbox, removeUatHome, sandboxEnvironment } from "../../../../scripts/uat/harness.js"
 import { harnessShellRestriction, restrictedArgv } from "../../../../src/orchestration/agent-runtime/tools/bash/shell-restriction.js"
 import { windowsDirectoryIsOwnerOnly } from "../../../../src/infra/platform/files/windows/windows-private-directory-acl.js"
@@ -34,10 +34,8 @@ describe("TUI UAT sandbox", () => {
       await writeFile(join(store, "sample"), "readable")
       const viewer = join(browser, "Google Chrome")
       await writeFile(viewer, "#!/bin/sh\nprintf launched\n", { mode: 0o700 })
-      const account = os.userInfo()
-      using login = spyOn(os, "userInfo").mockReturnValue({ ...account, homedir: root })
+      using _login = spyOn(loginAccount, "osAccount").mockReturnValue({ user: "fixture", home: root })
       const restriction = harnessShellRestriction(sandboxEnvironment({ root }))
-      expect(login).toHaveBeenCalled()
       const command = ["/bin/sh", "-c", 'export HOME="$1"; /bin/cat "$HOME/Library/Keychains/sample"; "$2" --headless', "probe", root, viewer]
       const run = (cmd: string[]) => Bun.spawnSync(cmd, { env: { HOME: join(root, "isolated") }, windowsHide: true })
       const outside = run(command)

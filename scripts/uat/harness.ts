@@ -1,6 +1,6 @@
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
-import { homedir, userInfo } from "node:os"
+import { homedir } from "node:os"
 import { fileURLToPath } from "node:url"
 import { existsSync, realpathSync, utimesSync } from "node:fs"
 import { createHash } from "node:crypto"
@@ -10,6 +10,7 @@ import { RELEASE_HARNESS_ENVIRONMENT } from "../../tests/helpers/real-process-fi
 import { AuthProfileManager, type AuthProfileManagerOptions } from "../../src/orchestration/auth/auth-profile-manager.js"
 import { openContainedDirectory, openExistingContainedDirectory } from "../../src/infra/platform/files/descriptor-directory.js"
 import { authDir, requireAuthProfileName } from "../../src/infra/platform/files/paths.js"
+import { osAccount } from "../../src/infra/platform/os-account.js"
 import { resolveInstalledBinary } from "./installed-binary.js"
 import { attachApp, INSTALLED_LAUNCH_EXCLUDED_ENV, killTmuxSession, launchApp, PanePollError, startSessionReaper, type PollOutcome, type TmuxApp } from "./tmux-driver.js"
 import { writeClaudeLoginReferences } from "../../src/orchestration/modules/provider-claude-agent-sdk/login/cli-login.js"
@@ -49,7 +50,7 @@ export interface TuiUatSandbox {
  *  starts Google Chrome either, whose start without a login keychain offers to
  *  reset it; a browser check belongs to the driver outside the sandbox. */
 function acceptanceShellRules(): string {
-  const keychains = join(realpathSync(userInfo().homedir), "Library", "Keychains")
+  const keychains = join(realpathSync(osAccount().home), "Library", "Keychains")
   const services = ["com.apple.SecurityServer", "com.apple.securityd.xpc", "com.apple.securityd.general", "com.apple.security.agent", "com.apple.security.kcsharing"]
   // One line, so the value crosses the tmux launch line unchanged.
   return [
