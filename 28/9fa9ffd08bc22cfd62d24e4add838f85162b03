@@ -1,0 +1,24 @@
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 147,159
+src/infra/definitions/agent-assets/session-notes.ts
+  h_4b47e9e4a8b456 36-39
+src/infra/substrate/output/tools/displays/session-note.ts
+  h_4b47e9e4a8b456 7,76-82,91
+tests/unit/infra/substrate/output/parser-tools.test.ts
+  h_4b47e9e4a8b456 31
+tests/unit/infra/substrate/output/tools/tool-contracts-registry.test.ts
+  h_4b47e9e4a8b456 10,156-162,173-174
+tests/unit/orchestration/agent-runtime/session-notes-prompts.test.ts
+  h_4b47e9e4a8b456 102-103
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "289fa9ffd08bc22cfd62d24e4add838f85162b03",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
