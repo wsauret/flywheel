@@ -14,8 +14,10 @@ import { errorDetail } from "./error-message.js"
 import { redactSecrets } from "../redact-secrets.js"
 
 /** One JSONL diagnostics record. Not durable state: the retention sweep
- *  deletes these files, and no behavioral path reads them. `Log` rows share
- *  this shape as `log.<level>` records. */
+ *  deletes these files, and no behavioral path reads them. Only diagnostics
+ *  read one back: a recurring condition's summary (`recurring-condition.ts`)
+ *  reads its own last record to count the repeats across launches. `Log`
+ *  rows share this shape as `log.<level>` records. */
 export interface DebugLogRecord {
   ts: number
   sessionId?: string
@@ -112,7 +114,7 @@ interface LogFileWriter {
 }
 
 /** The launch timestamp a file name starts with. */
-function launchStamp(date: Date): string {
+export function launchStamp(date: Date): string {
   return date.toISOString().replace(/[:.]/g, "")
 }
 

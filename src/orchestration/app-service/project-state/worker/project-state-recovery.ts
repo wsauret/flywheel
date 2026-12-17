@@ -1,14 +1,16 @@
 import type { ProjectDirectories } from "../../../../infra/platform/files/directory-authorities.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
-import { readCapturedFacts, type AsyncEventStateReadSurface, type AsyncEventWriter } from "../../../../infra/substrate/store/event-store-types.js"
+import { isSessionHistoryFailure, readCapturedFacts, type AsyncEventStateReadSurface, type AsyncEventWriter } from "../../../../infra/substrate/store/event-store-types.js"
 import { parseProjectionFact } from "../../../../infra/substrate/projection/event-projection.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { authDir } from "../../../../infra/platform/files/paths.js"
-import { containSessionReads } from "../../../../infra/substrate/session-read-containment.js"
+import { summarizeSessionHistoryFailures, type SessionHistoryFailure } from "../../../../infra/substrate/session-history-failure-summary.js"
+import { recordRecurringCondition } from "../../../../infra/diagnostics/recurring-condition.js"
 import { createSessionUsageSettlement, recoverSessionUsageSettlements, USAGE_SETTLEMENT_IN_FLIGHT_KIND } from "../../../session/history/usage-settlement.js"
 import { createHeadlessUsageAuthorityOwner } from "../../auth/headless/headless-usage-authority.js"
 import { recoverSessionHistory, workflowRunReader } from "../../../module-contract/module-catalog.js"
 import { installedChildSessionHistory } from "../../../session/control/module-session-operations.js"
+import type { ChildSessionRun } from "../../../module-contract/module-seams.js"
 import { recoverQuestions } from "../../../session/history/agent-input-reconciliation.js"
 import { hasUnfinishedExecutions, restoreRecordedReplies } from "../../../session/history/tool-exchange-recovery.js"
 import { parseConversationTreeFact } from "../../../session/conversation/conversation-facts.js"
@@ -467,10 +469,18 @@ async function recoverOrphanedChildRuns(input: ProjectRecoveryPorts & {
   }
   // One session whose run history this build cannot read keeps its run open
   // and does not stop the pass for the others.
-  const runReads = containSessionReads(log, "recover orphaned child run")
-  let settled = 0
+  const latestRuns = new Map<string, ChildSessionRun | undefined>()
+  const unreadable: SessionHistoryFailure[] = []
   for (const [sessionId, sessionEvents] of eventsBySession) {
-    const run = await runReads.read(sessionId, async () => history.loadRuns(sessionEvents).at(-1), undefined)
+    try {
+      latestRuns.set(sessionId, history.loadRuns(sessionEvents).at(-1))
+    } catch (error) {
+      if (!isSessionHistoryFailure(error)) throw error
+      unreadable.push({ sessionId, error, facts: sessionEvents })
+    }
+  }
+  let settled = 0
+  for (const [sessionId, run] of latestRuns) {
     if (run?.status !== "created") continue
     const session = await input.manager.read(sessionId)
     if (session?.kind !== "subagent" || session.lifecycleState !== "inactive") continue
@@ -483,5 +493,15 @@ async function recoverOrphanedChildRuns(input: ProjectRecoveryPorts & {
       log.warn("orphaned child run could not be settled; it stays open and blocks nothing", { sessionId, error: errorMessage(cause) })
     }
   }
+  // Every launch's pass meets the same unreadable histories again, so they
+  // record as one summary that counts the passes.
+  recordRecurringCondition({
+    projectRoot: directories.projectRoot,
+    condition: "orphaned-child-runs",
+    message: "recover orphaned child run failed",
+    clearedMessage: "recover orphaned child run failures cleared",
+    log,
+    report: summarizeSessionHistoryFailures(unreadable),
+  })
   return settled
 }

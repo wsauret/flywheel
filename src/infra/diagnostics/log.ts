@@ -38,11 +38,16 @@ export namespace Log {
     return levelPriority[input] >= levelPriority[level]
   }
 
-  type Logger = {
+  export type Logger = {
     debug(message?: string | Error, extra?: LogFields): void
     info(message?: string | Error, extra?: LogFields): void
     warn(message?: string | Error, extra?: LogFields): void
     error(message?: string | Error, extra?: LogFields): void
+    /** The record a call at `level` would write now, left unwritten, for a
+     *  producer that keeps one record in a file of its own beside this
+     *  thread's log. Undefined when the level drops the record or this
+     *  thread has no destination open. */
+    prepare(level: Level, message: string, extra?: LogFields): DebugLogRecordInput | undefined
     /** A logger of the same service whose every record also carries
      *  `context`, such as the project and generation of one instance. The
      *  result is not cached, so two instances never share context. */
@@ -53,7 +58,7 @@ export namespace Log {
 
   // Declared ahead of `Default`, which binds the first logger at module load.
   const bind = (resolved: LogFields): Logger => {
-    function emit(levelName: Level, message: string | Error | undefined, extra?: LogFields) {
+    function entry(levelName: Level, message: string | Error | undefined, extra?: LogFields): DebugLogRecordInput {
       const merged = { ...resolved, ...extra }
       const sessionId = resolveSessionId(merged)
       const payload: { [key: string]: unknown } = {}
@@ -72,6 +77,11 @@ export namespace Log {
       }
       const input: DebugLogRecordInput = { type: `log.${levelName.toLowerCase()}`, payload }
       if (sessionId) input.sessionId = sessionId
+      return input
+    }
+
+    function emit(levelName: Level, message: string | Error | undefined, extra?: LogFields) {
+      const input = entry(levelName, message, extra)
       if (DebugLog.isOpen() || openAccountLog()) {
         DebugLog.record(input)
         return
@@ -93,6 +103,10 @@ export namespace Log {
       },
       error(message?: string | Error, extra?: LogFields) {
         if (shouldLog("ERROR")) emit("ERROR", message, extra)
+      },
+      prepare(levelName: Level, message: string, extra?: LogFields) {
+        const input = entry(levelName, message, extra)
+        return shouldLog(levelName) && DebugLog.records(input.type) ? input : undefined
       },
       with(context: LogFields) {
         return bind({ ...resolved, ...context })
