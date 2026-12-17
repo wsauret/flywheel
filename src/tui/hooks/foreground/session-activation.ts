@@ -8,12 +8,13 @@ import type { ShellServices, ShellSignals } from "../state/shell-state.js"
 import type { ChildPlaces } from "../../child-viewer/create-child-viewer-opener.js"
 
 interface SessionActivatorDeps {
-  signals: Pick<ShellSignals, "foregroundId" | "setForegroundId">
+  signals: Pick<ShellSignals, "foregroundId" | "setForegroundId" | "pendingDiscards">
   draftCache: Pick<DraftCache, "hasDraft">
   appService: Pick<RuntimeClient, "dispatch">
   openSessionTab: (sessionId: string) => void
   closeSessionTab: (sessionId: string) => void
   isTransientSessionTab: (sessionId: string) => boolean
+  beginDiscard: ShellServices["beginDiscard"]
   showToast: ShellServices["showToast"]
   dismissModalStack?: () => void
 }
@@ -86,9 +87,12 @@ export function createLinkNavigator(deps: LinkNavigatorDeps): (uri: string) => v
   }
 }
 
-/** Selects a listed session and replaces the prior empty New Chat tab only when the runtime confirms its removal. */
+/** Selects a listed session and replaces the prior empty New Chat tab only
+ *  when the runtime confirms its removal. A chat whose discard waits on the
+ *  runtime is refused without a message, as if already gone. */
 export function createSessionActivator(deps: SessionActivatorDeps): (session: SessionCatalogRow) => Promise<SessionActivationResult> {
   return async function selectSession(session: SessionCatalogRow): Promise<SessionActivationResult> {
+    if (deps.signals.pendingDiscards().has(session.id)) return { ok: false }
     deps.dismissModalStack?.()
     const previousForegroundId = deps.signals.foregroundId()
     deps.openSessionTab(session.id)

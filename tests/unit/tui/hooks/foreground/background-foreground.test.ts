@@ -4,6 +4,29 @@ import { discardIfTransientForeground } from "../../../../../src/tui/hooks/foreg
 import { createDraftCache } from "../../../../../src/tui/components/composer/create-draft-cache.js"
 import { createForegroundSwitcher } from "../../../../../src/tui/hooks/foreground/create-foreground-switcher.js"
 import type { ForegroundTarget } from "../../../../../src/tui/hooks/state/shell-state.js"
+import type { FrontendMutation, MutationResult } from "../../../../../src/protocol/runtime/app-service-types.js"
+
+type DiscardAnswer = MutationResult<Extract<FrontendMutation, { readonly type: "session.discard_transient" }>>
+
+/** A discard whose runtime answer the test releases, with every step that
+ *  reaches the shell recorded in order. */
+function heldDiscard(transient = true) {
+  const events: string[] = []
+  const answer = Promise.withResolvers<DiscardAnswer>()
+  const entered = Promise.withResolvers<void>()
+  const deps = {
+    draftCache: createDraftCache(),
+    appService: { dispatch: runtimeDispatch({ "session.discard_transient": async ({ sessionId }) => { events.push(`dispatch:${sessionId}`); entered.resolve(); return answer.promise } }) },
+    showToast: (toast: { message: string }) => { events.push(`toast:${toast.message}`) },
+    closeSessionTab: (sessionId: string) => { events.push(`close:${sessionId}`) },
+    isTransientSessionTab: () => transient,
+    beginDiscard: (sessionId: string) => {
+      events.push(`begin:${sessionId}`)
+      return (removed: boolean) => { events.push(`settle:${sessionId}:${removed}`) }
+    },
+  }
+  return { deps, events, answer, entered: entered.promise }
+}
 
 describe("background foreground policy", () => {
   it("ignores a removed pending key and switches existing local pending rows without durable selection", async () => {
@@ -21,31 +44,40 @@ describe("background foreground policy", () => {
     expect(setForegroundId).not.toHaveBeenCalled()
   })
 
-  it("keeps the local tab when the foreground is not a transient chat", async () => {
-    const closeSessionTab = mock(() => {})
+  it("keeps a chat with history available in navigation", async () => {
+    const discard = heldDiscard(false)
+    const discarding = discardIfTransientForeground(discard.deps, "chat-with-history")
+    await discard.entered
+    discard.answer.resolve({ ok: true, sessionRemoved: true })
+    await discarding
 
-    await discardIfTransientForeground({
-      draftCache: createDraftCache(),
-      appService: { dispatch: runtimeDispatch({ "session.discard_transient": async () => ({ ok: true, sessionRemoved: true }) }) },
-      showToast: mock(() => {}),
-      closeSessionTab,
-      isTransientSessionTab: () => false,
-    }, "chat-with-history")
-
-    expect(closeSessionTab).not.toHaveBeenCalled()
+    expect(discard.events).toEqual(["dispatch:chat-with-history"])
   })
 
-  it("surfaces a toast when the close dispatch fails", async () => {
-    const showToast = mock(() => {})
+  it("holds an empty tab out of navigation until the runtime answers, and closes it only on a confirmed removal", async () => {
+    const cases: ReadonlyArray<{ readonly name: string; readonly answer: DiscardAnswer; readonly after: readonly string[] }> = [
+      { name: "removed", answer: { ok: true, sessionRemoved: true }, after: ["close:new", "settle:new:true"] },
+      { name: "kept", answer: { ok: true, sessionRemoved: false }, after: ["settle:new:false"] },
+      { name: "failed", answer: { ok: false, error: "boom" }, after: ["toast:boom", "settle:new:false"] },
+    ]
+    for (const { name, answer, after } of cases) {
+      const discard = heldDiscard()
+      const discarding = discardIfTransientForeground(discard.deps, "new")
+      await discard.entered
+      expect({ name, events: discard.events }).toEqual({ name, events: ["begin:new", "dispatch:new"] })
+      discard.answer.resolve(answer)
+      await discarding
+      expect({ name, events: discard.events }).toEqual({ name, events: ["begin:new", "dispatch:new", ...after] })
+    }
+  })
 
-    await discardIfTransientForeground({
-      draftCache: createDraftCache(),
-      appService: { dispatch: runtimeDispatch({ "session.discard_transient": async () => ({ ok: false, error: "boom" }) }) },
-      showToast,
-      closeSessionTab: mock(() => {}),
-      isTransientSessionTab: () => true,
-    }, "startup-chat")
+  it("restores the tab and reports a failed discard even when no caller awaits it", async () => {
+    const discard = heldDiscard()
+    const discarding = discardIfTransientForeground(discard.deps, "new")
+    await discard.entered
+    discard.answer.reject(new Error("transport ended"))
 
-    expect(showToast).toHaveBeenCalledWith({ message: "boom", variant: "error" })
+    await discarding
+    expect(discard.events).toEqual(["begin:new", "dispatch:new", "toast:transport ended", "settle:new:false"])
   })
 })

@@ -42,7 +42,7 @@ function makeSignals(
   return { foregroundId, setForegroundId, foregroundTarget: () => { const sessionId = foregroundId(); return sessionId ? { kind: "session" as const, sessionId } : undefined }, sessionShortTitle, setSessionShortTitle, chatMark, statusView: (id: string): StatusView | undefined => {
     const status = statusView(id)
     return status ? { activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], startedAt: 0, streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [], ...status } : undefined
-  }, outputView }
+  }, outputView, pendingDiscards: (): ReadonlySet<string> => new Set() }
 }
 
 /** Opens each id as a session tab, in order, the way the shell opens them. */
@@ -132,6 +132,30 @@ describe("createTabState", () => {
       ])
       setOldTitle(catalogRow({ id: "old", title: "Edited description", shortTitle: "Original descr", lifecycleState: "inactive" }))
       expect(tabs().find((tab) => tab.id === "old")?.title).toBe("Original descr")
+      dispose()
+    })
+  })
+
+  it("hides a tab whose discard waits on the runtime and restores it in place, while tab membership keeps it", () => {
+    createRoot((dispose) => {
+      const [pendingDiscards, setPendingDiscards] = createSignal<ReadonlySet<string>>(new Set())
+      const signals = { ...makeSignals(), pendingDiscards }
+      signals.setForegroundId("pong")
+      const state = createTabState({
+        sessions: () => [catalogRow({ id: "left" }), catalogRow({ id: "blank", title: "New Chat" }), catalogRow({ id: "spare", title: "New Chat" }), catalogRow({ id: "pong" })],
+        signals,
+      })
+      for (const id of ["left", "blank", "spare", "pong"]) state.openSessionTab(id)
+      state.openPendingTab("opening")
+      const ids = (tabs: readonly { readonly id: string }[]) => tabs.map((tab) => tab.id)
+
+      setPendingDiscards(new Set(["blank"]))
+      expect(ids(state.tabs())).toEqual(["left", "spare", "pong", "opening"])
+      expect(ids(state.openTabs())).toEqual(["left", "blank", "spare", "pong", "opening"])
+
+      setPendingDiscards(new Set<string>())
+      expect(ids(state.tabs())).toEqual(["left", "blank", "spare", "pong", "opening"])
+      expect(state.tabs().find((tab) => tab.id === "blank")?.isForeground).toBe(false)
       dispose()
     })
   })

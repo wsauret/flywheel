@@ -41,6 +41,7 @@ function harness(dispatch: (command: ChatOpen) => Promise<CreationResult>) {
     statusView: () => undefined,
     chatMark: () => undefined,
     outputView: () => undefined,
+    pendingDiscards: (): ReadonlySet<string> => new Set(),
   }
   const [rows, setRows] = createSignal<readonly SessionCatalogRow[]>([])
   const tabState = createTabState({ signals, sessions: rows })

@@ -8,7 +8,7 @@ import { discardIfTransientForeground } from "../hooks/foreground/background-for
 import { createForegroundSwitcher } from "../hooks/foreground/create-foreground-switcher.js"
 import { createSessionCreator } from "../hooks/sessions/create-session-creator.js"
 import { createTabCloser } from "../hooks/create-tab-closer.js"
-import { createTabState } from "../hooks/create-tabs.js"
+import { createTabState, type TabInfo } from "../hooks/create-tabs.js"
 import { createSessionActivator } from "../hooks/foreground/session-activation.js"
 import { useShellState } from "../hooks/state/shell-state.js"
 import { createFocusedSessionReadiness, useOpenSessionRunners } from "../hooks/use-open-session-runners.js"
@@ -32,14 +32,17 @@ export function createShellPlaces(deps: ShellPlacesDeps) {
   const overlay = useOverlay()
   const { keymap } = useKeymap()
   const { draftCache, composerReturns } = deps.composer
-  const { tabs, openSessionTab, closeSessionTab, openPendingTab, removePendingTab, hasPendingTab, isTransientSessionTab, reorderTab } = createTabState({ sessions: signals.sessionCatalogRows, signals })
-  const sessionTabs = () => tabs().filter((tab) => tab.kind === "session")
-  const activeSessionCount = createMemo(() => sessionTabs().length)
-  createEffect(() => { composerReturns.own(deps.firstFrame() ? sessionTabs().map((tab) => tab.id) : []) })
-  const switchForeground = createForegroundSwitcher({ signals, sessions: signals.sessionCatalogRows, tabs })
+  const { tabs, openTabs, openSessionTab, closeSessionTab, openPendingTab, removePendingTab, hasPendingTab, isTransientSessionTab, reorderTab } = createTabState({ sessions: signals.sessionCatalogRows, signals })
+  const sessionTabIds = (list: readonly TabInfo[]) => list.flatMap((tab) => tab.kind === "session" ? [tab.id] : [])
+  const activeSessionCount = createMemo(() => sessionTabIds(tabs()).length)
+  // Composer claims and runner holds follow every open tab, so a chat whose
+  // discard the runtime refuses keeps both.
+  createEffect(() => { composerReturns.own(deps.firstFrame() ? sessionTabIds(openTabs()) : []) })
+  const switchForeground = createForegroundSwitcher({ signals, sessions: signals.listedSessions, tabs })
   const focusReady = createFocusedSessionReadiness(() => { const id = signals.foregroundId(); return id === undefined || services.transcripts.isCurrent(id) })
+  const discardDeps = { draftCache, appService: deps.appService, showToast: services.showToast, closeSessionTab, isTransientSessionTab, beginDiscard: services.beginDiscard }
   useOpenSessionRunners({
-    tabs,
+    tabs: openTabs,
     ready: deps.ready,
     keeper: createOpenSessionKeeper({ client: deps.appService, focusReady, onDiagnostic: (message, detail) => keeperLog.warn(message, { detail }) }),
   })
@@ -55,17 +58,13 @@ export function createShellPlaces(deps: ShellPlacesDeps) {
     adoptDraft: (key, sessionId) => deps.composer.handle().adoptDraft(key, sessionId),
     seedSessionCatalogRow: services.seedSessionCatalogRow,
     startKnownEmptyTranscript: services.startKnownEmptyTranscript,
-    retireTransientSession: (sessionId) => { void discardIfTransientForeground({ draftCache, appService: deps.appService, showToast: services.showToast, closeSessionTab, isTransientSessionTab }, sessionId) },
+    retireTransientSession: (sessionId) => { void discardIfTransientForeground(discardDeps, sessionId) },
     showToast: services.showToast,
   })
   const activateSession = createSessionActivator({
+    ...discardDeps,
     signals,
-    draftCache,
-    appService: deps.appService,
     openSessionTab,
-    closeSessionTab,
-    isTransientSessionTab,
-    showToast: services.showToast,
     dismissModalStack: overlay.clear,
   })
   const { closeTab, closeChat } = createTabCloser({

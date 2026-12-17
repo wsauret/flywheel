@@ -16,11 +16,17 @@ interface TabsDeps {
 
 interface TabStateDeps {
   sessions: Accessor<readonly SessionCatalogRow[]>
-  signals: TabsDeps["signals"] & Pick<ShellSignals, "outputView" | "foregroundTarget">
+  signals: TabsDeps["signals"] & Pick<ShellSignals, "outputView" | "foregroundTarget" | "pendingDiscards">
 }
 
 export interface TabState {
+  /** The tabs a person sees and moves between: every open tab except a chat
+   *  in `pendingDiscards`. */
   tabs: Accessor<readonly TabInfo[]>
+  /** Every tab this shell opened, in order, including a chat whose discard
+   *  waits on the runtime. Runner holds and composer claims follow it, so a
+   *  chat the runtime keeps loses nothing. */
+  openTabs: Accessor<readonly TabInfo[]>
   openSessionTab(sessionId: string): void
   closeSessionTab(sessionId: string): void
   openPendingTab(key: string): void
@@ -83,7 +89,7 @@ export function createTabState(deps: TabStateDeps): TabState {
   const [openTargets, setOpenTargets] = createSignal<readonly ForegroundTarget[]>([])
   const openSessionIds = createMemo(() => openTargets().flatMap((target) => target.kind === "session" ? [target.sessionId] : []))
   const sessionTabs = createTabs({ sessions: deps.sessions, openSessionIds, signals: deps.signals })
-  const tabs = createMemo<readonly TabInfo[]>(() => {
+  const openTabs = createMemo<readonly TabInfo[]>(() => {
     const durable = new Map(sessionTabs().map((tab) => [tab.id, tab]))
     const foreground = deps.signals.foregroundTarget()
     const rows: TabInfo[] = []
@@ -97,6 +103,11 @@ export function createTabState(deps: TabStateDeps): TabState {
       }
     }
     return [...rows, ...durable.values()]
+  })
+  const tabs = createMemo<readonly TabInfo[]>(() => {
+    const discarding = deps.signals.pendingDiscards()
+    const open = openTabs()
+    return discarding.size === 0 ? open : open.filter((tab) => !discarding.has(tab.id))
   })
 
   function openSessionTab(sessionId: string): void {
@@ -134,5 +145,5 @@ export function createTabState(deps: TabStateDeps): TabState {
     })
   }
 
-  return { tabs, openSessionTab, closeSessionTab, openPendingTab, removePendingTab, hasPendingTab, isTransientSessionTab, reorderTab }
+  return { tabs, openTabs, openSessionTab, closeSessionTab, openPendingTab, removePendingTab, hasPendingTab, isTransientSessionTab, reorderTab }
 }

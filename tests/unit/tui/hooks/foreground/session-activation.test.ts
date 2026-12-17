@@ -11,6 +11,9 @@ function sessionClient(discard: DispatchAnswer<"session.discard_transient">) {
   return { dispatch: runtimeDispatch({ "session.discard_transient": discard }) }
 }
 
+const noDiscards = (): ReadonlySet<string> => new Set()
+const settleNothing = () => () => {}
+
 function session(id: string, kind: "chat"): SessionCatalogRow {
   const common = {
     id,
@@ -33,9 +36,9 @@ describe("session selection", () => {
     const dispatch = mock(async () => ({ ok: true as const }))
     const transientLookup = mock(() => true)
     const activate = createSessionActivator({
-      signals: { foregroundId: () => foregroundId, setForegroundId: (id) => { foregroundId = id } },
+      signals: { foregroundId: () => foregroundId, setForegroundId: (id) => { foregroundId = id }, pendingDiscards: noDiscards },
       draftCache: { hasDraft: () => true }, appService: sessionClient(dispatch),
-      openSessionTab: () => {}, closeSessionTab: () => {}, isTransientSessionTab: transientLookup, showToast: () => {}
+      openSessionTab: () => {}, closeSessionTab: () => {}, isTransientSessionTab: transientLookup, showToast: () => {}, beginDiscard: settleNothing
     })
     await activate(session("durable", "chat"))
     expect(foregroundId).toBe("durable")
@@ -50,7 +53,7 @@ describe("session selection", () => {
     const order: string[] = []
     const dispatch = mock(async () => ({ ok: true as const }))
     const activate = createSessionActivator({
-      signals: { foregroundId: () => "current", setForegroundId: (id) => { order.push(`foreground:${id}`) } },
+      signals: { foregroundId: () => "current", setForegroundId: (id) => { order.push(`foreground:${id}`) }, pendingDiscards: noDiscards },
       draftCache: createDraftCache(),
       appService: sessionClient(dispatch),
       openSessionTab: (id) => {
@@ -61,6 +64,7 @@ describe("session selection", () => {
       closeSessionTab: () => {},
       isTransientSessionTab: () => false,
       showToast: () => {},
+      beginDiscard: settleNothing,
       dismissModalStack: overlay.clear,
     })
 
@@ -71,19 +75,22 @@ describe("session selection", () => {
 
   it("discards an empty New Chat only when leaving it, not when reselecting it", async () => {
     let foregroundId: string | undefined = "new"
+    const order: string[] = []
     const dispatch = mock(async () => ({ ok: true as const, sessionRemoved: true }))
     const closeSessionTab = mock(() => {})
     const activate = createSessionActivator({
       signals: {
         foregroundId: () => foregroundId,
-        setForegroundId: (id) => { foregroundId = id },
+        setForegroundId: (id) => { foregroundId = id; order.push(`foreground:${id}`) },
+        pendingDiscards: noDiscards,
       },
       draftCache: createDraftCache(),
       appService: sessionClient(dispatch),
       openSessionTab: mock(() => {}),
       closeSessionTab,
       isTransientSessionTab: (id) => id === "new",
-      showToast: mock(() => {})
+      showToast: mock(() => {}),
+      beginDiscard: (id) => { order.push(`begin:${id}`); return (removed) => { order.push(`settle:${id}:${removed}`) } },
     })
 
     await activate(session("new", "chat"))
@@ -94,6 +101,9 @@ describe("session selection", () => {
     expect(dispatch).toHaveBeenCalledWith({ type: "session.discard_transient", sessionId: "new" })
     expect(closeSessionTab).toHaveBeenCalledWith("new")
     expect(foregroundId).toBe("existing")
+    // The composer saves the left chat's draft on the focus change, so the
+    // discard decides only after the foreground moved.
+    expect(order).toEqual(["foreground:new", "foreground:existing", "begin:new", "settle:new:true"])
   })
 
   it("preserves an empty New Chat tab with a draft", async () => {
@@ -106,13 +116,15 @@ describe("session selection", () => {
       signals: {
         foregroundId: () => foregroundId,
         setForegroundId: (id) => { foregroundId = id },
+        pendingDiscards: noDiscards,
       },
       draftCache,
       appService: sessionClient(dispatch),
       openSessionTab: mock(() => {}),
       closeSessionTab,
       isTransientSessionTab: (id) => id === "new",
-      showToast: mock(() => {})
+      showToast: mock(() => {}),
+      beginDiscard: settleNothing,
     })
 
     await activate(session("existing", "chat"))
@@ -129,19 +141,51 @@ describe("session selection", () => {
       signals: {
         foregroundId: () => foregroundId,
         setForegroundId: (id) => { foregroundId = id },
+        pendingDiscards: noDiscards,
       },
       draftCache: { hasDraft: () => false },
       appService: sessionClient(dispatch),
       openSessionTab: mock(() => {}),
       closeSessionTab,
       isTransientSessionTab: () => true,
-      showToast: mock(() => {})
+      showToast: mock(() => {}),
+      beginDiscard: settleNothing,
     })
 
     await activate(session("existing", "chat"))
 
     expect(dispatch).toHaveBeenCalledWith({ type: "session.discard_transient", sessionId: "new" })
     expect(closeSessionTab).not.toHaveBeenCalled()
+  })
+
+  it("refuses a chat whose discard waits on the runtime, by row or by id, without opening, focusing, or reading it", async () => {
+    let foregroundId: string | undefined = "pong"
+    const dispatch = mock(async () => ({ ok: true as const, sessionRemoved: true }))
+    const openSessionTab = mock(() => {})
+    const dismissModalStack = mock(() => {})
+    const activate = createSessionActivator({
+      signals: { foregroundId: () => foregroundId, setForegroundId: (id) => { foregroundId = id }, pendingDiscards: () => new Set(["blank"]) },
+      draftCache: createDraftCache(), appService: sessionClient(dispatch),
+      openSessionTab, closeSessionTab: () => {}, isTransientSessionTab: () => true, showToast: () => {}, beginDiscard: settleNothing, dismissModalStack,
+    })
+    const blank = session("blank", "chat")
+    expect(await activate(blank)).toEqual({ ok: false })
+
+    const queried: string[] = []
+    const showToast = mock(() => {})
+    const activateById = createSessionActivatorById({
+      rows: () => [blank, session("pong", "chat")],
+      appService: { query: runtimeQuery({ sessionDetail: async (request) => { queried.push(request.sessionId); return { view: null } } }) },
+      activateSession: activate, openChild: () => {}, seedSessionCatalogRow: () => {}, showToast,
+    })
+    await activateById("blank")
+
+    expect(foregroundId).toBe("pong")
+    expect(openSessionTab).not.toHaveBeenCalled()
+    expect(dismissModalStack).not.toHaveBeenCalled()
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(queried).toEqual([])
+    expect(showToast).not.toHaveBeenCalled()
   })
 })
 

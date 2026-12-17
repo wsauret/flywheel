@@ -4,13 +4,13 @@ import { createSessionStore } from "../../../../../src/orchestration/session-sto
 import { EventReaderService } from "../../../../../src/infra/substrate/store/event-store-effect.js"
 import type { SessionManager, SessionMetadataChange } from "../../../../../src/orchestration/session/manager"
 import { createRuntimeUiPatchSequencer } from "../../../../../src/orchestration/app-service/projections/runtime-ui-patch-sequencer"
-import type { ChildSessionRow, SessionCatalogRow } from "../../../../../src/protocol/runtime/app-service-types"
+import type { ChildSessionRow, FrontendEvent, SessionCatalogRow } from "../../../../../src/protocol/runtime/app-service-types"
 import type { RuntimeConfigView } from "../../../../../src/protocol/settings/runtime-config-protocol-types"
 import { createShellState } from "../../../../../src/tui/hooks/state/shell-state"
 import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 import { runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
 import { configView, detailView } from "../../../../helpers/runtime-views.js"
-import { snapshotResult } from "../../../../helpers/session-catalog.js"
+import { catalogRow, snapshotResult } from "../../../../helpers/session-catalog.js"
 import {
   attachChat,
   buildShellState,
@@ -77,6 +77,66 @@ describe("Shell state derived memos", () => {
       } finally {
         dispose()
       }
+    })
+  })
+
+  it("keeps each chat whose discard waits on the runtime out of the Sessions list until its answer, and drops a confirmed removal before its removal patch", async () => {
+    const sequencer = createRuntimeUiPatchSequencer()
+    const listeners = new Set<(event: FrontendEvent) => void>()
+    const rows = [catalogRow("blank", "New Chat"), catalogRow("pong", "Pong"), catalogRow("spare", "New Chat")]
+    const query = runtimeQuery({ snapshot: async () => snapshotResult(rows, sequencer.snapshotPosition({ kind: "workspace", domains: ["session"] })) })
+    const subscribe = (listener: (event: FrontendEvent) => void) => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    }
+    await createRoot(async (dispose) => {
+      try {
+        const { signals, services } = createShellState({
+          appService: { query, dispatch: runtimeDispatch({}), subscribe, ...fakeLanes().client },
+          runtimeConfig: { view: () => undefined, settlePublication: async () => false },
+          now: () => 0, projectRoot: "/workspace", setTerminalTitle: () => {}, showToast: () => {},
+        })
+        await waitForAssertion(() => expect(signals.sessionCatalogRows()).toHaveLength(3))
+        signals.setForegroundId("pong")
+        const listed = () => signals.listedSessions().map((row) => row.id)
+        expect(listed()).toEqual(["blank", "pong", "spare"])
+
+        const settleBlank = services.beginDiscard("blank")
+        const settleSpare = services.beginDiscard("spare")
+        expect(listed()).toEqual(["pong"])
+        expect(signals.sessionCount()).toBe(1)
+        expect([...signals.pendingDiscards()]).toEqual(["blank", "spare"])
+
+        // Each answer settles only its own chat: a kept chat returns at once.
+        settleSpare(false)
+        expect(listed()).toEqual(["pong", "spare"])
+        expect([...signals.pendingDiscards()]).toEqual(["blank"])
+
+        // The confirming reply can beat the ordered removal patch.
+        settleBlank(true)
+        expect(signals.sessionCatalogRows().map((row) => row.id)).toEqual(["pong", "spare"])
+        expect(listed()).toEqual(["pong", "spare"])
+        expect(signals.pendingDiscards().size).toBe(0)
+
+        const publishRemoval = (sessionId: string) => {
+          const patch = sequencer.publish({ cursor: { scope: "session", domain: "session", sessionId }, payload: { kind: "session.removed" } })
+          for (const listener of listeners) listener({ type: "patch", patch })
+        }
+        let catalogReads = 0
+        createRenderEffect(() => { signals.sessionCatalogRows(); catalogReads++ })
+        publishRemoval("blank")
+        expect(catalogReads).toBe(1)
+        expect(listed()).toEqual(["pong", "spare"])
+        expect(signals.sessionCount()).toBe(2)
+
+        // The removal patch can also come first; the answer then finds the row gone.
+        const settleSpareAgain = services.beginDiscard("spare")
+        publishRemoval("spare")
+        expect(signals.sessionCatalogRows().map((row) => row.id)).toEqual(["pong"])
+        settleSpareAgain(true)
+        expect(listed()).toEqual(["pong"])
+        expect(signals.pendingDiscards().size).toBe(0)
+      } finally { dispose() }
     })
   })
 
