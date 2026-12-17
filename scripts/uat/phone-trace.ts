@@ -72,7 +72,9 @@ const SAMPLER = String.raw`(() => {
       standalone: navigator.standalone === true,
       focus: active && active !== document.body ? active.tagName.toLowerCase() + (active.className && typeof active.className === "string" ? "." + active.className.trim().split(/\s+/).join(".") : "") : "",
       root: box("#root"),
-      toolbar: box(".toolbar"),
+      // The chat's own header: the session list keeps its header mounted
+      // behind the chat, partly on screen while the list is parked.
+      toolbar: box(".toolbar-chat"),
       composer: box(".composer"),
       field: box(".composer textarea"),
       transcript: box(".transcript"),
