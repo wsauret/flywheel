@@ -1,0 +1,28 @@
+docs/architecture.md
+  h_4b47e9e4a8b456 300
+src/infra/diagnostics/debug-log.ts
+  h_4b47e9e4a8b456 17-20,117
+src/infra/diagnostics/log.ts
+  h_4b47e9e4a8b456 41,46-50,61,80-84,107-110
+src/infra/diagnostics/recurring-condition.ts
+  h_4b47e9e4a8b456 1-131
+src/infra/substrate/session-history-failure-summary.ts
+  h_4b47e9e4a8b456 1-88
+src/orchestration/app-service/project-state/worker/project-state-recovery.ts
+  h_4b47e9e4a8b456 3,7-8,13,472-473,475-483,496-505
+tests/unit/infra/diagnostics/recurring-condition.test.ts
+  h_4b47e9e4a8b456 1-49
+tests/unit/orchestration/modules/subagents/subagent-child-recovery.test.ts
+  h_4b47e9e4a8b456 1-2,5-10,20,23-26,28,31,112-140,208-328
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "94189a9b6e31937b21cdc404c0efc064b0ccc6fc",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
