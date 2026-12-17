@@ -197,11 +197,14 @@ export interface ProviderAvailability {
   serviceStanding(provider: AccessProviderId): QuotaStanding;
   /** Records a terminal outage: the provider could not answer a request that
    *  had already spent its in-request retries. The suppression holds every
-   *  process back for the bounded safe recheck moment - but only while a
-   *  fallback candidate can serve; the chain retries a sole source through
-   *  it. Best effort, never throws: an outage record that could not land
-   *  must not block the fallback that unblocks the user's work, and the
-   *  worst case is other processes rediscovering the outage themselves. */
+   *  route of the provider back, in every process, until the bounded safe
+   *  recheck moment, also when the provider is a model's sole source: a
+   *  request with no other usable candidate ends with that moment as its
+   *  reset, and after it one request of the fleet rechecks the provider
+   *  (`claimServiceProbe`). Best effort, never throws: an outage record that
+   *  could not land must not block the fallback that unblocks the user's
+   *  work, and the worst case is other processes rediscovering the outage
+   *  themselves. */
   markUnreachable(provider: AccessProviderId): void;
   markReachable(provider: AccessProviderId): void;
   /** Claims the fleet's one outage recheck of a provider whose suppression
