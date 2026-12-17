@@ -1,0 +1,14 @@
+scripts/uat/phone-trace.ts
+  h_4b47e9e4a8b456 75-77
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "9d77a856fccb2b0cb26ef54ee678b8b6a1dc58bb",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
