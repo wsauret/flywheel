@@ -1,0 +1,30 @@
+src/tui/hooks/create-tabs.ts
+  h_4b47e9e4a8b456 19,23-24,26-29,92,107-111,148
+src/tui/hooks/foreground/background-foreground.ts
+  h_4b47e9e4a8b456 1,12,17-21,28-42
+src/tui/hooks/foreground/session-activation.ts
+  h_4b47e9e4a8b456 11,17,90-92,95
+src/tui/shell/shell-places.ts
+  h_4b47e9e4a8b456 11,35-41,43,45,61,65
+tests/unit/tui/hooks/create-tabs.test.ts
+  h_4b47e9e4a8b456 45,139-162
+tests/unit/tui/hooks/foreground/background-foreground.test.ts
+  h_4b47e9e4a8b456 7-29,47-52,54,57-72,74-78,80-81
+tests/unit/tui/hooks/foreground/session-activation.test.ts
+  h_4b47e9e4a8b456 14-16,39,41,56,67,78,84-85,92-93,104-106,119,126-127,144,151-152,160-189
+tests/unit/tui/hooks/sessions/create-session-creator.test.ts
+  h_4b47e9e4a8b456 44
+tests/unit/tui/hooks/state/shell-state-memos.test.ts
+  h_4b47e9e4a8b456 7,13,83-142
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0fddf48837ac5fad49efb653325aaa371648ca9e",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
